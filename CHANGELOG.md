@@ -2,7 +2,7 @@
 
 Every user-visible change to Mk, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/). What a 0.x release may change, at each stability level, is in [stability](doc/std/README.md#9-stability).
 
-## Unreleased
+## 0.8.0 (2026-11-30)
 
 ### Packages
 
@@ -12,6 +12,7 @@ Every user-visible change to Mk, newest first. The format follows [Keep a Change
 - `mk new --lib <name>` writes a library with no bin. `mk install ./dir` adds a `path` dependency, named by the package's manifest name and relative to the package's directory; `mk install --test` adds to `test_deps`; `mk install <short name>` falls back from the seed to the kits directory, and never reads a bare name as a directory (write `./name`).
 - When a single-file check (`mk check a.mk`) fails because a sibling file declares the unknown name, or the file's package has dependencies it ignored, a note says so and suggests `mk check .`.
 - `std.pkg` gains `Package.collections`, `Collection`, `Dep.kit` and `Dep.collection`; a manifest that leaves them out is unchanged.
+
 ## 0.7.1 (2026-11-27)
 
 - The `notes` dogfood builds from a fresh checkout with its bundled SQLite 3.54.1 amalgamation. The Dogfoods overview now lists the correct count of 21 programs.
