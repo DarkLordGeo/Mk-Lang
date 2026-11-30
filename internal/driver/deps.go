@@ -17,6 +17,7 @@ package driver
 import (
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -102,34 +103,38 @@ func sameDep(t *srcTree, a, b Dep) bool {
 	switch {
 	case a.Name != b.Name:
 		return false
-	case a.Path != "" && b.Path != "":
+	case a.Path != "" && b.Path != "" && a.Collection == "" && b.Collection == "":
 		dir := ""
 		if t != nil {
 			dir = t.osRoot
 		}
 		return a.URL == "" && b.URL == "" && a.Source == "" && b.Source == "" && a.Hash == "" && b.Hash == "" &&
+			a.Kit == "" && b.Kit == "" &&
 			pathKey(filepath.Join(dir, filepath.FromSlash(a.Path))) == pathKey(filepath.Join(dir, filepath.FromSlash(b.Path)))
 	}
-	return a == Dep{Name: b.Name, Path: b.Path, URL: b.URL, Hash: b.Hash, Source: b.Source, Version: b.Version, Field: a.Field}
+	return a == Dep{Name: b.Name, Path: b.Path, URL: b.URL, Hash: b.Hash, Source: b.Source, Version: b.Version, Kit: b.Kit, Collection: b.Collection, Field: a.Field}
 }
 
-// validateDepSource checks d's source fields: exactly one of path, url and
-// source; hash only with url; version exactly with source. what
-// names d in messages.
+// validateDepSource checks d's source fields: exactly one of path, url,
+// source, kit and collection; hash only with url; version exactly with
+// source. what names d in messages.
 func validateDepSource(m *Manifest, d Dep, what string) []*diag.Diagnostic {
 	var out []*diag.Diagnostic
 	f := d.Field
 	n := 0
-	for _, s := range []string{d.Path, d.URL, d.Source} {
+	if d.Path != "" && d.Collection == "" {
+		n++
+	}
+	for _, s := range []string{d.URL, d.Source, d.Kit, d.Collection} {
 		if s != "" {
 			n++
 		}
 	}
 	switch {
 	case n > 1:
-		out = append(out, depFail(m, f, "invalid", "%s sets more than one of path, url and source; set exactly one", what))
+		out = append(out, depFail(m, f, "invalid", "%s sets more than one of path, url, source, kit and collection; set exactly one", what))
 	case n == 0:
-		out = append(out, depFail(m, f, "invalid", "%s sets none of path, url and source; set exactly one", what))
+		out = append(out, depFail(m, f, "invalid", "%s sets none of path, url, source, kit and collection; set exactly one", what))
 	case d.URL != "":
 		// A url's tree hash is a pkg.sum line; an archive hash written in
 		// the Dep (the older form) still reads.
@@ -147,6 +152,10 @@ func validateDepSource(m *Manifest, d Dep, what string) []*diag.Diagnostic {
 	case d.Hash != "" && d.Source != "":
 		out = append(out, depFail(m, f+".hash", "invalid",
 			"%s: a source dependency takes no hash (its tree hash is a pkg.sum line)", what))
+	case d.Hash != "" && d.Kit != "":
+		out = append(out, depFail(m, f+".hash", "invalid", "%s: a kit dependency takes no hash", what))
+	case d.Hash != "" && d.Collection != "":
+		out = append(out, depFail(m, f+".hash", "invalid", "%s: a collection dependency takes no hash", what))
 	case d.Hash != "":
 		out = append(out, depFail(m, f+".hash", "invalid",
 			"%s: a path dependency takes no hash (it is read as it is on disk)", what))
@@ -164,6 +173,22 @@ func validateDepSource(m *Manifest, d Dep, what string) []*diag.Diagnostic {
 		}
 	case d.Version != "":
 		out = append(out, depFail(m, f+".version", "invalid", "%s: a version is given only with a source", what))
+	}
+	if d.Kit != "" {
+		if !validDepName(d.Kit) || slices.Contains(reservedSegments, d.Kit) {
+			out = append(out, depFail(m, f+".kit", "invalid", "%s: kit %q is not a kit name", what, d.Kit))
+		}
+	}
+	if d.Collection != "" {
+		if !validDepName(d.Collection) || slices.Contains(reservedSegments, d.Collection) {
+			out = append(out, depFail(m, f+".collection", "invalid", "%s: collection %q is not a collection name", what, d.Collection))
+		}
+		if d.Path != "" {
+			c := path.Clean(d.Path)
+			if strings.Contains(d.Path, "\\") || strings.Contains(d.Path, ":") || path.IsAbs(d.Path) || c == "." || c == ".." || strings.HasPrefix(c, "../") {
+				out = append(out, depFail(m, f+".path", "invalid", "%s: collection path %q must be a relative path inside the collection", what, d.Path))
+			}
+		}
 	}
 	return out
 }
@@ -205,7 +230,7 @@ func (m *Manifest) inTreeDeps() []string {
 	}
 	var out []string
 	for _, d := range m.Deps {
-		if d.Path == "" || filepath.IsAbs(d.Path) {
+		if d.Path == "" || d.Collection != "" || filepath.IsAbs(d.Path) {
 			continue
 		}
 		if r := relDir(filepath.ToSlash(d.Path)); r != "" && r != ".." && !strings.HasPrefix(r, "../") {

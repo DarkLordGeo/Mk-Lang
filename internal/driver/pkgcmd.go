@@ -69,6 +69,41 @@ func NewPackage(dir, name, version string) (string, error) {
 	return root, nil
 }
 
+// NewLibraryPackage is mk new --lib: <dir>/<name>/pkg.mk with mk set to
+// version and no bins, and <name>/<name>.mk with an exported starter function.
+// Both are fixed points of mk fmt. An existing directory is refused.
+func NewLibraryPackage(dir, name, version string) (string, error) {
+	if !validDepName(name) {
+		return "", usagef("%q is not a package name (one identifier: letters, digits and _)", name)
+	}
+	root := filepath.Join(dir, name)
+	if _, err := os.Stat(root); err == nil {
+		return "", usagef("%s exists", root)
+	}
+	man := "const Package = pkg.Package(\n" +
+		"    name: " + mkQuote(name) + ",\n" +
+		"    mk: " + mkQuote(version) + ",\n" +
+		")\n"
+	lib := "export Hello(): str {\n    return \"hello from " + name + "\"\n}\n"
+	libFile := name + ".mk"
+	files := map[string]string{"pkg.mk": man, libFile: lib}
+	for rel, text := range files {
+		out, err := format.Source(rel, []byte(text))
+		if err != nil || string(out) != text {
+			return "", fmt.Errorf("%s is not a fixed point of mk fmt (%v)", rel, err)
+		}
+	}
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		return "", err
+	}
+	for rel, text := range files {
+		if err := writeFileAtomic(filepath.Join(root, rel), []byte(text)); err != nil {
+			return "", err
+		}
+	}
+	return root, nil
+}
+
 // MinorOf is version's X.Y, the form mk new writes.
 func MinorOf(version string) string {
 	if v, ok := parseSemver(version); ok {
@@ -81,6 +116,19 @@ func MinorOf(version string) string {
 type PkgOptions struct {
 	Name   string // mk install --name
 	DryRun bool   // mk update --dry-run
+	Test   bool   // mk install --test
+	Kit    bool   // mk install --kit
+}
+
+// KitInfo describes one first-party kit in the toolchain's kits/ directory or
+// seed/first-party.txt.
+type KitInfo struct {
+	Name    string `json:"name"`
+	Kind    string `json:"kind"`
+	Source  string `json:"source,omitempty"`
+	Version string `json:"version,omitempty"`
+	Path    string `json:"path,omitempty"`
+	Summary string `json:"summary,omitempty"`
 }
 
 // PkgResult is what a package command did: lines for the user, and the
@@ -98,6 +146,43 @@ var seedDir = func() string {
 		return ""
 	}
 	return filepath.Join(filepath.Dir(filepath.Dir(exe)), "seed")
+}
+
+// kitsDir is the toolchain's first-party kits directory: <toolchain>/kits
+// beside the running mk's bin/, or <exe dir>/kits (for running from a repo root).
+// Tests replace it or set Config.KitsDir / MK_KITS.
+var kitsDir = func() string {
+	exe, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	binDir := filepath.Dir(exe)
+	for _, cand := range []string{filepath.Join(filepath.Dir(binDir), "kits"), filepath.Join(binDir, "kits")} {
+		if hasAnyKit(cand) {
+			return cand
+		}
+	}
+	return ""
+}
+
+func hasAnyKit(dir string) bool {
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		return false
+	}
+	for _, e := range ents {
+		if e.IsDir() && hasManifest(filepath.Join(dir, e.Name())) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Session) kitsDir() string {
+	if s.cfg.KitsDir != "" {
+		return s.cfg.KitsDir
+	}
+	return kitsDir()
 }
 
 // seedLine is one line of seed/first-party.txt.
@@ -216,37 +301,76 @@ func (s *Session) pastVendor() []string {
 	return []string{"note: vendor/ was not changed; run mk vendor"}
 }
 
-// Install is mk install <short name> | <source>[@<version>]: a Dep added to
-// deps, its pkg.sum lines written by the check that follows, and the grants
-// it needs printed (never added).
+// Install is mk install <short name> | <local path> | <collection>:<pkg> | <source>[@<version>]:
+// a Dep added to deps (or test_deps with opt.Test), its pkg.sum lines written
+// by the check that follows when needed, and the grants it needs printed.
 func (s *Session) Install(spec string, opt PkgOptions) (PkgResult, error) {
 	var res PkgResult
 	if s.root.kind != rootPackage {
 		return res, usagef("mk install needs a package (a directory holding pkg.mk)")
 	}
+	targetField := "deps"
+	if opt.Test {
+		targetField = "test_deps"
+	}
 	res.Lines = append(res.Lines, s.pastVendor()...)
+
+	isExplicitPath := strings.HasPrefix(spec, "./") || strings.HasPrefix(spec, "../") ||
+		strings.HasPrefix(spec, `.\`) || strings.HasPrefix(spec, `..\`) ||
+		spec == "." || spec == ".." || filepath.IsAbs(spec) || strings.Contains(spec, "\\")
+	isExistingDir := false
+	if !opt.Kit && !isExplicitPath && !strings.ContainsAny(spec, "@:") {
+		cand := filepath.Join(s.root.dir, filepath.FromSlash(spec))
+		if fi, err := os.Stat(cand); err == nil && fi.IsDir() && hasManifest(cand) {
+			isExistingDir = true
+		}
+	}
+
+	if !opt.Kit && (isExplicitPath || isExistingDir) {
+		return s.installLocalPath(spec, opt, targetField, res)
+	}
+
 	src, ver, hasAt := strings.Cut(spec, "@")
+	if !opt.Kit && !hasAt {
+		if col, sub, ok := strings.Cut(spec, ":"); ok && validDepName(col) && !slices.Contains(reservedSegments, col) && col != "main" {
+			return s.installCollection(col, sub, opt, targetField, res)
+		}
+	}
+
 	var v semver
 	var seeded *seedLine
+	var kitName string
 	if !hasAt && !strings.ContainsAny(src, "./") {
-		seed, err := readSeed()
-		if err != nil {
-			return res, err
-		}
-		for i := range seed {
-			if seed[i].short == src {
-				seeded = &seed[i]
+		if !opt.Kit {
+			seed, err := readSeed()
+			if err != nil {
+				return res, err
+			}
+			for i := range seed {
+				if seed[i].short == src {
+					seeded = &seed[i]
+				}
 			}
 		}
-		if seeded == nil {
-			return res, usagef("mk install: %s is no first-party package of this toolchain's seed, and no source (host/path)", src)
-		}
-		src = seeded.source
-		v, _ = parseSemver(seeded.version)
-		if opt.Name == "" {
-			opt.Name = seeded.short
+		if seeded != nil {
+			src = seeded.source
+			v, _ = parseSemver(seeded.version)
+			if opt.Name == "" {
+				opt.Name = seeded.short
+			}
+		} else {
+			kitsRoot := s.installKitsRoot()
+			if kitsRoot != "" && validDepName(src) && !slices.Contains(reservedSegments, src) && hasManifest(filepath.Join(kitsRoot, src)) {
+				kitName = src
+			}
+			if kitName == "" {
+				return res, s.unknownShortKitErr(src, opt.Kit, kitsRoot)
+			}
 		}
 	} else {
+		if opt.Kit {
+			return res, usagef("mk install --kit takes a kit short name, not %q", spec)
+		}
 		if err := checkSource(src); err != nil {
 			return res, usagef("mk install: %v", err)
 		}
@@ -279,10 +403,92 @@ func (s *Session) Install(spec string, opt PkgOptions) (PkgResult, error) {
 			v = nv
 		}
 	}
-	name := cmp.Or(opt.Name, identifierOf(path.Base(src)))
+
+	var name, dep, display string
+	if kitName != "" {
+		name = cmp.Or(opt.Name, kitName)
+		if !validDepName(name) {
+			return res, usagef("mk install: %q is not a local name; choose one with --name", name)
+		}
+		dep = "pkg.Dep(name: " + mkQuote(name) + ", kit: " + mkQuote(kitName) + ")"
+		display = "kit:" + kitName
+	} else {
+		name = cmp.Or(opt.Name, identifierOf(path.Base(src)))
+		if !validDepName(name) {
+			return res, usagef("mk install: %q is not a local name; choose one with --name", name)
+		}
+		dep = "pkg.Dep(name: " + mkQuote(name) + ", source: " + mkQuote(src) + ", version: " + mkQuote(v.String()) + ")"
+		display = src + " " + v.Tag()
+	}
+	return s.commitInstall(name, dep, display, targetField, seeded, src, v, res)
+}
+
+func (s *Session) installLocalPath(spec string, opt PkgOptions, targetField string, res PkgResult) (PkgResult, error) {
+	norm := strings.ReplaceAll(spec, `\`, "/")
+	absDir := filepath.Clean(filepath.FromSlash(norm))
+	if !filepath.IsAbs(absDir) {
+		absDir = filepath.Join(s.root.dir, filepath.FromSlash(norm))
+	}
+	if fi, err := os.Stat(absDir); err != nil || !fi.IsDir() || !hasManifest(absDir) {
+		return res, usagef("mk install: %s is not a package directory (a directory holding pkg.mk)", spec)
+	}
+	if pathKey(absDir) == pathKey(s.root.dir) {
+		return res, usagef("mk install: %s is this package itself", spec)
+	}
+	rel, err := filepath.Rel(s.root.dir, absDir)
+	var pathVal string
+	if err != nil || filepath.IsAbs(rel) || strings.ContainsRune(rel, ':') {
+		pathVal = filepath.ToSlash(absDir)
+	} else {
+		pathVal = filepath.ToSlash(rel)
+	}
+	defName := packageNameFromDir(absDir)
+	if defName == "" {
+		defName = identifierOf(filepath.Base(absDir))
+	}
+	name := cmp.Or(opt.Name, defName)
 	if !validDepName(name) {
 		return res, usagef("mk install: %q is not a local name; choose one with --name", name)
 	}
+	dep := "pkg.Dep(name: " + mkQuote(name) + ", path: " + mkQuote(pathVal) + ")"
+	return s.commitInstall(name, dep, pathVal, targetField, nil, "", semver{}, res)
+}
+
+func (s *Session) installCollection(col, sub string, opt PkgOptions, targetField string, res PkgResult) (PkgResult, error) {
+	sub = strings.ReplaceAll(sub, `\`, "/")
+	cleanSub := path.Clean(sub)
+	if sub == "" || strings.Contains(sub, ":") || path.IsAbs(sub) || cleanSub == "." || cleanSub == ".." || strings.HasPrefix(cleanSub, "../") {
+		return res, usagef("mk install: %s:%s must name a package path inside collection %s", col, sub, col)
+	}
+	cols := s.resolveManifestCollections()
+	colRoot := cols[col]
+	if colRoot == "" {
+		colRoot = s.cfg.Collections[col]
+	}
+	if colRoot == "" && col == "kits" {
+		colRoot = s.kitsDir()
+	}
+	if colRoot == "" {
+		return res, usagef("mk install: collection %q is not defined (add pkg.Collection(name: %q, path: \"...\") to pkg.mk, pass --collection %s=<dir>, or set MK_COLLECTIONS)", col, col, col)
+	}
+	dir := filepath.Join(colRoot, filepath.FromSlash(cleanSub))
+	if fi, err := os.Stat(dir); err != nil || !fi.IsDir() || !hasManifest(dir) {
+		return res, usagef("mk install: %s:%s (%s) is not a package directory (a directory holding pkg.mk)", col, cleanSub, dir)
+	}
+	name := cmp.Or(opt.Name, identifierOf(path.Base(cleanSub)))
+	if !validDepName(name) {
+		return res, usagef("mk install: %q is not a local name; choose one with --name", name)
+	}
+	var dep string
+	if cleanSub == name {
+		dep = "pkg.Dep(name: " + mkQuote(name) + ", collection: " + mkQuote(col) + ")"
+	} else {
+		dep = "pkg.Dep(name: " + mkQuote(name) + ", collection: " + mkQuote(col) + ", path: " + mkQuote(cleanSub) + ")"
+	}
+	return s.commitInstall(name, dep, col+":"+cleanSub, targetField, nil, "", semver{}, res)
+}
+
+func (s *Session) commitInstall(name, dep, display, targetField string, seeded *seedLine, src string, v semver, res PkgResult) (PkgResult, error) {
 	e, err := openManifest(s.root.dir)
 	if err != nil {
 		return res, err
@@ -292,8 +498,7 @@ func (s *Session) Install(spec string, opt PkgOptions) (PkgResult, error) {
 	} else if field != "" {
 		return res, usagef("mk install: the name %s is already used in %s; choose another with --name", name, field)
 	}
-	dep := "pkg.Dep(name: " + mkQuote(name) + ", source: " + mkQuote(src) + ", version: " + mkQuote(v.String()) + ")"
-	if err := e.add("deps", dep); err != nil {
+	if err := e.add(targetField, dep); err != nil {
 		return res, err
 	}
 	// The edited manifest checks before anything is written,
@@ -338,13 +543,174 @@ func (s *Session) Install(spec string, opt PkgOptions) (PkgResult, error) {
 		restore()
 		return res, nil
 	}
-	res.Lines = append(res.Lines, fmt.Sprintf("added %s (%s %s)", name, src, v.Tag()))
+	res.Lines = append(res.Lines, fmt.Sprintf("added %s (%s)", name, display))
 	for _, d := range r.Report.Diags {
 		if d.Diag.Code.String() == "E0215" {
 			res.Lines = append(res.Lines, "needs a grant: "+d.Diag.Message)
 		}
 	}
 	return res, nil
+}
+
+func (s *Session) installKitsRoot() string {
+	if kr := s.cfg.Collections["kits"]; kr != "" {
+		return kr
+	}
+	if kr := s.resolveManifestCollections()["kits"]; kr != "" {
+		return kr
+	}
+	return s.kitsDir()
+}
+
+func (s *Session) resolveManifestCollections() map[string]string {
+	out := map[string]string{}
+	dir := s.root.dir
+	if wsi, err := s.workspaceDir(); err == nil && wsi != "" {
+		dir = wsi
+	}
+	w := newWorld(s.cfg)
+	stdT := w.stdTree()
+	ms := w.newManifestStep(stdT)
+	if _, ds := ms.load(stdT, stdLayout.Manifest, ""); len(ds) > 0 {
+		return out
+	}
+	if man, ds := ms.load(w.diskTree(dir, ""), "pkg.mk", "main"); len(ds) == 0 && man != nil {
+		for _, c := range man.Collections {
+			p := filepath.FromSlash(c.Path)
+			if !filepath.IsAbs(p) {
+				p = filepath.Join(dir, p)
+			}
+			out[c.Name] = filepath.Clean(p)
+		}
+	}
+	for k, v := range s.cfg.Collections {
+		out[k] = v
+	}
+	return out
+}
+
+func packageNameFromDir(dir string) string {
+	e, err := openManifest(dir)
+	if err != nil {
+		return ""
+	}
+	if v, ok := e.strArg(e.call, "name"); ok {
+		return v
+	}
+	return ""
+}
+
+func (s *Session) unknownShortKitErr(short string, kitOnly bool, kitsRoot string) error {
+	var avail []string
+	if kitsRoot != "" {
+		if ents, err := os.ReadDir(kitsRoot); err == nil {
+			for _, e := range ents {
+				if e.IsDir() && hasManifest(filepath.Join(kitsRoot, e.Name())) {
+					avail = append(avail, e.Name())
+				}
+			}
+		}
+	}
+	if !kitOnly {
+		if seed, err := readSeed(); err == nil {
+			for _, sl := range seed {
+				if !slices.Contains(avail, sl.short) {
+					avail = append(avail, sl.short)
+				}
+			}
+		}
+	}
+	slices.Sort(avail)
+	availMsg := ""
+	if len(avail) > 0 {
+		availMsg = " (available: " + strings.Join(avail, ", ") + ")"
+	}
+	if kitOnly {
+		return usagef("mk install: %s is no first-party kit in %s%s; run mk kits", short, cmp.Or(kitsRoot, "the toolchain"), availMsg)
+	}
+	return usagef("mk install: %s is no first-party package of this toolchain's kits or seed%s, and no local path, collection:pkg, or source (host/path); run mk kits", short, availMsg)
+}
+
+// ListKits returns the first-party kits available from kits/ and seed/first-party.txt.
+func ListKits(cfg Config) ([]KitInfo, error) {
+	cfg, err := cfg.normalize()
+	if err != nil {
+		return nil, err
+	}
+	kitsRoot := cfg.Collections["kits"]
+	if kitsRoot == "" {
+		kitsRoot = cfg.KitsDir
+	}
+	if kitsRoot == "" {
+		kitsRoot = kitsDir()
+	}
+	byName := map[string]*KitInfo{}
+	if kitsRoot != "" {
+		if ents, err := os.ReadDir(kitsRoot); err == nil {
+			for _, e := range ents {
+				if !e.IsDir() {
+					continue
+				}
+				dir := filepath.Join(kitsRoot, e.Name())
+				if !hasManifest(dir) {
+					continue
+				}
+				byName[e.Name()] = &KitInfo{
+					Name:    e.Name(),
+					Kind:    "kit",
+					Path:    dir,
+					Summary: kitSummary(dir),
+				}
+			}
+		}
+	}
+	if seed, err := readSeed(); err == nil {
+		for _, sl := range seed {
+			if ki, ok := byName[sl.short]; ok {
+				ki.Kind = "kit+seed"
+				ki.Source = sl.source
+				ki.Version = "v" + sl.version
+			} else {
+				byName[sl.short] = &KitInfo{
+					Name:    sl.short,
+					Kind:    "seed",
+					Source:  sl.source,
+					Version: "v" + sl.version,
+				}
+			}
+		}
+	}
+	names := make([]string, 0, len(byName))
+	for n := range byName {
+		names = append(names, n)
+	}
+	slices.Sort(names)
+	out := make([]KitInfo, 0, len(names))
+	for _, n := range names {
+		out = append(out, *byName[n])
+	}
+	return out, nil
+}
+
+func kitSummary(dir string) string {
+	if b, err := os.ReadFile(filepath.Join(dir, "README.md")); err == nil {
+		for _, line := range strings.Split(strings.ReplaceAll(string(b), "\r\n", "\n"), "\n") {
+			t := strings.TrimSpace(line)
+			if t == "" || strings.HasPrefix(t, "#") {
+				continue
+			}
+			return t
+		}
+	}
+	if b, err := os.ReadFile(filepath.Join(dir, "pkg.mk")); err == nil {
+		for _, line := range strings.Split(strings.ReplaceAll(string(b), "\r\n", "\n"), "\n") {
+			t := strings.TrimSpace(line)
+			if rest, ok := strings.CutPrefix(t, "// What:"); ok {
+				return strings.TrimSpace(rest)
+			}
+		}
+	}
+	return ""
 }
 
 // snapshotFiles reads each path, and returns the function that puts every
@@ -619,14 +985,18 @@ func lineDiff(what string, a, b []string) []string {
 	return out
 }
 
-// display is a package as a reader sees it: `name (source vX.Y.Z)`, or
-// `name (path)` for a path package.
+// display is a package as a reader sees it: `name (source vX.Y.Z)`,
+// `name (kit:web)`, `name (team:units)`, or `name (path)` for a path package.
 func (p *depPkg) display(name string) string {
 	switch {
 	case p.version != "":
 		return name + " (" + p.source + " v" + p.version + ")"
 	case p.fetched():
 		return name + " (" + redactURL(p.grantSource()) + ")"
+	case p.kit != "":
+		return name + " (kit:" + p.kit + ")"
+	case p.collection != "":
+		return name + " (" + p.collection + ")"
 	}
 	return name + " (" + p.rel + ")"
 }
@@ -696,7 +1066,10 @@ func (s *Session) Why(target string) (PkgResult, error) {
 		return res, usagef("mk why: the package does not check far enough to answer")
 	}
 	match := func(p *depPkg) bool {
-		return p.source == target || p.grantSource() == target || p.rel == target || slices.Contains(p.names, target)
+		return p.source == target || p.grantSource() == target || p.rel == target ||
+			(p.kit != "" && (p.kit == target || "kit:"+p.kit == target)) ||
+			(p.collection != "" && p.collection == target) ||
+			slices.Contains(p.names, target)
 	}
 	var found *depPkg
 	var walk func(man *Manifest, local map[string]*depPkg, chain []string, on map[*depPkg]bool)

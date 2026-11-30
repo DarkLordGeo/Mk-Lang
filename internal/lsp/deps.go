@@ -37,9 +37,12 @@ func (s *Server) depsDirOf(r *root) string {
 	return filepath.Join(cache, "lsp", "deps")
 }
 
-// isFetchedPath reports whether a SourceMap path is a fetched
-// dependency's: its first segment is `<canonical id>@<hash>`.
+// isFetchedPath reports whether a SourceMap path is a fetched, kit, or
+// collection dependency's materialized path.
 func isFetchedPath(p string) bool {
+	if strings.HasPrefix(p, "kit/") || strings.HasPrefix(p, "collection/") {
+		return true
+	}
 	first, _, _ := strings.Cut(p, "/")
 	return strings.Contains(first, "@")
 }
@@ -87,7 +90,43 @@ func (s *Server) materializeDeps(r *root, sm *source.SourceMap) {
 	index := vendorIndexOf(r.dir)
 	urls := s.manifestDepArg(r, "url")
 	sources, versions := s.manifestDepArg(r, "source"), s.manifestDepArg(r, "version")
+	kits, cols := s.manifestDepArg(r, "kit"), s.manifestDepArg(r, "collection")
 	for name, rel := range s.manifestDeps(r) {
+		if k := kits[name]; k != "" {
+			if cid := index["kit:"+k]; cid != "" {
+				if d := filepath.Join(r.dir, "vendor", cid); s.hasDepFileUnder(r, d) {
+					r.depDirs[name] = d
+					continue
+				}
+			}
+			if dir := s.depsDirOf(r); dir != "" {
+				d := filepath.Join(dir, "kit", k)
+				if s.hasDepFileUnder(r, d) {
+					r.depDirs[name] = d
+				}
+			}
+			continue
+		}
+		if col := cols[name]; col != "" {
+			sub := rel
+			if sub == "" {
+				sub = name
+			}
+			sub = path.Clean(sub)
+			if cid := index[col+":"+sub]; cid != "" {
+				if d := filepath.Join(r.dir, "vendor", cid); s.hasDepFileUnder(r, d) {
+					r.depDirs[name] = d
+					continue
+				}
+			}
+			if dir := s.depsDirOf(r); dir != "" {
+				d := filepath.Join(dir, "collection", col, filepath.FromSlash(sub))
+				if s.hasDepFileUnder(r, d) {
+					r.depDirs[name] = d
+				}
+			}
+			continue
+		}
 		if src := sources[name]; src != "" {
 			// A source package: vendor/<canonical id> through
 			// the index, else its fetched tree `<canonical id>@<hash>/`.
@@ -207,6 +246,12 @@ func vendorIndexOf(dir string) map[string]string {
 		}
 		if vendorIDOf(key, f[2]) {
 			out[key] = f[2]
+			continue
+		}
+		if !strings.HasPrefix(key, "kit:") && !strings.Contains(key, "://") && !strings.Contains(key, ":/") && !strings.Contains(key, ":\\") {
+			if col, _, ok := strings.Cut(key, ":"); ok && col != "" && !strings.ContainsAny(col, "/\\") && vendorIDOf("collection:"+key, f[2]) {
+				out[key] = f[2]
+			}
 		}
 	}
 	return out

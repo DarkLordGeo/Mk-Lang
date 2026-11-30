@@ -366,7 +366,39 @@ func (s *Session) runCheck() Result {
 	for _, n := range s.manifestNotes() {
 		p.notes = append(p.notes, localizeText(n, s.displayNames(nil)))
 	}
+	if note := s.singleFileContextNote(p.diags); note != "" {
+		p.notes = append(p.notes, note)
+	}
 	return p.result(w, s.cfg.MaxDiags)
+}
+
+func (s *Session) singleFileContextNote(ds []*diag.Diagnostic) string {
+	if s.root.kind != rootFile || len(s.cfg.Overlay) > 0 || len(ds) == 0 {
+		return ""
+	}
+	hasNameOrImportErr := false
+	for _, d := range ds {
+		if d.Code == diag.E0201 || d.Code == diag.E0202 {
+			hasNameOrImportErr = true
+			break
+		}
+	}
+	if !hasNameOrImportErr {
+		return ""
+	}
+	if hasManifest(s.root.dir) || (filepath.Base(s.root.dir) == "src" && hasManifest(filepath.Dir(s.root.dir))) {
+		return "note: " + s.root.file + " was checked in single-file mode, which ignores pkg.mk and sibling files; build the package with `mk build .` or `mk run .` from the package directory"
+	}
+	ents, err := os.ReadDir(s.root.dir)
+	if err != nil {
+		return ""
+	}
+	for _, e := range ents {
+		if e.Type().IsRegular() && strings.HasSuffix(e.Name(), ".mk") && e.Name() != s.root.file {
+			return "note: " + s.root.file + " was checked in single-file mode, which ignores sibling .mk files in this directory; build the whole directory with `mk build .` or `mk run .`"
+		}
+	}
+	return ""
 }
 
 // guard runs f under source.Guard; a fault becomes an E0000 of the

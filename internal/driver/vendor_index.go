@@ -116,6 +116,12 @@ func (vi *vendorIndex) lookupSource(source string, major uint64) (vendorEntry, b
 // to the workspace root, its source, or its url without its credentials
 // (redactURL; vendor/ is committed).
 func (p *depPkg) vendorKey() string {
+	if p.kit != "" {
+		return "kit:" + p.kit
+	}
+	if p.collection != "" {
+		return p.collection
+	}
 	if p.rel != "" {
 		return p.rel
 	}

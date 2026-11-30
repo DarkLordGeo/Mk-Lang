@@ -287,6 +287,13 @@ jobs:
           out=$("$mk" run smoke/hello.mk)
           echo "$out"
           [ "$out" = "hello, world" ] || { echo "::error::hello.mk printed the wrong text"; exit 1; }
+          (
+            cd smoke
+            "$mk" new kitapp
+            cd kitapp
+            "$mk" install --offline web
+            "$mk" check --offline
+          )
 
       # The bundle's name and SHA-256, for the jobs that sign and publish it.
       - name: Hash

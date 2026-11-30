@@ -32,6 +32,7 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -202,6 +203,12 @@ func (s *Session) fastBuildKey(buildID source.Hash, tools *toolchain.Tools, reso
 	}
 	h.String(pgoFile)
 	h.String(c.StdDir)
+	h.String(c.KitsDir)
+	h.Uvarint(uint64(len(c.Collections)))
+	for _, k := range slices.Sorted(maps.Keys(c.Collections)) {
+		h.String(k)
+		h.String(c.Collections[k])
+	}
 	h.String(c.Tune.String())
 	if c.Target.OS == types.OSMacos {
 		ld := tools.LD64()
@@ -561,7 +568,8 @@ func (s *Session) startFastSnapshot(bins []binTarget) func() {
 		}
 	}
 	if s.pkgMan != nil && (len(s.pkgMan.Members) > 0 || len(s.pkgMan.Replace) > 0 ||
-		len(s.pkgMan.TestDeps) > 0 || len(s.pkgMan.Targets) > 0 || len(s.pkgMan.UnsafeModules) > 0) {
+		len(s.pkgMan.TestDeps) > 0 || len(s.pkgMan.Targets) > 0 || len(s.pkgMan.UnsafeModules) > 0 ||
+		len(s.pkgMan.Collections) > 0) {
 		return func() {}
 	}
 	st := s.w.store.st

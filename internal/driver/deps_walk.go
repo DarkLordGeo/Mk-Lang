@@ -101,6 +101,9 @@ type depPkg struct {
 	done  bool // its own deps are walked
 	// source and version are a source package's (source "" otherwise).
 	source, version string
+	// kit and collection identify toolchain kits ("web") and named
+	// collection packages ("team:units").
+	kit, collection string
 	// parent is the package whose manifest first brought it in (nil for
 	// the root's, or a workspace member's), and viaMan and via that Dep's
 	// manifest and field: E0215 is reported at the root's Dep (grants).
@@ -164,6 +167,9 @@ type depWalk struct {
 	// secretURLs are the urls met that hold credentials (redactURL
 	// changes them): no diagnostic or note shows them.
 	secretURLs map[string]bool
+	// collections maps collection names (from the root/workspace manifest,
+	// MK_COLLECTIONS, and --collection) to their absolute OS directories.
+	collections map[string]string
 }
 
 // resolveDeps walks the dependencies of root, the manifest of the package
@@ -203,6 +209,7 @@ func (s *Session) resolveDeps(ms *manifestStep, pkgT *srcTree, root *Manifest, v
 		dw.vindex = vi
 	}
 	dw.replace = grantMan.Replace
+	dw.collections = dw.buildCollections(grantMan)
 	dw.root = root
 	dw.rootLocal = dw.walk(root, s.root.dir)
 	if dw.ws != nil {
@@ -264,6 +271,12 @@ func (dw *depWalk) relToRoot(dir string) string {
 // dependencies are relative to origDir, and a path package's relative
 // directory.
 func (dw *depWalk) identityOf(d Dep, origDir string) (id, rel string) {
+	if d.Kit != "" {
+		return "kit " + d.Kit, ""
+	}
+	if d.Collection != "" {
+		return "collection " + depColKey(d), ""
+	}
 	if d.URL != "" {
 		if redactURL(d.URL) != d.URL {
 			if dw.secretURLs == nil {
@@ -276,6 +289,85 @@ func (dw *depWalk) identityOf(d Dep, origDir string) (id, rel string) {
 	}
 	rel = dw.relToRoot(filepath.Join(origDir, filepath.FromSlash(d.Path)))
 	return "path " + foldPath(rel), rel
+}
+
+func collectionSubpath(d Dep) string {
+	if d.Path != "" {
+		return path.Clean(d.Path)
+	}
+	return d.Name
+}
+
+func depColKey(d Dep) string {
+	if d.Collection == "" {
+		return ""
+	}
+	return d.Collection + ":" + collectionSubpath(d)
+}
+
+func depFrom(d Dep) string {
+	if d.Kit != "" {
+		return "kit:" + d.Kit
+	}
+	if d.Collection != "" {
+		return depColKey(d)
+	}
+	return cmp.Or(d.Path, d.URL)
+}
+
+func (dw *depWalk) buildCollections(grantMan *Manifest) map[string]string {
+	out := map[string]string{}
+	if grantMan != nil {
+		for _, c := range grantMan.Collections {
+			p := filepath.FromSlash(c.Path)
+			if !filepath.IsAbs(p) {
+				p = filepath.Join(dw.wsRoot, p)
+			}
+			out[c.Name] = filepath.Clean(p)
+		}
+	}
+	for k, v := range dw.s.cfg.Collections {
+		out[k] = v
+	}
+	return out
+}
+
+func (dw *depWalk) kitRootDir() string {
+	if dir := dw.collections["kits"]; dir != "" {
+		return dir
+	}
+	return dw.s.kitsDir()
+}
+
+func (dw *depWalk) collectionRootDir(name string) string {
+	if dir := dw.collections[name]; dir != "" {
+		return dir
+	}
+	if name == "kits" {
+		return dw.s.kitsDir()
+	}
+	return ""
+}
+
+func (dw *depWalk) replacedKit(d Dep, origDir string) (Dep, string) {
+	seen := map[string]bool{}
+	for d.Kit != "" {
+		key := "kit:" + d.Kit
+		if seen[key] {
+			return d, origDir
+		}
+		i := slices.IndexFunc(dw.replace, func(r Dep) bool { return r.Name == key })
+		if i < 0 {
+			return d, origDir
+		}
+		seen[key] = true
+		r := dw.replace[i]
+		d = Dep{Name: d.Name, Path: r.Path, URL: r.URL, Hash: r.Hash, Source: r.Source, Version: r.Version, Kit: r.Kit, Collection: r.Collection, Field: d.Field}
+		if d.Path != "" && d.Collection == "" {
+			origDir = dw.wsRoot
+		}
+	}
+	return d, origDir
 }
 
 // canonicalID is `<name made an identifier>_<8 hex of SHA-256 over key>`.
@@ -327,6 +419,12 @@ func cidOf(p *depPkg) string {
 	if strings.HasPrefix(p.identity, "url ") {
 		return urlCID(strings.Fields(p.identity)[1])
 	}
+	if p.kit != "" {
+		return canonicalID(p.man.Name, "kit:"+p.kit)
+	}
+	if p.collection != "" {
+		return canonicalID(p.man.Name, "collection:"+p.collection)
+	}
 	return canonicalID(p.man.Name, foldPath(p.rel))
 }
 
@@ -339,6 +437,9 @@ func (dw *depWalk) walk(man *Manifest, origDir string) map[string]*depPkg {
 	// so they bind whenever the package is checked.
 	for _, d := range append(slices.Clone(man.Deps), man.TestDeps...) {
 		origDir := manDir // a replace below changes it for its Dep alone
+		if d.Kit != "" {
+			d, origDir = dw.replacedKit(d, origDir)
+		}
 		if d.Source != "" {
 			// A requirement for the version walk (deps_source.go); its
 			// local name is bound once the versions are chosen. A root
@@ -350,7 +451,7 @@ func (dw *depWalk) walk(man *Manifest, origDir string) map[string]*depPkg {
 				continue
 			}
 		}
-		if origDir == "" && d.Path != "" {
+		if origDir == "" && d.Path != "" && d.Collection == "" {
 			dw.diags = append(dw.diags, depFail(man, d.Field+".path", "invalid",
 				"dependency %s: a fetched package cannot name a path dependency (it has no directory to be relative to)", d.Name))
 			continue
@@ -393,7 +494,8 @@ func (dw *depWalk) walk(man *Manifest, origDir string) map[string]*depPkg {
 				strings.Join(append(chain, d.Name), " -> ")))
 			continue
 		}
-		p = &depPkg{name: d.Name, names: []string{d.Name}, identity: id, rel: rel, from: cmp.Or(d.Path, d.URL),
+		p = &depPkg{name: d.Name, names: []string{d.Name}, identity: id, rel: rel,
+			kit: d.Kit, collection: depColKey(d), from: depFrom(d),
 			parent: dw.owner(), viaMan: man, via: d.Field}
 		if !dw.source(p, d, man, origDir) {
 			continue
@@ -488,18 +590,29 @@ func (dw *depWalk) source(p *depPkg, d Dep, man *Manifest, origDir string) bool 
 			// A vendored fetched package is still fetched: no directory
 			// its path dependencies could be relative to.
 			p.origDir = ""
-			if p.rel != "" {
+			switch {
+			case p.rel != "":
 				p.origDir = filepath.Join(dw.wsRoot, filepath.FromSlash(p.rel))
+			case p.kit != "":
+				if kr := dw.kitRootDir(); kr != "" {
+					p.origDir = filepath.Join(kr, p.kit)
+				}
+			case p.collection != "":
+				if col, sub, ok := strings.Cut(p.collection, ":"); ok {
+					if cr := dw.collectionRootDir(col); cr != "" {
+						p.origDir = filepath.Join(cr, filepath.FromSlash(sub))
+					}
+				}
 			}
 			p.tree = w.diskTree(dir, "vendor/"+e.cid+"/")
 			p.tree.sitePrefix = p.tree.prefix
 			return true
 		}
-		if !dw.vindex.empty() && !(d.Path != "" && dw.ws != nil && dw.ws.isMember(filepath.Join(origDir, filepath.FromSlash(d.Path)))) {
+		if !dw.vindex.empty() && !(d.Path != "" && d.Collection == "" && dw.ws != nil && dw.ws.isMember(filepath.Join(origDir, filepath.FromSlash(d.Path)))) {
 			// Never silent: the index is the vendored build
 			// list, and this dependency is not in it (a workspace member
 			// never is).
-			dw.note("note: vendor/index.txt has no line for dependency %s, so it is read from %s; run mk vendor", d.Name, redactURL(cmp.Or(d.Path, d.URL)))
+			dw.note("note: vendor/index.txt has no line for dependency %s, so it is read from %s; run mk vendor", d.Name, redactURL(depFrom(d)))
 		}
 		if dw.vindex.empty() {
 			// The older layout: vendor/<name>, with a note.
@@ -525,6 +638,47 @@ func (dw *depWalk) source(p *depPkg, d Dep, man *Manifest, origDir string) bool 
 				return true
 			}
 		}
+	}
+	if d.Kit != "" {
+		kitsRoot := dw.kitRootDir()
+		if kitsRoot == "" {
+			dw.diags = append(dw.diags, depFail(man, d.Field+".kit", "invalid",
+				"dependency %s: kit %q could not be found (no kits/ directory beside mk, and MK_KITS is not set; run mk kits to inspect)", d.Name, d.Kit))
+			return false
+		}
+		dir := filepath.Join(kitsRoot, d.Kit)
+		if fi, err := os.Stat(dir); err != nil || !fi.IsDir() || !hasManifest(dir) {
+			dw.diags = append(dw.diags, depFail(man, d.Field+".kit", "invalid",
+				"dependency %s: kit %q was not found in %s (run mk kits to list available kits, or set MK_KITS)", d.Name, d.Kit, kitsRoot))
+			return false
+		}
+		p.osDir, p.origDir = dir, dir
+		pfx := "kit/" + d.Kit + "/"
+		p.tree = w.diskTree(dir, pfx)
+		p.tree.sitePrefix = pfx
+		return true
+	}
+	if d.Collection != "" {
+		colRoot := dw.collectionRootDir(d.Collection)
+		if colRoot == "" {
+			dw.diags = append(dw.diags, depFail(man, d.Field+".collection", "invalid",
+				"dependency %s: collection %q is not defined (add pkg.Collection(name: %q, path: \"...\") to pkg.mk, pass --collection %s=<dir>, or set MK_COLLECTIONS)",
+				d.Name, d.Collection, d.Collection, d.Collection))
+			return false
+		}
+		sub := collectionSubpath(d)
+		dir := filepath.Join(colRoot, filepath.FromSlash(sub))
+		if fi, err := os.Stat(dir); err != nil || !fi.IsDir() || !hasManifest(dir) {
+			dw.diags = append(dw.diags, depFail(man, d.Field, "invalid",
+				"dependency %s: %s:%s (%s) is not a package directory (a directory holding pkg.mk)",
+				d.Name, d.Collection, sub, dir))
+			return false
+		}
+		p.osDir, p.origDir = dir, dir
+		pfx := "collection/" + d.Collection + "/" + sub + "/"
+		p.tree = w.diskTree(dir, pfx)
+		p.tree.sitePrefix = pfx
+		return true
 	}
 	if d.Path != "" {
 		dir := filepath.Join(origDir, filepath.FromSlash(d.Path))

@@ -14,6 +14,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -25,8 +26,9 @@ import (
 )
 
 func init() {
-	register(command{"new", "new     <name>   a package <name>/ with pkg.mk and src/main.mk", runNew})
-	register(command{"install", "install <short name> | <source>[@<version>] [--name n] [path]   add a dependency", runInstall})
+	register(command{"new", "new     [--lib] <name>   a package <name>/ with pkg.mk and src/main.mk (or <name>.mk)", runNew})
+	register(command{"install", "install [--test] [--kit] [--name n] <spec> [path]   add a dependency", runInstall})
+	register(command{"kits", "kits    [--json]   list first-party kits bundled with the toolchain", runKits})
 	register(command{"remove", "remove  <name> [path]   remove a dependency and its pkg.sum lines", runRemove})
 	register(command{"update", "update  [name] [--dry-run] [path]   raise requirements to the newest tag of their major", runUpdate})
 	register(command{"tree", "tree    [path]   the build list as a tree", runTree})
@@ -34,12 +36,14 @@ func init() {
 }
 
 func runNew(args []string, stdout, stderr io.Writer) int {
+	var lib bool
 	fs := newFlagSet("new", stderr, nil)
+	fs.BoolVar(&lib, "lib", false, "create a library package (no bin)")
 	if err := fs.Parse(args); err != nil {
 		return usageErr(stderr, fs, err)
 	}
 	if fs.NArg() != 1 {
-		fmt.Fprintln(stderr, "usage: mk new <name>")
+		fmt.Fprintln(stderr, "usage: mk new [--lib] <name>")
 		return 2
 	}
 	wd, err := os.Getwd()
@@ -47,11 +51,57 @@ func runNew(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "mk new: %v\n", err)
 		return 1
 	}
-	dir, err := driver.NewPackage(wd, fs.Arg(0), driver.MinorOf(driver.Release))
+	var dir string
+	if lib {
+		dir, err = driver.NewLibraryPackage(wd, fs.Arg(0), driver.MinorOf(driver.Release))
+	} else {
+		dir, err = driver.NewPackage(wd, fs.Arg(0), driver.MinorOf(driver.Release))
+	}
 	if err != nil {
 		return pkgFail(stderr, "new", err)
 	}
 	fmt.Fprintf(stdout, "created %s\n", dir)
+	return 0
+}
+
+func runKits(args []string, stdout, stderr io.Writer) int {
+	var cf compileFlags
+	fs := newFlagSet("kits", stderr, &cf)
+	if _, _, err := parseArgs(fs, args, false); err != nil {
+		return usageErr(stderr, fs, err)
+	}
+	cfg, ok := cf.config("", stderr)
+	if !ok {
+		return 2
+	}
+	kits, err := driver.ListKits(cfg)
+	if err != nil {
+		return pkgFail(stderr, "kits", err)
+	}
+	if cf.json {
+		b, err := json.MarshalIndent(kits, "", "  ")
+		if err != nil {
+			fmt.Fprintf(stderr, "mk kits: %v\n", err)
+			return 1
+		}
+		fmt.Fprintln(stdout, string(b))
+		return 0
+	}
+	if len(kits) == 0 {
+		fmt.Fprintln(stdout, "no kits found (set MK_KITS or install a release bundle)")
+		return 0
+	}
+	for _, k := range kits {
+		detail := k.Kind
+		if k.Version != "" {
+			detail += " " + k.Version + " " + k.Source
+		}
+		if k.Summary != "" {
+			fmt.Fprintf(stdout, "%-12s  %-14s  %s\n", k.Name, detail, k.Summary)
+		} else {
+			fmt.Fprintf(stdout, "%-12s  %s\n", k.Name, detail)
+		}
+	}
 	return 0
 }
 
@@ -137,13 +187,16 @@ func pkgDone(res driver.PkgResult, cf *compileFlags, stdout, stderr io.Writer) i
 
 func runInstall(args []string, stdout, stderr io.Writer) int {
 	var name string
+	var testDep, kitDep bool
 	s, pos, cf, st := pkgSession("install", args, 1, func(fs *flag.FlagSet) {
 		fs.StringVar(&name, "name", "", "the local name (default: the source's last element)")
+		fs.BoolVar(&testDep, "test", false, "add to test_deps instead of deps")
+		fs.BoolVar(&kitDep, "kit", false, "install from the toolchain's kits/ directory")
 	}, stderr)
 	if s == nil {
 		return st
 	}
-	res, err := s.Install(pos[0], driver.PkgOptions{Name: name})
+	res, err := s.Install(pos[0], driver.PkgOptions{Name: name, Test: testDep, Kit: kitDep})
 	if err != nil {
 		return pkgFail(stderr, "install", err)
 	}
