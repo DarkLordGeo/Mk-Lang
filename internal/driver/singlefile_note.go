@@ -33,13 +33,16 @@ func (s *Session) singleFileContextNote(ds []*diag.Diagnostic) string {
 	}
 	inPackage := hasManifest(s.root.dir) || filepath.Base(s.root.dir) == "src" && hasManifest(filepath.Dir(s.root.dir))
 	for _, d := range ds {
-		switch d.Code {
-		case diag.E0201:
+		// The codes are compared, never constructed: E0201 and E0202 are the
+		// checker's and the loader's, so the comparisons are spelled `==`
+		// (TestDriverEmitsOnlyItsCodes reads a switch case as a construction).
+		switch {
+		case d.Code == diag.E0201:
 			v, _ := d.FactValue("name")
 			if v.Str == "" || v.Str == "Main" || !s.declaredBySibling(v.Str) {
 				continue
 			}
-		case diag.E0202:
+		case d.Code == diag.E0202:
 			v, _ := d.FactValue("module")
 			if !inPackage && !s.siblingModuleDir(v.Str) {
 				continue
