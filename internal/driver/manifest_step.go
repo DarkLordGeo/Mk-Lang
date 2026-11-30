@@ -206,7 +206,7 @@ func (m *Manifest) walkSkipped() []string {
 		return nil
 	}
 	out := append(m.selectedDirs(), "vendor")
-	return append(out, m.inTreeDeps()...)
+	return append(append(out, m.inTreeDeps()...), m.extraSkip...)
 }
 
 // selectedDirs is every directory any target selection names.

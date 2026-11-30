@@ -2,14 +2,18 @@
 // may live beside it, in vendor/ or only in the module cache.
 //
 // What: the dependency view: manifestDeps reads pkg.mk lexically, vendorIndexOf
-// reads vendor/index.txt, and materializeDeps writes fetched dependency files
-// read-only under `<cache>/lsp/deps/`.
+// reads vendor/index.txt, materializeDeps writes fetched dependency files
+// read-only under `<cache>/lsp/deps/` and maps the rest, and srcDirOf maps a
+// prefix the driver names (Session.SourceDirs) to its real directory.
 //
 // How: a check's SourceMap holds every dependency file it loaded: a path
 // dependency's under its relative path, a vendored one's under
 // `vendor/<canonical id>/` (`vendor/<name>/` in the older layout), a fetched
 // one's under `<canonical id>@<12 hex>/`, which exists only in memory, so it
-// is written out. No driver export is needed.
+// is written out. A kit or a collection package, the user's own editable
+// code, is never copied: its prefix is a real relative path, or `<8 hex>@dir/`,
+// which Session.SourceDirs maps to its directory, and Session.DepDirs gives
+// the directory of a kit or collection dependency by local name.
 
 package lsp
 
@@ -24,6 +28,7 @@ import (
 	"strconv"
 	"strings"
 
+	"mk/internal/driver"
 	"mk/internal/source"
 )
 
@@ -47,11 +52,15 @@ func isFetchedPath(p string) bool {
 // materializeDeps records the root's dependency files of a check, writes
 // the fetched ones, and maps each dependency name to the directory of its
 // root module. Worker only.
-func (s *Server) materializeDeps(r *root, sm *source.SourceMap) {
+func (s *Server) materializeDeps(r *root, sm *source.SourceMap, sess *driver.Session) {
 	if sm == nil || r.file != "" {
 		return
 	}
-	r.depFiles, r.depDirs = nil, map[string]string{}
+	r.depFiles, r.depDirs, r.srcDirs = nil, map[string]string{}, nil
+	var driverDirs map[string]string
+	if sess != nil {
+		r.srcDirs, driverDirs = sess.SourceDirs(), sess.DepDirs()
+	}
 	var firsts []string // the fetched trees' first segments
 	for _, f := range sm.Files() {
 		p := f.Path
@@ -60,6 +69,9 @@ func (s *Server) materializeDeps(r *root, sm *source.SourceMap) {
 		}
 		var osPath string
 		switch {
+		case s.srcDirOf(r, p) != "":
+			// A dependency whose prefix names no real path, read in place.
+			osPath = s.srcDirOf(r, p)
 		case isFetchedPath(p):
 			dir := s.depsDirOf(r)
 			if dir == "" {
@@ -87,7 +99,16 @@ func (s *Server) materializeDeps(r *root, sm *source.SourceMap) {
 	index := vendorIndexOf(r.dir)
 	urls := s.manifestDepArg(r, "url")
 	sources, versions := s.manifestDepArg(r, "source"), s.manifestDepArg(r, "version")
+	kits, cols := s.manifestDepArg(r, "kit"), s.manifestDepArg(r, "collection")
 	for name, rel := range s.manifestDeps(r) {
+		if kits[name] != "" || cols[name] != "" {
+			// A kit or a collection package: its directory is the driver's, since a
+			// collection's root is in --collection and MK_COLLECTIONS, not in pkg.mk.
+			if d := driverDirs[name]; d != "" {
+				r.depDirs[name] = d
+			}
+			continue
+		}
 		if src := sources[name]; src != "" {
 			// A source package: vendor/<canonical id> through
 			// the index, else its fetched tree `<canonical id>@<hash>/`.
@@ -319,4 +340,19 @@ func (s *Server) searchModule(r *root, mod string, pred func(decl) bool) []hit {
 		}
 	}
 	return out
+}
+
+// srcDirOf is the file a SourceMap path names when it starts with a prefix of
+// r.srcDirs, else "".
+func (s *Server) srcDirOf(r *root, p string) string {
+	best := ""
+	for prefix := range r.srcDirs {
+		if strings.HasPrefix(p, prefix) && len(prefix) > len(best) {
+			best = prefix
+		}
+	}
+	if best == "" {
+		return ""
+	}
+	return filepath.Join(r.srcDirs[best], filepath.FromSlash(strings.TrimPrefix(p, best)))
 }

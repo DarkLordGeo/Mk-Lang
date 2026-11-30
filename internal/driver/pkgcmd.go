@@ -2,11 +2,12 @@
 // a person would and leave pkg.sum consistent, without the user editing
 // either by hand.
 //
-// What: the package commands mk new, install, remove, update, tree and why
-// (NewPackage, Session.Install, Remove, Update, Tree, Why), with the seed
+// What: the package commands mk new, remove, update, tree and why
+// (NewPackage, Session.Remove, Update, Tree, Why), with the seed
 // directory, version selection (tagVersions, newestWithin) and the
-// recheck that follows an edit. mk query perimeter is deps_grants.go, mk
-// vendor vendor.go.
+// recheck that follows an edit. mk install, mk new --lib and mk kits are
+// pkgcmd_install.go's; mk query perimeter is deps_grants.go, mk vendor
+// vendor.go.
 //
 // How: each command edits pkg.mk through manifest_edit.go, so only the
 // edited list changes, then checks the package, which records the pkg.sum
@@ -21,7 +22,6 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"path"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -81,6 +81,8 @@ func MinorOf(version string) string {
 type PkgOptions struct {
 	Name   string // mk install --name
 	DryRun bool   // mk update --dry-run
+	Test   bool   // mk install --test
+	Kit    bool   // mk install --kit
 }
 
 // PkgResult is what a package command did: lines for the user, and the
@@ -214,137 +216,6 @@ func (s *Session) pastVendor() []string {
 		return nil
 	}
 	return []string{"note: vendor/ was not changed; run mk vendor"}
-}
-
-// Install is mk install <short name> | <source>[@<version>]: a Dep added to
-// deps, its pkg.sum lines written by the check that follows, and the grants
-// it needs printed (never added).
-func (s *Session) Install(spec string, opt PkgOptions) (PkgResult, error) {
-	var res PkgResult
-	if s.root.kind != rootPackage {
-		return res, usagef("mk install needs a package (a directory holding pkg.mk)")
-	}
-	res.Lines = append(res.Lines, s.pastVendor()...)
-	src, ver, hasAt := strings.Cut(spec, "@")
-	var v semver
-	var seeded *seedLine
-	if !hasAt && !strings.ContainsAny(src, "./") {
-		seed, err := readSeed()
-		if err != nil {
-			return res, err
-		}
-		for i := range seed {
-			if seed[i].short == src {
-				seeded = &seed[i]
-			}
-		}
-		if seeded == nil {
-			return res, usagef("mk install: %s is no first-party package of this toolchain's seed, and no source (host/path)", src)
-		}
-		src = seeded.source
-		v, _ = parseSemver(seeded.version)
-		if opt.Name == "" {
-			opt.Name = seeded.short
-		}
-	} else {
-		if err := checkSource(src); err != nil {
-			return res, usagef("mk install: %v", err)
-		}
-		parts := strings.Split(ver, ".")
-		switch {
-		case hasAt && len(parts) == 3:
-			pv, ok := parseSemver(ver)
-			if !ok {
-				return res, usagef("mk install: %q is not a version X.Y.Z", ver)
-			}
-			v = pv
-		default:
-			var want semver
-			n := 0
-			if hasAt {
-				pv, ok := parseSemver(ver + strings.Repeat(".0", 3-len(parts)))
-				if !ok || len(parts) > 2 {
-					return res, usagef("mk install: %q is not X, X.Y or X.Y.Z", ver)
-				}
-				want, n = pv, len(parts)
-			}
-			vs, err := s.tagVersions(src, false)
-			if err != nil {
-				return res, err
-			}
-			nv, ok := newestWithin(vs, n, want)
-			if !ok {
-				return res, &fetch.Error{Reason: "no-version", Msg: fmt.Sprintf("%s has no release tag%s", src, cond(hasAt, " within "+ver, ""))}
-			}
-			v = nv
-		}
-	}
-	name := cmp.Or(opt.Name, identifierOf(path.Base(src)))
-	if !validDepName(name) {
-		return res, usagef("mk install: %q is not a local name; choose one with --name", name)
-	}
-	e, err := openManifest(s.root.dir)
-	if err != nil {
-		return res, err
-	}
-	if field, _, _, err := e.depElem(name); err != nil {
-		return res, err
-	} else if field != "" {
-		return res, usagef("mk install: the name %s is already used in %s; choose another with --name", name, field)
-	}
-	dep := "pkg.Dep(name: " + mkQuote(name) + ", source: " + mkQuote(src) + ", version: " + mkQuote(v.String()) + ")"
-	if err := e.add("deps", dep); err != nil {
-		return res, err
-	}
-	// The edited manifest checks before anything is written,
-	// and a check that cannot fetch the new version puts pkg.mk and
-	// pkg.sum back as they were, with no "added" line.
-	if _, err := e.finish(s.cfg, true); err != nil {
-		return res, err
-	}
-	ws := s.root.dir
-	if wsi, _ := s.workspaceDir(); wsi != "" {
-		ws = wsi
-	}
-	restore := snapshotFiles(e.path, filepath.Join(ws, sumFile))
-	if seeded != nil {
-		// The seed's line goes into pkg.sum first, so the check reads the
-		// seed's tree and fetches nothing.
-		sum, err := readPkgSum(ws)
-		if err != nil {
-			return res, err
-		}
-		l := sumLine{Source: src, Version: v.String(), Commit: seeded.commit, Hash: seeded.hash}
-		if reason, old := sum.check(l); reason != "" {
-			return res, &fetch.Error{Reason: reason, Msg: fmt.Sprintf("pkg.sum records %s for %s %s, the seed %s", old.Hash, src, v.Tag(), l.Hash)}
-		}
-		if sum.add(l) {
-			if err := writePkgSum(ws, sum); err != nil {
-				return res, err
-			}
-		}
-	}
-	if _, err := e.finish(s.cfg, false); err != nil {
-		restore()
-		return res, err
-	}
-	_, r, err := s.recheck()
-	if err != nil {
-		restore()
-		return res, err
-	}
-	res.Check = r
-	if fetchFailed(r) {
-		restore()
-		return res, nil
-	}
-	res.Lines = append(res.Lines, fmt.Sprintf("added %s (%s %s)", name, src, v.Tag()))
-	for _, d := range r.Report.Diags {
-		if d.Diag.Code.String() == "E0215" {
-			res.Lines = append(res.Lines, "needs a grant: "+d.Diag.Message)
-		}
-	}
-	return res, nil
 }
 
 // snapshotFiles reads each path, and returns the function that puts every
@@ -619,14 +490,16 @@ func lineDiff(what string, a, b []string) []string {
 	return out
 }
 
-// display is a package as a reader sees it: `name (source vX.Y.Z)`, or
-// `name (path)` for a path package.
+// display is a package as a reader sees it: `name (source vX.Y.Z)`,
+// `name (kit:web)`, `name (team:units)`, or `name (path)` for a path package.
 func (p *depPkg) display(name string) string {
 	switch {
 	case p.version != "":
 		return name + " (" + p.source + " v" + p.version + ")"
 	case p.fetched():
 		return name + " (" + redactURL(p.grantSource()) + ")"
+	case p.key != "":
+		return name + " (" + p.key + ")"
 	}
 	return name + " (" + p.rel + ")"
 }
@@ -696,7 +569,9 @@ func (s *Session) Why(target string) (PkgResult, error) {
 		return res, usagef("mk why: the package does not check far enough to answer")
 	}
 	match := func(p *depPkg) bool {
-		return p.source == target || p.grantSource() == target || p.rel == target || slices.Contains(p.names, target)
+		return p.source == target || p.grantSource() == target || p.rel == target ||
+			(p.key != "" && (p.key == target || p.key == "kit:"+target)) ||
+			slices.Contains(p.names, target)
 	}
 	var found *depPkg
 	var walk func(man *Manifest, local map[string]*depPkg, chain []string, on map[*depPkg]bool)

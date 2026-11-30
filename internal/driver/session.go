@@ -366,6 +366,9 @@ func (s *Session) runCheck() Result {
 	for _, n := range s.manifestNotes() {
 		p.notes = append(p.notes, localizeText(n, s.displayNames(nil)))
 	}
+	if note := s.singleFileContextNote(p.diags); note != "" {
+		p.notes = append(p.notes, note)
+	}
 	return p.result(w, s.cfg.MaxDiags)
 }
 

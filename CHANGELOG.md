@@ -2,6 +2,17 @@
 
 Every user-visible change to Mk, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/). What a 0.x release may change, at each stability level, is in [stability](doc/std/README.md#9-stability).
 
+## 0.8.0 (2026-11-30)
+
+### Packages
+
+- First-party kits ship in the release bundle as `kits/` beside `bin/`, and a project depends on one by name, offline: `pkg.Dep(name: "web", kit: "web")`. `mk kits` lists them, `mk install --kit web` adds one, and `MK_KITS` names another directory. A kit has no version and no `pkg.sum` line; `mk install web` still takes the toolchain's seed first, when it has the name. [Kits and named collections](doc/packages.md#kits-and-named-collections)
+- A named collection is a directory of packages that several projects share, the way Odin's `-collection` is: `pkg.Package(collections: [pkg.Collection(name: "team", path: "../libs")])`, `--collection team=../libs` (repeatable, on every command that reads a package) or `MK_COLLECTIONS=team=../libs`, and `pkg.Dep(name: "units", collection: "team")` or `mk install team:units`. The flag beats the variable, which beats the manifest. A package fetched by `source` or `url` may not name a collection.
+- A package in the kits directory or a collection root is one package by its directory, `kit:web` or `team:units`, however a `Dep` reaches it: `kit`, `collection` or a `path` such as `../common` from a sibling. It is that key in `vendor/index.txt`, so a vendored project builds with `--offline --locked` after it moves to a machine with no collection directory. A `kit:<name>` entry in `replace` redirects a kit to a checkout.
+- `mk new --lib <name>` writes a library with no bin. `mk install ./dir` adds a `path` dependency, named by the package's manifest name and relative to the package's directory; `mk install --test` adds to `test_deps`; `mk install <short name>` falls back from the seed to the kits directory, and never reads a bare name as a directory (write `./name`).
+- When a single-file check (`mk check a.mk`) fails because a sibling file declares the unknown name, or the file's package has dependencies it ignored, a note says so and suggests `mk check .`.
+- `std.pkg` gains `Package.collections`, `Collection`, `Dep.kit` and `Dep.collection`; a manifest that leaves them out is unchanged.
+
 ## 0.7.1 (2026-11-27)
 
 - The `notes` dogfood builds from a fresh checkout with its bundled SQLite 3.54.1 amalgamation. The Dogfoods overview now lists the correct count of 21 programs.

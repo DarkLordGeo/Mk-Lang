@@ -228,15 +228,16 @@ func parseArgs(fs *flag.FlagSet, args []string, allowRest bool) (path string, re
 
 // compileFlags are the flags every compiling command shares.
 type compileFlags struct {
-	json     bool
-	maxDiags int
-	target   string
-	llvm     string
-	jobs     int
-	timings  bool
-	noCache  bool
-	offline  bool
-	locked   bool
+	json        bool
+	maxDiags    int
+	target      string
+	llvm        string
+	jobs        int
+	timings     bool
+	noCache     bool
+	offline     bool
+	locked      bool
+	collections map[string]string
 }
 
 func newFlagSet(name string, stderr io.Writer, cf *compileFlags) *flag.FlagSet {
@@ -252,6 +253,17 @@ func newFlagSet(name string, stderr io.Writer, cf *compileFlags) *flag.FlagSet {
 		fs.BoolVar(&cf.noCache, "no-cache", false, "run every stage and write nothing to the cache")
 		fs.BoolVar(&cf.offline, "offline", false, "never fetch: url dependencies come from the cache or vendor/ (or MK_OFFLINE=1)")
 		fs.BoolVar(&cf.locked, "locked", false, "refuse a dependency version pkg.sum has no line for (E0202 sum-missing), and never write pkg.sum")
+		fs.Func("collection", "map a named collection to a directory, `name=dir`; repeatable", func(v string) error {
+			col, dir, ok := strings.Cut(v, "=")
+			if !ok || col == "" || dir == "" {
+				return fmt.Errorf("collection %q must be name=dir", v)
+			}
+			if cf.collections == nil {
+				cf.collections = map[string]string{}
+			}
+			cf.collections[col] = dir
+			return nil
+		})
 	}
 	return fs
 }
@@ -260,7 +272,7 @@ func newFlagSet(name string, stderr io.Writer, cf *compileFlags) *flag.FlagSet {
 func (cf *compileFlags) config(path string, stderr io.Writer) (driver.Config, bool) {
 	// GenView: the commands that check a package write its gen/ views (E0904).
 	// CacheDir: the per-user cache (cache.go userCacheDir).
-	cfg := driver.Config{Root: path, Jobs: cf.jobs, NoCache: cf.noCache, Offline: cf.offline, Locked: cf.locked, LLVMDir: cf.llvm, GenView: true, CacheDir: userCacheDir()}
+	cfg := driver.Config{Root: path, Jobs: cf.jobs, NoCache: cf.noCache, Offline: cf.offline, Locked: cf.locked, LLVMDir: cf.llvm, GenView: true, CacheDir: userCacheDir(), Collections: cf.collections}
 	if cf.target != "" {
 		t, names, ok := driver.TargetNamed(cf.target)
 		if !ok {

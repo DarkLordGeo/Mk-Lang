@@ -4,7 +4,8 @@
 //
 // What: runBuild and buildArchive (the `build` subcommand), mkFacts,
 // llvmMajor, checkMk and mkReports (what the mk and clang say they are),
-// addTree and releaseNotes.
+// addTree, kitsEntries (kits/, from the repository's kits directory) and
+// releaseNotes.
 //
 // How: the host's archive is made from an mk built with -trimpath and an
 // LLVM release directory; the mk's version must be -version and its
@@ -41,6 +42,7 @@ type buildJob struct {
 	LLVMLicense string // LLVM's licence file (LICENSE.TXT of the release)
 	Doc         string // a directory copied to doc/; "" means the reference from Repo
 	Repo        string // the repository root, for the reference
+	Kits        string // a directory of first-party kits for kits/; "" uses <repo>/kits if present, "none" omits
 	Seed        string // a directory copied to seed/ (the seed command's output); "" for none
 	Commit      string // mk's commit; "" reads it from mk's build information
 	// LLVMLib keeps llvm-lib in a Windows bundle. lld-link's /lib mode
@@ -66,6 +68,7 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 	fs.StringVar(&j.Changelog, "changelog", "", "the release notes (default <repo>/CHANGELOG.md)")
 	fs.StringVar(&j.Doc, "doc", "", "a directory for doc/ (default: <repo>/doc/**/*.md and std's generated documentation)")
 	fs.StringVar(&j.Repo, "repo", ".", "the repository root")
+	fs.StringVar(&j.Kits, "kits", "", "a directory of first-party kits for kits/ (default: <repo>/kits when present; \"none\" to omit)")
 	fs.StringVar(&j.Seed, "seed", "", "a directory for seed/")
 	fs.StringVar(&j.Commit, "commit", "", "mk's commit (default: mk's VCS stamp)")
 	fs.BoolVar(&j.LLVMLib, "llvm-lib", false, "keep llvm-lib in a Windows bundle")
@@ -252,6 +255,26 @@ func buildArchive(j buildJob) (string, int64, error) {
 			return "", 0, err
 		}
 	}
+	if j.Kits != "none" {
+		kitsDir := j.Kits
+		if kitsDir == "" && j.Repo != "" {
+			cand := filepath.Join(j.Repo, "kits")
+			if fi, err := os.Stat(cand); err == nil && fi.IsDir() {
+				kitsDir = cand
+			}
+		} else if kitsDir != "" {
+			if fi, err := os.Stat(kitsDir); err != nil || !fi.IsDir() {
+				return "", 0, fmt.Errorf("kits (-kits): %s is not a directory", kitsDir)
+			}
+		}
+		if kitsDir != "" {
+			ke, err := kitsEntries(kitsDir)
+			if err != nil {
+				return "", 0, err
+			}
+			entries = append(entries, ke...)
+		}
+	}
 	notes, err := releaseNotes(j.Version, commit, host, llvmVersion, strings.TrimSpace(strings.SplitN(line, "\n", 2)[0]), llvmFiles)
 	if err != nil {
 		return "", 0, err
@@ -281,6 +304,38 @@ func buildArchive(j buildJob) (string, int64, error) {
 		return "", 0, err
 	}
 	return out, fi.Size(), nil
+}
+
+// kitsEntries collects every kit directory (<kitsDir>/<name>/pkg.mk) as
+// sorted archive entries under kits/<name>/, filtering build/cache outputs
+// with kitTree so two builds produce identical bytes.
+func kitsEntries(kitsDir string) ([]release.Entry, error) {
+	des, err := os.ReadDir(kitsDir)
+	if err != nil {
+		return nil, err
+	}
+	var out []release.Entry
+	for _, de := range des {
+		if !de.IsDir() {
+			continue
+		}
+		dir := filepath.Join(kitsDir, de.Name())
+		if fi, err := os.Stat(filepath.Join(dir, "pkg.mk")); err != nil || !fi.Mode().IsRegular() {
+			continue
+		}
+		tr, err := kitTree(dir)
+		if err != nil {
+			return nil, err
+		}
+		for _, f := range tr.Files {
+			out = append(out, release.Entry{
+				Name: path.Join("kits", de.Name(), f.Path),
+				Data: f.Data,
+			})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out, nil
 }
 
 // releaseNotes is RELEASE.txt: mk's version and commit, the host, LLVM's

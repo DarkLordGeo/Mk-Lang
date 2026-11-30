@@ -2,10 +2,10 @@
 // be checked and evaluated by the compiler itself before the build knows
 // its modules, dependencies or bins, and its errors must be reported alone.
 //
-// What: Manifest and its parts (Bin, TargetSel, CImport, Link), the field
+// What: Manifest and its parts (Bin, TargetSel, CImport, Link, Collection), the field
 // tables (manifestFields, manifestFieldsExt), and the manifest step
 // (manifestStep, newManifestStep, load, checkPkg, round, decode with its
-// readers for fields, strings, slices, bins, deps and links).
+// readers for fields, strings, slices, bins, deps, collections and links).
 //
 // How: std.pkg is checked once per session, alone; std/pkg.mk and pkg.mk
 // are one-file modules whose only binding is the implicit `pkg` for
@@ -58,11 +58,12 @@ type Manifest struct {
 	// packages granted unsafe code, the workspace's member directories and
 	// the sources replaced in the whole build. Members and Replace are
 	// read in the root manifest only.
-	Mk         string
-	TestDeps   []Dep
-	UnsafeDeps []string
-	Members    []string
-	Replace    []Dep
+	Mk          string
+	TestDeps    []Dep
+	UnsafeDeps  []string
+	Members     []string
+	Replace     []Dep
+	Collections []Collection
 	// Deferred are the fields with a non-empty value that this build does
 	// not support; each draws E0202. No field is deferred.
 	Deferred []string
@@ -78,6 +79,10 @@ type Manifest struct {
 	// binSrc is each bin's index in the value's list, parallel to Bins
 	// (which is in name order), so a bin's field path is bins[<index>].
 	binSrc []int
+	// extraSkip are the package-relative directories of resolved kit,
+	// collection and path packages that lie inside this package (deps_walk.go),
+	// where the module walk forms no module, as for inTreeDeps.
+	extraSkip []string
 }
 
 // Bin is one pkg.Bin. LinkScript and CPU are its link_script and cpu fields: ""
@@ -125,10 +130,13 @@ type AsmSource struct {
 // resolve to, for one target. Field is its field path, links[<index>].
 type Link struct{ Name, Kind, Path, Target, Field string }
 
-// Dep is one pkg.Dep: exactly one of Path, URL and Source set, Hash with
-// URL, Version exactly with Source (validateDeps). Field is its field path,
-// deps[<index>] (or test_deps[<index>], replace[<index>]).
-type Dep struct{ Name, Path, URL, Hash, Source, Version, Field string }
+// Dep is one pkg.Dep: exactly one of Path, URL, Source, Kit and Collection
+// set, Hash with URL, Version exactly with Source (validateDeps). Field is its
+// field path, deps[<index>] (or test_deps[<index>], replace[<index>]).
+type Dep struct{ Name, Path, URL, Hash, Source, Version, Kit, Collection, Field string }
+
+// Collection is one pkg.Collection: a named directory holding packages.
+type Collection struct{ Name, Path, Field string }
 
 // manifestFields is every field of pkg.Package, in the reference's order;
 // each is required. links is read by name (hasField), so a std.pkg
@@ -138,7 +146,7 @@ var manifestFields = []string{"name", "bins", "deps", "c_sources", "c_imports", 
 
 // manifestFieldsExt are the newest fields at the end of pkg.Package, read
 // by name (hasField) like links.
-var manifestFieldsExt = []string{"mk", "test_deps", "unsafe_deps", "members", "replace"}
+var manifestFieldsExt = []string{"mk", "test_deps", "unsafe_deps", "members", "replace", "collections"}
 
 // emptyListCanon is canon's text of an empty list, the field hash input of
 // a links field this std.pkg lacks.
@@ -709,6 +717,8 @@ func (d *manDecoder) fieldsExt(c cview, t types.TypeID) {
 			m.TestDeps = d.deps(c, off, ft, name)
 		case "replace":
 			m.Replace = d.deps(c, off, ft, name)
+		case "collections":
+			m.Collections = d.collections(c, off, ft, name)
 		case "unsafe_deps", "members":
 			var out []string
 			for i, e := range d.slice(c, off, ft) {
@@ -729,7 +739,7 @@ func (d *manDecoder) fieldsExt(c cview, t types.TypeID) {
 }
 
 // deps decodes a []pkg.Dep field called name at off, of type ft. A Dep's
-// source and version are read by name, so an older std.pkg gives "".
+// source, version, kit and collection are read by name, so an older std.pkg gives "".
 func (d *manDecoder) deps(c cview, off uint64, ft types.TypeID, name string) []Dep {
 	var out []Dep
 	dt := d.w.tab.Get(ft).Elem
@@ -739,12 +749,27 @@ func (d *manDecoder) deps(c cview, off uint64, ft types.TypeID, name string) []D
 		for _, f := range []struct {
 			name string
 			to   *string
-		}{{"path", &dep.Path}, {"url", &dep.URL}, {"hash", &dep.Hash}, {"source", &dep.Source}, {"version", &dep.Version}} {
+		}{{"path", &dep.Path}, {"url", &dep.URL}, {"hash", &dep.Hash}, {"source", &dep.Source}, {"version", &dep.Version}, {"kit", &dep.Kit}, {"collection", &dep.Collection}} {
 			if fo, ok := d.hasField(dt, f.name); ok {
 				*f.to = d.str(e, fo)
 			}
 		}
 		out = append(out, dep)
+	}
+	return out
+}
+
+// collections decodes a []pkg.Collection field called name at off, of type ft.
+func (d *manDecoder) collections(c cview, off uint64, ft types.TypeID, name string) []Collection {
+	var out []Collection
+	ct := d.w.tab.Get(ft).Elem
+	for i, e := range d.slice(c, off, ft) {
+		p := name + "[" + strconv.Itoa(i) + "]"
+		out = append(out, Collection{
+			Name:  d.text(e, ct, "name", p+".name"),
+			Path:  d.text(e, ct, "path", p+".path"),
+			Field: p,
+		})
 	}
 	return out
 }

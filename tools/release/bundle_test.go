@@ -331,3 +331,60 @@ func TestAddTreeLinkedRoot(t *testing.T) {
 		}
 	}
 }
+
+func TestBuildBundleKits(t *testing.T) {
+	j := testJob(t)
+	stdDocStub(t)
+	j.Repo = fakeRepo(t)
+	j.License = syntheticLicense(t)
+	kits := filepath.Join(j.Repo, "kits")
+	seedKit(t, kits, "web", "hello")
+	// Files under gen/ and compiled executables must be omitted by kitTree.
+	os.MkdirAll(filepath.Join(kits, "web", "gen", "x86_64-windows"), 0o755)
+	os.WriteFile(filepath.Join(kits, "web", "gen", "x86_64-windows", "gen.mk"), []byte("// generated\n"), 0o644)
+	os.WriteFile(filepath.Join(kits, "web", "examples", "a", "a.exe"), []byte("MZ\x90\x00exe"), 0o755)
+
+	var outs [2][]byte
+	var p string
+	for i := range outs {
+		j.Out = t.TempDir()
+		var err error
+		if p, _, err = buildArchive(j); err != nil {
+			t.Fatal(err)
+		}
+		outs[i], _ = os.ReadFile(p)
+	}
+	if !bytes.Equal(outs[0], outs[1]) {
+		t.Fatal("two bundle builds with kits/ differ")
+	}
+
+	host := release.HostOf(runtime.GOOS, runtime.GOARCH)
+	dest := filepath.Join(t.TempDir(), "x")
+	if err := release.Extract(p, dest, release.TopDir("0.3.0", host), release.Limits{}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dest, "kits", "web", "pkg.mk")); err != nil {
+		t.Errorf("bundle missing kits/web/pkg.mk: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dest, "kits", "web", "gen", "x86_64-windows", "gen.mk")); !os.IsNotExist(err) {
+		t.Error("bundle unexpectedly kept kits/web/gen/")
+	}
+	if _, err := os.Stat(filepath.Join(dest, "kits", "web", "examples", "a", "a.exe")); !os.IsNotExist(err) {
+		t.Error("bundle unexpectedly kept kits/web/examples/a/a.exe")
+	}
+
+	// -kits none omits kits/.
+	j.Kits = "none"
+	j.Out = t.TempDir()
+	p2, _, err := buildArchive(j)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dest2 := filepath.Join(t.TempDir(), "x2")
+	if err := release.Extract(p2, dest2, release.TopDir("0.3.0", host), release.Limits{}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dest2, "kits")); !os.IsNotExist(err) {
+		t.Error("-kits none still bundled kits/")
+	}
+}

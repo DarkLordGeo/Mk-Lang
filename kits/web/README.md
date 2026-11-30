@@ -4,7 +4,15 @@
 
 ## Depend on it
 
-`web` is a package of its own, in `kits/web` of the Mk repository. Name it in your manifest's `deps` with the path to a checkout, relative to the manifest ([dependencies](../../doc/packages.md)):
+From a release bundle (or a toolchain with `kits/` / `MK_KITS`), add `web` offline:
+
+```sh
+mk install --kit web
+```
+
+That adds `pkg.Dep(name: "web", kit: "web")` to `pkg.mk`.
+
+Or, from a checkout of the Mk repository, depend on `kits/web` by path relative to your manifest ([dependencies](../../doc/packages.md)):
 
 ```mk
 const Package = pkg.Package(

@@ -2,12 +2,13 @@
 // have value rules the type alone cannot state.
 //
 // What: validateManifestExt: `mk` is X.Y or X.Y.Z; `members` holds relative
-// directories inside the root; a `replace` entry names a source and gives
-// a path, or another source and version; an `unsafe_deps` entry is a
-// source or a local name. Each fault is E0202 with fact `manifest` and
+// directories inside the root; a `replace` entry names a source (or a
+// `kit:<name>`) and gives a path, or another source and version; an
+// `unsafe_deps` entry is a source or a local name; a `collections` entry
+// has a name of its own (not std, c, pkg, main or kit), once. Each fault is E0202 with fact `manifest` and
 // reason `invalid`.
 //
-// How: `members` and `replace` are read in the root manifest only: in
+// How: `members`, `replace` and `collections` are read in the root manifest only: in
 // another manifest they are ignored, with a note. A replace entry is a
 // pkg.Dep whose `name` holds the source it replaces (the struct has one
 // `source` field, so the replaced source takes the name's place):
@@ -48,10 +49,33 @@ func validateManifestExt(m *Manifest, t *srcTree, rootName string) ([]*diag.Diag
 		}
 	}
 	root := rootName == "main"
-	if !root && (len(m.Members) > 0 || len(m.Replace) > 0) {
-		notes = append(notes, fmt.Sprintf("note: %s: members and replace are read in the root manifest only; this package's are ignored (mk why repeats this)",
-			t.path("pkg.mk")))
+	if !root {
+		if len(m.Members) > 0 || len(m.Replace) > 0 {
+			notes = append(notes, fmt.Sprintf("note: %s: members and replace are read in the root manifest only; this package's are ignored (mk why repeats this)",
+				t.path("pkg.mk")))
+		}
+		if len(m.Collections) > 0 {
+			notes = append(notes, fmt.Sprintf("note: %s: collections is read in the root manifest only; this package's is ignored",
+				t.path("pkg.mk")))
+		}
 		return out, notes
+	}
+	colSeen := map[string]bool{}
+	for i, c := range m.Collections {
+		f := "collections[" + strconv.Itoa(i) + "]"
+		switch {
+		case !validDepName(c.Name):
+			out = append(out, depFail(m, f+".name", "invalid", "collection name %q is not one identifier", c.Name))
+		case slices.Contains(reservedSegments, c.Name):
+			out = append(out, depFail(m, f+".name", "invalid", "collection name %s is reserved (std, c and pkg are std's, C import's and the manifest's)", c.Name))
+		case c.Name == "main":
+			out = append(out, depFail(m, f+".name", "invalid", "collection name main is reserved"))
+		case c.Name == "kit":
+			out = append(out, depFail(m, f+".name", "invalid", "collection name kit is reserved for the toolchain's kits (the collection kits is their directory)"))
+		case colSeen[c.Name]:
+			out = append(out, depFail(m, f+".name", "invalid", "collection %s is listed twice", c.Name))
+		}
+		colSeen[c.Name] = true
 	}
 	seen := map[string]bool{}
 	for i, mem := range m.Members {
@@ -72,9 +96,12 @@ func validateManifestExt(m *Manifest, t *srcTree, rootName string) ([]*diag.Diag
 	replaced := map[string]bool{}
 	for i, r := range m.Replace {
 		f := "replace[" + strconv.Itoa(i) + "]"
-		if err := checkSource(r.Name); err != nil {
-			out = append(out, depFail(m, f+".name", "invalid", "a replace entry's name is the source it replaces: %v", err))
-		} else if replaced[r.Name] {
+		if !isKitReplaceName(r.Name) {
+			if err := checkSource(r.Name); err != nil {
+				out = append(out, depFail(m, f+".name", "invalid", "a replace entry's name is the source (or kit:<name>) it replaces: %v", err))
+			}
+		}
+		if replaced[r.Name] {
 			// Two entries would take one source to two identities: E0202
 			// replace (doc/packages.md).
 			out = append(out, depFail(m, f+".name", "replace", "source %s is replaced twice, so it would reach two identities; keep one replace entry for it", r.Name))
@@ -92,6 +119,8 @@ func validateManifestExt(m *Manifest, t *srcTree, rootName string) ([]*diag.Diag
 	for _, r := range m.Replace {
 		if r.Source != "" && r.Source != r.Name {
 			next[r.Name] = r.Source
+		} else if r.Kit != "" && "kit:"+r.Kit != r.Name {
+			next[r.Name] = "kit:" + r.Kit
 		}
 	}
 	for i, r := range m.Replace {
@@ -112,4 +141,9 @@ func validateManifestExt(m *Manifest, t *srcTree, rootName string) ([]*diag.Diag
 		}
 	}
 	return out, notes
+}
+
+func isKitReplaceName(name string) bool {
+	k, ok := strings.CutPrefix(name, "kit:")
+	return ok && validDepName(k)
 }

@@ -260,7 +260,7 @@ func (s *Session) perimeter() []PerimeterEntry {
 			Fetched: p.fetched(), Asks: asksOf(cmp.Or(p.wholeMan, p.man))}
 		slices.Sort(e.Names)
 		if !e.Fetched {
-			e.Source = p.rel
+			e.Source = cmp.Or(p.key, p.rel)
 			e.Granted = true
 		} else {
 			e.Granted = s.walkedGrants[p.grantSource()]

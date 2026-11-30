@@ -287,6 +287,18 @@ jobs:
           out=$("$mk" run smoke/hello.mk)
           echo "$out"
           [ "$out" = "hello, world" ] || { echo "::error::hello.mk printed the wrong text"; exit 1; }
+          # The kits the bundle carries install and build with no network. mk is
+          # made absolute first: the subshell changes directory, and $mk is relative
+          # to $WORK. --kit names the kits directory, never a seed or a local path.
+          mk="$(cd "$(dirname "$mk")" && pwd)/$(basename "$mk")"
+          (
+            cd smoke
+            "$mk" new kitapp
+            cd kitapp
+            "$mk" install --offline --kit web
+            grep -q 'kit: "web"' pkg.mk || { echo "::error::mk install --kit web did not write a kit dependency"; exit 1; }
+            "$mk" check --offline
+          )
 
       # The bundle's name and SHA-256, for the jobs that sign and publish it.
       - name: Hash

@@ -4,8 +4,9 @@
 //
 // What: depPkg and depWalk, resolveDeps (the walk of the manifest step),
 // identityOf, canonicalID and urlCID, walk and source (one Dep's package),
-// depBuilds, and the display side: displayNames, localizeText,
-// localizeDiags, plus resolvedImports for the cache key.
+// skipInTree, depBuilds, and the display side: displayNames, localizeText,
+// localizeDiags, plus resolvedImports for the cache key. Where a kit, a
+// collection package or a path dependency is, is deps_dirs.go's.
 //
 // How: the walk goes by identity:
 //
@@ -22,6 +23,16 @@
 //     "<source>@v<major>". The canonical id is the first segment of the
 //     package's module paths, so item keys, symbols, the SourceMap prefix
 //     and cache keys are the same whatever a manifest calls it.
+//   - A kit, a collection package and a path dependency inside the kits
+//     directory or a collection root are one identity by their directory,
+//     "dir <key>" with the key kit:web or 	eam:units (deps_dirs.go),
+//     however the Dep spells it; the canonical id hashes the key, which is
+//     also the package's vendor/index.txt line, so a project that moves
+//     keeps its vendored copies. A package fetched by source or url may not
+//     name a collection Dep (a collection is a directory of the consumer).
+//   - The SourceMap prefix of a path, kit or collection package is the real
+//     relative path of its directory (prefixOf), or "<8 hex>@dir/" where
+//     there is none; no module directory can own either.
 //   - A Dep's name is an alias in the manifest that writes it:
 //     depBuilds maps each manifest's local names to builds, and
 //     lookupImport (graph.go) resolves a first segment through the
@@ -101,6 +112,12 @@ type depPkg struct {
 	done  bool // its own deps are walked
 	// source and version are a source package's (source "" otherwise).
 	source, version string
+	// key is the root-relative key of a package in the kits directory or a
+	// collection root, `kit:web` or `team:units` (deps_dirs.go); "" for any
+	// other package. prefixDir: its SourceMap prefix names no real path
+	// (`<8 hex>@dir/`), so Session.SourceDirs maps it for the language server.
+	key       string
+	prefixDir bool
 	// parent is the package whose manifest first brought it in (nil for
 	// the root's, or a workspace member's), and viaMan and via that Dep's
 	// manifest and field: E0215 is reported at the root's Dep (grants).
@@ -164,6 +181,12 @@ type depWalk struct {
 	// secretURLs are the urls met that hold credentials (redactURL
 	// changes them): no diagnostic or note shows them.
 	secretURLs map[string]bool
+	// collections maps collection names (from the root/workspace manifest,
+	// MK_COLLECTIONS, and --collection) to their absolute OS directories;
+	// dirRoots are the roots found on this machine (deps_dirs.go).
+	collections map[string]string
+	dirRoots    []dirRoot
+	rootsDone   bool
 }
 
 // resolveDeps walks the dependencies of root, the manifest of the package
@@ -203,8 +226,9 @@ func (s *Session) resolveDeps(ms *manifestStep, pkgT *srcTree, root *Manifest, v
 		dw.vindex = vi
 	}
 	dw.replace = grantMan.Replace
+	dw.collections = dw.buildCollections(grantMan)
 	dw.root = root
-	dw.rootLocal = dw.walk(root, s.root.dir)
+	dw.rootLocal = dw.walk(root, s.root.dir, "")
 	if dw.ws != nil {
 		dw.memberRequirements()
 	}
@@ -222,6 +246,7 @@ func (s *Session) resolveDeps(ms *manifestStep, pkgT *srcTree, root *Manifest, v
 		defer dw.markTestOnly(root, pkgT, s.testing || s.prop) // after the grants, which read each whole manifest
 	}
 	if len(dw.diags) == 0 {
+		dw.skipInTree(root)
 		dw.saveSum()
 		// Grants once the build list is known; the perimeter
 		// is kept even when a grant is missing, for mk query perimeter.
@@ -235,6 +260,23 @@ func (s *Session) resolveDeps(ms *manifestStep, pkgT *srcTree, root *Manifest, v
 	}
 	s.depRoot = dw.rootLocal
 	return dw.order, nil
+}
+
+// skipInTree makes every resolved package of the build that lies inside the
+// package being built a directory the module walk skips, as for a path
+// dependency in the tree (Manifest.inTreeDeps): a collection or kits
+// directory may sit inside the package, and its files are the dependency's.
+func (dw *depWalk) skipInTree(root *Manifest) {
+	for _, p := range dw.order {
+		if p.osDir == "" || p.vendored || p.fetched() {
+			continue
+		}
+		rel, err := filepath.Rel(dw.rootDir, p.osDir)
+		if err != nil || filepath.IsAbs(rel) || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			continue
+		}
+		root.extraSkip = append(root.extraSkip, filepath.ToSlash(rel))
+	}
 }
 
 // foldPath is a slash path as an identity: case-folded on Windows, whose
@@ -327,35 +369,60 @@ func cidOf(p *depPkg) string {
 	if strings.HasPrefix(p.identity, "url ") {
 		return urlCID(strings.Fields(p.identity)[1])
 	}
+	if p.key != "" {
+		return canonicalID(p.man.Name, foldPath(p.key))
+	}
 	return canonicalID(p.man.Name, foldPath(p.rel))
 }
 
 // walk visits the Deps of man, a manifest whose path dependencies are
-// relative to origDir ("" for a fetched one), and returns its local names.
-func (dw *depWalk) walk(man *Manifest, origDir string) map[string]*depPkg {
+// relative to origDir ("" for a fetched one or a vendored copy whose
+// directory is not on this machine) and whose package has the key manKey
+// ("" for a package outside the kits and collections), and returns its
+// local names.
+func (dw *depWalk) walk(man *Manifest, origDir, manKey string) map[string]*depPkg {
 	local := map[string]*depPkg{}
 	manDir := origDir
 	// test_deps too: a package's modules import them for their test blocks,
 	// so they bind whenever the package is checked.
 	for _, d := range append(slices.Clone(man.Deps), man.TestDeps...) {
-		origDir := manDir // a replace below changes it for its Dep alone
+		origDir, depKey := manDir, manKey // a replace below changes them for its Dep alone
+		if d.Kit != "" {
+			var moved bool
+			if d, origDir, moved = dw.replacedKit(d, origDir); moved {
+				depKey = ""
+			}
+		}
 		if d.Source != "" {
 			// A requirement for the version walk (deps_source.go); its
 			// local name is bound once the versions are chosen. A root
 			// replace by path makes it a path dependency here.
 			if rd, ok := dw.replaced(d); ok {
-				d, origDir = rd, dw.wsRoot // relative to the manifest holding the replace
+				d, origDir, depKey = rd, dw.wsRoot, "" // relative to the manifest holding the replace
 			} else {
 				dw.require(man, local, d)
 				continue
 			}
 		}
-		if origDir == "" && d.Path != "" {
-			dw.diags = append(dw.diags, depFail(man, d.Field+".path", "invalid",
-				"dependency %s: a fetched package cannot name a path dependency (it has no directory to be relative to)", d.Name))
+		if o := dw.owner(); d.Collection != "" && o != nil && o.fetched() {
+			dw.diags = append(dw.diags, depFail(man, d.Field+".collection", "invalid",
+				"dependency %s: a package fetched by source or url cannot name a collection dependency (a collection is a directory of the consumer's machine)", d.Name))
 			continue
 		}
-		id, rel := dw.identityOf(d, origDir)
+		var loc dirLoc
+		if d.URL == "" {
+			var msg string
+			if loc, msg = dw.locate(d, origDir, depKey); msg != "" {
+				dw.diags = append(dw.diags, depFail(man, d.Field+".path", "invalid", "dependency %s: %s", d.Name, msg))
+				continue
+			}
+		}
+		var id, rel string
+		if loc.key != "" {
+			id = "dir " + loc.key
+		} else {
+			id, rel = dw.identityOf(d, origDir)
+		}
 		p := dw.byID[id]
 		if q := dw.old12[foldPath(d.Name)]; p == nil && q != nil && dw.vendor && dw.vindex.empty() {
 			// As the older layout always did: two path Deps of one name
@@ -393,9 +460,10 @@ func (dw *depWalk) walk(man *Manifest, origDir string) map[string]*depPkg {
 				strings.Join(append(chain, d.Name), " -> ")))
 			continue
 		}
-		p = &depPkg{name: d.Name, names: []string{d.Name}, identity: id, rel: rel, from: cmp.Or(d.Path, d.URL),
+		from := cmp.Or(loc.key, d.Path, d.URL)
+		p = &depPkg{name: d.Name, names: []string{d.Name}, identity: id, rel: rel, key: loc.key, from: from,
 			parent: dw.owner(), viaMan: man, via: d.Field}
-		if !dw.source(p, d, man, origDir) {
+		if !dw.source(p, d, man, origDir, loc) {
 			continue
 		}
 		dw.byID[id] = p
@@ -409,7 +477,7 @@ func (dw *depWalk) walk(man *Manifest, origDir string) map[string]*depPkg {
 			continue
 		}
 		p.man = m
-		if p.osDir != "" && !p.vendored && p.rel != "" {
+		if p.osDir != "" && !p.vendored && (p.rel != "" || p.key != "") {
 			dw.loaded[pathKey(p.osDir)] = m // read once (replacementManifest)
 		}
 		p.cid = cidOf(p)
@@ -443,7 +511,7 @@ func (dw *depWalk) walk(man *Manifest, origDir string) map[string]*depPkg {
 		dw.byCID[p.cid] = p
 		local[d.Name] = p
 		dw.stack = append(dw.stack, p)
-		p.local = dw.walk(m, p.origDir)
+		p.local = dw.walk(m, p.origDir, p.key)
 		dw.stack = dw.stack[:len(dw.stack)-1]
 		p.done = true
 		dw.order = append(dw.order, p)
@@ -476,7 +544,7 @@ func (dw *depWalk) vendoredDir(e vendorEntry, man *Manifest, d Dep) (string, boo
 // source finds p's tree: vendor/<canonical id> through vendor/index.txt,
 // vendor/<name> in the older layout, the path, or the fetched archive. A
 // fault is a diagnostic at d, and false.
-func (dw *depWalk) source(p *depPkg, d Dep, man *Manifest, origDir string) bool {
+func (dw *depWalk) source(p *depPkg, d Dep, man *Manifest, origDir string, loc dirLoc) bool {
 	w := dw.s.w
 	if dw.vendor {
 		if e, ok := dw.vindex.lookup(p); ok {
@@ -486,20 +554,24 @@ func (dw *depWalk) source(p *depPkg, d Dep, man *Manifest, origDir string) bool 
 			}
 			p.vendored, p.osDir, p.indexCID = true, dir, e.cid
 			// A vendored fetched package is still fetched: no directory
-			// its path dependencies could be relative to.
+			// its path dependencies could be relative to. A vendored package of
+			// a kit or collection has its key, which finds its siblings.
 			p.origDir = ""
-			if p.rel != "" {
+			switch {
+			case p.rel != "":
 				p.origDir = filepath.Join(dw.wsRoot, filepath.FromSlash(p.rel))
+			case p.key != "":
+				p.origDir = cmp.Or(loc.dir, dw.dirOfKey(p.key))
 			}
 			p.tree = w.diskTree(dir, "vendor/"+e.cid+"/")
 			p.tree.sitePrefix = p.tree.prefix
 			return true
 		}
-		if !dw.vindex.empty() && !(d.Path != "" && dw.ws != nil && dw.ws.isMember(filepath.Join(origDir, filepath.FromSlash(d.Path)))) {
+		if !dw.vindex.empty() && !(d.Path != "" && d.Collection == "" && d.Kit == "" && dw.ws != nil && dw.ws.isMember(filepath.Join(origDir, filepath.FromSlash(d.Path)))) {
 			// Never silent: the index is the vendored build
 			// list, and this dependency is not in it (a workspace member
 			// never is).
-			dw.note("note: vendor/index.txt has no line for dependency %s, so it is read from %s; run mk vendor", d.Name, redactURL(cmp.Or(d.Path, d.URL)))
+			dw.note("note: vendor/index.txt has no line for dependency %s, so it is read from %s; run mk vendor", d.Name, redactURL(cmp.Or(loc.key, d.Path, d.URL)))
 		}
 		if dw.vindex.empty() {
 			// The older layout: vendor/<name>, with a note.
@@ -526,15 +598,36 @@ func (dw *depWalk) source(p *depPkg, d Dep, man *Manifest, origDir string) bool 
 			}
 		}
 	}
-	if d.Path != "" {
-		dir := filepath.Join(origDir, filepath.FromSlash(d.Path))
-		if fi, err := os.Stat(dir); err != nil || !fi.IsDir() || !hasManifest(dir) {
-			dw.diags = append(dw.diags, depFail(man, d.Field+".path", "invalid",
-				"dependency %s: %s is not a package directory (a directory holding pkg.mk)", d.Name, d.Path))
+	if d.Kit != "" || d.Collection != "" || d.Path != "" {
+		// A kit, a collection package or a path dependency: a directory,
+		// keyed when it lies in a root (deps_dirs.go).
+		field, what := d.Field, ""
+		switch {
+		case d.Kit != "":
+			field, what = d.Field+".kit", fmt.Sprintf("kit %q", d.Kit)
+		case d.Collection != "":
+			what = fmt.Sprintf("collection package %s", loc.key)
+		default:
+			field = d.Field + ".path"
+		}
+		fail := func(format string, args ...any) bool {
+			dw.diags = append(dw.diags, depFail(man, field, "invalid", "dependency %s: "+format, append([]any{d.Name}, args...)...))
 			return false
 		}
-		p.osDir, p.origDir = dir, dir
-		p.tree = w.diskTree(dir, dw.prefixOf(p, dir))
+		switch {
+		case loc.dir == "" && d.Kit != "":
+			return fail("%s was not found: no kits directory beside mk, MK_KITS is not set, and vendor/ has no copy (mk kits lists the kits)", what)
+		case loc.dir == "" && d.Collection != "":
+			return fail("collection %q has no directory here (add pkg.Collection(name: %q, path: \"...\") to pkg.mk, pass --collection %s=<dir>, set MK_COLLECTIONS, or run mk vendor on the machine that has it)", d.Collection, d.Collection, d.Collection)
+		}
+		if fi, err := os.Stat(loc.dir); err != nil || !fi.IsDir() || !hasManifest(loc.dir) {
+			if d.Path != "" && d.Collection == "" {
+				return fail("%s is not a package directory (a directory holding pkg.mk)", d.Path)
+			}
+			return fail("%s is not a package directory (a directory holding pkg.mk): %s (mk kits and the packages guide say where kits and collections are)", what, loc.dir)
+		}
+		p.osDir, p.origDir = loc.dir, loc.dir
+		p.tree = w.diskTree(loc.dir, dw.prefixOf(p, loc.dir))
 		p.tree.sitePrefix = p.tree.prefix
 		return true
 	}
@@ -611,14 +704,18 @@ func (dw *depWalk) note(format string, args ...any) {
 	}
 }
 
-// prefixOf is the SourceMap prefix of a path dependency in dir: its path
-// relative to the package root, or "<8 hex of its identity>/" when it has
-// none (another volume).
+// prefixOf is the SourceMap prefix of a package read from dir (a path
+// dependency, a kit or a collection package): dir's path relative to the
+// package root, which is a real file for diagnostics and the language server,
+// or "<8 hex of its identity>@dir/" when it has none (another volume). No
+// module directory can spell the "@", so no package can own the prefix, and
+// Session.SourceDirs maps it back to dir.
 func (dw *depWalk) prefixOf(p *depPkg, dir string) string {
 	rel, err := filepath.Rel(dw.rootDir, dir)
 	if err != nil || filepath.IsAbs(rel) || strings.ContainsRune(rel, ':') {
 		sum := sha256.Sum256([]byte(p.identity))
-		return hex.EncodeToString(sum[:4]) + "/"
+		p.prefixDir = true
+		return hex.EncodeToString(sum[:4]) + "@dir/"
 	}
 	return filepath.ToSlash(rel) + "/"
 }

@@ -35,3 +35,64 @@ func TestPkgCommandsRegistered(t *testing.T) {
 		t.Errorf("mk tree: %d %q", st, out)
 	}
 }
+
+func TestLocalPkgCommandsAndCollectionsCLI(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+
+	// mk new --lib units
+	if st, out, errOut := mk("new", "--lib", "units"); st != 0 || !strings.Contains(out, "created") {
+		t.Fatalf("mk new --lib: %d %q %q", st, out, errOut)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "units", "units.mk")); err != nil {
+		t.Fatalf("missing units.mk: %v", err)
+	}
+
+	// mk new app && mk install ../units
+	if st, _, errOut := mk("new", "app"); st != 0 {
+		t.Fatalf("mk new app: %d %q", st, errOut)
+	}
+	appDir := filepath.Join(dir, "app")
+	t.Chdir(appDir)
+	if st, out, errOut := mk("install", "--offline", "../units"); st != 0 || !strings.Contains(out, "added units (../units)") {
+		t.Fatalf("mk install ../units: %d %q %q", st, out, errOut)
+	}
+
+	// Collection setup + --collection flag for mk install & mk check
+	colDir := filepath.Join(dir, "teamlibs")
+	if err := os.MkdirAll(filepath.Join(colDir, "helper"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(colDir, "helper", "pkg.mk"), []byte("const Package = pkg.Package(name: \"helper\")\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(colDir, "helper", "helper.mk"), []byte("export Val(): int {\n    return 42\n}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if st, out, errOut := mk("install", "--collection", "team="+colDir, "team:helper"); st != 0 || !strings.Contains(out, "added helper (team:helper)") {
+		t.Fatalf("mk install team:helper: %d %q %q", st, out, errOut)
+	}
+	if st, _, errOut := mk("check", "--offline", "--collection", "team="+colDir); st != 0 {
+		t.Fatalf("mk check with --collection: %d %q", st, errOut)
+	}
+	t.Setenv("MK_COLLECTIONS", "team="+colDir)
+
+	// mk kits with MK_KITS
+	kitsDir := filepath.Join(dir, "kits")
+	if err := os.MkdirAll(filepath.Join(kitsDir, "web"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(kitsDir, "web", "pkg.mk"), []byte("const Package = pkg.Package(name: \"web\")\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("MK_KITS", kitsDir)
+	if st, out, errOut := mk("kits"); st != 0 || !strings.Contains(out, "web") {
+		t.Fatalf("mk kits: %d %q %q", st, out, errOut)
+	}
+	if st, out, errOut := mk("kits", "--json"); st != 0 || !strings.Contains(out, `"name": "web"`) {
+		t.Fatalf("mk kits --json: %d %q %q", st, out, errOut)
+	}
+	if st, out, errOut := mk("install", "--kit", "web"); st != 0 || !strings.Contains(out, "added web (kit:web)") {
+		t.Fatalf("mk install --kit web: %d %q %q", st, out, errOut)
+	}
+}

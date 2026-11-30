@@ -53,7 +53,10 @@ type root struct {
 	// depFiles are the dependencies' files on disk, and depDirs each
 	// dependency's root module directory, by name (deps.go).
 	depFiles []string
-	depDirs  map[string]string
+	// srcDirs maps the SourceMap prefix of a dependency that names no real
+	// path to its directory (driver.Session.SourceDirs).
+	srcDirs map[string]string
+	depDirs map[string]string
 	// exact is the last check that reached the types phase, full the last
 	// one that kept every package module's syntax (exact.go).
 	exact, full *exact
@@ -237,6 +240,9 @@ func (s *Server) absPath(r *root, p string) string {
 	if rest, ok := strings.CutPrefix(p, "std/"); ok && s.isStdRoot(r) {
 		return filepath.Join(r.dir, filepath.FromSlash(rest))
 	}
+	if d := s.srcDirOf(r, p); d != "" {
+		return d
+	}
 	if isFetchedPath(p) && !strings.HasPrefix(p, "std/") {
 		if d := s.depsDirOf(r); d != "" {
 			return filepath.Join(d, fp)
@@ -301,7 +307,7 @@ func (s *Server) checkRoot(r *root) checked {
 	s.checks.Add(1)
 	s.materializeStd(r, res.Sources)
 	s.materializeGen(r, res.Sources)
-	s.materializeDeps(r, res.Sources)
+	s.materializeDeps(r, res.Sources, sess)
 	s.mapReport(r, res, add)
 	if reachedTypes(res) {
 		for _, st := range o.served {

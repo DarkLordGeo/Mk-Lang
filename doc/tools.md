@@ -44,6 +44,7 @@ With no path, a command works on the current directory. `mk help` lists the comm
 | `--offline` | Never fetch. Dependencies come from the cache or `vendor/`. `MK_OFFLINE=1` does the same |
 | `--locked` | Refuse a dependency version that `pkg.sum` has no line for, and never write `pkg.sum` |
 | `--no-cache` | Read nothing from the cache and write nothing to it |
+| `--collection name=dir` | Map a named local package collection (repeatable; overrides `MK_COLLECTIONS` and `pkg.mk` `collections`) |
 | `--llvm dir` | The directory that holds clang and lld ([section 11](#11-llvm-and-toolchains)) |
 | `-j n` | The number of parallel workers. The default is the number of CPUs |
 | `--timings` | Print the time each step of the build took, on stderr |
@@ -349,13 +350,19 @@ mk profile merge -o default.mkprof run-*.mkprof
 
 ### Package commands
 
-`mk new`, `mk install`, `mk remove`, `mk update`, `mk tree`, `mk why` and `mk vendor` create a package and manage its dependencies. [The packages guide](packages.md#16-package-commands) describes them.
+`mk new [--lib]`, `mk kits`, `mk install [--test] [--kit]`, `mk remove`, `mk update`, `mk tree`, `mk why` and `mk vendor` create a package, discover first-party kits, and manage local, collection, kit, or remote dependencies. [The packages guide](packages.md#16-package-commands) describes them.
 
 ```sh
 mk new notes
+mk new --lib units
+mk kits
+mk install ../units
+mk install web
 mk install github.com/someone/toml@0.9
 mk tree
 ```
+
+Environment variables for local kits and collections: `MK_KITS` overrides the toolchain's `kits/` directory, and `MK_COLLECTIONS` supplies `name=dir` collection mappings separated by the OS path-list separator.
 
 ### `mk version`, `mk upgrade` and `mk toolchain`
 

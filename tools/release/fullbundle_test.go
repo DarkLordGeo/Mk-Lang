@@ -125,7 +125,7 @@ func TestBuildRealBundle(t *testing.T) {
 	if err := release.Extract(p, dest, release.TopDir(version, host), release.Limits{}, nil); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"bin/mk" + exe, "llvm/bin/clang" + exe, "llvm/bin/lld" + exe, "seed/first-party.txt",
+	for _, want := range []string{"bin/mk" + exe, "llvm/bin/clang" + exe, "llvm/bin/lld" + exe, "seed/first-party.txt", "kits/web/pkg.mk",
 		"doc/reference.md", "doc/std-api.md", "CHANGELOG.md", "LICENSE", "LICENSE-LLVM.txt", "RELEASE.txt"} {
 		if _, err := os.Stat(filepath.Join(dest, filepath.FromSlash(want))); err != nil {
 			t.Errorf("the bundle lacks %s", want)

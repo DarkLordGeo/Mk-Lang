@@ -178,7 +178,7 @@ func buildSeed(j seedJob) (es []seedEntry, err error) {
 // it: every regular file, by its slash path, except what mk writes beside
 // sources and git never holds (the repository's .gitignore): the `gen/` views
 // of generated code, a `.mk-cache/` and `.git/`, and executables a build of
-// an example left (a file that starts with a PE or ELF header). A link is
+// an example left (a file that starts with a PE, ELF or Mach-O header). A link is
 // refused, as a fetch refuses one. The hash is then compared with the tag's,
 // so a stray file makes the seed fail rather than differ.
 func kitTree(dir string) (*fetch.Tree, error) {
@@ -210,7 +210,8 @@ func kitTree(dir string) (*fetch.Tree, error) {
 		if err != nil {
 			return err
 		}
-		if bytes.HasPrefix(data, []byte("MZ")) || bytes.HasPrefix(data, []byte("\x7fELF")) {
+		if bytes.HasPrefix(data, []byte("MZ")) || bytes.HasPrefix(data, []byte("\x7fELF")) ||
+			bytes.HasPrefix(data, []byte("\xcf\xfa\xed\xfe")) || bytes.HasPrefix(data, []byte("\xfe\xed\xfa\xcf")) {
 			return nil
 		}
 		rel, err := filepath.Rel(dir, p)

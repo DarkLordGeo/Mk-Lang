@@ -4,7 +4,7 @@
 //
 // What: Config, TestHooks (fault injection and observation points for
 // tests), PGOMode, UsageError, normalize (the configuration a Session
-// keeps), and what cmd/mk reads (HostTarget, DefaultTextCap, TargetNamed,
+// keeps) with normalizeCollections (MK_COLLECTIONS and --collection), and what cmd/mk reads (HostTarget, DefaultTextCap, TargetNamed,
 // ProfileRelease, ProfileChecked).
 //
 // How: the zero Config is a dev build for the host; normalize fills every
@@ -17,10 +17,12 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -95,8 +97,10 @@ type Config struct {
 	// CacheBudget is the store's eviction cap in bytes (cache.Options.Budget);
 	// 0 means cache.DefaultBudget. Tests set a small one.
 	CacheBudget int64
-	StdDir      string           // "" means MK_STD, else the embedded std
-	Tools       *toolchain.Tools // nil: discovered lazily, only by native commands
+	StdDir      string            // "" means MK_STD, else the embedded std
+	KitsDir     string            // "" means MK_KITS, else <toolchain>/kits
+	Collections map[string]string // named local collections (--collection, MK_COLLECTIONS)
+	Tools       *toolchain.Tools  // nil: discovered lazily, only by native commands
 	// LLVMDir is --llvm: the directory holding the LLVM tools, tried first
 	// by toolchain discovery; "" when not given.
 	LLVMDir   string
@@ -433,6 +437,24 @@ func (c Config) normalize() (Config, error) {
 		}
 		c.StdDir = abs
 	}
+	if c.KitsDir == "" {
+		c.KitsDir = os.Getenv("MK_KITS")
+	}
+	if c.KitsDir != "" {
+		abs, err := filepath.Abs(c.KitsDir)
+		if err != nil {
+			return c, usagef("kits directory %s: %v", c.KitsDir, err)
+		}
+		if fi, err := os.Stat(abs); err != nil || !fi.IsDir() {
+			return c, usagef("kits directory %s is not a directory", c.KitsDir)
+		}
+		c.KitsDir = abs
+	}
+	cols, err := normalizeCollections(os.Getenv("MK_COLLECTIONS"), c.Collections)
+	if err != nil {
+		return c, err
+	}
+	c.Collections = cols
 	// MK_CACHE is read here only, and the cache directory is
 	// made absolute, so the work directory, the .ll and .o paths under
 	// the store's tmp and bin are absolute (CompileJob). ""
@@ -484,6 +506,50 @@ func (c Config) normalize() (Config, error) {
 		c.CacheDir = abs
 	}
 	return c, nil
+}
+
+// normalizeCollections parses MK_COLLECTIONS and overlays explicit cfg
+// entries, validating names and resolving each directory to an absolute path.
+func normalizeCollections(env string, explicit map[string]string) (map[string]string, error) {
+	if env == "" && len(explicit) == 0 {
+		return nil, nil
+	}
+	out := map[string]string{}
+	add := func(name, dir, source string) error {
+		if !validDepName(name) || slices.Contains(reservedSegments, name) || name == "main" || name == "kit" {
+			return usagef("%s: collection name %q is not a valid collection name", source, name)
+		}
+		if dir == "" {
+			return usagef("%s: collection %s has an empty directory", source, name)
+		}
+		abs, err := filepath.Abs(dir)
+		if err != nil {
+			return usagef("%s: collection %s directory %s: %v", source, name, dir, err)
+		}
+		out[name] = abs
+		return nil
+	}
+	for _, item := range filepath.SplitList(env) {
+		if item == "" {
+			continue
+		}
+		name, dir, ok := strings.Cut(item, "=")
+		if !ok {
+			return nil, usagef("MK_COLLECTIONS entry %q must be name=dir", item)
+		}
+		if err := add(name, dir, "MK_COLLECTIONS"); err != nil {
+			return nil, err
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(explicit)) {
+		if err := add(name, explicit[name], "--collection"); err != nil {
+			return nil, err
+		}
+	}
+	if len(out) == 0 {
+		return nil, nil
+	}
+	return out, nil
 }
 
 // toolchainOptions is how a native step discovers LLVM when Config.Tools is
