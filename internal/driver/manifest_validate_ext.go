@@ -2,12 +2,13 @@
 // have value rules the type alone cannot state.
 //
 // What: validateManifestExt: `mk` is X.Y or X.Y.Z; `members` holds relative
-// directories inside the root; a `replace` entry names a source and gives
-// a path, or another source and version; an `unsafe_deps` entry is a
-// source or a local name. Each fault is E0202 with fact `manifest` and
+// directories inside the root; a `replace` entry names a source (or a
+// `kit:<name>`) and gives a path, or another source and version; an
+// `unsafe_deps` entry is a source or a local name; a `collections` entry
+// has a name of its own (not std, c, pkg, main or kit), once. Each fault is E0202 with fact `manifest` and
 // reason `invalid`.
 //
-// How: `members` and `replace` are read in the root manifest only: in
+// How: `members`, `replace` and `collections` are read in the root manifest only: in
 // another manifest they are ignored, with a note. A replace entry is a
 // pkg.Dep whose `name` holds the source it replaces (the struct has one
 // `source` field, so the replaced source takes the name's place):
@@ -69,6 +70,8 @@ func validateManifestExt(m *Manifest, t *srcTree, rootName string) ([]*diag.Diag
 			out = append(out, depFail(m, f+".name", "invalid", "collection name %s is reserved (std, c and pkg are std's, C import's and the manifest's)", c.Name))
 		case c.Name == "main":
 			out = append(out, depFail(m, f+".name", "invalid", "collection name main is reserved"))
+		case c.Name == "kit":
+			out = append(out, depFail(m, f+".name", "invalid", "collection name kit is reserved for the toolchain's kits (the collection kits is their directory)"))
 		case colSeen[c.Name]:
 			out = append(out, depFail(m, f+".name", "invalid", "collection %s is listed twice", c.Name))
 		}

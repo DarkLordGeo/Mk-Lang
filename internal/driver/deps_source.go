@@ -252,7 +252,7 @@ func (dw *depWalk) bindPending(byID map[string]*depPkg) {
 // walkChosen walks a chosen source package's own Deps.
 func (dw *depWalk) walkChosen(p *depPkg) {
 	dw.stack = append(dw.stack, p)
-	p.local = dw.walk(p.man, "")
+	p.local = dw.walk(p.man, "", "")
 	dw.stack = dw.stack[:len(dw.stack)-1]
 	p.done = true
 }

@@ -4,7 +4,8 @@
 //
 // What: runBuild and buildArchive (the `build` subcommand), mkFacts,
 // llvmMajor, checkMk and mkReports (what the mk and clang say they are),
-// addTree and releaseNotes.
+// addTree, kitsEntries (kits/, from the repository's kits directory) and
+// releaseNotes.
 //
 // How: the host's archive is made from an mk built with -trimpath and an
 // LLVM release directory; the mk's version must be -version and its

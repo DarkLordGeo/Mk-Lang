@@ -4,7 +4,7 @@
 //
 // What: Config, TestHooks (fault injection and observation points for
 // tests), PGOMode, UsageError, normalize (the configuration a Session
-// keeps), and what cmd/mk reads (HostTarget, DefaultTextCap, TargetNamed,
+// keeps) with normalizeCollections (MK_COLLECTIONS and --collection), and what cmd/mk reads (HostTarget, DefaultTextCap, TargetNamed,
 // ProfileRelease, ProfileChecked).
 //
 // How: the zero Config is a dev build for the host; normalize fills every
@@ -516,7 +516,7 @@ func normalizeCollections(env string, explicit map[string]string) (map[string]st
 	}
 	out := map[string]string{}
 	add := func(name, dir, source string) error {
-		if !validDepName(name) || slices.Contains(reservedSegments, name) || name == "main" {
+		if !validDepName(name) || slices.Contains(reservedSegments, name) || name == "main" || name == "kit" {
 			return usagef("%s: collection name %q is not a valid collection name", source, name)
 		}
 		if dir == "" {

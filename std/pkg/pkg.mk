@@ -1,7 +1,7 @@
 // Why: a package's manifest, pkg.mk, is Mk code; these are the types it is
 // written in, so the compiler checks a manifest as it checks any program.
-// What: Package, Bin, Dep, CSource, CImport, AsmSource, Select, Module and
-// Link.
+// What: Package, Bin, Dep, Collection, CSource, CImport, AsmSource, Select,
+// Module and Link.
 // How: reached only through a manifest's implicit `pkg` binding. Every field
 // is named, except that a manifest may leave out one holding "", [] or
 // false; newer fields go at the end of each struct. List fields are []T,

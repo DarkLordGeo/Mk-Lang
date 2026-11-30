@@ -1,8 +1,8 @@
 // Why: managing a package's dependencies is a family of small commands that
 // share argument handling and exit statuses; their flags live together here.
 //
-// What: runNew, runInstall, runRemove, runUpdate, runTree and runWhy (mk new,
-// install, remove, update, tree and why), and the helpers pkgArgs,
+// What: runNew, runInstall, runKits, runRemove, runUpdate, runTree and runWhy
+// (mk new, install, kits, remove, update, tree and why), and the helpers pkgArgs,
 // pkgSession, pkgOpen, pkgFail and pkgDone.
 //
 // How: the logic is internal/driver/pkgcmd.go's; this file parses flags and
@@ -28,7 +28,7 @@ import (
 func init() {
 	register(command{"new", "new     [--lib] <name>   a package <name>/ with pkg.mk and src/main.mk (or <name>.mk)", runNew})
 	register(command{"install", "install [--test] [--kit] [--name n] <spec> [path]   add a dependency", runInstall})
-	register(command{"kits", "kits    [--json]   list first-party kits bundled with the toolchain", runKits})
+	register(command{"kits", "kits    [--json] [path]   list the first-party kits of the toolchain's kits/ and seed/", runKits})
 	register(command{"remove", "remove  <name> [path]   remove a dependency and its pkg.sum lines", runRemove})
 	register(command{"update", "update  [name] [--dry-run] [path]   raise requirements to the newest tag of their major", runUpdate})
 	register(command{"tree", "tree    [path]   the build list as a tree", runTree})
@@ -64,21 +64,20 @@ func runNew(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
+// runKits is `mk kits`: the first-party kits, as lines or with --json as an array.
 func runKits(args []string, stdout, stderr io.Writer) int {
-	var cf compileFlags
-	fs := newFlagSet("kits", stderr, &cf)
-	if _, _, err := parseArgs(fs, args, false); err != nil {
+	var asJSON bool
+	fs := newFlagSet("kits", stderr, nil)
+	fs.BoolVar(&asJSON, "json", false, "print the kits as JSON")
+	path, _, err := parseArgs(fs, args, false)
+	if err != nil {
 		return usageErr(stderr, fs, err)
 	}
-	cfg, ok := cf.config("", stderr)
-	if !ok {
-		return 2
-	}
-	kits, err := driver.ListKits(cfg)
+	kits, err := driver.ListKits(driver.Config{Root: path})
 	if err != nil {
 		return pkgFail(stderr, "kits", err)
 	}
-	if cf.json {
+	if asJSON {
 		b, err := json.MarshalIndent(kits, "", "  ")
 		if err != nil {
 			fmt.Fprintf(stderr, "mk kits: %v\n", err)

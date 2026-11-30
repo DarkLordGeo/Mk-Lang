@@ -2,7 +2,8 @@
 // fetched or built, and a few package-wide questions (which modules a bin
 // links, whether std.libc joins them) depend on the dependency set.
 //
-// What: the per-manifest Dep rules (validateDeps, validateDepSource,
+// What: the per-manifest Dep rules, for a path, url, source, kit or collection
+// Dep (validateDeps, validateDepSource,
 // validDepName, sameDep, depFail), moduleFirsts, inTreeDeps, and the link
 // sets linkedMods and binMods.
 //
@@ -230,7 +231,19 @@ func (m *Manifest) inTreeDeps() []string {
 	}
 	var out []string
 	for _, d := range m.Deps {
-		if d.Path == "" || d.Collection != "" || filepath.IsAbs(d.Path) {
+		if d.Collection != "" {
+			// A collection declared in this manifest below the package root.
+			for _, c := range m.Collections {
+				if c.Name != d.Collection || filepath.IsAbs(c.Path) {
+					continue
+				}
+				if r := relDir(path.Join(filepath.ToSlash(c.Path), collectionSubpath(d))); r != "" && r != ".." && !strings.HasPrefix(r, "../") {
+					out = append(out, r)
+				}
+			}
+			continue
+		}
+		if d.Path == "" || filepath.IsAbs(d.Path) {
 			continue
 		}
 		if r := relDir(filepath.ToSlash(d.Path)); r != "" && r != ".." && !strings.HasPrefix(r, "../") {

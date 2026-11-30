@@ -7,6 +7,11 @@
 // collection precedence, kit replacement, vendoring and relocation, mk new
 // --lib, mk kits, mk install (path, kit, collection, --test), single-file
 // context notes, and real kits/web offline checking.
+//
+// How: each test writes a small package tree with kits or collections beside
+// it, drives a driver Session (Check, Tree, Why, Vendor, Install) or the
+// cmd/mk-level helpers with the stand-in std, and compares diagnostics, tree
+// lines, vendor/index.txt and pkg.mk. Nothing reaches the network.
 
 package driver
 
@@ -359,7 +364,7 @@ func TestSingleFileContextNote(t *testing.T) {
 		"helper.mk": "Helper(): int {\n    return 7\n}\n",
 	})
 	r2 := check(t, Config{Root: filepath.Join(dir, "main.mk"), StdDir: std, CacheDir: t.TempDir()})
-	if !strings.Contains(strings.Join(r2.Notes, "\n"), "ignores sibling .mk files") {
+	if !strings.Contains(strings.Join(r2.Notes, "\n"), "ignores the other .mk files") {
 		t.Errorf("directory single-file notes = %q", r2.Notes)
 	}
 

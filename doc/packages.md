@@ -46,7 +46,7 @@ Mk supports a zero-manager local workflow (like Odin's collections and vendoring
 
 1. **Multi-file directory**: keep helpers in `.mk` files beside `main.mk` and run `mk run .`.
 2. **Local library package**: run `mk new --lib units`, then `mk install ../units` (writes `pkg.Dep(name: "units", path: "../units")`).
-3. **First-party toolchain kits**: run `mk kits` to list bundled kits (`kits/`), then `mk install web` (writes `pkg.Dep(name: "web", kit: "web")`, completely offline).
+3. **First-party toolchain kits**: run `mk kits` to list bundled kits (`kits/`), then `mk install --kit web`, which writes `pkg.Dep(name: "web", kit: "web")` and needs no network (plain `mk install web` takes the toolchain's seed first, when it has a `web`).
 4. **Shared named collections**: map a name to a shared library directory via `collections: [pkg.Collection(name: "team", path: "../libs")]`, `--collection team=../libs`, or `MK_COLLECTIONS=team=/path/to/libs`, then `mk install team:units` (`pkg.Dep(name: "units", collection: "team")`).
 5. **Self-contained offline handoff**: run `mk vendor` to copy every dependency into `vendor/` with `vendor/index.txt`, then build anywhere with `mk run --offline --locked`.
 
@@ -145,14 +145,14 @@ const Package = pkg.Package(
 - `version` is set exactly when `source` is. It is the oldest version you accept, `X.Y.Z` with an optional pre-release, as in semantic versioning 2.0.
 - A `source` is `host/path`. The host holds a dot. It has no scheme, no query and no trailing `.git`.
 - `hash` is allowed only with `url`. Leave it out, and mk records the archive's tree hash in `pkg.sum` ([section 7](#7-pkgsum-and-hashes)). A `hash: "sha256:<64 hex digits>"`, the SHA-256 of the archive, is accepted, and `mk fix` replaces it with a `pkg.sum` line.
-- A fetched (`source` or `url`) package names no `path` dependency.
+- A fetched (`source` or `url`) package names no `path` dependency, and no `collection` dependency: a collection is a directory of the consumer's machine.
 
 Each violation is E0202 `invalid`, reported at the field.
 
 ### Kits and named collections
 
 - **First-party kits (`kit:`)**: release bundles carry `kits/` beside `bin/`. `mk kits` lists available kits, `MK_KITS` overrides the directory, and `--collection kits=<dir>` overrides it per command. Kits are read from disk offline and require no `pkg.sum` entry or `unsafe_deps` grant. A root manifest can redirect a kit to a local checkout via `replace: [pkg.Dep(name: "kit:web", path: "../my-web")]`.
-- **Named collections (`collection:`)**: declare `collections: [pkg.Collection(name: "team", path: "../libraries")]` in the root manifest, set `MK_COLLECTIONS=team=/path/to/libraries` (OS path-list separator), or pass `--collection team=./libraries` on the command line (CLI > environment > manifest). A `pkg.Dep(name: "u", collection: "team", path: "sub/units")` resolves `<team>/sub/units`; omitting `path:` defaults the subpath to `name`. `mk vendor` copies kits and collection packages into `vendor/` with their own canonical IDs so the project builds offline even after moving away from `kits/` or the collection root.
+- **Named collections (`collection:`)**: declare `collections: [pkg.Collection(name: "team", path: "../libraries")]` in the root manifest, set `MK_COLLECTIONS=team=/path/to/libraries` (OS path-list separator), or pass `--collection team=./libraries` on the command line (CLI > environment > manifest). A `pkg.Dep(name: "u", collection: "team", path: "sub/units")` resolves `<team>/sub/units`; omitting `path:` defaults the subpath to `name`. `mk vendor` copies kits and collection packages, and the path dependencies they name inside their root, into `vendor/`, and writes each one's key (`kit:web`, `team:units`) in `vendor/index.txt`. A key does not name a machine's directory, so the project, with `vendor/`, builds offline on a machine that has neither `kits/` nor the collection.
 
 ### Importing a dependency
 
@@ -185,7 +185,7 @@ mk identifies a fetched package by its source and major version, and a path pack
 |---|---|
 | Fetched from a `source` | The source's last element, made an identifier, `_`, then 8 hex digits of SHA-256 over `<source>@v<major>`: `toml_3f2a9c1e` |
 | From a `url` | The last element of the url's path without its archive extension, `_`, then 8 hex digits of SHA-256 over the url |
-| From a `kit` or `collection` | Its manifest name, `_`, then 8 hex digits of SHA-256 over `kit:<kit>` or `collection:<col>:<subpath>` |
+| A directory in the kits directory or a collection root, reached by `kit`, `collection` or `path` | Its manifest name, `_`, then 8 hex digits of SHA-256 over its key, `kit:web` or `team:units`, the root's prefix and the slash path below it. One directory has one key, however a `Dep` reaches it |
 | A path package outside the workspace's members | Its manifest name, `_`, then 8 hex digits of SHA-256 over its relative directory |
 | The root package and workspace members | Their manifest names, which must be unique in the workspace |
 
@@ -297,7 +297,7 @@ vendor/
 ```
 
 - Each package is at `vendor/<canonical id>/`.
-- `vendor/index.txt` has one line per package: `<source or path> v<version> <canonical id> tree-sha256:<hex>`. A path package's line names its directory relative to the workspace root, a `url` package's names its url, and a package with no version writes `-` for the version.
+- `vendor/index.txt` has one line per package: `<source or path> v<version> <canonical id> tree-sha256:<hex>`. A path package's line names its directory relative to the workspace root, a package in the kits directory or a collection root its key (`kit:web`, `team:units`), a `url` package's its url, and a package with no version writes `-` for the version.
 - A vendored build takes its versions from the index and skips the version walk. It reads `pkg.sum` and never writes it, and each source package's index line must agree with `pkg.sum`'s line for that version.
 - `MK_CACHE_VERIFY=1` re-hashes vendored trees against the index. A mismatch is E0202 `sum-mismatch`.
 - A vendored package keeps its source's identity, so it still needs its grant ([section 11](#11-grants-for-unsafe-code)).
@@ -384,9 +384,14 @@ const Package = pkg.Package(
 
 | Command | Does |
 |---|---|
-| `mk new [--lib] <name>` | Writes `<name>/pkg.mk`, with `mk` set to the running version and one bin (or `--lib` for a library with `<name>.mk` and no bin), and `<name>/src/main.mk` |
-| `mk kits [--json]` | Lists the first-party kits bundled in `kits/` (`MK_KITS`) and `seed/first-party.txt` |
-| `mk install [--test] [--kit] <spec>` | Adds a `Dep` to `deps` (or `test_deps` with `--test`): a local path (`../units`), a collection package (`team:units`), a short kit name (`web`, checking `seed/first-party.txt` then `kits/`, or `kits/` directly with `--kit`), or a remote `source[@version]` |
+| `mk new <name>` | Writes `<name>/pkg.mk`, with `mk` set to the running version and one bin, and `<name>/src/main.mk`, whose `Main` prints one line |
+| `mk new --lib <name>` | Writes a library: `<name>/pkg.mk`, with `mk` set to the running version and no bin, and `<name>/<name>.mk`, which exports `Hello` |
+| `mk kits [--json] [path]` | Lists the first-party kits of the kits directory and of `seed/first-party.txt`, one line each, with the first sentence of the kit's README |
+| `mk install <source>[@<version>]` | Adds a `source` dependency and its `pkg.sum` line. `@X.Y.Z` is the minimum; `@X.Y` and `@X` pick the newest tag within; no `@` picks the newest release. The local name is the source's last element, made an identifier, or `--name`. Prints the grants the package needs |
+| `mk install <short name>` | Looks the name up in `seed/first-party.txt` beside the toolchain's `bin/` directory, and adds that package at the version listed there (a `source` dependency with its `pkg.sum` line); failing that, in the kits directory, and adds a `kit` dependency (no version, no `pkg.sum` line). `--kit` looks in the kits directory only. A toolchain built from source has no seed, and no kits unless `MK_KITS` names them. A bare name is never a directory of the package: write `./name` for that |
+| `mk install ./dir` | Adds a `path` dependency on the package in `dir`, a path relative to the package's directory (the `[path]` argument, when given), not to the shell's working directory. The local name is the package's manifest name, or `--name`. A package on another volume is written as an absolute path, with a note that `pkg.mk` is no longer portable |
+| `mk install <collection>:<package>` | Adds a `collection` dependency on the package at that path in the named [collection](#kits-and-named-collections), named by its manifest name or `--name` |
+| `mk install --test ...` | Any of the above, added to `test_deps` instead of `deps` |
 | `mk remove <name>` | Removes the `Dep` from `deps` or `test_deps`, and the `pkg.sum` lines no longer needed |
 | `mk update [name] [--dry-run]` | Raises each direct requirement, or the named one, to the newest tag of its major version. Prints every version and perimeter that changed |
 | `mk tree` | The build list as a tree: each package's chosen version, and the minimum each requirer states |

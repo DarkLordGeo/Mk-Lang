@@ -90,7 +90,7 @@ func (vi *vendorIndex) lookup(p *depPkg) (vendorEntry, bool) {
 		if url && key != strings.Fields(p.identity)[1] && e.cid != urlCID(strings.Fields(p.identity)[1]) {
 			continue // a redacted key: the canonical id tells two urls apart
 		}
-		if e.key == key || p.rel != "" && foldPath(e.key) == foldPath(key) {
+		if e.key == key || (p.rel != "" || p.key != "") && foldPath(e.key) == foldPath(key) {
 			return e, true
 		}
 	}
@@ -116,11 +116,8 @@ func (vi *vendorIndex) lookupSource(source string, major uint64) (vendorEntry, b
 // to the workspace root, its source, or its url without its credentials
 // (redactURL; vendor/ is committed).
 func (p *depPkg) vendorKey() string {
-	if p.kit != "" {
-		return "kit:" + p.kit
-	}
-	if p.collection != "" {
-		return p.collection
+	if p.key != "" {
+		return p.key
 	}
 	if p.rel != "" {
 		return p.rel

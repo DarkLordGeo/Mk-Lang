@@ -7,7 +7,7 @@
 From a release bundle (or a toolchain with `kits/` / `MK_KITS`), add `web` offline:
 
 ```sh
-mk install web
+mk install --kit web
 ```
 
 That adds `pkg.Dep(name: "web", kit: "web")` to `pkg.mk`.

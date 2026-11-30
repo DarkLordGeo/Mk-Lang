@@ -2,10 +2,10 @@
 // be checked and evaluated by the compiler itself before the build knows
 // its modules, dependencies or bins, and its errors must be reported alone.
 //
-// What: Manifest and its parts (Bin, TargetSel, CImport, Link), the field
+// What: Manifest and its parts (Bin, TargetSel, CImport, Link, Collection), the field
 // tables (manifestFields, manifestFieldsExt), and the manifest step
 // (manifestStep, newManifestStep, load, checkPkg, round, decode with its
-// readers for fields, strings, slices, bins, deps and links).
+// readers for fields, strings, slices, bins, deps, collections and links).
 //
 // How: std.pkg is checked once per session, alone; std/pkg.mk and pkg.mk
 // are one-file modules whose only binding is the implicit `pkg` for
@@ -79,6 +79,10 @@ type Manifest struct {
 	// binSrc is each bin's index in the value's list, parallel to Bins
 	// (which is in name order), so a bin's field path is bins[<index>].
 	binSrc []int
+	// extraSkip are the package-relative directories of resolved kit,
+	// collection and path packages that lie inside this package (deps_walk.go),
+	// where the module walk forms no module, as for inTreeDeps.
+	extraSkip []string
 }
 
 // Bin is one pkg.Bin. LinkScript and CPU are its link_script and cpu fields: ""
