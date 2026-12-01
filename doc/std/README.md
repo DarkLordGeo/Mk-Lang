@@ -323,7 +323,7 @@ Each name links the module's page. Run `mk doc --std std.<module>` for one modul
 | [`std.sync`](sync.md) | `RwLock`, `Select` over channels, `Shared`, `Semaphore`, `Notify`, `Barrier`, `Once` |
 | [`std.term`](term.md) | Terminal control: key and mouse events, styles and colours, cursor movement, the alternate screen |
 | [`std.testing`](testing.md) | Fuzz targets, benchmarks and expected panics, called from `test` blocks |
-| [`std.text`](text.md) | Unicode: graphemes, normalization, case folding, display width, word, sentence and line breaks, bidirectional text, character properties |
+| [`std.text`](text.md) | Unicode: graphemes, normalization, case folding and full `SpecialCasing`, display width, word, sentence and line breaks, bidirectional text, character properties (`std.text.wtf8` for WTF-8 / lone surrogates) |
 | [`std.time`](time.md) | Instants, durations, wall-clock time, calendar dates, time zones |
 | [`std.time.tzdata`](time.md#stdtimetzdata) | The time-zone database, embedded, linked only when named |
 | [`std.tls`](tls.md) | TLS client and server. Experimental |

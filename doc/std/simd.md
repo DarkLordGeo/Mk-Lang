@@ -27,6 +27,7 @@ import std.simd
 | Task | Use |
 |---|---|
 | Find, count or compare bytes | `IndexByte`, `LastIndexByte`, `IndexAny`, `Count`, `Equal`, `Compare` |
+| Find, count or compare 16-bit units | `IndexUnit16`, `Equal16`, `Count16`, `PrefilterPair16`, `IndexSub16` |
 | Check text | `ValidUtf8`, `ValidWtf8`, `IsAscii`, `Utf16Len`, `Utf16LenBytes` |
 | Add floats in a fixed order | `Dot`, `Sum` |
 | Make a vector | `Vec.Splat`, `Zero`, `Iota`, `FromArray`, `FromSlice`, `FromSliceOr`, `Gather` |
@@ -140,7 +141,22 @@ The compiler checks these clauses where the generic is called. Two rules it cann
 
 ## Slice routines
 
-The slice routines take the widest vectors the CPU has. The byte and text routines take avx2 from 64 bytes, and all but `Count` and `Compare` take avx512bw from 256 bytes. `Dot` and `Sum` take avx2 from 64 elements. Their results never depend on the CPU. None allocates. Each is O(n), and `IndexAny` is O(n + set.Len()).
+The slice routines take the widest vectors the CPU has. The byte and text routines take avx2 from 64 bytes, and all but `Count` and `Compare` take avx512bw from 256 bytes. The 16-bit `[]u16` routines (`IndexUnit16`, `Equal16`, `Count16`, `PrefilterPair16`, `IndexSub16`) dispatch symmetrically at 32 units (64 bytes) for avx2 and 128 units (256 bytes) for avx512bw, with 8-lane 128-bit baseline vectors and freestanding fallbacks (`IndexSub16` falls back to linear-time Two-Way matching if false positives exceed a linear work budget). `Dot` and `Sum` take avx2 from 64 elements. Their results never depend on the CPU. None allocates. Each is O(n), and `IndexAny` is O(n + set.Len()).
+
+```mk
+// verdict: ok
+import std.simd
+
+export Main(sys: &System): WriteError!void {
+    hay := [u16(0x0041), u16(0xD83D), u16(0xDE00), u16(0x0042)]
+    needle := [u16(0xD83D), u16(0xDE00)]
+    Assert(simd.Equal16(hay[1..3], needle[..]))
+    Assert(simd.Count16(hay[..], u16(0x0041)) == 1)
+    idx := simd.IndexSub16(hay[..], needle[..]) else { return }
+    Assert(idx == 1)
+    _ = sys
+}
+```
 
 - `Dot` and `Sum` keep 16 partial sums, the `j`th taking elements `j`, `j + 16` and so on. Each starts at +0.0, so a sum of -0.0 elements alone is +0.0. They add the partial sums as `ReduceSum` does, then add the tail in order, on every CPU, so a dispatched run and a baseline run give the same bits. `Dot` panics when the lengths differ.
 - `Compare` gives -1, 0 or 1 by the first byte that differs, a proper prefix first. `IndexAny` finds the first byte of `s` that is in `set`.
@@ -382,6 +398,14 @@ Matches are counted in byte-wide vector counters, which are added into
 the total every 255 steps; the tail is one overlapping compare. avx2 is
 used from 64 bytes when the CPU has it.
 
+### `Count16`
+
+```
+export Count16(s: []u16, u: u16): int
+```
+
+Counts occurrences of `u` in `s`. O(s.Len()); allocates nothing.
+
 ### `Cpu`
 
 ```
@@ -474,6 +498,15 @@ vectors and tests them once, and the tail is one overlapping load;
 below one vector's width, two overlapping loads of 8, 4 or 2 bytes.
 avx2 is used from 64 bytes and avx512bw from 256 when the CPU has them.
 
+### `Equal16`
+
+```
+export Equal16(a: []u16, b: []u16): bool
+```
+
+Reports whether `a` and `b` have equal length and identical `u16` units.
+O(a.Len()); allocates nothing.
+
 ### `IndexAny`
 
 ```
@@ -500,6 +533,28 @@ allocates nothing.
 Each step compares four vectors and tests them once; the tail is one
 overlapping load of the last vector's worth of bytes. avx2 is used from
 64 bytes and avx512bw from 256 when the CPU has them.
+
+### `IndexSub16`
+
+```
+export IndexSub16(hay: []u16, needle: []u16): ?int
+```
+
+Finds the first occurrence of `needle` inside `hay`, or `none` if absent.
+Returns `some(0)` when `needle` is empty. Uses `PrefilterPair16` + `Equal16`
+verification and switches to O(1)-space Two-Way matching if false positives
+exceed a linear work budget. O(hay.Len() + needle.Len()) worst case;
+allocates nothing.
+
+### `IndexUnit16`
+
+```
+export IndexUnit16(s: []u16, u: u16): ?int
+```
+
+Returns the index of the first `u` in `s`, or `none` if absent. O(s.Len());
+allocates nothing. Dispatches to AVX-512BW, AVX2, 128-bit baseline vectors,
+or a freestanding fallback depending on length and CPU features.
 
 ### `IsAscii`
 
@@ -628,6 +683,17 @@ export Mask[T, N].Select(self, a: Vec[T, N], b: Vec[T, N]): Vec[T, N] requires N
 
 Lane j of a where lane j of self is set, else of b. Inline; allocates
 nothing.
+
+### `PrefilterPair16`
+
+```
+export PrefilterPair16(hay: []u16, needle_len: int, off0: int, u0: u16, off1: int, u1: u16): ?int
+```
+
+Scans `hay` for the earliest start index `i` (`0 <= i <= hay.Len() -
+needle_len`) where both `hay[i + off0] == u0` and `hay[i + off1] == u1`.
+Returns `none` when no candidate fits or either offset lies outside
+`0..needle_len`. O(hay.Len()); allocates nothing.
 
 ### `Sum`
 

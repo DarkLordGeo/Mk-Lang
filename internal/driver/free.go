@@ -37,7 +37,7 @@ import (
 // own import of it is E0202 reason std-internal, as on every target; so is
 // std.target, which std.core and std.simd import.
 var freeStd = []string{"std.atomic", "std.codegen", "std.coll", "std.core", "std.derive", "std.dyn", "std.dyn.erased",
-	"std.free", "std.hash", "std.math", "std.mem", "std.mmio", "std.raw", "std.simd", "std.simd.kernel", "std.sys", "std.target", "std.text"}
+	"std.free", "std.hash", "std.math", "std.mem", "std.mmio", "std.raw", "std.simd", "std.simd.kernel", "std.sys", "std.target", "std.text", "std.text.wtf8"}
 
 // freeOnly are the std modules only the freestanding target forms.
 var freeOnly = []string{"std.free"}

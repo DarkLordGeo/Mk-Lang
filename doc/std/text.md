@@ -16,6 +16,8 @@ import std.text
 - [Clusters and width](#clusters-and-width)
 - [Boundaries and line breaks](#boundaries-and-line-breaks)
 - [Normalization and case folding](#normalization-and-case-folding)
+- [Full SpecialCasing](#full-specialcasing)
+- [WTF-8 and lone surrogates](#wtf-8-and-lone-surrogates)
 - [Bidirectional text](#bidirectional-text)
 - [Properties](#properties)
 - [UTF-16](#utf-16)
@@ -42,7 +44,7 @@ import std.text
 
 ## Unicode data
 
-The tables of `std.text`, `regex`'s classes and the prelude's tables (`str`'s case mapping and `White_Space`) come from one version of the Unicode Character Database, which `text.UnicodeVersion()` returns: `"18.0.0"`. Every algorithm follows Unicode's default rules; none tailors them to a language or locale (there is no Turkish dotless-i folding, for example).
+The tables of `std.text`, `regex`'s classes and the prelude's tables (`str`'s case mapping and `White_Space`) come from one version of the Unicode Character Database, which `text.UnicodeVersion()` returns: `"18.0.0"`. The folding and segmentation algorithms follow Unicode's default rules; `ToUpperFull` and `ToLowerFull` implement unconditional UCD 18.0.0 `SpecialCasing.txt` plus Greek `Final_Sigma`, and `ToUpperLocale` / `ToLowerLocale` add `CaseLocale` tailoring (`Default`, `Lithuanian`, `Turkish`, `Azeri`).
 
 ## Clusters and width
 
@@ -300,6 +302,51 @@ kept [42 items], dropped 6
 - `42 items ready` is 14 bytes. The `Capped` keeps the first 8 and counts the other 6.
 - The Sink's `write` is called three times, with 4, 8 and 2 bytes.
 
+## Full SpecialCasing
+
+`ToUpperFull` and `ToLowerFull` apply full Unicode 18.0.0 `SpecialCasing.txt` mappings (falling back to `UnicodeData.txt` simple mappings): multi-codepoint expansions such as `"ß"` to `"SS"` and `"İ"` to `"i\u{0307}"`, ligatures (`"ﬃ"` to `"FFI"`), and context-sensitive Greek `Final_Sigma` (`"ΟΣ"` to `"ος"` vs `"ΟΣΟ"` to `"οσο"`). `ToUpperLocale` and `ToLowerLocale` take a `CaseLocale` (`Default`, `Lithuanian`, `Turkish`, `Azeri`) for conditional language-specific rules.
+
+```mk
+// verdict: ok
+import std.text
+
+export Main(sys: &System): WriteError!void {
+    var ar := Arena.New(sys.heap) else { return }
+    defer ar.Free()
+    up := text.ToUpperFull(&ar, "Straße") else { return }
+    lo := text.ToLowerLocale(&ar, "I", text.CaseLocale.Turkish) else { return }
+    Assert(up == "STRASSE")
+    Assert(lo == "\u{0131}")
+}
+```
+
+## WTF-8 and lone surrogates
+
+`std.text.wtf8` provides `Wtf8`, a `plain view struct` over well-formed WTF-8 bytes supporting valid UTF-8 and unpaired UTF-16 surrogates (`U+D800..U+DFFF`) with no unmerged high+low surrogate pairs:
+
+- `Wtf8.From`, `Wtf8.FromStr`, `Wtf8.AsBytes`, `Wtf8.Len`, `Wtf8.IsEmpty`, `Wtf8.Str`, `Wtf8.ToUtf8Lossy`, `Wtf8.Utf16Len`, `Wtf8.CodePoints` (`CodePoints.Next`), plus `Eq`, `Hash`, and `Format`
+- Lossless `FromUtf16` and `ToUtf16`
+- `Concat` and `Join`, merging adjacent trailing high and leading low surrogates into 4-byte supplementary scalars per WTF-8 Section 5
+- `NormalizeWtf8` across `Nfc`, `Nfd`, `Nfkc`, and `Nfkd`, treating lone surrogates as isolated barriers per ECMA-262 `String.prototype.normalize`
+
+```mk
+// verdict: ok
+import std.simd
+import std.text
+import std.text.wtf8
+
+export Main(sys: &System): WriteError!void {
+    var ar := Arena.New(sys.heap) else { return }
+    defer ar.Free()
+    hi := wtf8.FromUtf16(&ar, [u16(0xD83D)][..]) else { return }
+    lo := wtf8.FromUtf16(&ar, [u16(0xDE00)][..]) else { return }
+    joined := wtf8.Concat(&ar, hi, lo) else { return }
+    Assert((joined.Str() else { "" }) == "\u{1F600}")
+    norm := wtf8.NormalizeWtf8(&ar, wtf8.Wtf8.FromStr("e\u{0301}"), text.Form.Nfc) else { return }
+    Assert(simd.Equal16(wtf8.ToUtf16(&ar, norm) else { return }, [u16(0x00E9)][..]))
+}
+```
+
 ## API
 
 <!-- api:begin -->
@@ -432,6 +479,21 @@ keeps the bytes that fit, counts the rest, and never fails. It needs no
 Io: it carries one that does nothing, so formatting into it runs at
 compile time. O(1); allocates nothing; each write is O(its bytes) and
 one table call.
+
+### `CaseLocale`
+
+```
+export enum CaseLocale
+```
+
+Language tailoring for full Unicode case conversion (UCD SpecialCasing.txt).
+
+Variants:
+
+- `Default`: Default locale-independent rules, including Greek Final_Sigma.
+- `Lithuanian`: Lithuanian rules (soft-dotted dot removal and More_Above dot insertion).
+- `Turkish`: Turkish rules (dotted/dotless I pair and After_I combining dot removal).
+- `Azeri`: Azeri rules (equivalent to Turkish SpecialCasing rules).
 
 ### `Category`
 
@@ -1055,6 +1117,60 @@ write that is not empty is one call of write, and an empty write makes
 none. Flush hands write what is buffered and does nothing more. A
 failure of write is the Writer's WriteError. O(1); allocates nothing.
 
+### `ToLowerFull`
+
+```
+export ToLowerFull(a: &Arena, s: str): OutOfMemory!str from a
+```
+
+- Flows: The result borrows from a.
+- Errors: OutOfMemory
+
+Converts every character in `s` to lowercase according to full Unicode
+18.0.0 Default Case Conversion (including `"İ" -> "i\u0307"` and context-
+sensitive Greek `Final_Sigma`), returning the result in `a`.
+O(s.Len()); allocates the result in `a`.
+
+### `ToLowerLocale`
+
+```
+export ToLowerLocale(a: &Arena, s: str, locale: CaseLocale): OutOfMemory!str from a
+```
+
+- Flows: The result borrows from a.
+- Errors: OutOfMemory
+
+Converts `s` to lowercase using full Unicode 18.0.0 SpecialCasing rules
+tailored for `locale`, returning the result in `a`. O(s.Len()); allocates
+the result in `a`.
+
+### `ToUpperFull`
+
+```
+export ToUpperFull(a: &Arena, s: str): OutOfMemory!str from a
+```
+
+- Flows: The result borrows from a.
+- Errors: OutOfMemory
+
+Converts every character in `s` to uppercase according to full Unicode
+18.0.0 Default Case Conversion (including multi-codepoint expansions such as
+`"ß" -> "SS"` and ligatures), returning the result in `a`.
+O(s.Len()); allocates the result in `a`.
+
+### `ToUpperLocale`
+
+```
+export ToUpperLocale(a: &Arena, s: str, locale: CaseLocale): OutOfMemory!str from a
+```
+
+- Flows: The result borrows from a.
+- Errors: OutOfMemory
+
+Converts `s` to uppercase using full Unicode 18.0.0 SpecialCasing rules
+tailored for `locale`, returning the result in `a`. O(s.Len()); allocates
+the result in `a`.
+
 ### `ToUtf16`
 
 ```
@@ -1107,5 +1223,198 @@ byte offsets in increasing order: 0, each boundary inside s, then
 s.Len(). "" yields none. The text between two consecutive offsets is a
 word, a run of spaces, a punctuation mark or another segment. O(1);
 allocates nothing.
+
+### Module `std.text.wtf8`
+
+Stability: Stable.
+
+#### `CodePoints`
+
+```
+export view struct CodePoints
+```
+
+An iterator over the 21-bit code points of a `Wtf8` view (`u32`, including
+unpaired surrogates `0xD800..0xDFFF`).
+
+#### `CodePoints.Next`
+
+```
+export CodePoints.Next(mut self): ?u32
+```
+
+Advances the iterator and returns the next code point (`0..0x10FFFF`), or
+`none` at the end. O(1).
+
+#### `Concat`
+
+```
+export Concat(a: &Arena, left: Wtf8, right: Wtf8): OutOfMemory!Wtf8 from a
+```
+
+- Flows: The result borrows from a.
+- Errors: OutOfMemory
+
+Concatenates `left` and `right` in `a` per WTF-8 Section 5: if `left` ends
+with an unpaired high surrogate (`U+D800..U+DBFF`) and `right` starts with an
+unpaired low surrogate (`U+DC00..U+DFFF`), merges them into a single 4-byte
+supplementary scalar so the result remains valid WTF-8.
+
+#### `FromUtf16`
+
+```
+export FromUtf16(a: &Arena, units: []u16): OutOfMemory!Wtf8 from a
+```
+
+- Flows: The result borrows from a.
+- Errors: OutOfMemory
+
+Losslessly encodes UTF-16 code units into WTF-8 in `a`, combining well-formed
+surrogate pairs into 4-byte supplementary scalars and encoding unpaired
+surrogates as 3-byte sequences. Always succeeds for any `[]u16`.
+O(units.Len()); allocates in `a`.
+
+#### `Join`
+
+```
+export Join(a: &Arena, parts: []Wtf8, sep: Wtf8): OutOfMemory!Wtf8 from a
+```
+
+- Flows: The result borrows from a.
+- Errors: OutOfMemory
+
+Joins `parts` with `sep` in `a`, merging any adjacent trailing high
+surrogate and leading low surrogate across part/separator boundaries per
+WTF-8 Section 5 (including across empty parts or an empty `sep`).
+
+#### `NormalizeWtf8`
+
+```
+export NormalizeWtf8(a: &Arena, w: Wtf8, form: text.Form): OutOfMemory!Wtf8 from a
+```
+
+- Flows: The result borrows from a.
+- Errors: OutOfMemory
+
+Normalizes `w` according to `form` (`Nfc`, `Nfd`, `Nfkc`, `Nfkd`) while
+preserving every unpaired surrogate verbatim as an isolated barrier per
+ECMA-262 `String.prototype.normalize`. O(w.Len()); allocates in `a`.
+
+#### `ToUtf16`
+
+```
+export ToUtf16(a: &Arena, w: Wtf8): OutOfMemory![]u16 from a
+```
+
+- Flows: The result borrows from a.
+- Errors: OutOfMemory
+
+Losslessly decodes `w` back into its exact sequence of UTF-16 code units in
+`a` (splitting supplementary scalars into surrogate pairs and emitting lone
+surrogates verbatim). O(w.Len()); allocates in `a`.
+
+#### `Wtf8`
+
+```
+export plain view struct Wtf8
+```
+
+A borrowed view of well-formed WTF-8 bytes: valid UTF-8 scalars mixed with
+unpaired UTF-16 surrogates (`U+D800..U+DFFF`), where a high surrogate never
+immediately precedes a low surrogate (any adjacent pair must be merged into a
+single 4-byte supplementary scalar per the WTF-8 specification).
+
+#### `Wtf8.AsBytes`
+
+```
+export Wtf8.AsBytes(&self): []u8 from self.bytes
+```
+
+- Flows: The result borrows what self.bytes refers to; self is free after the call.
+
+Returns the underlying WTF-8 bytes. O(1).
+
+#### `Wtf8.CodePoints`
+
+```
+export Wtf8.CodePoints(&self): CodePoints from self.bytes
+```
+
+- Flows: The result borrows what self.bytes refers to; self is free after the call.
+
+Returns an iterator over every code point (`u32`, including unpaired
+surrogates) in `self`. O(1).
+
+#### `Wtf8.From`
+
+```
+export Wtf8.From(bytes: []u8): Utf8Error!Wtf8 from bytes
+```
+
+- Flows: The result borrows from bytes.
+- Errors: Utf8Error
+
+Validates `bytes` as well-formed WTF-8 (rejecting ill-formed UTF-8 and
+adjacent high+low surrogate pairs) and returns a `Wtf8` view borrowing it.
+Fails with `Utf8Error` if malformed. O(bytes.Len()); allocates nothing.
+
+#### `Wtf8.FromStr`
+
+```
+export Wtf8.FromStr(s: str): Wtf8 from s
+```
+
+- Flows: The result borrows from s.
+
+Wraps a valid `str` as a `Wtf8` view in O(1) with zero copying or validation,
+since every valid UTF-8 sequence is valid WTF-8.
+
+#### `Wtf8.IsEmpty`
+
+```
+export Wtf8.IsEmpty(&self): bool
+```
+
+Reports whether the view is empty. O(1).
+
+#### `Wtf8.Len`
+
+```
+export Wtf8.Len(&self): int
+```
+
+Byte length of the WTF-8 view. O(1).
+
+#### `Wtf8.Str`
+
+```
+export Wtf8.Str(&self): ?str from self.bytes
+```
+
+- Flows: The result borrows what self.bytes refers to; self is free after the call.
+
+Returns a zero-copy `str` if `self` contains no unpaired surrogates (valid
+UTF-8), or `none` if at least one lone surrogate is present. O(self.Len()).
+
+#### `Wtf8.ToUtf8Lossy`
+
+```
+export Wtf8.ToUtf8Lossy(&self, a: &Arena): OutOfMemory!str from a
+```
+
+- Flows: The result borrows from a.
+- Errors: OutOfMemory
+
+Converts `self` to a valid `str` in `a`, replacing every unpaired surrogate
+with U+FFFD (REPLACEMENT CHARACTER). O(self.Len()); allocates in `a`.
+
+#### `Wtf8.Utf16Len`
+
+```
+export Wtf8.Utf16Len(&self): int
+```
+
+Returns the number of UTF-16 code units `ToUtf16` will produce.
+O(self.Len()); allocates nothing.
 
 <!-- api:end -->
