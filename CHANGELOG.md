@@ -19,6 +19,9 @@ Every user-visible change to Mk, newest first. The format follows [Keep a Change
 - Promoted non-escaping `export const` handler dispatch tables across modules to `preserve_nonecc` (`$pnone`) clones using Stage-8 closed-world visibility, with `PackFacts` hashing scoped strictly to packs that reference each promoted table.
 - Added `abi.LowerTail` and MIR `ValidateTailABI` / `CheckTailABI` verification and updated `$pnone` signatures, C-ABI wrapper entrypoints, and `musttail` lowering so Win64 unpacks 9–16 byte 2-scalar GP aggregates (`[]T`, `mut []T`, `str`, `?int`, 2-word structs) into two GP registers like System V and AArch64 while preserving `sret` for larger returns.
 - Stripped `"probe-stack"="inline-asm"` and `"stack-probe-size"` on `$pnone` clones with static frames under 4096 bytes and no stack-changing inline assembly, unlocking `r11` (up to 11 GP argument register slots) on x86-64 System V.
+- Added module-private algebraic lifetime, store, and `ends` flow inference inside modules (`BoundarySummary`) while keeping explicit `from` / `into` / `ends` contracts mandatory on exported functions, interface methods, indirect `fn` types, and `extern` declarations (`E0601`, `E0604`).
+- Implemented deterministic module-local Tarjan SCC flow condensation and fixpoint solving (`MustEndOnSuccess`, monotone `BoundarySummary`, verification replay, wrapper checking, and deferred `E0608` validation on `fn` conversions).
+- Persisted canonical versioned `BoundarySummary` records and `PrivateUnitRecord` SCC cache sidecars tracked by `ReadPrivateFlow`, preserving caller cache reuse when private callee summaries are unchanged under `MK_CACHE_VERIFY=1`.
 
 ## 0.8.0 (2026-11-30)
 
