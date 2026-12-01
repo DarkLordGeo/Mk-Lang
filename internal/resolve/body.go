@@ -191,7 +191,9 @@ func (w *walker) forStmt(s *ast.ForStmt) {
 		case *ast.RefSource:
 			w.expr(src.X)
 		case *ast.FieldsSource:
-			w.expr(src.X)
+			for _, arg := range src.AllArgs() {
+				w.expr(arg)
+			}
 			// A literal in this loop's body cannot capture what the
 			// loop head or body declares (FieldsLoop).
 			w.fieldsLoops = append(w.fieldsLoops, fieldsFrame{locals: len(w.locals), body: len(w.bodies) - 1})
@@ -200,8 +202,8 @@ func (w *walker) forStmt(s *ast.ForStmt) {
 		if h.Key != nil {
 			w.declare(h.Key, LocalLoop, false, nil)
 		}
-		if h.Value != nil {
-			w.declare(h.Value, LocalLoop, false, nil)
+		for _, v := range h.AllValues() {
+			w.declare(v, LocalLoop, false, nil)
 		}
 		if h.Pat != nil {
 			// Each name a destructured loop variable binds is a loop

@@ -70,10 +70,12 @@ func (w *walker) walkTask() {
 		w.bound(d.Interface)
 		w.typ(d.For)
 		w.selfType = r.item.ID
-		for _, dep := range r.deps {
-			if fd, ok := dep.node.(*ast.FuncDecl); ok {
-				w.rec = dep
-				w.function(dep, fd.Sig, fd.Body)
+		if !w.m.previewDeclsOnly {
+			for _, dep := range r.deps {
+				if fd, ok := dep.node.(*ast.FuncDecl); ok {
+					w.rec = dep
+					w.function(dep, fd.Sig, fd.Body)
+				}
 			}
 		}
 		w.rec = r
@@ -86,16 +88,23 @@ func (w *walker) walkTask() {
 		w.tparams = w.tparams[:mark]
 	case *ast.ConstDecl:
 		w.typ(d.Type)
-		w.expr(d.Value)
-		w.expr(d.Fuel)
+		if !w.m.previewDeclsOnly {
+			w.expr(d.Value)
+			w.expr(d.Fuel)
+		}
 	case *ast.GlobalDecl:
 		w.typ(d.Type)
-		w.expr(d.Value)
+		if !w.m.previewDeclsOnly {
+			w.expr(d.Value)
+		}
 	case *ast.FuncDecl:
 		w.function(r, d.Sig, d.Body)
 	case *ast.ExternDecl:
 		w.function(r, d.Sig, d.Body)
 	case *ast.TestItem:
+		if w.m.previewDeclsOnly {
+			return
+		}
 		w.pushBody(r, true)
 		if d.Param != nil {
 			w.typ(d.Param.Type)
@@ -122,18 +131,20 @@ func (w *walker) structDecl(r *itemRec, d *ast.StructDecl) {
 			}
 		}
 	}
-	for _, dep := range r.deps {
-		inv, ok := dep.node.(*ast.InvariantMember)
-		if !ok {
-			continue
+	if !w.m.previewDeclsOnly {
+		for _, dep := range r.deps {
+			inv, ok := dep.node.(*ast.InvariantMember)
+			if !ok {
+				continue
+			}
+			w.rec = dep
+			w.pushBody(dep, true)
+			w.declareSelf(inv.Span())
+			w.fields, w.fieldsBody = fields, len(w.bodies)-1
+			w.expr(inv.X)
+			w.fields = nil
+			w.popBody()
 		}
-		w.rec = dep
-		w.pushBody(dep, true)
-		w.declareSelf(inv.Span())
-		w.fields, w.fieldsBody = fields, len(w.bodies)-1
-		w.expr(inv.X)
-		w.fields = nil
-		w.popBody()
 	}
 	w.rec = r
 	w.tparams = w.tparams[:mark]
@@ -197,22 +208,24 @@ func (w *walker) function(r *itemRec, sig *ast.Signature, body *ast.Block) {
 	w.typ(sig.Result)
 	w.paramFlows(sig.Self, sig.Params)
 	w.flows(sig.Flows, sig.Self != nil)
-	for _, dep := range r.deps {
-		c, ok := dep.node.(*ast.Contract)
-		if !ok {
-			continue
+	if !w.m.previewDeclsOnly {
+		for _, dep := range r.deps {
+			c, ok := dep.node.(*ast.Contract)
+			if !ok {
+				continue
+			}
+			w.rec = dep
+			w.pushBody(dep, true)
+			if c.Kind == ast.Ensures {
+				w.result, w.resultBody = r.item.ID, len(w.bodies)-1
+			}
+			w.expr(c.X)
+			w.result = types.NoItem
+			w.popBody()
 		}
-		w.rec = dep
-		w.pushBody(dep, true)
-		if c.Kind == ast.Ensures {
-			w.result, w.resultBody = r.item.ID, len(w.bodies)-1
-		}
-		w.expr(c.X)
-		w.result = types.NoItem
-		w.popBody()
+		w.rec = r
+		w.block(body)
 	}
-	w.rec = r
-	w.block(body)
 	w.popBody()
 	w.tparams = w.tparams[:mark]
 }

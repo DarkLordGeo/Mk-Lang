@@ -509,6 +509,19 @@ func TestFieldsRewritesToken(t *testing.T) {
 	}
 }
 
+func TestFieldsMutAndLockstep(t *testing.T) {
+	runCases(t, []pcase{
+		{name: "mut single", src: "F(x: mut P) {\n    for f, v in fields(mut x) {\n    }\n}\n",
+			tree: []string{"FieldsSource", "UnaryExpr mut"}},
+		{name: "lockstep combos", src: "F(a: mut P, b: &P) {\n    for f, af, bf in fields(&a, &b) {\n    }\n    for f, af, bf in fields(mut a, &b) {\n    }\n    for _, af, bf in fields(&a, mut b) {\n    }\n    for f, af, bf in fields(mut a, mut b) {\n    }\n}\n",
+			tree: []string{"InHead", "FieldsSource"}},
+		{name: "missing lockstep value binder", src: "F(a: P, b: P) {\n    for f, v in fields(&a, &b) {\n    }\n}\n",
+			codes: "E0101", msg: "binds one value variable per argument"},
+		{name: "extra value binder on non-fields", src: "F(xs: []int) {\n    for i, a, b in xs {\n    }\n}\n",
+			codes: "E0101", msg: "only `fields` binds more than two loop variables"},
+	})
+}
+
 func TestPatterns(t *testing.T) {
 	runCases(t, []pcase{
 		{name: "all", src: "F(x: E) {\n    match x {\n        .A { }\n        .B(w: _, h: 1) | .C { }\n        some(y) { }\n        none { }\n        ok(_) { }\n        err(Denied) { }\n        -1 { }\n        \"s\" { }\n        Shape.Rect(w: w) { }\n        n { }\n    }\n}\n",

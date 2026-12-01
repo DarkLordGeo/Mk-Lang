@@ -312,6 +312,9 @@ func EachChild(n Node, f func(Node)) {
 	case *InHead:
 		opt(f, n.Key)
 		opt(f, n.Value)
+		for _, v := range n.Values {
+			opt(f, v)
+		}
 		opt(f, n.Pat)
 		f(n.Source)
 	case *RangeSource:
@@ -321,6 +324,9 @@ func EachChild(n Node, f func(Node)) {
 		f(n.X)
 	case *FieldsSource:
 		f(n.X)
+		for _, a := range n.Rest {
+			f(a)
+		}
 	case *MatchStmt:
 		for _, x := range n.AllScrutinees() {
 			f(x)

@@ -839,3 +839,142 @@ func TestLineResult_Poisoned(t *testing.T) {
 		t.Fatalf("poisoned body: Ran %v, Poisoned %v, AST %v", r.Ran, r.Poisoned, out.AST != nil)
 	}
 }
+
+func TestGenArg_Const(t *testing.T) {
+	w := newWorld(t)
+	g := w.generator("lib", "EmitConst", types.I8)
+	x := w.body(g)
+	x.ret(x.emit(0, "export const Out: i8 = $0", cp(2)))
+	x.done()
+
+	// Imported const: evaluated at stage 4, recorded in Reads and GenDecl.Args.
+	val := w.intVal(types.I8, 42)
+	impK := w.item("lib", "Num", types.KindConst, &types.ConstDecl{Type: types.I8, HasValue: true, Value: val})
+	w.items.Get(impK).Exported = true
+	l := w.line(0, "lib.EmitConst", g, Arg{Kind: ArgConst, Item: impK, Span: w.span()})
+	out := w.context(1).Run(w.module("main"), []Line{l})
+	wantCodes(t, out)
+	if !strings.Contains(out.Text(), "export const Out: i8 = 42") {
+		t.Fatalf("const arg output:\n%s", out.Text())
+	}
+	d := w.items.Get(l.Item).Decl.(*types.GenDecl)
+	if len(d.Args) != 1 || d.Args[0].Kind != types.GenConst || d.Args[0].Item != impK || d.Args[0].Type != types.I8 || d.Args[0].Value != val {
+		t.Fatalf("GenDecl args = %+v, want GenConst", d.Args)
+	}
+	sawRead := false
+	for _, r := range out.Lines[0].Reads.Sorted() {
+		if r.Kind == types.ReadValue && r.Key == w.items.Get(impK).Key {
+			sawRead = true
+		}
+	}
+	if !sawRead {
+		t.Fatalf("expected ReadValue for %s in %v", w.items.Get(impK).Key, out.Lines[0].Reads.Sorted())
+	}
+
+	// Same-module const: E0908 (stage violation).
+	sameK := w.item("main", "LocalNum", types.KindConst, &types.ConstDecl{Type: types.I8})
+	sl := w.line(1, "lib.EmitConst", g, Arg{Kind: ArgConst, Item: sameK, Span: w.span()})
+	wantCodes(t, w.context(1).Run(w.module("main"), []Line{sl}), "E0908")
+
+	// Type mismatch const: E0301.
+	badVal := w.intVal(types.Int, 99)
+	badK := w.item("lib", "WrongType", types.KindConst, &types.ConstDecl{Type: types.Int, HasValue: true, Value: badVal})
+	w.items.Get(badK).Exported = true
+	bl := w.line(2, "lib.EmitConst", g, Arg{Kind: ArgConst, Item: badK, Span: w.span()})
+	wantCodes(t, w.context(1).Run(w.module("main"), []Line{bl}), "E0301")
+
+	// Poisoned const: no error, Poisoned = true.
+	pK := w.item("lib", "PoisonConst", types.KindConst, &types.ConstDecl{Type: types.I8})
+	w.items.Get(pK).Exported = true
+	pl := w.line(3, "lib.EmitConst", g, Arg{Kind: ArgConst, Item: pK, Span: w.span()})
+	pOut := w.context(1).Run(w.module("main"), []Line{pl})
+	wantCodes(t, pOut)
+	if !pOut.Lines[0].Poisoned || pOut.AST != nil {
+		t.Fatalf("poisoned const: %+v", pOut.Lines[0])
+	}
+}
+
+func TestGen_TwoStageChaining(t *testing.T) {
+	// Depth-2 chaining (reverse source order + Opaque field resolution).
+	t.Run("depth2 succeeds", func(t *testing.T) {
+		w := newMkWorld(t)
+		w.add("gens", true, map[string]string{"gens.mk": `
+export Make(g: mut Gen) {
+    g.Emit(quote {
+        struct Made {
+            x: int
+            y: int
+        }
+    })
+}
+
+export CountFields(g: mut Gen, t: Type) {
+    n := t.Fields().Len()
+    g.Emit(quote {
+        export const MadeFieldCount: int = $n
+    })
+}
+
+export InspectOuter(g: mut Gen, t: Type) {
+    fs := t.Fields()[0].Type().Fields()
+    n := fs.Len()
+    g.Emit(quote {
+        export const OuterInnerFields: int = $n
+    })
+}
+`})
+		m := w.add("app", false, map[string]string{"app.mk": `
+import gens
+
+struct Outer {
+    inner: Made
+}
+
+gen gens.CountFields(Made)
+gen gens.InspectOuter(Outer)
+gen gens.Make()
+`})
+		text := m.gen.Text()
+		for _, want := range []string{"struct Made", "MadeFieldCount: int = 2", "OuterInnerFields: int = 2"} {
+			if !strings.Contains(text, want) {
+				t.Fatalf("missing %q in generated output:\n%s", want, text)
+			}
+		}
+	})
+
+	// Depth-3 chain bounded strictly at 2 passes: emits E0906 cleanly.
+	t.Run("depth3 rejects E0906", func(t *testing.T) {
+		w := newMkWorld(t)
+		w.add("gens", true, map[string]string{"gens.mk": `
+export Make(g: mut Gen) {
+    g.Emit(quote {
+        struct Made {
+            x: int
+        }
+    })
+}
+
+export Wrap(g: mut Gen, t: Type) {
+    g.Emit(quote {
+        struct Wrapped {
+            m: $(t.Name())
+        }
+    })
+}
+
+export Look(g: mut Gen, t: Type) {
+    _ = t.Fields().Len()
+}
+`})
+		m := w.addLoose("app", false, map[string]string{"app.mk": `
+import gens
+
+gen gens.Make()
+gen gens.Wrap(Made)
+gen gens.Look(Wrapped)
+`})
+		if len(m.diags) != 1 || m.diags[0].Code != diag.E0906 {
+			t.Fatalf("depth-3 chaining got diags:\n%s", w.dump(m.diags))
+		}
+	})
+}

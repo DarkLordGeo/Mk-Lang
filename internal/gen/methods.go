@@ -53,8 +53,8 @@ func (c *Context) bindFunction(r *run, a Arg, pt types.TypeID) (uint32, *diag.Di
 		v, _ = fw.Func(a.Item)
 	}
 	if v == nil {
-		return 0, diag.New(diag.E0301, a.Span, "a gen argument is a type, an interface, a literal or a function").
-			Text("expected", "a type, an interface, a literal or a function").Text("found", "`"+name+"`"), false
+		return 0, diag.New(diag.E0301, a.Span, "a gen argument is a type, an interface, a literal, a const or a function").
+			Text("expected", "a type, an interface, a literal, a const or a function").Text("found", "`"+name+"`"), false
 	}
 	if len(v.Sig.Generics) > 0 {
 		return 0, diag.New(diag.E0301, a.Span, "`"+name+"` is generic, so it cannot be a gen argument").

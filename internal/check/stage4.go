@@ -30,10 +30,11 @@ import (
 // concurrent use once built (it only reads, and Table interns under its
 // own lock).
 type GenView struct {
-	c      *Checker
-	mod    types.ModuleID
-	files  []*fileIndex
-	byItem map[types.ItemID]*resolve.ItemInfo
+	c        *Checker
+	mod      types.ModuleID
+	files    []*fileIndex
+	byItem   map[types.ItemID]*resolve.ItemInfo
+	topNames map[source.Symbol]types.ItemID
 }
 
 // GenDecl is one declaration as a generator sees it (gen.DeclView).
@@ -87,12 +88,21 @@ type GenMethod struct {
 // bare name.
 func (c *Checker) GenView(in *ModuleInput) *GenView {
 	source.Assertf(in.Info != nil && in.Info.Module == in.Module, source.Span{}, "check: GenView without the module's resolve.Info")
-	v := &GenView{c: c, mod: in.Module, byItem: make(map[types.ItemID]*resolve.ItemInfo, len(in.Info.Items))}
+	v := &GenView{
+		c:        c,
+		mod:      in.Module,
+		byItem:   make(map[types.ItemID]*resolve.ItemInfo, len(in.Info.Items)),
+		topNames: make(map[source.Symbol]types.ItemID),
+	}
 	for _, fi := range in.Info.Files {
 		v.files = append(v.files, newFileIndex(fi))
 	}
 	for _, ii := range in.Info.Items {
 		v.byItem[ii.Item] = ii
+		it := c.cfg.Items.Get(ii.Item)
+		if it.Module == in.Module && it.Owner == types.NoItem && it.OwnerPrim == types.NoType && it.Name.IsValid() {
+			v.topNames[it.Name] = it.ID
+		}
 	}
 	return v
 }
@@ -558,13 +568,22 @@ func (g *gctx) resolved(n ast.Node, r resolve.Ref, args []ast.TypeOrExpr) (types
 			return g.alias(it, ga)
 		}
 	case resolve.RefPending, resolve.RefPoison, resolve.RefNone:
+		var sym source.Symbol
 		switch x := n.(type) {
 		case *ast.Ident:
-			return types.NoType, x.Name // perhaps declared by gen output
+			sym = x.Name
 		case *ast.PathType:
 			if x.Path != nil && len(x.Path.Names) == 1 && x.Path.Names[0] != nil {
-				return types.NoType, x.Path.Names[0].Name
+				sym = x.Path.Names[0].Name
 			}
+		}
+		if sym != 0 {
+			if r.Kind == resolve.RefPending {
+				if id, ok := g.v.topNames[sym]; ok {
+					return g.resolved(n, resolve.Ref{Kind: resolve.RefItem, Segs: 1, A: uint32(id)}, args)
+				}
+			}
+			return types.NoType, sym // perhaps declared by gen output
 		}
 	}
 	return types.NoType, 0

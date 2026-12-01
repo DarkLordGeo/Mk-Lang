@@ -294,10 +294,14 @@ func (v *GenView) Funcs(item types.ItemID, from types.ModuleID) ([]types.ItemID,
 	if it.Module == v.mod {
 		for id, ii := range v.byItem {
 			m := items.Get(id)
-			if m.Owner != item || m.Kind != types.KindFunc || ii.File < 0 || ii.File >= len(v.files) {
+			if m.Kind != types.KindFunc || ii.File < 0 || ii.File >= len(v.files) {
 				continue
 			}
-			if _, ok := v.files[ii.File].node(ii.Node).(*ast.FuncDecl); ok {
+			fd, ok := v.files[ii.File].node(ii.Node).(*ast.FuncDecl)
+			if !ok {
+				continue
+			}
+			if m.Owner == item || (m.Owner == types.NoItem && fd.Sig != nil && fd.Sig.Name != nil && fd.Sig.Name.Owner != nil && fd.Sig.Name.Owner.Name == it.Name) {
 				ids = append(ids, id)
 			}
 		}

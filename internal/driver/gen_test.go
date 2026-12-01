@@ -105,8 +105,8 @@ func TestGenCodes(t *testing.T) {
 			"import gens\n\nstruct Point {\n    x: i32\n}\n\ngen gens.Refuse(Point)\n", "app/a.mk:7:1:E0903"},
 		{"E0905", "export Broken(g: mut Gen, t: Type) {\n    g.Emit(quote {\n        $(t.Name()).Zero(): i32 {\n            return \"zero\"\n        }\n    })\n}\n",
 			"import gens\n\nstruct Point {\n    x: i32\n}\n\ngen gens.Broken(Point)\n", "app/a.mk:7:1:E0905"},
-		{"E0906", "export Make(g: mut Gen) {\n    g.Emit(quote {\n        struct Made {\n            n: int\n        }\n    })\n}\n\nexport Look(g: mut Gen, t: Type) {\n}\n",
-			"import gens\n\ngen gens.Make()\n\ngen gens.Look(Made)\n", "app/a.mk:5:15:E0906"},
+		{"E0906", "export Make(g: mut Gen) {\n    g.Emit(quote {\n        struct Made {\n            n: int\n        }\n    })\n}\n\nexport Wrap(g: mut Gen, t: Type) {\n    g.Emit(quote {\n        struct Wrapped {\n            item: $(t.Name())\n        }\n    })\n}\n\nexport Look(g: mut Gen, t: Type) {\n}\n",
+			"import gens\n\ngen gens.Make()\n\ngen gens.Wrap(Made)\n\ngen gens.Look(Wrapped)\n", "app/a.mk:7:15:E0906"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			dir := writeTree(t, map[string]string{"pkg.mk": libManifest(), "gens/g.mk": c.gens, "app/a.mk": c.app})

@@ -27,17 +27,78 @@ import (
 // test lowers it.
 var fieldsNodeCap = 1 << 20
 
-// fieldsLoop checks one fields loop. It never diverges.
+// fieldsLoop checks one fields loop (`fields(&x)`, `fields(mut x)`, or lockstep
+// `fields(&a, &b)` / mixed `&`/`mut` combinations). It never diverges.
 func (u *unit) fieldsLoop(s *ast.ForStmt, h *ast.InHead, src *ast.FieldsSource) {
-	x := src.X
-	if un, ok := x.(*ast.UnaryExpr); ok && un.Op == ast.TokAmp {
-		x = un.X
-	} else {
-		u.err(diag.E0301, src.X.Span(), "a fields loop takes a reference: write `fields(&x)`").Text("reason", "fields-of")
-		u.expr(src.X, types.NoType)
+	args := src.AllArgs()
+	xts := make([]types.TypeID, len(args))
+	muts := make([]bool, len(args))
+	allOK := true
+	for i, arg := range args {
+		xt, mut, ok := u.fieldsArg(arg)
+		xts[i], muts[i] = xt, mut
+		if !ok {
+			allOK = false
+		}
+	}
+	if !allOK || len(args) == 0 {
 		return
 	}
+	vals := h.AllValues()
+	if len(vals) != len(args) {
+		return
+	}
+	xt := xts[0]
+	for i := 1; i < len(xts); i++ {
+		if xts[i] == types.Poison || xt == types.Poison {
+			return
+		}
+		if xts[i] != xt {
+			u.err(diag.E0301, args[i].Span(), "lockstep fields arguments must have the same type: expected `"+u.str(xt)+"`, found `"+u.str(xts[i])+"`").
+				Text("reason", "fields-of").Text("expected", u.str(xt)).Text("found", u.str(xts[i]))
+			return
+		}
+	}
+	inner := fieldsArgInner(args[0])
+	switch ty := u.tab.Get(xt); ty.Kind {
+	case types.KPoison:
+		return
+	case types.KParam:
+		u.fieldsGeneric(s, h, xt, muts)
+	case types.KRecord, types.KNamed:
+		names, ftypes, ok := u.visibleFields(xt)
+		if !ok {
+			u.err(diag.E0301, inner.Span(), "a fields loop is over a struct or a record, found `"+u.str(xt)+"`").Text("reason", "fields-of").Text("found", u.str(xt))
+			return
+		}
+		u.fieldsConcrete(s, h, names, ftypes, muts)
+	default:
+		u.err(diag.E0301, inner.Span(), "a fields loop is over a struct or a record, found `"+u.str(xt)+"`").Text("reason", "fields-of").Text("found", u.str(xt))
+	}
+}
+
+func fieldsArgInner(arg ast.Expr) ast.Expr {
+	if un, ok := arg.(*ast.UnaryExpr); ok && (un.Op == ast.TokAmp || un.Op == ast.TokMut) {
+		return un.X
+	}
+	return arg
+}
+
+func (u *unit) fieldsArg(arg ast.Expr) (types.TypeID, bool, bool) {
+	un, ok := arg.(*ast.UnaryExpr)
+	if !ok || (un.Op != ast.TokAmp && un.Op != ast.TokMut) {
+		u.err(diag.E0301, arg.Span(), "a fields loop takes `&x` or `mut x`").Text("reason", "fields-of")
+		u.expr(arg, types.NoType)
+		return types.Poison, false, false
+	}
+	mut := un.Op == ast.TokMut
+	x := un.X
 	xt := u.expr(x, types.NoType)
+	if mut {
+		u.externVarWrite(x, "borrow")
+		u.constMutation(x, "borrowed mut")
+		u.packedBorrow(un, "mut")
+	}
 	n := 0
 	for k := u.tab.Kind(xt); k == types.KRef || k == types.KMut; k = u.tab.Kind(xt) {
 		xt, n = u.tab.Get(xt).Elem, n+1
@@ -45,31 +106,23 @@ func (u *unit) fieldsLoop(s *ast.ForStmt, h *ast.InHead, src *ast.FieldsSource) 
 	if n > 0 {
 		*u.b.adjust(x.ID()) = Adjust{Kind: AdjDeref, Deref: uint8(n)}
 	}
-	// `&x` is typed as the reference it is, to x's value after the derefs:
+	// `&x` / `mut x` is typed as the reference it is, to x's value after the derefs:
 	// lower reads that type when x is not a place (`fields(&Make())`), and
 	// a Poison there with no diagnostic was its ICE (FuzzNoSilentPoison
 	// 9c2443104f774598).
 	if xt == types.Poison {
-		u.setType(src.X, types.Poison)
-	} else {
-		u.setType(src.X, u.tab.Ref(xt))
+		u.setType(arg, types.Poison)
+		return types.Poison, mut, false
 	}
-	xt = u.nt(xt)
-	switch ty := u.tab.Get(xt); ty.Kind {
-	case types.KPoison:
-		return
-	case types.KParam:
-		u.fieldsGeneric(s, h, xt)
-	case types.KRecord, types.KNamed:
-		names, ftypes, ok := u.visibleFields(xt)
-		if !ok {
-			u.err(diag.E0301, x.Span(), "a fields loop is over a struct or a record, found `"+u.str(xt)+"`").Text("reason", "fields-of").Text("found", u.str(xt))
-			return
-		}
-		u.fieldsConcrete(s, h, names, ftypes)
-	default:
-		u.err(diag.E0301, x.Span(), "a fields loop is over a struct or a record, found `"+u.str(xt)+"`").Text("reason", "fields-of").Text("found", u.str(xt))
+	u.setType(arg, u.fieldValRef(xt, mut))
+	return u.nt(xt), mut, true
+}
+
+func (u *unit) fieldValRef(elem types.TypeID, mut bool) types.TypeID {
+	if mut {
+		return u.tab.Mut(elem)
 	}
+	return u.tab.Ref(elem)
 }
 
 // visibleFields are the fields a fields loop sees: every field of a
@@ -105,10 +158,10 @@ func (u *unit) visibleFields(t types.TypeID) ([]string, []types.TypeID, bool) {
 	return nil, nil, false
 }
 
-// fieldsGeneric is the generic form: x: &A with A: Fields[B]. The body is
-// checked once with name: str and value: &F, F a hidden generic of the unit
-// (Table.Param(len(Sig.Generics)+k)) bounded by B alone.
-func (u *unit) fieldsGeneric(s *ast.ForStmt, h *ast.InHead, a types.TypeID) {
+// fieldsGeneric is the generic form: x: &A or mut A with A: Fields[B]. The
+// body is checked once with name: str and each value: &F or mut F, F a hidden
+// generic of the unit (Table.Param(len(Sig.Generics)+k)) bounded by B alone.
+func (u *unit) fieldsGeneric(s *ast.ForStmt, h *ast.InHead, a types.TypeID, muts []bool) {
 	pi := u.tab.Get(a).Index
 	var inner []types.Bound
 	found := false
@@ -152,13 +205,16 @@ func (u *unit) fieldsGeneric(s *ast.ForStmt, h *ast.InHead, a types.TypeID) {
 	u.x.gens = gens
 	f := u.tab.Param(uint32(base + k))
 	u.bindName(h.Key, types.Str)
-	u.bindName(h.Value, u.tab.Ref(f))
-	if h.Value != nil {
-		// A blank value declares no local; its node's type still tells
-		// lower this is the generic form over hidden generic f (with none,
-		// lower unrolled zero copies and mono saw a hidden generic with no
-		// fields loop: an ICE for every `for k, _ in fields(&x)`).
-		u.setType(h.Value, u.tab.Ref(f))
+	for i, v := range h.AllValues() {
+		rt := u.fieldValRef(f, muts[i])
+		u.bindName(v, rt)
+		if v != nil {
+			// A blank value declares no local; its node's type still tells
+			// lower this is the generic form over hidden generic f (with none,
+			// lower unrolled zero copies and mono saw a hidden generic with no
+			// fields loop: an ICE for every `for k, _ in fields(&x)`).
+			u.setType(v, rt)
+		}
 	}
 	u.loops = append(u.loops, loopCtx{node: s.ID()})
 	u.block(s.Body)
@@ -176,7 +232,7 @@ func (u *unit) fieldsGeneric(s *ast.ForStmt, h *ast.InHead, a types.TypeID) {
 // Each copy is checked into the unit's scratch tables for its nesting depth,
 // allocated once per unit and depth, and only the loop's own node range is
 // copied out, so a copy costs the loop's size, not the unit's.
-func (u *unit) fieldsConcrete(s *ast.ForStmt, h *ast.InHead, names []string, ftypes []types.TypeID) {
+func (u *unit) fieldsConcrete(s *ast.ForStmt, h *ast.InHead, names []string, ftypes []types.TypeID, muts []bool) {
 	lo, _ := nodeRange(h)
 	_, hi := nodeRange(s.Body)
 	size := int(hi-lo) + 1
@@ -248,7 +304,9 @@ func (u *unit) fieldsConcrete(s *ast.ForStmt, h *ast.InHead, names []string, fty
 		if h.Key != nil {
 			u.b.setConst(h.Key.ID(), u.c.strConst([]byte(names[k])))
 		}
-		u.bindName(h.Value, u.tab.Ref(ftypes[k]))
+		for i, v := range h.AllValues() {
+			u.bindName(v, u.fieldValRef(ftypes[k], muts[i]))
+		}
 		u.loops = append(u.loops, loopCtx{node: s.ID()})
 		u.block(s.Body)
 		u.loops = u.loops[:len(u.loops)-1]

@@ -366,50 +366,69 @@ func (bl *builder) narrowConst(a types.ConstArg, i uint32, x types.TypeID) types
 	return a
 }
 
-// fieldsLoop is for name, value in fields(&x). The base place is
-// the struct or record value itself, never a deref of it; it is computed
-// from the body's own tables, before any copy is entered. In a
-// generic body (value: &KParam(hidden)) one copy of the body in generic
-// form, which mono unrolls; otherwise check's copies, one per field.
+// fieldsLoop lowers `for name, v1[, ...] in fields(m1 x1[, ...])`. Each
+// base place is the struct or record value itself, never a deref of it; it is
+// computed from the body's own tables, before any copy is entered. In a
+// generic body (value: &KParam(hidden) or mut KParam(hidden)), one generic loop
+// body is lowered and unrolled by mono; otherwise check's copies, one per field.
 func (bl *builder) fieldsLoop(s *ast.ForStmt, h *ast.InHead, src *ast.FieldsSource) {
 	hs := headerSpan(s)
-	if h.Value == nil {
+	vals := h.AllValues()
+	if len(vals) == 0 {
 		source.ICEf(hs, "lower: fields loop with one name")
 	}
-	var base mir.Place
-	if u, ok := unparen(src.X).(*ast.UnaryExpr); ok && u.Op == ast.TokAmp && bl.isPlaceExpr(u.X) {
-		base = bl.place(u.X)
-	} else {
-		r := bl.newTemp(bl.typeOf(src.X), hs)
-		bl.assign(bl.b.Place(r), use(bl.operand(src.X)), hs)
-		base = bl.b.Place(r)
-		for bl.tab.Kind(bl.b.PlaceType(base)) == types.KRef || bl.tab.Kind(bl.b.PlaceType(base)) == types.KMut {
-			base = bl.deref(base, hs)
+	args := src.AllArgs()
+	if len(vals) != len(args) {
+		source.ICEf(hs, "lower: fields loop with %d values and %d arguments", len(vals), len(args))
+	}
+	bases := make([]mir.Place, len(args))
+	muts := make([]bool, len(args))
+	for i, arg := range args {
+		bases[i], muts[i] = bl.fieldsArgPlace(arg, hs)
+	}
+	for _, val := range vals {
+		vtype := types.NoType
+		if vb := bl.in.Binding(val.ID()); vb.OK {
+			vtype = vb.Type
+		} else if blank(val) {
+			vtype = bl.in.Type(val.ID()) // check types a blank value of the generic form too
+		}
+		if vtype != types.NoType && vtype != types.Poison {
+			vt := bl.tab.Get(vtype)
+			if (vt.Kind == types.KRef || vt.Kind == types.KMut) && bl.tab.Kind(vt.Elem) == types.KParam && bl.tab.Get(vt.Elem).Index >= uint32(len(bl.sig.Generics)) {
+				bl.fieldsGeneric(s, h, bases, muts, vt.Elem)
+				return
+			}
 		}
 	}
-	vtype := types.NoType
-	if vb := bl.in.Binding(h.Value.ID()); vb.OK {
-		vtype = vb.Type
-	} else if blank(h.Value) {
-		vtype = bl.in.Type(h.Value.ID()) // check types a blank value of the generic form too
-	}
-	if vtype != types.NoType && vtype != types.Poison {
-		vt := bl.tab.Get(vtype)
-		if vt.Kind == types.KRef && bl.tab.Kind(vt.Elem) == types.KParam && bl.tab.Get(vt.Elem).Index >= uint32(len(bl.sig.Generics)) {
-			bl.fieldsGeneric(s, h, base, vt)
-			return
-		}
-	}
-	bl.fieldsUnrolled(s, h, base)
+	bl.fieldsUnrolled(s, h, bases, muts)
 }
 
-// fieldsGeneric is the generic form: blocks exactly [Header, Exit), the
+func (bl *builder) fieldsArgPlace(arg ast.Expr, hs source.Span) (mir.Place, bool) {
+	u, ok := unparen(arg).(*ast.UnaryExpr)
+	mut := ok && u.Op == ast.TokMut
+	if ok && (u.Op == ast.TokAmp || u.Op == ast.TokMut) && bl.isPlaceExpr(u.X) {
+		if mut {
+			return bl.mutPlace(u.X), true
+		}
+		return bl.place(u.X), false
+	}
+	r := bl.newTemp(bl.typeOf(arg), hs)
+	bl.assign(bl.b.Place(r), use(bl.operand(arg)), hs)
+	base := bl.b.Place(r)
+	for bl.tab.Kind(bl.b.PlaceType(base)) == types.KRef || bl.tab.Kind(bl.b.PlaceType(base)) == types.KMut {
+		base = bl.deref(base, hs)
+	}
+	return base, mut
+}
+
+// fieldsGeneric is the generic form: blocks exactly [Header, Exit), each
 // value FieldRef{Loop}, the name RvFieldName.
-func (bl *builder) fieldsGeneric(s *ast.ForStmt, h *ast.InHead, base mir.Place, vt *types.Type) {
+func (bl *builder) fieldsGeneric(s *ast.ForStmt, h *ast.InHead, bases []mir.Place, muts []bool, elem types.TypeID) {
 	hs := headerSpan(s)
-	name, value := h.Key, h.Value
-	hidden := bl.tab.Get(vt.Elem).Index
-	of := bl.b.PlaceType(base)
+	name := h.Key
+	hidden := bl.tab.Get(elem).Index
+	of := bl.b.PlaceType(bases[0])
 	const pendingExit = mir.NoBlock - 1
 	header := bl.newBlock()
 	bl.gotoBlock(header, hs)
@@ -420,14 +439,20 @@ func (bl *builder) fieldsGeneric(s *ast.ForStmt, h *ast.InHead, base mir.Place, 
 	bl.gotoBlock(body, hs)
 	bl.cur = body
 	bl.openScope(scopeLoopBody)
-	fp := bl.extend(base, mir.Projection{Kind: mir.ProjField, FieldLoop: true, A: uint32(id), Type: vt.Elem})
 	if !blank(name) {
 		nl := bl.declare(name)
 		bl.assign(bl.b.Place(nl), mir.Rvalue{Kind: mir.RvFieldName, Field: mir.FieldRef{Loop: true, Index: uint32(id)}, Type: types.Str}, name.Span())
 	}
-	if !blank(value) {
-		vl := bl.declare(value)
-		bl.assign(bl.b.Place(vl), mir.Rvalue{Kind: mir.RvRef, Borrow: mir.Shared, Place: fp, Type: bl.b.Locals[vl].Type}, value.Span())
+	for i, val := range h.AllValues() {
+		if !blank(val) {
+			vl := bl.declare(val)
+			fp := bl.extend(bases[i], mir.Projection{Kind: mir.ProjField, FieldLoop: true, A: uint32(id), Type: elem})
+			borrow := mir.Shared
+			if muts[i] {
+				borrow = mir.Exclusive
+			}
+			bl.assign(bl.b.Place(vl), mir.Rvalue{Kind: mir.RvRef, Borrow: borrow, Place: fp, Type: bl.b.Locals[vl].Type}, val.Span())
+		}
 	}
 	bl.blockStmts(s.Body)
 	bl.closeScope(closeBrace(s.Body))
@@ -448,11 +473,11 @@ func (bl *builder) fieldsGeneric(s *ast.ForStmt, h *ast.InHead, base mir.Place, 
 
 // fieldsUnrolled is the concrete form (a struct in its own module, or a
 // record): the body lowered once per copy check made, in field order, with
-// name the field's name (a str const) and value &base.Field(k). Each copy
-// is a loop of its own (one LoopInfo, so labels work): continue goes to the
-// next copy's start, break to one exit past the last copy. A copy no edge
+// name the field's name (a str const) and each value &/mut base.Field(k). Each
+// copy is a loop of its own (one LoopInfo, so labels work): continue goes to
+// the next copy's start, break to one exit past the last copy. A copy no edge
 // reaches is not lowered, nor is any after it.
-func (bl *builder) fieldsUnrolled(s *ast.ForStmt, h *ast.InHead, base mir.Place) {
+func (bl *builder) fieldsUnrolled(s *ast.ForStmt, h *ast.InHead, bases []mir.Place, muts []bool) {
 	hs := headerSpan(s)
 	copies := bl.in.FieldCopies(s.ID())
 	starts := make([]mir.BlockID, len(copies)+1)
@@ -463,6 +488,7 @@ func (bl *builder) fieldsUnrolled(s *ast.ForStmt, h *ast.InHead, base mir.Place)
 	starts[len(copies)] = exit
 	reached := bl.joinTo(starts[0], hs)
 	broken := false
+	vals := h.AllValues()
 	for i, fc := range copies {
 		if !reached {
 			break
@@ -479,11 +505,17 @@ func (bl *builder) fieldsUnrolled(s *ast.ForStmt, h *ast.InHead, base mir.Place)
 			}
 			bl.assign(bl.b.Place(nl), use(op), h.Key.Span())
 		}
-		if !blank(h.Value) {
-			vl := bl.declare(h.Value)
-			vt := bl.b.Locals[vl].Type
-			fp := bl.field(base, fc.Field, bl.tab.Get(vt).Elem)
-			bl.assign(bl.b.Place(vl), mir.Rvalue{Kind: mir.RvRef, Borrow: mir.Shared, Place: fp, Type: vt}, h.Value.Span())
+		for vi, val := range vals {
+			if !blank(val) {
+				vl := bl.declare(val)
+				vt := bl.b.Locals[vl].Type
+				fp := bl.field(bases[vi], fc.Field, bl.tab.Get(vt).Elem)
+				borrow := mir.Shared
+				if muts[vi] {
+					borrow = mir.Exclusive
+				}
+				bl.assign(bl.b.Place(vl), mir.Rvalue{Kind: mir.RvRef, Borrow: borrow, Place: fp, Type: vt}, val.Span())
+			}
 		}
 		bl.blockStmts(s.Body)
 		bl.closeScope(closeBrace(s.Body))

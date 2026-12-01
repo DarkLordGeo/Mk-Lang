@@ -30,8 +30,21 @@ import (
 // produced output.
 func (o *Output) Text() string { return o.text }
 
-// firstPath is "<module dir>/gen/<target>/gen.mk".
-func (c *Context) firstPath(module types.ModuleID) string {
+// previewPath is the temporary virtual path used for stage-4a preview output
+// before stage 4b produces the single canonical generated file.
+func (c *Context) previewPath(module types.ModuleID) string {
+	dir := c.moduleDir(module)
+	p := path.Join(dir, "gen", c.Target.Name, "gen~stage4a.mk")
+	for n := 2; c.Sources != nil; n++ {
+		if _, dup := c.Sources.ByPath(p); !dup {
+			break
+		}
+		p = path.Join(dir, "gen", c.Target.Name, "gen~stage4a~"+itoa(n)+".mk")
+	}
+	return p
+}
+
+func (c *Context) moduleDir(module types.ModuleID) string {
 	mod := c.Items.Module(module)
 	dir := strings.ReplaceAll(mod.Path, ".", "/")
 	if len(mod.Files) > 0 && c.Sources != nil {
@@ -39,18 +52,17 @@ func (c *Context) firstPath(module types.ModuleID) string {
 			dir = path.Dir(f.Path)
 		}
 	}
-	return path.Join(dir, "gen", c.Target.Name, "gen.mk")
+	return dir
+}
+
+// firstPath is "<module dir>/gen/<target>/gen.mk".
+func (c *Context) firstPath(module types.ModuleID) string {
+	return path.Join(c.moduleDir(module), "gen", c.Target.Name, "gen.mk")
 }
 
 // virtualPath is firstPath, or a distinct one when a file is there.
 func (c *Context) virtualPath(module types.ModuleID) string {
-	mod := c.Items.Module(module)
-	dir := strings.ReplaceAll(mod.Path, ".", "/")
-	if len(mod.Files) > 0 && c.Sources != nil {
-		if f := c.Sources.File(mod.Files[0]); f != nil {
-			dir = path.Dir(f.Path)
-		}
-	}
+	dir := c.moduleDir(module)
 	p := c.firstPath(module)
 	// A second Run of one module in one session (tests; the driver runs
 	// stage 4 once per module) gets a distinct path, as SourceMap needs.
@@ -79,9 +91,17 @@ func (c *Context) addFile(module types.ModuleID, text string) *source.File {
 // merge collects every run's Emits, lines in Index order and each
 // run's Emits in ordinal order, printed into one file, parsed.
 func (c *Context) merge(out *Output, lines []Line, slots []slot) {
-	var items []*printItem
+	order := make([]int, len(lines))
 	for i := range lines {
-		l, s := &lines[i], &slots[i]
+		order[i] = i
+	}
+	c.mergeOrdered(out, lines, slots, order, false)
+}
+
+func (c *Context) mergeOrdered(out *Output, lines []Line, slots []slot, order []int, preview bool) {
+	var items []*printItem
+	for _, idx := range order {
+		l, s := &lines[idx], &slots[idx]
 		trace := "gen " + l.Path
 		forText := ""
 		// A line with emits was bound in full, so its first type or
@@ -106,21 +126,29 @@ func (c *Context) merge(out *Output, lines []Line, slots []slot) {
 		p.item(it)
 	}
 	out.text = p.b.String()
-	out.File = c.addFile(out.Module, out.text)
+	if preview {
+		out.File = c.Sources.Add(c.previewPath(out.Module), []byte(out.text))
+	} else {
+		out.File = c.addFile(out.Module, out.text)
+	}
 	for i := range p.items {
 		p.items[i].Output.File = out.File.ID
 	}
 	out.Origins, out.Items = p.origins, p.items
-	c.parse(out)
+	c.parseFiltered(out, !preview)
 }
 
 // parse parses the output: parse diagnostics and a gen or import item become
 // E0905 through Wrap, and the bad items leave Output.AST.
-func (c *Context) parse(out *Output) {
+func (c *Context) parse(out *Output) { c.parseFiltered(out, true) }
+
+func (c *Context) parseFiltered(out *Output, recordDiags bool) {
 	f, ds := syntax.ParseFile(out.File, c.Interner, syntax.Options{})
 	var bad []source.Span
 	for _, d := range ds {
-		out.Diags = append(out.Diags, Wrap(d, out))
+		if recordDiags {
+			out.Diags = append(out.Diags, Wrap(d, out))
+		}
 		bad = append(bad, d.At)
 	}
 	kept := f.Items[:0:0]
@@ -131,8 +159,10 @@ func (c *Context) parse(out *Output) {
 		case *ast.BadItem:
 			drop = true
 		case *ast.GenItem, *ast.Import:
-			inner := diag.New(diag.E0101, sp, "a generator's output holds no `gen` and no `import`; its names are pinned")
-			out.Diags = append(out.Diags, Wrap(inner, out))
+			if recordDiags {
+				inner := diag.New(diag.E0101, sp, "a generator's output holds no `gen` and no `import`; its names are pinned")
+				out.Diags = append(out.Diags, Wrap(inner, out))
+			}
 			drop = true
 		}
 		for _, b := range bad {

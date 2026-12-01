@@ -6,5 +6,13 @@ export Make(g: mut Gen) {
     })
 }
 
+export Wrap(g: mut Gen, t: Type) {
+    g.Emit(quote {
+        struct Wrapped {
+            item: $(t.Name())
+        }
+    })
+}
+
 export Look(g: mut Gen, t: Type) {
 }

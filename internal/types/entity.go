@@ -429,8 +429,8 @@ type TestDecl struct {
 	TakesSystem bool
 }
 
-// GenArg is one argument of a gen line: a type, an interface, a literal, or
-// a non-generic function. Item is the interface or the function.
+// GenArg is one argument of a gen line: a type, an interface, a literal, a
+// function, or a const. Item is the interface, function or const.
 type GenArg struct {
 	Kind  GenArgKind
 	Type  TypeID
@@ -451,6 +451,9 @@ const (
 	// never of its body (a public fact never depends on a function body).
 	// Appended last, as iface encodes the kind as a byte.
 	GenFunction
+	// GenConst is a const item named as a gen argument: Item is the const,
+	// Type is its checked type, and Value is its evaluated constant value.
+	GenConst
 )
 
 // GenDecl is a checked gen line: the generator function, its arguments, fuel.

@@ -320,8 +320,8 @@ func (w *mkWorld) wrap(m *mkMod, d *diag.Diagnostic) *diag.Diagnostic {
 	return Wrap(d, m.gen)
 }
 
-// stage4 mirrors internal/driver/gen.go's stage4: one Line per gen line,
-// Run, then AddGenerated.
+// stage4 mirrors internal/driver/gen.go's stage4: two-pass stage 4a -> 4b,
+// preview and CommitGenerated/AddGenerated.
 func (w *mkWorld) stage4(m *mkMod, rm *resolve.Module) {
 	if len(m.info.Gens) == 0 {
 		return
@@ -329,27 +329,55 @@ func (w *mkWorld) stage4(m *mkMod, rm *resolve.Module) {
 	if w.c == nil {
 		w.t.Fatalf("%s: a gen line in the prelude", m.path)
 	}
-	view := w.c.GenView(&check.ModuleInput{Module: m.id, Files: m.files, Info: m.info})
+	viewFor := func() *check.GenView {
+		return w.c.GenView(&check.ModuleInput{Module: m.id, Files: m.files, Info: m.info})
+	}
+	view := viewFor()
+	gByItem := make(map[types.ItemID]resolve.GenLine, len(m.info.Gens))
 	for _, g := range m.info.Gens {
-		m.lines = append(m.lines, w.genLine(m.info, view, g))
+		gByItem[g.Item] = g
+		m.lines = append(m.lines, w.genLine(m.info, view, g, nil))
 	}
 	slices.SortStableFunc(m.lines, func(x, y Line) int { return x.Index - y.Index })
 	m.ctx = w.context(view)
-	m.gen = m.ctx.Run(m.id, m.lines)
+	pass := m.ctx.Start(m.id, m.lines)
+	var preview *resolve.GenPreview
+	if pass.NeedsStage4b() {
+		if out4a := pass.Stage4aPreview(); out4a != nil && out4a.AST != nil && len(out4a.AST.Items) > 0 {
+			preview = rm.AddGeneratedPreview(mkToGeneratedFile(out4a))
+			view4b := viewFor()
+			ctx4b := w.context(view4b)
+			updated := make(map[int]Line)
+			for _, idx := range pass.Stage4bIndices() {
+				updated[idx] = w.genLine(m.info, view4b, gByItem[m.lines[idx].Item], rm.Lookup)
+			}
+			pass.RunStage4b(&ctx4b, updated)
+			m.lines = pass.Lines()
+		}
+	}
+	m.gen = pass.Finish()
 	m.diags = append(m.diags, m.gen.Diags...)
+	if preview != nil && m.gen.AST != nil {
+		rm.CommitGenerated(preview, mkToGeneratedFile(m.gen))
+		return
+	}
 	if m.gen.AST == nil {
 		return
 	}
-	gf := resolve.GeneratedFile{File: m.gen.AST}
-	for _, it := range m.gen.AST.Items {
-		if o, ok := m.gen.OriginOf(it); ok {
+	rm.AddGenerated([]resolve.GeneratedFile{mkToGeneratedFile(m.gen)})
+}
+
+func mkToGeneratedFile(out *Output) resolve.GeneratedFile {
+	gf := resolve.GeneratedFile{File: out.AST}
+	for _, it := range out.AST.Items {
+		if o, ok := out.OriginOf(it); ok {
 			gf.Origins = append(gf.Origins, resolve.NodeOrigin{Node: it.ID(), Origin: o.GenOrigin()})
 		}
 	}
-	for _, o := range m.gen.Origins {
+	for _, o := range out.Origins {
 		gf.Names = append(gf.Names, resolve.NameOrigin{Offset: o.Offset, Kind: resolve.NameKind(o.Kind), Module: o.Module, Item: o.Item})
 	}
-	rm.AddGenerated([]resolve.GeneratedFile{gf})
+	return gf
 }
 
 // context is the gen.Context of a module whose stage-4 view is view.
@@ -359,7 +387,7 @@ func (w *mkWorld) context(view *check.GenView) Context {
 }
 
 // genLine is the driver's genLine.
-func (w *mkWorld) genLine(info *resolve.Info, view *check.GenView, g resolve.GenLine) Line {
+func (w *mkWorld) genLine(info *resolve.Info, view *check.GenView, g resolve.GenLine, lookup func(source.Symbol) (types.ItemID, bool)) Line {
 	fi := info.Files[g.File]
 	var node *ast.GenItem
 	for _, it := range fi.File.Items {
@@ -384,7 +412,7 @@ func (w *mkWorld) genLine(info *resolve.Info, view *check.GenView, g resolve.Gen
 		l.Path = strings.Join(parts, ".")
 	}
 	for _, a := range node.Args {
-		l.Args = append(l.Args, w.genArg(fi, g.File, view, a))
+		l.Args = append(l.Args, w.genArg(fi, g.File, view, a, lookup))
 	}
 	switch f := node.Fuel.(type) {
 	case nil:
@@ -404,7 +432,7 @@ func (w *mkWorld) genLine(info *resolve.Info, view *check.GenView, g resolve.Gen
 }
 
 // genArg mirrors the driver's genArg.
-func (w *mkWorld) genArg(fi *resolve.FileInfo, file int, view *check.GenView, a ast.TypeOrExpr) Arg {
+func (w *mkWorld) genArg(fi *resolve.FileInfo, file int, view *check.GenView, a ast.TypeOrExpr, lookup func(source.Symbol) (types.ItemID, bool)) Arg {
 	sp := a.Span()
 	switch x := a.(type) {
 	case *ast.BasicLit:
@@ -420,8 +448,32 @@ func (w *mkWorld) genArg(fi *resolve.FileInfo, file int, view *check.GenView, a 
 			}
 		}
 	}
-	if r := mkRefOf(fi, a); r.Kind == resolve.RefItem && w.items.Get(types.ItemID(r.A)).Kind == types.KindInterface {
-		return Arg{Kind: ArgInterface, Item: types.ItemID(r.A), Span: sp}
+	r := mkRefOf(fi, a)
+	if r.Kind == resolve.RefPending && lookup != nil {
+		var sym source.Symbol
+		switch x := a.(type) {
+		case *ast.Ident:
+			sym = x.Name
+		case *ast.PathType:
+			if x.Args == nil && x.Path != nil && len(x.Path.Names) == 1 && x.Path.Names[0] != nil {
+				sym = x.Path.Names[0].Name
+			}
+		}
+		if sym != 0 {
+			if id, ok := lookup(sym); ok {
+				r = resolve.Ref{Kind: resolve.RefItem, Segs: 1, A: uint32(id)}
+			}
+		}
+	}
+	if r.Kind == resolve.RefItem {
+		switch w.items.Get(types.ItemID(r.A)).Kind {
+		case types.KindInterface:
+			return Arg{Kind: ArgInterface, Item: types.ItemID(r.A), Span: sp}
+		case types.KindFunc:
+			return Arg{Kind: ArgFunction, Item: types.ItemID(r.A), Span: sp}
+		case types.KindConst:
+			return Arg{Kind: ArgConst, Item: types.ItemID(r.A), Span: sp}
+		}
 	}
 	t, name := view.TypeOf(file, a)
 	switch {

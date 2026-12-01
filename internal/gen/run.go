@@ -91,6 +91,10 @@ const (
 	// binds it as a Method when it is a free non-generic function, else
 	// E0301.
 	ArgFunction
+	// ArgConst: a const item; Item is the const. gen evaluates it in stage 4
+	// (E0908 when from the same module), checks its type against the parameter,
+	// records ReadValue, and passes the typed constant value directly.
+	ArgConst
 )
 
 // Arg is one gen line argument.
@@ -179,18 +183,194 @@ type LineResult struct {
 
 // slot is one line's work: bound arguments, then the run's outcome.
 type slot struct {
-	run   *run
-	args  []types.ConstID
-	fuel  uint64
-	emits []emit
-	diags []*diag.Diagnostic
-	wait  []pending
-	res   LineResult
+	run      *run
+	args     []types.ConstID
+	fuel     uint64
+	emits    []emit
+	diags    []*diag.Diagnostic
+	wait     []pending
+	deferred bool
+	res      LineResult
 }
 
-// Run runs the gen lines of one module (lines in Index order) and returns
-// its output. Lines run in parallel; the output is merged in Index order and
-// is byte-identical for every Workers value and schedule.
+// Pass drives bounded 2-stage generator execution (stage 4a -> stage 4b) for
+// one module's gen lines. Stage 4a runs lines whose arguments resolve with
+// gen/ empty; lines with ArgDeferred or an Opaque type read defer to stage 4b
+// once stage-4a declarations exist. Cycles or depth > 2 remain pending for
+// Finish to report as E0906.
+type Pass struct {
+	ctx        *Context
+	module     types.ModuleID
+	lines      []Line
+	slots      []slot
+	stage4a    []int
+	stage4b    []int
+	ranStage4b bool
+}
+
+// Start runs stage 4a of module's gen lines. Callers inspect NeedsStage4b and
+// optionally run Stage4aPreview + RunStage4b before calling Finish.
+func (c *Context) Start(module types.ModuleID, lines []Line) *Pass {
+	if !slices.IsSortedFunc(lines, func(a, b Line) int { return cmp.Compare(a.Index, b.Index) }) {
+		lines = slices.Clone(lines)
+		slices.SortStableFunc(lines, func(a, b Line) int { return cmp.Compare(a.Index, b.Index) })
+	} else {
+		lines = slices.Clone(lines)
+	}
+	p := &Pass{
+		ctx:    c,
+		module: module,
+		lines:  lines,
+		slots:  make([]slot, len(lines)),
+	}
+	var todo []int
+	for i := range p.lines {
+		l, s := &p.lines[i], &p.slots[i]
+		if hasDeferredArg(l) {
+			s.deferred = true
+			continue
+		}
+		runs := c.bindGuarded(l, s)
+		if runs {
+			todo = append(todo, i)
+		}
+	}
+	c.runBatch(p.lines, p.slots, todo)
+	for i := range p.lines {
+		s := &p.slots[i]
+		if s.deferred || len(s.wait) > 0 {
+			p.stage4b = append(p.stage4b, i)
+		} else {
+			p.stage4a = append(p.stage4a, i)
+		}
+	}
+	return p
+}
+
+// Lines returns the pass's lines in Index order (with stage-4b rebindings).
+func (p *Pass) Lines() []Line { return p.lines }
+
+// NeedsStage4b reports whether any line had a deferred argument or hit an
+// Opaque generated type during stage 4a.
+func (p *Pass) NeedsStage4b() bool { return len(p.stage4b) > 0 }
+
+// Stage4bIndices returns the indices into Lines that deferred or hit Opaque in
+// stage 4a and are eligible for stage 4b.
+func (p *Pass) Stage4bIndices() []int { return slices.Clone(p.stage4b) }
+
+// Stage4aPreview renders stage-4a emits into a transient virtual file and
+// parses them so resolve can preview stage-4a declarations for stage 4b.
+// Returns nil if stage 4a produced no valid emitted items.
+func (p *Pass) Stage4aPreview() *Output {
+	out := &Output{Module: p.module}
+	if ie := source.Guard("gen output 4a "+p.ctx.Items.Module(p.module).Path, source.Span{}, func() {
+		p.ctx.mergeOrdered(out, p.lines, p.slots, p.stage4a, true)
+	}); ie != nil {
+		out.Diags = append(out.Diags, diag.FromInternal(ie))
+	}
+	if out.AST == nil || len(out.AST.Items) == 0 {
+		return nil
+	}
+	return out
+}
+
+// RunStage4b binds and executes deferred and opaque-waiting lines against c4b's
+// stage-4b world (which includes stage-4a declarations). Bounded to this one
+// second pass; any remaining ArgDeferred or Opaque wait emits E0906 in Finish.
+func (p *Pass) RunStage4b(c4b *Context, updated map[int]Line) {
+	p.ranStage4b = true
+	var todo []int
+	for _, i := range p.stage4b {
+		if nl, ok := updated[i]; ok {
+			p.lines[i] = nl
+		}
+		p.slots[i] = slot{}
+		l, s := &p.lines[i], &p.slots[i]
+		if c4b.bindGuarded(l, s) {
+			todo = append(todo, i)
+		}
+	}
+	c4b.runBatch(p.lines, p.slots, todo)
+}
+
+// Finish merges all emits (stage 4a followed by stage 4b in Index order when
+// stage 4b ran, else Index order) into the module's canonical generated file.
+func (p *Pass) Finish() *Output {
+	if !p.ranStage4b {
+		for i := range p.lines {
+			if p.slots[i].deferred {
+				p.slots[i] = slot{}
+				p.ctx.bindGuarded(&p.lines[i], &p.slots[i])
+			}
+		}
+	}
+	out := &Output{Module: p.module}
+	for i := range p.slots {
+		if len(p.slots[i].diags) > 0 {
+			p.slots[i].res.Fail = p.slots[i].diags[0]
+		}
+		out.Lines = append(out.Lines, p.slots[i].res)
+		out.Diags = append(out.Diags, p.slots[i].diags...)
+		out.pending = append(out.pending, p.slots[i].wait...)
+	}
+	var order []int
+	if p.ranStage4b {
+		order = make([]int, 0, len(p.stage4a)+len(p.stage4b))
+		order = append(order, p.stage4a...)
+		order = append(order, p.stage4b...)
+	} else {
+		order = make([]int, len(p.lines))
+		for i := range p.lines {
+			order[i] = i
+		}
+	}
+	if ie := source.Guard("gen output "+p.ctx.Items.Module(p.module).Path, source.Span{}, func() {
+		p.ctx.mergeOrdered(out, p.lines, p.slots, order, false)
+	}); ie != nil {
+		out.Diags = append(out.Diags, diag.FromInternal(ie))
+	}
+	return out
+}
+
+func hasDeferredArg(l *Line) bool {
+	for _, a := range l.Args {
+		if a.Kind == ArgDeferred {
+			return true
+		}
+	}
+	return false
+}
+
+func (c *Context) bindGuarded(l *Line, s *slot) bool {
+	runs := false
+	if ie := source.Guard("gen bind "+c.Items.Get(l.Item).Key.String(), l.Span, func() { runs = c.bind(l, s) }); ie != nil {
+		s.diags = append(s.diags, diag.FromInternal(ie))
+		runs = false
+	}
+	return runs
+}
+
+func (c *Context) runBatch(lines []Line, slots []slot, todo []int) {
+	if len(todo) == 0 {
+		return
+	}
+	workers := c.Workers
+	if workers <= 0 {
+		workers = runtime.NumCPU()
+	}
+	sem := make(chan struct{}, workers)
+	var wg sync.WaitGroup
+	for _, i := range todo {
+		wg.Add(1)
+		sem <- struct{}{}
+		go c.guardedLine(&wg, sem, &lines[i], &slots[i])
+	}
+	wg.Wait()
+}
+
+// Run runs the gen lines of one module (lines in Index order) in a single pass
+// and returns its output. Lines run in parallel; the output is merged in Index
+// order and is byte-identical for every Workers value and schedule.
 func (c *Context) Run(module types.ModuleID, lines []Line) *Output {
 	out := &Output{Module: module}
 	// Index order is the n of GenKey, not the order of the caller's slice:
@@ -206,28 +386,11 @@ func (c *Context) Run(module types.ModuleID, lines []Line) *Output {
 	for i := range lines {
 		// Binding runs on this goroutine, each line under source.Guard, so
 		// an ICE is E0000 at that line and never reaches the user.
-		l, s := &lines[i], &slots[i]
-		runs := false
-		if ie := source.Guard("gen bind "+c.Items.Get(l.Item).Key.String(), l.Span, func() { runs = c.bind(l, s) }); ie != nil {
-			s.diags = append(s.diags, diag.FromInternal(ie))
-			runs = false
-		}
-		if runs {
+		if c.bindGuarded(&lines[i], &slots[i]) {
 			todo = append(todo, i)
 		}
 	}
-	workers := c.Workers
-	if workers <= 0 {
-		workers = runtime.NumCPU()
-	}
-	sem := make(chan struct{}, workers)
-	var wg sync.WaitGroup
-	for _, i := range todo {
-		wg.Add(1)
-		sem <- struct{}{}
-		go c.guardedLine(&wg, sem, &lines[i], &slots[i])
-	}
-	wg.Wait()
+	c.runBatch(lines, slots, todo)
 	for i := range slots {
 		if len(slots[i].diags) > 0 {
 			slots[i].res.Fail = slots[i].diags[0]
@@ -360,14 +523,22 @@ func (c *Context) bind(l *Line, s *slot) bool {
 			s.res.Reads.Add(types.Read{Kind: types.ReadSignature, Key: c.Items.Get(a.Item).Key,
 				Hash: c.World.Hash(a.Item, types.ReadSignature, "")})
 			s.args = append(s.args, c.handleConst(p.Type, h))
+		case ArgConst:
+			v, vt, ok := c.bindConst(l, module, s, a, p.Type)
+			if !ok {
+				runs = false
+				continue
+			}
+			s.res.Decl.Args = append(s.res.Decl.Args, types.GenArg{Kind: types.GenConst, Type: vt, Item: a.Item, Value: v})
+			s.args = append(s.args, v)
 		case ArgDeferred:
 			s.wait = append(s.wait, pending{name: a.Name, d: e0906(a.Span,
 				"`"+c.Interner.Str(a.Name)+"` is a type only generated code of this module declares",
 				c.Interner.Str(a.Name), l.Path)})
 			runs = false
 		default:
-			s.diags = append(s.diags, diag.New(diag.E0301, a.Span, "a gen argument is a type, an interface, a literal or a function").
-				Text("expected", "a type, an interface, a literal or a function").Text("found", "an expression"))
+			s.diags = append(s.diags, diag.New(diag.E0301, a.Span, "a gen argument is a type, an interface, a literal, a const or a function").
+				Text("expected", "a type, an interface, a literal, a const or a function").Text("found", "an expression"))
 			runs = false
 		}
 	}
@@ -423,6 +594,45 @@ func (c *Context) bareGeneric(t types.TypeID, from types.ModuleID) types.ItemID 
 		}
 	}
 	return types.NoItem
+}
+
+// bindConst evaluates a named const argument of a gen line in stage 4 (E0908
+// when declared in the line's own module), verifies its type matches pt,
+// and records its ReadValue through Eval.
+func (c *Context) bindConst(l *Line, module types.ModuleID, s *slot, a Arg, pt types.TypeID) (types.ConstID, types.TypeID, bool) {
+	it := c.Items.Get(a.Item)
+	if it.Module == module {
+		req := c.request(l, module, nil, 0)
+		req.Site = a.Span
+		err := &types.EvalError{Kind: types.EvalStage, Items: []types.ItemID{a.Item}, Trace: []source.Span{a.Span}, At: a.Span}
+		s.diags = append(s.diags, eval.Render(err, req, c.Items, c.Interner))
+		return types.NoConst, types.NoType, false
+	}
+	if _, ok := it.Decl.(*types.ConstDecl); !ok {
+		s.res.Poisoned = true
+		return types.NoConst, types.NoType, false
+	}
+	req := &types.EvalRequest{What: types.EvalConst, Item: a.Item, Stage: types.StageSignatures, Module: module, Site: a.Span, Target: c.Target}
+	res := c.Eval.Eval(req)
+	s.res.Reads.Merge(&res.Reads)
+	if res.Err != nil {
+		s.diags = append(s.diags, eval.Render(res.Err, req, c.Items, c.Interner))
+		return types.NoConst, types.NoType, false
+	}
+	if res.Value == types.NoConst {
+		s.res.Poisoned = true
+		return types.NoConst, types.NoType, false
+	}
+	vt := c.Consts.Get(res.Value).Type
+	if vt == types.Poison || pt == types.Poison || vt == types.NoType || pt == types.NoType {
+		s.res.Poisoned = true
+		return types.NoConst, types.NoType, false
+	}
+	if vt != pt {
+		s.diags = append(s.diags, c.mismatch(a.Span, pt, "a const of type `"+c.Types.TypeString(vt, nil)+"`"))
+		return types.NoConst, types.NoType, false
+	}
+	return res.Value, vt, true
 }
 
 // fuel is the line's fuel operand.

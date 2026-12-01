@@ -143,15 +143,7 @@ func (m *Module) AddGenerated(files []GeneratedFile) {
 		if gf.File == nil {
 			continue
 		}
-		fs := &fileState{idx: len(m.files), fi: newFileInfo(gf.File, gf.File.Span().File), generated: true}
-		fs.fi.Generated = true
-		fs.origins = map[uint32]NameOrigin{}
-		for _, o := range gf.Names {
-			fs.origins[o.Offset] = o
-		}
-		m.files = append(m.files, fs)
-		m.info.Files = append(m.info.Files, fs.fi)
-		fss = append(fss, fs)
+		fss = append(fss, m.appendGenFile(gf))
 	}
 	nRecs := len(m.recs)
 	nNames := m.rec.names.Len()
@@ -166,28 +158,213 @@ func (m *Module) AddGenerated(files []GeneratedFile) {
 		if i >= len(fss) {
 			break
 		}
-		for _, o := range gf.Origins {
-			if r := m.byNode(fss[i], nodeByID(gf.File, o.Node)); r != nil {
-				org := o.Origin
-				r.item.Origin = &org
-			}
-		}
+		m.applyGenOrigins(fss[i], gf)
 	}
 	for i := nNames; i < m.rec.names.Len(); i++ {
 		m.genNames = append(m.genNames, m.rec.names.KeyAt(i))
 	}
-	tasks := m.newTasks(m.recs[nRecs:])
-	m.run(tasks, 1)
-	for _, t := range tasks {
-		sortedTaskDiags(t.diags)
-		m.genDiags = append(m.genDiags, t.diags...)
-		t.diags = nil
-	}
-	m.merge(tasks)
-	m.tasks = append(m.tasks, tasks...)
+	m.finishGenTasks(m.recs[nRecs:], true, false)
 	m.applyFixups()
 	m.sortModuleItems()
 	m.sortInfoItems()
+}
+
+// GenPreview is the transient state of stage-4a generated declarations kept
+// until stage 4b produces the single final generated file for CommitGenerated.
+type GenPreview struct {
+	fileIdx     int
+	oldFile     *ast.File
+	oldFI       *FileInfo
+	baseRec     int
+	baseFixups  int
+	genDiagsLen int
+	topCount    int
+}
+
+// AddGeneratedPreview declares stage-4a generated items and resolves only
+// their declaration headers (previewDeclsOnly) so stage-4b generators see
+// them via GenView before the final generated file is committed.
+func (m *Module) AddGeneratedPreview(gf GeneratedFile) *GenPreview {
+	if !m.finished || m.settled || gf.File == nil {
+		source.ICEf(source.Span{}, "resolve: AddGeneratedPreview on %s outside Finish..Settle", m.mod.Path)
+	}
+	prev := &GenPreview{
+		fileIdx:     len(m.files),
+		oldFile:     gf.File,
+		baseRec:     len(m.recs),
+		baseFixups:  len(m.fixups),
+		genDiagsLen: len(m.genDiags),
+		topCount:    len(gf.File.Items),
+	}
+	fs := m.appendGenFile(gf)
+	prev.oldFI = fs.fi
+	nNames := m.rec.names.Len()
+	m.adding = true
+	if ie := source.Guard("resolve.AddGeneratedPreview "+m.mod.Path, source.Span{}, func() {
+		m.declareFiles([]*fileState{fs})
+	}); ie != nil {
+		m.genDiags = append(m.genDiags, diag.FromInternal(ie))
+	}
+	m.adding = false
+	m.applyGenOrigins(fs, gf)
+	for i := nNames; i < m.rec.names.Len(); i++ {
+		m.genNames = append(m.genNames, m.rec.names.KeyAt(i))
+	}
+	m.finishGenTasks(m.recs[prev.baseRec:], false, true)
+	m.sortModuleItems()
+	m.sortInfoItems()
+	return prev
+}
+
+// CommitGenerated replaces the transient stage-4a preview file with the final
+// combined generated file (stage 4a prefix + stage 4b emits), preserving
+// stage-4a ItemIDs while resolving all generated declarations and bodies cleanly.
+func (m *Module) CommitGenerated(prev *GenPreview, gf GeneratedFile) {
+	if !m.finished || m.settled || prev == nil || gf.File == nil {
+		source.ICEf(source.Span{}, "resolve: CommitGenerated on %s invalid state", m.mod.Path)
+	}
+	newFileID := gf.File.Span().File
+	oldFileID := prev.oldFI.FileID
+	fsNew := &fileState{idx: prev.fileIdx, fi: newFileInfo(gf.File, newFileID), generated: true, origins: map[uint32]NameOrigin{}}
+	fsNew.fi.Generated = true
+	for _, o := range gf.Names {
+		fsNew.origins[o.Offset] = o
+	}
+	m.files[prev.fileIdx] = fsNew
+	m.info.Files[prev.fileIdx] = fsNew.fi
+	rebound := min(prev.topCount, len(gf.File.Items))
+	for i := 0; i < rebound; i++ {
+		m.rebindNodeTree(prev.oldFile.Items[i], gf.File.Items[i], prev.oldFI, fsNew.fi, prev.fileIdx, oldFileID, newFileID)
+	}
+	for _, ns := range m.ns {
+		for k, e := range ns {
+			if e.file == prev.fileIdx {
+				e.at = rebaseFile(e.at, oldFileID, newFileID)
+				ns[k] = e
+			}
+		}
+	}
+	for i := prev.baseFixups; i < len(m.fixups); i++ {
+		if m.fixups[i].file == prev.fileIdx {
+			m.fixups[i].decl = rebaseFile(m.fixups[i].decl, oldFileID, newFileID)
+		}
+	}
+	for i := prev.genDiagsLen; i < len(m.genDiags); i++ {
+		m.genDiags[i].At = rebaseFile(m.genDiags[i].At, oldFileID, newFileID)
+	}
+	for _, r := range m.recs[prev.baseRec:] {
+		r.info.Reads = types.ReadSet{}
+		r.info.Literals = nil
+		r.litN = 0
+		r.task = nil
+	}
+	nNames := m.rec.names.Len()
+	m.adding = true
+	if ie := source.Guard("resolve.CommitGenerated "+m.mod.Path, source.Span{}, func() {
+		m.declareImports(fsNew)
+		if rebound < len(gf.File.Items) {
+			tail := gf.File.Items[rebound:]
+			m.pass1Items(fsNew, tail)
+			m.pass2Items(fsNew, tail)
+		}
+	}); ie != nil {
+		m.genDiags = append(m.genDiags, diag.FromInternal(ie))
+	}
+	m.adding = false
+	m.applyGenOrigins(fsNew, gf)
+	for i := nNames; i < m.rec.names.Len(); i++ {
+		m.genNames = append(m.genNames, m.rec.names.KeyAt(i))
+	}
+	m.finishGenTasks(m.recs[prev.baseRec:], true, false)
+	m.applyFixups()
+	m.sortModuleItems()
+	m.sortInfoItems()
+}
+
+func (m *Module) appendGenFile(gf GeneratedFile) *fileState {
+	fs := &fileState{idx: len(m.files), fi: newFileInfo(gf.File, gf.File.Span().File), generated: true, origins: map[uint32]NameOrigin{}}
+	fs.fi.Generated = true
+	for _, o := range gf.Names {
+		fs.origins[o.Offset] = o
+	}
+	m.files = append(m.files, fs)
+	m.info.Files = append(m.info.Files, fs.fi)
+	return fs
+}
+
+func (m *Module) applyGenOrigins(fs *fileState, gf GeneratedFile) {
+	for _, o := range gf.Origins {
+		if r := m.byNode(fs, nodeByID(gf.File, o.Node)); r != nil {
+			org := o.Origin
+			r.item.Origin = &org
+		}
+	}
+}
+
+func (m *Module) finishGenTasks(recs []*itemRec, record bool, declsOnly bool) {
+	tasks := m.newTasks(recs)
+	m.previewDeclsOnly = declsOnly
+	m.run(tasks, 1)
+	m.previewDeclsOnly = false
+	for _, t := range tasks {
+		if record {
+			sortedTaskDiags(t.diags)
+			m.genDiags = append(m.genDiags, t.diags...)
+		} else {
+			t.root.task = nil
+		}
+		t.diags = nil
+	}
+	if record {
+		m.merge(tasks)
+		m.tasks = append(m.tasks, tasks...)
+	}
+}
+
+func (m *Module) rebindNodeTree(oldN, newN ast.Node, oldFI, newFI *FileInfo, fileIdx int, oldF, newF source.FileID) {
+	oldKind, _ := ast.Describe(oldN, nil)
+	newKind, _ := ast.Describe(newN, nil)
+	if oldKind != newKind {
+		return
+	}
+	r := oldFI.Refs[oldN.ID()]
+	newFI.Refs[newN.ID()] = r
+	if r.Kind == RefItem {
+		if rec := m.byID[types.ItemID(r.A)]; rec != nil && rec.file == fileIdx && rec.node == oldN {
+			rec.node = newN
+			rec.info.Node = newN.ID()
+			rec.task = nil
+			rec.item.Span = rebaseFile(rec.item.Span, oldF, newF)
+			m.keys[rec.item.Key] = rec.item.Span
+			if t, ok := newN.(*ast.TestItem); ok {
+				name := ""
+				if t.Name != nil {
+					name = decodeString(t.Name.Raw)
+				}
+				if _, ok := m.tests[name]; ok {
+					m.tests[name] = rec.item.Span
+				}
+			}
+		}
+	}
+	for i := range m.info.DuplicateImpls {
+		if m.info.DuplicateImpls[i].File == fileIdx && m.info.DuplicateImpls[i].Node == oldN.ID() {
+			m.info.DuplicateImpls[i].Node = newN.ID()
+		}
+	}
+	var oc, nc []ast.Node
+	ast.EachChild(oldN, func(c ast.Node) { oc = append(oc, c) })
+	ast.EachChild(newN, func(c ast.Node) { nc = append(nc, c) })
+	for i := 0; i < len(oc) && i < len(nc); i++ {
+		m.rebindNodeTree(oc[i], nc[i], oldFI, newFI, fileIdx, oldF, newF)
+	}
+}
+
+func rebaseFile(s source.Span, oldF, newF source.FileID) source.Span {
+	if s.File == oldF {
+		s.File = newF
+	}
+	return s
 }
 
 // nodeByID finds a top-level item node by ID.

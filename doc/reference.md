@@ -3175,7 +3175,7 @@ Check(n: int): int {
 | `for x := e { }` | While the optional `e` is `some` |
 | `for cond { }` | While `cond` holds |
 | `for { }` | Forever, until a `break` or `return` |
-| `for name, value in fields(&x) { }` | For each field, at compile time ([section 11](#fields)) |
+| `for name, value in fields(&x) { }` | For each field, at compile time (`mut x` or lockstep `fields(&a, &b)`; [section 11](#fields)) |
 
 ### Counting with a range
 
@@ -7028,7 +7028,7 @@ Five bounds are not interfaces: the compiler computes them from a type's fields.
 | `Send` | A value of `T` may move to another task | [section 12](#12-concurrency) |
 | `Share` | A `&T` may be shared with another task | [section 12](#12-concurrency) |
 | `Freeze` | `T` has no interior mutability (`Cell`, `Mutex`, `Chan`, `Arena`, `Scope`, `mut view`, or references/slices reaching them), allowing higher-order callbacks under [R16](memory.md#r16-globals) | [R16](memory.md#r16-globals) |
-| `Fields[B]` | Every exported field of `T` meets `B`, so `fields(&x)` can visit them | [`fields`](#fields) |
+| `Fields[B]` | Every exported field of `T` meets `B`, so `fields(&x)` / `fields(mut x)` can visit them | [`fields`](#fields) |
 
 ```mk
 // verdict: ok
@@ -7670,7 +7670,7 @@ export Main(sys: &System): WriteError!void {
 | `EvalArena()` | An arena that lasts for one evaluation ([compile-time arenas](#compile-time-arenas-and-static-slices)) |
 | `Target` | Facts about the target, fixed at compile time ([the target](#branching-on-the-target)) |
 | `if` or `match` on a constant | Code for one target or profile; the other branches emit nothing |
-| `for name, value in fields(&x)` | A loop over a struct's fields ([`fields`](#fields)) |
+| `for name, value in fields(&x)` | A loop over a struct's fields (`mut x` or lockstep `fields(&a, &b)`; [`fields`](#fields)) |
 | `gen m.G(T)` | Run a generator that writes code for `T` ([generators](#generators)) |
 | `quote { ... }`, `$(e)` | Code a generator emits, and a value spliced into it |
 | `const` parameters | Arguments known at compile time ([section 10](#const-parameters)) |
@@ -8007,7 +8007,9 @@ windows true true
 
 ### `fields`
 
-`for name, value in fields(&x)` runs its body once for each field of `x`, in declaration order for a struct, and in name order for a record ([record types](#record-types)). `name` is the field's name as a `str`, and `value` a reference to the field. A generic function uses it under a `Fields[B]` bound, which requires every field to implement `B`.
+`for name, value in fields(&x)` runs its body once for each field of `x`, in declaration order for a struct, and in name order for a record ([record types](#record-types)). `name` is the field's name as a `str`, and `value` is `&F` for `fields(&x)` or `mut F` for `fields(mut x)`. A generic function uses it under a `Fields[B]` bound, which requires every exported field to implement `B`.
+
+`fields` also supports lockstep iteration over multiple values of the same struct or record type `T`, binding one field name and one reference per argument: `for name, a_f, b_f in fields(&a, &b)`. Each argument takes `&` or `mut` independently, so all symmetric combinations — `fields(&a, &b)`, `fields(mut a, &b)`, `fields(&a, mut b)`, and `fields(mut a, mut b)` (and matching 3+ arguments) — are supported under Mk's normal borrow and `var` mutability rules.
 
 ```mk
 // verdict: ok
@@ -8015,6 +8017,11 @@ struct Config {
     export port: int
     export host: str
     export verbose: bool
+}
+
+struct Pair {
+    first: int
+    second: int
 }
 
 // Dump prints each field of a struct or record whose fields all have Format.
@@ -8027,11 +8034,22 @@ Dump[A: Fields[Format] + Plain](w: mut Writer, x: A): WriteError!void {
     }
 }
 
+BumpAll(p: mut Pair, delta: &Pair) {
+    for _, dst, src in fields(mut p, &delta) {
+        *dst += *src
+    }
+}
+
 export Main(sys: &System): WriteError!void {
     c := Config(port: 8080, host: "localhost", verbose: false)
     var w := sys.Stdout()
     try Dump(mut w, c)
     try Dump(mut w, (x: 1, y: 2)) // a record works too
+
+    var p := Pair(first: 10, second: 20)
+    delta := Pair(first: 1, second: 2)
+    BumpAll(mut p, &delta)
+    try sys.Print("{f} {s}\n", (f: p.first, s: p.second))
 }
 ```
 
@@ -8041,10 +8059,12 @@ host = localhost
 verbose = false
 x = 1
 y = 2
+11 22
 ```
 
-- The loop is unrolled at compile time: each field's `value` has that field's type.
-- `fields` takes a reference, `fields(&x)`. `fields(x)` is E0301.
+- The loop is unrolled at compile time: each field's loop variables have that field's type (`&F` for `&`, `mut F` for `mut`).
+- Every argument of `fields(...)` must be `&x` or `mut x`; passing a bare `fields(x)` is E0301, and lockstep arguments of different types are E0301.
+- Mutable borrows via `fields(mut x)` obey Mk's borrow rules: a non-`var` binding is E0508, borrowing `mut` through a `&T` is E0507, and aliasing conflicting loans (such as `fields(mut a, mut a)`, `fields(&a, mut a)`, or `fields(mut a, &a)` on the same place) is E0501 or E0504.
 - `Fields[B]` and generic bodies see exported fields only, in every module.
 - A `fields` loop over a concrete type in its own module sees all its fields. To reach private fields from elsewhere, use a [generator](#generators).
 - A type argument with a field that does not implement `B` is E0701 at the call.
@@ -8248,10 +8268,10 @@ A generator reads declarations, never function bodies. That keeps its output a f
 
 | Rule | Detail |
 |---|---|
-| Sees | The types it is given and their fields, with their `///` comments; for a type of the `gen` line's module, private fields too; for a type of another module, exported fields only. Also signatures, interfaces, and files read by `build.File` and `g.Input` |
-| Does not see | Function bodies, the output of other `gen` lines of the same module, the clock, the environment, the network, randomness |
-| Generated types | It sees the module as if no code were generated. A type that only a `gen` line declares shows a name and no structure (`TypeKind.Opaque`). Reading its fields is E0906 |
-| Arguments | Handwritten or imported types, interfaces, literals, and non-generic functions, which it reads by signature; a function argument gives a `Method` whose `Receiver()` is `Static` |
+| Sees | The types it is given and their fields, with their `///` comments; for a type of the `gen` line's module, private fields too; for a type of another module, exported fields only. Also signatures, interfaces, evaluated `const` values from imported modules, Stage-4a generated declarations (when the line ran in Stage 4b), and files read by `build.File` and `g.Input` |
+| Does not see | Function bodies, same-module `const` values (E0908), items emitted only at Stage 4b or requiring depth > 2, the clock, the environment, the network, randomness |
+| Generated types | Independent `gen` lines run first (Stage 4a). A `gen` line whose arguments name a Stage-4a generated item or whose run reads the structure (`Opaque`) of a Stage-4a type defers once to Stage 4b. Chaining is strictly bounded at 2 passes (Stage 4a -> Stage 4b): cycles or depth > 2 report E0906 |
+| Arguments | Handwritten, Stage-4a generated, or imported types; interfaces; literals; typed `const` items from imported modules; and non-generic functions, read by signature (a function argument gives a `Method` whose `Receiver()` is `Static`) |
 | Where | `gen` is a top-level line. The generator is in another module, which this one imports. Its output holds no `gen` |
 | Generic code | A `gen` line names concrete types only, so a generic body cannot run a generator on its `T`. Generate at the concrete type, and bound the generic code on the interface the generator implements |
 | Names in a quote | As listed below the table |
@@ -8323,7 +8343,7 @@ See also: [`std.derive`](std/derive.md), [`std.build`](std/build.md) for embedde
 
 | Code | Name | Reported for |
 |---|---|---|
-| E0301 | type-mismatch | An array literal passed as a `[]T` outside a const; `fields(x)` without `&`; a splice of a type that cannot splice; a same-module `SizeOf` passed to a non-`int` integer const parameter in a signature or type ([the stage rule](#the-stage-rule)) |
+| E0301 | type-mismatch | An array literal passed as a `[]T` outside a const; `fields(x)` without `&` or `mut`, or lockstep `fields` arguments of differing types; a splice of a type that cannot splice; a same-module `SizeOf` passed to a non-`int` integer const parameter in a signature or type ([the stage rule](#the-stage-rule)) |
 | E0306 | non-exhaustive | A `match` on `Target.os` or `Target.arch` without `_` ([the target](#branching-on-the-target)) |
 | E0609 | literal-captures | A `fn` literal in a `fields` loop that captures the loop's names ([`fields`](#fields)) |
 | E0701 | bound-unmet | A `Fields[B]` argument with a field that lacks `B` |

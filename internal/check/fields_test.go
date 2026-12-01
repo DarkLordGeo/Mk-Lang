@@ -250,3 +250,33 @@ func BenchmarkFieldsUnrollLargeUnit(b *testing.B) {
 		w.c.Check(m.m, id)
 	}
 }
+
+func TestFieldsMut(t *testing.T) {
+	runBodyCases(t, []bodyCase{
+		{"concrete struct mut", "struct P {\n\tx: int\n\ty: int\n}\nF(p: mut P) {\n\tfor _, v in fields(mut p) {\n\t\t*v += 1\n\t}\n}\n", ""},
+		{"concrete record mut", "F(var r: (a: int, b: int)) {\n\tfor n, v in fields(mut r) {\n\t\t*v += n.Len()\n\t}\n}\n", ""},
+		{"const rejected mut", "struct P {\n\tx: int\n}\nconst C: P = P(x: 1)\nF() {\n\tfor _, v in fields(mut C) {\n\t}\n}\n", "E0301@6:25"},
+		{"shared fields ref cannot bind mut", "struct P {\n\tx: int\n}\nF(p: &P) {\n\tfor _, v in fields(&p) {\n\t\tr: mut int = v\n\t\t_ = r\n\t}\n}\n", "E0301@6:16"},
+		{"generic fields mut", "Bump[A: Fields[Format] + Plain](x: mut A, w: mut Writer): WriteError!void {\n\tfor n, v in fields(mut x) {\n\t\ttry w.Str(n)\n\t\ttry v.Format(w)\n\t}\n}\n", ""},
+	})
+}
+
+func TestFieldsLockstep(t *testing.T) {
+	runBodyCases(t, []bodyCase{
+		{"lockstep shared", "struct P {\n\ta: int\n\tb: str\n}\nSame(x: &P, y: &P): bool {\n\tfor _, xf, yf in fields(&x, &y) {\n\t\t_ = xf\n\t\t_ = yf\n\t}\n\treturn true\n}\n", ""},
+		{"lockstep mut and shared", "struct P {\n\ta: int\n\tb: int\n}\nAddTo(dst: mut P, src: &P) {\n\tfor _, d, s in fields(mut dst, &src) {\n\t\t*d += *s\n\t}\n}\n", ""},
+		{"lockstep shared and mut", "struct P {\n\ta: int\n\tb: int\n}\nCopyFrom(src: &P, dst: mut P) {\n\tfor _, s, d in fields(&src, mut dst) {\n\t\t*d = *s\n\t}\n}\n", ""},
+		{"lockstep mut and mut", "struct P {\n\ta: int\n\tb: int\n}\nSwapFields(a: mut P, b: mut P) {\n\tfor _, af, bf in fields(mut a, mut b) {\n\t\tt := *af\n\t\t*af = *bf\n\t\t*bf = t\n\t}\n}\n", ""},
+		{"lockstep record", "AddRec(var a: (x: int, y: int), b: (x: int, y: int)) {\n\tfor _, af, bf in fields(mut a, &b) {\n\t\t*af += *bf\n\t}\n}\n", ""},
+		{"lockstep generic", "FmtTwo[A: Fields[Format] + Plain](w: mut Writer, a: mut A, b: &A): WriteError!void {\n\tfor n, af, bf in fields(mut a, &b) {\n\t\ttry w.Str(n)\n\t\ttry af.Format(w)\n\t\ttry bf.Format(w)\n\t}\n}\n", ""},
+		{"lockstep mismatched types", "struct A {\n\tx: int\n}\nstruct B {\n\tx: int\n}\nF(a: &A, b: &B) {\n\tfor _, af, bf in fields(&a, &b) {\n\t}\n}\n", "E0301@8:30"},
+		{"lockstep mismatched generic params", "F[A: Fields[Format], B: Fields[Format]](a: &A, b: &B) {\n\tfor _, af, bf in fields(&a, &b) {\n\t}\n}\n", "E0301@2:30"},
+		{"lockstep missing ref", "struct P {\n\tx: int\n}\nF(a: &P, b: P) {\n\tfor _, af, bf in fields(&a, b) {\n\t}\n}\n", "E0301@5:30"},
+	})
+}
+
+func TestFieldsLockstepCapture(t *testing.T) {
+	runCapCases(t, []bodyCase{
+		{"capture lockstep binders", "Apply(const f: fn(int): int): int {\n\treturn f(1)\n}\nstruct P {\n\tx: int\n}\nF(a: &P, b: &P): int {\n\tfor _, af, bf in fields(&a, &b) {\n\t\t_ = Apply(fn(k: int): int { return k + *af })\n\t\t_ = Apply(fn(k: int): int { return k + *bf })\n\t}\n\treturn 0\n}\n", "E0609@10:43 E0609@9:43"},
+	})
+}

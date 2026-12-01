@@ -52,30 +52,55 @@ func (b *build) stage4(m *modNode, rm *resolve.Module) {
 	if s == nil || m.info == nil || len(m.info.Gens) == 0 {
 		return
 	}
-	cin := &checker.ModuleInput{Module: m.id, Info: m.info, BinRoot: m.binRoot, Library: m.libBoundary}
-	for _, f := range m.files {
-		cin.Files = append(cin.Files, f.ast)
-	}
-	view := s.chk.GenView(cin)
-	lines := make([]gen.Line, 0, len(m.info.Gens))
-	for _, g := range m.info.Gens {
-		if l, ok := b.genLine(m.info, view, g); ok {
-			lines = append(lines, l)
+	genViewFor := func() *checker.GenView {
+		cin := &checker.ModuleInput{Module: m.id, Info: m.info, BinRoot: m.binRoot, Library: m.libBoundary}
+		for _, f := range m.files {
+			cin.Files = append(cin.Files, f.ast)
 		}
+		return s.chk.GenView(cin)
 	}
 	jobs := w.cfg.Jobs
 	if jobs <= 0 {
 		jobs = 1
 	}
-	st := &genState{ctx: gen.Context{
-		Types: w.tab, Items: w.items, Consts: w.tab.Consts(), Interner: w.in, Sources: w.sm,
-		Eval: s.ev, World: genWorld{v: view, sm: w.sm, items: w.items}, Known: s.knownCopy(), Target: w.cfg.Target, Workers: jobs,
-		DataFiles: &program{w: w, s: s},
-	}}
-	// Run takes the lines in Index order and answers Output.Lines in that
+	newCtx := func(view *checker.GenView) gen.Context {
+		return gen.Context{
+			Types: w.tab, Items: w.items, Consts: w.tab.Consts(), Interner: w.in, Sources: w.sm,
+			Eval: s.ev, World: genWorld{v: view, sm: w.sm, items: w.items}, Known: s.knownCopy(), Target: w.cfg.Target, Workers: jobs,
+			DataFiles: &program{w: w, s: s},
+		}
+	}
+	view := genViewFor()
+	lines := make([]gen.Line, 0, len(m.info.Gens))
+	gByItem := make(map[types.ItemID]resolve.GenLine, len(m.info.Gens))
+	for _, g := range m.info.Gens {
+		gByItem[g.Item] = g
+		if l, ok := b.genLine(m.info, view, g, nil); ok {
+			lines = append(lines, l)
+		}
+	}
+	st := &genState{ctx: newCtx(view)}
+	// Run/Start takes the lines in Index order and answers Output.Lines in that
 	// order; sorted here too, so line i is lines[i] (Trace.GeneratorRuns).
 	slices.SortStableFunc(lines, func(x, y gen.Line) int { return cmp.Compare(x.Index, y.Index) })
-	st.out = st.ctx.Run(m.id, lines)
+	pass := st.ctx.Start(m.id, lines)
+	var preview *resolve.GenPreview
+	if pass.NeedsStage4b() {
+		if out4a := pass.Stage4aPreview(); out4a != nil && out4a.AST != nil && len(out4a.AST.Items) > 0 {
+			preview = rm.AddGeneratedPreview(toGeneratedFile(out4a))
+			view4b := genViewFor()
+			ctx4b := newCtx(view4b)
+			updated := make(map[int]gen.Line)
+			for _, idx := range pass.Stage4bIndices() {
+				if l, ok := b.genLine(m.info, view4b, gByItem[lines[idx].Item], rm.Lookup); ok {
+					updated[idx] = l
+				}
+			}
+			pass.RunStage4b(&ctx4b, updated)
+			lines = pass.Lines()
+		}
+	}
+	st.out = pass.Finish()
 	m.gen = st
 	if st.out.AST != nil {
 		st.sum = w.front.anchorGen(w, st.out.File, st.out.AST) // GenRef (genref.go)
@@ -110,19 +135,27 @@ func (b *build) stage4(m *modNode, rm *resolve.Module) {
 			m.readsMu.Unlock()
 		}
 	}
+	if preview != nil && st.out.AST != nil {
+		rm.CommitGenerated(preview, toGeneratedFile(st.out))
+		return
+	}
 	if st.out.AST == nil {
 		return
 	}
-	gf := resolve.GeneratedFile{File: st.out.AST}
-	for _, it := range st.out.AST.Items {
-		if o, ok := st.out.OriginOf(it); ok {
+	rm.AddGenerated([]resolve.GeneratedFile{toGeneratedFile(st.out)})
+}
+
+func toGeneratedFile(out *gen.Output) resolve.GeneratedFile {
+	gf := resolve.GeneratedFile{File: out.AST}
+	for _, it := range out.AST.Items {
+		if o, ok := out.OriginOf(it); ok {
 			gf.Origins = append(gf.Origins, resolve.NodeOrigin{Node: it.ID(), Origin: o.GenOrigin()})
 		}
 	}
-	for _, o := range st.out.Origins {
+	for _, o := range out.Origins {
 		gf.Names = append(gf.Names, resolve.NameOrigin{Offset: o.Offset, Kind: resolve.NameKind(o.Kind), Module: o.Module, Item: o.Item})
 	}
-	rm.AddGenerated([]resolve.GeneratedFile{gf})
+	return gf
 }
 
 // settleGen wraps Settle's diagnostics of the generated file and adds
@@ -337,8 +370,8 @@ func (b *build) firstDiag(x *modNode, ds [][]*diag.Diagnostic, early bool) *diag
 	return best
 }
 
-// genLine translates one of resolve's gen lines (first pass, gen/ empty).
-func (b *build) genLine(info *resolve.Info, view *checker.GenView, g resolve.GenLine) (gen.Line, bool) {
+// genLine translates one of resolve's gen lines.
+func (b *build) genLine(info *resolve.Info, view *checker.GenView, g resolve.GenLine, lookup func(source.Symbol) (types.ItemID, bool)) (gen.Line, bool) {
 	w := b.w
 	if g.File < 0 || g.File >= len(info.Files) {
 		return gen.Line{}, false
@@ -363,7 +396,7 @@ func (b *build) genLine(info *resolve.Info, view *checker.GenView, g resolve.Gen
 		l.Path = strings.Join(parts, ".")
 	}
 	for _, a := range node.Args {
-		l.Args = append(l.Args, b.genArg(fi, g.File, view, a))
+		l.Args = append(l.Args, b.genArg(fi, g.File, view, a, lookup))
 	}
 	switch f := node.Fuel.(type) {
 	case nil:
@@ -383,7 +416,7 @@ func (b *build) genLine(info *resolve.Info, view *checker.GenView, g resolve.Gen
 }
 
 // genArg classifies one argument of a gen line.
-func (b *build) genArg(fi *resolve.FileInfo, file int, view *checker.GenView, a ast.TypeOrExpr) gen.Arg {
+func (b *build) genArg(fi *resolve.FileInfo, file int, view *checker.GenView, a ast.TypeOrExpr, lookup func(source.Symbol) (types.ItemID, bool)) gen.Arg {
 	w := b.w
 	sp := a.Span()
 	switch x := a.(type) {
@@ -402,7 +435,15 @@ func (b *build) genArg(fi *resolve.FileInfo, file int, view *checker.GenView, a 
 			}
 		}
 	}
-	if r := refOf(fi, a); r.Kind == resolve.RefItem {
+	r := refOf(fi, a)
+	if r.Kind == resolve.RefPending && lookup != nil {
+		if sym := bareNameSym(a); sym != 0 {
+			if id, ok := lookup(sym); ok {
+				r = resolve.Ref{Kind: resolve.RefItem, Segs: 1, A: uint32(id)}
+			}
+		}
+	}
+	if r.Kind == resolve.RefItem {
 		switch w.items.Get(types.ItemID(r.A)).Kind {
 		case types.KindInterface:
 			// GenView.TypeOf gives NoType for an interface.
@@ -411,6 +452,9 @@ func (b *build) genArg(fi *resolve.FileInfo, file int, view *checker.GenView, a 
 			// A function, bound as a Method when it is a free
 			// non-generic one.
 			return gen.Arg{Kind: gen.ArgFunction, Item: types.ItemID(r.A), Span: sp}
+		case types.KindConst:
+			// A const item, evaluated at stage 4 (E0908 when same-module).
+			return gen.Arg{Kind: gen.ArgConst, Item: types.ItemID(r.A), Span: sp}
 		}
 	}
 	t, name := view.TypeOf(file, a)
@@ -421,6 +465,22 @@ func (b *build) genArg(fi *resolve.FileInfo, file int, view *checker.GenView, a 
 		return gen.Arg{Kind: gen.ArgDeferred, Name: name, Span: sp}
 	}
 	return gen.Arg{Kind: gen.ArgOther, Span: sp}
+}
+
+func bareNameSym(n ast.Node) source.Symbol {
+	switch x := n.(type) {
+	case *ast.Ident:
+		return x.Name
+	case *ast.Path:
+		if len(x.Names) == 1 && x.Names[0] != nil {
+			return x.Names[0].Name
+		}
+	case *ast.PathType:
+		if x.Args == nil && x.Path != nil && len(x.Path.Names) == 1 && x.Path.Names[0] != nil {
+			return x.Path.Names[0].Name
+		}
+	}
+	return 0
 }
 
 // refOf is resolve's Ref for a name argument: an Ident, a module-qualified

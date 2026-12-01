@@ -85,8 +85,8 @@ AssignOp    = "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "+%=" | "-%=" | "*%=" | "
 If          = "if" Cond Block [ "else" ( If | Block ) ] .
 Cond        = Name ":=" Expr | Name "is" Type | Expr .
 For         = "for" [ ForHead ] Block .
-ForHead     = [ Name "," ] ( Name | RecordPat ) "in" ForSource | Cond .
-ForSource   = Expr ".." Expr | [ "mut" | "&" ] Expr | "fields" "(" Expr ")" .
+ForHead     = ( Name { "," Name } | [ Name "," ] RecordPat ) "in" ForSource | Cond .
+ForSource   = Expr ".." Expr | [ "mut" | "&" ] Expr | "fields" "(" Expr { "," Expr } ")" .
 Match       = "match" Expr "{" { Arm Term } "}" .
 Arm         = Pattern Block .
 Pattern     = Alt { "|" Alt } .

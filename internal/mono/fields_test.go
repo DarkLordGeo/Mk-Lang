@@ -295,3 +295,49 @@ func TestFieldsInnerLoop(t *testing.T) {
 		t.Fatal("the generic body was modified")
 	}
 }
+
+// TestFieldsLockstepAndMut verifies mono unrolls a generic fields loop with
+// multiple field projections (one Exclusive mut F, one Shared &F) cleanly.
+func TestFieldsLockstepAndMut(t *testing.T) {
+	w := newWorld()
+	tab := w.tab
+	p0, p1 := tab.Param(0), tab.Param(1)
+	fn := w.fn("CopyAdd", 1, []types.TypeID{tab.Mut(p0), tab.Ref(p0)}, types.Void)
+	gb := mir.NewBody(fn, w.span(), types.Void)
+	gb.GenericCount = 2
+	gb.AddParam(tab.Mut(p0), w.in.Intern("a"), 0)
+	gb.AddParam(tab.Ref(p0), w.in.Intern("b"), 0)
+	af := gb.AddLocal(mir.Local{Type: tab.Mut(p1), Kind: mir.LocalUser, Loop: mir.NoLoop})
+	bf := gb.AddLocal(mir.Local{Type: tab.Ref(p1), Kind: mir.LocalUser, Loop: mir.NoLoop})
+	bb := blocks(gb, 5)
+	gb.Loops = append(gb.Loops, mir.LoopInfo{Header: bb[1], Exit: bb[4], Holder: mir.NoLocal, FieldsOf: p0, FieldsParam: 1})
+	w.gotoTerm(gb, bb[0], bb[1])
+	w.gotoTerm(gb, bb[1], bb[2])
+	fa := gb.Place(1, mir.Projection{Kind: mir.ProjDeref, Type: p0}, mir.Projection{Kind: mir.ProjField, FieldLoop: true, A: 0, Type: p1})
+	fb := gb.Place(2, mir.Projection{Kind: mir.ProjDeref, Type: p0}, mir.Projection{Kind: mir.ProjField, FieldLoop: true, A: 0, Type: p1})
+	w.stmt(gb, bb[2], gb.Place(af), mir.Rvalue{Kind: mir.RvRef, Borrow: mir.Exclusive, Place: fa, Type: tab.Mut(p1)})
+	w.stmt(gb, bb[2], gb.Place(bf), mir.Rvalue{Kind: mir.RvRef, Borrow: mir.Shared, Place: fb, Type: tab.Ref(p1)})
+	w.gotoTerm(gb, bb[2], bb[3])
+	w.gotoTerm(gb, bb[3], bb[4])
+	w.retTerm(gb, bb[4])
+	w.bodies[fn] = gb
+
+	rec := w.record("x", "y")
+	ib := w.instantiate(t, fn, rec)
+	pr := (&mir.Printer{Types: tab, Items: w.items}).Print(ib)
+	excl, shared := 0, 0
+	for _, blk := range ib.Blocks {
+		for _, st := range blk.Stmts {
+			if st.Kind == mir.StAssign && st.Rvalue.Kind == mir.RvRef {
+				if st.Rvalue.Borrow == mir.Exclusive {
+					excl++
+				} else {
+					shared++
+				}
+			}
+		}
+	}
+	if excl != 2 || shared != 2 {
+		t.Fatalf("want 2 exclusive and 2 shared field borrows, got %d excl, %d shared:\n%s", excl, shared, pr)
+	}
+}

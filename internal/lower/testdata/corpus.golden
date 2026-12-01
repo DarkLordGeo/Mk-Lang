@@ -37016,6 +37016,33 @@ body m.Wide generics=0 params=0 {
     return normal
 }
 == reference.md, ok block 144
+body m.BumpAll generics=0 params=2 {
+  let _0: void // return
+  let _1: mut Pair // param 1 p
+  let _2: &Pair // param 2 delta
+  let _3: mut int // dst
+  let _4: &int // src
+  let _5: mut int // dst
+  let _6: &int // src
+  bb0:
+    goto bb1
+  bb1:
+    _3 = mut (*_1).0
+    _4 = &(*_2).0
+    (*_3) = Add(copy (*_3), copy (*_4))
+    scope_end _4
+    scope_end _3
+    goto bb2
+  bb2:
+    _5 = mut (*_1).1
+    _6 = &(*_2).1
+    (*_5) = Add(copy (*_5), copy (*_6))
+    scope_end _6
+    scope_end _5
+    goto bb3
+  bb3:
+    return normal
+}
 body m.Dump generics=2 params=2 {
   let _0: WriteError!void // return
   let _1: mut Writer // param 1 w
@@ -37103,6 +37130,14 @@ body m.Main generics=0 params=1 {
   let _9: (x: int, y: int) // temp
   let _10: mut Writer // temp
   let _11: void // temp
+  let _12: Pair // var p
+  let _13: Pair // delta
+  let _14: mut Pair // temp
+  let _15: &Pair // temp
+  let _16: void // temp
+  let _17: WriteError // temp
+  let _18: (f: int, s: int) // temp
+  let _19: void // temp
   bb0:
     _2 = m.Config(int 8080, const str "localhost", bool 0)
     _3 = call std.core.System:Stdout(copy _1) -> bb1
@@ -37140,7 +37175,34 @@ body m.Main generics=0 params=1 {
     scope_end _10
     scope_end _9
     scope_end _8
+    _12 = m.Pair(int 10, int 20)
+    _13 = m.Pair(int 1, int 2)
+    _14 = mut _12
+    _15 = &_13
+    _16 = call m.BumpAll(move _14, copy _15) -> bb6
+  bb6:
+    scope_end _16
+    scope_end _15
+    scope_end _14
+    _18 = (f: int, s: int)(copy _12.0, copy _12.1)
+    _19 = call std.core.System:Print[(f: int, s: int)](copy _1, const str "{f} {s}\n", copy _18) -> bb8 err try _17 -> bb7
+  bb7:
+    _0 = err(copy _17)
+    scope_end _19
+    scope_end _18
+    scope_end _17
+    scope_end _13
+    scope_end _12
+    scope_end _4
+    scope_end _2
+    return try
+  bb8:
+    scope_end _19
+    scope_end _18
+    scope_end _17
     _0 = ok()
+    scope_end _13
+    scope_end _12
     scope_end _4
     scope_end _2
     return normal

@@ -435,7 +435,7 @@ func (p *parser) loopName() *ast.Ident {
 	return p.parseDeclName(declLocal)
 }
 
-// parseInHead reads Name [ "," Name ] "in" ForSource.
+// parseInHead reads ( Name { "," Name } | [ Name "," ] RecordPat ) "in" ForSource.
 func (p *parser) parseInHead() *ast.InHead {
 	n := &ast.InHead{}
 	p.begin(&n.Base)
@@ -448,6 +448,9 @@ func (p *parser) parseInHead() *ast.InHead {
 				n.Pat = p.parseLoopPat()
 			} else {
 				n.Value = p.loopName()
+				for p.accept(ast.TokComma) {
+					n.Values = append(n.Values, p.loopName())
+				}
 			}
 		}
 	}
@@ -472,10 +475,22 @@ func (p *parser) parseInHead() *ast.InHead {
 		p.next()
 		p.next()
 		fs.X = p.parseExpr()
+		for p.accept(ast.TokComma) {
+			if p.at(ast.TokRParen) {
+				break
+			}
+			fs.Rest = append(fs.Rest, p.parseExpr())
+		}
 		p.expect(ast.TokRParen)
 		p.finish(fs, &fs.Base)
+		if n.Value != nil && len(n.Values) != len(fs.Rest) {
+			p.syntaxErr(fs.Sp, "a fields loop binds one value variable per argument")
+		}
 		n.Source = fs
 	default:
+		if len(n.Values) > 0 {
+			p.syntaxErr(n.Values[0].Sp, "only `fields` binds more than two loop variables")
+		}
 		start := p.curStart()
 		x := p.parseExpr()
 		if p.at(ast.TokDotDot) {

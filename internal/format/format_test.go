@@ -58,6 +58,7 @@ func TestFormatGolden(t *testing.T) {
 		{"crlf", "A() {\r\n  x()\r\n}\r\n", "A() {\n    x()\n}\n"},
 		{"multi-line string", "A() {\n      s := \"\"\"\n   keep\n     this\n   \"\"\"\n}\n", "A() {\n    s := \"\"\"\n   keep\n     this\n   \"\"\"\n}\n"},
 		{"fields", "A() {\n    for name, value in fields (&args) {\n    }\n}\n", "A() {\n    for name, value in fields(&args) {\n    }\n}\n"},
+		{"fields mut and lockstep", "A() {\n    for f, v in fields ( mut x ) {\n    }\n    for f, a_f, b_f in fields ( mut a , & b ) {\n    }\n    for _, a_f, b_f in fields ( & a , mut b ) {\n    }\n    for f, a_f, b_f in fields ( mut a , mut b ) {\n    }\n}\n", "A() {\n    for f, v in fields(mut x) {\n    }\n    for f, a_f, b_f in fields(mut a, &b) {\n    }\n    for _, a_f, b_f in fields(&a, mut b) {\n    }\n    for f, a_f, b_f in fields(mut a, mut b) {\n    }\n}\n"},
 		// --y is E0101, so the space of a double negation stays.
 		{"double negation", "A(y: int) {\n    x := - -y\n    z := -(-y)\n    w := x - -y\n}\n", "A(y: int) {\n    x := - -y\n    z := -(-y)\n    w := x - -y\n}\n"},
 		{"double deref", "A(p: **int) {\n    x := * *p\n}\n", "A(p: **int) {\n    x := **p\n}\n"},

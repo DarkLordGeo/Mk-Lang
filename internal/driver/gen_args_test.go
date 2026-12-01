@@ -850,3 +850,187 @@ func TestGen_GenRefInputAndView(t *testing.T) {
 		t.Errorf("hand-edited view on a hit: %q, want [E0904]", got)
 	}
 }
+
+func TestGen_ConstArgAndInvalidation(t *testing.T) {
+	t.Parallel()
+	dir := writeTree(t, map[string]string{
+		"pkg.mk": manifest(nil),
+		"specs/specs.mk": `export struct OpSpec {
+    export name: str
+    export code: int
+}
+
+export const OpSpecs: []OpSpec = [
+    OpSpec(name: "Add", code: 1),
+    OpSpec(name: "Sub", code: 2),
+]
+
+export Helper(): int {
+    return 10
+}
+`,
+		"vm/vm.mk": `import specs
+
+export EmitOps(g: mut Gen, ops: []specs.OpSpec) {
+    for op in &ops {
+        fn_name := g.Ident(op.name)
+        c := op.code
+        g.Emit(quote {
+            export $fn_name(): int {
+                return $c
+            }
+        })
+    }
+}
+`,
+		"a/a.mk": `import specs
+import vm
+
+gen vm.EmitOps(specs.OpSpecs)
+
+export Run(): int {
+    return Add() + Sub() + specs.Helper()
+}
+`,
+	})
+	cfg := Config{Root: dir, CacheDir: t.TempDir(), Target: types.X86_64Windows, BuildID: source.HashString("test", "mk"), GenView: true}
+	cold := frontCheck(t, cfg)
+	clean(t, cold)
+	viewPath := filepath.Join(dir, "a", "gen", "x86_64-windows", "gen.mk")
+	vb, err := os.ReadFile(viewPath)
+	if err != nil || !strings.Contains(string(vb), "export Add(): int") || !strings.Contains(string(vb), "return 2") {
+		t.Fatalf("unexpected generated view (%v):\n%s", err, vb)
+	}
+
+	// Unedited rebuild hits cache cleanly (and passes CacheVerify).
+	same := frontCheck(t, cfg)
+	clean(t, same)
+	if got := pkgOnly(same.Trace.ModulesResolved); len(got) != 0 {
+		t.Fatalf("unedited check resolved %q, want none", got)
+	}
+	vcfg := cfg
+	vcfg.CacheVerify = true
+	clean(t, frontCheck(t, vcfg))
+
+	// Editing Helper() body (does not affect specs.OpSpecs): a keeps cache hit and skips generator rerun!
+	specsPath := filepath.Join(dir, "specs", "specs.mk")
+	rawSpecs, err := os.ReadFile(specsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(specsPath, []byte(strings.Replace(string(rawSpecs), "return 10", "return 20", 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	helperEdit := frontCheck(t, cfg)
+	clean(t, helperEdit)
+	if got := pkgItems(helperEdit.Trace.GeneratorRuns); len(got) != 0 {
+		t.Fatalf("editing unrelated function body ran generators %q", got)
+	}
+
+	// Editing specs.OpSpecs value invalidates a, reruns EmitOps, and matches a fresh cold build!
+	rawSpecs2, _ := os.ReadFile(specsPath)
+	if err := os.WriteFile(specsPath, []byte(strings.Replace(string(rawSpecs2), "code: 2", "code: 7", 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	warm := frontCheck(t, cfg)
+	clean(t, warm)
+	if got := pkgOnly(warm.Trace.ModulesResolved); !slices.Contains(got, "a") {
+		t.Fatalf("editing specs.OpSpecs resolved %q, want a", got)
+	}
+	vb2, err := os.ReadFile(viewPath)
+	if err != nil || !strings.Contains(string(vb2), "return 7") {
+		t.Fatalf("expected updated code 7 in view (%v):\n%s", err, vb2)
+	}
+	fresh := cfg
+	fresh.CacheDir = t.TempDir()
+	if wj, cj := jsonOf(t, warm), jsonOf(t, frontCheck(t, fresh)); !bytes.Equal(wj, cj) {
+		t.Errorf("warm --json %s, cold %s", wj, cj)
+	}
+}
+
+func TestGen_TwoStageChainingCacheAndVerify(t *testing.T) {
+	t.Parallel()
+	dir := writeTree(t, map[string]string{
+		"pkg.mk": manifest(nil),
+		"gens/gens.mk": `export Make(g: mut Gen) {
+    g.Emit(quote {
+        export struct Made {
+            export x: int
+            export y: int
+        }
+    })
+}
+
+export DeriveFields(g: mut Gen, t: Type) {
+    n := t.Fields().Len()
+    g.Emit(quote {
+        export $(t.Name()).FieldCount(): int {
+            return $n
+        }
+    })
+}
+
+export InspectOuter(g: mut Gen, t: Type) {
+    inner := t.Fields()[0].Type()
+    n := inner.Fields().Len()
+    g.Emit(quote {
+        export const InnerLen: int = $n
+    })
+}
+`,
+		"a/a.mk": `import gens
+
+struct Outer {
+    m: Made
+}
+
+gen gens.DeriveFields(Made)
+gen gens.InspectOuter(Outer)
+gen gens.Make()
+
+export Use(m: Made): int {
+    return m.x + Made.FieldCount() + InnerLen
+}
+`,
+	})
+	cfg := Config{Root: dir, CacheDir: t.TempDir(), Target: types.X86_64Windows, BuildID: source.HashString("test", "mk"), GenView: true}
+	cold := frontCheck(t, cfg)
+	clean(t, cold)
+
+	viewPath := filepath.Join(dir, "a", "gen", "x86_64-windows", "gen.mk")
+	vb, err := os.ReadFile(viewPath)
+	if err != nil || !strings.Contains(string(vb), "export struct Made") || !strings.Contains(string(vb), "return 2") || !strings.Contains(string(vb), "InnerLen: int = 2") {
+		t.Fatalf("unexpected chained view (%v):\n%s", err, vb)
+	}
+
+	// Second check hits cache with GenRef rebuilt cleanly (and passes CacheVerify).
+	warm := frontCheck(t, cfg)
+	clean(t, warm)
+	if got := pkgOnly(warm.Trace.ModulesResolved); len(got) != 0 {
+		t.Fatalf("unedited check resolved %q, want none", got)
+	}
+	if got := pkgItems(warm.Trace.GeneratorRuns); len(got) != 0 {
+		t.Fatalf("unedited check ran generators %q", got)
+	}
+	vcfg := cfg
+	vcfg.CacheVerify = true
+	clean(t, frontCheck(t, vcfg))
+
+	// Edit Stage 4a struct emission to add a 3rd field: invalidates a, re-runs 4a & 4b deterministically!
+	gensPath := filepath.Join(dir, "gens", "gens.mk")
+	rawG, _ := os.ReadFile(gensPath)
+	if err := os.WriteFile(gensPath, []byte(strings.Replace(string(rawG), "export y: int", "export y: int\n            export z: int", 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	warm2 := frontCheck(t, cfg)
+	clean(t, warm2)
+	vb2, _ := os.ReadFile(viewPath)
+	if !strings.Contains(string(vb2), "InnerLen: int = 3") {
+		t.Fatalf("expected InnerLen = 3 after edit:\n%s", vb2)
+	}
+	fresh := cfg
+	fresh.CacheDir = t.TempDir()
+	if wj, cj := jsonOf(t, warm2), jsonOf(t, frontCheck(t, fresh)); !bytes.Equal(wj, cj) {
+		t.Errorf("warm --json %s, cold %s", wj, cj)
+	}
+}

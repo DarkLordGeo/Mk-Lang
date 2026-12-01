@@ -93,17 +93,34 @@ type ForStmt struct {
 	Body *Block
 }
 
-// InHead is ( Name [ "," ( Name | RecordPat ) ] | RecordPat ) "in" ForSource.
+// InHead is ( Name { "," Name } | [ Name "," ] RecordPat ) "in" ForSource.
+// With fields(&a, &b), Key is the field name, Value is the 1st field value,
+// and Values holds the 2nd+ field values (nil for two-binder loops).
 // for x in e: Key x. for i, x in e: Key i, Value x. for (a, b) in e: Pat,
 // Key nil. for i, (a, b) in e: Key i, Pat (a destructuring loop
 // variable). Pat.Path is always nil.
 type InHead struct {
 	Base
-	Key   *Ident     // the first name, nil when the loop variable is only Pat
-	Value *Ident     // the second name, nil when absent: for i, x in xs
-	Pat   *RecordPat // the destructured element, nil when not destructured
+	Key    *Ident     // the first name, nil when the loop variable is only Pat
+	Value  *Ident     // the second name, nil when absent: for i, x in xs
+	Values []*Ident   // 3rd+ loop names for lockstep fields(&a, &b)
+	Pat    *RecordPat // the destructured element, nil when not destructured
 	// Source is a *RangeSource, a *RefSource or a *FieldsSource.
 	Source Node
+}
+
+// AllValues returns all value binders after Key in declaration order (nil when none).
+func (h *InHead) AllValues() []*Ident {
+	if h == nil || h.Value == nil {
+		return nil
+	}
+	if len(h.Values) == 0 {
+		return []*Ident{h.Value}
+	}
+	out := make([]*Ident, 1+len(h.Values))
+	out[0] = h.Value
+	copy(out[1:], h.Values)
+	return out
 }
 
 // RangeSource is Expr ".." Expr.
@@ -132,10 +149,26 @@ type RefSource struct {
 	X    Expr
 }
 
-// FieldsSource is "fields" "(" Expr ")".
+// FieldsSource is "fields" "(" Expr { "," Expr } ")".
+// Single-argument loops keep Rest nil; lockstep loops populate Rest.
 type FieldsSource struct {
 	Base
-	X Expr
+	X    Expr
+	Rest []Expr
+}
+
+// AllArgs returns all argument expressions of fields(...) in order.
+func (s *FieldsSource) AllArgs() []Expr {
+	if s == nil || s.X == nil {
+		return nil
+	}
+	if len(s.Rest) == 0 {
+		return []Expr{s.X}
+	}
+	out := make([]Expr, 1+len(s.Rest))
+	out[0] = s.X
+	copy(out[1:], s.Rest)
+	return out
 }
 
 // MatchStmt is "match" Expr { "," Expr } "{" { Arm Term } "}". Like IfStmt, it

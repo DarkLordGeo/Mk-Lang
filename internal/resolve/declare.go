@@ -219,8 +219,10 @@ func (m *Module) emit(d *diag.Diagnostic) {
 }
 
 // pass1 declares the module-level names, their members and invariants.
-func (m *Module) pass1(fs *fileState) {
-	for _, it := range fs.fi.File.Items {
+func (m *Module) pass1(fs *fileState) { m.pass1Items(fs, fs.fi.File.Items) }
+
+func (m *Module) pass1Items(fs *fileState, items []ast.Item) {
+	for _, it := range items {
 		exp := it.Info().Export
 		switch d := it.(type) {
 		case *ast.StructDecl:
@@ -302,8 +304,10 @@ func (m *Module) pass1(fs *fileState) {
 
 // pass2 declares Type.Name methods, impls, tests, gen lines and contract
 // predicates, against the complete module scope.
-func (m *Module) pass2(fs *fileState) {
-	for _, it := range fs.fi.File.Items {
+func (m *Module) pass2(fs *fileState) { m.pass2Items(fs, fs.fi.File.Items) }
+
+func (m *Module) pass2Items(fs *fileState, items []ast.Item) {
+	for _, it := range items {
 		switch d := it.(type) {
 		case *ast.FuncDecl:
 			if d.Sig == nil || d.Sig.Name == nil {

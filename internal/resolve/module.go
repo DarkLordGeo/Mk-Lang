@@ -55,9 +55,10 @@ type Module struct {
 	// genNames are the module-level names generated files added (Settle's
 	// re-resolution); genDiags the diagnostics of AddGenerated, which
 	// Settle returns.
-	genNames []source.Symbol
-	genDiags []*diag.Diagnostic
-	adding   bool
+	genNames         []source.Symbol
+	genDiags         []*diag.Diagnostic
+	adding           bool
+	previewDeclsOnly bool
 	// fixups are recase and rename fixes completed after the walks, when
 	// every reference is known (E0206 and E0207 fixes).
 	fixups []fixup
