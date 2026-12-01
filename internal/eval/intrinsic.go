@@ -37,19 +37,21 @@ type intrinsicFunc func(m *Machine, f *frame, t *mir.Terminator, fn types.FnRef)
 // ErrorName, rt.FaultSite's FuncTable) would be the E0000 of an unknown
 // intrinsic, not E0901.
 var refusals = map[string]types.Refusal{
-	"std.sys.Syscall":      types.RefuseSyscall,
-	"std.sys.Clone":        types.RefuseExtern,
-	"std.sys.Restorer":     types.RefuseExtern,
-	"std.sys.LibcBuild":    types.RefuseExtern, // a fact of the link, never of a constant
-	"std.sys.Teb":          types.RefuseExtern,
-	"std.task.Switch":      types.RefuseExtern,
-	"std.task.InitContext": types.RefuseExtern,
-	"std.rt.CallMain":      types.RefuseExtern,
-	"std.rt.ErrorName":     types.RefuseExtern,
-	"std.rt.ProfileTable":  types.RefuseExtern,
-	"std.rt.FuncTable":     types.RefuseExtern,
-	"std.rt.StackPointer":  types.RefusePointerBytes,
-	"std.rt.UsesTasks":     types.RefuseExtern, // mono folds it after evaluation
+	"std.sys.Syscall":         types.RefuseSyscall,
+	"std.sys.Clone":           types.RefuseExtern,
+	"std.sys.Restorer":        types.RefuseExtern,
+	"std.sys.LibcBuild":       types.RefuseExtern, // a fact of the link, never of a constant
+	"std.sys.Teb":             types.RefuseExtern,
+	"std.task.Switch":         types.RefuseExtern,
+	"std.task.InitContext":    types.RefuseExtern,
+	"std.rt.CallMain":         types.RefuseExtern,
+	"std.rt.ErrorName":        types.RefuseExtern,
+	"std.rt.ProfileTable":     types.RefuseExtern,
+	"std.rt.ProfileVPTable":   types.RefuseExtern,
+	"std.rt.ProfileVPTargets": types.RefuseExtern,
+	"std.rt.FuncTable":        types.RefuseExtern,
+	"std.rt.StackPointer":     types.RefusePointerBytes,
+	"std.rt.UsesTasks":        types.RefuseExtern, // mono folds it after evaluation
 	// A fact of the link (which externs bind lazily) and of the machine the
 	// program runs on, never of a constant.
 	"std.dl.Present":      types.RefuseExtern,

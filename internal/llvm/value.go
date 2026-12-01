@@ -274,3 +274,13 @@ func (m *Module) ConstGEP(base Value, offset uint64) Value {
 func (m *Module) ConstIntToPtr(a uint64) Value {
 	return Value{Ty: m.Ptr(), ref: "inttoptr (i64 " + strconv.FormatInt(int64(a), 10) + " to ptr)"}
 }
+
+// ConstPtrToInt is the constant integer address of pointer constant v,
+// ptrtoint (ptr @f to i64).
+func (m *Module) ConstPtrToInt(v Value) Value {
+	m.checkValue(v, "ConstPtrToInt")
+	if !v.Ty.IsPtr() || !v.isConst() {
+		panic("llvm: ConstPtrToInt " + v.String())
+	}
+	return Value{Ty: m.I(64), ref: "ptrtoint (" + v.String() + " to i64)"}
+}

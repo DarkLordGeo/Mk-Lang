@@ -19,6 +19,7 @@ package pgo
 
 import (
 	"bufio"
+	"crypto/md5"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -43,6 +44,13 @@ const (
 	// HashDomain is the source.Hasher domain of Profile.Hash.
 	HashDomain = "mk.pgo.v1"
 )
+
+// GUID returns LLVM's 64-bit function GUID for symbol sym (little-endian
+// low 64 bits of MD5(sym), matching GlobalValue::getGUID for non-internal linkage).
+func GUID(sym string) uint64 {
+	sum := md5.Sum([]byte(sym))
+	return binary.LittleEndian.Uint64(sum[:8])
+}
 
 // VPTarget is one observed indirect-call target GUID and its execution count.
 type VPTarget struct {

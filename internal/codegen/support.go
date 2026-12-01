@@ -124,15 +124,20 @@ func emitSupport(u *Unit, env Env, cfg *Config, w io.Writer) error {
 			s.initContext()
 		}
 		s.entry()
-		if env != nil {
-			s.intrinsicBodies(u, env)
+		if env == nil {
+			if cfg.Library {
+				s.libEntries() // exports.go
+			}
+			s.yieldHook()
+		} else {
+			if cfg.Library {
+				s.libEntries() // exports.go
+			} else {
+				s.imageBaseStub(u, env) // exports.go
+			}
+			s.yieldHook()
+			s.intrinsicBodies(u, env) // last: s.defs feeds the function table's support rows
 		}
-		if cfg.Library {
-			s.libEntries() // exports.go
-		} else if env != nil {
-			s.imageBaseStub(u, env) // exports.go
-		}
-		s.yieldHook() // last: s.defs feeds the function table's support rows
 		if s.asm.Len() > 0 {
 			s.m.ModuleAsm(strings.TrimRight(s.asm.String(), "\n"))
 		}

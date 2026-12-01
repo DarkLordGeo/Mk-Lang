@@ -104,6 +104,7 @@ var TestEdges = []Edge{
 	{"lower", []string{"syntax", "eval"}},
 	{"mono", []string{"syntax", "resolve", "ast", "check", "lower"}},
 	{"codegen", []string{"toolchain"}},
+	{"native", []string{"toolchain"}},
 	{"llvm", []string{"toolchain"}},
 	{"gen", []string{"resolve", "check", "lower"}},
 }

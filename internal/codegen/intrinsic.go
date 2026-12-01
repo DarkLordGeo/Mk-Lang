@@ -42,7 +42,7 @@ var intrinsicKeys = []string{
 	"std.raw.OfMut", "std.raw.Offset", "std.raw.Popcount64", "std.raw.PtrCast", "std.raw.Read",
 	"std.raw.ReadUnaligned", "std.raw.Release", "std.raw.RotL64", "std.raw.Same", "std.raw.Select", "std.raw.Slice", "std.raw.SliceMut",
 	"std.raw.SqrtF64", "std.raw.Str", "std.raw.StrData", "std.raw.Write", "std.raw.WriteUnaligned",
-	"std.rt.CallMain", "std.rt.ErrorName", "std.rt.FramePointer", "std.rt.FramePointers", "std.rt.FuncTable", "std.rt.ProfileTable", "std.rt.StackPointer", "std.rt.UsesTasks",
+	"std.rt.CallMain", "std.rt.ErrorName", "std.rt.FramePointer", "std.rt.FramePointers", "std.rt.FuncTable", "std.rt.ProfileTable", "std.rt.ProfileVPTable", "std.rt.ProfileVPTargets", "std.rt.StackPointer", "std.rt.UsesTasks",
 	"std.sys.Clone", "std.sys.LazyPresent", "std.sys.LibcBuild", "std.sys.Restorer", "std.sys.Syscall", "std.sys.Teb", "std.sys.TrapEntry",
 	"std.task.InitContext", "std.task.Switch",
 }
@@ -82,7 +82,8 @@ var intrinsicSigs = map[string]string{
 	"std.raw.SliceMut": "[T](*T, int): mut []T", "std.raw.SqrtF64": "(f64): f64", "std.raw.Str": "(*u8, int): str",
 	"std.raw.StrData": "(str): *u8", "std.raw.Write": "[T](*T, T)", "std.raw.WriteUnaligned": "[T: Plain](*T, T)",
 	"std.rt.CallMain": "(&System): MainResult", "std.rt.ErrorName": "(u32): str", "std.rt.FuncTable": "(): []FuncRow",
-	"std.rt.ProfileTable": "(): []ProfileRecord", "std.rt.StackPointer": "(): uint", "std.rt.FramePointer": "(): uint", "std.rt.FramePointers": "(): bool", "std.rt.UsesTasks": "(): bool",
+	"std.rt.ProfileTable": "(): []ProfileRecord", "std.rt.ProfileVPTable": "(): []ProfileVPRecord", "std.rt.ProfileVPTargets": "(): []ProfileVPTarget",
+	"std.rt.StackPointer": "(): uint", "std.rt.FramePointer": "(): uint", "std.rt.FramePointers": "(): bool", "std.rt.UsesTasks": "(): bool",
 	"std.sys.Clone": "(uint, *u8, *u32, *u32, uint, fn(*u8), *u8): int", "std.sys.LibcBuild": "(): bool", "std.sys.Restorer": "(): *u8",
 	"std.sys.Syscall": "(uint, uint, uint, uint, uint, uint, uint): int", "std.sys.Teb": "(): *u8", "std.sys.TrapEntry": "(): *u8",
 	"std.task.InitContext": "(*Context, *u8, fn(*u8), *u8)", "std.task.Switch": "(*Context, *Context)",
@@ -110,7 +111,7 @@ var runtimeSigs = map[string]string{
 // supportBodies are the intrinsics whose bodies the support pack defines;
 // a call is a call of mk.<key>.
 var supportBodies = map[string]bool{"std.rt.CallMain": true, "std.rt.ErrorName": true,
-	"std.rt.FuncTable": true, "std.rt.ProfileTable": true}
+	"std.rt.FuncTable": true, "std.rt.ProfileTable": true, "std.rt.ProfileVPTable": true, "std.rt.ProfileVPTargets": true}
 
 // Intrinsics is the table of std intrinsic keys codegen implements;
 // the driver checks every bodiless std function against it.

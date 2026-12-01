@@ -222,3 +222,112 @@ func mapValues(m map[string]string) []string {
 	}
 	return out
 }
+
+const pgoVPProgram = `HotFn(x: int): int {
+    return x + 3
+}
+
+ColdFn(x: int): int {
+    return x + 10
+}
+
+Apply(f: fn(int): int, x: int): int {
+    return f(x)
+}
+
+export Main(sys: &System): int {
+    var s := 0
+    for i in 0..20 {
+        if i == 19 {
+            s += Apply(ColdFn, i)
+        } else {
+            s += Apply(HotFn, i)
+        }
+    }
+    // sum(0..19) = 190; 19*3 + 10 = 67; total = 257
+    return s - 257
+}
+`
+
+func readAllRecords(t *testing.T, path string) *pgo.Profile {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := pgo.Read(bytes.NewReader(b))
+	if err != nil {
+		t.Fatalf("%s: %v", path, err)
+	}
+	return p
+}
+
+// TestPGOVPEndToEnd verifies indirect-call value profiling end-to-end:
+// --pgo-gen collects top-2 target frequencies and resolves them via ProfileVPTargets
+// into the MKVP section of .mkprof, mk profile merge combines multiple runs,
+// and --pgo emits !prof !{"VP", i32 0, ...} metadata on the indirect call site.
+func TestPGOVPEndToEnd(t *testing.T) {
+	for _, target := range []types.Target{types.X86_64Windows, types.X86_64Linux} {
+		t.Run(target.Name, func(t *testing.T) {
+			prefix := runner(t, target)
+			dir := writeTree(t, map[string]string{"p.mk": pgoVPProgram})
+			root := filepath.Join(dir, "p.mk")
+			exe := filepath.Join(t.TempDir(), "vp"+exeSuffix(target))
+			_, _ = pgoBuildExe(t, target, root, PGOGen, "", exe, false)
+
+			profDir := t.TempDir()
+			runWithProfileDir(t, prefix, exe, profDir)
+			runWithProfileDir(t, prefix, exe, profDir)
+			files, err := filepath.Glob(filepath.Join(profDir, "vp-*.mkprof"))
+			if err != nil || len(files) != 2 {
+				t.Fatalf("VP profiles written: %q (%v), want 2", files, err)
+			}
+
+			one := readAllRecords(t, files[0])
+			var applyRec *pgo.Record
+			for i := range one.Records {
+				if one.Records[i].Key == "mk.main.Apply" {
+					applyRec = &one.Records[i]
+					break
+				}
+			}
+			if applyRec == nil {
+				t.Fatalf("mk.main.Apply missing from profile %s", files[0])
+			}
+			if len(applyRec.VP) != 1 || applyRec.VP[0].Total != 20 {
+				t.Fatalf("Apply VP = %+v, want 1 site with Total=20", applyRec.VP)
+			}
+			hotGUID := pgo.GUID("mk.main.HotFn")
+			coldGUID := pgo.GUID("mk.main.ColdFn")
+			countsByGUID := map[uint64]uint64{}
+			for _, tgt := range applyRec.VP[0].Targets {
+				countsByGUID[tgt.GUID] = tgt.Count
+			}
+			if countsByGUID[hotGUID] != 19 || countsByGUID[coldGUID] != 1 {
+				t.Fatalf("VP target counts = %v, want HotFn(%d)=19 ColdFn(%d)=1", countsByGUID, hotGUID, coldGUID)
+			}
+
+			merged := filepath.Join(t.TempDir(), "merged.mkprof")
+			if _, err := MergeProfiles(merged, files); err != nil {
+				t.Fatal(err)
+			}
+			mp := readAllRecords(t, merged)
+			sites, ok := mp.LookupVP("mk.main.Apply", applyRec.Checksum)
+			if !ok || len(sites) != 1 || sites[0].Total != 40 {
+				t.Fatalf("merged LookupVP = (%+v, %v), want Total=40", sites, ok)
+			}
+
+			out := filepath.Join(t.TempDir(), "vp-opt"+exeSuffix(target))
+			r, use := pgoBuildExe(t, target, root, PGOUse, merged, out, false)
+			if len(r.PGOStale) != 0 {
+				t.Errorf("unexpected stale records: %q", r.PGOStale)
+			}
+			ll := strings.Join(mapValues(use), "\n")
+			wantMD := fmt.Sprintf(`!"VP", i32 0, i64 40, i64 %d, i64 38, i64 %d, i64 2}`, hotGUID, coldGUID)
+			if !strings.Contains(ll, wantMD) {
+				t.Errorf("missing merged VP metadata %q in emitted IR", wantMD)
+			}
+			runWithProfileDir(t, prefix, out, t.TempDir())
+		})
+	}
+}

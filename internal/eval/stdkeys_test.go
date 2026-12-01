@@ -95,21 +95,23 @@ func TestSTDCore_SliceLen(t *testing.T) {
 // runtimeRefusals are the runtime-only intrinsics, each with the refusal
 // the evaluator gives a call of it.
 var runtimeRefusals = map[string]string{
-	"std.sys.Syscall":      "syscall",
-	"std.sys.Clone":        "extern",
-	"std.sys.Restorer":     "extern",
-	"std.sys.LibcBuild":    "extern",
-	"std.sys.Teb":          "extern",
-	"std.task.Switch":      "extern",
-	"std.task.InitContext": "extern",
-	"std.rt.CallMain":      "extern",
-	"std.rt.ErrorName":     "extern",
-	"std.rt.ProfileTable":  "extern",
-	"std.rt.FuncTable":     "extern",
-	"std.rt.StackPointer":  "pointer-bytes",
-	"std.rt.UsesTasks":     "extern",
-	"std.dl.Present":       "extern",
-	"std.sys.LazyPresent":  "extern",
+	"std.sys.Syscall":         "syscall",
+	"std.sys.Clone":           "extern",
+	"std.sys.Restorer":        "extern",
+	"std.sys.LibcBuild":       "extern",
+	"std.sys.Teb":             "extern",
+	"std.task.Switch":         "extern",
+	"std.task.InitContext":    "extern",
+	"std.rt.CallMain":         "extern",
+	"std.rt.ErrorName":        "extern",
+	"std.rt.ProfileTable":     "extern",
+	"std.rt.ProfileVPTable":   "extern",
+	"std.rt.ProfileVPTargets": "extern",
+	"std.rt.FuncTable":        "extern",
+	"std.rt.StackPointer":     "pointer-bytes",
+	"std.rt.UsesTasks":        "extern",
+	"std.dl.Present":          "extern",
+	"std.sys.LazyPresent":     "extern",
 }
 
 // TestRuntimeIntrinsicsRefused: the runtime-only intrinsics

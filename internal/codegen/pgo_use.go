@@ -14,6 +14,8 @@
 package codegen
 
 import (
+	"sort"
+
 	"mk/internal/llvm"
 	"mk/internal/mir"
 	"mk/internal/pgo"
@@ -23,14 +25,29 @@ import (
 // terminators.
 const inlineOps = 64
 
-// lookupProfile fills p.counts from the configured profile, or records the
-// function as stale when the profile knows its key under another checksum
-// or counter count (Lookup's stale cases). A key the profile never saw is
-// not stale: the function is new, or was never run.
+// lookupProfile fills p.counts and p.vpData from the configured profile, or
+// records the function as stale when the profile knows its key under another
+// checksum or counter count (Lookup's stale cases). A key the profile never
+// saw is not stale: the function is new, or was never run.
 func (g *packGen) lookupProfile(f *Func, p *fnPGO) {
-	counts, ok := g.cfg.PGO.Lookup(f.Symbol, pgoChecksum(f.Body), p.plan.n)
+	sum := pgoChecksum(f.Body)
+	counts, ok := g.cfg.PGO.Lookup(f.Symbol, sum, p.plan.n)
 	if ok {
 		p.counts = counts
+		if sites, hasVP := g.cfg.PGO.LookupVP(f.Symbol, sum); hasVP {
+			valid := true
+			vpMap := make(map[uint32]pgo.VPSite, len(sites))
+			for _, s := range sites {
+				if int(s.Site) >= p.vp.n {
+					valid = false
+					break
+				}
+				vpMap[s.Site] = s
+			}
+			if valid {
+				p.vpData = vpMap
+			}
+		}
 		return
 	}
 	if g.cfg.PGO.HasKey(f.Symbol) {
@@ -99,6 +116,52 @@ func (fg *fnGen) weights(counts []uint64) []llvm.Attach {
 		return nil
 	}
 	return []llvm.Attach{llvm.Prof(fg.g.m.Metadata().BranchWeights(ws...))}
+}
+
+// vpWeights returns the !prof value-profile attachment for an indirect call at
+// the current block, ordering (GUID, Count) pairs descending by Count as LLVM's
+// VP metadata requires. Returns nil when no VP targets are recorded.
+func (fg *fnGen) vpWeights() []llvm.Attach {
+	p := fg.pgo
+	if p == nil || p.vpData == nil || fg.bi < 0 || fg.bi >= len(p.vp.site) {
+		return nil
+	}
+	siteIdx := p.vp.site[fg.bi]
+	if siteIdx < 0 {
+		return nil
+	}
+	site, ok := p.vpData[uint32(siteIdx)]
+	if !ok || site.Total == 0 || len(site.Targets) == 0 {
+		return nil
+	}
+	tgts := make([]pgo.VPTarget, 0, len(site.Targets))
+	var sum uint64
+	for _, tgt := range site.Targets {
+		if tgt.Count == 0 || tgt.GUID == 0 {
+			continue
+		}
+		tgts = append(tgts, tgt)
+		if sum <= ^uint64(0)-tgt.Count {
+			sum += tgt.Count
+		} else {
+			sum = ^uint64(0)
+		}
+	}
+	if len(tgts) == 0 {
+		return nil
+	}
+	sort.Slice(tgts, func(i, j int) bool {
+		if tgts[i].Count != tgts[j].Count {
+			return tgts[i].Count > tgts[j].Count
+		}
+		return tgts[i].GUID < tgts[j].GUID
+	})
+	total := max(site.Total, sum)
+	guidCounts := make([]uint64, 0, len(tgts)*2)
+	for _, tgt := range tgts {
+		guidCounts = append(guidCounts, tgt.GUID, tgt.Count)
+	}
+	return []llvm.Attach{llvm.Prof(fg.g.m.Metadata().ValueProfile(0, total, guidCounts...))}
 }
 
 // bodyOps counts statements plus terminators.

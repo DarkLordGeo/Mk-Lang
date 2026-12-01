@@ -39,6 +39,7 @@ type Config struct {
 	Root    string        // a .mk file, a directory, or "" for the working directory
 	Target  types.Target  // zero: the host's (x86_64-windows or x86_64-linux)
 	Profile types.Profile // Dev, TestProfile, Release or Checked
+	Backend BackendMode   // BackendLLVM (default) or BackendNative (direct x86-64 dev emitter)
 	CPU     string
 	PGO     PGOMode // PGOOff, PGODefault, PGOGen, PGOUse
 	PGOFile string
@@ -179,6 +180,14 @@ const (
 	PGOOff
 	PGOGen
 	PGOUse
+)
+
+// BackendMode selects the dev-profile machine-code backend.
+type BackendMode uint8
+
+const (
+	BackendLLVM   BackendMode = iota // default: emit LLVM IR and compile via clang
+	BackendNative                    // pure-Go direct x86-64 COFF/ELF emitter with per-pack clang fallback
 )
 
 // TestHooks let tests provoke what no correct program does.

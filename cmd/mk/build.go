@@ -50,6 +50,8 @@ type nativeFlags struct {
 	symbols bool
 	// --frame-pointers (framepointers.go).
 	framePointers string
+	// --backend (llvm or native).
+	backend string
 }
 
 // hiddenFlags are registered but not printed by -h (benchmark and tooling
@@ -70,6 +72,7 @@ func newNativeFlagSet(name string, stderr io.Writer, nf *nativeFlags) *flag.Flag
 	fs.StringVar(&nf.profile, "profile", "", "size: a release build with every pack at -Oz; checked: optimized as release, with contracts and build.Profile Checked")
 	fs.BoolVar(&nf.symbols, "symbols", false, "release: keep the symbols and debug information (PDB, DWARF) for profilers")
 	fs.StringVar(&nf.framePointers, "frame-pointers", "", "on or off: keep every function's frame pointer (default: MK_FRAME_POINTERS, else off for x86_64-windows and on for every other target)")
+	fs.StringVar(&nf.backend, "backend", "", "dev backend: llvm (default) or native (direct x86-64 object emitter)")
 	if name == "build" {
 		fs.Func("object", "link this compiled object (COFF on Windows, ELF on Linux) into every executable; repeatable", func(v string) error {
 			if v == "" {
@@ -115,7 +118,7 @@ func (nf *nativeFlags) config(path string, stderr io.Writer) (driver.Config, boo
 	if nf.release {
 		cfg.Profile = driver.ProfileRelease
 	}
-	if !profileFlags(&cfg, nf.profile, nf.symbols, stderr) || !framePointersFlag(&cfg, nf.framePointers, stderr) {
+	if !profileFlags(&cfg, nf.profile, nf.symbols, stderr) || !framePointersFlag(&cfg, nf.framePointers, stderr) || !backendFlag(&cfg, nf.backend, stderr) {
 		return cfg, false
 	}
 	switch {

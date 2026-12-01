@@ -58,8 +58,31 @@ export CallMain(sys: &System): MainResult
 // ErrorName is the display name of an error code.
 ErrorName(code: u32): str
 
+// One function's indirect-call value-profile sites in a --pgo-gen build.
+// slots holds sites * 5 u64 words: [total, addr0, count0, addr1, count1]
+// per site.
+struct ProfileVPRecord {
+    rec_idx: u32
+    sites: u32
+    slots: *u64
+}
+
+// One function's entry address and PGO GUID in a --pgo-gen build.
+struct ProfileVPTarget {
+    addr: u64
+    guid: u64
+}
+
 // ProfileTable is the PGO table of a --pgo-gen build, else empty.
 ProfileTable(): []ProfileRecord
+
+// ProfileVPTable is the indirect-call value-profile table of a --pgo-gen
+// build, else empty.
+ProfileVPTable(): []ProfileVPRecord
+
+// ProfileVPTargets is the address-to-GUID map of functions in a --pgo-gen
+// build, else empty.
+ProfileVPTargets(): []ProfileVPTarget
 
 // FuncTable has one row per emitted function and support routine.
 FuncTable(): []FuncRow

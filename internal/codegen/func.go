@@ -110,9 +110,11 @@ type packGen struct {
 	dbgTypes map[types.TypeID]llvm.MD
 	dbgNS    map[string]llvm.MD
 	// pgo is each member's PGO state by Funcs index (pgo_gen.go), pgoSum
-	// the profile's summary, computed on first use (pgo_use.go).
-	pgo    map[int]*fnPGO
-	pgoSum *pgo.Summary
+	// the profile's summary, computed on first use (pgo_use.go), and pgoVPFn
+	// is the pack's shared indirect-call value-profiling helper.
+	pgo     map[int]*fnPGO
+	pgoSum  *pgo.Summary
+	pgoVPFn *llvm.Function
 }
 
 func newPackGen(u *Unit, p int, env Env, cfg *Config, m *llvm.Module) *packGen {

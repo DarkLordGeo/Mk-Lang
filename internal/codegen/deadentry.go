@@ -3,7 +3,8 @@
 // so the linker alone cannot drop them.
 //
 // What: deadIoEntry and deadEntry (unused std.core.IoTable entries) and
-// emptyProfileTable (std.rt.ProfileTable outside --pgo-gen).
+// emptyProfileTable (std.rt.ProfileTable, ProfileVPTable and ProfileVPTargets
+// outside --pgo-gen).
 //
 // How: a fn relocation of a const std.core.IoTable whose function mono did
 // not collect is emitted as a pointer to the pack's trap stub. mono collects
@@ -52,12 +53,23 @@ func (g *packGen) deadEntry() llvm.Value {
 	return m.FuncRef(g.deadStub)
 }
 
-var keyProfileTable = types.ItemKey("std.rt", "ProfileTable")
+var (
+	keyProfileTable     = types.ItemKey("std.rt", "ProfileTable")
+	keyProfileVPTable   = types.ItemKey("std.rt", "ProfileVPTable")
+	keyProfileVPTargets = types.ItemKey("std.rt", "ProfileVPTargets")
+)
 
-// emptyProfileTable is a call of std.rt.ProfileTable() outside --pgo-gen:
-// the support pack's body returns the empty slice (support_rt.go
-// emptySlice), so the call is that constant in its caller, and a test of
-// the table's length folds (so std/rt/profile.mk's writer is not linked).
+// isProfileTableKey reports whether k is one of the support-pack PGO tables
+// that fold to an empty slice outside --pgo-gen.
+func isProfileTableKey(k types.Key) bool {
+	return k == keyProfileTable || k == keyProfileVPTable || k == keyProfileVPTargets
+}
+
+// emptyProfileTable is a call of std.rt.ProfileTable(), ProfileVPTable() or
+// ProfileVPTargets() outside --pgo-gen: the support pack's body returns the
+// empty slice (support_rt.go emptySlice), so the call is that constant in its
+// caller, and a test of the table's length folds (so std/rt/profile.mk's
+// writer is not linked).
 func (fg *fnGen) emptyProfileTable(t *mir.Terminator) {
 	m := fg.g.m
 	d, _ := fg.placeAddr(t.Dest)

@@ -46,3 +46,18 @@ func profileFlags(cfg *driver.Config, profile string, symbols bool, stderr io.Wr
 	cfg.Symbols = symbols
 	return true
 }
+
+// backendFlag applies --backend (llvm or native) to cfg.
+func backendFlag(cfg *driver.Config, v string, stderr io.Writer) bool {
+	switch v {
+	case "", "llvm":
+		cfg.Backend = driver.BackendLLVM
+		return true
+	case "native":
+		cfg.Backend = driver.BackendNative
+		return true
+	default:
+		fmt.Fprintf(stderr, "mk: unknown --backend %q (llvm or native)\n", v)
+		return false
+	}
+}

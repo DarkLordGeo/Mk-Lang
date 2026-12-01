@@ -353,6 +353,8 @@ type testFlags struct {
 	coverOut string
 	// --show-output: a passing test's output under its PASS line too.
 	showOutput bool
+	// --backend (llvm or native).
+	backend string
 }
 
 func newTestFlagSet(stderr io.Writer, tf *testFlags) *flag.FlagSet {
@@ -368,6 +370,7 @@ func newTestFlagSet(stderr io.Writer, tf *testFlags) *flag.FlagSet {
 	fs.BoolVar(&tf.cover, "cover", false, "count the package's blocks and print line coverage per file")
 	fs.StringVar(&tf.coverOut, "cover-out", "", "with --cover: also write the coverage as lcov to this file")
 	fs.BoolVar(&tf.showOutput, "show-output", false, "print each passing test's output under its PASS line too")
+	fs.StringVar(&tf.backend, "backend", "", "dev backend: llvm (default) or native (direct x86-64 object emitter)")
 	return fs
 }
 
@@ -396,6 +399,9 @@ func runTest(args []string, stdout, stderr io.Writer) int {
 	cfg.Profile = driver.ProfileTest
 	if tf.release {
 		cfg.Profile = driver.ProfileRelease
+	}
+	if !backendFlag(&cfg, tf.backend, stderr) {
+		return 2
 	}
 	s, err := driver.NewSession(cfg)
 	if err != nil {

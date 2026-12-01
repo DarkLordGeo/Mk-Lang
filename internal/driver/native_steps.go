@@ -34,6 +34,7 @@ import (
 	"mk/internal/codegen"
 	"mk/internal/diag"
 	"mk/internal/mono"
+	"mk/internal/native"
 	"mk/internal/source"
 	"mk/internal/toolchain"
 	"mk/internal/types"
@@ -44,10 +45,11 @@ import (
 // size (for LPT scheduling in compilePacks), the object key and, on a hit,
 // the stored object.
 type packIR struct {
-	lls   []string
-	sizes []int
-	keys  []source.Hash
-	hits  []string
+	lls        []string
+	nativeObjs []string
+	sizes      []int
+	keys       []source.Hash
+	hits       []string
 }
 
 // emitPacks generates each pack and the support pack in parallel, at most
@@ -65,9 +67,15 @@ type packIR struct {
 // copy is in no key. A codegen ICE is E0000.
 func (w *world) emitPacks(u *codegen.Unit, cfg codegen.Config, work, llDir string, tools *toolchain.Tools, st *cache.Store) (packIR, []*diag.Diagnostic) {
 	n := len(u.Packs)
-	out := packIR{lls: make([]string, n+1), sizes: make([]int, n+1), keys: make([]source.Hash, n+1), hits: make([]string, n+1)}
+	out := packIR{lls: make([]string, n+1), nativeObjs: make([]string, n+1), sizes: make([]int, n+1), keys: make([]source.Hash, n+1), hits: make([]string, n+1)}
 	errs := make([]*diag.Diagnostic, n+1)
 	env := cgEnv{w}
+	var nu *native.Unit
+	var ncfg native.Config
+	if w.cfg.Backend == BackendNative && llDir == "" && w.cfg.TestHooks.OnLL == nil {
+		nu = toNativeUnit(u)
+		ncfg = toNativeConfig(cfg)
+	}
 	pks := w.prekeysFor(u, tools, st, llDir) // nil emits every pack
 	faults := w.parallel(n+1, func(i int) string { return "codegen " + packFile(i, n) }, func(i int) {
 		name := packFile(i, n)
@@ -90,6 +98,36 @@ func (w *world) emitPacks(u *codegen.Unit, cfg codegen.Config, work, llDir strin
 					return
 				}
 			}
+		}
+		fallback := ""
+		if nu != nil && i < n {
+			objPath, nkey, sz, reason, nd := w.tryNativePack(nu, i, cfg, ncfg, env, work, name)
+			if nd != nil {
+				errs[i] = nd
+				return
+			}
+			if reason == "" {
+				out.keys[i] = nkey
+				out.sizes[i] = sz
+				if hasPre {
+					if w.cfg.CacheVerify {
+						w.packs.verified(memoVerify(st, pre, nkey))
+					}
+					if old, ok := memoGet(st, pre); !ok || old != nkey {
+						memoPut(st, pre, nkey)
+					}
+				}
+				w.packEventDetail(name, firstKey(u, i), pre, hasPre, nkey, true, true, "")
+				if st != nil && lookup {
+					if p, ok, _ := st.FilePath(cache.KindObj, nkey); ok {
+						out.hits[i] = p
+						return
+					}
+				}
+				out.nativeObjs[i] = objPath
+				return
+			}
+			fallback = reason
 		}
 		var b bytes.Buffer
 		var err error
@@ -128,7 +166,7 @@ func (w *world) emitPacks(u *codegen.Unit, cfg codegen.Config, work, llDir strin
 				memoPut(st, pre, out.keys[i])
 			}
 		}
-		w.packEvent(name, firstKey(u, i), pre, hasPre, out.keys[i], true)
+		w.packEventDetail(name, firstKey(u, i), pre, hasPre, out.keys[i], true, false, fallback)
 		if st != nil && lookup {
 			if p, ok, _ := st.FilePath(cache.KindObj, out.keys[i]); ok {
 				out.hits[i] = p
@@ -243,6 +281,25 @@ func (w *world) compilePacks(ctx context.Context, tools *toolchain.Tools, st *ca
 		if ir.hits[i] != "" {
 			// emitPacks found the object and wrote no .ll.
 			hitAt(i, name, ir.hits[i])
+			return
+		}
+		if ir.nativeObjs[i] != "" {
+			objs[i] = ir.nativeObjs[i]
+			key := ir.keys[i]
+			if st != nil {
+				if p, ok, _ := st.FilePath(cache.KindObj, key); ok {
+					if w.cfg.CacheVerify {
+						w.packs.note(name, true)
+						w.packs.verified(verifyFile(st, cache.KindObj, key, p, objs[i]))
+						return
+					}
+					if hitAt(i, name, p) {
+						return
+					}
+				}
+				objs[i] = storeFile(st, cache.KindObj, key, objs[i])
+			}
+			w.packs.note(name, false)
 			return
 		}
 		job := w.packJob(cfg, ir.lls[i], obj, i, n)

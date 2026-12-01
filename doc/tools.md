@@ -70,6 +70,7 @@ mk build --target x86_64-linux hello.mk
 | `-o path` | The output file (one bin) or directory (several bins). A path that ends in `/` or names an existing directory is a directory: each bin goes to `<path>/<bin>` (`.exe` on Windows) |
 | `--cpu name` | The target CPU. The default is the target's baseline |
 | `--frame-pointers on\|off` | Keep a frame pointer in every function. The default is `MK_FRAME_POINTERS`, else the target's: off on x86_64-windows, on elsewhere |
+| `--backend llvm\|native` | Code generation backend: `llvm` (default) or `native` (pure-Go direct x86-64 COFF/ELF dev object emitter, falling back per pack to `clang` on optimized profiles, debug info, coverage, PGO, inline asm, SIMD, or unsupported targets/ops) |
 | `--pgo file` | With `--release`, optimize with this profile, or `off` for none. The default is `default.mkprof` in the package root, when present |
 | `--pgo-gen` | With `--release`, build an instrumented program that writes a profile ([section 10](#10-debugging-coverage-fuzzing-and-profiling)) |
 | `--object file` | Link this object file (COFF on Windows, ELF on Linux) into every executable. Repeatable |
@@ -119,6 +120,7 @@ PASS src "words"
 | `--cover`, `--cover-out file` | Print line coverage per file, and write it as lcov |
 | `--fuzz name`, `--fuzztime d` | Run the fuzz target of the named test ([section 10](#10-debugging-coverage-fuzzing-and-profiling)) |
 | `--std module` | Run the standard library's own tests for this module and the modules under it (`std` for all). Takes no path |
+| `--backend llvm\|native` | Select the dev code generation backend (`llvm` by default, or `native` for direct x86-64 dev emission with automatic per-pack fallback to `clang`) |
 | `--show-output` | Also print each passing test's output under its `PASS` line, indented as a failing test's is |
 
 On Windows, the standard library's Unix socket fixtures run in private working directories. A short relative socket name fits the address field even if the temporary directory has a long absolute path.
@@ -698,10 +700,10 @@ See [std.testing](std/testing.md) for fuzz targets and benchmarks.
 
 **Profile-guided optimization.**
 
-1. Build an instrumented program: `mk build --release --pgo-gen`.
+1. Build an instrumented program: `mk build --release --pgo-gen`. This records both block execution counts and top-2 indirect-call target value profiles (`dyn` methods and function pointers).
 2. Run it on typical input. At exit it writes `<name>-<pid>.mkprof` to `MK_PROFILE_DIR`, or else beside the executable.
 3. Merge the profiles into the package root: `mk profile merge -o default.mkprof *.mkprof`.
-4. `mk build --release` uses `default.mkprof`. `--pgo file` names another profile, and `--pgo off` uses none.
+4. `mk build --release` uses `default.mkprof`, emitting branch-weight and indirect-call value-profile metadata so ThinLTO can specialize hot calls. `--pgo file` names another profile, and `--pgo off` uses none.
 
 Dev and test builds use no profile.
 

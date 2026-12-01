@@ -49,6 +49,12 @@ func (s *support) rtBodies(u *Unit, env Env) {
 	if sig, ok := look("CallMain"); ok {
 		s.callMain(g, sig)
 	}
+	if sig, ok := look("ProfileVPTable"); ok {
+		s.profileVPTable(g, sig, u) // pgo_gen.go: empty outside --pgo-gen
+	}
+	if sig, ok := look("ProfileVPTargets"); ok {
+		s.profileVPTargets(g, sig, u) // pgo_gen.go: empty outside --pgo-gen
+	}
 	if _, ok := look("CallPanicHook"); ok && s.t.OS != types.OSFreestanding {
 		s.hostedPanicHook()
 	}

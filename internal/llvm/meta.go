@@ -357,6 +357,22 @@ func (mt *Meta) EntryCount(n uint64) MD {
 	return mt.add(false)
 }
 
+// ValueProfile is !{!"VP", i32 kind, i64 total, i64 guid0, i64 count0, ...},
+// for indirect-call value profiling (kind 0 = indirect call target, pairs
+// ordered descending by count).
+func (mt *Meta) ValueProfile(kind uint32, total uint64, guidCounts ...uint64) MD {
+	b := append(mt.sc[:0], `!{!"VP", i32 `...)
+	b = strconv.AppendUint(b, uint64(kind), 10)
+	b = append(b, ", i64 "...)
+	b = strconv.AppendUint(b, total, 10)
+	for _, v := range guidCounts {
+		b = append(b, ", i64 "...)
+		b = strconv.AppendUint(b, v, 10)
+	}
+	mt.sc = append(b, '}')
+	return mt.add(false)
+}
+
 // Range is the !range node of the half-open pairs [lo, hi) of an integer
 // type t; pairs is flat (lo0, hi0, lo1, hi1, ...) and already normalized
 // (RangePairs). An empty pairs is the zero MD: no !range.

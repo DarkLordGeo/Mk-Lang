@@ -183,6 +183,9 @@ func (pk *preKeys) key(u *codegen.Unit, i int, cfg codegen.Config, job toolchain
 		if k := job.CompileKey(); k != "" {
 			h.String(k) // as objKey
 		}
+		if w.cfg.Backend != BackendLLVM {
+			h.Uvarint(uint64(w.cfg.Backend))
+		}
 		h.Hash(w.front.ctx)
 		h.Hash(pk.unit)
 		if !codegen.PackFacts(u, i, cgEnv{w}, cfg, h) {
@@ -504,18 +507,35 @@ type PackEvent struct {
 	Obj source.Hash
 	// Emitted: codegen generated its IR in this build.
 	Emitted bool
+	// Native is true when the pack was emitted directly by internal/native.
+	Native bool
+	// FallbackReason is set when --backend=native fell back to LLVM/clang for this pack.
+	FallbackReason string
 }
 
 // packEvent records a pack's codegen decision: emitted packs go to
 // Trace.PacksEmitted, and OnPack sees every one.
 func (w *world) packEvent(name, first string, pre source.Hash, hasPre bool, obj source.Hash, emitted bool) {
+	w.packEventDetail(name, first, pre, hasPre, obj, emitted, false, "")
+}
+
+func (w *world) packEventDetail(name, first string, pre source.Hash, hasPre bool, obj source.Hash, emitted, isNative bool, fallback string) {
 	if emitted {
 		w.packs.mu.Lock()
 		w.packs.emitted = append(w.packs.emitted, name)
 		w.packs.mu.Unlock()
 	}
 	if h := w.cfg.TestHooks.OnPack; h != nil {
-		h(PackEvent{Name: name, First: first, Pre: pre, HasPre: hasPre, Obj: obj, Emitted: emitted})
+		h(PackEvent{
+			Name:           name,
+			First:          first,
+			Pre:            pre,
+			HasPre:         hasPre,
+			Obj:            obj,
+			Emitted:        emitted,
+			Native:         isNative,
+			FallbackReason: fallback,
+		})
 	}
 }
 

@@ -25,9 +25,9 @@ import (
 
 // callLowered calls callee of LLVM type fnTy under the lowered signature ls
 // with Mk argument values, storing the result into dest (nil discards it).
-func (fg *fnGen) callLowered(callee llvm.Value, fnTy llvm.Type, ls *lsig, args []value, dest *addr, fnAttrs llvm.Attrs) {
+func (fg *fnGen) callLowered(callee llvm.Value, fnTy llvm.Type, ls *lsig, args []value, dest *addr, fnAttrs llvm.Attrs, md ...llvm.Attach) {
 	g := fg.g
-	res := fg.callRaw(callee, fnTy, ls, args, dest, fnAttrs)
+	res := fg.callRaw(callee, fnTy, ls, args, dest, fnAttrs, md...)
 	if ls.s.Ret.Kind != abi.Direct || dest == nil {
 		return
 	}
@@ -42,7 +42,7 @@ func (fg *fnGen) callLowered(callee llvm.Value, fnTy llvm.Type, ls *lsig, args [
 	fg.storeParts(*dest, ls.result, ls.s.Ret, ls.retArray, parts)
 }
 
-func (fg *fnGen) callRaw(callee llvm.Value, fnTy llvm.Type, ls *lsig, args []value, dest *addr, fnAttrs llvm.Attrs) llvm.Value {
+func (fg *fnGen) callRaw(callee llvm.Value, fnTy llvm.Type, ls *lsig, args []value, dest *addr, fnAttrs llvm.Attrs, md ...llvm.Attach) llvm.Value {
 	g := fg.g
 	var largs []llvm.Value
 	type slotLife struct {
@@ -116,7 +116,7 @@ func (fg *fnGen) callRaw(callee llvm.Value, fnTy llvm.Type, ls *lsig, args []val
 			}
 		}
 	}
-	res := fg.cur.Call(fnTy, callee, largs, ls.lattrs, ls.rattrs, fnAttrs)
+	res := fg.cur.Call(fnTy, callee, largs, ls.lattrs, ls.rattrs, fnAttrs, md...)
 	if ls.result != types.Never {
 		for _, cl := range callLives {
 			fg.lifetimeEnd(cl.size, cl.ptr)
@@ -185,8 +185,8 @@ func (fg *fnGen) callTerm(t *mir.Terminator) {
 		fi := fg.callIndex(t) // the variant for this function's features
 		if f := &g.u.Funcs[fi]; f.Body == nil {
 			if fd, ok := g.items.Get(f.Item).Decl.(*types.FuncDecl); ok && fd.Intrinsic {
-				if !g.cfg.PGOGen && g.items.Get(f.Item).Key == keyProfileTable {
-					fg.emptyProfileTable(t) // the table is empty outside --pgo-gen (deadentry.go)
+				if !g.cfg.PGOGen && isProfileTableKey(g.items.Get(f.Item).Key) {
+					fg.emptyProfileTable(t) // the tables are empty outside --pgo-gen (deadentry.go)
 					return
 				}
 				fg.supportCall(fi, t, args)
@@ -219,7 +219,8 @@ func (fg *fnGen) callTerm(t *mir.Terminator) {
 		}
 		ls := g.lowerSig(params, len(params), false, g.tt.ReturnType(ft.Fn.Result, ft.Fn.Errors))
 		fnTy := g.m.FuncType(ls.ret, ls.ltypes, false)
-		fg.finishCall(t, fv.v, fnTy, ls, args, destT, fg.coldCallAttrs(llvm.Attrs{}.Flag("nounwind")))
+		fg.recordVP(fv.v)
+		fg.finishCall(t, fv.v, fnTy, ls, args, destT, fg.coldCallAttrs(llvm.Attrs{}.Flag("nounwind")), fg.vpWeights()...)
 	case mir.CallBuiltin:
 		if t.Callee.Builtin == mir.BuiltinEvalArena {
 			msg := fg.strValue("EvalArena outside compile-time evaluation")
@@ -323,19 +324,19 @@ func (fg *fnGen) coldCallAttrs(attrs llvm.Attrs) llvm.Attrs {
 // returned registers without a stack temporary or memcpy when error offsets
 // match, while sret falls back to a temporary. A never call is followed by
 // unreachable.
-func (fg *fnGen) finishCall(t *mir.Terminator, callee llvm.Value, fnTy llvm.Type, ls *lsig, args []value, destT types.TypeID, attrs llvm.Attrs) {
+func (fg *fnGen) finishCall(t *mir.Terminator, callee llvm.Value, fnTy llvm.Type, ls *lsig, args []value, destT types.TypeID, attrs llvm.Attrs, md ...llvm.Attach) {
 	g, m := fg.g, fg.g.m
 	if ls.result == types.Never {
-		fg.callLowered(callee, fnTy, ls, args, nil, attrs)
+		fg.callLowered(callee, fnTy, ls, args, nil, attrs, md...)
 		fg.cur.Unreachable()
 		return
 	}
 	if !t.HasErr {
 		d, _ := fg.placeAddr(t.Dest)
 		if g.reprOf(ls.result).kind == rZero {
-			fg.callLowered(callee, fnTy, ls, args, nil, attrs)
+			fg.callLowered(callee, fnTy, ls, args, nil, attrs, md...)
 		} else {
-			fg.callLowered(callee, fnTy, ls, args, &d, attrs)
+			fg.callLowered(callee, fnTy, ls, args, &d, attrs, md...)
 		}
 		fg.cur.Br(fg.blocks[t.Target])
 		return
@@ -347,7 +348,7 @@ func (fg *fnGen) finishCall(t *mir.Terminator, callee llvm.Value, fnTy llvm.Type
 	var tmp addr
 	var code llvm.Value
 	if directRet {
-		rawRes = fg.callRaw(callee, fnTy, ls, args, nil, attrs)
+		rawRes = fg.callRaw(callee, fnTy, ls, args, nil, attrs, md...)
 		parts = fg.extractParts(rawRes, ls, true)
 		if len(parts) > 0 && parts[0].Ty != m.Float() && parts[0].Ty != m.Double() && parts[0].Ty != m.Ptr() && parts[0].Ty.Bits() >= 32 {
 			code = parts[0]
@@ -361,7 +362,7 @@ func (fg *fnGen) finishCall(t *mir.Terminator, callee llvm.Value, fnTy llvm.Type
 		}
 	} else {
 		tmp = fg.temp(ls.result)
-		fg.callLowered(callee, fnTy, ls, args, &tmp, attrs)
+		fg.callLowered(callee, fnTy, ls, args, &tmp, attrs, md...)
 		code = fg.cur.Load(m.I(32), fg.gep(tmp.v, l.Tag.Offset), alignAt(tmp.align, l.Tag.Offset), m.Metadata().NoUndef())
 	}
 	counts := fg.edgeCounts(2)

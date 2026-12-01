@@ -228,6 +228,9 @@ func (s *Session) fastBuildKey(buildID source.Hash, tools *toolchain.Tools, reso
 	for _, o := range c.ExtraObjects {
 		h.String(o)
 	}
+	if c.Backend != BackendLLVM {
+		h.Uvarint(uint64(c.Backend))
+	}
 	return h.Sum()
 }
 
