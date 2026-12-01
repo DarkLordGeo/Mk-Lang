@@ -431,6 +431,9 @@ export TakeSlot(class: u8): *SlotHeader {
 /// committed.
 /// O(1) under the region lock; allocates nothing, frees nothing.
 export FreeSlot(h: *SlotHeader) {
+    if HasExternalStacks() {
+        ClearExternalStack(raw.Addr(h))
+    }
     unsafe "h is the header of a slot whose task has ended" {
         (*h).state = 1
         (*h).next_free = raw.Null[SlotHeader]()

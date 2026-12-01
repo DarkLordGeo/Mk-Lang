@@ -260,9 +260,11 @@ StandInRun(c: *Carrier) {
                     rt.Fatal("scheduler: switched to a task that is not runnable")
                 }
                 (*h).carrier = Trunc[u16]((*c).index)
+                rt.SetCarrierSlot(int((*c).index), h)
                 Switch(raw.Of(&(*c).sys_ctx), raw.Of(&(*t).ctx))
                 // Edge: none; progress counter back to even on task exit/switch.
                 _ = (*c).sched_seq.Add(1)
+                rt.SetCarrierSlot(int((*c).index), raw.Null[rt.SlotHeader]())
                 cur := (*c).current
                 (*HeaderOf(cur)).carrier = rt.NoCarrier
                 (*c).current = raw.Null[Task]()
@@ -296,6 +298,7 @@ StandInMain(p: *u8) {
         CarrierStack(c)
         StandInRun(c)
         FlushSlots(c, int((*c).slot_count))
+        rt.UnbindCarrierThread(int((*c).index))
         rt.ClearSysStack(int((*c).index))
         k := int((*c).stand_in) - 1
         // Edge: published after FlushSlots and ClearSysStack so ReapStandIns may join safely.

@@ -56,9 +56,15 @@ export SystemStack(): *SysStack {
 /// limit when the call committed more of it.
 /// O(1); allocates nothing.
 export SystemStackDone() {
-    h := rt.CurrentSlot()
-    if !raw.IsNull(h) {
-        unsafe "the running task's header, and its carrier's record, which only this thread writes" {
+    sp := rt.StackPointer()
+    top := rt.SlotTop(sp)
+    unsafe "top is a slot top from SlotTop or the call returned to the active carrier's task on an external stack" {
+        h := if top != 0 {
+            raw.FromAddr[rt.SlotHeader](top - Trunc[uint](rt.HeaderBytes))
+        } else {
+            rt.ActiveCarrierSlot()
+        }
+        if !raw.IsNull(h) {
             (*h).in_c = 0
             c := (*TaskOf(h)).carrier
             if !raw.IsNull(c) {
@@ -78,7 +84,7 @@ export SystemStackDone() {
 // carrier's included. It runs in the fault handler: two region compares
 // and rt.SysStackOf's 256 loads, no lock, no allocation.
 OnMkStack(sp: uint): bool {
-    return rt.SlotTop(sp) != 0 || rt.SysStackOf(sp) >= 0
+    return rt.SlotTop(sp) != 0 || rt.SysStackOf(sp) >= 0 || rt.IsExternalStackAddr(sp)
 }
 
 // InExtern is the in_c test, which std.sys's Windows vectored handler

@@ -1,6 +1,6 @@
 # std.runtime
 
-`std.runtime` describes the running program and gives a few controls over the runtime. It tells you how many processors and carrier threads there are and how much stack is left. It runs a blocking C call without holding a carrier, gives wakes that any thread may send, and starts OS threads of their own. It also writes crash dumps and holds the fault filters and the panic hook. Most programs never import it. Reach for it when you embed an interpreter or a JIT, call C libraries that block or need one thread, or handle crashes.
+`std.runtime` describes the running program and gives a few controls over the runtime. It tells you how many processors and carrier threads there are and how much stack is left, registers custom external JIT or fiber stacks, and provides an exact LIFO shadow-stack for moving garbage collectors. It runs a blocking C call without holding a carrier, gives wakes that any thread may send, and starts OS threads of their own. It also writes crash dumps and holds the fault filters and the panic hook. Most programs never import it. Reach for it when you embed an interpreter, a JIT, or a moving GC, call C libraries that block or need one thread, or handle crashes.
 
 Read the [library guide](README.md) first. Tasks and scopes are in [the reference](../reference.md#12-concurrency).
 
@@ -13,6 +13,8 @@ import std.runtime
 
 - [The main pieces](#the-main-pieces)
 - [Carriers, tasks and stacks](#carriers-tasks-and-stacks)
+- [Custom external stacks](#custom-external-stacks)
+- [Exact GC roots](#exact-gc-roots)
 - [Blocking foreign calls](#blocking-foreign-calls)
 - [Poller readiness](#poller-readiness)
 - [Wakers](#wakers)
@@ -21,7 +23,7 @@ import std.runtime
 - [Fault filters](#fault-filters)
 - [Panics](#panics)
 - [A foreign Io](#a-foreign-io)
-- [Examples](#examples): [runtime facts](#runtime-facts), [run a blocking call](#run-a-blocking-call), [cooperative yields and stoppable blocking calls](#cooperative-yields-and-stoppable-blocking-calls), [a thread of its own](#a-thread-of-its-own), [resume from a fault](#resume-from-a-fault), [write a crash dump](#write-a-crash-dump)
+- [Examples](#examples): [runtime facts](#runtime-facts), [run a blocking call](#run-a-blocking-call), [cooperative yields and stoppable blocking calls](#cooperative-yields-and-stoppable-blocking-calls), [exact shadow-stack roots](#exact-shadow-stack-roots), [custom external stack registration](#custom-external-stack-registration), [a thread of its own](#a-thread-of-its-own), [resume from a fault](#resume-from-a-fault), [write a crash dump](#write-a-crash-dump)
 - [API](#api)
 
 ## The main pieces
@@ -30,6 +32,8 @@ import std.runtime
 |---|---|
 | Count processors and carrier threads | `Processors`, `Carriers` |
 | Check the stack before recursing deeper | `StackBounds`, `StackRemaining` |
+| Register a custom JIT, Wasm, or fiber stack | `EnterExternalStack`, `WithExternalStack`, `ExternalStack.Leave` |
+| Maintain an exact shadow-stack of moving-GC roots | `RootScope`, `Root`: `New`, `NewWithSlab`, `Push`, `Visit`, `Get`, `Set`, `Pop`, `Free` |
 | Yield cooperatively when sibling work or timers wait | `YieldIfNeeded` |
 | Read the CPU's cycle counter | `Cycles` |
 | Hint branch prediction and cold paths | `Likely`, `Unlikely`, `Cold` |
@@ -53,9 +57,26 @@ Mk code runs as tasks on a pool of carrier threads. `Carriers` is the number of 
 
 A lightweight stuck-carrier monitor starts lazily when user tasks make synchronous C `extern` calls on a carrier's system stack. While carriers or timers are active, it checks whether a carrier stays stalled inside one task slice past a short threshold while runnable work, due timers, or pending I/O wait: it flags cooperative yield on long non-extern slices and wakes an idle carrier, starts an unstarted carrier, or spawns a temporary stand-in carrier if every started shared carrier is blocked inside C `extern` code.
 
-Tasks move between carriers, so there is no thread-local storage: the runtime finds the current task from the stack pointer. Pass a program's context to the code that needs it, as `sys` is passed.
+Tasks move between carriers, so there is no thread-local storage: the runtime finds the current task from the stack pointer, falling back to the calling OS thread's active carrier when running off a task slot on a custom stack. Pass a program's context to the code that needs it, as `sys` is passed.
 
 `StackBounds` is the running task's usable stack, with its guard page left out, or a carrier's system stack when called on one. `StackRemaining` is the distance from the stack pointer to the low bound. It costs a handful of instructions, so an interpreter can check it on every call and fail with its own error well before the guard page. `Cycles` reads the CPU's cycle counter, which never decreases on one thread; it cannot run at compile time.
+
+## Custom external stacks
+
+When a task switches its stack pointer onto a JIT, Wasm, or fiber stack `[lo, hi)`, `EnterExternalStack(lo, hi)` (returning a linear `ExternalStack` guard whose `Leave()` restores the prior registration) or `WithExternalStack(lo, hi, body)` registers that stack range for the running task in LIFO order.
+
+- While executing inside `[lo, hi)`, `StackBounds`, `StackRemaining`, `TaskIo`, `export extern` callbacks, heap magazines, and `AddFaultFilter` fault routing resolve the active task and carrier directly without spawning a rogue task.
+- Pass `lo: 0, hi: 0` when the custom stack's bounds are unknown: task/carrier resolution stays active while `StackBounds` returns `(0, 0)`. Non-zero bounds with `lo >= hi` or only one zero bound panic with code 8.
+- Even without calling `EnterExternalStack`, off-slot execution on a carrier thread falls back to the OS thread's active carrier (`TaskIo` and `export extern` callbacks resolve the active task, while `StackBounds` returns `(0, 0)`).
+
+## Exact GC roots
+
+`RootScope` and `Root[T]` provide a conservative-free, exact LIFO shadow-stack for moving garbage collectors and runtimes that relocate heap objects across safepoints.
+
+- `RootScope.New()` (default 64 slots per slab) and `RootScope.NewWithSlab(slab_slots)` (clamped to 4096) allocate a scope backed by chunked contiguous slabs; shrinking reclaims excess empty slabs while retaining at most one spare slab.
+- `rs.Push(v)` pushes any 1–8 byte `Plain` value or raw pointer (`SizeOf[T]() > 0 && SizeOf[T]() <= 8 && AlignOf[T]() <= 8`) onto the shadow-stack and returns a linear `Root[T]` borrowing `&RootScope`. (Under Mk's compile-time `requires SizeOf[T]()` stage rule, `T` is a built-in scalar/pointer type—including `*S` to any struct—or an imported `Plain` struct.)
+- Pair `Push` with `defer r.Pop()` and `RootScope` with `defer rs.Free()`: leaking a `Root` or `RootScope` is caught at compile time with `E0402`, freeing a `RootScope` while any `Root` still borrows it is `E0503`, and popping out of LIFO order panics with code 8.
+- `Root.Get`, `Root.Set`, and `RootScope.Visit(fn(slot: mut u64))` access slab slots through opaque volatile memory-barrier runtime helpers so the optimizer cannot reuse stale pre-relocation addresses cached in registers across safepoint calls. Re-entrant `Visit`, or `Push`/`Pop`/`Free` during `Visit`, panics with code 8.
 
 ## Blocking foreign calls
 
@@ -317,6 +338,73 @@ export Main(sys: &System): Canceled|WriteError!void {
 ```text
 $ mk run coop.mk
 yielded and stopped: true
+```
+
+### Exact shadow-stack roots
+
+```mk
+// verdict: ok
+import std.runtime
+
+export Main(sys: &System): WriteError!void {
+    var rs := runtime.RootScope.NewWithSlab(4)
+    defer rs.Free()
+
+    var h1 := rs.Push(u64(0x1000))
+    defer h1.Pop()
+    var h2 := rs.Push(u64(0x2000))
+    defer h2.Pop()
+
+    // Relocate every live root slot in place across safepoints.
+    rs.Visit(fn(slot: mut u64) {
+        *slot = *slot + 0x400
+    })
+
+    h1.Set(h1.Get() + 8)
+    try sys.Print("roots={len} h1={a:x} h2={b:x}\n", (len: rs.Len(), a: h1.Get(), b: h2.Get()))
+}
+```
+
+```text
+$ mk run roots.mk
+roots=2 h1=1408 h2=2400
+```
+
+Forgetting to `Pop` a `Root[T]` does not compile:
+
+```mk
+// verdict: reject E0402
+import std.runtime
+
+LeakRoot(rs: &runtime.RootScope): u64 {
+    r := rs.Push(u64(7)) // <- E0402
+    return r.Get()
+}
+```
+
+### Custom external stack registration
+
+```mk
+// verdict: ok
+import std.runtime
+
+export Main(sys: &System): WriteError!void {
+    // Nested LIFO registrations: outer unknown bounds, inner explicit range.
+    var outer := runtime.EnterExternalStack(0, 0)
+    defer outer.Leave()
+
+    var ran := false
+    runtime.WithExternalStack(0x10000, 0x20000, fn() {
+        (lo, hi) := runtime.StackBounds()
+        ran = hi > lo
+    })
+    try sys.Print("external stack ran: {ran}\n", (ran))
+}
+```
+
+```text
+$ mk run extstack.mk
+external stack ran: true
 ```
 
 ### A thread of its own
@@ -604,6 +692,21 @@ each call lowers by one the count of shared carriers not yet started.
 O(1) system calls; reserves an 8 MiB system stack and commits the
 carrier's record.
 
+### `EnterExternalStack`
+
+```
+export EnterExternalStack(lo: uint, hi: uint): ExternalStack
+```
+
+Registers a custom JIT, Wasm, or fiber stack [lo, hi) for the running
+task so `export extern` callbacks invoked while the stack pointer runs
+there resolve the active carrier and task directly instead of spawning
+a rogue task. Pass lo: 0 and hi: 0 if the stack bounds are unknown;
+StackBounds then returns (0, 0) while executing on that stack. Nestable
+in LIFO order. Panics (code 8) when non-zero bounds satisfy lo >= hi or
+only one bound is zero.
+O(1) expected; allocates nothing.
+
 ### `Error`
 
 ```
@@ -611,6 +714,26 @@ export open type Error = Unsupported | OsError
 ```
 
 Every way a std.runtime operation fails.
+
+### `ExternalStack`
+
+```
+export linear struct ExternalStack
+```
+
+ExternalStack is the linear guard returned by EnterExternalStack;
+Leave (typically via `defer ext.Leave()`) restores the task's
+prior stack registration.
+
+### `ExternalStack.Leave`
+
+```
+export ExternalStack.Leave(self)
+```
+
+Ends this external stack registration and restores any enclosing
+registration in LIFO order.
+O(1) expected; allocates nothing.
 
 ### `FaultAction`
 
@@ -1115,6 +1238,130 @@ export RegCount(): int
 RegCount is how many general registers a FaultContext holds: 16 on
 x86_64, 32 on aarch64 (x0 to x30 and sp). O(1); allocates nothing.
 
+### `Root`
+
+```
+export linear mut view struct Root[T: Plain]
+```
+
+Root[T] is a linear mutable view onto one live shadow-stack slot inside a
+RootScope. Every pushed root must be consumed via Pop (`defer r.Pop()`),
+otherwise the compiler rejects the leak with E0402.
+
+### `Root.Get`
+
+```
+export Root[T].Get(&self): T
+    requires SizeOf[T]() > 0 && SizeOf[T]() <= 8 && AlignOf[T]() <= 8
+```
+
+- Flows: The result borrows what self refers to; self is free after the call.
+
+Reads the current root value from its slab slot through an opaque volatile
+std.rt helper so LLVM never reuses a cached pre-GC pointer across calls.
+O(1); allocates nothing.
+
+### `Root.Pop`
+
+```
+export Root[T].Pop(self)
+```
+
+Unroots this handle in LIFO order and consumes the linear Root[T]. Panics
+(code 8) if popped out of LIFO order. O(1); allocates nothing.
+
+### `Root.Set`
+
+```
+export Root[T].Set(&self, v: T)
+    requires SizeOf[T]() > 0 && SizeOf[T]() <= 8 && AlignOf[T]() <= 8
+```
+
+Updates the slab slot's rooted value through an opaque volatile std.rt
+helper. O(1); allocates nothing.
+
+### `RootScope`
+
+```
+export linear mut view struct RootScope
+```
+
+RootScope holds an exact shadow-stack of 64-bit GC roots or raw pointers
+across chunked contiguous slabs. Call Free (typically `defer rs.Free()`)
+once all pushed roots have been popped.
+
+### `RootScope.Free`
+
+```
+export RootScope.Free(self)
+```
+
+Frees all slab chunks owned by this RootScope. Every Root[T] borrowed
+from this scope must already be popped (E0503 if still live).
+
+### `RootScope.Len`
+
+```
+export RootScope.Len(&self): int
+```
+
+Reports the number of currently live rooted slots across all slabs.
+O(1); allocates nothing.
+
+### `RootScope.New`
+
+```
+export RootScope.New(): RootScope
+```
+
+Allocates a new exact shadow-stack root scope using the default slab chunk
+capacity (64 slots).
+
+### `RootScope.NewWithSlab`
+
+```
+export RootScope.NewWithSlab(slab_slots: int): RootScope
+```
+
+Allocates a new exact shadow-stack root scope whose initial slab chunk
+holds slab_slots entries (clamped to 4096). Panics (code 8) when
+slab_slots <= 0.
+
+### `RootScope.Push`
+
+```
+export RootScope.Push[T: Plain](&self, v: T): Root[T] from self
+    requires SizeOf[T]() > 0 && SizeOf[T]() <= 8 && AlignOf[T]() <= 8
+```
+
+- Flows: The result borrows from self.
+
+Pushes v onto the shadow-stack and returns a linear Root[T] handle
+borrowing self. Pair immediately with `defer r.Pop()` so unrooting is
+enforced in LIFO order and leaks are rejected at compile time (E0402).
+O(1) amortized; allocates a new slab chunk only when the active slab fills.
+
+### `RootScope.Slabs`
+
+```
+export RootScope.Slabs(&self): int
+```
+
+Reports the number of contiguous slab chunks currently allocated by this
+scope (including at most one retained empty spare slab).
+O(1); allocates nothing.
+
+### `RootScope.Visit`
+
+```
+export RootScope.Visit(&self, const visitor: fn(mut u64))
+```
+
+Visits every live root slot across all slabs in insertion order, allowing
+a moving collector to inspect and relocate handles in place. Re-entrant
+Visit or Push/Pop during Visit panics (code 8).
+O(Len()); allocates nothing.
+
 ### `StackBounds`
 
 ```
@@ -1282,6 +1529,16 @@ export Waker.Wake(&self)
 Gives the wake: wakes the task waiting on it, or keeps the wake for the
 next Wait. It may be called from any thread, a foreign one included,
 and needs no Io. O(1); allocates nothing.
+
+### `WithExternalStack`
+
+```
+export WithExternalStack(lo: uint, hi: uint, const body: fn())
+```
+
+Runs body with [lo, hi) registered as the task's custom external stack
+and guarantees Leave on exit.
+O(1) registration overhead; allocates nothing.
 
 ### `WriteDump`
 

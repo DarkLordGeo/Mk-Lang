@@ -230,6 +230,7 @@ LibCarrier0(p: *u8) {
     unsafe "p is StartLibrary's Boot, alive until the page is published" {
         TaskInit(raw.PtrCast[u8, Boot](p))
     }
+    rt.BindCarrierThread(0)
     Run(C0())
     CarrierEnd(C0())
 }
@@ -310,7 +311,7 @@ export FromCNeeded(): bool {
         _ = Lib.calls.Add(0xFFFF_FFFF)
         rt.Report(rt.PanicSuspendInCallback, raw.Null[rt.Site](), rt.PanicText(rt.PanicSuspendInCallback), "a call after the library's stop")
     }
-    if rt.SysStackOf(rt.StackPointer()) >= 0 {
+    if rt.SysStackOf(rt.StackPointer()) >= 0 || !raw.IsNull(rt.ActiveCarrierSlot()) {
         // Edge: uncounted at once; this call is direct.
         _ = Lib.calls.Add(0xFFFF_FFFF)
         return false

@@ -248,14 +248,22 @@ ChainFrames(pcs: mut []uint, var fp: uint): int {
 // thread's own stack, from the OS or, where the OS gives none (Linux's
 // main thread), from the recorded system stacks; (0, 0) when none is known.
 StackRange(): (lo: uint, hi: uint) {
+    sp := StackPointer()
     slot := CurrentSlot()
     if !raw.IsNull(slot) {
-        hi := raw.Addr(slot)
-        return (lo: SlotBase(hi + Trunc[uint](HeaderBytes)), hi: hi)
+        if SlotTop(sp) != 0 {
+            hi := raw.Addr(slot)
+            return (lo: SlotBase(hi + Trunc[uint](HeaderBytes)), hi: hi)
+        }
+        ext := ExternalStackAt(slot, sp)
+        if ext.active && ext.lo != 0 {
+            return (lo: ext.lo, hi: ext.hi)
+        }
+        return (lo: 0, hi: 0)
     }
     b := sys.ThreadStackBounds()
     if b.lo == 0 && b.hi == 0 {
-        return SysStackAt(StackPointer())
+        return SysStackAt(sp)
     }
     return (lo: b.lo, hi: b.hi)
 }

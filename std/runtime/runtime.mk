@@ -2,7 +2,8 @@
 // blocking calls, wakers, dedicated threads) without reaching into the
 // private std.rt, std.sys and std.task.
 //
-// What: Processors, Carriers, StackBounds, StackRemaining, StackSize.Bytes,
+// What: Processors, Carriers, StackBounds, StackRemaining, ExternalStack,
+// EnterExternalStack, WithExternalStack, RootScope, Root, StackSize.Bytes,
 // Blocking, Waker, PanicInfo, Dedicated, Thread and Joined. AddFaultFilter
 // is in fault.mk, ForeignIo in foreign.mk, Cycles in cycles.mk and
 // WriteDump in dump.mk.
@@ -42,19 +43,29 @@ export Carriers(): int {
 /// few compares; off a task, one system call and at most 256 loads;
 /// allocates nothing.
 export StackBounds(): (lo: uint, hi: uint) {
+    sp := rt.StackPointer()
     slot := rt.CurrentSlot()
     if !raw.IsNull(slot) {
-        hi := raw.Addr(slot)
-        top := hi + Trunc[uint](rt.HeaderBytes)
-        lo := rt.SlotBase(top) + Trunc[uint](rt.GuardBytes()) + task.SlotGuarantee()
-        return (lo: lo, hi: hi)
+        if rt.SlotTop(sp) != 0 {
+            hi := raw.Addr(slot)
+            top := hi + Trunc[uint](rt.HeaderBytes)
+            lo := rt.SlotBase(top) + Trunc[uint](rt.GuardBytes()) + task.SlotGuarantee()
+            return (lo: lo, hi: hi)
+        }
+        ext := rt.ExternalStackAt(slot, sp)
+        if ext.active {
+            return (lo: ext.lo, hi: ext.hi)
+        }
     }
     var b := sys.ThreadStackBounds()
     if b.lo == 0 && b.hi == 0 {
-        b = rt.SysStackAt(rt.StackPointer())
+        b = rt.SysStackAt(sp)
         if b.lo == 0 && b.hi == 0 {
             return (lo: 0, hi: 0)
         }
+    }
+    if sp < b.lo || sp >= b.hi {
+        return (lo: 0, hi: 0)
     }
     return (lo: b.lo + task.CarrierGuarantee(), hi: b.hi)
 }
@@ -371,4 +382,53 @@ export struct PanicInfo {
     export line: int
     /// The column of the panicking code.
     export column: int
+}
+
+/// ExternalStack is the linear guard returned by EnterExternalStack;
+/// Leave (typically via `defer ext.Leave()`) restores the task's
+/// prior stack registration.
+export linear struct ExternalStack {
+    slot: uint
+    prev_lo: uint
+    prev_hi: uint
+    prev_active: bool
+}
+
+/// Registers a custom JIT, Wasm, or fiber stack [lo, hi) for the running
+/// task so `export extern` callbacks invoked while the stack pointer runs
+/// there resolve the active carrier and task directly instead of spawning
+/// a rogue task. Pass lo: 0 and hi: 0 if the stack bounds are unknown;
+/// StackBounds then returns (0, 0) while executing on that stack. Nestable
+/// in LIFO order. Panics (code 8) when non-zero bounds satisfy lo >= hi or
+/// only one bound is zero.
+/// O(1) expected; allocates nothing.
+export EnterExternalStack(lo: uint, hi: uint): ExternalStack {
+    if (lo != 0 || hi != 0) && (lo == 0 || hi == 0 || lo >= hi) {
+        raw.Fail(8, "runtime.EnterExternalStack: invalid stack bounds")
+    }
+    slot := rt.CurrentSlot()
+    if raw.IsNull(slot) {
+        return ExternalStack(slot: 0, prev_lo: 0, prev_hi: 0, prev_active: false)
+    }
+    prev := rt.PushExternalStack(slot, lo, hi)
+    return ExternalStack(slot: raw.Addr(slot), prev_lo: prev.lo, prev_hi: prev.hi, prev_active: prev.active)
+}
+
+/// Ends this external stack registration and restores any enclosing
+/// registration in LIFO order.
+/// O(1) expected; allocates nothing.
+export ExternalStack.Leave(self) {
+    ExternalStack(slot: s, prev_lo: lo, prev_hi: hi, prev_active: active) := self
+    if s != 0 {
+        rt.PopExternalStack(s, lo, hi, active)
+    }
+}
+
+/// Runs body with [lo, hi) registered as the task's custom external stack
+/// and guarantees Leave on exit.
+/// O(1) registration overhead; allocates nothing.
+export WithExternalStack(lo: uint, hi: uint, const body: fn()) {
+    var ext := EnterExternalStack(lo, hi)
+    defer ext.Leave()
+    body()
 }

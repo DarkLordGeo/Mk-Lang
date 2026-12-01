@@ -309,6 +309,7 @@ CarrierMain(p: *u8) {
 // stop waits on.
 CarrierEnd(c: *Carrier) {
     unsafe "c is this thread's carrier record" {
+        rt.UnbindCarrierThread(int((*c).index))
         rt.ClearSysStack(int((*c).index))
         // Edge: StopLibrary reads the count, then joins the thread.
         _ = (*TS()).nexited.Add(1)
@@ -341,6 +342,7 @@ CarrierStack(c: *Carrier) {
             (*c).sys_hi = top
         }
         rt.SetSysStack(int((*c).index), (*c).sys_lo, (*c).sys_hi)
+        rt.BindCarrierThread(int((*c).index))
         w := sys.StackWords()
         (*c).sys_stack.tib = [w[0], w[1], w[2]]
     }
@@ -876,8 +878,10 @@ PinRun(c: *Carrier) {
                 rt.Fatal("scheduler: switched to a task that is not runnable")
             }
             (*h).carrier = Trunc[u16]((*c).index)
+            rt.SetCarrierSlot(int((*c).index), h)
             Switch(raw.Of(&(*c).sys_ctx), raw.Of(&(*t).ctx))
             _ = (*c).sched_seq.Add(1)
+            rt.SetCarrierSlot(int((*c).index), raw.Null[rt.SlotHeader]())
             (*h).carrier = rt.NoCarrier
             (*c).current = raw.Null[Task]()
         }
@@ -892,6 +896,7 @@ PinMain(p: *u8) {
         c := raw.PtrCast[u8, Carrier](p)
         CarrierStack(c)
         PinRun(c)
+        rt.UnbindCarrierThread(int((*c).index))
         d := PinOf(c)
         // Edge: seq_cst; Join's wait compares the word with 0 under the
         // bucket lock (or the Sim's), and the wake follows this store.
@@ -1044,6 +1049,7 @@ PinJoinWith(i: int, job: fn(*sys.Op)) {
     // wake entry) after this clear loses only its system-stack
     // classification (no in_c answer on Windows, Access rather than Stack
     // for a Linux guard hit); it stays Mk's.
+    rt.UnbindCarrierThread(i)
     rt.ClearSysStack(i)
     unsafe "i is a Thread's record whose loop has ended" {
         var op := sys.NewOp(0, 0)

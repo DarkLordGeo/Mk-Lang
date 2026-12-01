@@ -330,6 +330,7 @@ StartOn(p: *u8) {
         (*t).state.Store(TaskRunnable)
         (*C0()).runnext.Store(AddrOf(t))
     }
+    rt.BindCarrierThread(0)
     Run(C0())
 }
 

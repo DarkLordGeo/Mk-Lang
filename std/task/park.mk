@@ -50,6 +50,7 @@ SwitchOut(t: *Task, kind: u32, word: *raw.Atomic[u32]) {
                     (*c).current = next
                     (*next).carrier = c
                     (*HeaderOf(next)).carrier = Trunc[u16]((*c).index)
+                    rt.SetCarrierSlot(int((*c).index), HeaderOf(next))
                     Switch(raw.Of(&(*t).ctx), raw.Of(&(*next).ctx))
                     FinishHandoff(t)
                     return
