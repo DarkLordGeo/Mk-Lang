@@ -55,6 +55,8 @@ Every user-visible change to Mk, newest first. The format follows [Keep a Change
 - Pattern bindings inside `|` alternatives (`.Move(dx) | .Jump(dx)`), enforcing matching binding names, types, mutability, and borrow modes across alternatives and lowering into shared arm locals.
 - Match arm guards (`Pat if cond { ... }`) with immutable borrowing of pattern bindings during guard evaluation before arm moves, non-exhaustive guarded row handling, and backtracking decision-tree / fallback lowering.
 - Static-`str` recursive error payloads (`?str`, `[N]str`, and `Plain` structs/enums/records containing `str`) with recursive `E0605` static-lifetime enforcement across error construction, mutation, and `mut` borrows.
+- Extended borrow-driven LLVM `!alias.scope` and `!noalias` emission to depth-1 and depth-2 projections across `&Struct`, `mut Struct`, `view struct`, and `plain view struct` parameters while keeping interior-mutable (`Cell`, `Mutex`, `mut view struct`, `!Freeze`, `LoanInterior`), raw-pointer, `var`, and `headerHeld` paths strictly untagged.
+- Scoped struct and view slice-header (`{ptr, len}`) loads as disjoint from mutable slice-element stores so LLVM `--release` hoists headers into registers with zero loop reloads in VM interpreters (`Exec(vm: mut Vm, prog: &Program)`) and recursive/loop `Pool` builders and vectorizes disjoint field loops without runtime overlap checks.
 
 ## 0.8.0 (2026-11-30)
 
