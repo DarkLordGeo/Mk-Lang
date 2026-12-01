@@ -99,7 +99,7 @@ func (g *packGen) computeRepr(t types.TypeID) *repr {
 	case types.KRawPtr, types.KFn:
 		return sc(sRaw, m.Ptr(), m.Ptr(), 8, false)
 	case types.KOptional:
-		if types.NicheOptional(g.tt.Kind(ty.Elem)) {
+		if types.NicheWord(g.tt.Kind(ty.Elem)) {
 			return sc(sRaw, m.Ptr(), m.Ptr(), 8, false)
 		}
 	case types.KStr, types.KSlice, types.KMutSlice:
@@ -113,6 +113,9 @@ func (g *packGen) computeRepr(t types.TypeID) *repr {
 	}
 	if l.Shape.Size == 0 {
 		return &repr{kind: rZero, size: 0, align: max(l.Shape.Align, 1)}
+	}
+	if ty.Kind == types.KNamed && l.HasTag && l.Tag.Niche && l.Shape.Size == 8 {
+		return sc(sRaw, m.Ptr(), m.Ptr(), 8, false)
 	}
 	if ty.Kind == types.KNamed && l.HasTag && !l.Tag.Niche && l.Tag.Offset == 0 &&
 		uint64(l.Tag.Size) == l.Shape.Size && len(l.Fields) == 0 {

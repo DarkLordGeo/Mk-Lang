@@ -209,8 +209,8 @@
 =layout 16 8 ? f64
 =layout 8 4 ? f32
 =layout 16 8 ? * u8
-=layout 24 8 ? str
-=layout 24 8 ? [ ] u8
+=layout 16 8 ? str
+=layout 16 8 ? [ ] u8
 =layout 16 8 ? S8
 =layout 24 8 ? S16
 =layout 12 4 ? H2f
@@ -516,10 +516,10 @@ p_qf32: void @p_qf32(i64)
 r_qf32: i64 @r_qf32()
 p_qpu8: void @p_qpu8(i8, ptr)
 r_qpu8: { i8, ptr } @r_qpu8()
-p_qstr: void @p_qstr(ptr noundef byval({ i8, { ptr, i64 } } ) align 8)
-r_qstr: void @r_qstr(ptr dead_on_unwind noalias writable sret({ i8, { ptr, i64 } } ) align 8)
-p_qa_u8: void @p_qa_u8(ptr noundef byval({ i8, { ptr, i64 } } ) align 8)
-r_qa_u8: void @r_qa_u8(ptr dead_on_unwind noalias writable sret({ i8, { ptr, i64 } } ) align 8)
+p_qstr: void @p_qstr(ptr, i64)
+r_qstr: { ptr, i64 } @r_qstr()
+p_qa_u8: void @p_qa_u8(ptr, i64)
+r_qa_u8: { ptr, i64 } @r_qa_u8()
 p_qS8: void @p_qS8(i8, i64)
 r_qS8: { i8, i64 } @r_qS8()
 p_qS16: void @p_qS16(ptr noundef byval({ i8, { i64, i64 } } ) align 8)

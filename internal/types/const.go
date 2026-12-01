@@ -67,8 +67,8 @@ const (
 //	C2 every float NaN is the canonical NaN;
 //	C3 every bool byte is 0 or 1;
 //	C4 every pointer word is zero in Bytes and has a Reloc at its offset;
-//	C5 none of a niche optional (NicheOptional: ?&T, ?mut T, ?fn) is all
-//	   zero with no reloc; every other ?T has a some byte, 0 for none;
+//	C5 none of a niche optional or empty variant of a niche enum (zeroed
+//	   bytes, no reloc); every non-niche ?T has a some byte, 0 for none;
 //	C6 Relocs are sorted by Offset, at distinct, non-overlapping offsets;
 //	C7 the pointee of a str or []T has type [N]u8 or [N]T, N the length;
 //	   an empty one too: its pointer word relocates to a [0]u8 or [0]T

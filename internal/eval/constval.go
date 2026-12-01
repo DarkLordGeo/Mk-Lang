@@ -320,7 +320,9 @@ func (m *Machine) serInto(fr *serFrame, at uint64, a, off uint32, ti *tinfo) {
 		}
 	case types.KOptional:
 		some := m.tagAt(l, lay)
-		types.StoreUint(v.Bytes[at+lay.Tag.Offset:], int(lay.Tag.Size), some)
+		if !lay.Tag.Niche {
+			types.StoreUint(v.Bytes[at+lay.Tag.Offset:], int(lay.Tag.Size), some)
+		}
 		if some == 1 {
 			fl := lay.Variants[1].Fields[0]
 			m.serInto(fr, at+fl.Offset, a, off+uint32(fl.Offset), m.ti(fl.Type))
@@ -340,7 +342,9 @@ func (m *Machine) serInto(fr *serFrame, at uint64, a, off uint32, ti *tinfo) {
 		if vl == nil {
 			panicWith(types.PanicEnumTag, "")
 		}
-		types.StoreUint(v.Bytes[at+lay.Tag.Offset:], int(lay.Tag.Size), tag)
+		if !lay.Tag.Niche {
+			types.StoreUint(v.Bytes[at+lay.Tag.Offset:], int(lay.Tag.Size), tag)
+		}
 		m.serFields(fr, at, a, off, vl.Fields)
 	case types.KRecord:
 		m.serFields(fr, at, a, off, lay.Fields)

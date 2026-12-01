@@ -344,7 +344,8 @@ func (w *world) compute(t types.TypeID) *types.Layout {
 		return w.structOf(ts, 0)
 	case types.KOptional:
 		if types.NicheOptional(w.tab.Kind(ty.Elem)) {
-			return &types.Layout{Shape: types.Shape{Size: 8, Align: 8}, HasTag: true,
+			s, a := w.sa(ty.Elem)
+			return &types.Layout{Shape: types.Shape{Size: s, Align: a}, HasTag: true,
 				Tag:      types.TagLayout{Size: 8, Niche: true},
 				Variants: []types.VariantLayout{{Discr: 0}, {Discr: 1, Fields: []types.FieldLayout{{Offset: 0, Type: ty.Elem}}}}}
 		}
@@ -385,6 +386,25 @@ func (w *world) compute(t types.TypeID) *types.Layout {
 			}
 			return w.structOf(ts, d.Packed)
 		case *types.EnumDecl:
+			if d.Tag == types.NoType && len(d.Variants) == 2 {
+				v0, v1 := len(d.Variants[0].Fields), len(d.Variants[1].Fields)
+				ei, ci := -1, -1
+				if v0 == 0 && v1 == 1 {
+					ei, ci = 0, 1
+				} else if v0 == 1 && v1 == 0 {
+					ei, ci = 1, 0
+				}
+				if ci >= 0 && types.NicheOptional(w.tab.Kind(d.Variants[ci].Fields[0].Type)) {
+					ft := d.Variants[ci].Fields[0].Type
+					s, a := w.sa(ft)
+					res := make([]types.VariantLayout, 2)
+					res[ei] = types.VariantLayout{Discr: d.Variants[ei].Discr}
+					res[ci] = types.VariantLayout{Discr: d.Variants[ci].Discr, Fields: []types.FieldLayout{{Offset: 0, Type: ft}}}
+					return &types.Layout{Shape: types.Shape{Size: s, Align: a}, HasTag: true,
+						Tag:      types.TagLayout{Size: 8, Niche: true},
+						Variants: res}
+				}
+			}
 			var discrs []uint64
 			var vs [][]types.TypeID
 			for _, v := range d.Variants {
@@ -396,6 +416,10 @@ func (w *world) compute(t types.TypeID) *types.Layout {
 				vs = append(vs, fs)
 			}
 			ts := types.EnumTagBytes(discrs)
+			if d.Tag != types.NoType {
+				s, _ := w.sa(d.Tag)
+				ts = uint8(s)
+			}
 			return w.tagged(ts, uint32(ts), false, discrs, vs)
 		}
 	}

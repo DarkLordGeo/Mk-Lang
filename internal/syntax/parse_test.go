@@ -132,7 +132,7 @@ func TestEnums(t *testing.T) {
 		{name: "payloads", src: "enum Shape {\n    Circle(r: f64)\n    Rect(w: f64, h: f64,)\n}\n"},
 		{name: "empty parens", src: "enum E {\n    A()\n}\n", codes: "E0101", msg: "no fields has no parentheses"},
 		{name: "payload and discr", src: "enum E {\n    A(x: int) = 1\n}\n", codes: "E0101"},
-		{name: "tag with payload", src: "enum E: u8 {\n    A(x: int)\n}\n", codes: "E0101"},
+		{name: "tag with payload", src: "enum E: u8 {\n    A(x: int)\n    B = 5\n}\n", tree: []string{"EnumDecl", "Variant"}},
 		{name: "comma variants", src: "enum E {\n    A,\n    B\n}\n", codes: "E0101", msg: "one variant per line"},
 	})
 }

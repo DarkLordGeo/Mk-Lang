@@ -118,11 +118,16 @@ func TestKeysAreInjective(t *testing.T) {
 	}
 }
 
-// TestNicheOptionalIsPointerWord: only ?&T, ?mut T and ?fn are one
-// pointer word; ?str and ?[]T carry a some byte like every other ?T.
+// TestNicheOptionalIsPointerWord: ?&T, ?mut T and ?fn are one pointer word
+// (NicheWord); ?str, ?[]T and ?mut []T also niche-pack into 16 bytes
+// (NicheOptional).
 func TestNicheOptionalIsPointerWord(t *testing.T) {
 	for k := KNone; k < numTypeKinds; k++ {
-		want := k == KRef || k == KMut || k == KFn
+		wantWord := k == KRef || k == KMut || k == KFn
+		if NicheWord(k) != wantWord {
+			t.Errorf("NicheWord(%v) = %v", k, !wantWord)
+		}
+		want := wantWord || k == KStr || k == KSlice || k == KMutSlice
 		if NicheOptional(k) != want {
 			t.Errorf("NicheOptional(%v) = %v", k, !want)
 		}

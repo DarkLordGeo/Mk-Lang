@@ -107,7 +107,7 @@ func (e *Evaluator) buildTinfo(t types.TypeID) *tinfo {
 	case types.KRef, types.KMut, types.KRawPtr, types.KFn:
 		ti.class, ti.width = cPtr, 8
 	case types.KOptional:
-		if types.NicheOptional(tab.Kind(ty.Elem)) {
+		if types.NicheWord(tab.Kind(ty.Elem)) {
 			ti.class, ti.width = cPtr, 8
 		}
 	case types.KNamed:

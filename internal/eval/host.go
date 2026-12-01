@@ -148,7 +148,7 @@ func (m *Machine) SetBool(dst Value, b bool) { m.store(m.loc(dst), b2u(b)) }
 func (m *Machine) SetStr(dst Value, s string) {
 	m.charge(c(uint64(len(s))))
 	l := m.loc(dst)
-	var w uint64
+	w := m.emptyDataWord()
 	if len(s) > 0 {
 		a := m.mem.newAlloc(allocOwn, uint64(len(s)))
 		copy(m.mem.at(a).bytes, s)
@@ -189,7 +189,7 @@ func (m *Machine) SetHandles(dst Value, elem types.TypeID, hs []uint32) {
 	n := uint64(len(hs)) * et.size
 	m.charge(c(n))
 	l := m.loc(dst)
-	var w uint64
+	w := m.emptyDataWord()
 	if len(hs) > 0 {
 		a := m.mem.newAlloc(allocOwn, n)
 		for i, h := range hs {

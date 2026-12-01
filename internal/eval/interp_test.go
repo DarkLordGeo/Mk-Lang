@@ -534,3 +534,223 @@ func itoa(i int) string {
 	}
 	return string(b)
 }
+
+func TestPayloadEnumTagsAndNiches(t *testing.T) {
+	t.Run("explicit payload enum tags", func(t *testing.T) {
+		for _, tc := range []struct {
+			name  string
+			tag   types.TypeID
+			width uint8
+			discr []uint64
+		}{
+			{"u8", types.U8, 1, []uint64{0, 255}},
+			{"i8", types.I8, 1, []uint64{0xfe, 0xff}},
+			{"u64", types.U64, 8, []uint64{1 << 40, (1 << 40) + 1}},
+			{"i64", types.I64, 8, []uint64{^uint64(0), 7}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				w := newWorld(t)
+				eid, et := w.enumType("main", "Op", []types.TypeID{types.I32}, nil)
+				ed := w.items.Get(eid).Decl.(*types.EnumDecl)
+				ed.Tag = tc.tag
+				for i, d := range tc.discr {
+					ed.Variants[i].Discr = d
+				}
+				f := w.fn("main", "Run", types.U64, types.U64)
+				x := w.body(f, types.U64, types.U64)
+				ev, dv, pv := x.local(et), x.local(types.U64), x.local(types.I32)
+				// sel == 0 -> variant 0 (payload 42), sel != 0 -> variant 1 (empty)
+				b0, b1, bCheck := x.block(), x.block(), x.block()
+				c := x.local(types.Bool)
+				x.assign(0, lp(c), bin(mir.Eq, cp(1), imm(types.U64, 0)))
+				x.branch(0, cp(c), b0, b1)
+
+				x.assign(b0, lp(ev), mir.Rvalue{Kind: mir.RvAggregate, Agg: mir.AggEnum, Item: eid, Variant: 0, Ops: x.b.AddOperands(imm(types.I32, 42))})
+				x.gotoB(b0, bCheck)
+
+				x.assign(b1, lp(ev), mir.Rvalue{Kind: mir.RvAggregate, Agg: mir.AggEnum, Item: eid, Variant: 1})
+				x.gotoB(b1, bCheck)
+
+				x.assign(bCheck, lp(dv), mir.Rvalue{Kind: mir.RvDiscriminant, Place: lp(ev)})
+				bv0, bv1, bBad := x.block(), x.block(), x.block()
+				x.term(bCheck, mir.Terminator{Kind: mir.TermSwitch, On: cp(dv), Cases: x.b.AddCases(mir.SwitchCase{Value: tc.discr[0], Target: bv0}, mir.SwitchCase{Value: tc.discr[1], Target: bv1}), Default: bBad})
+
+				x.assign(bv0, lp(pv), use(mir.Copy(x.b.Place(ev, mir.Projection{Kind: mir.ProjDowncast, Sel: mir.SelEnum, A: 0, Type: et}, mir.Projection{Kind: mir.ProjField, A: 0, Type: types.I32}))))
+				pok, bv0Ok := x.local(types.Bool), x.block()
+				x.assign(bv0, lp(pok), bin(mir.Eq, cp(pv), imm(types.I32, 42)))
+				x.branch(bv0, cp(pok), bv0Ok, bBad)
+				x.assign(bv0Ok, lp(0), bin(mir.AddWrap, cp(dv), imm(types.U64, 42)))
+				x.ret(bv0Ok)
+
+				x.assign(bv1, lp(0), use(cp(dv)))
+				x.ret(bv1)
+
+				x.term(bBad, mir.Terminator{Kind: mir.TermPanic, Panic: types.PanicEnumTag})
+				x.done()
+
+				r0 := w.call(w.evaluator(0), f, 0, w.intVal(types.U64, 0))
+				if r0.Err != nil {
+					t.Fatalf("%s sel=0 err: %+v", tc.name, r0.Err)
+				}
+				r1 := w.call(w.evaluator(0), f, 0, w.intVal(types.U64, 1))
+				if r1.Err != nil {
+					t.Fatalf("%s sel=1 err: %+v", tc.name, r1.Err)
+				}
+				got0 := w.intOf(r0.Value)
+				got1 := w.intOf(r1.Value)
+				if uint64(got0) != tc.discr[0]+42 || uint64(got1) != tc.discr[1] {
+					t.Fatalf("%s: got (%d, %d), want (%d, %d)", tc.name, uint64(got0), uint64(got1), tc.discr[0]+42, tc.discr[1])
+				}
+			})
+		}
+	})
+
+	t.Run("niche optionals str and slices", func(t *testing.T) {
+		w := newWorld(t)
+		strArr := w.tab.Array(types.ConstArg{Kind: types.CAValue, Value: w.intVal(types.Int, 0)}, types.U8)
+		zeroBytes := w.consts.Intern(types.ConstValue{Type: strArr, Align: 1})
+		emptyStr := w.consts.Intern(types.ConstValue{Type: types.Str, Align: 8, Bytes: make([]byte, 16), Relocs: []types.Reloc{{Offset: 0, Kind: types.RelocData, Data: zeroBytes}}})
+
+		for _, elem := range []types.TypeID{types.Str, w.tab.Slice(types.U8), w.tab.MutSlice(types.U8)} {
+			opt := w.tab.Optional(elem)
+			if lay, _ := w.Layout(opt); lay.Shape.Size != 16 || !lay.Tag.Niche || lay.Tag.Size != 8 {
+				t.Fatalf("%s optional layout %+v", w.tab.TypeString(elem, nil), lay)
+			}
+			fNone := w.fn("main", "MkNone_"+w.tab.TypeString(elem, nil), opt)
+			x0 := w.body(fNone, opt)
+			x0.assign(0, lp(0), mir.Rvalue{Kind: mir.RvAggregate, Agg: mir.AggNone, Type: opt})
+			x0.ret(0)
+			x0.done()
+			rNone := w.call(w.evaluator(0), fNone, 0)
+			cvNone := w.consts.Get(rNone.Value)
+			if len(cvNone.Bytes) != 16 || len(cvNone.Relocs) != 0 {
+				t.Fatalf("none %s serialized to %+v", w.tab.TypeString(elem, nil), cvNone)
+			}
+			for _, b := range cvNone.Bytes {
+				if b != 0 {
+					t.Fatalf("none %s non-zero bytes %x", w.tab.TypeString(elem, nil), cvNone.Bytes)
+				}
+			}
+
+			// Verify discriminant of none vs some("").
+			fCheck := w.fn("main", "Discr_"+w.tab.TypeString(elem, nil), types.U64, types.U64)
+			x := w.body(fCheck, types.U64, types.U64)
+			ov := x.local(opt)
+			if elem == types.Str {
+				bN, bS, bJoin := x.block(), x.block(), x.block()
+				c := x.local(types.Bool)
+				x.assign(0, lp(c), bin(mir.Eq, cp(1), imm(types.U64, 0)))
+				x.branch(0, cp(c), bN, bS)
+				x.assign(bN, lp(ov), mir.Rvalue{Kind: mir.RvAggregate, Agg: mir.AggNone, Type: opt})
+				x.gotoB(bN, bJoin)
+				x.assign(bS, lp(ov), mir.Rvalue{Kind: mir.RvAggregate, Agg: mir.AggSome, Type: opt, Ops: x.b.AddOperands(mir.Const(types.Str, emptyStr))})
+				x.gotoB(bS, bJoin)
+				x.assign(bJoin, lp(0), mir.Rvalue{Kind: mir.RvDiscriminant, Place: lp(ov)})
+				x.ret(bJoin)
+				x.done()
+				if g0 := w.intOf(w.call(w.evaluator(0), fCheck, 0, w.intVal(types.U64, 0)).Value); g0 != 0 {
+					t.Fatalf("none discr = %d, want 0", g0)
+				}
+				if g1 := w.intOf(w.call(w.evaluator(0), fCheck, 0, w.intVal(types.U64, 1)).Value); g1 != 1 {
+					t.Fatalf("some(\"\") discr = %d, want 1", g1)
+				}
+			} else {
+				arr0 := w.array(0, types.U8)
+				av := x.local(arr0)
+				borrow := mir.Shared
+				if elem == w.tab.MutSlice(types.U8) {
+					borrow = mir.Exclusive
+				}
+				bN, bS, bJoin := x.block(), x.block(), x.block()
+				sv := x.local(elem)
+				c := x.local(types.Bool)
+				x.assign(0, lp(c), bin(mir.Eq, cp(1), imm(types.U64, 0)))
+				x.branch(0, cp(c), bN, bS)
+				x.assign(bN, lp(ov), mir.Rvalue{Kind: mir.RvAggregate, Agg: mir.AggNone, Type: opt})
+				x.gotoB(bN, bJoin)
+				x.assign(bS, lp(av), mir.Rvalue{Kind: mir.RvAggregate, Agg: mir.AggArray, Type: arr0})
+				x.assign(bS, lp(sv), mir.Rvalue{Kind: mir.RvSlice, Borrow: borrow, Place: lp(av)})
+				x.assign(bS, lp(ov), mir.Rvalue{Kind: mir.RvAggregate, Agg: mir.AggSome, Type: opt, Ops: x.b.AddOperands(mir.Move(lp(sv)))})
+				x.gotoB(bS, bJoin)
+				x.assign(bJoin, lp(0), mir.Rvalue{Kind: mir.RvDiscriminant, Place: lp(ov)})
+				x.ret(bJoin)
+				x.done()
+				if g0 := w.intOf(w.call(w.evaluator(0), fCheck, 0, w.intVal(types.U64, 0)).Value); g0 != 0 {
+					t.Fatalf("none %s discr = %d, want 0", w.tab.TypeString(elem, nil), g0)
+				}
+				if g1 := w.intOf(w.call(w.evaluator(0), fCheck, 0, w.intVal(types.U64, 1)).Value); g1 != 1 {
+					t.Fatalf("some([]) %s discr = %d, want 1", w.tab.TypeString(elem, nil), g1)
+				}
+			}
+		}
+	})
+
+	t.Run("2-variant niche enums in both orders and custom discr", func(t *testing.T) {
+		w := newWorld(t)
+		strArr := w.tab.Array(types.ConstArg{Kind: types.CAValue, Value: w.intVal(types.Int, 3)}, types.U8)
+		abcBytes := w.consts.Intern(types.ConstValue{Type: strArr, Align: 1, Bytes: []byte("abc")})
+		abcStr := w.consts.Intern(types.ConstValue{Type: types.Str, Align: 8, Bytes: func() []byte {
+			b := make([]byte, 16)
+			types.StoreUint(b[8:], 8, 3)
+			return b
+		}(), Relocs: []types.Reloc{{Offset: 0, Kind: types.RelocData, Data: abcBytes}}})
+
+		eid, et := w.enumType("main", "MaybeText", []types.TypeID{types.Str}, nil)
+		ed := w.items.Get(eid).Decl.(*types.EnumDecl)
+		// Reverse order (carrier = 0, empty = 1) with custom discriminants (10, 5)!
+		ed.Variants[0].Discr = 10
+		ed.Variants[1].Discr = 5
+		if lay, _ := w.Layout(et); !lay.Tag.Niche || lay.Shape.Size != 16 || lay.Tag.Size != 8 {
+			t.Fatalf("MaybeText layout %+v", lay)
+		}
+		fMk := w.fn("main", "MkEmpty", et)
+		xm := w.body(fMk, et)
+		xm.assign(0, lp(0), mir.Rvalue{Kind: mir.RvAggregate, Agg: mir.AggEnum, Item: eid, Variant: 1})
+		xm.ret(0)
+		xm.done()
+		rEmpty := w.call(w.evaluator(0), fMk, 0)
+		cvEmpty := w.consts.Get(rEmpty.Value)
+		if len(cvEmpty.Bytes) != 16 || len(cvEmpty.Relocs) != 0 {
+			t.Fatalf("empty MaybeText serialized to %+v", cvEmpty)
+		}
+		for _, b := range cvEmpty.Bytes {
+			if b != 0 {
+				t.Fatalf("empty MaybeText must stay all zeros even with Discr=5, got %x", cvEmpty.Bytes)
+			}
+		}
+
+		fRun := w.fn("main", "Inspect", types.U64, types.U64)
+		xr := w.body(fRun, types.U64, types.U64)
+		ev, dv := xr.local(et), xr.local(types.U64)
+		bC, bE, bJoin := xr.block(), xr.block(), xr.block()
+		cond := xr.local(types.Bool)
+		xr.assign(0, lp(cond), bin(mir.Eq, cp(1), imm(types.U64, 0)))
+		xr.branch(0, cp(cond), bE, bC)
+		xr.assign(bE, lp(ev), mir.Rvalue{Kind: mir.RvAggregate, Agg: mir.AggEnum, Item: eid, Variant: 1})
+		xr.gotoB(bE, bJoin)
+		xr.assign(bC, lp(ev), mir.Rvalue{Kind: mir.RvAggregate, Agg: mir.AggEnum, Item: eid, Variant: 0, Ops: xr.b.AddOperands(mir.Const(types.Str, abcStr))})
+		xr.gotoB(bC, bJoin)
+		xr.assign(bJoin, lp(dv), mir.Rvalue{Kind: mir.RvDiscriminant, Place: lp(ev)})
+		bIsE, bIsC, bBad := xr.block(), xr.block(), xr.block()
+		xr.term(bJoin, mir.Terminator{Kind: mir.TermSwitch, On: cp(dv), Cases: xr.b.AddCases(mir.SwitchCase{Value: 5, Target: bIsE}, mir.SwitchCase{Value: 10, Target: bIsC}), Default: bBad})
+		xr.assign(bIsE, lp(0), use(cp(dv)))
+		xr.ret(bIsE)
+		sv := xr.local(types.Str)
+		lv, lok, bIsCOk := xr.local(types.Int), xr.local(types.Bool), xr.block()
+		xr.assign(bIsC, lp(sv), use(mir.Copy(xr.b.Place(ev, mir.Projection{Kind: mir.ProjDowncast, Sel: mir.SelEnum, A: 0, Type: et}, mir.Projection{Kind: mir.ProjField, A: 0, Type: types.Str}))))
+		xr.assign(bIsC, lp(lv), mir.Rvalue{Kind: mir.RvLen, Place: lp(sv)})
+		xr.assign(bIsC, lp(lok), bin(mir.Eq, cp(lv), imm(types.Int, 3)))
+		xr.branch(bIsC, cp(lok), bIsCOk, bBad)
+		xr.assign(bIsCOk, lp(0), bin(mir.Add, cp(dv), imm(types.U64, 3)))
+		xr.ret(bIsCOk)
+		xr.term(bBad, mir.Terminator{Kind: mir.TermPanic, Panic: types.PanicEnumTag})
+		xr.done()
+
+		if g0 := w.intOf(w.call(w.evaluator(0), fRun, 0, w.intVal(types.U64, 0)).Value); g0 != 5 {
+			t.Fatalf("empty discr = %d, want 5", g0)
+		}
+		if g1 := w.intOf(w.call(w.evaluator(0), fRun, 0, w.intVal(types.U64, 1)).Value); g1 != 13 {
+			t.Fatalf("carry discr+len = %d, want 13", g1)
+		}
+	})
+}

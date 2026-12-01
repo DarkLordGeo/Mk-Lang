@@ -1087,7 +1087,7 @@ backtrace:
 | `f32` | `f64` |
 | `u8` | `char` |
 | `char` | An integer of 32 bits or more |
-| An enum with a tag type ([enum types](#enum-types)) | Its tag type, or what the tag type converts to |
+| An enum without fields that has a tag type ([enum types](#enum-types)) | Its tag type, or what the tag type converts to |
 
 - `int` and `uint` count as 64 bits, so `int(x)` takes an `i64` or a `u32`, and `int(u)` of a `uint` is E0303.
 - An integer constant whose value fits passes `T(x)`: `u8(200)`, `i32(Max)` for a `const Max: int = 100`, and a constant of another module or a C import named qualified, `i8(m.C)` for an `export const C: i32 = -4`. A constant of an enum type or of `char` is judged by its type, as a variant `i8(W.Hi)` or a char literal `u8('a')` is: write `Cast[u8](c)`.
@@ -1096,7 +1096,7 @@ backtrace:
 - `Cast` from an integer to a float rounds to the nearest value, ties to even, and never panics: `Cast[f64](n)`.
 - `Cast` from `f64` to `f32` rounds to nearest-even. It panics only when a finite value rounds to an infinity; NaN and the infinities pass through.
 - `Cast[char](n)` panics when `n` is not a scalar value. `Cast[E](n)` for an enum `E` panics when `n` names no variant.
-- `bool`, `str`, references and slices have no conversions (E0302). A struct is never converted: for a struct `Feet`, `Feet(m)` is a construction, and reports E0305. An enum with no tag type converts to and from nothing.
+- `bool`, `str`, references and slices have no conversions (E0302). A struct is never converted: for a struct `Feet`, `Feet(m)` is a construction, and reports E0305. An enum without a tag type, or whose variants carry fields, converts to and from nothing.
 
 ```mk
 // verdict: ok
@@ -1459,7 +1459,7 @@ backtrace:
 - Declaring enums, their variants and tag types, and `open enum`: [enums](#enums), [enum tags](#enum-tags). A pattern may leave the type out: `.North` ([section 6](#6-patterns)).
 - To compare enums whose variants carry fields, use `match`: `==` on them is E0308.
 - An enum has no built-in `Format`; using one in a format string is E0706. Convert it, `match` it, or implement `Format`.
-- An enum's kind is the worst kind among its variants' fields. Its size is the tag plus the largest variant.
+- An enum's kind is the worst kind among its variants' fields. Its size is normally the tag plus the largest variant, padded for alignment; a non-tagged two-variant enum where one variant has no fields and the other carries a single `&T`, `mut T`, `fn(...)`, `str`, `[]T` or `mut []T` packs with zero tag bytes (`8` or `16` bytes), storing the null address for the empty variant.
 
 ```mk
 // verdict: reject E0308
@@ -1588,7 +1588,7 @@ backtrace:
 
 - Optionals have no `==`. `o == none` is E0308, and its message names `.IsNone()`.
 - `try` does not work on an optional (E0804): there is no error to pass on. Use `else` or `if x := o`.
-- `?&T`, `?mut T` and `?fn(...)` are pointer-sized: `none` is the null address. Other optionals add a tag, so `?int` is 16 bytes.
+- `?&T`, `?mut T` and `?fn(...)` are pointer-sized (8 bytes), and `?str`, `?[]T` and `?mut []T` keep the 16-byte layout of their inner type: `none` is the null data address, with zero tag bytes. Other optionals add a tag, so `?int` is 16 bytes.
 - `?T` has the kind of `T`, so a `?Res` must be consumed like a `Res`. Optionals nest: `??int` can be `some(none)`.
 - An optional prints as `some(5)` or `none`.
 
@@ -2401,7 +2401,7 @@ See also: [variant patterns](#variant-patterns), [exhaustiveness](#exhaustivenes
 
 ### Enum tags
 
-An enum whose variants have no fields may name an integer tag type. Each variant then has a number, and the enum converts to and from that type. Use it for values that cross a file format, a protocol or C.
+Any enum may name an integer tag type (`u8`–`u64`, `i8`–`i64`, `int`, or `uint`). When no variant has fields, the enum converts to and from that tag type, which is useful for file formats, protocols, or C. An enum whose variants carry fields may also name a tag type to fix the tag width and alignment in memory.
 
 ```mk
 // verdict: ok
@@ -2426,18 +2426,71 @@ export Main(sys: &System): WriteError!void {
 6 -1 true 1
 ```
 
-- The tag type is an integer type (E0301). The enum has its size and alignment.
+- The tag type is an integer type (E0301). For a standard tagged enum, the enum takes that type's size and alignment; when variants carry fields, the tag uses that type's size and precedes the largest variant.
 - A variant without `= n` has the tag one above the variant before it. The first defaults to 0.
+- A variant with fields cannot carry an explicit `= n` (E0101), though empty variants in the same enum can.
 - Two variants may not share a tag (E0206), and every tag must fit the type (E0303).
-- An enum with fields has no tag type (E0101).
-- `T(e)` converts to the tag type, or to any type the tag type converts to, and `Cast[E](n)` back. `E(n)` is E0303, because not every number names a variant. An enum without a tag type converts to no number (E0302). See [conversions](#conversions).
+- For an enum without fields and with a tag type, `T(e)` converts to the tag type, or to any type the tag type converts to, and `Cast[E](n)` back. `E(n)` is E0303, because not every number names a variant. An enum without a tag type, or an enum whose variants carry fields, converts to no number (E0302). See [conversions](#conversions).
+- Without an explicit tag type, a two-variant enum with one empty variant and one single non-null carrier (`&T`, `mut T`, `fn(...)`, `str`, `[]T`, or `mut []T`) packs with zero tag bytes (`8` or `16` bytes), reusing the null pointer as the empty variant's tag.
 
 ```mk
-// verdict: reject E0206 E0303
+// verdict: ok
 enum Op: u8 {
+    Imm(v: i32)
+    Add = 5
+}
+
+enum WideOp: u64 {
+    Imm(v: i32)
+    Add
+}
+
+enum MaybeText {
+    Some(s: str)
+    None
+}
+
+enum MaybeRef {
+    None
+    Ptr(p: &int)
+}
+
+export Main(sys: &System): WriteError!void {
+    s1 := SizeOf[Op]()
+    s2 := SizeOf[WideOp]()
+    s3 := SizeOf[MaybeText]()
+    s4 := SizeOf[MaybeRef]()
+    s5 := SizeOf[?str]()
+    s6 := SizeOf[?[]u8]()
+    s7 := SizeOf[?mut []u8]()
+    op := Op.Imm(v: 42)
+    n := match op {
+        .Imm(v) { i64(v) }
+        .Add { 0 }
+    }
+    try sys.Print("{s1} {s2} {s3} {s4} {s5} {s6} {s7} {n}\n", (s1, s2, s3, s4, s5, s6, s7, n))
+}
+```
+
+```text
+8 16 16 8 16 16 16 42
+```
+
+```mk
+// verdict: reject E0206 E0302 E0303
+enum ByteOp: u8 {
     Push = 1
     Pop = 1 // <- E0206
     Halt = 300 // <- E0303
+}
+
+enum TaggedPayload: u8 {
+    Imm(v: i32)
+    Add
+}
+
+TagOf(op: TaggedPayload): u8 {
+    return u8(op) // <- E0302
 }
 ```
 
@@ -2789,12 +2842,12 @@ packed align(8) struct Both { // <- E0706
 
 | Code | Name | Reported for |
 |---|---|---|
-| E0101 | syntax | `.Quit` as an expression; a tag type on an enum with fields; two variants on one line; `packed(n)` with another `n` |
+| E0101 | syntax | `.Quit` as an expression; `= n` on an enum variant with fields; two variants on one line; `packed(n)` with another `n` |
 | E0203 | unknown-member | A variant's field read with a dot ([enums](#enums)) |
 | E0206 | duplicate-name | Two items, two variants' tags, two fields or two methods whose names differ only in case, or a field spelled exactly as a method ([functions](#functions-and-methods), [structs](#structs), [tags](#enum-tags)) |
 | E0207 | naming | A field not in `snake_case`, a function not in `PascalCase` |
 | E0301 | type-mismatch | A tag type that is not an integer; an assignment to a constant |
-| E0302 | no-conversion | A number from an enum without a tag type ([tags](#enum-tags)) |
+| E0302 | no-conversion | A number from an enum without a tag type or with payload fields ([tags](#enum-tags)) |
 | E0303 | lossy-conversion | A tag or a constant that does not fit its type; `E(n)` for an enum ([tags](#enum-tags)) |
 | E0304 | argument-count | A call with the wrong number of arguments |
 | E0305 | field-names | Construction without every field named; a named argument ([structs](#structs)) |

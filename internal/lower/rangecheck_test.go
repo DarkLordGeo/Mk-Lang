@@ -425,6 +425,16 @@ var pcFacts = []struct {
 	{"split/not-kept", "F(s: []u8, i: int): u8 {\n\tif !(i < s.Len() || i >= 0) {\n\t\treturn 0\n\t}\n\treturn s[i]\n}\n", "add=0 sub=0 mul=0 nowrap=0 casts=0 bounds=1/1"},
 	{"split/stored-proved", "F(s: []u8, i: int): u8 {\n\tc := i >= 0 && i < s.Len()\n\tif c {\n\t\treturn s[i]\n\t}\n\treturn 0\n}\n", "add=0 sub=0 mul=0 nowrap=0 casts=0 bounds=0/1"},
 	{"split/stored-kept", "F(s: []u8, i0: int): u8 {\n\tvar i := i0\n\tc := i >= 0 && i < s.Len()\n\ti += 1\n\tif c {\n\t\treturn s[i]\n\t}\n\treturn 0\n}\n", "add=1 sub=0 mul=0 nowrap=0 casts=0 bounds=1/1"},
+	// Division-shrink loop bounds: digit loops and >>= loops bound backward
+	// cursor decrements and slice/array accesses; guard-before vs guard-after
+	// and unguarded/partial-shrink loops remain strictly sound.
+	{"div/u64-digits", "F(x: u64): int {\n\tvar u := x\n\tvar tmp: [20]u8 = [0; 20]\n\tvar k := 20\n\tfor {\n\t\tk -= 1\n\t\ttmp[k] = 48 + Trunc[u8](u % 10)\n\t\tu = u / 10\n\t\tif u == 0 { break }\n\t}\n\tvar acc := 0\n\tfor j in k..20 {\n\t\tacc +%= int(tmp[j])\n\t}\n\treturn acc\n}\n", "add=0 sub=0 mul=0 nowrap=2 casts=0 bounds=0/2"},
+	{"div/shr4-hex", "F(x: u64): int {\n\tvar u := x\n\tvar tmp: [16]u8 = [0; 16]\n\tvar k := 16\n\tfor {\n\t\tk -= 1\n\t\ttmp[k] = Trunc[u8](u & 15)\n\t\tu = u >> 4\n\t\tif u == 0 { break }\n\t}\n\treturn int(tmp[k])\n}\n", "add=0 sub=0 mul=0 nowrap=1 casts=0 bounds=0/2"},
+	{"div/i64-pretest", "F(n: int): i8 {\n\tvar u := n\n\tvar s: i8 = 0\n\tfor u > 0 {\n\t\ts += 1\n\t\tu = u / 10\n\t}\n\treturn s\n}\n", "add=0 sub=0 mul=0 nowrap=1 casts=0 bounds=0/0"},
+	{"div/u8-exact-fits", "F(u0: u8): i8 {\n\tvar u := u0\n\tvar s: i8 = 119\n\tfor u > 0 {\n\t\ts += 1\n\t\tu = u / 2\n\t}\n\treturn s\n}\n", "add=0 sub=0 mul=0 nowrap=1 casts=0 bounds=0/0"},
+	{"div/u8-one-past-kept", "F(u0: u8): i8 {\n\tvar u := u0\n\tvar s: i8 = 120\n\tfor u > 0 {\n\t\ts += 1\n\t\tu = u / 2\n\t}\n\treturn s\n}\n", "add=1 sub=0 mul=0 nowrap=0 casts=0 bounds=0/0"},
+	{"div/cond-shrink-kept", "F(u0: u8, b: bool): i8 {\n\tvar u := u0\n\tvar s: i8 = 120\n\tfor u > 0 {\n\t\ts += 1\n\t\tif b { u = u / 2 }\n\t}\n\treturn s\n}\n", "add=1 sub=0 mul=0 nowrap=0 casts=0 bounds=0/0"},
+	{"div/unguarded-kept", "F(u0: u8): i8 {\n\tvar u := u0\n\tvar s: i8 = 0\n\tfor {\n\t\ts += 1\n\t\tu = u / 10\n\t\tif s == 50 { break }\n\t}\n\treturn s\n}\n", "add=1 sub=0 mul=0 nowrap=0 casts=0 bounds=0/0"},
 }
 
 // pcCountByte is the reference CountByte block as F, its count starting
@@ -665,6 +675,10 @@ var pcEdge = []struct{ name, src string }{
 	{"split-first", pvV + "H(): int {\n\tvar i := 0\n\tvar r := 0\n\tfor i < V(10) && i >= 0 {\n\t\ty: u8 = Cast[u8](i) + 250\n\t\tr = int(y)\n\t\ti += 1\n\t}\n\treturn r\n}\n"},
 	// Programs that never fail: the pass on, off and mutated agree.
 	{"safe-sum", "H(): int {\n\tvar a: [8]i32 = [0; 8]\n\tfor i in 0..8 {\n\t\ta[i] = Cast[i32](i * 1000)\n\t}\n\tvar s: i64 = 0\n\tfor i in 0..a.Len() {\n\t\ts += i64(a[i])\n\t}\n\treturn int(s)\n}\n"},
+	// Division-shrink loop bounds: off-by-one and guard-before-shrink exit
+	// iteration each trap at the exact boundary iteration.
+	{"div-off", pvV + "H(): int {\n\tvar s: i8 = 120\n\tvar u: u8 = Cast[u8](V(255) & 255)\n\tfor u > 0 {\n\t\ts += 1\n\t\tu = u / 2\n\t}\n\treturn int(s)\n}\n"},
+	{"div-guard-before", pvV + "H(): int {\n\tvar s: i8 = 120\n\tvar u: u8 = Cast[u8](V(127) & 127)\n\tfor {\n\t\ts += 1\n\t\tif u == 0 { break }\n\t\tu = u / 2\n\t}\n\treturn int(s)\n}\n"},
 }
 
 // TestPC_MutationCaught: the pass agrees with no pass on every edge program
@@ -698,6 +712,7 @@ func TestPC_MutationCaught(t *testing.T) {
 		{"step-wrap", mutStepWrap}, {"step-stale", mutStepStale}, {"step-sub-sign", mutStepSubSign},
 		{"split-stmt", mutSplitStmt}, {"split-first", mutSplitFirst}, {"split-not", mutSplitNot}, {"split-flip", mutSplitFlip},
 		{"step-cminusa", mutStepCMinusA},
+		{"div-off", mutDivOffByOne}, {"div-guard-before", mutDivGuardBefore},
 	}
 	for _, m := range muts {
 		caught := ""
@@ -724,7 +739,7 @@ func TestPC_MutationCaught(t *testing.T) {
 		{"step-high", mutStepHigh}, {"step-low", mutStepLow}, {"step-self", mutStepSelf},
 		{"step-wrap", mutStepWrap}, {"step-stale", mutStepStale}, {"step-sub", mutStepSubSign},
 		{"split-stmt", mutSplitStmt}, {"split-first", mutSplitFirst}, {"split-not", mutSplitNot}, {"split-flip", mutSplitFlip},
-		{"step-cminusa", mutStepCMinusA}} {
+		{"step-cminusa", mutStepCMinusA}, {"div-off", mutDivOffByOne}, {"div-guard-before", mutDivGuardBefore}} {
 		var src string
 		for _, e := range pcEdge {
 			if e.name == a.prog {
@@ -816,7 +831,7 @@ var pcKernelWant = map[string]string{
 	"binarytrees/mk":  "binarytrees/mk: off add=12 sub=3 mul=0 nowrap=0 casts=0 bounds=4/4 | on add=9 sub=0 mul=0 nowrap=6 casts=0 bounds=4/4 | fold bounds=4/4",
 	"fannkuch/mk":     "fannkuch/mk: off add=7 sub=5 mul=1 nowrap=0 casts=0 bounds=17/17 | on add=4 sub=3 mul=1 nowrap=5 casts=0 bounds=5/17 | fold bounds=5/17",
 	"fasta/mk":        "fasta/mk: off add=15 sub=3 mul=5 nowrap=0 casts=0 bounds=12/12 | on add=8 sub=0 mul=5 nowrap=10 casts=0 bounds=9/12 | fold bounds=9/12",
-	"fmtints/mk":      "fmtints/mk: off add=6 sub=2 mul=1 nowrap=0 casts=5 bounds=11/11 | on add=2 sub=0 mul=1 nowrap=6 casts=1 bounds=7/11 | fold bounds=7/11",
+	"fmtints/mk":      "fmtints/mk: off add=6 sub=2 mul=1 nowrap=0 casts=5 bounds=11/11 | on add=2 sub=0 mul=1 nowrap=6 casts=1 bounds=6/11 | fold bounds=6/11",
 	"intsum/mk":       "intsum/mk: off add=2 sub=0 mul=0 nowrap=0 casts=2 bounds=6/6 | on add=1 sub=0 mul=0 nowrap=1 casts=1 bounds=4/6 | fold bounds=4/6",
 	"intsum/mkwrap":   "intsum/mkwrap: off add=0 sub=0 mul=0 nowrap=0 casts=2 bounds=6/6 | on add=0 sub=0 mul=0 nowrap=0 casts=1 bounds=4/6 | fold bounds=4/6",
 	"jsonscan/mk":     "jsonscan/mk: off add=12 sub=1 mul=0 nowrap=0 casts=0 bounds=10/10 | on add=1 sub=1 mul=0 nowrap=11 casts=0 bounds=2/10 | fold bounds=2/10",
@@ -826,7 +841,7 @@ var pcKernelWant = map[string]string{
 	"nbody/mk":        "nbody/mk: off add=15 sub=10 mul=29 nowrap=0 casts=1 bounds=49/49 | on add=13 sub=10 mul=29 nowrap=2 casts=1 bounds=6/49 | fold bounds=6/49",
 	"sieve/mk":        "sieve/mk: off add=6 sub=0 mul=1 nowrap=0 casts=0 bounds=5/5 | on add=4 sub=0 mul=1 nowrap=2 casts=0 bounds=2/5 | fold bounds=2/5",
 	"sieve/mkwrap":    "sieve/mkwrap: off add=3 sub=0 mul=1 nowrap=0 casts=0 bounds=5/5 | on add=3 sub=0 mul=1 nowrap=0 casts=0 bounds=2/5 | fold bounds=2/5",
-	"sortints/mk":     "sortints/mk: off add=47 sub=51 mul=6 nowrap=0 casts=6 bounds=102/102 | on add=31 sub=22 mul=2 nowrap=49 casts=2 bounds=42/102 | fold bounds=42/102",
+	"sortints/mk":     "sortints/mk: off add=47 sub=51 mul=6 nowrap=0 casts=6 bounds=102/102 | on add=30 sub=22 mul=2 nowrap=50 casts=2 bounds=42/102 | fold bounds=42/102",
 	"spectralnorm/mk": "spectralnorm/mk: off add=9 sub=0 mul=6 nowrap=0 casts=1 bounds=10/10 | on add=9 sub=0 mul=6 nowrap=0 casts=1 bounds=3/10 | fold bounds=3/10",
 }
 

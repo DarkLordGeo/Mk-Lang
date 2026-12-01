@@ -9,6 +9,7 @@
 package check
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -158,6 +159,60 @@ enum Shape {
 	if len(s.Variants) != 2 || len(s.Variants[1].Fields) != 1 || s.Variants[1].Discr != 1 {
 		t.Fatalf("Shape %+v", s)
 	}
+}
+
+func TestDeclPayloadEnumTags(t *testing.T) {
+	t.Run("explicit tag types valid", func(t *testing.T) {
+		t.Parallel()
+		for _, tag := range []string{"u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64"} {
+			t.Run(tag, func(t *testing.T) {
+				t.Parallel()
+				w := newWorld(t, true)
+				src := fmt.Sprintf("enum Op: %s {\n\tImm(v: i32)\n\tAdd = 5\n\tSub\n}\n", tag)
+				b := checkCodes(t, w, "m", opt{}, "", src)
+				d := b.decl("Op").(*types.EnumDecl)
+				if len(d.Variants) != 3 || d.Variants[0].Discr != 0 || d.Variants[1].Discr != 5 || d.Variants[2].Discr != 6 {
+					t.Fatalf("%s variants: %+v", tag, d.Variants)
+				}
+			})
+		}
+	})
+	t.Run("negative signed discriminant in payload enum", func(t *testing.T) {
+		t.Parallel()
+		w := newWorld(t, true)
+		b := checkCodes(t, w, "m", opt{}, "", "enum Op: i8 {\n\tNeg = -2\n\tVal(x: i32)\n\tPos = 127\n}\n")
+		d := b.decl("Op").(*types.EnumDecl)
+		if d.Tag != types.I8 || d.Variants[0].Discr != 0xfe || d.Variants[1].Discr != 0xff || d.Variants[2].Discr != 127 {
+			t.Fatalf("Op variants: %+v", d.Variants)
+		}
+	})
+	t.Run("invalid and out-of-range tags", func(t *testing.T) {
+		t.Parallel()
+		cases := []struct{ name, src, want string }{
+			{"non-integer tag", "enum Bad: bool {\n\tA(x: int)\n}\n", "E0301@1:11"},
+			{"str tag", "enum Bad: str {\n\tA(x: int)\n}\n", "E0301@1:11"},
+			{"u8 too many variants", func() string {
+				var sb strings.Builder
+				sb.WriteString("enum Big: u8 {\n\tHead(x: i32)\n")
+				for i := 1; i <= 256; i++ {
+					fmt.Fprintf(&sb, "\tV%d\n", i)
+				}
+				sb.WriteString("}\n")
+				return sb.String()
+			}(), "E0303@258:2"},
+			{"i8 explicit overflow", "enum Big: i8 {\n\tImm(v: i32)\n\tHi = 200\n}\n", "E0303@3:7"},
+			{"i8 negative default overflow", "enum Big: i8 {\n\tImm(v: i32)\n\tMax = 127\n\tNext\n}\n", "E0303@4:2"},
+			{"u8 negative explicit", "enum Big: u8 {\n\tImm(v: i32)\n\tNeg = -1\n}\n", "E0303@3:8"},
+			{"duplicate discriminant", "enum Dup: u16 {\n\tImm(v: i32)\n\tZero = 0\n}\n", "E0206@3:2"},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				w := newWorld(t, true)
+				checkCodes(t, w, "m", opt{}, tc.want, tc.src)
+			})
+		}
+	})
 }
 
 func TestE0907_AliasCycle(t *testing.T) {

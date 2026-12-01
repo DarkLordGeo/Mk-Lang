@@ -277,3 +277,37 @@ func TestABINotConcrete(t *testing.T) {
 	}()
 	Classify(w.tt, w.layout, types.X86_64Linux, w.tt.Param(0))
 }
+
+func TestNicheAndTaggedPayloadEnums(t *testing.T) {
+	w := newWorld()
+	if err := w.parse(`
+		enum N8 { None, Some(&u8) }
+		enum N16 { Some(str), None }
+		enum N16MutSlice { None, Items(mut []u8) }
+		enum OpU8: u8 { Imm(i32), Add = 5 }
+		enum OpU64: u64 { A(i32), B = 0x10000000000 }
+	`); err != nil {
+		t.Fatal(err)
+	}
+	niche8 := w.tt.Named(w.names["N8"], nil)
+	niche16 := w.tt.Named(w.names["N16"], nil)
+	niche16ms := w.tt.Named(w.names["N16MutSlice"], nil)
+	opU8 := w.tt.Named(w.names["OpU8"], nil)
+	opU64 := w.tt.Named(w.names["OpU64"], nil)
+
+	if c := Classify(w.tt, w.layout, types.X86_64Linux, niche8); c.Kind != types.AbiDirect || c.Count != 1 || c.Parts[0].Bytes != 8 {
+		t.Fatalf("N8 SysV = %+v, want 1 Direct 8B part", c)
+	}
+	if c := Classify(w.tt, w.layout, types.X86_64Linux, niche16); c.Kind != types.AbiDirect || c.Count != 2 || c.Parts[0].Bytes != 8 || c.Parts[1].Bytes != 8 {
+		t.Fatalf("N16 SysV = %+v, want {8, 8} Direct", c)
+	}
+	if c := Classify(w.tt, w.layout, types.X86_64Windows, niche16ms); c.Kind != types.AbiIndirect || w.layout(niche16ms).Shape.Size != 16 {
+		t.Fatalf("N16MutSlice Win64 = %+v (size %d), want Indirect 16B", c, w.layout(niche16ms).Shape.Size)
+	}
+	if c := Classify(w.tt, w.layout, types.X86_64Windows, opU8); c.Kind != types.AbiDirect || w.layout(opU8).Shape.Size != 8 || c.Count != 1 || c.Parts[0].Bytes != 8 {
+		t.Fatalf("OpU8 Win64 = %+v (size %d), want Direct 8B", c, w.layout(opU8).Shape.Size)
+	}
+	if c := Classify(w.tt, w.layout, types.X86_64Linux, opU64); c.Kind != types.AbiDirect || w.layout(opU64).Shape.Size != 16 || c.Count != 2 {
+		t.Fatalf("OpU64 SysV = %+v (size %d), want {8, 8} Direct 16B", c, w.layout(opU64).Shape.Size)
+	}
+}

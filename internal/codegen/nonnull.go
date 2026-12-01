@@ -124,7 +124,21 @@ func (w *nnWalk) walk(t types.TypeID, off uint64) {
 		for _, f := range l.Fields {
 			w.walk(f.Type, off+f.Offset)
 		}
-		if !l.HasTag || l.Tag.Niche {
+		if !l.HasTag {
+			return
+		}
+		if l.Tag.Niche {
+			if w.null(off + l.Tag.Offset) {
+				if l.Shape.Size == 16 && off+16 <= uint64(len(w.b)) && types.LoadUint(w.b[off+8:], 8) != 0 {
+					source.ICEf(source.Span{}, "codegen: const %s at byte %d: null niche with non-zero length", g.tt.TypeString(w.cv.Type, nil), off)
+				}
+				return
+			}
+			for _, v := range l.Variants {
+				for _, f := range v.Fields {
+					w.walk(f.Type, off+f.Offset)
+				}
+			}
 			return
 		}
 		to := off + l.Tag.Offset
@@ -179,7 +193,7 @@ func (g *packGen) holdsNonnull(t types.TypeID) bool {
 	case types.KArray:
 		v = g.holdsNonnull(ty.Elem)
 	case types.KNamed, types.KRecord, types.KOptional, types.KErrorUnion, types.KErrorSet:
-		if ty.Kind == types.KOptional && types.NicheOptional(g.tt.Kind(ty.Elem)) {
+		if ty.Kind == types.KOptional && types.NicheWord(g.tt.Kind(ty.Elem)) {
 			break // none is the zero word
 		}
 		if l := g.env.Layout(t); l != nil {

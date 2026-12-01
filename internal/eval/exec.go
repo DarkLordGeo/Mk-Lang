@@ -341,6 +341,12 @@ func (m *Machine) aggregate(f *frame, dst loc, r *mir.Rvalue) {
 		}
 	case mir.AggEnum:
 		v := &lay.Variants[r.Variant]
+		if lay.Tag.Niche {
+			if len(v.Fields) > 0 {
+				fields(v.Fields)
+			}
+			break
+		}
 		m.writeTag(s, lay, v.Discr)
 		fields(v.Fields)
 	case mir.AggError:
@@ -352,7 +358,9 @@ func (m *Machine) aggregate(f *frame, dst loc, r *mir.Rvalue) {
 			m.writeOp(f, &ops[0], s)
 			break
 		}
-		m.writeTag(s, lay, 1)
+		if !lay.Tag.Niche {
+			m.writeTag(s, lay, 1)
+		}
 		fl := lay.Variants[1].Fields[0]
 		m.writeOp(f, &ops[0], m.at(s, fl.Offset, fl.Type))
 	case mir.AggNone:
@@ -942,12 +950,20 @@ func traceHook(items *types.Items, item types.ItemID) bool {
 	return false
 }
 
+// emptyDataWord returns a live non-null pointer word to a zero-byte own allocation.
+func (m *Machine) emptyDataWord() uint64 {
+	if m.emptyAlloc == 0 {
+		m.emptyAlloc = m.mem.newAlloc(allocOwn, 0)
+	}
+	return ptrWord(m.emptyAlloc, 0)
+}
+
 // staticSlice is an array aggregate whose destination is a []T: the static
 // slice of a const initializer. The elements go into memory the evaluation
 // owns, never its frame, so the slice outlives the initializer's frame, and
 // serializing the result makes them static data, as a string literal's bytes
-// are. An empty literal is the empty slice: null data, length 0, which
-// serializes to the [0]T const.
+// are. An empty literal uses emptyDataWord (non-null data, length 0), so
+// niche optionals and enums over slices never treat [] as none.
 func (m *Machine) staticSlice(f *frame, dst loc, ops []mir.Operand) {
 	elem := m.ti(dst.ti.ty.Elem)
 	n := uint64(len(ops))
@@ -958,6 +974,8 @@ func (m *Machine) staticSlice(f *frame, dst loc, ops []mir.Operand) {
 			m.writeOp(f, &ops[i], loc{a: a, off: uint32(uint64(i) * elem.size), ti: elem})
 		}
 		w = ptrWord(a, 0)
+	} else {
+		w = m.emptyDataWord()
 	}
 	if m.tg != nil {
 		m.tacc(dst.a, dst.off, 16, dst.tag, accWrite) // the elements are owner memory

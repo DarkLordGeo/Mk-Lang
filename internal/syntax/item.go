@@ -537,7 +537,6 @@ func (p *parser) parseEnum(start uint32) ast.Item {
 	if p.accept(ast.TokColon) {
 		n.Tag = p.parseType()
 	}
-	payload := false
 	if p.expect(ast.TokLBrace) {
 		for !p.at(ast.TokRBrace) && !p.at(ast.TokEOF) {
 			if p.at(ast.TokTerm) {
@@ -545,7 +544,6 @@ func (p *parser) parseEnum(start uint32) ast.Item {
 				continue
 			}
 			v := p.parseVariant()
-			payload = payload || v.HasFields
 			n.Variants = append(n.Variants, v)
 			if p.at(ast.TokComma) {
 				p.errHere("one variant per line")
@@ -555,9 +553,6 @@ func (p *parser) parseEnum(start uint32) ast.Item {
 			p.endElem("one variant per line")
 		}
 		p.expect(ast.TokRBrace)
-	}
-	if payload && n.Tag != nil {
-		p.syntaxErr(n.Tag.Span(), "an enum with payloads has no representation type")
 	}
 	p.finish(n, &n.Base)
 	return n

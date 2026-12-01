@@ -151,6 +151,8 @@ func TestE0302_NoConversion(t *testing.T) {
 		{"int from bool", "F(b: bool): int {\n\treturn int(b)\n}\n", "E0302@2:9"},
 		{"int from str", "F(s: str): int {\n\treturn int(s)\n}\n", "E0302@2:9"},
 		{"reference", "F(r: &int): int {\n\treturn int(r)\n}\n", "E0302@2:9"},
+		{"payload enum to tag", "enum Op: u8 {\n\tImm(v: i32)\n\tAdd\n}\n\nF(op: Op): u8 {\n\treturn u8(op)\n}\n", "E0302@7:9"},
+		{"payload enum Cast from tag", "enum Op: u8 {\n\tImm(v: i32)\n\tAdd\n}\n\nF(x: u8): Op {\n\treturn Cast[Op](x)\n}\n", "E0302@7:9"},
 	})
 }
 

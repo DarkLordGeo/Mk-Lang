@@ -70,7 +70,7 @@ func (g *packGen) makeDIType(t types.TypeID) llvm.MD {
 			}
 		})
 	case types.KOptional:
-		if types.NicheOptional(g.tt.Kind(ty.Elem)) {
+		if types.NicheWord(g.tt.Kind(ty.Elem)) {
 			// ?&T, ?mut T, ?fn: one pointer word, null for none.
 			if et := g.tt.Get(ty.Elem); et.Kind == types.KFn {
 				return g.diFnPointer(t, et.Fn)

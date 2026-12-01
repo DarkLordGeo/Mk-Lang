@@ -485,13 +485,19 @@ func (u *unit) castable(t types.TypeID) bool {
 	return u.isNum(t) || t == types.Char || u.reprEnum(t) != types.NoType
 }
 
-// reprEnum is the declared representation of an enum, NoType otherwise.
+// reprEnum is the declared representation of a payload-free enum, NoType
+// otherwise (payload enums do not convert to or from integers).
 func (u *unit) reprEnum(t types.TypeID) types.TypeID {
 	ty := u.tab.Get(t)
 	if ty.Kind != types.KNamed {
 		return types.NoType
 	}
 	if d, ok := u.c.cfg.Items.Get(ty.Item).Decl.(*types.EnumDecl); ok {
+		for _, v := range d.Variants {
+			if len(v.Fields) > 0 {
+				return types.NoType
+			}
+		}
 		return d.Tag
 	}
 	return types.NoType

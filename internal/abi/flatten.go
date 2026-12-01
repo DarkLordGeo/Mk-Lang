@@ -73,20 +73,29 @@ func (v *view) scalarOf(t types.TypeID) (scalar, bool) {
 	case types.KRef, types.KMut, types.KRawPtr, types.KFn:
 		return scalar{class: leafPtr, size: uint64(v.target.PointerBytes)}, true
 	case types.KOptional:
-		if types.NicheOptional(v.tt.Kind(ty.Elem)) {
+		if types.NicheWord(v.tt.Kind(ty.Elem)) {
 			return scalar{class: leafPtr, size: uint64(v.target.PointerBytes)}, true
 		}
 	case types.KNamed:
-		return v.plainEnum(t, ty)
+		return v.enumScalar(t, ty)
 	}
 	return scalar{}, false
 }
 
-// plainEnum is the tag scalar of a payload-free enum (its layout is an
-// integer tag), signed when its declared tag type is.
-func (v *view) plainEnum(t types.TypeID, ty *types.Type) (scalar, bool) {
+// enumScalar is the tag scalar of a payload-free enum (signed when its
+// declared tag type is) or the pointer scalar of an 8-byte 2-variant niche enum.
+func (v *view) enumScalar(t types.TypeID, ty *types.Type) (scalar, bool) {
 	l := v.layoutOf(t)
-	if !l.HasTag || l.Tag.Niche || l.Tag.Offset != 0 || len(l.Fields) != 0 || l.Shape.Size != uint64(l.Tag.Size) {
+	if !l.HasTag {
+		return scalar{}, false
+	}
+	if l.Tag.Niche {
+		if l.Shape.Size == uint64(v.target.PointerBytes) {
+			return scalar{class: leafPtr, size: l.Shape.Size}, true
+		}
+		return scalar{}, false
+	}
+	if l.Tag.Offset != 0 || len(l.Fields) != 0 || l.Shape.Size != uint64(l.Tag.Size) {
 		return scalar{}, false
 	}
 	for _, vr := range l.Variants {
@@ -189,12 +198,10 @@ func (v *view) walk(f *flat, t types.TypeID, base uint64) {
 	if !l.HasTag {
 		return
 	}
-	cls := leafInt
-	if l.Tag.Niche {
-		cls = leafPtr
+	if !l.Tag.Niche {
+		v.checkAligned(f, base+l.Tag.Offset, uint32(l.Tag.Size))
+		f.leaves = append(f.leaves, leaf{off: base + l.Tag.Offset, size: uint64(l.Tag.Size), class: leafInt})
 	}
-	v.checkAligned(f, base+l.Tag.Offset, uint32(l.Tag.Size))
-	f.leaves = append(f.leaves, leaf{off: base + l.Tag.Offset, size: uint64(l.Tag.Size), class: cls})
 	for _, vr := range l.Variants {
 		for _, fl := range vr.Fields {
 			v.field(f, fl, base)

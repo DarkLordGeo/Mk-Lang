@@ -223,7 +223,7 @@ func (g *packGen) ptrLeafAt(t types.TypeID, off uint64) bool {
 	}
 	l := g.layout(t)
 	if l.HasTag {
-		return false
+		return l.Tag.Niche && off == l.Tag.Offset
 	}
 	for _, f := range l.Fields {
 		fs, _ := g.sizeAlign(f.Type)

@@ -318,9 +318,16 @@ func shiftAmount(b wi, in intInfo) (struct{ lo, hi uint }, bool) {
 	return k, true
 }
 
-// divRange is a / b truncated, for a divisor range of one sign (zero traps).
+// divRange is a / b truncated, for a divisor range >= 1 (zero traps).
 func divRange(a, b wi) (wi, bool) {
-	if b.lo.cmp(wInt(1)) < 0 || b.hi.hi != 0 || a.lo.hi != a.lo.hi>>63 || a.hi.hi != a.hi.hi>>63 {
+	if b.lo.cmp(wInt(1)) < 0 || b.hi.hi != 0 {
+		return wi{}, false
+	}
+	if !a.lo.neg0() && a.lo.hi == 0 && a.hi.hi == 0 {
+		// Non-negative 64-bit unsigned/signed bounds: a/b grows with a and falls with b.
+		return wi{wUint(a.lo.lo / b.hi.lo), wUint(a.hi.lo / b.lo.lo)}, true
+	}
+	if a.lo.hi != a.lo.hi>>63 || a.hi.hi != a.hi.hi>>63 {
 		return wi{}, false
 	}
 	// b >= 1 and every bound fits 64 bits signed: a/b is monotone in a, and

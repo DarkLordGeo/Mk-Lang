@@ -113,6 +113,9 @@ type Machine struct {
 	held *moduleSlots
 	// scratch is the evaluation's buffer for building aggregates.
 	scratch uint32
+	// emptyAlloc is a shared zero-byte live allocOwn allocation so empty
+	// static slices/strings keep a non-null pointer word in niche carriers.
+	emptyAlloc uint32
 	// keyBuf is a reusable byte buffer.
 	keyBuf []byte
 	// entering is the item whose body is being prepared and has no frame

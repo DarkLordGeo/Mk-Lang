@@ -227,7 +227,7 @@ func TestNoDuplicateEmitters(t *testing.T) {
 	})
 	t.Run("parser recovery", func(t *testing.T) {
 		w := newWorld(t, true)
-		b := w.add("m", opt{parseErrors: true}, "packed(3) struct P {\n\ta: u8\n}\n\nF(p: *int) {\n\tunsafe \"\" {\n\t\tx := *p\n\t}\n}\n\ninterface I {\n\tM(&self, n: int)\n\t\trequires n > 0\n}\n\nenum E: u8 {\n\tA(x: int)\n}\n")
+		b := w.add("m", opt{parseErrors: true}, "packed(3) struct P {\n\ta: u8\n}\n\nF(p: *int) {\n\tunsafe \"\" {\n\t\tx := *p\n\t}\n}\n\ninterface I {\n\tM(&self, n: int)\n\t\trequires n > 0\n}\n\nenum E {\n\tA(x: int) = 1\n}\n")
 		var ds []*diag.Diagnostic
 		ds = append(ds, b.m.Diags...)
 		ds = append(ds, b.bodyDiags(t)...)

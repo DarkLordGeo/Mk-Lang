@@ -411,3 +411,208 @@ func TestStaticELFNoInterp(t *testing.T) {
 		f.Close()
 	}
 }
+
+// TestPayloadEnumTagsAndNichesNative compiles and executes programs using
+// explicit integer tags on payload enums (u8, i8, u64), niche-packed ?str and
+// ?[]u8, and 2-variant non-null carrier enums (8B &int and 16B str).
+func TestPayloadEnumTagsAndNichesNative(t *testing.T) {
+	e := newTestEnv()
+	// Const string "hello" (5 bytes).
+	arr5 := e.tt.Array(types.ConstArg{Kind: types.CAValue, Value: e.intConst(types.Int, 5)}, types.U8)
+	helloData := e.consts.Intern(types.ConstValue{Type: arr5, Align: 1, Bytes: []byte("hello")})
+	helloBytes := make([]byte, 16)
+	types.StoreUint(helloBytes[8:], 8, 5)
+	helloConst := e.consts.Intern(types.ConstValue{Type: types.Str, Align: 8, Bytes: helloBytes,
+		Relocs: []types.Reloc{{Offset: 0, Kind: types.RelocData, Data: helloData}}})
+
+	// enum OpI8: i8 { Neg = -2 (0xfe), Imm(v: i32) = 5 }
+	opI8 := e.enumT("OpI8", types.I8, []uint64{0xfe, 5}, nil, []types.TypeID{types.I32})
+	// enum OpU64: u64 { Large = 1<<40, Pair(a: i64) }
+	opU64 := e.enumT("OpU64", types.U64, []uint64{1 << 40, (1 << 40) + 1}, nil, []types.TypeID{types.I64})
+	// 2-variant 16B niche enum: enum MaybeStr { Some(s: str) = 10, None = 7 }
+	maybeStr := e.enumT("MaybeStr", types.NoType, []uint64{10, 7}, []types.TypeID{types.Str}, nil)
+	// 2-variant 8B niche enum: enum MaybePtr { None, Ref(r: &i64) }
+	refI64 := e.tt.Ref(types.I64)
+	maybePtr := e.enumT("MaybePtr", types.NoType, []uint64{0, 1}, nil, []types.TypeID{refI64})
+	optStr := e.tt.Optional(types.Str)
+
+	// FnTaggedI8(sel: i64): i64
+	fI8 := e.body(e.fn("FnTaggedI8", []types.TypeID{types.I64}, types.I64, 0))
+	vI8, dI8, cI8 := fI8.local(opI8), fI8.local(types.U64), fI8.local(types.Bool)
+	fI8.assign(place(cI8), bin(mir.Eq, mir.Copy(place(1)), mir.Imm(types.I64, 0)), fI8.at(1, 1))
+	i8a, i8b, i8j := fI8.newBlock(), fI8.newBlock(), fI8.newBlock()
+	fI8.term(mir.Terminator{Kind: mir.TermSwitch, On: mir.Copy(place(cI8)), Cases: fI8.b.AddCases(mir.SwitchCase{Value: 1, Target: i8a}), Default: i8b})
+	fI8.cur = i8a
+	fI8.assign(place(vI8), mir.Rvalue{Kind: mir.RvAggregate, Agg: mir.AggEnum, Item: e.tt.Get(opI8).Item, Variant: 0}, fI8.at(2, 1))
+	fI8.term(mir.Terminator{Kind: mir.TermGoto, Target: i8j})
+	fI8.cur = i8b
+	fI8.assign(place(vI8), mir.Rvalue{Kind: mir.RvAggregate, Agg: mir.AggEnum, Item: e.tt.Get(opI8).Item, Variant: 1, Ops: fI8.b.AddOperands(mir.Imm(types.I32, 33))}, fI8.at(3, 1))
+	fI8.term(mir.Terminator{Kind: mir.TermGoto, Target: i8j})
+	fI8.cur = i8j
+	fI8.assign(place(dI8), mir.Rvalue{Kind: mir.RvDiscriminant, Place: place(vI8)}, fI8.at(4, 1))
+	m0, m1, mb := fI8.newBlock(), fI8.newBlock(), fI8.newBlock()
+	fI8.term(mir.Terminator{Kind: mir.TermSwitch, On: mir.Copy(place(dI8)), Cases: fI8.b.AddCases(mir.SwitchCase{Value: 0xfe, Target: m0}, mir.SwitchCase{Value: 5, Target: m1}), Default: mb})
+	fI8.cur = m0
+	fI8.assign(place(0), use(mir.Imm(types.I64, 254)), fI8.at(5, 1))
+	fI8.ret(fI8.at(5, 1))
+	fI8.cur = m1
+	pv := fI8.local(types.I64)
+	fI8.assign(place(pv), mir.Rvalue{Kind: mir.RvCast, Cast: mir.CastLossless, Type: types.I64,
+		A: mir.Copy(fI8.b.Place(vI8, mir.Projection{Kind: mir.ProjDowncast, Sel: mir.SelEnum, A: 1, Type: opI8}, mir.Projection{Kind: mir.ProjField, A: 0, Type: types.I32}))}, fI8.at(6, 1))
+	fI8.assign(place(0), bin(mir.AddWrap, mir.Copy(place(pv)), mir.Imm(types.I64, 5)), fI8.at(6, 1))
+	fI8.ret(fI8.at(6, 1))
+	fI8.cur = mb
+	fI8.term(mir.Terminator{Kind: mir.TermPanic, Panic: types.PanicEnumTag})
+
+	// FnTaggedU64(): i64 -> constructs variant 1 (1<<40 + 1, payload 9), returns 9 + 1 = 10
+	fU64 := e.body(e.fn("FnTaggedU64", nil, types.I64, 0))
+	vU64, dU64 := fU64.local(opU64), fU64.local(types.U64)
+	fU64.assign(place(vU64), mir.Rvalue{Kind: mir.RvAggregate, Agg: mir.AggEnum, Item: e.tt.Get(opU64).Item, Variant: 1, Ops: fU64.b.AddOperands(mir.Imm(types.I64, 9))}, fU64.at(10, 1))
+	fU64.assign(place(dU64), mir.Rvalue{Kind: mir.RvDiscriminant, Place: place(vU64)}, fU64.at(11, 1))
+	u0, u1 := fU64.newBlock(), fU64.newBlock()
+	fU64.term(mir.Terminator{Kind: mir.TermSwitch, On: mir.Copy(place(dU64)), Cases: fU64.b.AddCases(mir.SwitchCase{Value: (1 << 40) + 1, Target: u1}), Default: u0})
+	fU64.cur = u1
+	fU64.assign(place(0), bin(mir.AddWrap, mir.Copy(fU64.b.Place(vU64, mir.Projection{Kind: mir.ProjDowncast, Sel: mir.SelEnum, A: 1, Type: opU64}, mir.Projection{Kind: mir.ProjField, A: 0, Type: types.I64})), mir.Imm(types.I64, 1)), fU64.at(12, 1))
+	fU64.ret(fU64.at(12, 1))
+	fU64.cur = u0
+	fU64.assign(place(0), use(mir.Imm(types.I64, ^uint64(0))), fU64.at(13, 1))
+	fU64.ret(fU64.at(13, 1))
+
+	// FnOptStr(some: i64): int -> 0 if none, 100 + len if some("hello")
+	fOS := e.body(e.fn("FnOptStr", []types.TypeID{types.I64}, types.Int, 0))
+	ov, od, oc := fOS.local(optStr), fOS.local(types.U64), fOS.local(types.Bool)
+	fOS.assign(place(oc), bin(mir.Eq, mir.Copy(place(1)), mir.Imm(types.I64, 0)), fOS.at(20, 1))
+	osa, osb, osj := fOS.newBlock(), fOS.newBlock(), fOS.newBlock()
+	fOS.term(mir.Terminator{Kind: mir.TermSwitch, On: mir.Copy(place(oc)), Cases: fOS.b.AddCases(mir.SwitchCase{Value: 1, Target: osa}), Default: osb})
+	fOS.cur = osa
+	fOS.assign(place(ov), mir.Rvalue{Kind: mir.RvAggregate, Agg: mir.AggNone, Type: optStr}, fOS.at(21, 1))
+	fOS.term(mir.Terminator{Kind: mir.TermGoto, Target: osj})
+	fOS.cur = osb
+	fOS.assign(place(ov), mir.Rvalue{Kind: mir.RvAggregate, Agg: mir.AggSome, Type: optStr, Ops: fOS.b.AddOperands(mir.Const(types.Str, helloConst))}, fOS.at(22, 1))
+	fOS.term(mir.Terminator{Kind: mir.TermGoto, Target: osj})
+	fOS.cur = osj
+	fOS.assign(place(od), mir.Rvalue{Kind: mir.RvDiscriminant, Place: place(ov)}, fOS.at(23, 1))
+	os0, os1 := fOS.newBlock(), fOS.newBlock()
+	fOS.term(mir.Terminator{Kind: mir.TermSwitch, On: mir.Copy(place(od)), Cases: fOS.b.AddCases(mir.SwitchCase{Value: 1, Target: os1}), Default: os0})
+	fOS.cur = os0
+	fOS.assign(place(0), use(mir.Imm(types.Int, 0)), fOS.at(24, 1))
+	fOS.ret(fOS.at(24, 1))
+	fOS.cur = os1
+	sv := fOS.local(types.Str)
+	lv := fOS.local(types.Int)
+	fOS.assign(place(sv), use(mir.Copy(fOS.b.Place(ov, mir.Projection{Kind: mir.ProjDowncast, Sel: mir.SelSome, Type: optStr}, mir.Projection{Kind: mir.ProjField, A: 0, Type: types.Str}))), fOS.at(25, 1))
+	fOS.assign(place(lv), mir.Rvalue{Kind: mir.RvLen, Place: place(sv)}, fOS.at(25, 1))
+	fOS.assign(place(0), bin(mir.AddWrap, mir.Copy(place(lv)), mir.Imm(types.Int, 100)), fOS.at(25, 1))
+	fOS.ret(fOS.at(25, 1))
+
+	// FnMaybeStr(sel: i64): int -> 7 if None (Discr=7), 10 + len = 15 if Some("hello") (Discr=10)
+	fMS := e.body(e.fn("FnMaybeStr", []types.TypeID{types.I64}, types.Int, 0))
+	mv, md, mc := fMS.local(maybeStr), fMS.local(types.U64), fMS.local(types.Bool)
+	fMS.assign(place(mc), bin(mir.Eq, mir.Copy(place(1)), mir.Imm(types.I64, 0)), fMS.at(30, 1))
+	msa, msb, msj := fMS.newBlock(), fMS.newBlock(), fMS.newBlock()
+	fMS.term(mir.Terminator{Kind: mir.TermSwitch, On: mir.Copy(place(mc)), Cases: fMS.b.AddCases(mir.SwitchCase{Value: 1, Target: msa}), Default: msb})
+	fMS.cur = msa
+	fMS.assign(place(mv), mir.Rvalue{Kind: mir.RvAggregate, Agg: mir.AggEnum, Item: e.tt.Get(maybeStr).Item, Variant: 1}, fMS.at(31, 1))
+	fMS.term(mir.Terminator{Kind: mir.TermGoto, Target: msj})
+	fMS.cur = msb
+	fMS.assign(place(mv), mir.Rvalue{Kind: mir.RvAggregate, Agg: mir.AggEnum, Item: e.tt.Get(maybeStr).Item, Variant: 0, Ops: fMS.b.AddOperands(mir.Const(types.Str, helloConst))}, fMS.at(32, 1))
+	fMS.term(mir.Terminator{Kind: mir.TermGoto, Target: msj})
+	fMS.cur = msj
+	fMS.assign(place(md), mir.Rvalue{Kind: mir.RvDiscriminant, Place: place(mv)}, fMS.at(33, 1))
+	msE, msC, msBad := fMS.newBlock(), fMS.newBlock(), fMS.newBlock()
+	fMS.term(mir.Terminator{Kind: mir.TermSwitch, On: mir.Copy(place(md)), Cases: fMS.b.AddCases(mir.SwitchCase{Value: 7, Target: msE}, mir.SwitchCase{Value: 10, Target: msC}), Default: msBad})
+	fMS.cur = msE
+	fMS.assign(place(0), use(mir.Imm(types.Int, 7)), fMS.at(34, 1))
+	fMS.ret(fMS.at(34, 1))
+	fMS.cur = msC
+	msv, mlv := fMS.local(types.Str), fMS.local(types.Int)
+	fMS.assign(place(msv), use(mir.Copy(fMS.b.Place(mv, mir.Projection{Kind: mir.ProjDowncast, Sel: mir.SelEnum, A: 0, Type: maybeStr}, mir.Projection{Kind: mir.ProjField, A: 0, Type: types.Str}))), fMS.at(35, 1))
+	fMS.assign(place(mlv), mir.Rvalue{Kind: mir.RvLen, Place: place(msv)}, fMS.at(35, 1))
+	fMS.assign(place(0), bin(mir.AddWrap, mir.Copy(place(mlv)), mir.Imm(types.Int, 10)), fMS.at(35, 1))
+	fMS.ret(fMS.at(35, 1))
+	fMS.cur = msBad
+	fMS.term(mir.Terminator{Kind: mir.TermPanic, Panic: types.PanicEnumTag})
+
+	// FnMaybePtr(sel: i64): i64 -> 0 if None, 77 if Ref(&val)
+	fMP := e.body(e.fn("FnMaybePtr", []types.TypeID{types.I64}, types.I64, 0))
+	val, rv, mpv, mpd, mpc := fMP.local(types.I64), fMP.local(refI64), fMP.local(maybePtr), fMP.local(types.U64), fMP.local(types.Bool)
+	fMP.assign(place(val), use(mir.Imm(types.I64, 77)), fMP.at(40, 1))
+	fMP.assign(place(rv), mir.Rvalue{Kind: mir.RvRef, Borrow: mir.Shared, Place: place(val)}, fMP.at(40, 2))
+	fMP.assign(place(mpc), bin(mir.Eq, mir.Copy(place(1)), mir.Imm(types.I64, 0)), fMP.at(41, 1))
+	mpa, mpb, mpj := fMP.newBlock(), fMP.newBlock(), fMP.newBlock()
+	fMP.term(mir.Terminator{Kind: mir.TermSwitch, On: mir.Copy(place(mpc)), Cases: fMP.b.AddCases(mir.SwitchCase{Value: 1, Target: mpa}), Default: mpb})
+	fMP.cur = mpa
+	fMP.assign(place(mpv), mir.Rvalue{Kind: mir.RvAggregate, Agg: mir.AggEnum, Item: e.tt.Get(maybePtr).Item, Variant: 0}, fMP.at(42, 1))
+	fMP.term(mir.Terminator{Kind: mir.TermGoto, Target: mpj})
+	fMP.cur = mpb
+	fMP.assign(place(mpv), mir.Rvalue{Kind: mir.RvAggregate, Agg: mir.AggEnum, Item: e.tt.Get(maybePtr).Item, Variant: 1, Ops: fMP.b.AddOperands(mir.Copy(place(rv)))}, fMP.at(43, 1))
+	fMP.term(mir.Terminator{Kind: mir.TermGoto, Target: mpj})
+	fMP.cur = mpj
+	fMP.assign(place(mpd), mir.Rvalue{Kind: mir.RvDiscriminant, Place: place(mpv)}, fMP.at(44, 1))
+	mp0, mp1 := fMP.newBlock(), fMP.newBlock()
+	fMP.term(mir.Terminator{Kind: mir.TermSwitch, On: mir.Copy(place(mpd)), Cases: fMP.b.AddCases(mir.SwitchCase{Value: 1, Target: mp1}), Default: mp0})
+	fMP.cur = mp0
+	fMP.assign(place(0), use(mir.Imm(types.I64, 0)), fMP.at(45, 1))
+	fMP.ret(fMP.at(45, 1))
+	fMP.cur = mp1
+	fMP.assign(place(0), use(mir.Copy(fMP.b.Place(mpv,
+		mir.Projection{Kind: mir.ProjDowncast, Sel: mir.SelEnum, A: 1, Type: maybePtr},
+		mir.Projection{Kind: mir.ProjField, A: 0, Type: refI64},
+		mir.Projection{Kind: mir.ProjDeref, Type: types.I64}))), fMP.at(46, 1))
+	fMP.ret(fMP.at(46, 1))
+
+	bodies := []*mir.Body{fI8.b, fU64.b, fOS.b, fMS.b, fMP.b}
+	ll := emit(t, e, unitOf(e, bodies), types.X86_64Linux, types.Release)
+	// Verify tag widths and niche codegen in IR:
+	if fn := fnText(ll, "mk.main.FnTaggedI8"); !strings.Contains(fn, "load i8") || !strings.Contains(fn, "store i8 ") {
+		t.Errorf("FnTaggedI8 missing i8 tag load/store:\n%s", fn)
+	}
+	if fn := fnText(ll, "mk.main.FnTaggedU64"); !strings.Contains(fn, "store i64 ") || !strings.Contains(fn, "load i64") {
+		t.Errorf("FnTaggedU64 missing i64 tag store/load:\n%s", fn)
+	}
+	if fn := fnText(ll, "mk.main.FnMaybeStr"); !strings.Contains(fn, "icmp ne ptr") || !strings.Contains(fn, "select i1") {
+		t.Errorf("FnMaybeStr missing niche ptr compare + select:\n%s", fn)
+	}
+
+	const extraDecls = `
+declare i64 @mk.main.FnTaggedI8(i64)
+declare i64 @mk.main.FnTaggedU64()
+declare i64 @mk.main.FnOptStr(i64)
+declare i64 @mk.main.FnMaybeStr(i64)
+declare i64 @mk.main.FnMaybePtr(i64)
+`
+	body := pn(0, "@mk.main.FnTaggedI8(i64 0)") + pn(1, "@mk.main.FnTaggedI8(i64 1)") +
+		pn(2, "@mk.main.FnTaggedU64()") + pn(3, "@mk.main.FnOptStr(i64 0)") + pn(4, "@mk.main.FnOptStr(i64 1)") +
+		pn(5, "@mk.main.FnMaybeStr(i64 0)") + pn(6, "@mk.main.FnMaybeStr(i64 1)") +
+		pn(7, "@mk.main.FnMaybePtr(i64 0)") + pn(8, "@mk.main.FnMaybePtr(i64 1)")
+	want := "254\n38\n10\n0\n105\n7\n15\n0\n77\n"
+
+	for _, target := range runTargets {
+		for _, opt := range []string{"-O0", "-O2"} {
+			t.Run(target.Name+opt, func(t *testing.T) {
+				if _, why := hostRunner(target); why != "" {
+					skipRunner(t, why)
+				}
+				llT := emit(t, e, unitOf(e, bodies), target, map[string]types.Profile{"-O0": types.Dev, "-O2": types.Release}[opt])
+				dir := t.TempDir()
+				osIR, kernel := harnessOS(target)
+				h := osIR + harnessRT + runDecls + extraDecls + `
+define void @"mk.std.task.Start"(ptr %sp) noreturn nounwind {
+` + body + `
+  call void @h_exit(i32 0)
+  unreachable
+}
+`
+				objs := []string{
+					clangC(t, target, dir, "support", supportLL(t, target), "-O2"),
+					clangC(t, target, dir, "pack", llT, opt),
+					clangC(t, target, dir, "harness", h, "-O0"),
+				}
+				out, code := runExe(t, target, linkExe(t, target, dir, objs, linkOpts{kernel: kernel, release: opt == "-O2"}), "")
+				if code != 0 || out != want {
+					t.Fatalf("exit %d, output:\n%s\nwant:\n%s", code, out, want)
+				}
+			})
+		}
+	}
+}

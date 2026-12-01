@@ -158,20 +158,28 @@ type FieldLayout struct {
 	Type   TypeID
 }
 
-// TagLayout is where a tagged type keeps its tag. A niche tag is the pointer
-// word of ?&T, ?mut T or ?fn, where none is zero; every other ?T, ?str and ?[]T
-// included, is {u8 some, T value}. NicheOptional is the one predicate for it.
+// TagLayout is where a tagged type keeps its tag. A niche tag is the non-null
+// pointer word at Offset (of Size pointer bytes) of ?&T, ?mut T, ?fn, ?str,
+// ?[]T, ?mut []T, or a 2-variant enum with one empty variant and one of those
+// carrier types, where the empty variant is null (zero) and the non-empty
+// variant holds the carrier value.
 type TagLayout struct {
 	Offset uint64
 	Size   uint8
 	Niche  bool
 }
 
-// NicheOptional reports whether ?T with an element of kind elem is one pointer
-// word whose zero is none: exactly &T, mut T and fn. Raw pointers may be null,
-// and str and slices are two words, so their optionals carry a some byte.
-// check, eval, codegen and abi all read this.
-func NicheOptional(elem TypeKind) bool { return elem == KRef || elem == KMut || elem == KFn }
+// NicheWord reports whether an element of kind elem packs a single pointer
+// word (?&T, ?mut T, ?fn) with zero as none.
+func NicheWord(elem TypeKind) bool { return elem == KRef || elem == KMut || elem == KFn }
+
+// NicheOptional reports whether ?T with an element of kind elem (or a
+// 2-variant enum with one empty variant and one carrier field of kind elem)
+// packs with a non-null pointer niche: &T, mut T, fn (8 bytes) and str, []T,
+// mut []T (16 bytes, data pointer at offset 0).
+func NicheOptional(elem TypeKind) bool {
+	return NicheWord(elem) || elem == KStr || elem == KSlice || elem == KMutSlice
+}
 
 // EnumTagBytes is the tag width of an enum with no declared tag type and
 // these logical discriminants: the smallest of 1, 2 and 4 bytes that holds
@@ -209,6 +217,22 @@ type Layout struct {
 	HasTag   bool
 	Tag      TagLayout
 	Variants []VariantLayout
+}
+
+// NicheVariants returns the variant indices (empty, carrier) of a 2-variant
+// niche-packed layout (?T or 2-variant non-null carrier enum), or false.
+func (l Layout) NicheVariants() (empty, carrier int, ok bool) {
+	if !l.HasTag || !l.Tag.Niche || len(l.Variants) != 2 {
+		return 0, 0, false
+	}
+	a, b := len(l.Variants[0].Fields), len(l.Variants[1].Fields)
+	switch {
+	case a == 0 && b == 1:
+		return 0, 1, true
+	case a == 1 && b == 0:
+		return 1, 0, true
+	}
+	return 0, 0, false
 }
 
 // ShapeTermKind tags a ShapeTerm.

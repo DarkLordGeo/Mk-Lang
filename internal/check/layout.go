@@ -273,13 +273,23 @@ func (w *layoutWalk) structOf(fts []types.TypeID, packed uint32, base uint64) (t
 	return l, cyc
 }
 
-// optional is ?T: one pointer for a niche element, else {u8 some, T}.
+// ptrBytes is the target's pointer width in bytes (defaulting to 8 when unset).
+func (w *layoutWalk) ptrBytes() uint64 {
+	if p := uint64(w.c.cfg.Target.PointerBytes); p != 0 {
+		return p
+	}
+	return 8
+}
+
+// optional is ?T: non-null carrier types (?&T, ?mut T, ?fn, ?str, ?[]T,
+// ?mut []T) pack in the carrier's bytes with a null pointer niche at
+// offset 0; every other ?T is {u8 some, T}.
 func (w *layoutWalk) optional(elem types.TypeID) (types.Layout, bool) {
 	e, cyc := w.layout(elem)
 	ek := w.c.cfg.Types.Kind(elem)
 	if types.NicheOptional(ek) {
 		return types.Layout{Shape: types.Shape{Size: e.Shape.Size, Align: e.Shape.Align}, HasTag: true,
-			Tag:      types.TagLayout{Offset: 0, Size: uint8(e.Shape.Size), Niche: true},
+			Tag:      types.TagLayout{Offset: 0, Size: uint8(w.ptrBytes()), Niche: true},
 			Variants: []types.VariantLayout{{Discr: 0}, {Discr: 1, Fields: []types.FieldLayout{{Offset: 0, Type: elem}}}}}, cyc
 	}
 	a := max(e.Shape.Align, 1)
@@ -380,12 +390,40 @@ func (w *layoutWalk) taggedUnion(tagSize uint8, own bool, each func(yield func(u
 	return out, cyc
 }
 
-// enum is a payload-free enum (the tag alone) or {tag, union}; the tag is
-// the declared type, else the smallest of u8, u16, u32 that holds every
-// discriminant.
+// enum is a payload-free enum (the tag alone), a 2-variant niche enum (one
+// empty variant and one single-field non-null carrier, with no declared tag
+// type, packed in the carrier's 8 or 16 bytes), or {tag, union}. The tag
+// width is the declared type's width, else the smallest of u8, u16, u32.
 func (w *layoutWalk) enum(d *types.EnumDecl, args []types.GenericArg) (types.Layout, bool) {
 	c := w.c
-	tagSize := c.enumTagBytes(d)
+	if d.Tag == types.NoType && len(d.Variants) == 2 {
+		v0, v1 := len(d.Variants[0].Fields), len(d.Variants[1].Fields)
+		emptyIdx, carryIdx := -1, -1
+		if v0 == 0 && v1 == 1 {
+			emptyIdx, carryIdx = 0, 1
+		} else if v0 == 1 && v1 == 0 {
+			emptyIdx, carryIdx = 1, 0
+		}
+		if carryIdx >= 0 {
+			ft := c.subst(d.Variants[carryIdx].Fields[0].Type, args, types.NoType)
+			if types.NicheOptional(c.cfg.Types.Kind(ft)) {
+				el, cyc := w.layout(ft)
+				vs := make([]types.VariantLayout, 2)
+				vs[emptyIdx] = types.VariantLayout{Discr: d.Variants[emptyIdx].Discr}
+				vs[carryIdx] = types.VariantLayout{Discr: d.Variants[carryIdx].Discr, Fields: []types.FieldLayout{{Offset: 0, Type: ft}}}
+				return types.Layout{Shape: types.Shape{Size: el.Shape.Size, Align: el.Shape.Align}, HasTag: true,
+					Tag:      types.TagLayout{Offset: 0, Size: uint8(w.ptrBytes()), Niche: true},
+					Variants: vs}, cyc
+			}
+		}
+	}
+	var tagSize uint8
+	if d.Tag != types.NoType {
+		tl, _ := w.layout(d.Tag)
+		tagSize = uint8(tl.Shape.Size)
+	} else {
+		tagSize = c.enumTagBytes(d)
+	}
 	return w.taggedUnion(tagSize, false, func(yield func(uint64, []types.TypeID)) {
 		for _, v := range d.Variants {
 			fts := make([]types.TypeID, len(v.Fields))

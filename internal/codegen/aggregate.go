@@ -41,7 +41,16 @@ func (fg *fnGen) aggregate(p mir.Place, dt types.TypeID, rv *mir.Rvalue) {
 		var v llvm.Value
 		switch rv.Agg {
 		case mir.AggEnum:
-			v = m.ConstInt(dr.ssa, g.layout(dt).Variants[rv.Variant].Discr)
+			l := g.layout(dt)
+			if l.HasTag && l.Tag.Niche {
+				if len(vals) == 0 {
+					v = m.Null()
+				} else {
+					v = vals[0].v
+				}
+				break
+			}
+			v = m.ConstInt(dr.ssa, l.Variants[rv.Variant].Discr)
 		case mir.AggSome:
 			v = vals[0].v
 		case mir.AggNone:
@@ -75,7 +84,16 @@ func (fg *fnGen) aggregate(p mir.Place, dt types.TypeID, rv *mir.Rvalue) {
 	case mir.AggStruct, mir.AggRecord:
 		putFields(g.layout(dt).Fields, vals)
 	case mir.AggEnum:
-		v := g.layout(dt).Variants[rv.Variant]
+		l := g.layout(dt)
+		v := l.Variants[rv.Variant]
+		if l.Tag.Niche {
+			if len(v.Fields) == 0 {
+				fg.memset(d, 0, l.Shape.Size)
+			} else {
+				putFields(v.Fields, vals)
+			}
+			break
+		}
 		tag(v.Discr)
 		putFields(v.Fields, vals)
 	case mir.AggError:
@@ -87,10 +105,17 @@ func (fg *fnGen) aggregate(p mir.Place, dt types.TypeID, rv *mir.Rvalue) {
 			fg.store(at(uint64(i)*es), v)
 		}
 	case mir.AggSome:
-		tag(1)
+		if !g.layout(dt).Tag.Niche {
+			tag(1)
+		}
 		putFields(g.variant(dt, 1).Fields, vals)
 	case mir.AggNone:
-		tag(0)
+		l := g.layout(dt)
+		if l.Tag.Niche {
+			fg.memset(d, 0, l.Shape.Size)
+		} else {
+			tag(0)
+		}
 	case mir.AggOk:
 		tag(0)
 		if len(vals) > 0 {

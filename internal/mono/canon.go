@@ -390,7 +390,13 @@ func (bl *builder) foldAggregate(b *mir.Body, rv *mir.Rvalue, t types.TypeID) (m
 		if rv.Ops.Len != 0 || int(rv.Variant) >= len(l.Variants) || len(l.Variants[rv.Variant].Fields) != 0 {
 			return mir.Operand{}, false
 		}
-		if !l.HasTag || l.Tag.Niche || l.Tag.Offset+uint64(l.Tag.Size) > uint64(len(out)) {
+		if !l.HasTag {
+			return mir.Operand{}, false
+		}
+		if l.Tag.Niche {
+			break // empty variant of a niche enum is all-zero bytes (null)
+		}
+		if l.Tag.Offset+uint64(l.Tag.Size) > uint64(len(out)) {
 			return mir.Operand{}, false
 		}
 		d := l.Variants[rv.Variant].Discr

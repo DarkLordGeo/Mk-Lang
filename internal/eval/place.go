@@ -290,7 +290,14 @@ func (m *Machine) tagAt(cur loc, l *types.Layout) uint64 {
 	}
 	al := m.mem.access(cur.a, cur.off+uint32(l.Tag.Offset), uint64(l.Tag.Size), false)
 	if l.Tag.Niche {
-		if al.loadPtr(cur.off+uint32(l.Tag.Offset)) != 0 {
+		p := al.loadPtr(cur.off + uint32(l.Tag.Offset))
+		if empty, carry, ok := l.NicheVariants(); ok {
+			if p != 0 {
+				return l.Variants[carry].Discr
+			}
+			return l.Variants[empty].Discr
+		}
+		if p != 0 {
 			return 1
 		}
 		return 0

@@ -45,42 +45,44 @@ import (
 type rangeMut uint8
 
 const (
-	mutNone          rangeMut = iota
-	mutLtOffByOne             // a < b refines a <= b-2 instead of a <= b-1
-	mutMaskMinusOne           // x & m is [0, m-1]
-	mutAccumIter              // rule 8 counts one iteration fewer
-	mutContentStore           // the contents leave out the stores
-	mutTruncNoFit             // a narrowing Trunc refines its source without the fit test
-	mutShrLow                 // x >> k drops one from its upper bound
-	mutLenShort               // a length is one less than it is
-	mutSubLow                 // a checked a - b's least value is one more than it is
-	mutMulHigh                // a checked a * b's greatest value is one less than it is
-	mutZoneLeAsLt             // rule 10: a <= b gives a - b <= -1 in the zone
-	mutFlagFree               // rule 10: a signed index cast to uint is its value even when negative
-	mutLenEqShort             // rule 9: n := s.Len() is s's length minus one
-	mutSliceLenLong           // rule 9: xs[a..b] has b - a + 1 elements
-	mutSymNoKill              // rule 9: assigning a slice local keeps its length's facts
-	mutVarNoKill              // rule 10: assigning an unknown value keeps a variable's facts
-	mutCounterStep0           // rule 8: a counter step of 0 counts as an iteration
-	mutCounterAnyDef          // rule 8: a counter may have a definition that is no step
-	mutCounterWrap            // rule 8: a wrapping +% step counts as a step
-	mutZoneOff                // no wrong fact: the zone off, the tests' baseline for what it proves
-	mutWidenEvery             // no wrong fact: every edge into a widening point widens, not only retreating ones (the tests' baseline)
-	mutMulTrapHalf            // rule 4: a checked * that did not trap is at most MAX / 2
-	mutCountSetShort          // rule 11: Mask[T, N].CountSet() is at most N - 1
-	mutCountSetGen            // rule 11: CountSet with N no value (a generic body) is at most 32
-	mutBitsShort              // rule 11: raw.Popcount64, Ctz64 and Clz64 are at most 63
-	mutStepHigh               // rule 5: t = a + c refines a to one below t's upper bound less c
-	mutStepLow                // rule 5: t = a + c refines a to one above t's lower bound less c
-	mutStepSelf               // rule 5: i = i + c refines i through its own old value
-	mutStepWrap               // rule 5: a wrapping t = a +% c (a -% c) refines a
-	mutStepStale              // rule 5: t = a + c refines a after a was assigned again
-	mutStepSubSign            // rule 5: t = a - c refines a as if t = a + c
-	mutSplitStmt              // rule 12: a join whose other statements assign is split as if they did not
-	mutSplitFirst             // rule 12: a predecessor's kept state is its first, never updated
-	mutSplitNot               // rule 12: a negation in the chain is read as a copy
-	mutSplitFlip              // rule 12: each edge takes the predecessors' states for the other value
-	mutStepCMinusA            // rule 5: t = c - a refines a as if t = a - c
+	mutNone           rangeMut = iota
+	mutLtOffByOne              // a < b refines a <= b-2 instead of a <= b-1
+	mutMaskMinusOne            // x & m is [0, m-1]
+	mutAccumIter               // rule 8 counts one iteration fewer
+	mutContentStore            // the contents leave out the stores
+	mutTruncNoFit              // a narrowing Trunc refines its source without the fit test
+	mutShrLow                  // x >> k drops one from its upper bound
+	mutLenShort                // a length is one less than it is
+	mutSubLow                  // a checked a - b's least value is one more than it is
+	mutMulHigh                 // a checked a * b's greatest value is one less than it is
+	mutZoneLeAsLt              // rule 10: a <= b gives a - b <= -1 in the zone
+	mutFlagFree                // rule 10: a signed index cast to uint is its value even when negative
+	mutLenEqShort              // rule 9: n := s.Len() is s's length minus one
+	mutSliceLenLong            // rule 9: xs[a..b] has b - a + 1 elements
+	mutSymNoKill               // rule 9: assigning a slice local keeps its length's facts
+	mutVarNoKill               // rule 10: assigning an unknown value keeps a variable's facts
+	mutCounterStep0            // rule 8: a counter step of 0 counts as an iteration
+	mutCounterAnyDef           // rule 8: a counter may have a definition that is no step
+	mutCounterWrap             // rule 8: a wrapping +% step counts as a step
+	mutZoneOff                 // no wrong fact: the zone off, the tests' baseline for what it proves
+	mutWidenEvery              // no wrong fact: every edge into a widening point widens, not only retreating ones (the tests' baseline)
+	mutMulTrapHalf             // rule 4: a checked * that did not trap is at most MAX / 2
+	mutCountSetShort           // rule 11: Mask[T, N].CountSet() is at most N - 1
+	mutCountSetGen             // rule 11: CountSet with N no value (a generic body) is at most 32
+	mutBitsShort               // rule 11: raw.Popcount64, Ctz64 and Clz64 are at most 63
+	mutStepHigh                // rule 5: t = a + c refines a to one below t's upper bound less c
+	mutStepLow                 // rule 5: t = a + c refines a to one above t's lower bound less c
+	mutStepSelf                // rule 5: i = i + c refines i through its own old value
+	mutStepWrap                // rule 5: a wrapping t = a +% c (a -% c) refines a
+	mutStepStale               // rule 5: t = a + c refines a after a was assigned again
+	mutStepSubSign             // rule 5: t = a - c refines a as if t = a + c
+	mutSplitStmt               // rule 12: a join whose other statements assign is split as if they did not
+	mutSplitFirst              // rule 12: a predecessor's kept state is its first, never updated
+	mutSplitNot                // rule 12: a negation in the chain is read as a copy
+	mutSplitFlip               // rule 12: each edge takes the predecessors' states for the other value
+	mutStepCMinusA             // rule 5: t = c - a refines a as if t = a - c
+	mutDivOffByOne             // division-shrink loop bound: step count is one fewer
+	mutDivGuardBefore          // division-shrink loop bound: guard before shrink skips the extra exit iteration
 )
 
 // Limits of the pass: a body past them keeps every check.
@@ -136,15 +138,18 @@ type rangePass struct {
 
 	// One block's scratch: the defining statement of each tracked local in
 	// the block being run, and the versions its operands had then.
-	def     []int32
-	defA    []int32
-	defB    []int32
-	verA    []uint32
-	verB    []uint32
-	ver     []uint32
-	blk     mir.BlockID // the block run is in
-	failed  bool
-	widened bool // a join widened some bound in this solve
+	def        []int32
+	defA       []int32
+	defB       []int32
+	verA       []uint32
+	verB       []uint32
+	ver        []uint32
+	blk        mir.BlockID // the block run is in
+	hasDiv     bool        // body has an integer / or >> by an immediate >= 1
+	divClamped []bool      // per block: whether divClamp holds any bound
+	divClamp   []ival      // len(blocks) × n; ival{1, 0} where no clamp applies
+	failed     bool
+	widened    bool // a join widened some bound in this solve
 }
 
 // rangeCheck runs the analysis on b and rewrites what it proves; with fold
@@ -194,8 +199,16 @@ func (p *rangePass) analyse() ([][2]mir.BlockID, bool) {
 	// first round) and runs again, so the states the rewrite reads were
 	// computed under contents that hold every store.
 	for round := 0; ; round++ {
+		if p.divClamped != nil {
+			clear(p.divClamped)
+		}
 		if !p.solve() {
 			return nil, false
+		}
+		if p.hasDiv && p.widened && p.addDivClamps() {
+			if !p.solve() {
+				return nil, false
+			}
 		}
 		if !p.updateContents(round) {
 			break
@@ -356,6 +369,9 @@ func (p *rangePass) addressedLocals() []bool {
 			r := &s.Rvalue
 			if s.Kind == mir.StAssign && (r.Kind == mir.RvRef || r.Kind == mir.RvSlice) {
 				out[r.Place.Local] = true
+			}
+			if s.Kind == mir.StAssign && r.Kind == mir.RvBinary && (r.Bin == mir.Div || r.Bin == mir.Shr) && r.B.Kind == mir.OpImm {
+				p.hasDiv = true
 			}
 			// An asm output writes its place: never tracked. A "_"
 			// output has Out.Local NoLocal and writes nothing.
@@ -614,11 +630,13 @@ func (p *rangePass) solve() bool {
 					copy(dst, out)
 					copy(zdst, zout)
 					nreach[s] = true
+					p.clampDivState(s, dst)
 					return
 				}
 				for i := range dst {
 					dst[i] = joinI(dst[i], out[i])
 				}
+				p.clampDivState(s, dst)
 				if zs != nil {
 					zs.join(zdst, zout, false)
 				}
@@ -653,6 +671,46 @@ func joinI(a, b ival) ival {
 	return a
 }
 
+func meetI(a, b ival) ival {
+	if b.lo > a.lo {
+		a.lo = b.lo
+	}
+	if b.hi < a.hi {
+		a.hi = b.hi
+	}
+	return a
+}
+
+func (p *rangePass) clampDivAt(s mir.BlockID, i int, v ival) ival {
+	if p.divClamped == nil || !p.divClamped[s] {
+		return v
+	}
+	c := p.divClamp[int(s)*p.n+i]
+	if c.empty() {
+		return v
+	}
+	if vc := meetI(v, c); !vc.empty() {
+		return vc
+	}
+	return v
+}
+
+func (p *rangePass) clampDivState(s mir.BlockID, dst []ival) {
+	if p.divClamped == nil || !p.divClamped[s] {
+		return
+	}
+	base := int(s) * p.n
+	for i := range dst {
+		c := p.divClamp[base+i]
+		if c.empty() {
+			continue
+		}
+		if vc := meetI(dst[i], c); !vc.empty() {
+			dst[i] = vc
+		}
+	}
+}
+
 // join merges out into s's in-state, widening at a widening point after its
 // second visit; it reports a change. An interval widens only on a
 // retreating edge, the out of the block run (p.blk) at or after s in
@@ -674,6 +732,7 @@ func (p *rangePass) join(s mir.BlockID, out []ival, zout []int64, widen bool) bo
 	kept := p.splitAt != nil && p.splitAt[s] >= 0 && p.splitKeep(s, out, zout)
 	if !p.reached[s] {
 		copy(dst, out)
+		p.clampDivState(s, dst)
 		if zs != nil {
 			copy(zs.state(s), zout)
 		}
@@ -697,6 +756,10 @@ func (p *rangePass) join(s mir.BlockID, out []ival, zout []int64, widen bool) bo
 				v.hi = full.hi
 			}
 			p.widened = true
+		}
+		v = p.clampDivAt(s, i, v)
+		if v == dst[i] {
+			continue
 		}
 		dst[i] = v
 		changed = true

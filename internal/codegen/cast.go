@@ -242,9 +242,10 @@ func (fg *fnGen) floatFits(v llvm.Value, sr *repr, signed bool, upper float64) *
 	return conv
 }
 
-// discriminant is RvDiscriminant (u64): an enum's tag, ptr != null for a
-// niche optional, the some byte of another optional, the code of E!T or an
-// error-set value. The tag load carries !noundef only.
+// discriminant is RvDiscriminant (u64): an enum's tag, ptr != null (mapped to
+// empty/carrier discriminants) for a niche layout, the some byte of another
+// optional, or the code of E!T or an error-set value. The tag load carries
+// !noundef when non-niche.
 func (fg *fnGen) discriminant(p mir.Place) llvm.Value {
 	g, m := fg.g, fg.g.m
 	a, t := fg.readAddr(p)
@@ -256,7 +257,7 @@ func (fg *fnGen) discriminant(p mir.Place) llvm.Value {
 			return fg.cur.Cast(llvm.ZExt, fg.loadScalar(a, r, true), i64)
 		case sRaw:
 			pv := fg.cur.Load(m.Ptr(), a.v, a.align)
-			return fg.cur.Cast(llvm.ZExt, fg.cur.ICmp(llvm.INE, pv, m.Null()), i64)
+			return fg.nicheDiscr(g.layout(t), pv)
 		}
 		source.ICEf(fg.spanOf(fg.span), "codegen: discriminant of %s", g.tt.TypeString(t, nil))
 	}
@@ -265,8 +266,25 @@ func (fg *fnGen) discriminant(p mir.Place) llvm.Value {
 		source.ICEf(fg.spanOf(fg.span), "codegen: discriminant of %s, which has no tag", g.tt.TypeString(t, nil))
 	}
 	ta := addr{v: fg.gep(a.v, l.Tag.Offset), align: alignAt(a.align, l.Tag.Offset)}
+	if l.Tag.Niche {
+		pv := fg.cur.Load(m.Ptr(), ta.v, ta.align)
+		return fg.nicheDiscr(l, pv)
+	}
 	tv := fg.cur.Load(m.I(8*int(l.Tag.Size)), ta.v, ta.align, m.Metadata().NoUndef())
 	return fg.intTo(tv, false, i64)
+}
+
+func (fg *fnGen) nicheDiscr(l *types.Layout, pv llvm.Value) llvm.Value {
+	m := fg.g.m
+	i64 := m.I(64)
+	nz := fg.cur.ICmp(llvm.INE, pv, m.Null())
+	if empty, carry, ok := l.NicheVariants(); ok {
+		ed, cd := l.Variants[empty].Discr, l.Variants[carry].Discr
+		if ed != 0 || cd != 1 {
+			return fg.cur.Select(nz, m.ConstInt(i64, cd), m.ConstInt(i64, ed))
+		}
+	}
+	return fg.cur.Cast(llvm.ZExt, nz, i64)
 }
 
 // slice is RvSlice: the base's data pointer and length (an array's address

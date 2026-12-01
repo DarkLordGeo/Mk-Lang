@@ -97,7 +97,7 @@ func (m *Machine) GenDataFile(dst Value, r types.DataFile, path string) *types.E
 }
 
 func (m *Machine) putBytes(l loc, b []byte) {
-	var w uint64
+	w := m.emptyDataWord()
 	if len(b) > 0 {
 		a := m.mem.newAlloc(allocOwn, uint64(len(b)))
 		copy(m.mem.at(a).bytes, b)

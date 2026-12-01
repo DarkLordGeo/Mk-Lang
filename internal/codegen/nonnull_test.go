@@ -53,15 +53,21 @@ func TestNonnullConstRepairsEmptyViews(t *testing.T) {
 	sb := make([]byte, 24)
 	sb[0] = 5
 	emptyField := e.consts.Intern(types.ConstValue{Type: st, Align: 8, Bytes: sb})
-	// ?str none: all zero, and none's zero words are not views.
-	none := e.consts.Intern(types.ConstValue{Type: e.tt.Optional(types.Str), Align: 8, Bytes: make([]byte, 24)})
+	// ?str none: 16 bytes all zero, and none's zero words are not views.
+	noneStr := e.consts.Intern(types.ConstValue{Type: e.tt.Optional(types.Str), Align: 8, Bytes: make([]byte, 16)})
+	// ?i64 none: non-niche optional of 16 zero bytes.
+	noneI64 := e.consts.Intern(types.ConstValue{Type: e.tt.Optional(types.I64), Align: 8, Bytes: make([]byte, 16)})
+	// 2-variant niche enum None (16 zero bytes, custom Discr=5 on empty variant).
+	nicheEnum := e.enumT("NicheStr", types.NoType, []uint64{0, 5}, []types.TypeID{types.Str}, nil)
+	noneEnum := e.consts.Intern(types.ConstValue{Type: nicheEnum, Align: 8, Bytes: make([]byte, 16)})
 	// *u8 from raw.FromAddr(8): a raw pointer keeps its address.
 	raw := e.tt.RawPtr(types.U8)
 	rb := make([]byte, 8)
 	rb[0] = 8
 	rawAddr := e.consts.Intern(types.ConstValue{Type: raw, Align: 8, Bytes: rb})
 	ll, err := emitErr(e, constFn(e, "EmptyStr", types.Str, emptyStr), constFn(e, "EmptyInts", ints, emptyInts),
-		constFn(e, "EmptyField", st, emptyField), constFn(e, "None", e.tt.Optional(types.Str), none),
+		constFn(e, "EmptyField", st, emptyField), constFn(e, "NoneStr", e.tt.Optional(types.Str), noneStr),
+		constFn(e, "NoneI64", e.tt.Optional(types.I64), noneI64), constFn(e, "NoneEnum", nicheEnum, noneEnum),
 		constFn(e, "Raw", raw, rawAddr))
 	if err != nil {
 		t.Fatal(err)
@@ -71,14 +77,16 @@ func TestNonnullConstRepairsEmptyViews(t *testing.T) {
 		`c"\01\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00"`,                         // "": data 1 (str's alignment), length 0
 		`c"\08\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00"`,                         // []i64: data 8
 		`c"\05\00\00\00\00\00\00\00\01\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00"`, // S{5, ""}
-		`[24 x i8] zeroinitializer`,                                                   // ?str none, untouched
+		`[16 x i8] zeroinitializer`,                                                   // none / niche empty, untouched
 	} {
-		if !strings.Contains(cs, want) && !(strings.HasPrefix(want, "[24") && strings.Contains(cs, strings.Repeat(`\00`, 24))) {
+		if !strings.Contains(cs, want) && !(strings.HasPrefix(want, "[16") && strings.Contains(cs, strings.Repeat(`\00`, 16))) {
 			t.Errorf("no const %s in\n%s", want, cs)
 		}
 	}
-	if strings.Contains(cs, `c"`+strings.Repeat(`\00`, 16)+`"`) || strings.Contains(cs, `[16 x i8] zeroinitializer`) {
-		t.Errorf("a 16-byte all-zero view const is still emitted:\n%s", cs)
+	for _, fn := range []string{"mk.main.EmptyStr", "mk.main.EmptyInts"} {
+		if strings.Contains(fnText(ll, fn), "zeroinitializer") {
+			t.Errorf("%s references zeroinitializer:\n%s", fn, fnText(ll, fn))
+		}
 	}
 	if !strings.Contains(fnText(ll, "mk.main.Raw"), "inttoptr (i64 8 to ptr)") {
 		t.Errorf("Raw does not return address 8:\n%s", fnText(ll, "mk.main.Raw"))
@@ -96,6 +104,12 @@ func TestNonnullConstRefusesNullData(t *testing.T) {
 			b[8] = 3
 			return types.Str, e.consts.Intern(types.ConstValue{Type: types.Str, Align: 8, Bytes: b})
 		}, "non-empty str with a null data pointer"},
+		{"null ?str with non-zero len", func(e *testEnv) (types.TypeID, types.ConstID) {
+			b := make([]byte, 16)
+			b[8] = 2
+			ot := e.tt.Optional(types.Str)
+			return ot, e.consts.Intern(types.ConstValue{Type: ot, Align: 8, Bytes: b})
+		}, "null niche with non-zero length"},
 		{"null &i64", func(e *testEnv) (types.TypeID, types.ConstID) {
 			r := e.tt.Ref(types.I64)
 			return r, e.consts.Intern(types.ConstValue{Type: r, Align: 8, Bytes: make([]byte, 8)})

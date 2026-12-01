@@ -84,8 +84,8 @@ func TestLayoutMatchesArchitecture(t *testing.T) {
 				{"?fn", tab.Optional(tab.Fn(types.FnType{Result: types.Void})), 8, 8, nil},
 				{"?int", tab.Optional(types.Int), 16, 8, nil},
 				{"?u8", tab.Optional(types.U8), 2, 1, nil},
-				{"?str", tab.Optional(types.Str), 24, 8, nil},
-				{"?[]int", tab.Optional(tab.Slice(types.Int)), 24, 8, nil},
+				{"?str", tab.Optional(types.Str), 16, 8, nil},
+				{"?[]int", tab.Optional(tab.Slice(types.Int)), 16, 8, nil},
 				{"?*int", tab.Optional(tab.RawPtr(types.Int)), 16, 8, nil},
 				{"(b: u8, a: int)", rec, 16, 8, []uint64{0, 8}},
 				{"Mixed", h.named(mixed), 12, 4, []uint64{0, 4, 8}},
@@ -114,8 +114,75 @@ func TestLayoutMatchesArchitecture(t *testing.T) {
 			if l := h.c.Layout(tab.Optional(tab.Ref(types.Int))); !l.HasTag || !l.Tag.Niche || l.Tag.Size != 8 {
 				t.Errorf("?&int tag %+v, want niche of 8", l.Tag)
 			}
+			for _, nt := range []struct {
+				name string
+				elem types.TypeID
+				size uint64
+			}{
+				{"?mut int", tab.Mut(types.Int), 8},
+				{"?fn", tab.Fn(types.FnType{Result: types.Void}), 8},
+				{"?str", types.Str, 16},
+				{"?[]u8", tab.Slice(types.U8), 16},
+				{"?mut []u8", tab.MutSlice(types.U8), 16},
+			} {
+				l := h.c.Layout(tab.Optional(nt.elem))
+				if !l.HasTag || !l.Tag.Niche || l.Tag.Size != 8 || l.Shape.Size != nt.size || l.Shape.Align != 8 ||
+					len(l.Variants) != 2 || len(l.Variants[1].Fields) != 1 || l.Variants[1].Fields[0].Offset != 0 {
+					t.Errorf("%s: %+v", nt.name, l)
+				}
+			}
 			if l := h.c.Layout(tab.Optional(types.Int)); l.Tag.Niche || l.Tag.Size != 1 || l.Variants[1].Fields[0].Offset != 8 {
 				t.Errorf("?int: %+v", l)
+			}
+			// 2-variant niche enums (both variant orderings, 8B and 16B).
+			for _, nc := range []struct {
+				name string
+				elem types.TypeID
+				size uint64
+				rev  bool
+			}{
+				{"niche enum &int", tab.Ref(types.Int), 8, false},
+				{"niche enum str", types.Str, 16, false},
+				{"niche enum []u8 rev", tab.Slice(types.U8), 16, true},
+				{"niche enum mut []u8", tab.MutSlice(types.U8), 16, false},
+			} {
+				var fs [][]types.TypeID
+				emptyIdx, carryIdx := 0, 1
+				if nc.rev {
+					fs = [][]types.TypeID{{nc.elem}, nil}
+					emptyIdx, carryIdx = 1, 0
+				} else {
+					fs = [][]types.TypeID{nil, {nc.elem}}
+				}
+				ed := h.enum("NE_"+nc.name, fs...)
+				l := h.c.Layout(h.named(ed))
+				if !l.HasTag || !l.Tag.Niche || l.Tag.Size != 8 || l.Shape.Size != nc.size || l.Shape.Align != 8 ||
+					len(l.Variants[emptyIdx].Fields) != 0 || len(l.Variants[carryIdx].Fields) != 1 || l.Variants[carryIdx].Fields[0].Offset != 0 {
+					t.Errorf("%s: %+v", nc.name, l)
+				}
+			}
+			// Payload enum with explicit tag types keeps declared tag width.
+			for _, tc := range []struct {
+				name    string
+				tag     types.TypeID
+				tagSize uint8
+				size    uint64
+				align   uint32
+				off     uint64
+			}{
+				{"u8 payload", types.U8, 1, 8, 4, 4},
+				{"u16 payload", types.U16, 2, 8, 4, 4},
+				{"u32 payload", types.U32, 4, 8, 4, 4},
+				{"u64 payload", types.U64, 8, 16, 8, 8},
+				{"i8 payload", types.I8, 1, 8, 4, 4},
+				{"i64 payload", types.I64, 8, 16, 8, 8},
+			} {
+				id := h.enum("Tag_"+tc.name, []types.TypeID{types.I32}, nil)
+				h.items.Get(id).Decl.(*types.EnumDecl).Tag = tc.tag
+				l := h.c.Layout(h.named(id))
+				if l.Tag.Niche || l.Tag.Size != tc.tagSize || l.Shape.Size != tc.size || l.Shape.Align != tc.align || l.Variants[0].Fields[0].Offset != tc.off {
+					t.Errorf("%s: %+v", tc.name, l)
+				}
 			}
 			l := h.c.Layout(h.named(shape))
 			if l.Tag.Size != 1 || len(l.Variants) != 2 || l.Variants[0].Fields[0].Offset != 8 || l.Variants[1].Fields[0].Offset != 8 {
@@ -133,15 +200,14 @@ func TestLayoutMatchesArchitecture(t *testing.T) {
 }
 
 // evalTerm is a reference evaluation of a shape term's size and alignment
-// for given argument shapes: the arithmetic the shared layout function must
-// do, here only to pin check's Layout against the terms it
-// stores. Optionals over a parameter are never niche here (the term does
-// not say whether the argument is a pointer).
-func evalTerm(h *hand, t types.ShapeTerm, args []types.Shape) (size uint64, align uint32) {
+// for given argument shapes (and type kinds when argsTypes is non-nil): the
+// arithmetic the shared layout function must do, here only to pin check's
+// Layout against the terms it stores.
+func evalTerm(h *hand, t types.ShapeTerm, args []types.Shape, argTypes []types.TypeID) (size uint64, align uint32) {
 	strct := func(fs []types.ShapeTerm, packed uint32, base uint64) (uint64, uint32) {
 		off, a := base, uint32(1)
 		for _, f := range fs {
-			s, fa := evalTerm(h, f, args)
+			s, fa := evalTerm(h, f, args, argTypes)
 			if packed != 0 && fa > packed {
 				fa = packed
 			}
@@ -149,6 +215,12 @@ func evalTerm(h *hand, t types.ShapeTerm, args []types.Shape) (size uint64, alig
 			a = max(a, fa)
 		}
 		return alignUp(off, a), a
+	}
+	isNicheArg := func(f types.ShapeTerm) bool {
+		if f.Kind == types.TermParam && int(f.Param) < len(argTypes) {
+			return types.NicheOptional(h.tab.Kind(argTypes[f.Param]))
+		}
+		return false
 	}
 	switch t.Kind {
 	case types.TermLeaf:
@@ -158,14 +230,32 @@ func evalTerm(h *hand, t types.ShapeTerm, args []types.Shape) (size uint64, alig
 	case types.TermStruct, types.TermRecord:
 		return strct(t.Fields, t.Packed, 0)
 	case types.TermArray:
-		s, a := evalTerm(h, *t.Elem, args)
+		s, a := evalTerm(h, *t.Elem, args, argTypes)
 		return h.c.arrayLen(t.Len) * s, a
 	case types.TermOptional:
-		s, a := evalTerm(h, *t.Elem, args)
+		s, a := evalTerm(h, *t.Elem, args, argTypes)
+		if isNicheArg(*t.Elem) {
+			return s, a
+		}
 		a = max(a, 1)
 		return alignUp(alignUp(1, a)+s, a), a
 	case types.TermEnum:
+		if t.Tag == types.NoType && len(t.Variants) == 2 {
+			v0, v1 := len(t.Variants[0]), len(t.Variants[1])
+			var carry []types.ShapeTerm
+			if v0 == 0 && v1 == 1 {
+				carry = t.Variants[1]
+			} else if v0 == 1 && v1 == 0 {
+				carry = t.Variants[0]
+			}
+			if len(carry) == 1 && isNicheArg(carry[0]) {
+				return evalTerm(h, carry[0], args, argTypes)
+			}
+		}
 		tag := uint8(types.EnumTagBytes(t.Discrs))
+		if t.Tag != types.NoType {
+			tag = uint8(h.c.Shape(t.Tag).Size)
+		}
 		var us uint64
 		ua := uint32(1)
 		for _, v := range t.Variants {
@@ -211,7 +301,7 @@ func TestShapeTermInstantiates(t *testing.T) {
 			if term == nil {
 				t.Fatalf("%s: no shape term", h.str(inst))
 			}
-			s, a := evalTerm(h, *term, shapes)
+			s, a := evalTerm(h, *term, shapes, as[:len(gs)])
 			l := h.c.Layout(inst)
 			if s != l.Shape.Size || a != l.Shape.Align {
 				t.Errorf("%s: term gives %d/%d, Layout %d/%d", h.str(inst), s, a, l.Shape.Size, l.Shape.Align)
