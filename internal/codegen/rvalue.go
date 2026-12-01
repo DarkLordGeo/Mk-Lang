@@ -42,8 +42,9 @@ func (fg *fnGen) assign(p mir.Place, rv *mir.Rvalue) {
 	case mir.RvSlice:
 		ptr, n := fg.slice(rv)
 		d, _ := fg.placeAddr(p)
-		fg.cur.Store(ptr, d.v, alignAt(d.align, 0))
-		fg.cur.Store(n, fg.gep(d.v, 8), alignAt(d.align, 8))
+		dmd := fg.aliasMD(d)
+		fg.cur.Store(ptr, d.v, alignAt(d.align, 0), dmd...)
+		fg.cur.Store(n, fg.gep(d.v, 8), alignAt(d.align, 8), dmd...)
 		return
 	case mir.RvConstRef:
 		v := fg.constItem(rv.Item, dt)
@@ -125,7 +126,7 @@ func (fg *fnGen) scalarRvalue(rv *mir.Rvalue, dt types.TypeID) llvm.Value {
 			return m.ConstInt(m.I(64), g.constLen(ty.Len))
 		}
 		a, _ := fg.readAddr(rv.Place)
-		return fg.loadLen(fg.gep(a.v, 8), alignAt(a.align, 8), pt)
+		return fg.loadLen(addr{v: fg.gep(a.v, 8), align: alignAt(a.align, 8), scope: a.scope}, pt)
 	case mir.RvDiscriminant:
 		return fg.discriminant(rv.Place)
 	case mir.RvFnRef:
@@ -450,8 +451,11 @@ func (fg *fnGen) strCompare(op mir.BinOp, a, b value) llvm.Value {
 	m := fg.g.m
 	i64 := m.I(64)
 	ld := func(v value) (llvm.Value, llvm.Value) {
-		p := fg.cur.Load(m.Ptr(), v.a.v, alignAt(v.a.align, 0), m.Metadata().NonNull(), m.Metadata().NoUndef())
-		n := fg.cur.Load(i64, fg.gep(v.a.v, 8), alignAt(v.a.align, 8), m.Metadata().NoUndef())
+		md := fg.aliasHeaderMD(v.a)
+		pmd := append([]llvm.Attach{m.Metadata().NonNull(), m.Metadata().NoUndef()}, md...)
+		nmd := append([]llvm.Attach{m.Metadata().NoUndef()}, md...)
+		p := fg.cur.Load(m.Ptr(), v.a.v, alignAt(v.a.align, 0), pmd...)
+		n := fg.cur.Load(i64, fg.gep(v.a.v, 8), alignAt(v.a.align, 8), nmd...)
 		return p, n
 	}
 	pa, la := ld(a)

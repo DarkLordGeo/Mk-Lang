@@ -44,8 +44,15 @@ func (fg *fnGen) placeAddr(p mir.Place) (addr, types.TypeID) {
 	g := fg.g
 	cur := fg.locals[p.Local]
 	curT := fg.b.Locals[p.Local].Type
+	var node *aliasNode
+	if fg.alias != nil {
+		node = fg.alias.localNode(p.Local)
+		if node != nil {
+			cur.scope = node.scope
+		}
+	}
 	var variant []types.FieldLayout // the fields after a downcast
-	for k, st := range fg.b.Proj(p) {
+	for _, st := range fg.b.Proj(p) {
 		switch st.Kind {
 		case mir.ProjField:
 			if st.FieldLoop {
@@ -57,6 +64,10 @@ func (fg *fnGen) placeAddr(p mir.Place) (addr, types.TypeID) {
 				es, _ := g.sizeAlign(st.Type)
 				off := uint64(st.A) * es
 				cur = addr{v: fg.gep(cur.v, off), align: alignAt(cur.align, off), scope: cur.scope}
+				if node != nil {
+					node = node.arrayStep(fg.alias)
+					cur.scope = nodeScope(node)
+				}
 				break
 			}
 			fields := variant
@@ -69,6 +80,14 @@ func (fg *fnGen) placeAddr(p mir.Place) (addr, types.TypeID) {
 			}
 			off := fields[st.A].Offset
 			cur = addr{v: fg.gep(cur.v, off), align: alignAt(cur.align, off), scope: cur.scope}
+			if node != nil {
+				if variant != nil {
+					node = node.downcastStep()
+				} else {
+					node = node.fieldStep(fg.alias, st.A)
+				}
+				cur.scope = nodeScope(node)
+			}
 			variant = nil
 		case mir.ProjDeref:
 			r := g.reprOf(curT)
@@ -77,10 +96,13 @@ func (fg *fnGen) placeAddr(p mir.Place) (addr, types.TypeID) {
 			}
 			pv := fg.loadScalar(cur, r, false)
 			_, a := g.sizeAlign(st.Type)
-			cur = addr{v: pv, align: a}
+			if node != nil {
+				node = node.derefStep()
+			}
+			cur = addr{v: pv, align: a, scope: nodeScope(node)}
 			variant = nil
 		case mir.ProjIndex:
-			cur = fg.aliasAddr(fg.indexAddr(cur, curT, mir.LocalID(st.A), st.Type), cur, curT, p.Local, k)
+			cur, node = fg.aliasAddr(fg.indexAddr(cur, curT, mir.LocalID(st.A), st.Type), cur, curT, node)
 			variant = nil
 		case mir.ProjDowncast:
 			if st.Sel == mir.SelErr && !g.errViewOK(curT, st.Type) {
@@ -89,6 +111,10 @@ func (fg *fnGen) placeAddr(p mir.Place) (addr, types.TypeID) {
 				// here would leave a borrow of it pointing at a temporary.
 				source.ICEf(fg.spanOf(fg.span), "codegen: the error side of %s is not laid out as %s",
 					g.tt.TypeString(curT, nil), g.tt.TypeString(st.Type, nil))
+			}
+			if node != nil {
+				node = node.downcastStep()
+				cur.scope = nodeScope(node)
 			}
 			variant = fg.downcast(curT, st)
 		}
@@ -201,7 +227,8 @@ func (fg *fnGen) indexAddr(base addr, t types.TypeID, idx mir.LocalID, elem type
 	iv = fg.intTo(iv, ir.signed, m.I(64))
 	data := base
 	if g.tt.Get(t).IsSliceLike() {
-		data = addr{v: fg.cur.Load(m.Ptr(), base.v, alignAt(base.align, 0), m.Metadata().NonNull(), m.Metadata().NoUndef())}
+		md := append([]llvm.Attach{m.Metadata().NonNull(), m.Metadata().NoUndef()}, fg.aliasHeaderMD(base)...)
+		data = addr{v: fg.cur.Load(m.Ptr(), base.v, alignAt(base.align, 0), md...)}
 	}
 	es, ea := g.sizeAlign(elem)
 	if es == 0 {
@@ -248,9 +275,10 @@ func (g *packGen) lenMax(t types.TypeID) uint64 {
 // fannkuch 5: a masked length is no longer the n it was made from, so a
 // check against it that `for i in 0..n` proved stays. storeSlice gives
 // locals the fact without changing the value.
-func (fg *fnGen) loadLen(p llvm.Value, align uint32, t types.TypeID) llvm.Value {
+func (fg *fnGen) loadLen(p addr, t types.TypeID) llvm.Value {
 	m := fg.g.m
-	return fg.cur.Load(m.I(64), p, align, fg.g.lenAttach(t)...)
+	md := append(fg.g.lenAttach(t), fg.aliasHeaderMD(p)...)
+	return fg.cur.Load(m.I(64), p.v, p.align, md...)
 }
 
 // lenAttach is the metadata of a length load: !range [0, lenMax] and
@@ -272,10 +300,12 @@ func (g *packGen) lenAttach(t types.TypeID) []llvm.Attach {
 func (fg *fnGen) storeSlice(dst, src addr, t types.TypeID) {
 	m := fg.g.m
 	md := m.Metadata()
-	p := fg.cur.Load(m.Ptr(), src.v, alignAt(src.align, 0), md.NonNull(), md.NoUndef())
-	n := fg.cur.Load(m.I(64), fg.gep(src.v, 8), alignAt(src.align, 8), fg.g.lenAttach(t)...)
-	fg.cur.Store(p, dst.v, alignAt(dst.align, 0))
-	fg.cur.Store(n, fg.gep(dst.v, 8), alignAt(dst.align, 8))
+	pmd := append([]llvm.Attach{md.NonNull(), md.NoUndef()}, fg.aliasHeaderMD(src)...)
+	p := fg.cur.Load(m.Ptr(), src.v, alignAt(src.align, 0), pmd...)
+	n := fg.loadLen(addr{v: fg.gep(src.v, 8), align: alignAt(src.align, 8), scope: src.scope}, t)
+	dmd := fg.aliasMD(dst)
+	fg.cur.Store(p, dst.v, alignAt(dst.align, 0), dmd...)
+	fg.cur.Store(n, fg.gep(dst.v, 8), alignAt(dst.align, 8), dmd...)
 }
 
 // intTo converts an integer SSA value to type to: sext or zext by the
@@ -396,7 +426,12 @@ func (fg *fnGen) memset(dst addr, c byte, n uint64) {
 	}
 	m := fg.g.m
 	f := m.IntrinsicFn("memset", m.Ptr(), m.I(64))
-	fg.cur.CallFunc(f, []llvm.Value{dst.v, m.ConstInt(m.I(8), uint64(c)), m.ConstInt(m.I(64), n), m.ConstInt(m.I(1), 0)})
+	args := []llvm.Value{dst.v, m.ConstInt(m.I(8), uint64(c)), m.ConstInt(m.I(64), n), m.ConstInt(m.I(1), 0)}
+	if dst.scope != 0 {
+		fg.cur.Call(f.Type(), f.Ref(), args, nil, llvm.Attrs{}, llvm.Attrs{}, fg.aliasMD(dst)...)
+		return
+	}
+	fg.cur.CallFunc(f, args)
 }
 
 // temp is a fresh alloca of t's size in the entry block.

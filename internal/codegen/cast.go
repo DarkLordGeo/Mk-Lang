@@ -302,8 +302,9 @@ func (fg *fnGen) slice(rv *mir.Rvalue) (llvm.Value, llvm.Value) {
 	if ty.Kind == types.KArray {
 		base, n, elem = a.v, m.ConstInt(i64, g.constLen(ty.Len)), ty.Elem
 	} else {
-		base = fg.cur.Load(m.Ptr(), a.v, alignAt(a.align, 0), m.Metadata().NonNull(), m.Metadata().NoUndef())
-		n = fg.loadLen(fg.gep(a.v, 8), alignAt(a.align, 8), t)
+		md := append([]llvm.Attach{m.Metadata().NonNull(), m.Metadata().NoUndef()}, fg.aliasHeaderMD(a)...)
+		base = fg.cur.Load(m.Ptr(), a.v, alignAt(a.align, 0), md...)
+		n = fg.loadLen(addr{v: fg.gep(a.v, 8), align: alignAt(a.align, 8), scope: a.scope}, t)
 		elem = types.U8
 		if ty.Kind != types.KStr {
 			elem = ty.Elem

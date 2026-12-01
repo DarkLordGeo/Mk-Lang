@@ -173,10 +173,11 @@ func (fg *fnGen) intrinsicCall(item types.ItemID, t *mir.Terminator, args []valu
 	pointee := func(v value) types.TypeID { return g.tt.Get(v.t).Elem }
 	sliceWord := func(v value, off uint64) llvm.Value {
 		a := fg.addrOf(v)
+		md := fg.aliasHeaderMD(a)
 		if off == 0 {
-			return fg.cur.Load(ptr, a.v, alignAt(a.align, 0), m.Metadata().NonNull(), m.Metadata().NoUndef())
+			return fg.cur.Load(ptr, a.v, alignAt(a.align, 0), append([]llvm.Attach{m.Metadata().NonNull(), m.Metadata().NoUndef()}, md...)...)
 		}
-		return fg.cur.Load(i64, fg.gep(a.v, off), alignAt(a.align, off), m.Metadata().NoUndef())
+		return fg.cur.Load(i64, fg.gep(a.v, off), alignAt(a.align, off), append([]llvm.Attach{m.Metadata().NoUndef()}, md...)...)
 	}
 	call := func(name string, retT llvm.Type, params []llvm.Type, vals []llvm.Value) llvm.Value {
 		// DeclareAs: a Mk extern may declare the same C name.

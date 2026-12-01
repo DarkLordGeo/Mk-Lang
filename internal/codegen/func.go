@@ -342,9 +342,9 @@ type fnGen struct {
 	// without --pgo-gen or --pgo= (and for support-pack bodies).
 	bi  int
 	pgo *fnPGO
-	// alias is the slice parameters whose element accesses carry scoped
-	// alias metadata (aliasscope.go); nil when none.
-	alias []aliasParam
+	// alias holds the active alias regions and parameter projection tries
+	// (aliasscope.go, fieldalias.go); nil when none.
+	alias *fnAlias
 	// probed: frameProbe gave the function the aligned stack probe.
 	probed bool
 	// pnone is set when emitting a preserve_nonecc body (pnone.go), with
@@ -365,8 +365,8 @@ type fnGen struct {
 type addr struct {
 	v     llvm.Value
 	align uint32
-	// scope is the aliasParam number + 1 (aliasscope.go) when the
-	// address is an element of that slice parameter, else 0.
+	// scope is the 1-based aliasRegion number (aliasscope.go, fieldalias.go)
+	// when accesses at this address carry scoped alias metadata, else 0.
 	scope int32
 }
 
@@ -538,13 +538,14 @@ func (fg *fnGen) storeParts(a addr, t types.TypeID, sl abi.Slot, array bool, val
 		return
 	}
 	if array {
-		fg.cur.Store(vals[0], a.v, a.align)
+		fg.cur.Store(vals[0], a.v, a.align, fg.aliasMD(a)...)
 		return
 	}
+	md := fg.aliasMD(a)
 	stride := partStride(sl)
 	for k, v := range vals {
 		off := stride * uint64(k)
-		fg.cur.Store(v, fg.gep(a.v, off), alignAt(a.align, off))
+		fg.cur.Store(v, fg.gep(a.v, off), alignAt(a.align, off), md...)
 	}
 }
 
@@ -557,6 +558,7 @@ func (fg *fnGen) loadParts(a addr, t types.TypeID, sl abi.Slot, array bool, resu
 	if r.kind == rScalar && len(parts) == 1 && !array {
 		return []llvm.Value{fg.loadScalar(a, r, false)}
 	}
+	md := fg.aliasMD(a)
 	if array {
 		elem := parts[0]
 		for _, p := range parts {
@@ -564,13 +566,13 @@ func (fg *fnGen) loadParts(a addr, t types.TypeID, sl abi.Slot, array bool, resu
 				elem = g.m.I(64)
 			}
 		}
-		return []llvm.Value{fg.cur.Load(g.m.Array(uint64(len(parts)), elem), a.v, a.align)}
+		return []llvm.Value{fg.cur.Load(g.m.Array(uint64(len(parts)), elem), a.v, a.align, md...)}
 	}
 	out := make([]llvm.Value, len(parts))
 	stride := partStride(sl)
 	for k, pt := range parts {
 		off := stride * uint64(k)
-		out[k] = fg.cur.Load(pt, fg.gep(a.v, off), alignAt(a.align, off))
+		out[k] = fg.cur.Load(pt, fg.gep(a.v, off), alignAt(a.align, off), md...)
 	}
 	return out
 }

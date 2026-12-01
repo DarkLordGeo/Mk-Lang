@@ -67,7 +67,7 @@ func (fg *fnGen) aggregate(p mir.Place, dt types.TypeID, rv *mir.Rvalue) {
 	if alias {
 		d = fg.temp(dt)
 	}
-	at := func(off uint64) addr { return addr{v: fg.gep(d.v, off), align: alignAt(d.align, off)} }
+	at := func(off uint64) addr { return addr{v: fg.gep(d.v, off), align: alignAt(d.align, off), scope: d.scope} }
 	putFields := func(fields []types.FieldLayout, vs []value) {
 		if len(fields) < len(vs) {
 			source.ICEf(fg.spanOf(fg.span), "codegen: %d operands for %d fields of %s", len(vs), len(fields), g.tt.TypeString(dt, nil))
@@ -78,7 +78,7 @@ func (fg *fnGen) aggregate(p mir.Place, dt types.TypeID, rv *mir.Rvalue) {
 	}
 	tag := func(bits uint64) {
 		l := g.layout(dt)
-		fg.cur.Store(m.ConstInt(m.I(8*int(l.Tag.Size)), bits), at(l.Tag.Offset).v, alignAt(d.align, l.Tag.Offset))
+		fg.cur.Store(m.ConstInt(m.I(8*int(l.Tag.Size)), bits), at(l.Tag.Offset).v, alignAt(d.align, l.Tag.Offset), fg.aliasMD(d)...)
 	}
 	switch rv.Agg {
 	case mir.AggStruct, mir.AggRecord:
