@@ -164,6 +164,7 @@ func (g *packGen) funcSigOf(fi int) *lsig {
 		s = g.lowerSig(params, fixed, variadic, result)
 	}
 	s = g.withImmutParams(fi, s) // immutarg.go
+	s = g.withSharedPtrBounds(fi, s)
 	g.fnsigs[fi] = s
 	return s
 }
@@ -359,6 +360,9 @@ type fnGen struct {
 	// coldBlock marks blocks on std.runtime.Cold() paths for cold branch
 	// weights and cold call attributes (term.go, call.go).
 	coldBlock map[mir.BlockID]bool
+	// ptrAlignCap clamps !align metadata on sPtr loads inside a canonical
+	// polymorphic function shared across Alias instances (sig.go).
+	ptrAlignCap map[types.TypeID]uint32
 }
 
 // addr is a memory address and the alignment known for it.
@@ -405,7 +409,7 @@ func (g *packGen) emitFunc(fi int) {
 // emitBlocks emits fg.b into fg.fn: the prologue, then every MIR block.
 func (fg *fnGen) emitBlocks() {
 	fg.prologue()
-	fg.lt = computeLifetimes(fg.b, fg.slotSize)
+	fg.lt = computeLifetimes(fg.g, fg.b, fg.slotSize)
 	start := fg.entryCounter()
 	for i := range fg.b.Blocks {
 		fg.bi = i
@@ -419,6 +423,11 @@ func (fg *fnGen) emitBlocks() {
 		saved := fg.prepareTermLifetimes(&blk.Term)
 		fg.term(&blk.Term)
 		fg.restoreTermLifetimes(saved)
+	}
+	if fg.lt != nil && fg.lt.order[0] >= 0 {
+		fg.cur = fg.entry
+		clear(fg.lt.cur)
+		fg.emitMissingEdgeStarts(0)
 	}
 	fg.entry.Br(start)
 }
@@ -447,6 +456,7 @@ func (fg *fnGen) prologue() {
 	fg.setLoc(0)
 	fg.locals = make([]addr, len(b.Locals))
 	fg.slotSize = make([]uint64, len(b.Locals))
+	fg.ptrAlignCap = g.sharedPtrAlignCap(fg.fi)
 	fg.promoted = fg.constLocals()
 	sig := fg.sig
 	for li := range b.Locals {

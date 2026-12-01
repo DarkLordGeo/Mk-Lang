@@ -326,7 +326,11 @@ func (fg *fnGen) intTo(v llvm.Value, signed bool, to llvm.Type) llvm.Value {
 // loadScalar loads a scalar of representation r from a with its metadata;
 // bool becomes i1.
 func (fg *fnGen) loadScalar(a addr, r *repr, discr bool) llvm.Value {
-	md := fg.g.loadMD(r, discr)
+	var maxAl uint32
+	if r.class == sPtr && len(fg.ptrAlignCap) > 0 {
+		maxAl = fg.ptrAlignCap[r.pointee]
+	}
+	md := fg.g.loadMDAligned(r, discr, maxAl)
 	if a.scope != 0 {
 		md = append(md, fg.aliasMD(a)...) // aliasscope.go
 	}

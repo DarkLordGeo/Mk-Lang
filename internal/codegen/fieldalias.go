@@ -155,9 +155,30 @@ func (g *packGen) inlineFreezeWalk(t types.TypeID, seen map[types.TypeID]bool) b
 	case types.KNone, types.KParam, types.KSelf, types.KInfer, types.KPoison, types.KRawPtr:
 		return false
 	case types.KInt, types.KIntPtr, types.KFloat, types.KBool, types.KChar, types.KVoid,
-		types.KStr, types.KFn, types.KRef, types.KMut, types.KSlice, types.KMutSlice, types.KErrorSet:
+		types.KStr, types.KFn, types.KRef, types.KMut, types.KSlice, types.KMutSlice:
 		return true
-	case types.KArray, types.KOptional, types.KErrorUnion:
+	case types.KErrorSet:
+		for _, vr := range g.layout(t).Variants {
+			for _, fl := range vr.Fields {
+				if !g.inlineFreezeWalk(fl.Type, seen) {
+					return false
+				}
+			}
+		}
+		return true
+	case types.KErrorUnion:
+		if !g.inlineFreezeWalk(ty.Elem, seen) {
+			return false
+		}
+		for _, vr := range g.layout(t).Variants {
+			for _, fl := range vr.Fields {
+				if !g.inlineFreezeWalk(fl.Type, seen) {
+					return false
+				}
+			}
+		}
+		return true
+	case types.KArray, types.KOptional:
 		return g.inlineFreezeWalk(ty.Elem, seen)
 	case types.KRecord:
 		for _, fl := range g.layout(t).Fields {
@@ -216,7 +237,28 @@ func (g *packGen) holdsPtrOrSliceWalk(t types.TypeID, seen map[types.TypeID]bool
 	switch ty.Kind {
 	case types.KRef, types.KMut, types.KSlice, types.KMutSlice, types.KStr, types.KRawPtr, types.KFn:
 		return true
-	case types.KArray, types.KOptional, types.KErrorUnion:
+	case types.KErrorSet:
+		for _, vr := range g.layout(t).Variants {
+			for _, fl := range vr.Fields {
+				if g.holdsPtrOrSliceWalk(fl.Type, seen) {
+					return true
+				}
+			}
+		}
+		return false
+	case types.KErrorUnion:
+		if g.holdsPtrOrSliceWalk(ty.Elem, seen) {
+			return true
+		}
+		for _, vr := range g.layout(t).Variants {
+			for _, fl := range vr.Fields {
+				if g.holdsPtrOrSliceWalk(fl.Type, seen) {
+					return true
+				}
+			}
+		}
+		return false
+	case types.KArray, types.KOptional:
 		return g.holdsPtrOrSliceWalk(ty.Elem, seen)
 	case types.KRecord:
 		for _, fl := range g.layout(t).Fields {
@@ -303,6 +345,16 @@ func (g *packGen) hasAliasableSubWalk(t types.TypeID, seen map[types.TypeID]bool
 func (fg *fnGen) fieldHeld() []bool {
 	b, g := fg.b, fg.g
 	held := make([]bool, int(b.ParamCount)+1)
+	hasSliceIndex := func(local mir.LocalID, projs []mir.Projection) bool {
+		curT := b.Locals[local].Type
+		for _, st := range projs {
+			if st.Kind == mir.ProjIndex && g.tt.Get(curT).IsSliceLike() {
+				return true
+			}
+			curT = st.Type
+		}
+		return false
+	}
 	markWrite := func(p mir.Place) {
 		if p.Local < 1 || int(p.Local) > int(b.ParamCount) || held[p.Local] {
 			return
@@ -312,10 +364,8 @@ func (fg *fnGen) fieldHeld() []bool {
 			held[p.Local] = true
 			return
 		}
-		for _, st := range projs {
-			if st.Kind == mir.ProjIndex {
-				return
-			}
+		if hasSliceIndex(p.Local, projs) {
+			return
 		}
 		pt := g.tt.Get(b.Locals[p.Local].Type)
 		if !pt.IsReference() {
@@ -338,29 +388,63 @@ func (fg *fnGen) fieldHeld() []bool {
 		if p.Local < 1 || int(p.Local) > int(b.ParamCount) || held[p.Local] {
 			return
 		}
-		for _, st := range b.Proj(p) {
-			if st.Kind == mir.ProjIndex {
-				return
-			}
+		if hasSliceIndex(p.Local, b.Proj(p)) {
+			return
 		}
 		held[p.Local] = true
+	}
+	markSlice := func(p mir.Place) {
+		if p.Local < 1 || int(p.Local) > int(b.ParamCount) || held[p.Local] {
+			return
+		}
+		// Taking a slice of an inline KArray inside a parameter borrows the
+		// parameter's header/payload storage; slicing an already-indirect slice
+		// only copies and offsets its existing data pointer.
+		projs := b.Proj(p)
+		curT := b.Locals[p.Local].Type
+		if len(projs) > 0 {
+			curT = projs[len(projs)-1].Type
+		}
+		if g.tt.Get(curT).Kind == types.KArray {
+			markRef(p)
+		}
 	}
 	for bi := range b.Blocks {
 		blk := &b.Blocks[bi]
 		for si := range blk.Stmts {
 			s := &blk.Stmts[si]
-			if s.Kind != mir.StAssign {
-				continue
-			}
-			markWrite(s.Place)
-			if s.Rvalue.Kind == mir.RvRef {
-				markRef(s.Rvalue.Place)
+			switch s.Kind {
+			case mir.StAssign:
+				markWrite(s.Place)
+				switch s.Rvalue.Kind {
+				case mir.RvRef:
+					markRef(s.Rvalue.Place)
+				case mir.RvSlice:
+					markSlice(s.Rvalue.Place)
+				}
+			case mir.StAsm:
+				for _, o := range b.Asms[s.Asm].Operands {
+					if o.Kind == mir.AsmOut || o.Kind == mir.AsmLateOut || o.Kind == mir.AsmInOut || o.Kind == mir.AsmInLateOut {
+						if o.Out.Local != mir.NoLocal {
+							markWrite(o.Out)
+						}
+					}
+				}
 			}
 		}
 		if t := &blk.Term; isCall(t) {
 			markWrite(t.Dest)
 			if t.HasErr {
 				markWrite(mir.LocalPlace(t.Err.Error))
+			}
+			for _, a := range b.Args[t.Args.Start:t.Args.End()] {
+				if a.Mode == mir.ArgReborrow && (a.Operand.Kind == mir.OpCopy || a.Operand.Kind == mir.OpMove) {
+					p := a.Operand.Place
+					pt := b.PlaceType(p)
+					if !g.tt.Get(pt).IsSliceLike() && g.tt.Kind(pt) != types.KMut {
+						markRef(p)
+					}
+				}
 			}
 		}
 	}
@@ -512,15 +596,11 @@ func (fg *fnGen) buildFieldAlias() *fnAlias {
 			switch ty.Kind {
 			case types.KMutSlice:
 				elemMut = true
-				ok = !hasStruct || g.inlineFreezeSafe(ty.Elem)
+				ok = g.inlineFreezeSafe(ty.Elem)
 			case types.KStr:
 				ok = true
 			case types.KSlice:
-				if hasStruct {
-					ok = g.inlineFreezeSafe(ty.Elem)
-				} else {
-					ok = g.env.Facts(ty.Elem).Freeze
-				}
+				ok = g.inlineFreezeSafe(ty.Elem)
 			}
 			if ok {
 				if hasStruct && ty.Kind != types.KStr && g.reprOf(ty.Elem).kind == rZero {

@@ -163,6 +163,10 @@ func (g *packGen) layout(t types.TypeID) *types.Layout {
 // loadMD is the metadata of a load of a scalar. discr is set for the
 // tag load of an RvDiscriminant, which never carries !range.
 func (g *packGen) loadMD(r *repr, discr bool) []llvm.Attach {
+	return g.loadMDAligned(r, discr, 0)
+}
+
+func (g *packGen) loadMDAligned(r *repr, discr bool, maxPtrAlign uint32) []llvm.Attach {
 	md := g.m.Metadata()
 	switch r.class {
 	case sRaw:
@@ -170,7 +174,12 @@ func (g *packGen) loadMD(r *repr, discr bool) []llvm.Attach {
 	case sPtr:
 		out := []llvm.Attach{md.NonNull(), md.NoUndef()}
 		if _, a := g.sizeAlign(r.pointee); a > 1 {
-			out = append(out, md.Align(uint64(a)))
+			if maxPtrAlign > 0 && maxPtrAlign < a {
+				a = maxPtrAlign
+			}
+			if a > 1 {
+				out = append(out, md.Align(uint64(a)))
+			}
 		}
 		return out
 	case sBool:

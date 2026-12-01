@@ -535,7 +535,7 @@ func (pe *packEmit) constSym(id types.ConstID) string {
 	pe.constsM[id] = sym
 
 	raw := make([]byte, max(len(cv.Bytes), 1))
-	copy(raw, cv.Bytes)
+	copy(raw, pe.nonnullBytes(cv))
 	var rels []Reloc
 	for _, r := range cv.Relocs {
 		switch r.Kind {
@@ -663,7 +663,7 @@ func (pe *packEmit) defineVarGlobal(sym string, d *types.GlobalDecl) {
 	}
 	cv := pe.consts.Get(d.Value)
 	raw := make([]byte, sz)
-	copy(raw, cv.Bytes)
+	copy(raw, pe.nonnullBytes(cv))
 	var rels []Reloc
 	for _, rl := range cv.Relocs {
 		switch rl.Kind {

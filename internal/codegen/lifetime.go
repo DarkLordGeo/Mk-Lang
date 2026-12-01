@@ -18,9 +18,11 @@ package codegen
 import (
 	"math/bits"
 	"slices"
+	"strings"
 
 	"mk/internal/llvm"
 	"mk/internal/mir"
+	"mk/internal/types"
 )
 
 // fnLifetimes tracks live sets for scoped stack slots across a function's
@@ -42,8 +44,9 @@ type edgeRedirect struct {
 }
 
 // computeLifetimes builds scoped lifetime dataflow for b when slotSize lists
-// at least one non-parameter stack local with a reachable StScopeEnd.
-func computeLifetimes(b *mir.Body, slotSize []uint64) *fnLifetimes {
+// at least one non-parameter stack local with a reachable StScopeEnd whose
+// borrowed address cannot escape past StScopeEnd.
+func computeLifetimes(g *packGen, b *mir.Body, slotSize []uint64) *fnLifetimes {
 	if len(b.Blocks) == 0 {
 		return nil
 	}
@@ -53,7 +56,7 @@ func computeLifetimes(b *mir.Body, slotSize []uint64) *fnLifetimes {
 	for _, bi := range rpo {
 		for si := range b.Blocks[bi].Stmts {
 			s := &b.Blocks[bi].Stmts[si]
-			if s.Kind == mir.StScopeEnd && int(s.Local) < len(hasEnd) &&
+			if s.Kind == mir.StScopeEnd && s.Local != mir.NoLocal && int(s.Local) < len(hasEnd) &&
 				int(s.Local) > int(b.ParamCount) && slotSize[s.Local] > 0 {
 				hasEnd[s.Local] = true
 				anyEnd = true
@@ -61,6 +64,17 @@ func computeLifetimes(b *mir.Body, slotSize []uint64) *fnLifetimes {
 		}
 	}
 	if !anyEnd {
+		return nil
+	}
+	excludeEscapedBorrows(g, b, rpo, hasEnd)
+	anyKept := false
+	for _, ok := range hasEnd {
+		if ok {
+			anyKept = true
+			break
+		}
+	}
+	if !anyKept {
 		return nil
 	}
 	bit := make([]int, len(b.Locals))
@@ -84,13 +98,13 @@ func computeLifetimes(b *mir.Body, slotSize []uint64) *fnLifetimes {
 	preds := predecessors(b, rpo, order)
 	cur := make([]uint64, words)
 	set := func(s []uint64, l mir.LocalID) {
-		if int(l) < len(bit) && bit[l] >= 0 {
+		if l != mir.NoLocal && int(l) < len(bit) && bit[l] >= 0 {
 			k := bit[l]
 			s[k/64] |= 1 << (k % 64)
 		}
 	}
 	clr := func(s []uint64, l mir.LocalID) {
-		if int(l) < len(bit) && bit[l] >= 0 {
+		if l != mir.NoLocal && int(l) < len(bit) && bit[l] >= 0 {
 			k := bit[l]
 			s[k/64] &^= 1 << (k % 64)
 		}
@@ -140,7 +154,7 @@ func computeLifetimes(b *mir.Body, slotSize []uint64) *fnLifetimes {
 }
 
 func (lt *fnLifetimes) has(l mir.LocalID) bool {
-	return int(l) < len(lt.bit) && lt.bit[l] >= 0
+	return l != mir.NoLocal && int(l) < len(lt.bit) && lt.bit[l] >= 0
 }
 
 func (lt *fnLifetimes) isLive(l mir.LocalID) bool {
@@ -337,4 +351,352 @@ func eachTermRuntimeLocal(b *mir.Body, t *mir.Terminator, fn func(mir.LocalID)) 
 	case mir.TermReturn:
 		fn(mir.ReturnLocal)
 	}
+}
+
+// excludeEscapedBorrows drops any tracked local from hasEnd if its address is
+// taken (RvRef/RvSlice) and can escape past StScopeEnd through derived locals,
+// raw/task/mut calls, returns, dereferenced stores, or any post-StScopeEnd path.
+func excludeEscapedBorrows(g *packGen, b *mir.Body, rpo []int, hasEnd []bool) {
+	inRPO := make([]bool, len(b.Blocks))
+	for _, bi := range rpo {
+		inRPO[bi] = true
+	}
+	takesSlotAddr := func(p mir.Place) bool {
+		curT := b.Locals[p.Local].Type
+		for _, pr := range b.Proj(p) {
+			if pr.Kind == mir.ProjDeref {
+				return false
+			}
+			if pr.Kind == mir.ProjIndex && g != nil && g.tt.Get(curT).IsSliceLike() {
+				return false
+			}
+			curT = pr.Type
+		}
+		return true
+	}
+	isPtrLikeType := func(t types.TypeID) bool {
+		if g == nil || t == types.NoType {
+			return true
+		}
+		return g.holdsPtrOrSlice(t)
+	}
+	callEscapesArg := func(t *mir.Terminator) (escapes bool, returnsPtr bool) {
+		if t.Kind == mir.TermTailCall || t.Spawn != mir.NoLocal || t.HasErr || t.Callee.Kind != mir.CallDirect {
+			return true, true
+		}
+		if g == nil {
+			return true, true
+		}
+		it := g.items.Get(t.Callee.Fn.Item)
+		if it == nil {
+			return true, true
+		}
+		key := it.Key.String()
+		if strings.HasPrefix(key, "std.raw.") || strings.HasPrefix(key, "std.mem.AsBytes") || strings.HasPrefix(key, "std.mem.SliceAsBytes") {
+			return true, true
+		}
+		if _, ok := it.Decl.(*types.FuncDecl); !ok {
+			return true, true
+		}
+		for _, a := range b.Args[t.Args.Start:t.Args.End()] {
+			at := b.OperandType(a.Operand)
+			ty := g.tt.Get(at)
+			if a.Mode == mir.ArgReborrow || ty.Kind == types.KMut || ty.Kind == types.KMutSlice || ty.Kind == types.KRawPtr {
+				return true, true
+			}
+			if !g.inlineFreezeSafe(at) {
+				// Allow shared &T where only T matters? No: &Cell/MutView can retain a loan inside T.
+				if !ty.IsReference() || !g.inlineFreezeSafe(ty.Elem) {
+					return true, true
+				}
+			}
+		}
+		return false, isPtrLikeType(b.PlaceType(t.Dest))
+	}
+
+	// Collect directly borrowed locals in hasEnd and seed initial holder sets.
+	type holderSet map[mir.LocalID]bool
+	holdersOf := map[mir.LocalID]holderSet{}
+	markBorrowed := func(target, dst mir.LocalID, directStore bool) {
+		if !hasEnd[target] {
+			return
+		}
+		if directStore {
+			hasEnd[target] = false
+			return
+		}
+		hs := holdersOf[target]
+		if hs == nil {
+			hs = holderSet{}
+			holdersOf[target] = hs
+		}
+		hs[dst] = true
+	}
+	for _, bi := range rpo {
+		blk := &b.Blocks[bi]
+		for si := range blk.Stmts {
+			s := &blk.Stmts[si]
+			if s.Kind != mir.StAssign {
+				continue
+			}
+			rv := &s.Rvalue
+			if (rv.Kind == mir.RvRef || rv.Kind == mir.RvSlice) && rv.Place.Local != mir.NoLocal &&
+				int(rv.Place.Local) < len(hasEnd) && hasEnd[rv.Place.Local] && takesSlotAddr(rv.Place) {
+				directBad := s.Place.Proj.Len > 0 || s.Place.Local == mir.ReturnLocal || int(s.Place.Local) <= int(b.ParamCount)
+				markBorrowed(rv.Place.Local, s.Place.Local, directBad)
+			}
+		}
+		t := &blk.Term
+		if isCall(t) {
+			for _, a := range b.Args[t.Args.Start:t.Args.End()] {
+				if a.Mode == mir.ArgReborrow && (a.Operand.Kind == mir.OpCopy || a.Operand.Kind == mir.OpMove) {
+					p := a.Operand.Place
+					if p.Local != mir.NoLocal && int(p.Local) < len(hasEnd) && hasEnd[p.Local] && takesSlotAddr(p) {
+						hasEnd[p.Local] = false
+					}
+				}
+			}
+		}
+	}
+
+	placeReadsAny := func(p mir.Place, hs holderSet) bool {
+		if hs[p.Local] {
+			return true
+		}
+		for _, pr := range b.Proj(p) {
+			if pr.Kind == mir.ProjIndex && hs[mir.LocalID(pr.A)] {
+				return true
+			}
+		}
+		return false
+	}
+	opReadsAny := func(o mir.Operand, hs holderSet) bool {
+		return (o.Kind == mir.OpCopy || o.Kind == mir.OpMove) && placeReadsAny(o.Place, hs)
+	}
+
+	// Propagate derived pointer locals and immediate escapes per borrowed local.
+	for target, hs := range holdersOf {
+		if !hasEnd[target] {
+			continue
+		}
+		for changed := true; changed && hasEnd[target]; {
+			changed = false
+			for _, bi := range rpo {
+				blk := &b.Blocks[bi]
+				for si := range blk.Stmts {
+					s := &blk.Stmts[si]
+					switch s.Kind {
+					case mir.StAsm:
+						hit := false
+						eachStmtRuntimeLocal(b, s, func(l mir.LocalID) {
+							if hs[l] {
+								hit = true
+							}
+						})
+						if hit {
+							hasEnd[target] = false
+						}
+					case mir.StJoin:
+						if hs[s.Local] {
+							hasEnd[target] = false
+						}
+					case mir.StAssign:
+						rv := &s.Rvalue
+						switch rv.Kind {
+						case mir.RvUse:
+							if (rv.A.Kind == mir.OpCopy || rv.A.Kind == mir.OpMove) && rv.A.Place.Proj.Len == 0 && hs[rv.A.Place.Local] {
+								if s.Place.Proj.Len > 0 || s.Place.Local == mir.ReturnLocal || int(s.Place.Local) <= int(b.ParamCount) {
+									hasEnd[target] = false
+								} else if !hs[s.Place.Local] {
+									hs[s.Place.Local] = true
+									changed = true
+								}
+							}
+						case mir.RvRef, mir.RvSlice:
+							if hs[rv.Place.Local] && (rv.Place.Proj.Len == 0 || !takesSlotAddr(rv.Place)) {
+								// Taking &*h or reslicing h propagates pointer into target.
+								if s.Place.Proj.Len > 0 || s.Place.Local == mir.ReturnLocal || int(s.Place.Local) <= int(b.ParamCount) {
+									hasEnd[target] = false
+								} else if !hs[s.Place.Local] {
+									hs[s.Place.Local] = true
+									changed = true
+								}
+							}
+						case mir.RvCast:
+							if opReadsAny(rv.A, hs) {
+								if rv.Cast == mir.CastNarrow && s.Place.Proj.Len == 0 && s.Place.Local != mir.ReturnLocal && int(s.Place.Local) > int(b.ParamCount) && isPtrLikeType(b.PlaceType(s.Place)) {
+									if !hs[s.Place.Local] {
+										hs[s.Place.Local] = true
+										changed = true
+									}
+								} else {
+									hasEnd[target] = false
+								}
+							}
+						case mir.RvAggregate, mir.RvRepeat:
+							for _, o := range b.Operands[rv.Ops.Start:rv.Ops.End()] {
+								if opReadsAny(o, hs) {
+									hasEnd[target] = false
+								}
+							}
+							if rv.Kind == mir.RvRepeat && opReadsAny(rv.A, hs) {
+								hasEnd[target] = false
+							}
+						}
+					}
+					if !hasEnd[target] {
+						break
+					}
+				}
+				if !hasEnd[target] {
+					break
+				}
+				t := &blk.Term
+				if isCall(t) {
+					passed := false
+					for _, a := range b.Args[t.Args.Start:t.Args.End()] {
+						if (a.Operand.Kind == mir.OpCopy || a.Operand.Kind == mir.OpMove) && a.Operand.Place.Proj.Len == 0 && hs[a.Operand.Place.Local] {
+							passed = true
+							break
+						}
+					}
+					if passed || opReadsAny(t.Callee.Value, hs) {
+						esc, retPtr := callEscapesArg(t)
+						if esc {
+							hasEnd[target] = false
+						} else if retPtr {
+							if t.Dest.Proj.Len > 0 || t.Dest.Local == mir.ReturnLocal || int(t.Dest.Local) <= int(b.ParamCount) {
+								hasEnd[target] = false
+							} else if !hs[t.Dest.Local] {
+								hs[t.Dest.Local] = true
+								changed = true
+							}
+						}
+					}
+				} else if t.Kind == mir.TermReturn && hs[mir.ReturnLocal] {
+					hasEnd[target] = false
+				}
+			}
+		}
+		if !hasEnd[target] {
+			continue
+		}
+		// Ensure no holder in hs is readable on any reachable path after StScopeEnd(target)
+		// before being completely overwritten.
+		for h := range hs {
+			if !hasEnd[target] {
+				break
+			}
+			if holderUsedAfterScopeEnd(b, inRPO, target, h) {
+				hasEnd[target] = false
+			}
+		}
+	}
+}
+
+func holderUsedAfterScopeEnd(b *mir.Body, inRPO []bool, target, holder mir.LocalID) bool {
+	isPlainKill := func(s *mir.Statement) bool {
+		if s.Kind != mir.StAssign || s.Place.Local != holder || s.Place.Proj.Len != 0 {
+			return false
+		}
+		// Only a kill if RHS does not itself read holder before overwriting it.
+		readsHolder := false
+		rv := &s.Rvalue
+		switch rv.Kind {
+		case mir.RvRef, mir.RvSlice, mir.RvLen, mir.RvDiscriminant:
+			placeLocals(b, rv.Place, func(l mir.LocalID) {
+				if l == holder {
+					readsHolder = true
+				}
+			})
+		}
+		operandLocals(b, rv.A, func(l mir.LocalID) {
+			if l == holder {
+				readsHolder = true
+			}
+		})
+		operandLocals(b, rv.B, func(l mir.LocalID) {
+			if l == holder {
+				readsHolder = true
+			}
+		})
+		for _, o := range b.Operands[rv.Ops.Start:rv.Ops.End()] {
+			operandLocals(b, o, func(l mir.LocalID) {
+				if l == holder {
+					readsHolder = true
+				}
+			})
+		}
+		return !readsHolder
+	}
+	stmtUsesHolder := func(s *mir.Statement) bool {
+		used := false
+		eachStmtRuntimeLocal(b, s, func(l mir.LocalID) {
+			if l == holder {
+				used = true
+			}
+		})
+		return used
+	}
+	termUsesHolder := func(t *mir.Terminator) bool {
+		used := false
+		eachTermRuntimeLocal(b, t, func(l mir.LocalID) {
+			if l == holder {
+				used = true
+			}
+		})
+		return used
+	}
+
+	visited := make([]bool, len(b.Blocks))
+	var queue []int
+	scanFrom := func(bi, startStmt int) bool {
+		blk := &b.Blocks[bi]
+		for si := startStmt; si < len(blk.Stmts); si++ {
+			s := &blk.Stmts[si]
+			if s.Kind == mir.StScopeEnd {
+				continue
+			}
+			if isPlainKill(s) {
+				return false // overwritten cleanly before any read
+			}
+			if stmtUsesHolder(s) {
+				return true
+			}
+		}
+		if termUsesHolder(&blk.Term) {
+			return true
+		}
+		for _, succ := range b.Successors(mir.BlockID(bi), nil) {
+			si := int(succ)
+			if si < len(inRPO) && inRPO[si] && !visited[si] {
+				visited[si] = true
+				queue = append(queue, si)
+			}
+		}
+		return false
+	}
+
+	for bi, ok := range inRPO {
+		if !ok {
+			continue
+		}
+		blk := &b.Blocks[bi]
+		for si := range blk.Stmts {
+			s := &blk.Stmts[si]
+			if s.Kind == mir.StScopeEnd && s.Local == target {
+				if scanFrom(bi, si+1) {
+					return true
+				}
+			}
+		}
+	}
+	for len(queue) > 0 {
+		bi := queue[len(queue)-1]
+		queue = queue[:len(queue)-1]
+		if scanFrom(bi, 0) {
+			return true
+		}
+	}
+	return false
 }

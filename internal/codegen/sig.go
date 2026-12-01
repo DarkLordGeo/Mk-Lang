@@ -22,6 +22,7 @@ import (
 	"mk/internal/abi"
 	"mk/internal/llvm"
 	"mk/internal/mir"
+	"mk/internal/source"
 	"mk/internal/types"
 )
 
@@ -257,11 +258,22 @@ func extAttr(a llvm.Attrs, e abi.Ext) llvm.Attrs {
 // pointeeFacts are the facts of a reference to t.
 func (g *packGen) pointeeFacts(a llvm.Attrs, t types.TypeID) llvm.Attrs {
 	size, align := g.sizeAlign(t)
+	return pointeeFactsSizeAlign(a, size, align)
+}
+
+func pointeeFactsSizeAlign(a llvm.Attrs, size uint64, align uint32) llvm.Attrs {
 	a = a.Int("align", uint64(max(align, 1)))
 	if size > 0 {
 		a = a.Int("dereferenceable", size)
 	}
 	return a
+}
+
+// freezeSafe reports whether reads through a shared pointer/slice to t observe
+// immutable storage (no inline Cell/Mutex/Atomic/Chan/mut-view/Allocator/loan).
+func (g *packGen) freezeSafe(t types.TypeID) bool {
+	f := g.env.Facts(t)
+	return f.Freeze && !f.Interior && !f.LoanInterior && !f.MutView && !f.Allocator
 }
 
 // paramFacts are the attributes of a Direct parameter's n LLVM parts:
@@ -279,7 +291,7 @@ func (g *packGen) paramFacts(t types.TypeID, sl abi.Slot, n int) []llvm.Attrs {
 		a := g.pointeeFacts(nu.Flag("nonnull"), r.pointee)
 		if ty.Kind == types.KMut {
 			a = a.Flag("noalias")
-		} else if g.env.Facts(r.pointee).Freeze {
+		} else if g.freezeSafe(r.pointee) {
 			a = a.Flag("noalias").Flag("readonly")
 		}
 		out[0] = a
@@ -292,7 +304,7 @@ func (g *packGen) paramFacts(t types.TypeID, sl abi.Slot, n int) []llvm.Attrs {
 			a = a.Flag("noalias").Flag("readonly")
 		case ty.Kind == types.KMutSlice:
 			a = a.Flag("noalias")
-		case g.env.Facts(ty.Elem).Freeze:
+		case g.freezeSafe(ty.Elem):
 			a = a.Flag("noalias").Flag("readonly")
 		}
 		// The length part: [0, 2^56/size], as lenAttach's loads.
@@ -462,4 +474,250 @@ func (g *packGen) valueFns() map[int]bool {
 	u.vals, u.valsN = s, len(u.Funcs)+1
 	u.idxMu.Unlock()
 	return s
+}
+
+func (u *Unit) aliasList(fi int) []int {
+	u.idxMu.Lock()
+	if u.aliasesN != len(u.Funcs)+1 {
+		m := make([][]int, len(u.Funcs))
+		for j := range u.Funcs {
+			if a := u.Funcs[j].Alias; a > 0 && a-1 < len(u.Funcs) {
+				m[a-1] = append(m[a-1], j)
+			}
+		}
+		u.aliases, u.aliasesN = m, len(u.Funcs)+1
+	}
+	al := u.aliases
+	u.idxMu.Unlock()
+	if fi < 0 || fi >= len(al) {
+		return nil
+	}
+	return al[fi]
+}
+
+func (g *packGen) typeSizeAlign(t types.TypeID) (uint64, uint32) {
+	pb := uint64(g.cfg.Target.PointerBytes)
+	if pb == 0 {
+		pb = 8
+	}
+	ty := g.tt.Get(t)
+	switch ty.Kind {
+	case types.KVoid, types.KNever:
+		return 0, 1
+	case types.KBool:
+		return 1, 1
+	case types.KChar:
+		return 4, 4
+	case types.KInt:
+		sz := uint64(ty.Bits) / 8
+		return sz, uint32(max(sz, 1))
+	case types.KIntPtr, types.KRef, types.KMut, types.KRawPtr, types.KFn:
+		return pb, uint32(pb)
+	case types.KFloat:
+		sz := uint64(ty.Bits) / 8
+		return sz, uint32(sz)
+	case types.KOptional:
+		if types.NicheWord(g.tt.Kind(ty.Elem)) {
+			return pb, uint32(pb)
+		}
+	case types.KStr, types.KSlice, types.KMutSlice:
+		return 2 * pb, uint32(pb)
+	}
+	if l := g.env.Layout(t); l != nil {
+		return l.Shape.Size, max(l.Shape.Align, 1)
+	}
+	return 0, 1
+}
+
+type sharedPtrBound struct {
+	valid      bool
+	size       uint64
+	align      uint32
+	freezeSafe bool
+}
+
+type sharedPtrBounds struct {
+	ret      sharedPtrBound
+	params   []sharedPtrBound
+	argAlign map[int]uint32 // type arg index -> min align across siblings
+}
+
+// computeSharedPtrBounds intersects pointee size, alignment, and Freeze bounds
+// across canonical Funcs[fi] and every Alias sibling pointing to it so shared
+// polymorphic functions never emit stronger align/dereferenceable facts than
+// all concrete callers satisfy.
+func (g *packGen) computeSharedPtrBounds(fi int) (sharedPtrBounds, bool) {
+	sibs := g.u.aliasList(fi)
+	if len(sibs) == 0 || fi < 0 || fi >= len(g.u.Funcs) {
+		return sharedPtrBounds{}, false
+	}
+	f := &g.u.Funcs[fi]
+	it := g.items.Get(f.Item)
+	if it == nil {
+		return sharedPtrBounds{}, false
+	}
+	dsig, ok := it.Decl.(*types.FuncDecl)
+	if !ok {
+		return sharedPtrBounds{}, false
+	}
+
+	boundsOfType := func(t types.TypeID) sharedPtrBound {
+		ty := g.tt.Get(t)
+		if !ty.IsReference() {
+			return sharedPtrBound{}
+		}
+		sz, al := g.typeSizeAlign(ty.Elem)
+		return sharedPtrBound{valid: true, size: sz, align: max(al, 1), freezeSafe: g.freezeSafe(ty.Elem)}
+	}
+	meet := func(a, b sharedPtrBound) sharedPtrBound {
+		if !a.valid || !b.valid {
+			return sharedPtrBound{}
+		}
+		return sharedPtrBound{
+			valid:      true,
+			size:       min(a.size, b.size),
+			align:      min(a.align, b.align),
+			freezeSafe: a.freezeSafe && b.freezeSafe,
+		}
+	}
+
+	var b sharedPtrBounds
+	resT := dsig.Sig.ReturnType(g.tt)
+	b.ret = boundsOfType(g.subst(resT, f.Args))
+	b.params = make([]sharedPtrBound, len(dsig.Sig.Params))
+	for i, p := range dsig.Sig.Params {
+		b.params[i] = boundsOfType(g.subst(p.Type, f.Args))
+	}
+	for _, j := range sibs {
+		jf := &g.u.Funcs[j]
+		if b.ret.valid {
+			b.ret = meet(b.ret, boundsOfType(g.subst(resT, jf.Args)))
+		}
+		for i, p := range dsig.Sig.Params {
+			if b.params[i].valid {
+				b.params[i] = meet(b.params[i], boundsOfType(g.subst(p.Type, jf.Args)))
+			}
+		}
+	}
+
+	b.argAlign = map[int]uint32{}
+	for k, a := range f.Args {
+		if a.IsConst {
+			continue
+		}
+		_, minAl := g.typeSizeAlign(a.Type)
+		minAl = max(minAl, 1)
+		diff := false
+		for _, j := range sibs {
+			jf := &g.u.Funcs[j]
+			if k < len(jf.Args) && !jf.Args[k].IsConst && jf.Args[k].Type != a.Type {
+				diff = true
+				_, jal := g.typeSizeAlign(jf.Args[k].Type)
+				minAl = min(minAl, max(jal, 1))
+			}
+		}
+		if diff {
+			b.argAlign[k] = minAl
+		}
+	}
+	return b, true
+}
+
+func (g *packGen) withSharedPtrBounds(fi int, ls *lsig) *lsig {
+	b, ok := g.computeSharedPtrBounds(fi)
+	if !ok {
+		return ls
+	}
+	var out *lsig
+	clone := func() *lsig {
+		if out == nil {
+			c := *ls
+			c.lattrs = append([]llvm.Attrs(nil), ls.lattrs...)
+			out = &c
+		}
+		return out
+	}
+	if b.ret.valid && !ls.sret && ls.s.Ret.Kind == abi.Direct && len(ls.s.Ret.Parts) == 1 {
+		r := g.reprOf(ls.result)
+		if r.kind == rScalar && r.class == sPtr {
+			c := clone()
+			c.rattrs = pointeeFactsSizeAlign(llvm.Attrs{}.Flag("noundef").Flag("nonnull"), b.ret.size, b.ret.align)
+		}
+	}
+	for i, pt := range ls.params {
+		if i >= len(b.params) || !b.params[i].valid {
+			continue
+		}
+		sl := ls.s.Params[i]
+		if sl.Kind != abi.Direct || len(sl.Parts) != 1 || ls.array[i] {
+			continue
+		}
+		r := g.reprOf(pt)
+		if r.kind != rScalar || r.class != sPtr {
+			continue
+		}
+		c := clone()
+		a := pointeeFactsSizeAlign(llvm.Attrs{}.Flag("noundef").Flag("nonnull"), b.params[i].size, b.params[i].align)
+		if g.tt.Kind(pt) == types.KMut {
+			a = a.Flag("noalias")
+		} else if b.params[i].freezeSafe {
+			a = a.Flag("noalias").Flag("readonly")
+		}
+		if c.lattrs[ls.first[i]].Has("immut") { // shouldn't exist on Direct sPtr, keep safe
+			a = a.Flag("immut")
+		}
+		c.lattrs[ls.first[i]] = a
+	}
+	if out != nil {
+		return out
+	}
+	return ls
+}
+
+func (g *packGen) sharedPtrAlignCap(fi int) map[types.TypeID]uint32 {
+	b, ok := g.computeSharedPtrBounds(fi)
+	if !ok || len(b.argAlign) == 0 {
+		return nil
+	}
+	f := &g.u.Funcs[fi]
+	out := map[types.TypeID]uint32{}
+	for k, minAl := range b.argAlign {
+		if k < len(f.Args) && !f.Args[k].IsConst {
+			t := f.Args[k].Type
+			if cur, seen := out[t]; !seen || minAl < cur {
+				out[t] = minAl
+			}
+		}
+	}
+	return out
+}
+
+func (g *packGen) hashSharedPtrFacts(fi int, h *source.Hasher) {
+	b, ok := g.computeSharedPtrBounds(fi)
+	h.Bool(ok)
+	if !ok {
+		return
+	}
+	hashBound := func(sb sharedPtrBound) {
+		h.Bool(sb.valid)
+		if sb.valid {
+			h.Uvarint(sb.size)
+			h.Uvarint(uint64(sb.align))
+			h.Bool(sb.freezeSafe)
+		}
+	}
+	hashBound(b.ret)
+	h.Uvarint(uint64(len(b.params)))
+	for _, p := range b.params {
+		hashBound(p)
+	}
+	nArgs := len(g.u.Funcs[fi].Args)
+	h.Uvarint(uint64(nArgs))
+	for k := 0; k < nArgs; k++ {
+		minAl, has := b.argAlign[k]
+		h.Bool(has)
+		if has {
+			h.Uvarint(uint64(minAl))
+		}
+	}
 }
