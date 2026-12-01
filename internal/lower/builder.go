@@ -54,7 +54,10 @@ type scope struct {
 	// narrowed locals. A cleanup copy run on an exit edge lowers under its
 	// own scope's remap, so a defer outside if T is X reads x, not x'
 	// (only the branch's uses are narrowed).
-	remap map[mir.LocalID]mir.LocalID
+	remap         map[mir.LocalID]mir.LocalID
+	userEpoch     uint32
+	shareCleanups bool
+	shared        []sharedCleanupEntry
 }
 
 type narrowRec struct {
@@ -327,6 +330,7 @@ func (bl *builder) closeScope(at source.Span) {
 	if bl.open() {
 		bl.exitScopes(len(bl.scopes)-1, exitFall, at)
 	}
+	bl.finishSharedCleanups(len(bl.scopes)-1, at)
 	bl.scopes = bl.scopes[:len(bl.scopes)-1]
 }
 
@@ -348,6 +352,7 @@ func (bl *builder) declareAs(id *ast.Ident, t types.TypeID, isVar bool) mir.Loca
 	bl.bindLocal(id, l)
 	s := &bl.scopes[len(bl.scopes)-1]
 	s.locals = append(s.locals, l)
+	s.userEpoch++
 	return l
 }
 

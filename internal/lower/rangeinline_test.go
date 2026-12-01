@@ -33,7 +33,12 @@ func piInline(t testing.TB, l *lowered, cfg *Config, version *VersionOptions) {
 			byItem[b.Item] = b
 		}
 	}
-	leaf := func(id types.ItemID) *mir.Body { return byItem[id] }
+	leaf := func(id types.ItemID, args []types.GenericArg) *mir.Body {
+		if len(args) > 0 {
+			return nil
+		}
+		return byItem[id]
+	}
 	p := &mir.Printer{Types: l.w.tab, Items: l.w.items}
 	env := &mir.Env{Types: cfg.Types, Callee: cfg.callee, Known: cfg.Known}
 	out := map[string]*mir.Body{}

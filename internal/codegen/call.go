@@ -45,12 +45,21 @@ func (fg *fnGen) callLowered(callee llvm.Value, fnTy llvm.Type, ls *lsig, args [
 func (fg *fnGen) callRaw(callee llvm.Value, fnTy llvm.Type, ls *lsig, args []value, dest *addr, fnAttrs llvm.Attrs) llvm.Value {
 	g := fg.g
 	var largs []llvm.Value
+	type slotLife struct {
+		size uint64
+		ptr  llvm.Value
+	}
+	var callLives []slotLife
 	if ls.sret {
 		var sretDst addr
 		if dest != nil {
 			sretDst = *dest
 		} else {
+			sz, _ := g.sizeAlign(ls.result)
+			sz = max(sz, 1)
 			sretDst = fg.temp(ls.result)
+			fg.lifetimeStart(sz, sretDst.v)
+			callLives = append(callLives, slotLife{size: sz, ptr: sretDst.v})
 		}
 		largs = append(largs, sretDst.v)
 	}
@@ -67,7 +76,10 @@ func (fg *fnGen) callRaw(callee llvm.Value, fnTy llvm.Type, ls *lsig, args []val
 				continue
 			}
 			// A fresh copy per call, never the caller's own storage.
-			tmp := fg.tempBytes(max(sl.Size, 1), sl.Align)
+			sz := max(sl.Size, 1)
+			tmp := fg.tempBytes(sz, sl.Align)
+			fg.lifetimeStart(sz, tmp.v)
+			callLives = append(callLives, slotLife{size: sz, ptr: tmp.v})
 			if v.kind == rAgg && g.tt.Get(v.t).IsSliceLike() {
 				// A []T, mut []T or str is copied by an llvm.memcpy of
 				// its two words, not storeSlice's two stores, because
@@ -90,15 +102,27 @@ func (fg *fnGen) callRaw(callee llvm.Value, fnTy llvm.Type, ls *lsig, args []val
 				continue
 			}
 			a := fg.addrOf(v)
+			spillSz := uint64(0)
 			if pb := partBytes(sl); pb > r.size {
 				tmp := fg.tempBytes(pb, r.align)
+				fg.lifetimeStart(pb, tmp.v)
 				fg.store(tmp, v)
 				a = tmp
+				spillSz = pb
 			}
 			largs = append(largs, fg.loadParts(a, ls.params[i], sl, ls.array[i], false)...)
+			if spillSz > 0 {
+				fg.lifetimeEnd(spillSz, a.v)
+			}
 		}
 	}
-	return fg.cur.Call(fnTy, callee, largs, ls.lattrs, ls.rattrs, fnAttrs)
+	res := fg.cur.Call(fnTy, callee, largs, ls.lattrs, ls.rattrs, fnAttrs)
+	if ls.result != types.Never {
+		for _, cl := range callLives {
+			fg.lifetimeEnd(cl.size, cl.ptr)
+		}
+	}
+	return res
 }
 
 func (fg *fnGen) extractParts(res llvm.Value, ls *lsig, flattenArray bool) []llvm.Value {

@@ -174,16 +174,16 @@ func (bl *builder) lowerBody() {
 		bl.entryChecks()
 	}
 	bl.blockStmts(blk)
-	if bl.cur == mir.NoBlock {
-		return
+	if bl.cur != mir.NoBlock {
+		// The fall-off: void or E!void returns success.
+		end := closeBrace(blk)
+		if bl.sig.Result != types.Void && bl.sig.Result != types.Never {
+			source.ICEf(end, "lower: the body falls off the end of a %s function (E0805 is check's)",
+				bl.tab.TypeString(bl.sig.Result, bl.sig.Generics))
+		}
+		bl.successExit(nil, end, mir.ExitNormal)
 	}
-	// The fall-off: void or E!void returns success.
-	end := closeBrace(blk)
-	if bl.sig.Result != types.Void && bl.sig.Result != types.Never {
-		source.ICEf(end, "lower: the body falls off the end of a %s function (E0805 is check's)",
-			bl.tab.TypeString(bl.sig.Result, bl.sig.Generics))
-	}
-	bl.successExit(nil, end, mir.ExitNormal)
+	bl.finishSharedCleanups(0, closeBrace(blk))
 }
 
 // closeBrace is the span of a block's closing brace.

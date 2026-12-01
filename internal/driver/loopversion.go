@@ -46,12 +46,13 @@ func (w *world) codegenBody(in *mono.Instances, i int, packOf []int) *mir.Body {
 	}
 	nb := b
 	if !noLeafInline && !w.cfg.Debug {
-		nb = lower.InlineLeaves(w.sem5.lcfg, b, func(id types.ItemID) *mir.Body { return w.leafOf(in, i, packOf, id) })
+		nb = lower.InlineLeaves(w.sem5.lcfg, b, func(id types.ItemID, args []types.GenericArg) *mir.Body { return w.leafOf(in, i, packOf, id, args) })
 	}
 	if !noLoopVersions {
 		opt := lower.VersionOptions{NoBounds: w.cfg.TestHooks.NoBoundsChecks, NoReduce: w.cfg.TestHooks.NoOverflowChecks}
 		nb = lower.VersionLoops(w.sem5.lcfg, nb, opt)
 	}
+	nb = lower.CleanMIR(w.sem5.lcfg, nb)
 	if nb == b {
 		return b
 	}
@@ -74,10 +75,15 @@ func (w *world) codegenBody(in *mono.Instances, i int, packOf []int) *mir.Body {
 // and has a body, and id is not naked, an intrinsic or an extern and has no
 // cpu clause (whose code may not run in a caller without those features);
 // else nil. InlineLeaves checks the body's shape.
-func (w *world) leafOf(in *mono.Instances, i int, packOf []int, id types.ItemID) *mir.Body {
-	j, ok := in.Find(id, nil)
-	if !ok || j == i || j >= len(packOf) || packOf[i] < 0 || packOf[j] != packOf[i] || in.List[j].Body == nil {
+func (w *world) leafOf(in *mono.Instances, i int, packOf []int, id types.ItemID, args []types.GenericArg) *mir.Body {
+	j, ok := in.Find(id, args)
+	if !ok || j == i || in.List[j].Body == nil {
 		return nil
+	}
+	if len(args) == 0 {
+		if j >= len(packOf) || packOf[i] < 0 || packOf[j] != packOf[i] {
+			return nil
+		}
 	}
 	fd, ok := w.items.Get(id).Decl.(*types.FuncDecl)
 	if !ok || fd.Naked || fd.Intrinsic || fd.Sig.Extern || len(fd.Sig.CPU) > 0 {

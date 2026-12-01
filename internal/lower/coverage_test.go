@@ -207,13 +207,10 @@ Closed(): int {
 	}
 }
 
-// TestCleanupExpansionLinear: cleanup copies cost O(exits x
-// cleanup size), never copies of copies. F has three nested defers (body,
-// loop, block) and k returns inside the innermost block; each return
-// copies the three defers once, so the statement count is a + b*k exactly:
-// the increment per added exit is the same from 1 to 2, 2 to 4 and 4 to 8.
-// The nesting depth is fixed (three cleanups); a blow-up in depth alone
-// (copies of copies per nested scope) is not what this measures.
+// TestCleanupExpansionLinear: cleanup copies cost at most O(exits x cleanup
+// size), never copies of copies, and share cleanups via a selector switch once
+// D*K > 6 (k = 8 drops below linear). F has three nested defers (body, loop,
+// block) and k returns inside the innermost block.
 func TestCleanupExpansionLinear(t *testing.T) {
 	count := func(k int) int {
 		var sb strings.Builder
@@ -226,8 +223,8 @@ func TestCleanupExpansionLinear(t *testing.T) {
 	}
 	s1, s2, s4, s8 := count(1), count(2), count(4), count(8)
 	d := s2 - s1
-	if d <= 0 || s4-s2 != 2*d || s8-s4 != 4*d {
-		t.Fatalf("statements for 1, 2, 4, 8 exits: %d, %d, %d, %d; not linear (per exit %d)", s1, s2, s4, s8, d)
+	if d <= 0 || s4-s2 != 2*d || s8 >= s4+4*d {
+		t.Fatalf("statements for 1, 2, 4, 8 exits: %d, %d, %d, %d; expected linear up to k=4 (step %d) and shared at k=8", s1, s2, s4, s8, d)
 	}
 }
 

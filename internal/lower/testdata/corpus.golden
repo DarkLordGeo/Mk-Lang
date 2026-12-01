@@ -1395,37 +1395,39 @@ body m.FileSha256 generics=0 params=3 {
   let _9: &Arena // temp
   let _10: mut []u8 // temp
   let _11: OutOfMemory|NotFound|Other // temp
-  let _12: void // temp
-  let _13: mut []u8 // buf
-  let _14: NotFound|Other // temp
-  let _15: File // temp
-  let _16: OutOfMemory|NotFound|Other // temp
-  let _17: void // temp
-  let _18: File // var f
-  let _19: Sha256State // temp
-  let _20: Sha256State // var h
-  let _21: NotFound|Other // temp
-  let _22: mut File // temp
-  let _23: int // temp
-  let _24: OutOfMemory|NotFound|Other // temp
-  let _25: void // temp
-  let _26: void // temp
-  let _27: int // n
-  let _28: bool // temp
-  let _29: int // temp
-  let _30: uint // temp
-  let _31: uint // temp
-  let _32: bool // temp
-  let _33: []u8 // temp
-  let _34: mut Sha256State // temp
-  let _35: void // temp
-  let _36: NotFound|Other // temp
-  let _37: void // temp
-  let _38: OutOfMemory|NotFound|Other // temp
-  let _39: void // temp
+  let _12: u32 // temp
+  let _13: void // temp
+  let _14: mut []u8 // buf
+  let _15: NotFound|Other // temp
+  let _16: File // temp
+  let _17: OutOfMemory|NotFound|Other // temp
+  let _18: u32 // temp
+  let _19: void // temp
+  let _20: File // var f
+  let _21: Sha256State // temp
+  let _22: Sha256State // var h
+  let _23: NotFound|Other // temp
+  let _24: mut File // temp
+  let _25: int // temp
+  let _26: OutOfMemory|NotFound|Other // temp
+  let _27: u32 // temp
+  let _28: void // temp
+  let _29: void // temp
+  let _30: int // n
+  let _31: bool // temp
+  let _32: int // temp
+  let _33: uint // temp
+  let _34: uint // temp
+  let _35: bool // temp
+  let _36: []u8 // temp
+  let _37: mut Sha256State // temp
+  let _38: void // temp
+  let _39: NotFound|Other // temp
   let _40: void // temp
-  let _41: [32]u8 // temp
-  let _42: void // temp
+  let _41: OutOfMemory|NotFound|Other // temp
+  let _42: [32]u8 // temp
+  let _43: u32 // temp
+  let _44: void // temp
   bb0:
     _5 = call std.core.Arena:Sub(copy _1) -> bb2 err try _4 -> bb1
   bb1:
@@ -1445,167 +1447,193 @@ body m.FileSha256 generics=0 params=3 {
   bb3:
     _11 = WidenErrors[OutOfMemory|NotFound|Other](copy _8)
     _0 = err(move _11)
+    _12 = u32 0
     goto bb6
   bb4:
-    _13 = move _10
+    _14 = move _10
     scope_end _11
     scope_end _10
     scope_end _9
     scope_end _8
-    _15 = call std.fs.Open(copy _2, copy _3) -> bb9 err try _14 -> bb8
+    _16 = call std.fs.Open(copy _2, copy _3) -> bb11 err try _15 -> bb10
   bb5:
+    goto bb9
+  bb6:
+    goto bb7
+  bb7 (defer 0):
+    _13 = call std.core.Arena:Free(move _7) -> bb8
+  bb8 (defer 0):
+    scope_end _13
+    goto bb5
+  bb9:
     scope_end _11
     scope_end _10
     scope_end _9
     scope_end _8
-    scope_end _7
-    return try
-  bb6 (defer 0):
-    _12 = call std.core.Arena:Free(move _7) -> bb7
-  bb7 (defer 0):
     scope_end _12
-    goto bb5
-  bb8:
-    _16 = WidenErrors[OutOfMemory|NotFound|Other](copy _14)
-    _0 = err(move _16)
-    goto bb11
-  bb9:
-    _18 = move _15
-    scope_end _16
-    scope_end _15
-    scope_end _14
-    _19 = call std.hash.Sha256State:New() -> bb13
-  bb10:
-    scope_end _16
-    scope_end _15
-    scope_end _14
-    scope_end _13
     scope_end _7
     return try
-  bb11 (defer 0):
-    _17 = call std.core.Arena:Free(move _7) -> bb12
-  bb12 (defer 0):
+  bb10:
+    _17 = WidenErrors[OutOfMemory|NotFound|Other](copy _15)
+    _0 = err(move _17)
+    _18 = u32 0
+    goto bb13
+  bb11:
+    _20 = move _16
     scope_end _17
-    goto bb10
+    scope_end _16
+    scope_end _15
+    _21 = call std.hash.Sha256State:New() -> bb17
+  bb12:
+    goto bb16
   bb13:
-    _20 = copy _19
-    scope_end _19
     goto bb14
-  bb14:
-    goto bb15
-  bb15:
-    _22 = mut _18
-    _23 = call std.fs.File:Read(move _22, copy _2, reborrow copy _13) -> bb18 err try _21 -> bb17
+  bb14 (defer 0):
+    _19 = call std.core.Arena:Free(move _7) -> bb15
+  bb15 (defer 0):
+    scope_end _19
+    goto bb12
   bb16:
-    _37 = call std.fs.File:Close(move _18, copy _2) -> bb32 err try _36 -> bb31
+    scope_end _17
+    scope_end _16
+    scope_end _15
+    scope_end _18
+    scope_end _14
+    scope_end _12
+    scope_end _7
+    return try
   bb17:
-    _24 = WidenErrors[OutOfMemory|NotFound|Other](copy _21)
-    _0 = err(move _24)
-    scope_end _24
-    scope_end _23
-    scope_end _22
+    _22 = copy _21
     scope_end _21
-    onerr_guard _18 -> bb20, bb19
+    goto bb18
   bb18:
-    _27 = copy _23
+    goto bb19
+  bb19:
+    _24 = mut _20
+    _25 = call std.fs.File:Read(move _24, copy _2, reborrow copy _14) -> bb22 err try _23 -> bb21
+  bb20:
+    _40 = call std.fs.File:Close(move _20, copy _2) -> bb39 err try _39 -> bb38
+  bb21:
+    _26 = WidenErrors[OutOfMemory|NotFound|Other](copy _23)
+    _0 = err(move _26)
+    scope_end _26
+    scope_end _25
     scope_end _24
     scope_end _23
-    scope_end _22
-    scope_end _21
-    _28 = Eq(copy _27, int 0)
-    switch copy _28 [0: bb26, _: bb25]
-  bb19:
-    goto bb23
-  bb20 (onerr 1):
-    _25 = call std.fs.File:Abandon(move _18) -> bb21
-  bb21 (onerr 1):
-    scope_end _25
-    goto bb19
+    _27 = u32 0
+    onerr_guard _20 -> bb31, bb24
   bb22:
+    _30 = copy _25
+    scope_end _26
+    scope_end _25
+    scope_end _24
+    scope_end _23
+    _31 = Eq(copy _30, int 0)
+    switch copy _31 [0: bb33, _: bb32]
+  bb23:
+    switch copy _27 [0: bb30, _: bb40]
+  bb24:
+    goto bb25
+  bb25 (defer 0):
+    _28 = call std.core.Arena:Free(move _7) -> bb26
+  bb26 (defer 0):
+    scope_end _28
+    goto bb23
+  bb27:
+    goto bb28
+  bb28 (onerr 1):
+    _29 = call std.fs.File:Abandon(move _20) -> bb29
+  bb29 (onerr 1):
+    scope_end _29
+    goto bb24
+  bb30:
+    scope_end _27
+    scope_end _22
     scope_end _20
     scope_end _18
-    scope_end _13
+    scope_end _14
+    scope_end _12
     scope_end _7
     return try
-  bb23 (defer 0):
-    _26 = call std.core.Arena:Free(move _7) -> bb24
-  bb24 (defer 0):
-    scope_end _26
-    goto bb22
-  bb25:
-    scope_end _28
-    scope_end _27
-    goto bb16
-  bb26:
+  bb31 (onerr 1):
     goto bb27
-  bb27:
-    scope_end _28
-    _29 = Len(_13)
-    _30 = Trunc[uint](copy _29)
-    _31 = Trunc[uint](copy _27)
-    _32 = Le(copy _31, copy _30)
-    switch copy _32 [0: bb28, _: bb29]
-  bb28:
+  bb32:
+    scope_end _31
+    scope_end _30
+    goto bb20
+  bb33:
+    goto bb34
+  bb34:
+    scope_end _31
+    _32 = Len(_14)
+    _33 = Trunc[uint](copy _32)
+    _34 = Trunc[uint](copy _30)
+    _35 = Le(copy _34, copy _33)
+    switch copy _35 [0: bb35, _: bb36]
+  bb35:
     panic bounds
-  bb29:
-    _33 = &_13[..copy _27]
-    _34 = mut _20
-    _35 = call std.hash.Sha256State:Bytes(move _34, copy _33) -> bb30
-  bb30:
+  bb36:
+    _36 = &_14[..copy _30]
+    _37 = mut _22
+    _38 = call std.hash.Sha256State:Bytes(move _37, copy _36) -> bb37
+  bb37:
+    scope_end _38
+    scope_end _37
+    scope_end _36
     scope_end _35
     scope_end _34
     scope_end _33
     scope_end _32
-    scope_end _31
     scope_end _30
-    scope_end _29
-    scope_end _27
-    goto bb14
-  bb31:
-    _38 = WidenErrors[OutOfMemory|NotFound|Other](copy _36)
-    _0 = err(move _38)
-    onerr_guard _18 -> bb34, bb33
-  bb32:
-    scope_end _38
-    scope_end _37
-    scope_end _36
-    _41 = call std.hash.Sha256State:Sum(copy _20) -> bb39
-  bb33:
-    goto bb37
-  bb34 (onerr 1):
-    _39 = call std.fs.File:Abandon(move _18) -> bb35
-  bb35 (onerr 1):
-    scope_end _39
-    goto bb33
-  bb36:
-    scope_end _38
-    scope_end _37
-    scope_end _36
-    scope_end _20
-    scope_end _18
-    scope_end _13
-    scope_end _7
-    return try
-  bb37 (defer 0):
-    _40 = call std.core.Arena:Free(move _7) -> bb38
-  bb38 (defer 0):
-    scope_end _40
-    goto bb36
+    goto bb18
+  bb38:
+    _41 = WidenErrors[OutOfMemory|NotFound|Other](copy _39)
+    _0 = err(move _41)
+    _27 = u32 1
+    onerr_guard _20 -> bb41, bb24
   bb39:
-    _0 = ok(copy _41)
-    goto bb41
+    scope_end _41
+    scope_end _40
+    scope_end _39
+    _42 = call std.hash.Sha256State:Sum(copy _22) -> bb42
   bb40:
     scope_end _41
+    scope_end _40
+    scope_end _39
+    scope_end _27
+    scope_end _22
     scope_end _20
     scope_end _18
-    scope_end _13
+    scope_end _14
+    scope_end _12
+    scope_end _7
+    return try
+  bb41 (onerr 1):
+    goto bb27
+  bb42:
+    _0 = ok(copy _42)
+    _43 = u32 0
+    goto bb44
+  bb43:
+    goto bb47
+  bb44:
+    goto bb45
+  bb45 (defer 0):
+    _44 = call std.core.Arena:Free(move _7) -> bb46
+  bb46 (defer 0):
+    scope_end _44
+    goto bb43
+  bb47:
+    scope_end _42
+    scope_end _43
+    scope_end _27
+    scope_end _22
+    scope_end _20
+    scope_end _18
+    scope_end _14
+    scope_end _12
     scope_end _7
     return normal
-  bb41 (defer 0):
-    _42 = call std.core.Arena:Free(move _7) -> bb42
-  bb42 (defer 0):
-    scope_end _42
-    goto bb40
 }
 body m.Use generics=1 params=1 {
   let _0: void // return
@@ -3041,222 +3069,204 @@ body m.Serve generics=0 params=3 {
   let _3: Io // param 3 io
   let _4: OutOfMemory // temp
   let _5: Arena // temp
-  let _6: void // temp
-  let _7: Arena // var arena
-  let _8: [4096]u8 // var buf
-  let _9: Io // temp
-  let _10: &Stream // temp
-  let _11: mut []u8 // temp
-  let _12: Reader // temp
-  let _13: Reader // var input
-  let _14: OutOfMemory|ReadError // temp
-  let _15: mut Reader // temp
-  let _16: &Arena // temp
-  let _17: ?str // temp
-  let _18: void // temp
-  let _19: void // temp
-  let _20: ?str // read
-  let _21: ?str // temp
-  let _22: u64 // temp
-  let _23: void // temp
-  let _24: void // temp
+  let _6: u32 // temp
+  let _7: void // temp
+  let _8: Arena // var arena
+  let _9: [4096]u8 // var buf
+  let _10: Io // temp
+  let _11: &Stream // temp
+  let _12: mut []u8 // temp
+  let _13: Reader // temp
+  let _14: Reader // var input
+  let _15: OutOfMemory|ReadError // temp
+  let _16: mut Reader // temp
+  let _17: &Arena // temp
+  let _18: ?str // temp
+  let _19: u32 // temp
+  let _20: void // temp
+  let _21: void // temp
+  let _22: ?str // read
+  let _23: ?str // temp
+  let _24: u64 // temp
   let _25: str // line
   let _26: OutOfMemory // temp
   let _27: int // temp
   let _28: (n: int) // temp
   let _29: &Arena // temp
   let _30: str // temp
-  let _31: void // temp
-  let _32: void // temp
-  let _33: str // reply
-  let _34: Canceled|Closed|OutOfMemory|AddrInUse|InvalidAddress|Os|Refused|Reset|Unreachable|Unsupported|TimedOut // temp
-  let _35: Io // temp
-  let _36: []u8 // temp
-  let _37: &Stream // temp
+  let _31: str // reply
+  let _32: Canceled|Closed|OutOfMemory|AddrInUse|InvalidAddress|Os|Refused|Reset|Unreachable|Unsupported|TimedOut // temp
+  let _33: Io // temp
+  let _34: []u8 // temp
+  let _35: &Stream // temp
+  let _36: void // temp
+  let _37: mut Arena // temp
   let _38: void // temp
-  let _39: void // temp
-  let _40: void // temp
-  let _41: mut Arena // temp
-  let _42: void // temp
   bb0:
     _5 = call std.core.Arena:New(copy _2) -> bb2 err else _4 -> bb1
   bb1:
+    _6 = u32 0
     goto bb4
   bb2:
-    _7 = move _5
+    _8 = move _5
     scope_end _5
     scope_end _4
-    _8 = [u8 0; 4096]
-    _9 = copy _3
-    _10 = &_1
-    _11 = mut _8[..]
-    _12 = call std.net.Stream:Reader(copy _10, copy _9, move _11) -> bb6
+    _9 = [u8 0; 4096]
+    _10 = copy _3
+    _11 = &_1
+    _12 = mut _9[..]
+    _13 = call std.net.Stream:Reader(copy _11, copy _10, move _12) -> bb8
   bb3:
+    goto bb7
+  bb4:
+    goto bb5
+  bb5 (defer 0):
+    _7 = call std.net.Stream:Close(move _1) -> bb6
+  bb6 (defer 0):
+    scope_end _7
+    goto bb3
+  bb7:
     scope_end _5
     scope_end _4
-    return else
-  bb4 (defer 0):
-    _6 = call std.net.Stream:Close(move _1) -> bb5
-  bb5 (defer 0):
     scope_end _6
-    goto bb3
-  bb6:
-    _13 = copy _12
+    return else
+  bb8:
+    _14 = copy _13
+    scope_end _13
     scope_end _12
     scope_end _11
     scope_end _10
-    scope_end _9
-    goto bb7
-  bb7:
-    goto bb8
-  bb8:
-    _15 = mut _13
-    _16 = &_7
-    _17 = call std.core.Reader:Line(move _15, copy _16) -> bb11 err else _14 -> bb10
+    goto bb9
   bb9:
-    unreachable
+    goto bb10
   bb10:
-    scope_end _17
-    scope_end _16
-    scope_end _15
-    scope_end _14
-    goto bb13
+    _16 = mut _14
+    _17 = &_8
+    _18 = call std.core.Reader:Line(move _16, copy _17) -> bb13 err else _15 -> bb12
   bb11:
-    _20 = copy _17
+    unreachable
+  bb12:
+    scope_end _18
     scope_end _17
     scope_end _16
     scope_end _15
-    scope_end _14
-    _21 = copy _20
-    _22 = Discriminant(_21)
-    switch copy _22 [1: bb18, _: bb19]
-  bb12:
-    goto bb16
-  bb13 (defer 1):
-    _18 = call std.core.Arena:Free(move _7) -> bb14
-  bb14 (defer 1):
+    _19 = u32 0
+    goto bb18
+  bb13:
+    _22 = copy _18
     scope_end _18
-    goto bb12
+    scope_end _17
+    scope_end _16
+    scope_end _15
+    _23 = copy _22
+    _24 = Discriminant(_23)
+    switch copy _24 [1: bb22, _: bb23]
+  bb14:
+    switch copy _19 [0: bb21, 1: bb24, 2: bb27, _: bb31]
   bb15:
-    scope_end _13
-    scope_end _8
-    scope_end _7
-    return else
+    goto bb16
   bb16 (defer 0):
-    _19 = call std.net.Stream:Close(move _1) -> bb17
+    _20 = call std.net.Stream:Close(move _1) -> bb17
   bb17 (defer 0):
-    scope_end _19
-    goto bb15
+    scope_end _20
+    goto bb14
   bb18:
-    _25 = copy (_21 as some).0
-    scope_end _22
+    goto bb19
+  bb19 (defer 1):
+    _21 = call std.core.Arena:Free(move _8) -> bb20
+  bb20 (defer 1):
     scope_end _21
+    goto bb15
+  bb21:
+    scope_end _19
+    scope_end _14
+    scope_end _9
+    scope_end _8
+    scope_end _6
+    return else
+  bb22:
+    _25 = copy (_23 as some).0
+    scope_end _24
+    scope_end _23
     _27 = Len(_25)
     _28 = (n: int)(copy _27)
-    _29 = &_7
-    _30 = call std.core.Arena:Fmt[(n: int)](copy _29, const str "{n} bytes\n", copy _28) -> bb27 err else _26 -> bb26
-  bb19:
-    scope_end _22
-    scope_end _21
-    scope_end _20
-    goto bb21
-  bb20:
-    goto bb24
-  bb21 (defer 1):
-    _23 = call std.core.Arena:Free(move _7) -> bb22
-  bb22 (defer 1):
-    scope_end _23
-    goto bb20
+    _29 = &_8
+    _30 = call std.core.Arena:Fmt[(n: int)](copy _29, const str "{n} bytes\n", copy _28) -> bb26 err else _26 -> bb25
   bb23:
-    scope_end _13
-    scope_end _8
-    scope_end _7
-    return normal
-  bb24 (defer 0):
-    _24 = call std.net.Stream:Close(move _1) -> bb25
-  bb25 (defer 0):
     scope_end _24
-    goto bb23
+    scope_end _23
+    scope_end _22
+    _19 = u32 1
+    goto bb18
+  bb24:
+    scope_end _19
+    scope_end _14
+    scope_end _9
+    scope_end _8
+    scope_end _6
+    return normal
+  bb25:
+    scope_end _30
+    scope_end _29
+    scope_end _28
+    scope_end _27
+    scope_end _26
+    scope_end _25
+    scope_end _22
+    _19 = u32 2
+    goto bb18
   bb26:
+    _31 = copy _30
     scope_end _30
     scope_end _29
     scope_end _28
     scope_end _27
     scope_end _26
-    scope_end _25
-    scope_end _20
-    goto bb29
+    _33 = copy _3
+    _34 = call std.core.str:AsBytes(copy _31) -> bb29
   bb27:
-    _33 = copy _30
-    scope_end _30
-    scope_end _29
-    scope_end _28
-    scope_end _27
-    scope_end _26
-    _35 = copy _3
-    _36 = call std.core.str:AsBytes(copy _33) -> bb35
+    scope_end _19
+    scope_end _14
+    scope_end _9
+    scope_end _8
+    scope_end _6
+    return else
   bb28:
-    goto bb32
-  bb29 (defer 1):
-    _31 = call std.core.Arena:Free(move _7) -> bb30
-  bb30 (defer 1):
-    scope_end _31
-    goto bb28
-  bb31:
-    scope_end _13
-    scope_end _8
-    scope_end _7
-    return else
-  bb32 (defer 0):
-    _32 = call std.net.Stream:Close(move _1) -> bb33
-  bb33 (defer 0):
+    scope_end _36
+    scope_end _35
+    scope_end _34
+    scope_end _33
     scope_end _32
-    goto bb31
-  bb34:
-    scope_end _38
-    scope_end _37
+    scope_end _31
+    scope_end _25
+    scope_end _22
+    _19 = u32 3
+    goto bb18
+  bb29:
+    _35 = &_1
+    _36 = call std.net.Stream:WriteAll(copy _35, copy _33, copy _34) -> bb30 err else _32 -> bb28
+  bb30:
     scope_end _36
     scope_end _35
     scope_end _34
     scope_end _33
-    scope_end _25
-    scope_end _20
-    goto bb38
-  bb35:
-    _37 = &_1
-    _38 = call std.net.Stream:WriteAll(copy _37, copy _35, copy _36) -> bb36 err else _34 -> bb34
-  bb36:
-    scope_end _38
-    scope_end _37
-    scope_end _36
-    scope_end _35
-    scope_end _34
-    _41 = mut _7
-    _42 = call std.core.Arena:Reset(move _41) -> bb43
-  bb37:
-    goto bb41
-  bb38 (defer 1):
-    _39 = call std.core.Arena:Free(move _7) -> bb39
-  bb39 (defer 1):
-    scope_end _39
-    goto bb37
-  bb40:
-    scope_end _13
+    scope_end _32
+    _37 = mut _8
+    _38 = call std.core.Arena:Reset(move _37) -> bb32
+  bb31:
+    scope_end _19
+    scope_end _14
+    scope_end _9
     scope_end _8
-    scope_end _7
+    scope_end _6
     return else
-  bb41 (defer 0):
-    _40 = call std.net.Stream:Close(move _1) -> bb42
-  bb42 (defer 0):
-    scope_end _40
-    goto bb40
-  bb43:
-    scope_end _42
-    scope_end _41
-    scope_end _33
+  bb32:
+    scope_end _38
+    scope_end _37
+    scope_end _31
     scope_end _25
-    scope_end _20
-    goto bb7
+    scope_end _22
+    goto bb9
 }
 body m.Use generics=1 params=1 {
   let _0: void // return
@@ -5546,258 +5556,229 @@ body m.Serve generics=0 params=4 {
   let _4: &Mutex[TextMap[int]] // param 4 counts
   let _5: OutOfMemory // temp
   let _6: Arena // temp
-  let _7: void // temp
-  let _8: Arena // arena
-  let _9: &Alloc // temp
-  let _10: &Alloc // a
-  let _11: [4096]u8 // var buf
-  let _12: Io // temp
-  let _13: &Stream // temp
-  let _14: mut []u8 // temp
-  let _15: Reader // temp
-  let _16: Reader // var input
-  let _17: OutOfMemory|ReadError // temp
-  let _18: mut Reader // temp
-  let _19: &Arena // temp
-  let _20: ?str // temp
-  let _21: void // temp
-  let _22: void // temp
-  let _23: ?str // line
-  let _24: ?str // temp
-  let _25: u64 // temp
-  let _26: void // temp
-  let _27: void // temp
+  let _7: u32 // temp
+  let _8: void // temp
+  let _9: Arena // arena
+  let _10: &Alloc // temp
+  let _11: &Alloc // a
+  let _12: [4096]u8 // var buf
+  let _13: Io // temp
+  let _14: &Stream // temp
+  let _15: mut []u8 // temp
+  let _16: Reader // temp
+  let _17: Reader // var input
+  let _18: OutOfMemory|ReadError // temp
+  let _19: mut Reader // temp
+  let _20: &Arena // temp
+  let _21: ?str // temp
+  let _22: u32 // temp
+  let _23: void // temp
+  let _24: void // temp
+  let _25: ?str // line
+  let _26: ?str // temp
+  let _27: u64 // temp
   let _28: str // word
   let _29: Canceled|OutOfMemory // temp
   let _30: int // temp
-  let _31: void // temp
-  let _32: void // temp
-  let _33: int // n
-  let _34: OutOfMemory // temp
-  let _35: (n: int) // temp
-  let _36: &Arena // temp
-  let _37: str // temp
-  let _38: void // temp
-  let _39: void // temp
-  let _40: str // reply
-  let _41: Canceled|Closed|OutOfMemory|AddrInUse|InvalidAddress|Os|Refused|Reset|Unreachable|Unsupported|TimedOut // temp
-  let _42: Io // temp
-  let _43: []u8 // temp
-  let _44: &Stream // temp
-  let _45: void // temp
-  let _46: void // temp
-  let _47: void // temp
+  let _31: int // n
+  let _32: OutOfMemory // temp
+  let _33: (n: int) // temp
+  let _34: &Arena // temp
+  let _35: str // temp
+  let _36: str // reply
+  let _37: Canceled|Closed|OutOfMemory|AddrInUse|InvalidAddress|Os|Refused|Reset|Unreachable|Unsupported|TimedOut // temp
+  let _38: Io // temp
+  let _39: []u8 // temp
+  let _40: &Stream // temp
+  let _41: void // temp
   bb0:
     _6 = call std.core.Arena:New(copy _2) -> bb2 err else _5 -> bb1
   bb1:
+    _7 = u32 0
     goto bb4
   bb2:
-    _8 = move _6
+    _9 = move _6
     scope_end _6
     scope_end _5
-    _9 = call std.core.Heap:Alloc(copy _2) -> bb6
+    _10 = call std.core.Heap:Alloc(copy _2) -> bb8
   bb3:
+    goto bb7
+  bb4:
+    goto bb5
+  bb5 (defer 0):
+    _8 = call std.net.Stream:Close(move _1) -> bb6
+  bb6 (defer 0):
+    scope_end _8
+    goto bb3
+  bb7:
     scope_end _6
     scope_end _5
-    return else
-  bb4 (defer 0):
-    _7 = call std.net.Stream:Close(move _1) -> bb5
-  bb5 (defer 0):
     scope_end _7
-    goto bb3
-  bb6:
-    _10 = copy _9
-    scope_end _9
-    _11 = [u8 0; 4096]
-    _12 = copy _3
-    _13 = &_1
-    _14 = mut _11[..]
-    _15 = call std.net.Stream:Reader(copy _13, copy _12, move _14) -> bb7
-  bb7:
-    _16 = copy _15
+    return else
+  bb8:
+    _11 = copy _10
+    scope_end _10
+    _12 = [u8 0; 4096]
+    _13 = copy _3
+    _14 = &_1
+    _15 = mut _12[..]
+    _16 = call std.net.Stream:Reader(copy _14, copy _13, move _15) -> bb9
+  bb9:
+    _17 = copy _16
+    scope_end _16
     scope_end _15
     scope_end _14
     scope_end _13
-    scope_end _12
-    goto bb8
-  bb8:
-    goto bb9
-  bb9:
-    _18 = mut _16
-    _19 = &_8
-    _20 = call std.core.Reader:Line(move _18, copy _19) -> bb12 err else _17 -> bb11
+    goto bb10
   bb10:
-    unreachable
+    goto bb11
   bb11:
-    scope_end _20
-    scope_end _19
-    scope_end _18
-    scope_end _17
-    goto bb14
+    _19 = mut _17
+    _20 = &_9
+    _21 = call std.core.Reader:Line(move _19, copy _20) -> bb14 err else _18 -> bb13
   bb12:
-    _23 = copy _20
+    unreachable
+  bb13:
+    scope_end _21
     scope_end _20
     scope_end _19
     scope_end _18
-    scope_end _17
-    _24 = copy _23
-    _25 = Discriminant(_24)
-    switch copy _25 [1: bb19, _: bb20]
-  bb13:
-    goto bb17
-  bb14 (defer 1):
-    _21 = call std.core.Arena:Free(move _8) -> bb15
-  bb15 (defer 1):
+    _22 = u32 0
+    goto bb19
+  bb14:
+    _25 = copy _21
     scope_end _21
-    goto bb13
+    scope_end _20
+    scope_end _19
+    scope_end _18
+    _26 = copy _25
+    _27 = Discriminant(_26)
+    switch copy _27 [1: bb23, _: bb24]
+  bb15:
+    switch copy _22 [0: bb22, 1: bb25, 2: bb28, 3: bb31, _: bb35]
   bb16:
-    scope_end _16
-    scope_end _11
-    scope_end _10
-    scope_end _8
-    return else
+    goto bb17
   bb17 (defer 0):
-    _22 = call std.net.Stream:Close(move _1) -> bb18
+    _23 = call std.net.Stream:Close(move _1) -> bb18
   bb18 (defer 0):
-    scope_end _22
-    goto bb16
+    scope_end _23
+    goto bb15
   bb19:
-    _28 = copy (_24 as some).0
-    scope_end _25
+    goto bb20
+  bb20 (defer 1):
+    _24 = call std.core.Arena:Free(move _9) -> bb21
+  bb21 (defer 1):
     scope_end _24
-    _30 = call m.Bump(copy _10, copy _3, copy _4, copy _28) -> bb28 err else _29 -> bb27
-  bb20:
-    scope_end _25
-    scope_end _24
-    scope_end _23
-    goto bb22
-  bb21:
-    goto bb25
-  bb22 (defer 1):
-    _26 = call std.core.Arena:Free(move _8) -> bb23
-  bb23 (defer 1):
-    scope_end _26
-    goto bb21
-  bb24:
-    scope_end _16
+    goto bb16
+  bb22:
+    scope_end _22
+    scope_end _17
+    scope_end _12
     scope_end _11
-    scope_end _10
-    scope_end _8
-    return normal
-  bb25 (defer 0):
-    _27 = call std.net.Stream:Close(move _1) -> bb26
-  bb26 (defer 0):
+    scope_end _9
+    scope_end _7
+    return else
+  bb23:
+    _28 = copy (_26 as some).0
     scope_end _27
-    goto bb24
+    scope_end _26
+    _30 = call m.Bump(copy _11, copy _3, copy _4, copy _28) -> bb27 err else _29 -> bb26
+  bb24:
+    scope_end _27
+    scope_end _26
+    scope_end _25
+    _22 = u32 1
+    goto bb19
+  bb25:
+    scope_end _22
+    scope_end _17
+    scope_end _12
+    scope_end _11
+    scope_end _9
+    scope_end _7
+    return normal
+  bb26:
+    scope_end _30
+    scope_end _29
+    scope_end _28
+    scope_end _25
+    _22 = u32 2
+    goto bb19
   bb27:
+    _31 = copy _30
     scope_end _30
     scope_end _29
-    scope_end _28
-    scope_end _23
-    goto bb30
+    _33 = (n: int)(copy _31)
+    _34 = &_9
+    _35 = call std.core.Arena:Fmt[(n: int)](copy _34, const str "{n}\n", copy _33) -> bb30 err else _32 -> bb29
   bb28:
-    _33 = copy _30
-    scope_end _30
-    scope_end _29
-    _35 = (n: int)(copy _33)
-    _36 = &_8
-    _37 = call std.core.Arena:Fmt[(n: int)](copy _36, const str "{n}\n", copy _35) -> bb36 err else _34 -> bb35
+    scope_end _22
+    scope_end _17
+    scope_end _12
+    scope_end _11
+    scope_end _9
+    scope_end _7
+    return else
   bb29:
-    goto bb33
-  bb30 (defer 1):
-    _31 = call std.core.Arena:Free(move _8) -> bb31
-  bb31 (defer 1):
-    scope_end _31
-    goto bb29
-  bb32:
-    scope_end _16
-    scope_end _11
-    scope_end _10
-    scope_end _8
-    return else
-  bb33 (defer 0):
-    _32 = call std.net.Stream:Close(move _1) -> bb34
-  bb34 (defer 0):
+    scope_end _35
+    scope_end _34
+    scope_end _33
     scope_end _32
-    goto bb32
-  bb35:
-    scope_end _37
-    scope_end _36
+    scope_end _31
+    scope_end _28
+    scope_end _25
+    _22 = u32 3
+    goto bb19
+  bb30:
+    _36 = copy _35
     scope_end _35
     scope_end _34
     scope_end _33
-    scope_end _28
-    scope_end _23
-    goto bb38
-  bb36:
-    _40 = copy _37
-    scope_end _37
-    scope_end _36
-    scope_end _35
-    scope_end _34
-    _42 = copy _3
-    _43 = call std.core.str:AsBytes(copy _40) -> bb44
-  bb37:
-    goto bb41
-  bb38 (defer 1):
-    _38 = call std.core.Arena:Free(move _8) -> bb39
-  bb39 (defer 1):
-    scope_end _38
-    goto bb37
-  bb40:
-    scope_end _16
+    scope_end _32
+    _38 = copy _3
+    _39 = call std.core.str:AsBytes(copy _36) -> bb33
+  bb31:
+    scope_end _22
+    scope_end _17
+    scope_end _12
     scope_end _11
-    scope_end _10
-    scope_end _8
+    scope_end _9
+    scope_end _7
     return else
-  bb41 (defer 0):
-    _39 = call std.net.Stream:Close(move _1) -> bb42
-  bb42 (defer 0):
+  bb32:
+    scope_end _41
+    scope_end _40
     scope_end _39
-    goto bb40
-  bb43:
-    scope_end _45
-    scope_end _44
-    scope_end _43
-    scope_end _42
+    scope_end _38
+    scope_end _37
+    scope_end _36
+    scope_end _31
+    scope_end _28
+    scope_end _25
+    _22 = u32 4
+    goto bb19
+  bb33:
+    _40 = &_1
+    _41 = call std.net.Stream:WriteAll(copy _40, copy _38, copy _39) -> bb34 err else _37 -> bb32
+  bb34:
     scope_end _41
     scope_end _40
-    scope_end _33
+    scope_end _39
+    scope_end _38
+    scope_end _37
+    scope_end _36
+    scope_end _31
     scope_end _28
-    scope_end _23
-    goto bb47
-  bb44:
-    _44 = &_1
-    _45 = call std.net.Stream:WriteAll(copy _44, copy _42, copy _43) -> bb45 err else _41 -> bb43
-  bb45:
-    scope_end _45
-    scope_end _44
-    scope_end _43
-    scope_end _42
-    scope_end _41
-    scope_end _40
-    scope_end _33
-    scope_end _28
-    scope_end _23
-    goto bb8
-  bb46:
-    goto bb50
-  bb47 (defer 1):
-    _46 = call std.core.Arena:Free(move _8) -> bb48
-  bb48 (defer 1):
-    scope_end _46
-    goto bb46
-  bb49:
-    scope_end _16
+    scope_end _25
+    goto bb10
+  bb35:
+    scope_end _22
+    scope_end _17
+    scope_end _12
     scope_end _11
-    scope_end _10
-    scope_end _8
+    scope_end _9
+    scope_end _7
     return else
-  bb50 (defer 0):
-    _47 = call std.net.Stream:Close(move _1) -> bb51
-  bb51 (defer 0):
-    scope_end _47
-    goto bb49
 }
 body m.Use generics=1 params=1 {
   let _0: void // return
@@ -6758,45 +6739,44 @@ body m.Download generics=0 params=5 {
   let _20: NotFound|Other // temp
   let _21: File // temp
   let _22: Canceled|Closed|OutOfMemory|ReadError|WriteError|NotFound|Other|BadRequest|Status|TooLarge|AddrInUse|InvalidAddress|Os|Refused|Reset|Unreachable|Unsupported|TimedOut|BadHost|BadUrl|IdnaUnsupported // temp
-  let _23: void // temp
-  let _24: File // var f
-  let _25: [65536]u8 // var buf
-  let _26: mut Exchange // temp
-  let _27: mut []u8 // temp
-  let _28: Reader // temp
-  let _29: Reader // var body
-  let _30: [65536]u8 // var w
-  let _31: ReadError // temp
-  let _32: mut Reader // temp
-  let _33: mut []u8 // temp
-  let _34: int // temp
-  let _35: Canceled|Closed|OutOfMemory|ReadError|WriteError|NotFound|Other|BadRequest|Status|TooLarge|AddrInUse|InvalidAddress|Os|Refused|Reset|Unreachable|Unsupported|TimedOut|BadHost|BadUrl|IdnaUnsupported // temp
-  let _36: void // temp
+  let _23: u32 // temp
+  let _24: void // temp
+  let _25: File // var f
+  let _26: [65536]u8 // var buf
+  let _27: mut Exchange // temp
+  let _28: mut []u8 // temp
+  let _29: Reader // temp
+  let _30: Reader // var body
+  let _31: [65536]u8 // var w
+  let _32: ReadError // temp
+  let _33: mut Reader // temp
+  let _34: mut []u8 // temp
+  let _35: int // temp
+  let _36: Canceled|Closed|OutOfMemory|ReadError|WriteError|NotFound|Other|BadRequest|Status|TooLarge|AddrInUse|InvalidAddress|Os|Refused|Reset|Unreachable|Unsupported|TimedOut|BadHost|BadUrl|IdnaUnsupported // temp
   let _37: void // temp
-  let _38: int // n
-  let _39: bool // temp
-  let _40: NotFound|Other // temp
-  let _41: Io // temp
-  let _42: int // temp
-  let _43: uint // temp
-  let _44: uint // temp
-  let _45: bool // temp
-  let _46: []u8 // temp
-  let _47: mut File // temp
-  let _48: void // temp
-  let _49: Canceled|Closed|OutOfMemory|ReadError|WriteError|NotFound|Other|BadRequest|Status|TooLarge|AddrInUse|InvalidAddress|Os|Refused|Reset|Unreachable|Unsupported|TimedOut|BadHost|BadUrl|IdnaUnsupported // temp
+  let _38: u32 // temp
+  let _39: void // temp
+  let _40: int // n
+  let _41: bool // temp
+  let _42: NotFound|Other // temp
+  let _43: Io // temp
+  let _44: int // temp
+  let _45: uint // temp
+  let _46: uint // temp
+  let _47: bool // temp
+  let _48: []u8 // temp
+  let _49: mut File // temp
   let _50: void // temp
-  let _51: void // temp
-  let _52: NotFound|Other // temp
-  let _53: void // temp
-  let _54: Canceled|Closed|OutOfMemory|ReadError|WriteError|NotFound|Other|BadRequest|Status|TooLarge|AddrInUse|InvalidAddress|Os|Refused|Reset|Unreachable|Unsupported|TimedOut|BadHost|BadUrl|IdnaUnsupported // temp
-  let _55: void // temp
+  let _51: Canceled|Closed|OutOfMemory|ReadError|WriteError|NotFound|Other|BadRequest|Status|TooLarge|AddrInUse|InvalidAddress|Os|Refused|Reset|Unreachable|Unsupported|TimedOut|BadHost|BadUrl|IdnaUnsupported // temp
+  let _52: void // temp
+  let _53: NotFound|Other // temp
+  let _54: void // temp
+  let _55: Canceled|Closed|OutOfMemory|ReadError|WriteError|NotFound|Other|BadRequest|Status|TooLarge|AddrInUse|InvalidAddress|Os|Refused|Reset|Unreachable|Unsupported|TimedOut|BadHost|BadUrl|IdnaUnsupported // temp
   let _56: void // temp
   let _57: Canceled|Closed|OutOfMemory|ReadError|WriteError|BadRequest|Status|TooLarge|AddrInUse|InvalidAddress|Os|Refused|Reset|Unreachable|Unsupported|TimedOut // temp
   let _58: void // temp
   let _59: Canceled|Closed|OutOfMemory|ReadError|WriteError|NotFound|Other|BadRequest|Status|TooLarge|AddrInUse|InvalidAddress|Os|Refused|Reset|Unreachable|Unsupported|TimedOut|BadHost|BadUrl|IdnaUnsupported // temp
   let _60: void // temp
-  let _61: void // temp
   bb0:
     _7 = none()
     _8 = call std.url.Parse(copy _2, copy _4, copy _7) -> bb2 err try _6 -> bb1
@@ -6843,119 +6823,119 @@ body m.Download generics=0 params=5 {
   bb5:
     _22 = WidenErrors[Canceled|Closed|OutOfMemory|ReadError|WriteError|NotFound|Other|BadRequest|Status|TooLarge|AddrInUse|InvalidAddress|Os|Refused|Reset|Unreachable|Unsupported|TimedOut|BadHost|BadUrl|IdnaUnsupported](copy _20)
     _0 = err(move _22)
-    onerr_guard _19 -> bb8, bb7
+    _23 = u32 0
+    onerr_guard _19 -> bb12, bb7
   bb6:
-    _24 = move _21
+    _25 = move _21
     scope_end _22
     scope_end _21
     scope_end _20
-    _25 = [u8 0; 65536]
-    _26 = mut _19
-    _27 = mut _25[..]
-    _28 = call std.http.Exchange:Body(move _26, move _27) -> bb10
+    _26 = [u8 0; 65536]
+    _27 = mut _19
+    _28 = mut _26[..]
+    _29 = call std.http.Exchange:Body(move _27, move _28) -> bb13
   bb7:
+    goto bb11
+  bb8:
+    goto bb9
+  bb9 (onerr 0):
+    _24 = call std.http.Exchange:Abandon(move _19) -> bb10
+  bb10 (onerr 0):
+    scope_end _24
+    goto bb7
+  bb11:
     scope_end _22
     scope_end _21
     scope_end _20
+    scope_end _23
     scope_end _19
     scope_end _14
     scope_end _10
     return try
-  bb8 (onerr 0):
-    _23 = call std.http.Exchange:Abandon(move _19) -> bb9
-  bb9 (onerr 0):
-    scope_end _23
-    goto bb7
-  bb10:
-    _29 = copy _28
+  bb12 (onerr 0):
+    goto bb8
+  bb13:
+    _30 = copy _29
+    scope_end _29
     scope_end _28
     scope_end _27
-    scope_end _26
-    _30 = [u8 0; 65536]
-    goto bb11
-  bb11:
-    goto bb12
-  bb12:
-    _32 = mut _29
-    _33 = mut _30[..]
-    _34 = call std.core.Reader:Read(move _32, move _33) -> bb15 err try _31 -> bb14
-  bb13:
-    _53 = call std.fs.File:Close(move _24, copy _3) -> bb36 err try _52 -> bb35
+    _31 = [u8 0; 65536]
+    goto bb14
   bb14:
-    _35 = WidenErrors[Canceled|Closed|OutOfMemory|ReadError|WriteError|NotFound|Other|BadRequest|Status|TooLarge|AddrInUse|InvalidAddress|Os|Refused|Reset|Unreachable|Unsupported|TimedOut|BadHost|BadUrl|IdnaUnsupported](copy _31)
-    _0 = err(move _35)
-    scope_end _35
-    scope_end _34
-    scope_end _33
-    scope_end _32
-    scope_end _31
-    onerr_guard _24 -> bb17, bb16
+    goto bb15
   bb15:
-    _38 = copy _34
+    _33 = mut _30
+    _34 = mut _31[..]
+    _35 = call std.core.Reader:Read(move _33, move _34) -> bb18 err try _32 -> bb17
+  bb16:
+    _54 = call std.fs.File:Close(move _25, copy _3) -> bb41 err try _53 -> bb40
+  bb17:
+    _36 = WidenErrors[Canceled|Closed|OutOfMemory|ReadError|WriteError|NotFound|Other|BadRequest|Status|TooLarge|AddrInUse|InvalidAddress|Os|Refused|Reset|Unreachable|Unsupported|TimedOut|BadHost|BadUrl|IdnaUnsupported](copy _32)
+    _0 = err(move _36)
+    scope_end _36
     scope_end _35
     scope_end _34
     scope_end _33
     scope_end _32
-    scope_end _31
-    _39 = Eq(copy _38, int 0)
-    switch copy _39 [0: bb23, _: bb22]
-  bb16:
-    onerr_guard _19 -> bb20, bb19
-  bb17 (onerr 1):
-    _36 = call std.fs.File:Abandon(move _24) -> bb18
-  bb18 (onerr 1):
+    onerr_guard _25 -> bb20, bb19
+  bb18:
+    _40 = copy _35
     scope_end _36
-    goto bb16
+    scope_end _35
+    scope_end _34
+    scope_end _33
+    scope_end _32
+    _41 = Eq(copy _40, int 0)
+    switch copy _41 [0: bb29, _: bb28]
   bb19:
-    scope_end _30
-    scope_end _29
-    scope_end _25
-    scope_end _24
-    scope_end _19
-    scope_end _14
-    scope_end _10
-    return try
-  bb20 (onerr 0):
-    _37 = call std.http.Exchange:Abandon(move _19) -> bb21
-  bb21 (onerr 0):
+    _38 = u32 0
+    onerr_guard _19 -> bb27, bb22
+  bb20 (onerr 1):
+    _37 = call std.fs.File:Abandon(move _25) -> bb21
+  bb21 (onerr 1):
     scope_end _37
     goto bb19
   bb22:
-    scope_end _39
-    scope_end _38
-    goto bb13
+    switch copy _38 [0: bb26, 1: bb38, 2: bb45, _: bb52]
   bb23:
     goto bb24
-  bb24:
+  bb24 (onerr 0):
+    _39 = call std.http.Exchange:Abandon(move _19) -> bb25
+  bb25 (onerr 0):
     scope_end _39
-    _41 = copy _3
-    _42 = Len(_30)
-    _43 = Trunc[uint](copy _42)
-    _44 = Trunc[uint](copy _38)
-    _45 = Le(copy _44, copy _43)
-    switch copy _45 [0: bb26, _: bb27]
-  bb25:
-    _49 = WidenErrors[Canceled|Closed|OutOfMemory|ReadError|WriteError|NotFound|Other|BadRequest|Status|TooLarge|AddrInUse|InvalidAddress|Os|Refused|Reset|Unreachable|Unsupported|TimedOut|BadHost|BadUrl|IdnaUnsupported](copy _40)
-    _0 = err(move _49)
-    scope_end _49
-    scope_end _48
-    scope_end _47
-    scope_end _46
-    scope_end _45
-    scope_end _44
-    scope_end _43
-    scope_end _42
-    scope_end _41
-    scope_end _40
-    scope_end _38
-    onerr_guard _24 -> bb30, bb29
+    goto bb22
   bb26:
-    panic bounds
-  bb27:
-    _46 = &_30[..copy _38]
-    _47 = mut _24
-    _48 = call std.fs.File:WriteAll(move _47, copy _41, copy _46) -> bb28 err try _40 -> bb25
+    scope_end _38
+    scope_end _31
+    scope_end _30
+    scope_end _26
+    scope_end _25
+    scope_end _23
+    scope_end _19
+    scope_end _14
+    scope_end _10
+    return try
+  bb27 (onerr 0):
+    goto bb23
   bb28:
+    scope_end _41
+    scope_end _40
+    goto bb16
+  bb29:
+    goto bb30
+  bb30:
+    scope_end _41
+    _43 = copy _3
+    _44 = Len(_31)
+    _45 = Trunc[uint](copy _44)
+    _46 = Trunc[uint](copy _40)
+    _47 = Le(copy _46, copy _45)
+    switch copy _47 [0: bb32, _: bb33]
+  bb31:
+    _51 = WidenErrors[Canceled|Closed|OutOfMemory|ReadError|WriteError|NotFound|Other|BadRequest|Status|TooLarge|AddrInUse|InvalidAddress|Os|Refused|Reset|Unreachable|Unsupported|TimedOut|BadHost|BadUrl|IdnaUnsupported](copy _42)
+    _0 = err(move _51)
+    scope_end _51
+    scope_end _50
     scope_end _49
     scope_end _48
     scope_end _47
@@ -6964,105 +6944,124 @@ body m.Download generics=0 params=5 {
     scope_end _44
     scope_end _43
     scope_end _42
-    scope_end _41
     scope_end _40
-    scope_end _38
-    goto bb11
-  bb29:
-    onerr_guard _19 -> bb33, bb32
-  bb30 (onerr 1):
-    _50 = call std.fs.File:Abandon(move _24) -> bb31
-  bb31 (onerr 1):
-    scope_end _50
-    goto bb29
+    onerr_guard _25 -> bb36, bb35
   bb32:
-    scope_end _30
-    scope_end _29
-    scope_end _25
-    scope_end _24
-    scope_end _19
-    scope_end _14
-    scope_end _10
-    return try
-  bb33 (onerr 0):
-    _51 = call std.http.Exchange:Abandon(move _19) -> bb34
-  bb34 (onerr 0):
+    panic bounds
+  bb33:
+    _48 = &_31[..copy _40]
+    _49 = mut _25
+    _50 = call std.fs.File:WriteAll(move _49, copy _43, copy _48) -> bb34 err try _42 -> bb31
+  bb34:
     scope_end _51
-    goto bb32
+    scope_end _50
+    scope_end _49
+    scope_end _48
+    scope_end _47
+    scope_end _46
+    scope_end _45
+    scope_end _44
+    scope_end _43
+    scope_end _42
+    scope_end _40
+    goto bb14
   bb35:
-    _54 = WidenErrors[Canceled|Closed|OutOfMemory|ReadError|WriteError|NotFound|Other|BadRequest|Status|TooLarge|AddrInUse|InvalidAddress|Os|Refused|Reset|Unreachable|Unsupported|TimedOut|BadHost|BadUrl|IdnaUnsupported](copy _52)
-    _0 = err(move _54)
-    onerr_guard _24 -> bb38, bb37
-  bb36:
-    scope_end _54
-    scope_end _53
+    _38 = u32 1
+    onerr_guard _19 -> bb39, bb22
+  bb36 (onerr 1):
+    _52 = call std.fs.File:Abandon(move _25) -> bb37
+  bb37 (onerr 1):
     scope_end _52
-    _58 = call std.http.Exchange:Close(move _19, copy _3) -> bb44 err try _57 -> bb43
-  bb37:
-    onerr_guard _19 -> bb41, bb40
-  bb38 (onerr 1):
-    _55 = call std.fs.File:Abandon(move _24) -> bb39
-  bb39 (onerr 1):
-    scope_end _55
-    goto bb37
-  bb40:
-    scope_end _54
-    scope_end _53
-    scope_end _52
+    goto bb35
+  bb38:
+    scope_end _38
+    scope_end _31
     scope_end _30
-    scope_end _29
+    scope_end _26
     scope_end _25
-    scope_end _24
+    scope_end _23
     scope_end _19
     scope_end _14
     scope_end _10
     return try
-  bb41 (onerr 0):
-    _56 = call std.http.Exchange:Abandon(move _19) -> bb42
-  bb42 (onerr 0):
+  bb39 (onerr 0):
+    goto bb23
+  bb40:
+    _55 = WidenErrors[Canceled|Closed|OutOfMemory|ReadError|WriteError|NotFound|Other|BadRequest|Status|TooLarge|AddrInUse|InvalidAddress|Os|Refused|Reset|Unreachable|Unsupported|TimedOut|BadHost|BadUrl|IdnaUnsupported](copy _53)
+    _0 = err(move _55)
+    onerr_guard _25 -> bb43, bb42
+  bb41:
+    scope_end _55
+    scope_end _54
+    scope_end _53
+    _58 = call std.http.Exchange:Close(move _19, copy _3) -> bb48 err try _57 -> bb47
+  bb42:
+    _38 = u32 2
+    onerr_guard _19 -> bb46, bb22
+  bb43 (onerr 1):
+    _56 = call std.fs.File:Abandon(move _25) -> bb44
+  bb44 (onerr 1):
     scope_end _56
-    goto bb40
-  bb43:
+    goto bb42
+  bb45:
+    scope_end _55
+    scope_end _54
+    scope_end _53
+    scope_end _38
+    scope_end _31
+    scope_end _30
+    scope_end _26
+    scope_end _25
+    scope_end _23
+    scope_end _19
+    scope_end _14
+    scope_end _10
+    return try
+  bb46 (onerr 0):
+    goto bb23
+  bb47:
     _59 = WidenErrors[Canceled|Closed|OutOfMemory|ReadError|WriteError|NotFound|Other|BadRequest|Status|TooLarge|AddrInUse|InvalidAddress|Os|Refused|Reset|Unreachable|Unsupported|TimedOut|BadHost|BadUrl|IdnaUnsupported](copy _57)
     _0 = err(move _59)
-    onerr_guard _24 -> bb46, bb45
-  bb44:
-    scope_end _59
-    scope_end _58
-    scope_end _57
-    _0 = ok()
-    scope_end _30
-    scope_end _29
-    scope_end _25
-    scope_end _24
-    scope_end _19
-    scope_end _14
-    scope_end _10
-    return normal
-  bb45:
-    onerr_guard _19 -> bb49, bb48
-  bb46 (onerr 1):
-    _60 = call std.fs.File:Abandon(move _24) -> bb47
-  bb47 (onerr 1):
-    scope_end _60
-    goto bb45
+    onerr_guard _25 -> bb50, bb49
   bb48:
     scope_end _59
     scope_end _58
     scope_end _57
+    _0 = ok()
+    scope_end _38
+    scope_end _31
     scope_end _30
-    scope_end _29
+    scope_end _26
     scope_end _25
-    scope_end _24
+    scope_end _23
+    scope_end _19
+    scope_end _14
+    scope_end _10
+    return normal
+  bb49:
+    _38 = u32 3
+    onerr_guard _19 -> bb53, bb22
+  bb50 (onerr 1):
+    _60 = call std.fs.File:Abandon(move _25) -> bb51
+  bb51 (onerr 1):
+    scope_end _60
+    goto bb49
+  bb52:
+    scope_end _59
+    scope_end _58
+    scope_end _57
+    scope_end _38
+    scope_end _31
+    scope_end _30
+    scope_end _26
+    scope_end _25
+    scope_end _23
     scope_end _19
     scope_end _14
     scope_end _10
     return try
-  bb49 (onerr 0):
-    _61 = call std.http.Exchange:Abandon(move _19) -> bb50
-  bb50 (onerr 0):
-    scope_end _61
-    goto bb48
+  bb53 (onerr 0):
+    goto bb23
 }
 body m.NoBody generics=0 params=0 {
   let _0: []u8 // return
@@ -7546,34 +7545,32 @@ body m.Live generics=0 params=3 {
   let _34: int // temp
   let _35: Canceled|OutOfMemory|WriteError|Denied|NotFound|Os|TooLarge|Unsupported // temp
   let _36: void // temp
-  let _37: void // temp
-  let _38: int // n
-  let _39: bool // temp
-  let _40: WriteError // temp
-  let _41: int // temp
-  let _42: uint // temp
+  let _37: u32 // temp
+  let _38: void // temp
+  let _39: int // n
+  let _40: bool // temp
+  let _41: WriteError // temp
+  let _42: int // temp
   let _43: uint // temp
-  let _44: bool // temp
-  let _45: []u8 // temp
-  let _46: mut Writer // temp
-  let _47: void // temp
-  let _48: Canceled|OutOfMemory|WriteError|Denied|NotFound|Os|TooLarge|Unsupported // temp
-  let _49: void // temp
+  let _44: uint // temp
+  let _45: bool // temp
+  let _46: []u8 // temp
+  let _47: mut Writer // temp
+  let _48: void // temp
+  let _49: Canceled|OutOfMemory|WriteError|Denied|NotFound|Os|TooLarge|Unsupported // temp
   let _50: void // temp
   let _51: WriteError // temp
   let _52: mut Writer // temp
   let _53: void // temp
   let _54: Canceled|OutOfMemory|WriteError|Denied|NotFound|Os|TooLarge|Unsupported // temp
   let _55: void // temp
-  let _56: void // temp
-  let _57: &Scope // temp
+  let _56: &Scope // temp
+  let _57: void // temp
   let _58: void // temp
-  let _59: void // temp
-  let _60: Canceled|OutOfMemory|Denied|NotFound|Os|TooLarge|Unsupported // temp
-  let _61: Status // temp
-  let _62: Canceled|OutOfMemory|WriteError|Denied|NotFound|Os|TooLarge|Unsupported // temp
-  let _63: void // temp
-  let _64: void // temp
+  let _59: Canceled|OutOfMemory|Denied|NotFound|Os|TooLarge|Unsupported // temp
+  let _60: Status // temp
+  let _61: Canceled|OutOfMemory|WriteError|Denied|NotFound|Os|TooLarge|Unsupported // temp
+  let _62: void // temp
   bb0:
     _4 = copy (*_1).1
     _5 = const std.proc.DefaultCommand
@@ -7652,8 +7649,8 @@ body m.Live generics=0 params=3 {
     _33 = mut _22[..]
     _34 = call std.proc.PipeReader:Read(copy _32, copy _31, move _33) -> bb16 err try _30 -> bb15
   bb14:
-    _57 = &_23
-    _58 = call std.core.Scope:Cancel(copy _57) -> bb44
+    _56 = &_23
+    _57 = call std.core.Scope:Cancel(copy _56) -> bb45
   bb15:
     _35 = WidenErrors[Canceled|OutOfMemory|WriteError|Denied|NotFound|Os|TooLarge|Unsupported](copy _30)
     _0 = err(move _35)
@@ -7667,23 +7664,34 @@ body m.Live generics=0 params=3 {
     scope_end _23
     onerr_guard _19 -> bb18, bb17
   bb16:
-    _38 = copy _34
+    _39 = copy _34
     scope_end _35
     scope_end _34
     scope_end _33
     scope_end _32
     scope_end _31
     scope_end _30
-    _39 = Eq(copy _38, int 0)
-    switch copy _39 [0: bb24, _: bb23]
+    _40 = Eq(copy _39, int 0)
+    switch copy _40 [0: bb27, _: bb26]
   bb17:
-    onerr_guard _10 -> bb21, bb20
+    _37 = u32 0
+    onerr_guard _10 -> bb25, bb20
   bb18 (onerr 1):
     _36 = call std.proc.PipeReader:Close(move _19) -> bb19
   bb19 (onerr 1):
     scope_end _36
     goto bb17
   bb20:
+    switch copy _37 [0: bb24, 1: bb36, 2: bb43, _: bb52]
+  bb21:
+    goto bb22
+  bb22 (onerr 0):
+    _38 = call std.proc.Child:Detach(move _10) -> bb23
+  bb23 (onerr 0):
+    scope_end _38
+    goto bb20
+  bb24:
+    scope_end _37
     scope_end _22
     scope_end _21
     scope_end _19
@@ -7694,27 +7702,25 @@ body m.Live generics=0 params=3 {
     scope_end _5
     scope_end _4
     return try
-  bb21 (onerr 0):
-    _37 = call std.proc.Child:Detach(move _10) -> bb22
-  bb22 (onerr 0):
-    scope_end _37
-    goto bb20
-  bb23:
-    scope_end _39
-    scope_end _38
-    goto bb14
-  bb24:
-    goto bb25
-  bb25:
-    scope_end _39
-    _41 = Len(_22)
-    _42 = Trunc[uint](copy _41)
-    _43 = Trunc[uint](copy _38)
-    _44 = Le(copy _43, copy _42)
-    switch copy _44 [0: bb27, _: bb28]
+  bb25 (onerr 0):
+    goto bb21
   bb26:
-    _48 = WidenErrors[Canceled|OutOfMemory|WriteError|Denied|NotFound|Os|TooLarge|Unsupported](copy _40)
-    _0 = err(move _48)
+    scope_end _40
+    scope_end _39
+    goto bb14
+  bb27:
+    goto bb28
+  bb28:
+    scope_end _40
+    _42 = Len(_22)
+    _43 = Trunc[uint](copy _42)
+    _44 = Trunc[uint](copy _39)
+    _45 = Le(copy _44, copy _43)
+    switch copy _45 [0: bb30, _: bb31]
+  bb29:
+    _49 = WidenErrors[Canceled|OutOfMemory|WriteError|Denied|NotFound|Os|TooLarge|Unsupported](copy _41)
+    _0 = err(move _49)
+    scope_end _49
     scope_end _48
     scope_end _47
     scope_end _46
@@ -7723,18 +7729,18 @@ body m.Live generics=0 params=3 {
     scope_end _43
     scope_end _42
     scope_end _41
-    scope_end _40
-    scope_end _38
+    scope_end _39
     join _23 cancel
     scope_end _23
-    onerr_guard _19 -> bb31, bb30
-  bb27:
+    onerr_guard _19 -> bb34, bb33
+  bb30:
     panic bounds
-  bb28:
-    _45 = &_22[..copy _38]
-    _46 = mut _21
-    _47 = call std.core.Writer:Bytes(move _46, copy _45) -> bb29 err try _40 -> bb26
-  bb29:
+  bb31:
+    _46 = &_22[..copy _39]
+    _47 = mut _21
+    _48 = call std.core.Writer:Bytes(move _47, copy _46) -> bb32 err try _41 -> bb29
+  bb32:
+    scope_end _49
     scope_end _48
     scope_end _47
     scope_end _46
@@ -7743,58 +7749,58 @@ body m.Live generics=0 params=3 {
     scope_end _43
     scope_end _42
     scope_end _41
-    scope_end _40
     _52 = mut _21
-    _53 = call std.core.Writer:Flush(move _52) -> bb37 err try _51 -> bb36
-  bb30:
-    onerr_guard _10 -> bb34, bb33
-  bb31 (onerr 1):
-    _49 = call std.proc.PipeReader:Close(move _19) -> bb32
-  bb32 (onerr 1):
-    scope_end _49
-    goto bb30
+    _53 = call std.core.Writer:Flush(move _52) -> bb39 err try _51 -> bb38
   bb33:
-    scope_end _22
-    scope_end _21
-    scope_end _19
-    scope_end _13
-    scope_end _12
-    scope_end _11
-    scope_end _10
-    scope_end _5
-    scope_end _4
-    return try
-  bb34 (onerr 0):
-    _50 = call std.proc.Child:Detach(move _10) -> bb35
-  bb35 (onerr 0):
+    _37 = u32 1
+    onerr_guard _10 -> bb37, bb20
+  bb34 (onerr 1):
+    _50 = call std.proc.PipeReader:Close(move _19) -> bb35
+  bb35 (onerr 1):
     scope_end _50
     goto bb33
   bb36:
+    scope_end _37
+    scope_end _22
+    scope_end _21
+    scope_end _19
+    scope_end _13
+    scope_end _12
+    scope_end _11
+    scope_end _10
+    scope_end _5
+    scope_end _4
+    return try
+  bb37 (onerr 0):
+    goto bb21
+  bb38:
     _54 = WidenErrors[Canceled|OutOfMemory|WriteError|Denied|NotFound|Os|TooLarge|Unsupported](copy _51)
     _0 = err(move _54)
     scope_end _54
     scope_end _53
     scope_end _52
     scope_end _51
-    scope_end _38
+    scope_end _39
     join _23 cancel
     scope_end _23
-    onerr_guard _19 -> bb39, bb38
-  bb37:
+    onerr_guard _19 -> bb41, bb40
+  bb39:
     scope_end _54
     scope_end _53
     scope_end _52
     scope_end _51
-    scope_end _38
+    scope_end _39
     goto bb12
-  bb38:
-    onerr_guard _10 -> bb42, bb41
-  bb39 (onerr 1):
-    _55 = call std.proc.PipeReader:Close(move _19) -> bb40
-  bb40 (onerr 1):
+  bb40:
+    _37 = u32 2
+    onerr_guard _10 -> bb44, bb20
+  bb41 (onerr 1):
+    _55 = call std.proc.PipeReader:Close(move _19) -> bb42
+  bb42 (onerr 1):
     scope_end _55
-    goto bb38
-  bb41:
+    goto bb40
+  bb43:
+    scope_end _37
     scope_end _22
     scope_end _21
     scope_end _19
@@ -7805,29 +7811,27 @@ body m.Live generics=0 params=3 {
     scope_end _5
     scope_end _4
     return try
-  bb42 (onerr 0):
-    _56 = call std.proc.Child:Detach(move _10) -> bb43
-  bb43 (onerr 0):
-    scope_end _56
-    goto bb41
-  bb44:
-    scope_end _58
+  bb44 (onerr 0):
+    goto bb21
+  bb45:
     scope_end _57
+    scope_end _56
     join _23
     scope_end _23
-    _59 = call std.proc.PipeReader:Close(move _19) -> bb45
-  bb45:
-    scope_end _59
-    _61 = call std.proc.Child:Wait(move _10, copy _4) -> bb47 err try _60 -> bb46
+    _58 = call std.proc.PipeReader:Close(move _19) -> bb46
   bb46:
-    _62 = WidenErrors[Canceled|OutOfMemory|WriteError|Denied|NotFound|Os|TooLarge|Unsupported](copy _60)
-    _0 = err(move _62)
-    onerr_guard _19 -> bb49, bb48
+    scope_end _58
+    _60 = call std.proc.Child:Wait(move _10, copy _4) -> bb48 err try _59 -> bb47
   bb47:
-    _0 = ok(copy _61)
-    scope_end _62
+    _61 = WidenErrors[Canceled|OutOfMemory|WriteError|Denied|NotFound|Os|TooLarge|Unsupported](copy _59)
+    _0 = err(move _61)
+    onerr_guard _19 -> bb50, bb49
+  bb48:
+    _0 = ok(copy _60)
     scope_end _61
     scope_end _60
+    scope_end _59
+    scope_end _37
     scope_end _22
     scope_end _21
     scope_end _19
@@ -7838,17 +7842,19 @@ body m.Live generics=0 params=3 {
     scope_end _5
     scope_end _4
     return normal
-  bb48:
-    onerr_guard _10 -> bb52, bb51
-  bb49 (onerr 1):
-    _63 = call std.proc.PipeReader:Close(move _19) -> bb50
+  bb49:
+    _37 = u32 3
+    onerr_guard _10 -> bb53, bb20
   bb50 (onerr 1):
-    scope_end _63
-    goto bb48
-  bb51:
+    _62 = call std.proc.PipeReader:Close(move _19) -> bb51
+  bb51 (onerr 1):
     scope_end _62
+    goto bb49
+  bb52:
     scope_end _61
     scope_end _60
+    scope_end _59
+    scope_end _37
     scope_end _22
     scope_end _21
     scope_end _19
@@ -7859,11 +7865,8 @@ body m.Live generics=0 params=3 {
     scope_end _5
     scope_end _4
     return try
-  bb52 (onerr 0):
-    _64 = call std.proc.Child:Detach(move _10) -> bb53
   bb53 (onerr 0):
-    scope_end _64
-    goto bb51
+    goto bb21
 }
 body m.Pipeline generics=0 params=4 {
   let _0: Canceled|OutOfMemory|Denied|NotFound|Os|TooLarge|Unsupported!Status // return
@@ -7881,39 +7884,41 @@ body m.Pipeline generics=0 params=4 {
   let _12: &Command // temp
   let _13: (child: Child, stderr: ?PipeReader, stdin: ?PipeWriter, stdout: ?PipeReader) // temp
   let _14: void // temp
-  let _15: void // temp
-  let _16: Child // p1
-  let _17: ?PipeWriter // i1
-  let _18: ?PipeReader // o1
-  let _19: ?PipeReader // e1
-  let _20: void // temp
+  let _15: u32 // temp
+  let _16: void // temp
+  let _17: Child // p1
+  let _18: ?PipeWriter // i1
+  let _19: ?PipeReader // o1
+  let _20: ?PipeReader // e1
   let _21: void // temp
-  let _22: Command // var c2
-  let _23: &PipeReader // temp
-  let _24: Canceled|OutOfMemory|Denied|NotFound|Os|TooLarge|Unsupported // temp
-  let _25: &Command // temp
-  let _26: (child: Child, stderr: ?PipeReader, stdin: ?PipeWriter, stdout: ?PipeReader) // temp
-  let _27: void // temp
+  let _22: void // temp
+  let _23: Command // var c2
+  let _24: &PipeReader // temp
+  let _25: Canceled|OutOfMemory|Denied|NotFound|Os|TooLarge|Unsupported // temp
+  let _26: &Command // temp
+  let _27: (child: Child, stderr: ?PipeReader, stdin: ?PipeWriter, stdout: ?PipeReader) // temp
   let _28: void // temp
   let _29: void // temp
-  let _30: Child // p2
-  let _31: ?PipeWriter // i2
-  let _32: ?PipeReader // o2
-  let _33: ?PipeReader // e2
-  let _34: void // temp
-  let _35: void // temp
-  let _36: Canceled|OutOfMemory|Denied|NotFound|Os|TooLarge|Unsupported // temp
-  let _37: Status // temp
-  let _38: void // temp
-  let _39: void // temp
+  let _30: u32 // temp
+  let _31: void // temp
+  let _32: Child // p2
+  let _33: ?PipeWriter // i2
+  let _34: ?PipeReader // o2
+  let _35: ?PipeReader // e2
+  let _36: void // temp
+  let _37: void // temp
+  let _38: Canceled|OutOfMemory|Denied|NotFound|Os|TooLarge|Unsupported // temp
+  let _39: Status // temp
   let _40: void // temp
   let _41: void // temp
-  let _42: Canceled|OutOfMemory|Denied|NotFound|Os|TooLarge|Unsupported // temp
-  let _43: Status // temp
+  let _42: void // temp
+  let _43: u32 // temp
   let _44: void // temp
-  let _45: void // temp
-  let _46: void // temp
+  let _45: Canceled|OutOfMemory|Denied|NotFound|Os|TooLarge|Unsupported // temp
+  let _46: Status // temp
   let _47: void // temp
+  let _48: void // temp
+  let _49: void // temp
   bb0:
     _6 = call std.proc.Pipe(copy _2) -> bb2 err try _5 -> bb1
   bb1:
@@ -7937,207 +7942,238 @@ body m.Pipeline generics=0 params=4 {
     _0 = err(copy _11)
     onerr_guard _8 -> bb6, bb5
   bb4:
-    _16 = move _13.0
-    _17 = move _13.2
-    _18 = move _13.3
-    _19 = move _13.1
+    _17 = move _13.0
+    _18 = move _13.2
+    _19 = move _13.3
+    _20 = move _13.1
     scope_end _13
     scope_end _12
     scope_end _11
-    _20 = call m.CloseEnds(move _17, move _18, move _19) -> bb11
+    _21 = call m.CloseEnds(move _18, move _19, move _20) -> bb14
   bb5:
-    onerr_guard _7 -> bb9, bb8
+    _15 = u32 0
+    onerr_guard _7 -> bb13, bb8
   bb6 (onerr 1):
     _14 = call std.proc.PipeWriter:Close(move _8) -> bb7
   bb7 (onerr 1):
     scope_end _14
     goto bb5
   bb8:
+    goto bb12
+  bb9:
+    goto bb10
+  bb10 (onerr 0):
+    _16 = call std.proc.PipeReader:Close(move _7) -> bb11
+  bb11 (onerr 0):
+    scope_end _16
+    goto bb8
+  bb12:
     scope_end _13
     scope_end _12
     scope_end _11
+    scope_end _15
     scope_end _9
     scope_end _8
     scope_end _7
     return try
-  bb9 (onerr 0):
-    _15 = call std.proc.PipeReader:Close(move _7) -> bb10
-  bb10 (onerr 0):
-    scope_end _15
-    goto bb8
-  bb11:
-    scope_end _20
-    _21 = call std.proc.PipeWriter:Close(move _8) -> bb12
-  bb12:
-    scope_end _21
-    _22 = const std.proc.DefaultCommand
-    _22.0 = copy _4
-    _23 = &_7
-    _22.3 = std.proc.Stdio.variant3(copy _23)
-    scope_end _23
-    _25 = &_22
-    _26 = call std.proc.Spawn(copy _1, copy _2, copy _25) -> bb14 err try _24 -> bb13
-  bb13:
-    _0 = err(copy _24)
-    onerr_guard _16 -> bb16, bb15
+  bb13 (onerr 0):
+    goto bb9
   bb14:
-    _30 = move _26.0
-    _31 = move _26.2
-    _32 = move _26.3
-    _33 = move _26.1
+    scope_end _21
+    _22 = call std.proc.PipeWriter:Close(move _8) -> bb15
+  bb15:
+    scope_end _22
+    _23 = const std.proc.DefaultCommand
+    _23.0 = copy _4
+    _24 = &_7
+    _23.3 = std.proc.Stdio.variant3(copy _24)
+    scope_end _24
+    _26 = &_23
+    _27 = call std.proc.Spawn(copy _1, copy _2, copy _26) -> bb17 err try _25 -> bb16
+  bb16:
+    _0 = err(copy _25)
+    onerr_guard _17 -> bb19, bb18
+  bb17:
+    _32 = move _27.0
+    _33 = move _27.2
+    _34 = move _27.3
+    _35 = move _27.1
+    scope_end _27
     scope_end _26
     scope_end _25
-    scope_end _24
-    _34 = call m.CloseEnds(move _31, move _32, move _33) -> bb24
-  bb15:
-    onerr_guard _8 -> bb19, bb18
-  bb16 (onerr 2):
-    _27 = call std.proc.Child:Detach(move _16) -> bb17
-  bb17 (onerr 2):
-    scope_end _27
-    goto bb15
+    _36 = call m.CloseEnds(move _33, move _34, move _35) -> bb30
   bb18:
-    onerr_guard _7 -> bb22, bb21
-  bb19 (onerr 1):
-    _28 = call std.proc.PipeWriter:Close(move _8) -> bb20
-  bb20 (onerr 1):
+    onerr_guard _8 -> bb22, bb21
+  bb19 (onerr 2):
+    _28 = call std.proc.Child:Detach(move _17) -> bb20
+  bb20 (onerr 2):
     scope_end _28
     goto bb18
   bb21:
-    scope_end _26
-    scope_end _25
-    scope_end _24
-    scope_end _22
-    scope_end _19
-    scope_end _18
-    scope_end _17
-    scope_end _16
-    scope_end _9
-    scope_end _8
-    scope_end _7
-    return try
-  bb22 (onerr 0):
-    _29 = call std.proc.PipeReader:Close(move _7) -> bb23
-  bb23 (onerr 0):
+    _30 = u32 0
+    onerr_guard _7 -> bb29, bb24
+  bb22 (onerr 1):
+    _29 = call std.proc.PipeWriter:Close(move _8) -> bb23
+  bb23 (onerr 1):
     scope_end _29
     goto bb21
   bb24:
-    scope_end _34
-    _35 = call std.proc.PipeReader:Close(move _7) -> bb25
-  bb25:
-    scope_end _35
-    _37 = call std.proc.Child:Wait(move _16, copy _2) -> bb27 err try _36 -> bb26
-  bb26:
-    _0 = err(copy _36)
-    onerr_guard _30 -> bb29, bb28
-  bb27:
-    scope_end _37
-    scope_end _36
-    _43 = call std.proc.Child:Wait(move _30, copy _2) -> bb41 err try _42 -> bb40
-  bb28:
-    onerr_guard _16 -> bb32, bb31
-  bb29 (onerr 3):
-    _38 = call std.proc.Child:Detach(move _30) -> bb30
-  bb30 (onerr 3):
-    scope_end _38
     goto bb28
-  bb31:
-    onerr_guard _8 -> bb35, bb34
-  bb32 (onerr 2):
-    _39 = call std.proc.Child:Detach(move _16) -> bb33
-  bb33 (onerr 2):
-    scope_end _39
-    goto bb31
-  bb34:
-    onerr_guard _7 -> bb38, bb37
-  bb35 (onerr 1):
-    _40 = call std.proc.PipeWriter:Close(move _8) -> bb36
-  bb36 (onerr 1):
-    scope_end _40
-    goto bb34
-  bb37:
-    scope_end _37
-    scope_end _36
-    scope_end _33
-    scope_end _32
+  bb25:
+    goto bb26
+  bb26 (onerr 0):
+    _31 = call std.proc.PipeReader:Close(move _7) -> bb27
+  bb27 (onerr 0):
     scope_end _31
+    goto bb24
+  bb28:
+    scope_end _27
+    scope_end _26
+    scope_end _25
     scope_end _30
-    scope_end _22
+    scope_end _23
+    scope_end _20
     scope_end _19
     scope_end _18
     scope_end _17
-    scope_end _16
+    scope_end _15
     scope_end _9
     scope_end _8
     scope_end _7
     return try
-  bb38 (onerr 0):
-    _41 = call std.proc.PipeReader:Close(move _7) -> bb39
-  bb39 (onerr 0):
+  bb29 (onerr 0):
+    goto bb25
+  bb30:
+    scope_end _36
+    _37 = call std.proc.PipeReader:Close(move _7) -> bb31
+  bb31:
+    scope_end _37
+    _39 = call std.proc.Child:Wait(move _17, copy _2) -> bb33 err try _38 -> bb32
+  bb32:
+    _0 = err(copy _38)
+    onerr_guard _32 -> bb35, bb34
+  bb33:
+    scope_end _39
+    scope_end _38
+    _46 = call std.proc.Child:Wait(move _32, copy _2) -> bb50 err try _45 -> bb49
+  bb34:
+    onerr_guard _17 -> bb38, bb37
+  bb35 (onerr 3):
+    _40 = call std.proc.Child:Detach(move _32) -> bb36
+  bb36 (onerr 3):
+    scope_end _40
+    goto bb34
+  bb37:
+    onerr_guard _8 -> bb41, bb40
+  bb38 (onerr 2):
+    _41 = call std.proc.Child:Detach(move _17) -> bb39
+  bb39 (onerr 2):
     scope_end _41
     goto bb37
   bb40:
-    _0 = err(copy _42)
-    onerr_guard _30 -> bb43, bb42
-  bb41:
-    _0 = ok(copy _43)
-    scope_end _43
+    _43 = u32 0
+    onerr_guard _7 -> bb48, bb43
+  bb41 (onerr 1):
+    _42 = call std.proc.PipeWriter:Close(move _8) -> bb42
+  bb42 (onerr 1):
     scope_end _42
+    goto bb40
+  bb43:
+    switch copy _43 [0: bb47, _: bb60]
+  bb44:
+    goto bb45
+  bb45 (onerr 0):
+    _44 = call std.proc.PipeReader:Close(move _7) -> bb46
+  bb46 (onerr 0):
+    scope_end _44
+    goto bb43
+  bb47:
+    scope_end _39
+    scope_end _38
+    scope_end _43
+    scope_end _35
+    scope_end _34
     scope_end _33
     scope_end _32
-    scope_end _31
     scope_end _30
-    scope_end _22
+    scope_end _23
+    scope_end _20
     scope_end _19
     scope_end _18
     scope_end _17
-    scope_end _16
+    scope_end _15
+    scope_end _9
+    scope_end _8
+    scope_end _7
+    return try
+  bb48 (onerr 0):
+    goto bb44
+  bb49:
+    _0 = err(copy _45)
+    onerr_guard _32 -> bb52, bb51
+  bb50:
+    _0 = ok(copy _46)
+    scope_end _46
+    scope_end _45
+    scope_end _43
+    scope_end _35
+    scope_end _34
+    scope_end _33
+    scope_end _32
+    scope_end _30
+    scope_end _23
+    scope_end _20
+    scope_end _19
+    scope_end _18
+    scope_end _17
+    scope_end _15
     scope_end _9
     scope_end _8
     scope_end _7
     return normal
-  bb42:
-    onerr_guard _16 -> bb46, bb45
-  bb43 (onerr 3):
-    _44 = call std.proc.Child:Detach(move _30) -> bb44
-  bb44 (onerr 3):
-    scope_end _44
-    goto bb42
-  bb45:
-    onerr_guard _8 -> bb49, bb48
-  bb46 (onerr 2):
-    _45 = call std.proc.Child:Detach(move _16) -> bb47
-  bb47 (onerr 2):
-    scope_end _45
-    goto bb45
-  bb48:
-    onerr_guard _7 -> bb52, bb51
-  bb49 (onerr 1):
-    _46 = call std.proc.PipeWriter:Close(move _8) -> bb50
-  bb50 (onerr 1):
-    scope_end _46
-    goto bb48
   bb51:
+    onerr_guard _17 -> bb55, bb54
+  bb52 (onerr 3):
+    _47 = call std.proc.Child:Detach(move _32) -> bb53
+  bb53 (onerr 3):
+    scope_end _47
+    goto bb51
+  bb54:
+    onerr_guard _8 -> bb58, bb57
+  bb55 (onerr 2):
+    _48 = call std.proc.Child:Detach(move _17) -> bb56
+  bb56 (onerr 2):
+    scope_end _48
+    goto bb54
+  bb57:
+    _43 = u32 1
+    onerr_guard _7 -> bb61, bb43
+  bb58 (onerr 1):
+    _49 = call std.proc.PipeWriter:Close(move _8) -> bb59
+  bb59 (onerr 1):
+    scope_end _49
+    goto bb57
+  bb60:
+    scope_end _46
+    scope_end _45
     scope_end _43
-    scope_end _42
+    scope_end _35
+    scope_end _34
     scope_end _33
     scope_end _32
-    scope_end _31
     scope_end _30
-    scope_end _22
+    scope_end _23
+    scope_end _20
     scope_end _19
     scope_end _18
     scope_end _17
-    scope_end _16
+    scope_end _15
     scope_end _9
     scope_end _8
     scope_end _7
     return try
-  bb52 (onerr 0):
-    _47 = call std.proc.PipeReader:Close(move _7) -> bb53
-  bb53 (onerr 0):
-    scope_end _47
-    goto bb51
+  bb61 (onerr 0):
+    goto bb44
 }
 body m.Reap generics=0 params=2 {
   let _0: ?Status // return
@@ -8365,11 +8401,11 @@ body m.EventLoop generics=0 params=1 {
   let _8: mut Term // temp
   let _9: void // temp
   let _10: Canceled|OutOfMemory|WriteError|Device|NotTerminal|Unsupported // temp
-  let _11: void // temp
-  let _12: OutOfMemory // temp
-  let _13: Arena // temp
-  let _14: Canceled|OutOfMemory|WriteError|Device|NotTerminal|Unsupported // temp
-  let _15: void // temp
+  let _11: u32 // temp
+  let _12: void // temp
+  let _13: OutOfMemory // temp
+  let _14: Arena // temp
+  let _15: Canceled|OutOfMemory|WriteError|Device|NotTerminal|Unsupported // temp
   let _16: Arena // var events
   let _17: [1024]u8 // var buf
   let _18: int // var keys
@@ -8381,56 +8417,52 @@ body m.EventLoop generics=0 params=1 {
   let _24: Event // temp
   let _25: Canceled|OutOfMemory|WriteError|Device|NotTerminal|Unsupported // temp
   let _26: void // temp
-  let _27: void // temp
-  let _28: Event // ev
-  let _29: bool // done
-  let _30: Event // temp
-  let _31: u64 // temp
-  let _32: Key // key
-  let _33: char // ch
-  let _34: Mods // mods
-  let _35: Key // temp
-  let _36: u64 // temp
-  let _37: bool // temp
+  let _27: u32 // temp
+  let _28: void // temp
+  let _29: Event // ev
+  let _30: bool // done
+  let _31: Event // temp
+  let _32: u64 // temp
+  let _33: Key // key
+  let _34: char // ch
+  let _35: Mods // mods
+  let _36: Key // temp
+  let _37: u64 // temp
   let _38: bool // temp
-  let _39: Io // temp
-  let _40: mut Term // temp
-  let _41: mut []u8 // temp
-  let _42: Writer // temp
-  let _43: Writer // var w
-  let _44: WriteError // temp
-  let _45: mut Writer // temp
-  let _46: void // temp
-  let _47: Canceled|OutOfMemory|WriteError|Device|NotTerminal|Unsupported // temp
-  let _48: void // temp
+  let _39: bool // temp
+  let _40: Io // temp
+  let _41: mut Term // temp
+  let _42: mut []u8 // temp
+  let _43: Writer // temp
+  let _44: Writer // var w
+  let _45: WriteError // temp
+  let _46: mut Writer // temp
+  let _47: void // temp
+  let _48: Canceled|OutOfMemory|WriteError|Device|NotTerminal|Unsupported // temp
   let _49: void // temp
   let _50: WriteError // temp
   let _51: mut Writer // temp
   let _52: void // temp
   let _53: Canceled|OutOfMemory|WriteError|Device|NotTerminal|Unsupported // temp
   let _54: void // temp
-  let _55: void // temp
-  let _56: WriteError // temp
-  let _57: (keys: int) // temp
-  let _58: mut Writer // temp
-  let _59: void // temp
-  let _60: Canceled|OutOfMemory|WriteError|Device|NotTerminal|Unsupported // temp
-  let _61: void // temp
-  let _62: void // temp
-  let _63: WriteError // temp
-  let _64: mut Writer // temp
+  let _55: WriteError // temp
+  let _56: (keys: int) // temp
+  let _57: mut Writer // temp
+  let _58: void // temp
+  let _59: Canceled|OutOfMemory|WriteError|Device|NotTerminal|Unsupported // temp
+  let _60: void // temp
+  let _61: WriteError // temp
+  let _62: mut Writer // temp
+  let _63: void // temp
+  let _64: Canceled|OutOfMemory|WriteError|Device|NotTerminal|Unsupported // temp
   let _65: void // temp
-  let _66: Canceled|OutOfMemory|WriteError|Device|NotTerminal|Unsupported // temp
-  let _67: void // temp
+  let _66: Canceled|OutOfMemory|Device|NotTerminal|Unsupported // temp
+  let _67: mut Term // temp
   let _68: void // temp
-  let _69: Canceled|OutOfMemory|Device|NotTerminal|Unsupported // temp
-  let _70: mut Term // temp
+  let _69: Canceled|OutOfMemory|WriteError|Device|NotTerminal|Unsupported // temp
+  let _70: void // temp
   let _71: void // temp
-  let _72: Canceled|OutOfMemory|WriteError|Device|NotTerminal|Unsupported // temp
-  let _73: void // temp
-  let _74: void // temp
-  let _75: void // temp
-  let _76: void // temp
+  let _72: void // temp
   bb0:
     _2 = copy (*_1).1
     _4 = call std.term.Open(copy _2) -> bb2 err try _3 -> bb1
@@ -8452,65 +8484,72 @@ body m.EventLoop generics=0 params=1 {
   bb3:
     _10 = WidenErrors[Canceled|OutOfMemory|WriteError|Device|NotTerminal|Unsupported](copy _7)
     _0 = err(move _10)
-    onerr_guard _6 -> bb6, bb5
+    _11 = u32 0
+    onerr_guard _6 -> bb10, bb5
   bb4:
     scope_end _10
     scope_end _9
     scope_end _8
     scope_end _7
-    _13 = call std.core.Arena:New(copy (*_1).3) -> bb9 err try _12 -> bb8
+    _14 = call std.core.Arena:New(copy (*_1).3) -> bb12 err try _13 -> bb11
   bb5:
+    switch copy _11 [0: bb9, _: bb13]
+  bb6:
+    goto bb7
+  bb7 (onerr 0):
+    _12 = call std.term.Term:Close(move _6, copy _2) -> bb8
+  bb8 (onerr 0):
+    scope_end _12
+    goto bb5
+  bb9:
     scope_end _10
     scope_end _9
     scope_end _8
     scope_end _7
+    scope_end _11
     scope_end _6
     scope_end _2
     return try
-  bb6 (onerr 0):
-    _11 = call std.term.Term:Close(move _6, copy _2) -> bb7
-  bb7 (onerr 0):
-    scope_end _11
-    goto bb5
-  bb8:
-    _14 = WidenErrors[Canceled|OutOfMemory|WriteError|Device|NotTerminal|Unsupported](copy _12)
-    _0 = err(move _14)
-    onerr_guard _6 -> bb11, bb10
-  bb9:
-    _16 = move _13
+  bb10 (onerr 0):
+    goto bb6
+  bb11:
+    _15 = WidenErrors[Canceled|OutOfMemory|WriteError|Device|NotTerminal|Unsupported](copy _13)
+    _0 = err(move _15)
+    _11 = u32 1
+    onerr_guard _6 -> bb14, bb5
+  bb12:
+    _16 = move _14
+    scope_end _15
     scope_end _14
     scope_end _13
-    scope_end _12
     _17 = [u8 0; 1024]
     _18 = int 0
-    goto bb13
-  bb10:
+    goto bb15
+  bb13:
+    scope_end _15
     scope_end _14
     scope_end _13
-    scope_end _12
+    scope_end _11
     scope_end _6
     scope_end _2
     return try
-  bb11 (onerr 0):
-    _15 = call std.term.Term:Close(move _6, copy _2) -> bb12
-  bb12 (onerr 0):
-    scope_end _15
-    goto bb10
-  bb13:
-    goto bb14
-  bb14:
-    _19 = mut _16
-    _20 = call std.core.Arena:Reset(move _19) -> bb16
+  bb14 (onerr 0):
+    goto bb6
   bb15:
-    _70 = mut _6
-    _71 = call std.term.Term:Restore(move _70, copy _2) -> bb71 err try _69 -> bb70
+    goto bb16
   bb16:
+    _19 = mut _16
+    _20 = call std.core.Arena:Reset(move _19) -> bb18
+  bb17:
+    _67 = mut _6
+    _68 = call std.term.Term:Restore(move _67, copy _2) -> bb72 err try _66 -> bb71
+  bb18:
     scope_end _20
     scope_end _19
     _22 = mut _6
     _23 = &_16
-    _24 = call std.term.Term:Read(move _22, copy _23, copy _2) -> bb18 err try _21 -> bb17
-  bb17:
+    _24 = call std.term.Term:Read(move _22, copy _23, copy _2) -> bb20 err try _21 -> bb19
+  bb19:
     _25 = WidenErrors[Canceled|OutOfMemory|WriteError|Device|NotTerminal|Unsupported](copy _21)
     _0 = err(move _25)
     scope_end _25
@@ -8518,289 +8557,300 @@ body m.EventLoop generics=0 params=1 {
     scope_end _23
     scope_end _22
     scope_end _21
-    goto bb20
-  bb18:
-    _28 = copy _24
+    goto bb22
+  bb20:
+    _29 = copy _24
     scope_end _25
     scope_end _24
     scope_end _23
     scope_end _22
     scope_end _21
-    _30 = copy _28
-    _31 = Discriminant(_30)
-    switch copy _31 [0: bb26, _: bb27]
-  bb19:
-    onerr_guard _6 -> bb23, bb22
-  bb20 (onerr 1):
-    _26 = call std.core.Arena:Free(move _16) -> bb21
-  bb21 (onerr 1):
+    _31 = copy _29
+    _32 = Discriminant(_31)
+    switch copy _32 [0: bb31, _: bb32]
+  bb21:
+    _27 = u32 0
+    onerr_guard _6 -> bb29, bb24
+  bb22 (onerr 1):
+    _26 = call std.core.Arena:Free(move _16) -> bb23
+  bb23 (onerr 1):
     scope_end _26
-    goto bb19
-  bb22:
+    goto bb21
+  bb24:
+    switch copy _27 [0: bb28, 1: bb48, 2: bb55, 3: bb62, 4: bb69, _: bb76]
+  bb25:
+    goto bb26
+  bb26 (onerr 0):
+    _28 = call std.term.Term:Close(move _6, copy _2) -> bb27
+  bb27 (onerr 0):
+    scope_end _28
+    goto bb24
+  bb28:
+    scope_end _27
     scope_end _18
     scope_end _17
     scope_end _16
+    scope_end _11
     scope_end _6
     scope_end _2
     return try
-  bb23 (onerr 0):
-    _27 = call std.term.Term:Close(move _6, copy _2) -> bb24
-  bb24 (onerr 0):
-    scope_end _27
-    goto bb22
-  bb25:
-    scope_end _31
-    scope_end _30
-    switch copy _29 [0: bb35, _: bb34]
-  bb26:
-    _32 = copy (_30 as variant0).0
-    _33 = copy (_30 as variant0).1
-    _34 = copy (_30 as variant0).2
-    _35 = copy _32
-    _36 = Discriminant(_35)
-    switch copy _36 [2: bb29, _: bb30]
-  bb27:
-    _29 = bool 0
+  bb29 (onerr 0):
     goto bb25
-  bb28:
+  bb30:
+    scope_end _32
+    scope_end _31
+    switch copy _30 [0: bb40, _: bb39]
+  bb31:
+    _33 = copy (_31 as variant0).0
+    _34 = copy (_31 as variant0).1
+    _35 = copy (_31 as variant0).2
+    _36 = copy _33
+    _37 = Discriminant(_36)
+    switch copy _37 [2: bb34, _: bb35]
+  bb32:
+    _30 = bool 0
+    goto bb30
+  bb33:
+    scope_end _37
     scope_end _36
     scope_end _35
     scope_end _34
     scope_end _33
-    scope_end _32
-    goto bb25
-  bb29:
-    _29 = bool 1
-    goto bb28
-  bb30:
-    switch copy _34.2 [0: bb32, _: bb31]
-  bb31:
-    _38 = Eq(copy _33, char 113)
-    _37 = copy _38
-    goto bb33
-  bb32:
-    _37 = bool 0
-    goto bb33
-  bb33:
-    _29 = copy _37
-    scope_end _38
-    scope_end _37
-    goto bb28
+    goto bb30
   bb34:
-    scope_end _29
-    scope_end _28
-    goto bb15
+    _30 = bool 1
+    goto bb33
   bb35:
-    goto bb36
+    switch copy _35.2 [0: bb37, _: bb36]
   bb36:
-    _18 = Add(copy _18, int 1)
-    _39 = copy _2
-    _40 = mut _6
-    _41 = mut _17[..]
-    _42 = call std.term.Term:Writer(move _40, copy _39, move _41) -> bb37
+    _39 = Eq(copy _34, char 113)
+    _38 = copy _39
+    goto bb38
   bb37:
-    _43 = copy _42
+    _38 = bool 0
+    goto bb38
+  bb38:
+    _30 = copy _38
+    scope_end _39
+    scope_end _38
+    goto bb33
+  bb39:
+    scope_end _30
+    scope_end _29
+    goto bb17
+  bb40:
+    goto bb41
+  bb41:
+    _18 = Add(copy _18, int 1)
+    _40 = copy _2
+    _41 = mut _6
+    _42 = mut _17[..]
+    _43 = call std.term.Term:Writer(move _41, copy _40, move _42) -> bb42
+  bb42:
+    _44 = copy _43
+    scope_end _43
     scope_end _42
     scope_end _41
     scope_end _40
-    scope_end _39
-    _45 = mut _43
-    _46 = call std.term.Clear(move _45) -> bb39 err try _44 -> bb38
-  bb38:
-    _47 = WidenErrors[Canceled|OutOfMemory|WriteError|Device|NotTerminal|Unsupported](copy _44)
-    _0 = err(move _47)
-    scope_end _47
-    scope_end _46
-    scope_end _45
-    scope_end _44
-    scope_end _43
-    scope_end _29
-    scope_end _28
-    goto bb41
-  bb39:
-    scope_end _47
-    scope_end _46
-    scope_end _45
-    scope_end _44
-    _51 = mut _43
-    _52 = call std.term.MoveTo(move _51, int 1, int 1) -> bb47 err try _50 -> bb46
-  bb40:
-    onerr_guard _6 -> bb44, bb43
-  bb41 (onerr 1):
-    _48 = call std.core.Arena:Free(move _16) -> bb42
-  bb42 (onerr 1):
-    scope_end _48
-    goto bb40
+    _46 = mut _44
+    _47 = call std.term.Clear(move _46) -> bb44 err try _45 -> bb43
   bb43:
+    _48 = WidenErrors[Canceled|OutOfMemory|WriteError|Device|NotTerminal|Unsupported](copy _45)
+    _0 = err(move _48)
+    scope_end _48
+    scope_end _47
+    scope_end _46
+    scope_end _45
+    scope_end _44
+    scope_end _30
+    scope_end _29
+    goto bb46
+  bb44:
+    scope_end _48
+    scope_end _47
+    scope_end _46
+    scope_end _45
+    _51 = mut _44
+    _52 = call std.term.MoveTo(move _51, int 1, int 1) -> bb51 err try _50 -> bb50
+  bb45:
+    _27 = u32 1
+    onerr_guard _6 -> bb49, bb24
+  bb46 (onerr 1):
+    _49 = call std.core.Arena:Free(move _16) -> bb47
+  bb47 (onerr 1):
+    scope_end _49
+    goto bb45
+  bb48:
+    scope_end _27
     scope_end _18
     scope_end _17
     scope_end _16
+    scope_end _11
     scope_end _6
     scope_end _2
     return try
-  bb44 (onerr 0):
-    _49 = call std.term.Term:Close(move _6, copy _2) -> bb45
-  bb45 (onerr 0):
-    scope_end _49
-    goto bb43
-  bb46:
+  bb49 (onerr 0):
+    goto bb25
+  bb50:
     _53 = WidenErrors[Canceled|OutOfMemory|WriteError|Device|NotTerminal|Unsupported](copy _50)
     _0 = err(move _53)
     scope_end _53
     scope_end _52
     scope_end _51
     scope_end _50
-    scope_end _43
+    scope_end _44
+    scope_end _30
     scope_end _29
-    scope_end _28
-    goto bb49
-  bb47:
+    goto bb53
+  bb51:
     scope_end _53
     scope_end _52
     scope_end _51
     scope_end _50
-    _57 = (keys: int)(copy _18)
-    _58 = mut _43
-    _59 = call std.core.Print[(keys: int)](move _58, const str "{keys} events; Esc quits\r\n", copy _57) -> bb55 err try _56 -> bb54
-  bb48:
-    onerr_guard _6 -> bb52, bb51
-  bb49 (onerr 1):
-    _54 = call std.core.Arena:Free(move _16) -> bb50
-  bb50 (onerr 1):
+    _56 = (keys: int)(copy _18)
+    _57 = mut _44
+    _58 = call std.core.Print[(keys: int)](move _57, const str "{keys} events; Esc quits\r\n", copy _56) -> bb58 err try _55 -> bb57
+  bb52:
+    _27 = u32 2
+    onerr_guard _6 -> bb56, bb24
+  bb53 (onerr 1):
+    _54 = call std.core.Arena:Free(move _16) -> bb54
+  bb54 (onerr 1):
     scope_end _54
-    goto bb48
-  bb51:
-    scope_end _18
-    scope_end _17
-    scope_end _16
-    scope_end _6
-    scope_end _2
-    return try
-  bb52 (onerr 0):
-    _55 = call std.term.Term:Close(move _6, copy _2) -> bb53
-  bb53 (onerr 0):
-    scope_end _55
-    goto bb51
-  bb54:
-    _60 = WidenErrors[Canceled|OutOfMemory|WriteError|Device|NotTerminal|Unsupported](copy _56)
-    _0 = err(move _60)
-    scope_end _60
-    scope_end _59
-    scope_end _58
-    scope_end _57
-    scope_end _56
-    scope_end _43
-    scope_end _29
-    scope_end _28
-    goto bb57
+    goto bb52
   bb55:
-    scope_end _60
+    scope_end _27
+    scope_end _18
+    scope_end _17
+    scope_end _16
+    scope_end _11
+    scope_end _6
+    scope_end _2
+    return try
+  bb56 (onerr 0):
+    goto bb25
+  bb57:
+    _59 = WidenErrors[Canceled|OutOfMemory|WriteError|Device|NotTerminal|Unsupported](copy _55)
+    _0 = err(move _59)
     scope_end _59
     scope_end _58
     scope_end _57
     scope_end _56
-    _64 = mut _43
-    _65 = call std.core.Writer:Flush(move _64) -> bb63 err try _63 -> bb62
-  bb56:
-    onerr_guard _6 -> bb60, bb59
-  bb57 (onerr 1):
-    _61 = call std.core.Arena:Free(move _16) -> bb58
-  bb58 (onerr 1):
-    scope_end _61
-    goto bb56
+    scope_end _55
+    scope_end _44
+    scope_end _30
+    scope_end _29
+    goto bb60
+  bb58:
+    scope_end _59
+    scope_end _58
+    scope_end _57
+    scope_end _56
+    scope_end _55
+    _62 = mut _44
+    _63 = call std.core.Writer:Flush(move _62) -> bb65 err try _61 -> bb64
   bb59:
-    scope_end _18
-    scope_end _17
-    scope_end _16
-    scope_end _6
-    scope_end _2
-    return try
-  bb60 (onerr 0):
-    _62 = call std.term.Term:Close(move _6, copy _2) -> bb61
-  bb61 (onerr 0):
-    scope_end _62
+    _27 = u32 3
+    onerr_guard _6 -> bb63, bb24
+  bb60 (onerr 1):
+    _60 = call std.core.Arena:Free(move _16) -> bb61
+  bb61 (onerr 1):
+    scope_end _60
     goto bb59
   bb62:
-    _66 = WidenErrors[Canceled|OutOfMemory|WriteError|Device|NotTerminal|Unsupported](copy _63)
-    _0 = err(move _66)
-    scope_end _66
-    scope_end _65
-    scope_end _64
-    scope_end _63
-    scope_end _43
-    scope_end _29
-    scope_end _28
-    goto bb65
-  bb63:
-    scope_end _66
-    scope_end _65
-    scope_end _64
-    scope_end _63
-    scope_end _43
-    scope_end _29
-    scope_end _28
-    goto bb13
+    scope_end _27
+    scope_end _18
+    scope_end _17
+    scope_end _16
+    scope_end _11
+    scope_end _6
+    scope_end _2
+    return try
+  bb63 (onerr 0):
+    goto bb25
   bb64:
-    onerr_guard _6 -> bb68, bb67
-  bb65 (onerr 1):
-    _67 = call std.core.Arena:Free(move _16) -> bb66
-  bb66 (onerr 1):
-    scope_end _67
-    goto bb64
-  bb67:
-    scope_end _18
-    scope_end _17
-    scope_end _16
-    scope_end _6
-    scope_end _2
-    return try
-  bb68 (onerr 0):
-    _68 = call std.term.Term:Close(move _6, copy _2) -> bb69
-  bb69 (onerr 0):
-    scope_end _68
+    _64 = WidenErrors[Canceled|OutOfMemory|WriteError|Device|NotTerminal|Unsupported](copy _61)
+    _0 = err(move _64)
+    scope_end _64
+    scope_end _63
+    scope_end _62
+    scope_end _61
+    scope_end _44
+    scope_end _30
+    scope_end _29
     goto bb67
-  bb70:
-    _72 = WidenErrors[Canceled|OutOfMemory|WriteError|Device|NotTerminal|Unsupported](copy _69)
-    _0 = err(move _72)
-    goto bb73
-  bb71:
-    scope_end _72
-    scope_end _71
-    scope_end _70
-    scope_end _69
-    _75 = call std.term.Term:Close(move _6, copy _2) -> bb78
-  bb72:
-    onerr_guard _6 -> bb76, bb75
-  bb73 (onerr 1):
-    _73 = call std.core.Arena:Free(move _16) -> bb74
-  bb74 (onerr 1):
-    scope_end _73
-    goto bb72
-  bb75:
-    scope_end _72
-    scope_end _71
-    scope_end _70
-    scope_end _69
+  bb65:
+    scope_end _64
+    scope_end _63
+    scope_end _62
+    scope_end _61
+    scope_end _44
+    scope_end _30
+    scope_end _29
+    goto bb15
+  bb66:
+    _27 = u32 4
+    onerr_guard _6 -> bb70, bb24
+  bb67 (onerr 1):
+    _65 = call std.core.Arena:Free(move _16) -> bb68
+  bb68 (onerr 1):
+    scope_end _65
+    goto bb66
+  bb69:
+    scope_end _27
     scope_end _18
     scope_end _17
     scope_end _16
+    scope_end _11
     scope_end _6
     scope_end _2
     return try
-  bb76 (onerr 0):
-    _74 = call std.term.Term:Close(move _6, copy _2) -> bb77
-  bb77 (onerr 0):
-    scope_end _74
-    goto bb75
-  bb78:
-    scope_end _75
-    _76 = call std.core.Arena:Free(move _16) -> bb79
-  bb79:
-    scope_end _76
-    _0 = ok()
+  bb70 (onerr 0):
+    goto bb25
+  bb71:
+    _69 = WidenErrors[Canceled|OutOfMemory|WriteError|Device|NotTerminal|Unsupported](copy _66)
+    _0 = err(move _69)
+    goto bb74
+  bb72:
+    scope_end _69
+    scope_end _68
+    scope_end _67
+    scope_end _66
+    _71 = call std.term.Term:Close(move _6, copy _2) -> bb78
+  bb73:
+    _27 = u32 5
+    onerr_guard _6 -> bb77, bb24
+  bb74 (onerr 1):
+    _70 = call std.core.Arena:Free(move _16) -> bb75
+  bb75 (onerr 1):
+    scope_end _70
+    goto bb73
+  bb76:
+    scope_end _69
+    scope_end _68
+    scope_end _67
+    scope_end _66
+    scope_end _27
     scope_end _18
     scope_end _17
     scope_end _16
+    scope_end _11
+    scope_end _6
+    scope_end _2
+    return try
+  bb77 (onerr 0):
+    goto bb25
+  bb78:
+    scope_end _71
+    _72 = call std.core.Arena:Free(move _16) -> bb79
+  bb79:
+    scope_end _72
+    _0 = ok()
+    scope_end _27
+    scope_end _18
+    scope_end _17
+    scope_end _16
+    scope_end _11
     scope_end _6
     scope_end _2
     return normal

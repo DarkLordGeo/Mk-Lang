@@ -46,9 +46,10 @@ import (
 // Limits of the inliner: a leaf's statements, the statements one caller
 // may receive, and the caller's blocks.
 const (
-	leafMaxStmts   = 32
-	inlineMaxStmts = 256
-	inlineMaxBlock = 1 << 14
+	leafMaxStmts        = 32
+	leafGenericMaxStmts = 24
+	inlineMaxStmts      = 256
+	inlineMaxBlock      = 1 << 14
 )
 
 // inlineMut is the inliner's test-only fault (TestPI_MutantsCaught):
@@ -67,13 +68,13 @@ const (
 // body for a non-generic direct callee the caller may inline (the driver's
 // conditions: a function of the caller's pack with a body, not naked, no
 // cpu clause), else nil. b is never changed.
-func InlineLeaves(cfg *Config, b *mir.Body, leaf func(types.ItemID) *mir.Body) *mir.Body {
+func InlineLeaves(cfg *Config, b *mir.Body, leaf func(types.ItemID, []types.GenericArg) *mir.Body) *mir.Body {
 	nb, _ := inlineLeaves(cfg, b, leaf)
 	return nb
 }
 
 // inlineLeaves is InlineLeaves and the number of calls inlined.
-func inlineLeaves(cfg *Config, b *mir.Body, leaf func(types.ItemID) *mir.Body) (*mir.Body, int) {
+func inlineLeaves(cfg *Config, b *mir.Body, leaf func(types.ItemID, []types.GenericArg) *mir.Body) (*mir.Body, int) {
 	if cfg.NoRanges || b == nil || b.GenericCount != 0 || len(b.Blocks) > inlineMaxBlock || leaf == nil {
 		return b, 0
 	}
@@ -110,6 +111,12 @@ func cloneForInline(b *mir.Body) *mir.Body {
 	c := *b
 	c.Locals = slices.Clone(b.Locals)
 	c.Spans = slices.Clone(b.Spans)
+	c.Projections = slices.Clone(b.Projections)
+	c.GenericArgs = slices.Clone(b.GenericArgs)
+	c.Operands = slices.Clone(b.Operands)
+	c.Args = slices.Clone(b.Args)
+	c.Cases = slices.Clone(b.Cases)
+	c.Loops = slices.Clone(b.Loops)
 	c.Blocks = slices.Clone(b.Blocks)
 	for i := range c.Blocks {
 		c.Blocks[i].Stmts = slices.Clone(c.Blocks[i].Stmts)
@@ -117,32 +124,42 @@ func cloneForInline(b *mir.Body) *mir.Body {
 	return &c
 }
 
-// callLeaf is the leaf body the call t of b inlines, or nil. Obligation:
-// the call is a plain direct call (no error edge, not spawned, no generic
-// arguments) of another function of the same file whose body is a leaf,
-// with one copied argument per parameter of the parameter's type, into a
-// whole local of the leaf's result type; so the copies, the leaf's
-// statements and the result copy compute what the call computes, at the
-// same point.
-func callLeaf(cfg *Config, b *mir.Body, t *mir.Terminator, leaf func(types.ItemID) *mir.Body) *mir.Body {
+// callLeaf is the leaf body the call t of b inlines, or nil. Non-generic
+// leaves stay same-file (so release line tables keep exact file attribution for
+// local functions); small monomorphic generic instances (<= 24 statements,
+// single-block) may inline across files and packs, while panic sites still
+// report the leaf's own span.
+func callLeaf(cfg *Config, b *mir.Body, t *mir.Terminator, leaf func(types.ItemID, []types.GenericArg) *mir.Body) *mir.Body {
 	c := &t.Callee
-	if c.Kind != mir.CallDirect || c.Fn.Args.Len != 0 || c.Fn.Item == b.Item || t.HasErr || t.Spawn != mir.NoLocal || t.Dest.Proj.Len != 0 {
+	if c.Kind != mir.CallDirect || t.HasErr || t.Spawn != mir.NoLocal || t.Dest.Proj.Len != 0 {
 		return nil
 	}
-	cb := leaf(c.Fn.Item)
-	// Same file: codegen's line tables (emitted in every build, --debug or
-	// not) give an inlined statement the leaf's line in the caller's
-	// DISubprogram, with no inlinedAt, and that scope's file is the
-	// caller's; a leaf from another file would get its line in the wrong
-	// file. Panic sites are unaffected: they name the span's own file.
-	if cb == nil || cb.Item != c.Fn.Item || cb.Spans[0].File != b.Spans[0].File || !leafOK(cfg.Types, cb) {
+	isGeneric := c.Fn.Args.Len > 0
+	if !isGeneric && c.Fn.Item == b.Item {
+		return nil
+	}
+	var args []types.GenericArg
+	if isGeneric {
+		args = b.GenericArgs[c.Fn.Args.Start:c.Fn.Args.End()]
+	}
+	cb := leaf(c.Fn.Item, args)
+	if cb == nil || cb == b || cb.Item != c.Fn.Item {
+		return nil
+	}
+	if !isGeneric && (len(cb.Spans) == 0 || len(b.Spans) == 0 || cb.Spans[0].File != b.Spans[0].File) {
+		return nil
+	}
+	if !leafOK(cfg.Types, cb, isGeneric) {
 		return nil
 	}
 	if b.Locals[t.Dest.Local].Type != cb.Locals[mir.ReturnLocal].Type || int(t.Args.Len) != int(cb.ParamCount) {
 		return nil
 	}
 	for k, a := range b.Args[t.Args.Start:t.Args.End()] {
-		if a.Mode != mir.ArgCopy || b.OperandType(a.Operand) != cb.Locals[k+1].Type {
+		if a.Mode != mir.ArgCopy && (!isGeneric || a.Mode != mir.ArgMove) {
+			return nil
+		}
+		if b.OperandType(a.Operand) != cb.Locals[k+1].Type {
 			return nil
 		}
 	}
@@ -159,19 +176,32 @@ func scalarOK(tab *types.Table, t types.TypeID) bool {
 	return ty.IsInteger() || ty.Kind == types.KFloat || ty.Kind == types.KChar
 }
 
-// leafOK reports whether cb is a leaf (the file comment).
-func leafOK(tab *types.Table, cb *mir.Body) bool {
+// leafOK reports whether cb is a leaf (the file comment). Non-generic leaves
+// allow up to leafMaxStmts scalar statements and must expose arithmetic or
+// checked-cast work; monomorphic generic instances allow single-block leaves
+// up to leafGenericMaxStmts (including reference/field/aggregate getters).
+func leafOK(tab *types.Table, cb *mir.Body, isGeneric bool) bool {
 	if cb.GenericCount != 0 || len(cb.Blocks) != 1 || len(cb.Loops) != 0 || len(cb.Defers) != 0 || len(cb.Asms) != 0 {
 		return false
 	}
 	blk := &cb.Blocks[0]
-	if blk.Origin != mir.OriginBody || blk.Term.Kind != mir.TermReturn || blk.Term.Exit != mir.ExitNormal || len(blk.Stmts) > leafMaxStmts {
+	limit := leafMaxStmts
+	if isGeneric {
+		limit = leafGenericMaxStmts
+	}
+	if blk.Origin != mir.OriginBody || blk.Term.Kind != mir.TermReturn || blk.Term.Exit != mir.ExitNormal || len(blk.Stmts) > limit {
 		return false
 	}
 	for _, l := range cb.Locals {
-		if !scalarOK(tab, l.Type) || l.Kind == mir.LocalScope || l.Kind == mir.LocalLoopHolder {
+		if l.Kind == mir.LocalScope || l.Kind == mir.LocalLoopHolder {
 			return false
 		}
+		if !isGeneric && !scalarOK(tab, l.Type) {
+			return false
+		}
+	}
+	if isGeneric {
+		return genericLeafStmtsOK(blk.Stmts)
 	}
 	whole := func(o mir.Operand) bool {
 		switch o.Kind {
@@ -231,6 +261,32 @@ func leafOK(tab *types.Table, cb *mir.Body) bool {
 	return gain
 }
 
+func genericLeafStmtsOK(stmts []mir.Statement) bool {
+	for _, s := range stmts {
+		switch s.Kind {
+		case mir.StNop, mir.StScopeEnd, mir.StConsume:
+			continue
+		case mir.StAssign:
+		default:
+			return false
+		}
+		r := &s.Rvalue
+		if r.Origin != mir.OriginPlain {
+			return false
+		}
+		switch r.Kind {
+		case mir.RvUse, mir.RvUnary, mir.RvBinary, mir.RvCast,
+			mir.RvRef, mir.RvSlice, mir.RvLen, mir.RvDiscriminant,
+			mir.RvAggregate, mir.RvRepeat,
+			mir.RvFnRef, mir.RvGlobalRef, mir.RvConstRef,
+			mir.RvSizeOf, mir.RvAlignOf, mir.RvFieldCount:
+		default:
+			return false
+		}
+	}
+	return true
+}
+
 // splice inlines the leaf cb at block bi of nb, whose terminator is the
 // call: fresh temporaries for cb's locals (its result local among them),
 // the argument copies in parameter order, cb's statements on them, the
@@ -245,9 +301,21 @@ func splice(cfg *Config, nb *mir.Body, bi mir.BlockID, cb *mir.Body) {
 	for i, l := range cb.Locals {
 		loc[i] = nb.AddLocal(mir.Local{Type: l.Type, Kind: mir.LocalTemp, Loop: mir.NoLoop, Span: soff + l.Span})
 	}
+	place := func(p mir.Place) mir.Place {
+		if p.Proj.Len == 0 {
+			return mir.Place{Local: loc[p.Local]}
+		}
+		steps := slices.Clone(cb.Projections[p.Proj.Start:p.Proj.End()])
+		for k := range steps {
+			if steps[k].Kind == mir.ProjIndex {
+				steps[k].A = uint32(loc[steps[k].A])
+			}
+		}
+		return nb.Place(loc[p.Local], steps...)
+	}
 	op := func(o mir.Operand) mir.Operand {
 		if o.Kind == mir.OpCopy || o.Kind == mir.OpMove {
-			o.Place = mir.Place{Local: loc[o.Place.Local]}
+			o.Place = place(o.Place)
 		}
 		return o
 	}
@@ -263,13 +331,29 @@ func splice(cfg *Config, nb *mir.Body, bi mir.BlockID, cb *mir.Body) {
 	for _, s := range cb.Blocks[0].Stmts {
 		s.Span += soff
 		switch s.Kind {
-		case mir.StScopeEnd:
-			s.Local = loc[s.Local]
+		case mir.StScopeEnd, mir.StNop, mir.StConsume:
+			if s.Local != mir.NoLocal {
+				s.Local = loc[s.Local]
+			}
 		case mir.StAssign:
-			s.Place = mir.Place{Local: loc[s.Place.Local]}
-			s.Rvalue.A = op(s.Rvalue.A)
-			if s.Rvalue.Kind == mir.RvBinary {
-				s.Rvalue.B = op(s.Rvalue.B)
+			s.Place = place(s.Place)
+			r := &s.Rvalue
+			switch r.Kind {
+			case mir.RvRef, mir.RvSlice, mir.RvLen, mir.RvDiscriminant:
+				r.Place = place(r.Place)
+			case mir.RvFnRef:
+				if r.Fn.Args.Len > 0 {
+					r.Fn.Args = nb.AddGenericArgs(cb.GenericArgs[r.Fn.Args.Start:r.Fn.Args.End()]...)
+				}
+			}
+			r.A = op(r.A)
+			r.B = op(r.B)
+			if r.Ops.Len > 0 {
+				ops := make([]mir.Operand, r.Ops.Len)
+				for k, o := range cb.Operands[r.Ops.Start:r.Ops.End()] {
+					ops[k] = op(o)
+				}
+				r.Ops = nb.AddOperands(ops...)
 			}
 		}
 		blk.Stmts = append(blk.Stmts, s)

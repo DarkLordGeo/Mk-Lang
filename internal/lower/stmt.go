@@ -24,6 +24,7 @@ import (
 // blockStmts lowers a block's statements in the current scope; statements
 // after a diverging one are not lowered.
 func (bl *builder) blockStmts(b *ast.Block) {
+	bl.prepareScopeSharing(b)
 	for _, s := range b.Stmts {
 		if !bl.open() {
 			return

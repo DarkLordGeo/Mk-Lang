@@ -47,24 +47,33 @@ func (bl *builder) leavesElse(from int) bool {
 // temporary frames, its locals. It leaves the scope
 // stack unchanged.
 func (bl *builder) exitScopes(from int, kind exitKind, at source.Span) {
+	bl.exitScopesKey(from, kind, 0, false, at)
+}
+
+func (bl *builder) exitScopesKey(from int, kind exitKind, jumpLoop mir.LoopID, jumpBreak bool, at source.Span) {
 	runsOnerr := kind == exitFail || kind == exitTry || (kind == exitBreak && bl.leavesElse(from))
 	for i := len(bl.scopes) - 1; i >= from; i-- {
 		if !bl.open() {
 			return
 		}
-		s := bl.scopes[i]
+		s := &bl.scopes[i]
 		// The cleanups of scope i read the locals as its own code does: an
 		// edge out of an if T is X branch has left the branch's narrowing
 		// once it reaches a scope outside it (after the write-backs).
 		saveRemap := bl.remap
 		bl.remap = s.remap
-		for j := len(s.cleanups) - 1; j >= 0; j-- {
-			d := s.cleanups[j]
-			if !bl.defers[d].node.Onerr || runsOnerr {
-				bl.runCleanup(d)
+		if s.shareCleanups && kind != exitFall {
+			bl.runSharedCleanups(i, kind, runsOnerr, jumpLoop, jumpBreak, at)
+		} else {
+			for j := len(s.cleanups) - 1; j >= 0; j-- {
+				d := s.cleanups[j]
+				if !bl.defers[d].node.Onerr || runsOnerr {
+					bl.runCleanup(d)
+				}
 			}
 		}
 		bl.remap = saveRemap
+		s = &bl.scopes[i]
 		for _, n := range s.narrowed {
 			if n.writeBack {
 				t := bl.b.Locals[n.orig].Type
@@ -276,7 +285,7 @@ func (bl *builder) jump(label *ast.Ident, isBreak bool, at source.Span) {
 	}
 	lc := &bl.loops[li]
 	elseExit := bl.leavesElse(lc.depth)
-	bl.exitScopes(lc.depth, exitBreak, at)
+	bl.exitScopesKey(lc.depth, exitBreak, lc.id, isBreak, at)
 	if !bl.open() {
 		return
 	}
@@ -291,4 +300,298 @@ func (bl *builder) jump(label *ast.Ident, isBreak bool, at source.Span) {
 		lc.continued = true
 	}
 	bl.term(mir.Terminator{Kind: mir.TermGoto, Target: target, ElseExit: elseExit}, at)
+}
+
+type cleanupGroupClass uint8
+
+const (
+	grpErr cleanupGroupClass = iota + 1
+	grpRet
+	grpJump
+)
+
+type cleanupGroupKey struct {
+	class     cleanupGroupClass
+	runsOnerr bool
+	jumpLoop  mir.LoopID
+	jumpBreak bool
+	userEpoch uint32
+}
+
+type sharedCleanupNode struct {
+	hub mir.BlockID
+}
+
+type sharedCleanupGroup struct {
+	sel      mir.LocalID
+	dispatch mir.BlockID
+	targets  []mir.BlockID
+	nodes    map[mir.DeferID]sharedCleanupNode
+}
+
+type sharedCleanupEntry struct {
+	key   cleanupGroupKey
+	group *sharedCleanupGroup
+}
+
+// prepareScopeSharing enables shared cleanup dispatch for the current scope
+// when D cleanups across K exit points satisfy D*K > 6 (with K >= 2).
+func (bl *builder) prepareScopeSharing(b *ast.Block) {
+	if len(bl.scopes) == 0 || b == nil {
+		return
+	}
+	if blockNeedsSharedCleanups(b) {
+		bl.scopes[len(bl.scopes)-1].shareCleanups = true
+	}
+}
+
+func blockNeedsSharedCleanups(b *ast.Block) bool {
+	defers := 0
+	firstDefer := -1
+	for i, s := range b.Stmts {
+		if _, ok := s.(*ast.DeferStmt); ok {
+			if firstDefer < 0 {
+				firstDefer = i
+			}
+			defers++
+		}
+	}
+	if defers == 0 {
+		return false
+	}
+	w := exitCounter{}
+	for _, s := range b.Stmts[firstDefer+1:] {
+		w.walk(s)
+	}
+	exits := w.exits
+	if blockMayFallThrough(b) {
+		exits++
+	}
+	return exits >= 2 && defers*exits > 6
+}
+
+func blockMayFallThrough(b *ast.Block) bool {
+	if len(b.Stmts) == 0 {
+		return true
+	}
+	switch b.Stmts[len(b.Stmts)-1].(type) {
+	case *ast.ReturnStmt, *ast.FailStmt, *ast.BreakStmt, *ast.ContinueStmt, *ast.BecomeStmt:
+		return false
+	}
+	return true
+}
+
+type exitCounter struct {
+	exits     int
+	loopDepth int
+}
+
+func (w *exitCounter) walk(n ast.Node) {
+	if n == nil {
+		return
+	}
+	switch x := n.(type) {
+	case *ast.DeferStmt, *ast.FnLit:
+		return
+	case *ast.ReturnStmt, *ast.FailStmt:
+		w.exits++
+	case *ast.UnaryExpr:
+		if x.Op == ast.TokTry {
+			w.exits++
+		}
+	case *ast.BreakStmt, *ast.ContinueStmt:
+		if w.loopDepth == 0 {
+			w.exits++
+		}
+	case *ast.ForStmt:
+		w.walk(x.Head)
+		w.loopDepth++
+		w.walk(x.Body)
+		w.loopDepth--
+		return
+	}
+	if !isLeafASTNode(n) {
+		ast.EachChild(n, w.walk)
+	}
+}
+
+func isLeafASTNode(n ast.Node) bool {
+	switch n.(type) {
+	case *ast.Ident, *ast.BasicLit, *ast.BadItem, *ast.BadType, *ast.BadExpr, *ast.BadStmt, *ast.BadPattern:
+		return true
+	}
+	return false
+}
+
+func makeCleanupGroupKey(kind exitKind, runsOnerr bool, jumpLoop mir.LoopID, jumpBreak bool, userEpoch uint32) cleanupGroupKey {
+	if runsOnerr && kind != exitBreak {
+		return cleanupGroupKey{class: grpErr, runsOnerr: true, userEpoch: userEpoch}
+	}
+	if kind == exitBreak {
+		return cleanupGroupKey{class: grpJump, runsOnerr: runsOnerr, jumpLoop: jumpLoop, jumpBreak: jumpBreak, userEpoch: userEpoch}
+	}
+	return cleanupGroupKey{class: grpRet, runsOnerr: false, userEpoch: userEpoch}
+}
+
+func (bl *builder) runSharedCleanups(scopeIdx int, kind exitKind, runsOnerr bool, jumpLoop mir.LoopID, jumpBreak bool, at source.Span) {
+	s := &bl.scopes[scopeIdx]
+	var runList []mir.DeferID
+	for j := len(s.cleanups) - 1; j >= 0; j-- {
+		d := s.cleanups[j]
+		if !bl.defers[d].node.Onerr || runsOnerr {
+			runList = append(runList, d)
+		}
+	}
+	if len(runList) == 0 {
+		return
+	}
+	// If any outer cleanup consumes a linear variable (TermOnerrGuard), run
+	// cleanups inner to the outermost consuming guard unshared on this exit edge
+	// so borrow keeps per-exit guard states separate, then share the guarded
+	// cleanup body and all cleanups outer to it.
+	lastConsumes := -1
+	for idx, d := range runList {
+		if bl.defers[d].consumes != mir.NoLocal {
+			lastConsumes = idx
+		}
+	}
+	for idx := 0; idx < lastConsumes; idx++ {
+		bl.runCleanup(runList[idx])
+		if !bl.open() {
+			return
+		}
+	}
+	key := makeCleanupGroupKey(kind, runsOnerr, jumpLoop, jumpBreak, s.userEpoch)
+	s = &bl.scopes[scopeIdx]
+	var g *sharedCleanupGroup
+	for _, e := range s.shared {
+		if e.key == key {
+			g = e.group
+			break
+		}
+	}
+	if g == nil {
+		sel := bl.b.AddLocal(mir.Local{Type: types.U32, Kind: mir.LocalTemp, Loop: mir.NoLoop, Span: bl.span(at)})
+		s.locals = append(s.locals, sel)
+		saveO, saveD := bl.origin, bl.deferID
+		bl.origin, bl.deferID = mir.OriginBody, mir.NoDefer
+		dispatch := bl.b.AddBlock(mir.OriginBody, mir.NoDefer)
+		bl.origin, bl.deferID = saveO, saveD
+		g = &sharedCleanupGroup{
+			sel:      sel,
+			dispatch: dispatch,
+			nodes:    map[mir.DeferID]sharedCleanupNode{},
+		}
+		s.shared = append(s.shared, sharedCleanupEntry{key: key, group: g})
+	}
+	tail := runList
+	if lastConsumes >= 0 {
+		tail = runList[lastConsumes:]
+	}
+	outer := g.dispatch
+	for k := len(tail) - 1; k >= 0; k-- {
+		if k == 0 && lastConsumes >= 0 {
+			// Build the shared body once (hub -> entry -> body -> outer), then
+			// dispatch this edge's TermOnerrGuard to a 1-block OriginOnerr bridge.
+			node := bl.ensureSharedCleanup(g, tail[k], outer)
+			selID := uint32(len(g.targets))
+			bl.assign(bl.b.Place(g.sel), mir.Rvalue{Kind: mir.RvUse, A: mir.Imm(types.U32, uint64(selID))}, at)
+			saveO, saveD := bl.origin, bl.deferID
+			bl.origin, bl.deferID = mir.OriginBody, mir.NoDefer
+			after := bl.newBlock()
+			g.targets = append(g.targets, after)
+			d := tail[k]
+			bl.origin, bl.deferID = mir.OriginOnerr, d
+			bridge := bl.newBlock()
+			bl.origin, bl.deferID = saveO, saveD
+			rec := bl.defers[d]
+			bl.term(mir.Terminator{Kind: mir.TermOnerrGuard, Value: rec.consumes, Yes: bridge, No: outer}, rec.node.Span())
+			saveCur := bl.cur
+			bl.cur = bridge
+			bl.origin, bl.deferID = mir.OriginOnerr, d
+			bl.gotoBlock(node.hub, rec.node.Span())
+			bl.origin, bl.deferID = saveO, saveD
+			_ = saveCur
+			bl.cur = after
+			return
+		}
+		node := bl.ensureSharedCleanup(g, tail[k], outer)
+		outer = node.hub
+	}
+	selID := uint32(len(g.targets))
+	bl.assign(bl.b.Place(g.sel), mir.Rvalue{Kind: mir.RvUse, A: mir.Imm(types.U32, uint64(selID))}, at)
+	saveO, saveD := bl.origin, bl.deferID
+	bl.origin, bl.deferID = mir.OriginBody, mir.NoDefer
+	after := bl.newBlock()
+	bl.origin, bl.deferID = saveO, saveD
+	g.targets = append(g.targets, after)
+	bl.gotoBlock(outer, at)
+	bl.cur = after
+}
+
+func (bl *builder) ensureSharedCleanup(g *sharedCleanupGroup, d mir.DeferID, next mir.BlockID) sharedCleanupNode {
+	if n, ok := g.nodes[d]; ok {
+		return n
+	}
+	rec := bl.defers[d]
+	origin := mir.OriginDefer
+	if rec.node.Onerr {
+		origin = mir.OriginOnerr
+	}
+	at := rec.node.Span()
+	saveO, saveD, saveCur := bl.origin, bl.deferID, bl.cur
+	bl.origin, bl.deferID = mir.OriginBody, mir.NoDefer
+	hub := bl.newBlock()
+	bl.origin, bl.deferID = origin, d
+	entry := bl.newBlock()
+	bl.cur = hub
+	bl.gotoBlock(entry, at)
+	bl.cur = entry
+	bl.openScope(scopeCleanup)
+	if rec.node.Body != nil {
+		bl.blockStmts(rec.node.Body)
+		bl.closeScope(closeBrace(rec.node.Body))
+	} else {
+		bl.exprStmt(rec.node.X)
+		bl.closeScope(rec.node.X.Span())
+	}
+	if bl.open() {
+		bl.gotoBlock(next, at)
+	}
+	bl.origin, bl.deferID, bl.cur = saveO, saveD, saveCur
+	n := sharedCleanupNode{hub: hub}
+	g.nodes[d] = n
+	return n
+}
+
+func (bl *builder) finishSharedCleanups(scopeIdx int, at source.Span) {
+	if scopeIdx < 0 || scopeIdx >= len(bl.scopes) {
+		return
+	}
+	s := &bl.scopes[scopeIdx]
+	if len(s.shared) == 0 {
+		return
+	}
+	sp := bl.span(at)
+	for _, entry := range s.shared {
+		g := entry.group
+		switch len(g.targets) {
+		case 0:
+			bl.b.Blocks[g.dispatch].Term = mir.Terminator{Kind: mir.TermUnreachable, Span: sp}
+		case 1:
+			bl.b.Blocks[g.dispatch].Term = mir.Terminator{Kind: mir.TermGoto, Target: g.targets[0], Span: sp}
+		default:
+			cases := make([]mir.SwitchCase, len(g.targets)-1)
+			for k := 0; k < len(g.targets)-1; k++ {
+				cases[k] = mir.SwitchCase{Value: uint64(k), Target: g.targets[k]}
+			}
+			bl.b.Blocks[g.dispatch].Term = mir.Terminator{
+				Kind:    mir.TermSwitch,
+				On:      mir.Copy(bl.b.Place(g.sel)),
+				Cases:   bl.b.AddCases(cases...),
+				Default: g.targets[len(g.targets)-1],
+				Span:    sp,
+			}
+		}
+	}
 }

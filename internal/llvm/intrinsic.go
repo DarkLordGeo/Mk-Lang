@@ -5,8 +5,7 @@
 // to: checked arithmetic, memory, float and bit operations.
 //
 // How: each table entry builds the signature from the overload types; the
-// module declares llvm.<name> on first use. No lifetime intrinsics and no
-// llvm.stacksave are emitted.
+// module declares llvm.<name> on first use. No llvm.stacksave is emitted.
 
 package llvm
 
@@ -98,6 +97,12 @@ var intrinsics = map[string]intrinsicSig{
 	}},
 	"assume": {0, func(m *Module, o []Type) (Type, []Type, []bool) {
 		return m.Void(), []Type{m.I(1)}, nil
+	}},
+	"lifetime.start": {1, func(m *Module, o []Type) (Type, []Type, []bool) { // lifetime.start.p0
+		return m.Void(), []Type{m.I(64), o[0]}, []bool{true, false}
+	}},
+	"lifetime.end": {1, func(m *Module, o []Type) (Type, []Type, []bool) { // lifetime.end.p0
+		return m.Void(), []Type{m.I(64), o[0]}, []bool{true, false}
 	}},
 }
 

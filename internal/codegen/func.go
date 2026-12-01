@@ -303,19 +303,21 @@ func (g *packGen) defineHeaders() {
 
 // fnGen emits one function.
 type fnGen struct {
-	g      *packGen
-	f      *Func
-	fi     int
-	b      *mir.Body
-	fn     *llvm.Function
-	sig    *lsig
-	locals []addr
-	blocks []*llvm.Block
-	cur    *llvm.Block
-	span   mir.SpanID
-	nextra int
-	nsite  int
-	entry  *llvm.Block
+	g        *packGen
+	f        *Func
+	fi       int
+	b        *mir.Body
+	fn       *llvm.Function
+	sig      *lsig
+	locals   []addr
+	slotSize []uint64
+	lt       *fnLifetimes
+	blocks   []*llvm.Block
+	cur      *llvm.Block
+	span     mir.SpanID
+	nextra   int
+	nsite    int
+	entry    *llvm.Block
 	// dbgSP is the function's DISubprogram, dbgLoc the current location
 	// (debug.go); zero without debug info.
 	dbgSP  llvm.MD
@@ -401,16 +403,20 @@ func (g *packGen) emitFunc(fi int) {
 // emitBlocks emits fg.b into fg.fn: the prologue, then every MIR block.
 func (fg *fnGen) emitBlocks() {
 	fg.prologue()
+	fg.lt = computeLifetimes(fg.b, fg.slotSize)
 	start := fg.entryCounter()
 	for i := range fg.b.Blocks {
 		fg.bi = i
 		fg.enter(fg.blocks[i])
+		fg.enterLifetimeBlock(i)
 		fg.coverBlock(i) // --cover's counter (cover.go)
 		blk := &fg.b.Blocks[i]
 		for si := range blk.Stmts {
 			fg.stmt(&blk.Stmts[si])
 		}
+		saved := fg.prepareTermLifetimes(&blk.Term)
 		fg.term(&blk.Term)
+		fg.restoreTermLifetimes(saved)
 	}
 	fg.entry.Br(start)
 }
@@ -438,6 +444,7 @@ func (fg *fnGen) prologue() {
 	fg.cur = fg.entry
 	fg.setLoc(0)
 	fg.locals = make([]addr, len(b.Locals))
+	fg.slotSize = make([]uint64, len(b.Locals))
 	fg.promoted = fg.constLocals()
 	sig := fg.sig
 	for li := range b.Locals {
@@ -470,6 +477,7 @@ func (fg *fnGen) prologue() {
 			size = max(size, partBytes(sig.s.Params[li-1]))
 		}
 		fg.locals[li] = addr{v: fg.entryAlloca(m.Array(size, m.I(8)), r.align), align: r.align}
+		fg.slotSize[li] = size
 	}
 	if fg.dbgHome != nil {
 		fg.declareLocals() // debug_full.go
@@ -585,11 +593,16 @@ func alignAt(a uint32, off uint64) uint32 {
 // stmt emits one statement.
 func (fg *fnGen) stmt(s *mir.Statement) {
 	fg.setLoc(s.Span)
+	if s.Kind == mir.StScopeEnd {
+		fg.endLocalLifetime(s.Local)
+		return
+	}
+	fg.stmtLifetimeStarts(s)
 	switch s.Kind {
 	case mir.StAssign:
 		fg.assign(s.Place, &s.Rvalue)
-	case mir.StScopeEnd, mir.StNop, mir.StConsume:
-		// no lifetime markers; a consume moves nothing at run time
+	case mir.StNop, mir.StConsume:
+		// a consume moves nothing at run time
 	case mir.StJoin:
 		fg.join(s)
 	case mir.StAsm:
