@@ -57,11 +57,10 @@ func chain(res *FixResult) string {
 // semicolons in the parse round and is recased in the types round; what is
 // left is E0802, whose fix is compiles (adding try changes the program) and
 // is reported, not applied. closure.mk is valid (a capturing literal as a
-// const fn argument), so it is clean with no round. from.mk
-// gets E0601's minimal clause `from a, b` (proven on a private function)
-// in one round, then clean.
-// borrow.mk gets E0501's `from self.text` clause on the callee (proven on a
-// private method) in one round, then clean. notry.mk ends at E0802 like habits.mk.
+// const fn argument), so it is clean with no round. Private from.mk and
+// borrow.mk infer their algebraic flow and field-granular borrow summaries
+// automatically without clauses, so they also finish clean with no round.
+// notry.mk ends at E0802 like habits.mk.
 func TestFixHabitPrograms(t *testing.T) {
 	for _, name := range []string{"habits.mk", "closure.mk", "notry.mk", "borrow.mk", "from.mk"} {
 		t.Run(name, func(t *testing.T) {
@@ -81,14 +80,8 @@ func TestFixHabitPrograms(t *testing.T) {
 				left = append(left, e.Diag.Code.String())
 			}
 			t.Logf("chain: [%s]; left: %v", chain(res), left)
-			if name == "closure.mk" && (res.Stopped != "clean" || len(res.Rounds) != 0 || after != before) {
-				t.Errorf("closure.mk: stopped %s after %d rounds, want clean with none", res.Stopped, len(res.Rounds))
-			}
-			if name == "from.mk" && (res.Stopped != "clean" || chain(res) != "1 types E0601" || !strings.Contains(after, "from a, b")) {
-				t.Errorf("from.mk: stopped %s, chain [%s], file:\n%s", res.Stopped, chain(res), after)
-			}
-			if name == "borrow.mk" && (res.Stopped != "clean" || chain(res) != "1 flow E0501" || !strings.Contains(after, "): []u8 from self.text")) {
-				t.Errorf("borrow.mk: stopped %s, chain [%s], file:\n%s", res.Stopped, chain(res), after)
+			if (name == "closure.mk" || name == "from.mk" || name == "borrow.mk") && (res.Stopped != "clean" || len(res.Rounds) != 0 || after != before) {
+				t.Errorf("%s: stopped %s after %d rounds, want clean with none", name, res.Stopped, len(res.Rounds))
 			}
 			if name != "habits.mk" {
 				if len(res.Rounds) == 0 && after != before {

@@ -68,6 +68,8 @@ var knownTypesFindings = []struct {
 		"str.FromC is std's; the stand-in std declares no str members"},
 	{"doc/reference.md", "        return p + 1 // <- E0301", "module std.raw is internal",
 		"the stand-in std has no std.raw, so the import gives E0202"},
+	{"doc/memory.md", "    _ = ApplyFreeze[i32, &Mutex[?&i32]](GetGlobalCell, &a) // <- E0701", "has no member `New`",
+		"Mutex.New is std's; the stand-in Mutex has no members"},
 	{"doc/std/build.md", "    return build.File(\"data.txt\") // <- E0705", "module std.build",
 		"std.build is not in the stand-in std"},
 	{"doc/std/core.md", "    _ = m.Remove(k)                          // <- E0701", "`Eq` has no method `Eq`",
