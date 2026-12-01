@@ -13,7 +13,7 @@ R.Add(mut self, v: str): OutOfMemory!void *self into self {
     try self.items.Push(s)
 }
 
-Loop(h: &Heap, cell: &Mutex[?str]) {
+export Loop(h: &Heap, cell: &Mutex[?str]) {
     var a := Arena.New(h) else {
         return
     }

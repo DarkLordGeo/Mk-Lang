@@ -11,7 +11,7 @@ F(l: mut List[S], x: S into l): OutOfMemory!void {
     *l[0].a = v // <- E0604
 }
 
-Inner(p: mut &i32, ar: &Arena) {
+export Inner(p: mut &i32, ar: &Arena) {
     n: i32 = 7
     var l := List[S].New(ar)
     F(mut l, S(a: p, b: &n)) else { return } // <- E0505 E0604

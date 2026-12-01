@@ -3,16 +3,16 @@
 // A result with a real source returns what a source-less call handed back; and a raw-pointer parameter's result returns the global.
 var GM: Mutex[?&i32] = Mutex[?&i32].New(none)
 
-Get(): &Mutex[?&i32] {
+export Get(): &Mutex[?&i32] {
     return &GM
 }
 
-Get6(d: &Mutex[?&i32]): &Mutex[?&i32] {
+export Get6(d: &Mutex[?&i32]): &Mutex[?&i32] {
     _ = d
     return Get() // <- E0602
 }
 
-GetR(p: *i32): &Mutex[?&i32] {
+export GetR(p: *i32): &Mutex[?&i32] {
     return &GM // <- E0602
 }
 

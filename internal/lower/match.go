@@ -250,12 +250,21 @@ func (bl *builder) arms(arms []*ast.Arm, places []mir.Place, modes []BindMode, j
 		}
 		return reached
 	}
-	for _, a := range arms {
+	for i, a := range arms {
 		if !bl.open() {
 			break
 		}
 		next := bl.newBlock()
 		pats := patsFn(a)
+		if combs := bl.expandLinearAlts(pats, places, modes, a.Span()); combs != nil {
+			if !haveSlot[i] {
+				slots[i] = bl.preallocArmLocals(pats)
+				haveSlot[i] = true
+			}
+			reached = bl.lowerLinearAltArm(a, combs, places, modes, slots[i], join, next) || reached
+			bl.cur = next
+			continue
+		}
 		altPicks := bl.collectAltPicks(pats, modes)
 		failTarget := next
 		var pickTemps []mir.LocalID
@@ -283,15 +292,20 @@ func (bl *builder) arms(arms []*ast.Arm, places []mir.Place, modes []BindMode, j
 			pickTemps = bl.dropFrame()
 		}
 		if bl.open() {
-			slot := bl.preallocArmLocals(pats)
-			bl.armCanonLocals = slot.canon
+			if !haveSlot[i] {
+				slots[i] = bl.preallocArmLocals(pats)
+				haveSlot[i] = true
+			}
+			bl.pushFrame(a.Span())
+			bl.armCanonLocals = slots[i].canon
 			bl.bindPatList(pats, places, modes)
 			bl.armCanonLocals = nil
+			bl.popFrame()
 			for k := len(pickTemps) - 1; k >= 0; k-- {
 				bl.scopeEnd(pickTemps[k], a.Span())
 			}
 			bl.altPicks = nil
-			bl.openArmScope(slot)
+			bl.openArmScope(slots[i])
 			bl.armStmts(a.Body)
 			bl.closeScope(closeBrace(a.Body))
 			reached = bl.joinTo(join, a.Span()) || reached

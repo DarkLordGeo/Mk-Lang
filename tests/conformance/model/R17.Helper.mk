@@ -4,6 +4,6 @@ Bump(out: mut i32) {
     *out += 1
 }
 
-Helper(s: &Scope, x: mut i32) {
+export Helper(s: &Scope, x: mut i32) {
     s.go Bump(x) // <- E0604
 }

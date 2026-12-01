@@ -1,12 +1,12 @@
 // verdict: reject E0604
 // case: X.Collapse.Cell
 // note: r points at a dead local. The model left E0604 unmarked; the checker puts it at the store
-struct D2 {
-    a: &i32
-    c: &Cell[&i32]
+export struct D2 {
+    export a: &i32
+    export c: &Cell[&i32]
 }
 
-D2.Mix(&self) {
+export D2.Mix(&self) {
     self.c.Store(self.a) // <- E0604
 }
 

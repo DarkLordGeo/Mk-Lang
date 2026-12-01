@@ -109,9 +109,10 @@ func topFuncs(text string) map[string][2]int {
 				spans[cur] = [2]int{start, i + 1}
 				cur = ""
 			}
-		case strings.HasSuffix(l, "{") && !strings.HasPrefix(l, "struct ") && !strings.HasPrefix(l, "export "):
-			if j := strings.IndexByte(l, '('); j > 0 {
-				cur, start = l[:j], i+1
+		case strings.HasSuffix(l, "{") && !strings.HasPrefix(l, "struct ") && !strings.HasPrefix(l, "export Main("):
+			sig := strings.TrimPrefix(l, "export ")
+			if j := strings.IndexByte(sig, '('); j > 0 {
+				cur, start = sig[:j], i+1
 			}
 		}
 	}

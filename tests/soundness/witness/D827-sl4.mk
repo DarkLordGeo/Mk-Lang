@@ -8,7 +8,7 @@ import std.sim
 // Swap declares *a into b, *b into a, so outer must take inner's loan of
 // local and the Free of local is E0503. If accepted, outer's world arena
 // is the one over the dead Fixed.
-Inner(sys: &System, outer: mut sim.Sim) {
+export Inner(sys: &System, outer: mut sim.Sim) {
     buf := sys.arena.Slice[u8](65536) else {
         return
     }

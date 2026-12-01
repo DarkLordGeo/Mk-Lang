@@ -16,7 +16,7 @@ Set(a: &Arena into r, r: mut R, rest: str into r): OutOfMemory!void {
     r.t = rest
 }
 
-Other(a: &Arena, b: &Arena): OutOfMemory!void {
+export Other(a: &Arena, b: &Arena): OutOfMemory!void {
     text := try b.Dup("a b c")
     var cur := R(s: "", t: "")
     try Set(a, mut cur, text) // <- E0604

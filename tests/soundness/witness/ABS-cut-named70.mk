@@ -2,11 +2,11 @@
 // note: as ABS-cut-record70 with named referents: 69 fields ?&B[[i]u8] and then last: ?&B[Cell[?&Mutex[?&i32]]]. The walk stops at ANY past 64 instances of B, before last; the stopped referent still takes stores, so the store of &GM into r.v is E0604. If accepted, a run reads a dead frame
 var GM: Mutex[?&i32] = Mutex[?&i32].New(none)
 
-struct B[T] {
-    v: T
+export struct B[T] {
+    export v: T
 }
 
-struct W {
+export plain view struct W {
     r1: ?&B[[1]u8]
     r2: ?&B[[2]u8]
     r3: ?&B[[3]u8]
@@ -79,7 +79,7 @@ struct W {
     last: ?&B[Cell[?&Mutex[?&i32]]]
 }
 
-GetInto(w: &W) {
+export GetInto(w: &W) {
     if r := w.last {
         r.v.Store(some(&GM)) // <- E0604
     }

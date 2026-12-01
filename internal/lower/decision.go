@@ -230,7 +230,13 @@ func (m *mcomp) build(rows []mrow, cols []int) *dnode {
 		if m.arms[rows[0].arm].Guard == nil {
 			return leaf
 		}
-		fail := m.build(rows[1:], cols)
+		var after []mrow
+		for _, r := range rows[1:] {
+			if r.arm != rows[0].arm {
+				after = append(after, r)
+			}
+		}
+		fail := m.build(after, cols)
 		if m.abort || fail == nil {
 			return nil
 		}
@@ -628,12 +634,140 @@ func (bl *builder) decisionTree(arms []*ast.Arm, places []mir.Place, modes []Bin
 		return entries[arm]
 	}
 	bindLeaf := func(arm int, altPick map[ast.NodeID]int) {
+		bl.pushFrame(m.arms[arm].Span())
 		bl.armCanonLocals = armAt(arm)
 		bl.altChoice = altPick
 		bl.bindPatList(armPats[arm], places, modes)
 		bl.altChoice = nil
 		bl.armCanonLocals = nil
+		bl.popFrame()
 	}
 	m.emit(tree, entry, bindLeaf, places, arms[len(arms)-1].Span())
 	return entries, armHasAlt, true
+}
+
+// expandLinearAlts expands each top-level AltPattern in pats whose scrutinee
+// is matched by value and is not plain, returning nil when no position needs
+// per-alternative linear narrowing before joining into the arm body.
+func (bl *builder) expandLinearAlts(pats []ast.Pattern, places []mir.Place, modes []BindMode, at source.Span) [][]ast.Pattern {
+	var cols [][]ast.Pattern
+	split := false
+	for j, q := range pats {
+		if q != nil && j < len(places) && j < len(modes) && modes[j] == ByValue && !bl.plain(bl.b.PlaceType(places[j]), at) {
+			if flat := bl.flatAlts(q); len(flat) > 0 {
+				cols = append(cols, flat)
+				split = true
+				continue
+			}
+		}
+		cols = append(cols, []ast.Pattern{q})
+	}
+	if !split {
+		return nil
+	}
+	combs := [][]ast.Pattern{{}}
+	for _, opts := range cols {
+		var next [][]ast.Pattern
+		for _, base := range combs {
+			for _, opt := range opts {
+				row := make([]ast.Pattern, len(base)+1)
+				copy(row, base)
+				row[len(base)] = opt
+				next = append(next, row)
+			}
+		}
+		combs = next
+	}
+	return combs
+}
+
+// lowerLinearAltArm compiles an arm having linear top-level AltPatterns by
+// testing and binding each combination on its own narrowed edge before joining
+// the shared arm body. Guard failures backtrack to the next arm.
+func (bl *builder) lowerLinearAltArm(a *ast.Arm, combs [][]ast.Pattern, places []mir.Place, modes []BindMode, slot armLocalSlot, join, next mir.BlockID) bool {
+	armBody := bl.newBlock()
+	armReached := false
+	for i, comb := range combs {
+		if !bl.open() {
+			break
+		}
+		nextComb := next
+		if i < len(combs)-1 {
+			nextComb = bl.newBlock()
+		}
+		subPicks := bl.collectAltPicks(comb, modes)
+		failTarget := nextComb
+		var pickTemps []mir.LocalID
+		if len(subPicks.order) > 0 {
+			bl.pushFrame(a.Span())
+			for _, ap := range subPicks.order {
+				pLoc := bl.newTemp(types.U64, ap.Span())
+				bl.assign(bl.b.Place(pLoc), use(mir.Imm(types.U64, 0)), ap.Span())
+				subPicks.m[ap.ID()] = pLoc
+			}
+			bl.altPicks = subPicks.m
+			failTarget = bl.newBlock()
+		}
+		for j, q := range comb {
+			if q != nil && j < len(places) {
+				bl.test(q, places[j], failTarget)
+			}
+		}
+		guardFail := mir.NoBlock
+		if bl.open() && a.Guard != nil {
+			passBlk := bl.newBlock()
+			guardFail = next
+			if len(subPicks.order) > 0 {
+				guardFail = bl.newBlock()
+			}
+			bl.evalGuard(a.Guard, comb, places, modes, nil, passBlk, guardFail)
+			bl.cur = passBlk
+		}
+		if len(subPicks.order) > 0 {
+			pickTemps = bl.dropFrame()
+			if guardFail != mir.NoBlock && guardFail != next {
+				saved := bl.cur
+				bl.cur = guardFail
+				for k := len(pickTemps) - 1; k >= 0; k-- {
+					bl.scopeEnd(pickTemps[k], a.Span())
+				}
+				bl.gotoBlock(next, a.Span())
+				bl.cur = saved
+			}
+		}
+		if bl.open() {
+			bl.pushFrame(a.Span())
+			bl.armCanonLocals = slot.canon
+			bl.bindPatList(comb, places, modes)
+			bl.armCanonLocals = nil
+			bl.popFrame()
+			for k := len(pickTemps) - 1; k >= 0; k-- {
+				bl.scopeEnd(pickTemps[k], a.Span())
+			}
+			bl.altPicks = nil
+			bl.gotoBlock(armBody, a.Span())
+			armReached = true
+		}
+		bl.altPicks = nil
+		if len(subPicks.order) > 0 {
+			bl.cur = failTarget
+			for k := len(pickTemps) - 1; k >= 0; k-- {
+				bl.scopeEnd(pickTemps[k], a.Span())
+			}
+			bl.gotoBlock(nextComb, a.Span())
+		}
+		if i < len(combs)-1 {
+			bl.cur = nextComb
+		} else {
+			bl.cur = mir.NoBlock
+		}
+	}
+	if !armReached {
+		return false
+	}
+	bl.cur = armBody
+	bl.openArmScope(slot)
+	bl.armStmts(a.Body)
+	bl.closeScope(closeBrace(a.Body))
+	return bl.joinTo(join, a.Span())
 }

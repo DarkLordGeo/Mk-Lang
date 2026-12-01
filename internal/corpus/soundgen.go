@@ -89,7 +89,9 @@ import (
 //     the Sub of such an arena) reset, then a cell, List, mem.Pool, str or
 //     sub-arena made in it and read, with the backing reset first one time
 //     in three, in a function of its own.
-const GenVersion = 15
+//   - 16: S88's Gy and Gb (soundholes.go) carry `export` so private flow
+//     inference leaves their public-boundary E0608/E0602 contracts intact.
+const GenVersion = 16
 
 // Profile selects the shapes a program may use.
 type Profile uint8

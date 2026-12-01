@@ -6,7 +6,7 @@ Get(): &Mutex[?&i32] {
     return &GM
 }
 
-Put[T: Plain](c: &Cell[?T], f: fn(): T) {
+export Put[T: Plain](c: &Cell[?T], f: fn(): T) {
     c.Store(some(f())) // <- E0604
 }
 

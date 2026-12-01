@@ -3,7 +3,7 @@
 // A result that has a source (a local Mutex of the same type), but the body returns the global.
 var GM: Mutex[?&i32] = Mutex[?&i32].New(none)
 
-Get4(d: &Mutex[?&i32]): &Mutex[?&i32] {
+export Get4(d: &Mutex[?&i32]): &Mutex[?&i32] {
     return &GM // <- E0602
 }
 

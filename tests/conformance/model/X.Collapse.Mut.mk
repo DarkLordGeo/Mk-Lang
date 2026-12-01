@@ -1,12 +1,12 @@
 // verdict: reject E0604
 // case: X.Collapse.Mut
 // note: Use(p) reads a dead local. The model left E0604 unmarked; the checker puts it at the store
-struct Deep {
-    a: &i32
-    b: mut &i32
+export struct Deep {
+    export a: &i32
+    export b: mut &i32
 }
 
-Deep.Mix(mut self) {
+export Deep.Mix(mut self) {
     *self.b = self.a // <- E0604
 }
 

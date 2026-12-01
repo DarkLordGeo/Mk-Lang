@@ -252,8 +252,8 @@ mutant M-RV2-walk-merge
 rule R7
 class R
 file internal/borrow/store.go
-anchor \t\t\t} else if i, ok := at[t]; ok && fld[i] != c.fieldOfLoan(h.l, t) {\n
-replace \t\t\t} else if i, ok := at[t]; false && ok && fld[i] != c.fieldOfLoan(h.l, t) {\n
+anchor \t\t\t} else if i, ok := at[t]; ok {\n\t\t\t\tif fld[i] != c.fieldOfLoan(h.l, t) {\n\t\t\t\t\tfld[i] = -1\n\t\t\t\t}\n
+replace \t\t\t} else if i, ok := at[t]; false && ok {\n\t\t\t\tif fld[i] != c.fieldOfLoan(h.l, t) {\n\t\t\t\t\tfld[i] = -1\n\t\t\t\t}\n
 note the writable walk reaching a split root through loans on two fields keeps the first field; a call's store lands there only
 witness RV2-walk-two-fields.mk
 end

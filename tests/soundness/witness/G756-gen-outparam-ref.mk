@@ -6,7 +6,7 @@ Get(): &Mutex[?&i32] {
     return &GM
 }
 
-Fill[T](out: mut ?&T, f: fn(): &T) {
+export Fill[T](out: mut ?&T, f: fn(): &T) {
     *out = some(f()) // <- E0604
 }
 

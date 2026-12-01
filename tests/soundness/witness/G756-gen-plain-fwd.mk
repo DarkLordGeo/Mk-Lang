@@ -6,7 +6,7 @@ Get(): &Mutex[?&i32] {
     return &GM
 }
 
-Fwd[T: Plain](d: T, f: fn(): T): T {
+export Fwd[T: Plain](d: T, f: fn(): T): T {
     _ = d
     return f() // <- E0602
 }
