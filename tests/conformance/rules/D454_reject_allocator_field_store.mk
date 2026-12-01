@@ -1,27 +1,27 @@
 // verdict: reject E0604
 // rule: D-454
 // note: Deep holds a List (an allocator field) beside b: mut &i32; the allocator field has a node of its own, so the store Put makes through self.b is seen and Mix needs a clause, without which the caller would read a dead slot. A Text field is the same shape. Each states *self into self (D454_accept_allocator_field_store_declared)
-struct Deep {
-    a: &i32
-    b: mut &i32
-    l: List[i32]
+export struct Deep {
+    export a: &i32
+    export b: mut &i32
+    export l: List[i32]
 }
 
-struct DeepText {
-    a: &i32
-    b: mut &i32
-    t: Text
+export struct DeepText {
+    export a: &i32
+    export b: mut &i32
+    export t: Text
 }
 
 Put(src: mut &i32, dst: mut mut &i32) *src into dst {
     **dst = *src
 }
 
-Deep.Mix(mut self) {
+export Deep.Mix(mut self) {
     Put(mut self.a, mut self.b) // <- E0604
 }
 
-DeepText.Mix(mut self) {
+export DeepText.Mix(mut self) {
     Put(mut self.a, mut self.b) // <- E0604
 }
 

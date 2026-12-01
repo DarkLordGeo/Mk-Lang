@@ -23,8 +23,8 @@ mutant M-E0401
 rule R3 R4
 class R
 file internal/borrow/report.go
-anchor \td := diag.New(code, c.body.Span(sp), fmt.Sprintf(format, args...))\n\tc.diags = append(c.diags, d)\n\treturn d
-replace \td := diag.New(code, c.body.Span(sp), fmt.Sprintf(format, args...))\n\tif code != diag.E0401 {\n\t\tc.diags = append(c.diags, d)\n\t}\n\treturn d
+anchor \td := diag.New(code, c.body.Span(sp), fmt.Sprintf(format, args...))\n\tif !c.env.CollectSummaryOnly {\n\t\tc.diags = append(c.diags, d)\n\t}\n\treturn d
+replace \td := diag.New(code, c.body.Span(sp), fmt.Sprintf(format, args...))\n\tif !c.env.CollectSummaryOnly && code != diag.E0401 {\n\t\tc.diags = append(c.diags, d)\n\t}\n\treturn d
 note every E0401 dropped; expected to show it: VUninit
 end
 
@@ -32,8 +32,8 @@ mutant M-E0403
 rule R3 R4
 class R
 file internal/borrow/report.go
-anchor \td := diag.New(code, c.body.Span(sp), fmt.Sprintf(format, args...))\n\tc.diags = append(c.diags, d)\n\treturn d
-replace \td := diag.New(code, c.body.Span(sp), fmt.Sprintf(format, args...))\n\tif code != diag.E0403 {\n\t\tc.diags = append(c.diags, d)\n\t}\n\treturn d
+anchor \td := diag.New(code, c.body.Span(sp), fmt.Sprintf(format, args...))\n\tif !c.env.CollectSummaryOnly {\n\t\tc.diags = append(c.diags, d)\n\t}\n\treturn d
+replace \td := diag.New(code, c.body.Span(sp), fmt.Sprintf(format, args...))\n\tif !c.env.CollectSummaryOnly && code != diag.E0403 {\n\t\tc.diags = append(c.diags, d)\n\t}\n\treturn d
 note every E0403 dropped; expected to show it: VUninit
 end
 
@@ -41,8 +41,8 @@ mutant M-E0405
 rule R3 R4
 class R
 file internal/borrow/report.go
-anchor \td := diag.New(code, c.body.Span(sp), fmt.Sprintf(format, args...))\n\tc.diags = append(c.diags, d)\n\treturn d
-replace \td := diag.New(code, c.body.Span(sp), fmt.Sprintf(format, args...))\n\tif code != diag.E0405 {\n\t\tc.diags = append(c.diags, d)\n\t}\n\treturn d
+anchor \td := diag.New(code, c.body.Span(sp), fmt.Sprintf(format, args...))\n\tif !c.env.CollectSummaryOnly {\n\t\tc.diags = append(c.diags, d)\n\t}\n\treturn d
+replace \td := diag.New(code, c.body.Span(sp), fmt.Sprintf(format, args...))\n\tif !c.env.CollectSummaryOnly && code != diag.E0405 {\n\t\tc.diags = append(c.diags, d)\n\t}\n\treturn d
 note every E0405 dropped; expected to show it: VUninit
 end
 
@@ -50,8 +50,8 @@ mutant M-E0406
 rule R3 R4
 class R
 file internal/borrow/report.go
-anchor \td := diag.New(code, c.body.Span(sp), fmt.Sprintf(format, args...))\n\tc.diags = append(c.diags, d)\n\treturn d
-replace \td := diag.New(code, c.body.Span(sp), fmt.Sprintf(format, args...))\n\tif code != diag.E0406 {\n\t\tc.diags = append(c.diags, d)\n\t}\n\treturn d
+anchor \td := diag.New(code, c.body.Span(sp), fmt.Sprintf(format, args...))\n\tif !c.env.CollectSummaryOnly {\n\t\tc.diags = append(c.diags, d)\n\t}\n\treturn d
+replace \td := diag.New(code, c.body.Span(sp), fmt.Sprintf(format, args...))\n\tif !c.env.CollectSummaryOnly && code != diag.E0406 {\n\t\tc.diags = append(c.diags, d)\n\t}\n\treturn d
 note every E0406 dropped; expected to show it: VUninit
 end
 
@@ -59,8 +59,8 @@ mutant M-E0402
 rule R2
 class R
 file internal/borrow/report.go
-anchor \td := diag.New(code, c.body.Span(sp), fmt.Sprintf(format, args...))\n\tc.diags = append(c.diags, d)\n\treturn d
-replace \td := diag.New(code, c.body.Span(sp), fmt.Sprintf(format, args...))\n\tif code != diag.E0402 {\n\t\tc.diags = append(c.diags, d)\n\t}\n\treturn d
+anchor \td := diag.New(code, c.body.Span(sp), fmt.Sprintf(format, args...))\n\tif !c.env.CollectSummaryOnly {\n\t\tc.diags = append(c.diags, d)\n\t}\n\treturn d
+replace \td := diag.New(code, c.body.Span(sp), fmt.Sprintf(format, args...))\n\tif !c.env.CollectSummaryOnly && code != diag.E0402 {\n\t\tc.diags = append(c.diags, d)\n\t}\n\treturn d
 note every E0402 dropped; expected to show it: VLinear
 end
 
@@ -68,8 +68,8 @@ mutant M-E0409
 rule R1 R4
 class R
 file internal/borrow/report.go
-anchor \td := diag.New(code, c.body.Span(sp), fmt.Sprintf(format, args...))\n\tc.diags = append(c.diags, d)\n\treturn d
-replace \td := diag.New(code, c.body.Span(sp), fmt.Sprintf(format, args...))\n\tif code != diag.E0409 {\n\t\tc.diags = append(c.diags, d)\n\t}\n\treturn d
+anchor \td := diag.New(code, c.body.Span(sp), fmt.Sprintf(format, args...))\n\tif !c.env.CollectSummaryOnly {\n\t\tc.diags = append(c.diags, d)\n\t}\n\treturn d
+replace \td := diag.New(code, c.body.Span(sp), fmt.Sprintf(format, args...))\n\tif !c.env.CollectSummaryOnly && code != diag.E0409 {\n\t\tc.diags = append(c.diags, d)\n\t}\n\treturn d
 note every E0409 dropped; expected to show it: VDead (a sub-arena freed twice)
 end
 
@@ -77,8 +77,8 @@ mutant M-E0411
 rule R2
 class R
 file internal/borrow/report.go
-anchor \td := diag.New(code, c.body.Span(sp), fmt.Sprintf(format, args...))\n\tc.diags = append(c.diags, d)\n\treturn d
-replace \td := diag.New(code, c.body.Span(sp), fmt.Sprintf(format, args...))\n\tif code != diag.E0411 {\n\t\tc.diags = append(c.diags, d)\n\t}\n\treturn d
+anchor \td := diag.New(code, c.body.Span(sp), fmt.Sprintf(format, args...))\n\tif !c.env.CollectSummaryOnly {\n\t\tc.diags = append(c.diags, d)\n\t}\n\treturn d
+replace \td := diag.New(code, c.body.Span(sp), fmt.Sprintf(format, args...))\n\tif !c.env.CollectSummaryOnly && code != diag.E0411 {\n\t\tc.diags = append(c.diags, d)\n\t}\n\treturn d
 note every E0411 dropped; expected to show it: VUninit or VDead on the error edge
 end
 
@@ -86,8 +86,8 @@ mutant M-E0501
 rule R5
 class R
 file internal/borrow/report.go
-anchor \td := diag.New(code, c.body.Span(sp), fmt.Sprintf(format, args...))\n\tc.diags = append(c.diags, d)\n\treturn d
-replace \td := diag.New(code, c.body.Span(sp), fmt.Sprintf(format, args...))\n\tif code != diag.E0501 {\n\t\tc.diags = append(c.diags, d)\n\t}\n\treturn d
+anchor \td := diag.New(code, c.body.Span(sp), fmt.Sprintf(format, args...))\n\tif !c.env.CollectSummaryOnly {\n\t\tc.diags = append(c.diags, d)\n\t}\n\treturn d
+replace \td := diag.New(code, c.body.Span(sp), fmt.Sprintf(format, args...))\n\tif !c.env.CollectSummaryOnly && code != diag.E0501 {\n\t\tc.diags = append(c.diags, d)\n\t}\n\treturn d
 note every E0501 dropped; expected to show it: VRemovedTag, VProtected
 end
 
@@ -95,8 +95,8 @@ mutant M-E0502
 rule R5
 class R
 file internal/borrow/report.go
-anchor \td := diag.New(code, c.body.Span(sp), fmt.Sprintf(format, args...))\n\tc.diags = append(c.diags, d)\n\treturn d
-replace \td := diag.New(code, c.body.Span(sp), fmt.Sprintf(format, args...))\n\tif code != diag.E0502 {\n\t\tc.diags = append(c.diags, d)\n\t}\n\treturn d
+anchor \td := diag.New(code, c.body.Span(sp), fmt.Sprintf(format, args...))\n\tif !c.env.CollectSummaryOnly {\n\t\tc.diags = append(c.diags, d)\n\t}\n\treturn d
+replace \td := diag.New(code, c.body.Span(sp), fmt.Sprintf(format, args...))\n\tif !c.env.CollectSummaryOnly && code != diag.E0502 {\n\t\tc.diags = append(c.diags, d)\n\t}\n\treturn d
 note every E0502 dropped; expected to show it: VRemovedTag, VProtected
 end
 
@@ -104,8 +104,8 @@ mutant M-E0503
 rule R5
 class R
 file internal/borrow/report.go
-anchor \td := diag.New(code, c.body.Span(sp), fmt.Sprintf(format, args...))\n\tc.diags = append(c.diags, d)\n\treturn d
-replace \td := diag.New(code, c.body.Span(sp), fmt.Sprintf(format, args...))\n\tif code != diag.E0503 {\n\t\tc.diags = append(c.diags, d)\n\t}\n\treturn d
+anchor \td := diag.New(code, c.body.Span(sp), fmt.Sprintf(format, args...))\n\tif !c.env.CollectSummaryOnly {\n\t\tc.diags = append(c.diags, d)\n\t}\n\treturn d
+replace \td := diag.New(code, c.body.Span(sp), fmt.Sprintf(format, args...))\n\tif !c.env.CollectSummaryOnly && code != diag.E0503 {\n\t\tc.diags = append(c.diags, d)\n\t}\n\treturn d
 note every E0503 dropped; expected to show it: VRemovedTag, VProtected
 end
 
@@ -113,8 +113,8 @@ mutant M-E0504
 rule R5
 class R
 file internal/borrow/report.go
-anchor \td := diag.New(code, c.body.Span(sp), fmt.Sprintf(format, args...))\n\tc.diags = append(c.diags, d)\n\treturn d
-replace \td := diag.New(code, c.body.Span(sp), fmt.Sprintf(format, args...))\n\tif code != diag.E0504 {\n\t\tc.diags = append(c.diags, d)\n\t}\n\treturn d
+anchor \td := diag.New(code, c.body.Span(sp), fmt.Sprintf(format, args...))\n\tif !c.env.CollectSummaryOnly {\n\t\tc.diags = append(c.diags, d)\n\t}\n\treturn d
+replace \td := diag.New(code, c.body.Span(sp), fmt.Sprintf(format, args...))\n\tif !c.env.CollectSummaryOnly && code != diag.E0504 {\n\t\tc.diags = append(c.diags, d)\n\t}\n\treturn d
 note every E0504 dropped; expected to show it: VRemovedTag, VProtected
 end
 
@@ -122,8 +122,8 @@ mutant M-E0505
 rule R6 R7
 class R
 file internal/borrow/report.go
-anchor \td := diag.New(code, c.body.Span(sp), fmt.Sprintf(format, args...))\n\tc.diags = append(c.diags, d)\n\treturn d
-replace \td := diag.New(code, c.body.Span(sp), fmt.Sprintf(format, args...))\n\tif code != diag.E0505 {\n\t\tc.diags = append(c.diags, d)\n\t}\n\treturn d
+anchor \td := diag.New(code, c.body.Span(sp), fmt.Sprintf(format, args...))\n\tif !c.env.CollectSummaryOnly {\n\t\tc.diags = append(c.diags, d)\n\t}\n\treturn d
+replace \td := diag.New(code, c.body.Span(sp), fmt.Sprintf(format, args...))\n\tif !c.env.CollectSummaryOnly && code != diag.E0505 {\n\t\tc.diags = append(c.diags, d)\n\t}\n\treturn d
 note every E0505 dropped; expected to show it: VDeadScope
 end
 
@@ -131,8 +131,8 @@ mutant M-E0506
 rule R14
 class R
 file internal/borrow/report.go
-anchor \td := diag.New(code, c.body.Span(sp), fmt.Sprintf(format, args...))\n\tc.diags = append(c.diags, d)\n\treturn d
-replace \td := diag.New(code, c.body.Span(sp), fmt.Sprintf(format, args...))\n\tif code != diag.E0506 {\n\t\tc.diags = append(c.diags, d)\n\t}\n\treturn d
+anchor \td := diag.New(code, c.body.Span(sp), fmt.Sprintf(format, args...))\n\tif !c.env.CollectSummaryOnly {\n\t\tc.diags = append(c.diags, d)\n\t}\n\treturn d
+replace \td := diag.New(code, c.body.Span(sp), fmt.Sprintf(format, args...))\n\tif !c.env.CollectSummaryOnly && code != diag.E0506 {\n\t\tc.diags = append(c.diags, d)\n\t}\n\treturn d
 note every E0506 dropped; expected to show it: VDeadScope
 end
 
@@ -140,8 +140,8 @@ mutant M-E0507
 rule R12
 class R
 file internal/borrow/report.go
-anchor \td := diag.New(code, c.body.Span(sp), fmt.Sprintf(format, args...))\n\tc.diags = append(c.diags, d)\n\treturn d
-replace \td := diag.New(code, c.body.Span(sp), fmt.Sprintf(format, args...))\n\tif code != diag.E0507 {\n\t\tc.diags = append(c.diags, d)\n\t}\n\treturn d
+anchor \td := diag.New(code, c.body.Span(sp), fmt.Sprintf(format, args...))\n\tif !c.env.CollectSummaryOnly {\n\t\tc.diags = append(c.diags, d)\n\t}\n\treturn d
+replace \td := diag.New(code, c.body.Span(sp), fmt.Sprintf(format, args...))\n\tif !c.env.CollectSummaryOnly && code != diag.E0507 {\n\t\tc.diags = append(c.diags, d)\n\t}\n\treturn d
 note every E0507 dropped; expected to show it: VSharedWrite
 end
 
@@ -149,8 +149,8 @@ mutant M-E0602
 rule R9 R10
 class R
 file internal/borrow/report.go
-anchor \td := diag.New(code, c.body.Span(sp), fmt.Sprintf(format, args...))\n\tc.diags = append(c.diags, d)\n\treturn d
-replace \td := diag.New(code, c.body.Span(sp), fmt.Sprintf(format, args...))\n\tif code != diag.E0602 {\n\t\tc.diags = append(c.diags, d)\n\t}\n\treturn d
+anchor \td := diag.New(code, c.body.Span(sp), fmt.Sprintf(format, args...))\n\tif !c.env.CollectSummaryOnly {\n\t\tc.diags = append(c.diags, d)\n\t}\n\treturn d
+replace \td := diag.New(code, c.body.Span(sp), fmt.Sprintf(format, args...))\n\tif !c.env.CollectSummaryOnly && code != diag.E0602 {\n\t\tc.diags = append(c.diags, d)\n\t}\n\treturn d
 note every E0602 dropped; expected to show it: VDead, VDeadScope
 end
 
@@ -158,8 +158,8 @@ mutant M-E0603
 rule R9 R10
 class R
 file internal/borrow/report.go
-anchor \td := diag.New(code, c.body.Span(sp), fmt.Sprintf(format, args...))\n\tc.diags = append(c.diags, d)\n\treturn d
-replace \td := diag.New(code, c.body.Span(sp), fmt.Sprintf(format, args...))\n\tif code != diag.E0603 {\n\t\tc.diags = append(c.diags, d)\n\t}\n\treturn d
+anchor \td := diag.New(code, c.body.Span(sp), fmt.Sprintf(format, args...))\n\tif !c.env.CollectSummaryOnly {\n\t\tc.diags = append(c.diags, d)\n\t}\n\treturn d
+replace \td := diag.New(code, c.body.Span(sp), fmt.Sprintf(format, args...))\n\tif !c.env.CollectSummaryOnly && code != diag.E0603 {\n\t\tc.diags = append(c.diags, d)\n\t}\n\treturn d
 note every E0603 dropped; expected to show it: VDead, VDeadScope
 end
 
@@ -167,8 +167,8 @@ mutant M-E0604
 rule R11
 class R
 file internal/borrow/report.go
-anchor \td := diag.New(code, c.body.Span(sp), fmt.Sprintf(format, args...))\n\tc.diags = append(c.diags, d)\n\treturn d
-replace \td := diag.New(code, c.body.Span(sp), fmt.Sprintf(format, args...))\n\tif code != diag.E0604 {\n\t\tc.diags = append(c.diags, d)\n\t}\n\treturn d
+anchor \td := diag.New(code, c.body.Span(sp), fmt.Sprintf(format, args...))\n\tif !c.env.CollectSummaryOnly {\n\t\tc.diags = append(c.diags, d)\n\t}\n\treturn d
+replace \td := diag.New(code, c.body.Span(sp), fmt.Sprintf(format, args...))\n\tif !c.env.CollectSummaryOnly && code != diag.E0604 {\n\t\tc.diags = append(c.diags, d)\n\t}\n\treturn d
 note every E0604 dropped; expected to show it: VDeadScope
 end
 
@@ -176,8 +176,8 @@ mutant M-E0605
 rule R16
 class R
 file internal/borrow/report.go
-anchor \td := diag.New(code, c.body.Span(sp), fmt.Sprintf(format, args...))\n\tc.diags = append(c.diags, d)\n\treturn d
-replace \td := diag.New(code, c.body.Span(sp), fmt.Sprintf(format, args...))\n\tif code != diag.E0605 {\n\t\tc.diags = append(c.diags, d)\n\t}\n\treturn d
+anchor \td := diag.New(code, c.body.Span(sp), fmt.Sprintf(format, args...))\n\tif !c.env.CollectSummaryOnly {\n\t\tc.diags = append(c.diags, d)\n\t}\n\treturn d
+replace \td := diag.New(code, c.body.Span(sp), fmt.Sprintf(format, args...))\n\tif !c.env.CollectSummaryOnly && code != diag.E0605 {\n\t\tc.diags = append(c.diags, d)\n\t}\n\treturn d
 note every E0605 dropped; expected to show it: VDead (a frame's reference in the global mutex)
 end
 
@@ -205,7 +205,7 @@ mutant M-R8-B
 rule R8
 class R
 file internal/borrow/transfer.go
-anchor \tif pi.derefs == 0 {\n\t\treturn c.outerAlloc(h, p)\n\t}\n\treturn c.tag(c.behind(st, h), p)
+anchor \tif pi.derefs == 0 {\n\t\treturn c.outerAlloc(h, p)\n\t}\n\treturn c.tag(c.behindPath(st, h, p), p)
 replace \tif pi.derefs == 0 {\n\t\treturn c.outerAlloc(h, p)\n\t}\n\treturn h
 note a read through r holds H(r), not B(H(r)) (valueH); expected VDeadScope
 end
@@ -214,8 +214,8 @@ mutant M-R11-reach
 rule R11
 class R
 file internal/borrow/store.go
-anchor \t\t\twork = append(work, hop{l: loanID(m), excl: e || ti.writable, fromAlloc: fa, capFld: cf, noAlloc: na})
-replace \t\t\tif false {\n\t\t\t\twork = append(work, hop{l: loanID(m), excl: e || ti.writable, fromAlloc: fa, capFld: cf, noAlloc: na})\n\t\t\t}
+anchor \t\t\twork = append(work, hop{l: loanID(m), excl: e || ti.writable, fromAlloc: fa, capFld: cf, noAlloc: na, path: downPath, pathLen: downLen})
+replace \t\t\tif false {\n\t\t\t\twork = append(work, hop{l: loanID(m), excl: e || ti.writable, fromAlloc: fa, capFld: cf, noAlloc: na, path: downPath, pathLen: downLen})\n\t\t\t}
 note writable(L0) stops at the first level (H37, H66); expected VDeadScope
 end
 
@@ -349,8 +349,8 @@ mutant M-E0609-flow
 rule DD-1 CAP-6 CAP-7
 class R
 file internal/borrow/report.go
-anchor \td := diag.New(code, c.body.Span(sp), fmt.Sprintf(format, args...))\n\tc.diags = append(c.diags, d)\n\treturn d
-replace \td := diag.New(code, c.body.Span(sp), fmt.Sprintf(format, args...))\n\tif code != diag.E0609 {\n\t\tc.diags = append(c.diags, d)\n\t}\n\treturn d
+anchor \td := diag.New(code, c.body.Span(sp), fmt.Sprintf(format, args...))\n\tif !c.env.CollectSummaryOnly {\n\t\tc.diags = append(c.diags, d)\n\t}\n\treturn d
+replace \td := diag.New(code, c.body.Span(sp), fmt.Sprintf(format, args...))\n\tif !c.env.CollectSummaryOnly && code != diag.E0609 {\n\t\tc.diags = append(c.diags, d)\n\t}\n\treturn d
 note every borrow E0609 dropped; expected to show it: VDeadScope or VRemovedTag
 end
 
@@ -381,8 +381,8 @@ mutant M-D654-narrow
 rule R11
 class R
 file internal/borrow/store.go
-anchor \t\tif ti.carrier && (e || ti.writable) {\n\t\t\tc.setCapField(t, cf)\n\t\t\tif !seenRoot[t] {
-replace \t\tif ti.carrier && (e || ti.writable && (h.first || ti.view)) {\n\t\t\tc.setCapField(t, cf)\n\t\t\tif !seenRoot[t] {
+anchor \t\tif ti.carrier && (e || ti.writable) {\n\t\t\tc.setCapField(t, cf)\n\t\t\tlp := c.hopLoanPath(h, t)\n\t\t\tif !seenRoot[t] {
+replace \t\tif ti.carrier && (e || ti.writable && (h.first || ti.view)) {\n\t\t\tc.setCapField(t, cf)\n\t\t\tlp := c.hopLoanPath(h, t)\n\t\t\tif !seenRoot[t] {
 note past a shared step only a view restores writing, a Cell, Mutex or Chan not (the rejected narrowing); W1 is accepted and its caller's cell keeps a dead local; expected VDeadScope
 end
 

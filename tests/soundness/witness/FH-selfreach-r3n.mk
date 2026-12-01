@@ -1,8 +1,8 @@
 // verdict: reject E0604
 // note: r3m with Cells, where K(g: &G, h: H into g, x: S into h) stores x.b through the Cell that g holds, which is x.a. Accepted, `mk run` prints `r=525 k=576320`; a change of this verdict reopens the hole
-struct S {
-    a: &Cell[?&i32]
-    b: &i32
+export struct S {
+    export a: &Cell[?&i32]
+    export b: &i32
 }
 
 struct H {
@@ -20,7 +20,7 @@ K(g: &G, h: H into g, x: S into h) {
     }
 }
 
-Outer(x: S) {
+export Outer(x: S) {
     gl := G(s: Cell[?S].New(some(x)))
     K(&gl, H(s: none), x) // <- E0604
 }

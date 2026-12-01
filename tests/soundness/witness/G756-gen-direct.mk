@@ -2,14 +2,14 @@
 // note: a source-less direct callee's `?&T` in a generic body. MkG[T]() returns some(&GM) under `if T is Mutex[?&i32]`; Fwd[T](d: &T): &T returns it under d, so a caller that trusted d would judge a store through the result against its own local. A source-less direct callee's result is judged with storesFirstGen, as a fn value's: E0602 at the return. If accepted, a dev build prints `before 5 after 1515870810`. Acceptance means the hole reopened (mutant M-D756-gen-direct)
 var GM: Mutex[?&i32] = Mutex[?&i32].New(none)
 
-MkG[T](): ?&T {
+export MkG[T](): ?&T {
     if T is Mutex[?&i32] {
         return some(&GM)
     }
     return none
 }
 
-Fwd[T](d: &T): &T {
+export Fwd[T](d: &T): &T {
     if r := MkG[T]() {
         return r // <- E0602
     }

@@ -57,10 +57,17 @@ func (c *checker) endsProven(p mir.LocalID) bool {
 		changed = false
 		for i := len(c.rpo) - 1; i >= 0; i-- {
 			b := c.rpo[i]
-			if !prov[b] || has[b] {
+			if !prov[b] {
 				continue
 			}
 			t := &c.body.Blocks[b].Term
+			if has[b] {
+				if t.Kind == mir.TermCall && t.HasErr && t.Err.Block != mir.NoBlock && !prov[t.Err.Block] {
+					prov[b] = false
+					changed = true
+				}
+				continue
+			}
 			v := true
 			switch t.Kind {
 			case mir.TermReturn:

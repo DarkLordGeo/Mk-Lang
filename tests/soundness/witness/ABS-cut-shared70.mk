@@ -1,10 +1,10 @@
 // verdict: reject E0604
 // note: records that share their instance (69 fields ?&(x: B[int], k: [i]u8) and last: ?&(x: B[int], c: Cell[?&Mutex[?&i32]])) are no recursion and never stop the walk: the store of &GM into r.c is E0604 from last itself
 var GM: Mutex[?&i32] = Mutex[?&i32].New(none)
-struct B[T] {
-    v: T
+export struct B[T] {
+    export v: T
 }
-struct W {
+export plain view struct W {
     r1: ?&(x: B[int], k: [1]u8)
     r2: ?&(x: B[int], k: [2]u8)
     r3: ?&(x: B[int], k: [3]u8)
@@ -76,7 +76,7 @@ struct W {
     r69: ?&(x: B[int], k: [69]u8)
     last: ?&(x: B[int], c: Cell[?&Mutex[?&i32]])
 }
-GetInto(w: &W) {
+export GetInto(w: &W) {
     if r := w.last {
         r.c.Store(some(&GM)) // <- E0604
     }

@@ -6,7 +6,7 @@ Get(): &Mutex[?&i32] {
     return &GM
 }
 
-OrElse[T: Plain](x: ?T, f: fn(): T): T {
+export OrElse[T: Plain](x: ?T, f: fn(): T): T {
     if v := x {
         return v
     }

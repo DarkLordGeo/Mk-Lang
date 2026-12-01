@@ -2,12 +2,12 @@
 // note: G756-gen-sfn as `Fwd[T](d: &i32, f: fn(v: &i32): T from v): T from d`. E0602 at the return. If accepted, a dev build prints `before 5 after 1515870810`. Acceptance means the hole reopened (mutant M-D756-gen-sfn)
 var GM: Mutex[?&i32] = Mutex[?&i32].New(none)
 
-G(v: &i32): &Mutex[?&i32] {
+export G(v: &i32): &Mutex[?&i32] {
     _ = v
     return &GM
 }
 
-Fwd[T](d: &i32, f: fn(v: &i32): T from v): T from d {
+export Fwd[T](d: &i32, f: fn(v: &i32): T from v): T from d {
     return f(d) // <- E0602
 }
 

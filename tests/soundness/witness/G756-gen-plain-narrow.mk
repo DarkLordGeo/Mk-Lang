@@ -6,7 +6,7 @@ Get(): &Mutex[?&i32] {
     return &GM
 }
 
-Pick[T: Plain](d: T): T {
+export Pick[T: Plain](d: T): T {
     if T is &Mutex[?&i32] {
         return Get() // <- E0602
     }

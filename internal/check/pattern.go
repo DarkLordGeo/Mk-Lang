@@ -286,22 +286,19 @@ func (u *unit) altPat(p *ast.AltPattern, t types.TypeID, mode ast.RefMode) {
 	}
 	u.patBinds = outer
 	firstByLocal := make(map[LocalID]patBind)
-	for _, b := range perAlt[0] {
-		if _, exists := firstByLocal[b.lid]; !exists {
-			firstByLocal[b.lid] = b
-		}
-	}
-	for i := 1; i < len(perAlt); i++ {
+	var ordered []patBind
+	for i := 0; i < len(perAlt); i++ {
 		for _, b := range perAlt[i] {
 			first, ok := firstByLocal[b.lid]
 			if !ok {
 				firstByLocal[b.lid] = b
+				ordered = append(ordered, b)
 				continue
 			}
 			if first.typ == types.Poison || b.typ == types.Poison {
 				continue
 			}
-			if first.typ != b.typ || first.mode != b.mode {
+			if first.typ != b.typ || first.mode != b.mode || u.b.Locals[first.lid].Var != u.b.Locals[b.lid].Var {
 				name := u.c.cfg.Interner.Str(b.id.Name)
 				u.err(diag.E0301, b.id.Span(),
 					"alternative binds `"+name+"` with type `"+u.str(b.typ)+"`, previous alternative bound `"+u.str(first.typ)+"`").
@@ -310,9 +307,7 @@ func (u *unit) altPat(p *ast.AltPattern, t types.TypeID, mode ast.RefMode) {
 		}
 	}
 	if outer != nil {
-		for _, b := range perAlt[0] {
-			*outer = append(*outer, b)
-		}
+		*outer = append(*outer, ordered...)
 	}
 }
 

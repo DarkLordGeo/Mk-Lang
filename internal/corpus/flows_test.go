@@ -59,6 +59,9 @@ func witnessFiles(t testing.TB) (ps, others []string) {
 		t.Fatal(err)
 	}
 	for _, e := range es {
+		if strings.HasPrefix(e.Name(), ".") {
+			continue
+		}
 		p := filepath.Join(dir, e.Name())
 		switch {
 		case !e.IsDir() && strings.HasSuffix(e.Name(), ".mk"):

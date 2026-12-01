@@ -329,18 +329,18 @@ func (g *sgen) globalCall() bool {
 		pre = fmt.Sprintf("    m := %s()\n", gm)
 	case 1: // G756-lit: a fn literal value with no captures
 		pre = "    f: fn(): &Mutex[&i64] = fn(): &Mutex[&i64] { return &GM }\n    m := f()\n"
-	case 2: // G756-fnty: a function with no source behind a fn type whose result is from x, x a local after n
+	case 2: // G756-fnty: an exported function whose signature names no source behind a fn type whose result is from x, x a local after n
 		gy := g.holeName("Gy")
-		g.hgen = append(g.hgen, fmt.Sprintf("%s(x: &i64): &Mutex[&i64] {\n    _ = *x\n    return &GM\n}\n", gy))
+		g.hgen = append(g.hgen, fmt.Sprintf("export %s(x: &i64): &Mutex[&i64] {\n    _ = *x\n    return &GM\n}\n", gy))
 		post = fmt.Sprintf("    z: i64 = %s\n    f: fn(x: &i64): &Mutex[&i64] from x = %s\n    m := f(&z)\n", g.lit(), gy)
-	default: // G756-src: a result from d returns &GM in the hole (E0602 there), else d; Gsn always stores &n into it
+	default: // G756-src: an exported function whose result is from d returns &GM in the hole (E0602 there), else d; Gsn always stores &n into it
 		gb := g.holeName("Gb")
 		bnd = true
 		ret := "d"
 		if g.holeDraw() {
 			ret = "&GM"
 		}
-		g.hgen = append(g.hgen, fmt.Sprintf("%s(d: &Mutex[&i64]): &Mutex[&i64] {\n    return %s\n}\n", gb, ret))
+		g.hgen = append(g.hgen, fmt.Sprintf("export %s(d: &Mutex[&i64]): &Mutex[&i64] {\n    return %s\n}\n", gb, ret))
 		post = fmt.Sprintf("    var lm := Mutex[&i64].New(&%s)\n    m := %s(&lm)\n", g.statics[g.rng.intn(len(g.statics))], gb)
 	}
 	if !bnd && !g.holeDraw() {

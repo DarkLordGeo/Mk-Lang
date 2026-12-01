@@ -11,7 +11,7 @@ SendOne(ch: &Chan[&i32], io: Io, v: &i32 into ch) {
     ch.Send(io, v) else {}
 }
 
-Go(sys: &System, p: mut &i32, v: &i32): OutOfMemory!void {
+export Go(sys: &System, p: mut &i32, v: &i32): OutOfMemory!void {
     ch := try Chan[&i32].New(sys.heap.Alloc(), 1)
     scope s := sys.io.Scope() {
         s.go RecvInto(&ch, sys.io, p)

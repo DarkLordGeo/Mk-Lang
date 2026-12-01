@@ -1,11 +1,11 @@
 // verdict: reject E0502
 // case: H54.noclause
-struct Mix {
-    data: [16]u8
-    src: []u8
+export struct Mix {
+    export data: [16]u8
+    export src: []u8
 }
 
-Mix.View(&self): []u8 {
+export Mix.View(&self): []u8 {
     return self.src
 }
 

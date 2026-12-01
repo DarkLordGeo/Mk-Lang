@@ -1,10 +1,10 @@
 // verdict: reject E0604
 // note: ABS-cut-record70 with last declared first, so the walk meets it before its stop: the verdict does not depend on field order
 var GM: Mutex[?&i32] = Mutex[?&i32].New(none)
-struct B[T] {
-    v: T
+export struct B[T] {
+    export v: T
 }
-struct W {
+export plain view struct W {
     last: ?&(x: B[[70]u8], c: Cell[?&Mutex[?&i32]])
     r1: ?&(x: B[[1]u8], k: int)
     r2: ?&(x: B[[2]u8], k: int)
@@ -76,7 +76,7 @@ struct W {
     r68: ?&(x: B[[68]u8], k: int)
     r69: ?&(x: B[[69]u8], k: int)
 }
-GetInto(w: &W) {
+export GetInto(w: &W) {
     if r := w.last {
         r.c.Store(some(&GM)) // <- E0604
     }

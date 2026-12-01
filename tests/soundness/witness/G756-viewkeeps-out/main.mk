@@ -4,7 +4,7 @@ import std.raw
 
 var GM: Mutex[?&i32] = Mutex[?&i32].New(none)
 
-mut view struct V {
+export mut view struct V {
     p: *Mutex[?&i32]
 }
 
@@ -22,7 +22,7 @@ V.Get(&self): &Mutex[?&i32] from self {
     }
 }
 
-Fill(out: mut V) {
+export Fill(out: mut V) {
     out.Put(&GM) // <- E0604
 }
 

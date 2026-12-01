@@ -2,11 +2,11 @@
 // note: a parameter &W whose p#2 walk meets 69 records ?&(x: B[[i]u8], k: int) and then last: ?&(x: B[[70]u8], c: Cell[?&Mutex[?&i32]]). The walk stops at ANY past 64 records holding distinct instances of B, before last; the stopped referents still take stores, so the store of &GM into r.c is E0604. If accepted, a run reads a dead frame
 var GM: Mutex[?&i32] = Mutex[?&i32].New(none)
 
-struct B[T] {
-    v: T
+export struct B[T] {
+    export v: T
 }
 
-struct W {
+export plain view struct W {
     r1: ?&(x: B[[1]u8], k: int)
     r2: ?&(x: B[[2]u8], k: int)
     r3: ?&(x: B[[3]u8], k: int)
@@ -79,7 +79,7 @@ struct W {
     last: ?&(x: B[[70]u8], c: Cell[?&Mutex[?&i32]])
 }
 
-GetInto(w: &W) {
+export GetInto(w: &W) {
     if r := w.last {
         r.c.Store(some(&GM)) // <- E0604
     }

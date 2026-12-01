@@ -6,7 +6,7 @@ Get(): &Mutex[?&i32] {
     return &GM
 }
 
-Call[T: Plain](const f: fn(): T): T {
+export Call[T: Plain](const f: fn(): T): T {
     return f() // <- E0602
 }
 

@@ -2,12 +2,12 @@
 // note: a fn type that names a source, in a generic body. MkG(v: &i32): &Mutex[?&i32] names no source (an &i32 cannot supply a Mutex) and returns &GM; E0608 lets it stand behind `fn(v: &i32): T from v`, so Call[T]'s `mk(d)` would hold only d and Call would return it under d. A fn value's result is judged with storesFirstGen even when its type names a source, unless a parameter of the fn type holds the result's type (here &i32 does not): E0602 at the return. If accepted, a dev build prints `before 5 after 1515870810`. Acceptance means the hole reopened (mutant M-D756-gen-sfn)
 var GM: Mutex[?&i32] = Mutex[?&i32].New(none)
 
-MkG(v: &i32): &Mutex[?&i32] {
+export MkG(v: &i32): &Mutex[?&i32] {
     _ = v
     return &GM
 }
 
-Call[T](d: &i32, mk: fn(v: &i32): T from v): T from d {
+export Call[T](d: &i32, mk: fn(v: &i32): T from v): T from d {
     return mk(d) // <- E0602
 }
 

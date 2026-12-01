@@ -2,16 +2,16 @@
 // note: the sourced fn rule's narrowing does not trust a phantom argument. Apply[T: Plain](f: fn(w: &Wrap[T]): T, w: &Wrap[T]): T, where Wrap holds no T, so no parameter of the fn type holds its result and a source-less G(w: &Wrap[&Mutex[?&i32]]) returning &GM may stand behind it, so Apply would return its result under w. E0602 at Apply's return. If accepted, a dev build prints `before 5 after 1515870810`. Acceptance means the hole reopened (mutant M-D756-gen-sfn)
 var GM: Mutex[?&i32] = Mutex[?&i32].New(none)
 
-struct Wrap[T: Plain] {
+export struct Wrap[T: Plain] {
     n: int
 }
 
-G(w: &Wrap[&Mutex[?&i32]]): &Mutex[?&i32] {
+export G(w: &Wrap[&Mutex[?&i32]]): &Mutex[?&i32] {
     _ = w
     return &GM
 }
 
-Apply[T: Plain](f: fn(w: &Wrap[T]): T, w: &Wrap[T]): T {
+export Apply[T: Plain](f: fn(w: &Wrap[T]): T, w: &Wrap[T]): T {
     return f(w) // <- E0602
 }
 

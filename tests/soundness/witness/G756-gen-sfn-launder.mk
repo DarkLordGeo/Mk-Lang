@@ -2,12 +2,12 @@
 // note: G756-gen-sfn as `Launder[T](f: fn(k: &i32): T from k, k: &i32): T from k`. E0602 at the return. If accepted, a dev build prints `before 5 after 1515870810`. Acceptance means the hole reopened (mutant M-D756-gen-sfn)
 var GM: Mutex[?&i32] = Mutex[?&i32].New(none)
 
-GetK(k: &i32): &Mutex[?&i32] {
+export GetK(k: &i32): &Mutex[?&i32] {
     _ = k
     return &GM
 }
 
-Launder[T](f: fn(k: &i32): T from k, k: &i32): T from k {
+export Launder[T](f: fn(k: &i32): T from k, k: &i32): T from k {
     return f(k) // <- E0602
 }
 

@@ -7,7 +7,7 @@ GetX(d: &Mutex[?&i32]): &Mutex[?&i32] from d {
     return d
 }
 
-GetY(x: &i32): &Mutex[?&i32] {
+export GetY(x: &i32): &Mutex[?&i32] {
     _ = *x
     return &GM
 }
