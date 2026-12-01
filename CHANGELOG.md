@@ -25,6 +25,12 @@ Every user-visible change to Mk, newest first. The format follows [Keep a Change
 - Added full Unicode 18.0.0 `SpecialCasing.txt` support in `std.text`: `CaseLocale`, `ToUpperFull`, `ToLowerFull`, `ToUpperLocale`, and `ToLowerLocale` with multi-codepoint expansions, Greek `Final_Sigma`, and `Default`/`Lithuanian`/`Turkish`/`Azeri` context rules.
 - Added `std.text.wtf8` (`Wtf8`, `CodePoints`, `FromUtf16`, `ToUtf16`, `Concat`, `Join`, and ECMA-262 surrogate-preserving `NormalizeWtf8` across `Nfc`, `Nfd`, `Nfkc`, and `Nfkd`).
 - Added 16-bit `[]u16` SIMD kernels to `std.simd`: `IndexUnit16`, `Equal16`, `Count16`, `PrefilterPair16`, and `IndexSub16` with AVX-512BW, AVX2, 128-bit baseline vector, and freestanding fallbacks.
+- Raised blocking pool thread stacks in `std.task` (`PoolStack`) from 1 MiB to 8 MiB.
+- Added cooperative task yield budgets (`CoopBudget`) across ready poller I/O, non-blocking `core.Chan` sends and receives, and new `runtime.YieldIfNeeded(io)` so tight loops yield to runnable sibling tasks, due timers, and pending I/O (including under `MK_CARRIERS=1` and `runtime.Dedicated`) without starving.
+- Added a lightweight stuck-carrier monitor in `std.task` (`MonitorEnsure` / `MonitorStop`) that flags cooperative yields on stalled slices and wakes idle carriers, starts unstarted carriers, or spawns temporary stand-in carriers when shared carriers block inside synchronous C `extern` calls.
+- Added `runtime.Stop`, `Stop.Stopped`, and `runtime.BlockingStop[T: Send](io: Io, f: fn(&Stop): T): Canceled!T from io` for cancellation-aware blocking pool work whose callback polls `stop.Stopped()` on cancellation or deadline expiry.
+- Added `runtime.ReadyRead`, `runtime.ReadyWrite`, and `runtime.Ready(io: Io, fd: uint, events: u32): Canceled|Error!u32` wrapping Linux (`io_uring` / `epoll`) and macOS (`kqueue`) poller readiness waits (returning `Unsupported` on Windows and non-native `Io`).
+- Replaced the `1 ms..50 ms` sleep backoff loop in `std.net`'s `Stream.SendHandles` (`std/rt/passed.mk` `SendFds`) with poller writability waiting via `ReadyHandle`.
 
 ## 0.8.0 (2026-11-30)
 
