@@ -16,6 +16,9 @@ Every user-visible change to Mk, newest first. The format follows [Keep a Change
 - Completed compile-time reflection on `Type`, `TypeKind`, `Variant`, and `Method`: added `TypeKind.Void`, `TypeKind.SelfType`, `Type.IsMut()`, `Type.ArrayLen()`, `Type.ConstArgs()`, `Type.FnParams()`, `Type.FnResult()`, `Type.FnError()`, `Type.Doc()`, `Variant.Discr()`, `Variant.Doc()`, and `Method.Doc()`, and updated `std.dyn` (`dyn.Of`) to inspect mutability, `fn` signatures, `Void`, and `SelfType` directly instead of scanning `Type.Text()`.
 - Added structured `///` doc-directive support via `std.codegen.Directive`: `std.derive` supports `/// derive: skip` on struct fields and enum variant payloads, and `std.json.Codec` supports `/// json: "name"`, `optional` (omit `?T` when `none`), and `skip` on fields as well as `/// json: "name"` on enum variants.
 - Verified compile-time empty-piece formatting (`Arena.Fmt("{name}{side}", ...)`) and removed the `Text` workaround in `std.derive`'s payload binding helper.
+- Promoted non-escaping `export const` handler dispatch tables across modules to `preserve_nonecc` (`$pnone`) clones using Stage-8 closed-world visibility, with `PackFacts` hashing scoped strictly to packs that reference each promoted table.
+- Added `abi.LowerTail` and MIR `ValidateTailABI` / `CheckTailABI` verification and updated `$pnone` signatures, C-ABI wrapper entrypoints, and `musttail` lowering so Win64 unpacks 9–16 byte 2-scalar GP aggregates (`[]T`, `mut []T`, `str`, `?int`, 2-word structs) into two GP registers like System V and AArch64 while preserving `sret` for larger returns.
+- Stripped `"probe-stack"="inline-asm"` and `"stack-probe-size"` on `$pnone` clones with static frames under 4096 bytes and no stack-changing inline assembly, unlocking `r11` (up to 11 GP argument register slots) on x86-64 System V.
 
 ## 0.8.0 (2026-11-30)
 
