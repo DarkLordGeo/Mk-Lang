@@ -323,7 +323,10 @@ EmitWinImmField(r: *WindowRec, himc: windows.Himc, at_nanos: i64, gcs: u32, tag:
         if got_bytes <= 0 {
             return
         }
-        got_units := int(got_bytes / 2)
+        var got_units := int(got_bytes / 2)
+        if got_units > units {
+            got_units = units
+        }
         wslice := raw.Slice(raw.PtrCast[u8, u16](wptr), got_units)
         u8_len := Utf8LengthOfUtf16(wslice, got_units)
         var cstart := 0

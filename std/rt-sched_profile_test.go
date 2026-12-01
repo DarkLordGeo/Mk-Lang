@@ -66,6 +66,42 @@ func rtsReadProf(b []byte) ([]rtsProfRec, error) {
 		}
 		out = append(out, r)
 	}
+	const vpMagic = "MKVP\x00\x00\x00\x01"
+	if p < len(b) && len(b)-p >= len(vpMagic)+4 && string(b[p:p+len(vpMagic)]) == vpMagic {
+		p += len(vpMagic)
+		vpRecs := int(binary.LittleEndian.Uint32(b[p:]))
+		p += 4
+		if vpRecs <= 0 || uint64(vpRecs) > n {
+			return nil, fmt.Errorf("value-profile record count %d out of 1..%d", vpRecs, n)
+		}
+		var prevRec int = -1
+		for vi := 0; vi < vpRecs; vi++ {
+			if p+8 > len(b) {
+				return nil, fmt.Errorf("vp record %d: truncated header", vi)
+			}
+			recIdx := int(binary.LittleEndian.Uint32(b[p:]))
+			numSites := int(binary.LittleEndian.Uint32(b[p+4:]))
+			p += 8
+			if recIdx <= prevRec || uint64(recIdx) >= n || numSites <= 0 {
+				return nil, fmt.Errorf("vp record %d: invalid rec index %d or site count %d", vi, recIdx, numSites)
+			}
+			prevRec = recIdx
+			var prevSite int = -1
+			for si := 0; si < numSites; si++ {
+				if p+16 > len(b) {
+					return nil, fmt.Errorf("vp record %d site %d: truncated header", recIdx, si)
+				}
+				siteID := int(binary.LittleEndian.Uint32(b[p:]))
+				numTgts := int(binary.LittleEndian.Uint32(b[p+12:]))
+				p += 16
+				if siteID <= prevSite || numTgts < 0 || p+16*numTgts > len(b) {
+					return nil, fmt.Errorf("vp record %d site %d: invalid site or target count", recIdx, si)
+				}
+				prevSite = siteID
+				p += 16 * numTgts
+			}
+		}
+	}
 	if p != len(b) {
 		return nil, fmt.Errorf("%d bytes after the last of %d records", len(b)-p, n)
 	}

@@ -74,6 +74,7 @@ export EhRegister(x_base: uint, start: uint, len: int): bool {
     defer Unlock(&EhTables.mu)
     var free_addr: uint = 0
     var free_idx: int = -1
+    // Edge: seq_cst under EhTables.mu; pairs with wait-free readers loading EhTables.head.
     var cur := EhTables.head.Load()
     var prev: uint = 0
     for cur != 0 {
@@ -92,6 +93,8 @@ export EhRegister(x_base: uint, start: uint, len: int): bool {
             }
         }
         prev = cur
+        // Edge: seq_cst under EhTables.mu; pairs with EhChunkNext Store below.
+        // Edge: seq_cst; wait-free traversal of chunk list published under EhTables.mu.
         cur = EhChunkNext(cur).Load()
     }
     if free_addr == 0 {
@@ -128,6 +131,7 @@ export EhRegister(x_base: uint, start: uint, len: int): bool {
 EhUnregisterImpl(x_base: uint) {
     Lock(&EhTables.mu)
     defer Unlock(&EhTables.mu)
+    // Edge: seq_cst under EhTables.mu; pairs with wait-free readers of EhTables.head/next.
     var cur := EhTables.head.Load()
     for cur != 0 {
         for k in 0..EhSlots {
@@ -139,11 +143,14 @@ EhUnregisterImpl(x_base: uint) {
                 EhWord(cur, 3, k).Store(s + 2)
             }
         }
+        // Edge: seq_cst under EhTables.mu; follows linked chunk pointer published by EhRegister.
+        // Edge: seq_cst; wait-free traversal of chunk list published under EhTables.mu.
         cur = EhChunkNext(cur).Load()
     }
 }
 
 EhTablesHead(): uint {
+    // Edge: seq_cst; wait-free entry load pairing with EhRegister's Store.
     return EhTables.head.Load()
 }
 
@@ -681,6 +688,7 @@ FindFdeInTables(pc: uint, st: mut CfaState): bool {
                 }
             }
         }
+        // Edge: seq_cst; wait-free traversal of chunk list published under EhTables.mu.
         cur = EhChunkNext(cur).Load()
     }
     return false

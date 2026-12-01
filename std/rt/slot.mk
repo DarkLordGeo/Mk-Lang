@@ -176,6 +176,7 @@ export CurrentSlot(): *SlotHeader {
         if top != 0 {
             return raw.FromAddr[SlotHeader](top - Trunc[uint](HeaderBytes))
         }
+        // Edge: relaxed hint; BindCarrierThread raises CarrierSlots.max via Cas before binding carriers.
         if CarrierSlots.max.LoadOrd(0) <= 0 {
             return raw.Null[SlotHeader]()
         }
@@ -256,6 +257,7 @@ export BindCarrierThread(i: int) {
     }
     need := Trunc[i32](i + 1)
     for {
+        // Edge: seq_cst Cas publishes higher CarrierSlots.max after tids[i] release store.
         cur := CarrierSlots.max.LoadOrd(0)
         if cur >= need {
             break
@@ -295,6 +297,7 @@ export SetCarrierSlot(i: int, h: *SlotHeader) {
 /// thread via its bound carrier, or null when the thread is not a carrier
 /// running a task. Bounded by active carriers; allocates nothing.
 export ActiveCarrierSlot(): *SlotHeader {
+    // Edge: relaxed bound read; calling thread's own carrier was bound before running tasks.
     var n := int(CarrierSlots.max.LoadOrd(0))
     if n <= 0 {
         return raw.Null[SlotHeader]()
@@ -322,6 +325,7 @@ ExtHash(addr: uint): int {
 }
 
 ExtLookup(addr: uint): (active: bool, lo: uint, hi: uint) {
+    // Edge: relaxed fast-path count; zero unless a task registered an external stack.
     if ExtTable.count.LoadOrd(0) == 0 {
         return (active: false, lo: 0, hi: 0)
     }
@@ -349,6 +353,7 @@ ExtLookup(addr: uint): (active: bool, lo: uint, hi: uint) {
 /// HasExternalStacks reports whether any task currently holds an active
 /// external stack registration. O(1); allocates nothing.
 export HasExternalStacks(): bool {
+    // Edge: relaxed hint; non-zero while any task holds an external stack registration.
     return ExtTable.count.LoadOrd(0) != 0
 }
 
@@ -462,6 +467,7 @@ export ExternalStackAt(h: *SlotHeader, sp: uint): (active: bool, lo: uint, hi: u
 /// IsExternalStackAddr reports whether sp lies inside the calling thread's
 /// active registered external stack [lo, hi). Lock-free; allocates nothing.
 export IsExternalStackAddr(sp: uint): bool {
+    // Edge: relaxed fast-path count; calling thread already owns any active external stack entry.
     if ExtTable.count.LoadOrd(0) == 0 {
         return false
     }

@@ -41,12 +41,19 @@ MonitorEnsure() {
             return
         }
         // Edge: Cas(0, 1) admits at most one thread to start MonitorMain;
-        // mon_thr publishes its handle before MonitorStop joins it.
+        // mon_started holds 0=unstarted, 1=starting, 2=started with mon_thr published.
         if (*st).mon_started.Load() == 0 && (*st).mon_started.Cas(0, 1) {
+            if (*st).mon_stop.Load() != 0 || (*st).stopping.Load() != 0 {
+                (*st).mon_started.Store(0)
+                return
+            }
             r := sys.ThreadStartJoin(MonitorMain, raw.Null[u8](), 256 << 10)
             if r.err == core.SysErr.None {
+                // Edge: publishes mon_thr before setting mon_started=2 so MonitorStop joins it.
                 (*st).mon_thr.Store(r.value)
+                (*st).mon_started.Store(2)
             } else {
+                // Edge: releases starting state so MonitorStop never spins waiting on mon_exited.
                 (*st).mon_started.Store(0)
             }
             return
@@ -66,17 +73,22 @@ MonitorStop() {
         return
     }
     unsafe "the TaskState page Start mapped" {
-        // Edge: reads mon_started/mon_thr published by MonitorEnsure, and
-        // orders mon_stop before MonitorMain exits and sets mon_exited.
+        // Edge: mon_stop=1 before polling mon_started pairs with MonitorEnsure's
+        // recheck after Cas(0, 1); waiting out state 1 guarantees either 0 or
+        // state 2 with mon_thr published.
+        (*st).mon_stop.Store(1)
+        for (*st).mon_started.Load() == 1 {
+            sys.ThreadYield()
+        }
         if (*st).mon_started.Load() == 0 {
             return
         }
-        (*st).mon_stop.Store(1)
         sys.SemPost(&(*st).mon_sem, 1)
+        // Edge: MonitorMain publishes mon_exited=1 after all stand-ins are reaped.
         for (*st).mon_exited.Load() == 0 {
             sys.ThreadYield()
         }
-        // Edge: MonitorEnsure stores mon_thr before MonitorMain can exit.
+        // Edge: MonitorEnsure published mon_thr before setting mon_started=2.
         h := (*st).mon_thr.Load()
         if h != 0 {
             sys.ThreadJoin(h)
@@ -307,6 +319,33 @@ StandInMain(p: *u8) {
     }
 }
 
+// DrainStuckCarrier moves runnable tasks queued on a carrier stuck in a
+// synchronous extern call onto the global queue so active carriers or stand-ins
+// can dispatch them promptly.
+DrainStuckCarrier(v: *Carrier): bool {
+    var moved := false
+    unsafe "v is a live shared carrier record; StealNext/StealOne linearize with owner" {
+        // Edge: seq_cst load of v.runnext pairs with ReadyPut's Swap and StealNext's Cas.
+        nx := (*v).runnext.Load()
+        if nx != 0 {
+            t := StealNext(v, nx)
+            if !raw.IsNull(t) {
+                GlobalPush(t)
+                moved = true
+            }
+        }
+        for {
+            t := StealOne(v)
+            if raw.IsNull(t) {
+                break
+            }
+            GlobalPush(t)
+            moved = true
+        }
+    }
+    return moved
+}
+
 // MonitorMain watches started carriers for blocked synchronous extern calls or
 // stalled slices while runnable work or due timers sit waiting, waking idle
 // carriers or spawning stand-in carriers until work clears or stop is ordered.
@@ -338,7 +377,7 @@ MonitorMain(arg: *u8) {
                 }
                 if in_ext && stuck_ticks[i] >= StuckTicks {
                     stuck_extern += 1
-                } else if !in_ext {
+                } else if !in_ext && stuck_ticks[i] < StuckTicks * 2 {
                     free_shared += 1
                 }
             }
@@ -367,19 +406,38 @@ MonitorMain(arg: *u8) {
                     free_standin += 1
                 }
             }
+            var rescued := false
+            if stuck_extern > 0 {
+                // Rescue tasks stranded in runnext/deque of extern-blocked carriers so
+                // yielding siblings (GlobalPop/CoopHasWork) or stand-ins can run them.
+                for i in 0..n {
+                    c := CarrierAt(i)
+                    // Edge: samples extern flag and local runnext/deque hints before atomic steal rescue.
+                    if (*c).in_extern.Load() != 0 && stuck_ticks[i] >= StuckTicks {
+                        if (*c).runnext.Load() != 0 || Size(c) != 0 {
+                            if DrainStuckCarrier(c) {
+                                rescued = true
+                            }
+                        }
+                    }
+                }
+            }
             ed := Earliest()
             has_timer := ed != MaxDeadline && ed <= sys.Now()
             // Edge: none; npending/nidle/AnyWork sample whether work sits waiting.
             has_work := AnyWork() || has_timer || ((*st).npending.Load() != 0 && (*st).nidle.Load() == 0)
-            if has_work {
+            if has_work || rescued {
                 // Signal cooperative yield on any running non-extern carrier whose
-                // slice hasn't yielded past StuckTicks.
+                // slice hasn't yielded past StuckTicks (or immediately on rescue).
                 for i in 0..n {
                     c := CarrierAt(i)
                     // Edge: cooperative yield hint on stalled non-extern slice.
-                    if (prev_seq[i] & 1) != 0 && (*c).in_extern.Load() == 0 && stuck_ticks[i] >= StuckTicks {
+                    if (*c).in_extern.Load() == 0 && (rescued || ((prev_seq[i] & 1) != 0 && stuck_ticks[i] >= StuckTicks)) {
                         (*c).coop_yield.Store(1)
                     }
+                }
+                if rescued {
+                    WakeOne()
                 }
                 if stuck_extern > 0 {
                     // Edge: wake/start protocol reads nidle/waking/ncarriers/want as in WakeOne.

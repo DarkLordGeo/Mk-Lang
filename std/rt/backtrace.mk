@@ -114,6 +114,7 @@ export SetJitUnwindHooks(bt: fn(mut []uint): int, unreg: fn(uint)) {
         btw = raw.Read(raw.PtrCast[fn(mut []uint): int, u64](raw.Of(&bt)))
         uw = raw.Read(raw.PtrCast[fn(uint), u64](raw.Of(&unreg)))
     }
+    // Edge: seq_cst; publishes unregister hook before backtrace hook enables EhUnregister/WriteBacktrace callers.
     JitEhUnregHook.Store(uw)
     JitBacktraceHook.Store(btw)
 }
@@ -121,6 +122,7 @@ export SetJitUnwindHooks(bt: fn(mut []uint): int, unreg: fn(uint)) {
 /// EhUnregister notifies the JIT `.eh_frame` registry to remove entries for
 /// x_base when hooks have been installed; no-op otherwise.
 export EhUnregister(x_base: uint) {
+    // Edge: seq_cst; pairs with SetJitUnwindHooks's Store when JIT unwind tables are registered.
     w := JitEhUnregHook.Load()
     if w == 0 {
         return
@@ -148,6 +150,7 @@ export WriteBacktrace() {
     // A target with no unwinder of its own needs the frame chain; a
     // constant, so Windows links no chain walk (hello's budget).
     chain := !sys.UnwindsFrames
+    // Edge: seq_cst; pairs with SetJitUnwindHooks before walking registered JIT .eh_frame tables.
     btw := JitBacktraceHook.Load()
     var n := -1
     if btw != 0 {
