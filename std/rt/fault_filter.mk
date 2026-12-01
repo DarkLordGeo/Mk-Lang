@@ -114,11 +114,13 @@ RetireAndReclaim(old: uint) {
     if old != 0 {
         unsafe "old is an owned retired FilterSnapHdr slab under FilterReg.mu" {
             h := raw.PtrCast[u8, FilterSnapHdr](raw.FromAddr[u8](old))
+            // Edge: sole writer under FilterReg.mu; retired list tracks unpinned snapshots.
             (*h).next = FilterReg.retired.Load()
             FilterReg.retired.Store(old)
         }
     }
     var prev: uint = 0
+    // Edge: sole writer under FilterReg.mu scans retired slabs against hazard slots.
     var cur := FilterReg.retired.Load()
     for cur != 0 {
         var nxt: uint = 0
@@ -130,6 +132,7 @@ RetireAndReclaim(old: uint) {
         }
         if !SnapPinned(cur) {
             if prev == 0 {
+                // Edge: sole writer under FilterReg.mu unlinks reclaimed slab head.
                 FilterReg.retired.Store(nxt)
             } else {
                 unsafe "prev is a retired FilterSnapHdr slab under FilterReg.mu" {
@@ -152,10 +155,12 @@ RetireAndReclaim(old: uint) {
 export FilterAdd(f_word: u64, hook: fn(*u8, u32, uint, uint): bool): u64 {
     Lock(&FilterReg.mu)
     defer Unlock(&FilterReg.mu)
+    // Edge: under FilterReg.mu; installs process fault hook once on first filter.
     if FilterReg.hooked.Load() == 0 {
         sys.FaultFilterHook(hook)
         FilterReg.hooked.Store(1)
     }
+    // Edge: under FilterReg.mu; reads current published snapshot to copy entries.
     old := FilterReg.cur.Load()
     old_len := if old == 0 { 0 } else { SnapLenRaw(old) }
     need := old_len + 1
@@ -164,6 +169,7 @@ export FilterAdd(f_word: u64, hook: fn(*u8, u32, uint, uint): bool): u64 {
         RetireAndReclaim(0)
         return 0
     }
+    // Edge: under FilterReg.mu; monotonic non-zero registration id generator.
     id := FilterReg.next_id.Add(1)
     unsafe "old (if non-zero) and nw are valid FilterSnapHdr slabs owned or published under mu" {
         for i in 0..old_len {
@@ -187,6 +193,7 @@ export FilterRemove(id: u64) {
     }
     Lock(&FilterReg.mu)
     defer Unlock(&FilterReg.mu)
+    // Edge: under FilterReg.mu; reads current snapshot for entry removal.
     old := FilterReg.cur.Load()
     if old == 0 {
         RetireAndReclaim(0)
@@ -253,6 +260,7 @@ export FilterLeaseBegin(): FilterLease {
         }
     }
     for {
+        // Edge: seq_cst; reads published filter snapshot before pinning hazard slot.
         snap := FilterReg.cur.Load()
         if snap == 0 {
             HazardWord(slot).Store(0)
