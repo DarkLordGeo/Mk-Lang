@@ -1021,7 +1021,7 @@ func isRegular(p string) bool {
 // the store (ltoDir).
 func (w *world) linkJob(triple, out string) toolchain.LinkJob {
 	rel := w.cfg.Profile.Optimized()
-	job := toolchain.LinkJob{Format: toolchain.FormatOf(triple), Output: out, Release: rel, LTO: rel, Jobs: w.cfg.Jobs, Debug: w.linkKeepsSymbols()}
+	job := toolchain.LinkJob{Format: toolchain.FormatOf(triple), Output: out, Release: rel, LTO: rel && !w.cfg.LTOOff, Jobs: w.cfg.Jobs, Debug: w.linkKeepsSymbols()}
 	if rel {
 		job.Tune = w.cfg.Tune // a build-time experiment; zero by default
 	}

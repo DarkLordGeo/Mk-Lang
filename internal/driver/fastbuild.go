@@ -192,6 +192,7 @@ func (s *Session) fastBuildKey(buildID source.Hash, tools *toolchain.Tools, reso
 	h.Bool(c.Debug)
 	h.Bool(c.Size)
 	h.Bool(c.Symbols)
+	h.Bool(c.LTOOff)
 	h.Bool(c.FramePointers)
 	h.Bool(c.GenView)
 	h.Uvarint(uint64(c.PGO))
@@ -601,7 +602,7 @@ func (s *Session) startFastSnapshot(bins []binTarget) func() {
 		pkgPath := filepath.Join(rdir, "pkg.mk")
 		addFile(pkgPath)
 		if sf, ok := s.w.sm.ByPath("pkg.mk"); ok && sf != nil {
-			compiledText[pkgPath] = sf.Text
+			compiledText[pkgPath] = sf.Contents()
 		}
 	}
 	for _, m := range s.pkgB.mods {
@@ -612,7 +613,7 @@ func (s *Session) startFastSnapshot(bins []binTarget) func() {
 			abs := filepath.Join(m.tree.osRoot, filepath.FromSlash(f.rel))
 			addFile(abs)
 			if f.src != nil {
-				compiledText[abs] = f.src.Text
+				compiledText[abs] = f.src.Contents()
 			}
 		}
 	}

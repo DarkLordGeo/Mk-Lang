@@ -400,7 +400,7 @@ func unplacedDiag(unplaced []error, n int) *diag.Diagnostic {
 // a cold one (TestReleaseWarmMixEqualsCold), and the link
 // keeps the bytes if GC removes the entry during the build.
 func (w *world) stagedHits(triple string) bool {
-	if !w.cfg.Profile.Optimized() {
+	if !w.cfg.Profile.Optimized() || w.cfg.LTOOff {
 		return false
 	}
 	f := toolchain.FormatOf(triple)

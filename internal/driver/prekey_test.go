@@ -568,3 +568,88 @@ func TestWrongMemoIsCaught(t *testing.T) {
 		t.Errorf("memo of %s after verify: %v %v, want %v", victim.Name, got, ok, victim.Obj)
 	}
 }
+
+// TestPrekeyIgnoresUnrelatedModuleEdits verifies that adding or editing an
+// unrelated function and global in another module does not invalidate pack P's
+// prekey or codegen cache, and passes MK_CACHE_VERIFY=1.
+func TestPrekeyIgnoresUnrelatedModuleEdits(t *testing.T) {
+	tools := needTools(t)
+	files := map[string]string{
+		"pkg.mk": manifest(map[string]string{"bins": `[pkg.Bin(name: "p", root: "app", link_script: "", cpu: "", subsystem: "console")]`}),
+		"lib/lib.mk": `export Double(x: int): int {
+    return x * 2
+}
+`,
+		"side/side.mk": `export SideFn(x: int): int {
+    return x + 10
+}
+`,
+		"app/app.mk": `import lib
+import side
+
+export Main(sys: &System): int {
+    return lib.Double(3) + side.SideFn(4) - 20
+}
+`,
+	}
+	dir := writeTree(t, files)
+	out := t.TempDir()
+	for _, prof := range []types.Profile{types.Dev, types.Release} {
+		t.Run(prof.String(), func(t *testing.T) {
+			cacheDir := filepath.Join(t.TempDir(), "cache")
+			cfg := Config{Root: dir, Target: pkTarget(), Profile: prof, Tools: tools, CacheDir: cacheDir}
+			cold := pkBuild(t, cfg, filepath.Join(out, prof.String()+"-cold.exe"))
+			preByFirst := map[string]source.Hash{}
+			for _, e := range cold.events {
+				if e.HasPre && !strings.HasPrefix(e.First, "side.") {
+					preByFirst[e.First] = e.Pre
+				}
+			}
+
+			// Edit side/side.mk to change SideFn's body and add a new function and global.
+			sidePath := filepath.Join(dir, "side/side.mk")
+			updated := `var ExtraVar: int = 99
+
+ExtraHelper(y: int): int {
+    return y + ExtraVar
+}
+
+export SideFn(x: int): int {
+    return ExtraHelper(x) + 1
+}
+`
+			if err := os.WriteFile(sidePath, []byte(updated), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			defer func() {
+				_ = os.WriteFile(sidePath, []byte(files["side/side.mk"]), 0o644)
+			}()
+
+			edit := pkBuild(t, cfg, filepath.Join(out, prof.String()+"-edit.exe"))
+			sawLib := false
+			sawApp := false
+			for _, e := range edit.events {
+				if strings.HasPrefix(e.First, "lib.") {
+					sawLib = true
+				}
+				if strings.HasPrefix(e.First, "app.") {
+					sawApp = true
+				}
+				isSide := strings.HasPrefix(e.First, "side.")
+				isAppRel := prof == types.Release && strings.HasPrefix(e.First, "app.")
+				if !isSide && !isAppRel && e.Name != "support" {
+					if e.Emitted {
+						t.Errorf("pack %s (%s) re-emitted on unrelated side edit", e.Name, e.First)
+					}
+					if prev, ok := preByFirst[e.First]; ok && e.Pre != prev {
+						t.Errorf("pack %s (%s) prekey changed on unrelated side edit: got %s, want %s", e.Name, e.First, e.Pre, prev)
+					}
+				}
+			}
+			if !sawLib || !sawApp {
+				t.Errorf("expected lib (%v) and app (%v) packs in build events", sawLib, sawApp)
+			}
+			pkVerify(t, cfg, filepath.Join(out, prof.String()+"-verify.exe"), edit.exe)
+		})
+	}
+}

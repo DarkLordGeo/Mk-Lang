@@ -301,10 +301,13 @@ func (qx *queryIndex) declHead(e qEntry, withOpen bool) string {
 // "truncated": 0).
 func (qx *queryIndex) doc(it *types.Item) []string {
 	f := qx.w.sm.File(it.Span.File)
-	if f == nil || int(it.Span.Start) > len(f.Text) {
+	if f == nil {
 		return nil
 	}
-	text := f.Text
+	text := f.Contents()
+	if int(it.Span.Start) > len(text) {
+		return nil
+	}
 	start := strings.LastIndexByte(text[:it.Span.Start], '\n') + 1
 	var lines []string
 	for start > 0 {

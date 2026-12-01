@@ -62,7 +62,10 @@ func (fc *frontCache) parseSummaryKey(w *world, m *modNode, f *fileNode) source.
 // parseSummaryKeyOf is parseSummaryKey and the file's content hash
 // (mk.src.v1), which loadSummary compares with the stored summary's.
 func (fc *frontCache) parseSummaryKeyOf(w *world, m *modNode, f *fileNode) (source.Hash, source.Hash) {
-	content := source.HashString("mk.src.v1", f.src.Text)
+	content := f.statContentHash
+	if !f.statHit {
+		content = source.HashString("mk.src.v1", f.src.Contents())
+	}
 	c := source.NewHasher("mk.driver.parse.v1")
 	c.Hash(content)
 	c.Bool(f.bodiless)
@@ -227,7 +230,7 @@ func (fc *frontCache) loadSummary(key, content source.Hash, w *world, m *modNode
 
 // summarize builds f's parse summary from its AST.
 func (w *world) summarize(f *fileNode) *iface.ParseSummary {
-	text := f.src.Text
+	text := f.src.Contents()
 	p := &iface.ParseSummary{ContentHash: source.HashString("mk.src.v1", text)}
 	p.FileAnchor = iface.Anchor{File: f.src.ID, Path: f.src.Path, TokenHash: syntax.FileHash(f.ast, text)}
 	// The token lists are read only by the module cache (its anchors, and
@@ -341,7 +344,7 @@ func unsafeSites(f *fileNode) []iface.ParsedUnsafe {
 // length, so nothing appends through it; the encoding is the same either
 // way (copies of the anchors' lists would hold every token list twice).
 func itemAnchors(f *fileNode, fa *iface.Anchor) []iface.ParsedItem {
-	text := f.src.Text
+	text := f.src.Contents()
 	seen := map[string]int{}
 	var out []iface.ParsedItem
 	for _, it := range f.ast.Items {

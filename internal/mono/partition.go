@@ -34,7 +34,7 @@ func Partition(env Env, in *Instances, opt Options) []Pack {
 	}
 	var ms []member
 	for i := range in.List {
-		if in.List[i].Body != nil {
+		if in.List[i].Body != nil && in.List[i].ShareOf == 0 {
 			ms = append(ms, member{i, env.Items().Module(in.List[i].Owner).Path})
 		}
 	}

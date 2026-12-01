@@ -19,6 +19,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
+	"time"
 )
 
 // srcTree is a tree of source files. Paths inside it ("rel") are
@@ -42,6 +44,11 @@ type srcTree struct {
 	// their directory's files and read from memory, a disk file of the same
 	// rel path included (mk test --prop's scratch file, the repl's).
 	extra map[string][]byte
+	// statMu guards stats and statAt recorded from ReadDir / Lstat.
+	statMu sync.Mutex
+	stats  map[string]os.FileInfo
+	statAt time.Time
+	now    func() time.Time
 	// testOnly marks a package only test_deps reach, and testNames are
 	// the local names the tree's package binds through its test_deps
 	// (deps_testdeps.go).
@@ -91,7 +98,9 @@ func diskTree(root, prefix string, read func(string) ([]byte, error)) *srcTree {
 // diskTree is the tree of an OS directory, read through Config.ReadFile and
 // listed through TestHooks.WrapFS when a test sets it.
 func (w *world) diskTree(root, prefix string) *srcTree {
-	return w.wrapTree(diskTree(root, prefix, w.cfg.ReadFile))
+	t := diskTree(root, prefix, w.cfg.ReadFile)
+	t.now = w.cfg.TestHooks.CacheNow
+	return w.wrapTree(t)
 }
 
 // wrapTree applies TestHooks.WrapFS to a disk or embedded tree.
@@ -213,7 +222,16 @@ func (t *srcTree) mkFiles(dir string, shallow bool, skip func(rel, name string) 
 	if start == "" {
 		start = "."
 	}
+	var statNow time.Time
+	if t.osRoot != "" {
+		nowFn := t.now
+		if nowFn == nil {
+			nowFn = time.Now
+		}
+		statNow = nowFn()
+	}
 	var out []string
+	var walkedStats map[string]os.FileInfo
 	err := fs.WalkDir(t.fsys, start, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -229,9 +247,34 @@ func (t *srcTree) mkFiles(dir string, shallow bool, skip func(rel, name string) 
 		}
 		if strings.HasSuffix(p, ".mk") && d.Type().IsRegular() {
 			out = append(out, p)
+			if t.osRoot != "" {
+				if fi, infoErr := d.Info(); infoErr == nil && fi != nil {
+					if walkedStats == nil {
+						walkedStats = map[string]os.FileInfo{}
+					}
+					walkedStats[p] = fi
+				}
+			}
 		}
 		return nil
 	})
+	if len(walkedStats) > 0 {
+		t.statMu.Lock()
+		if t.stats == nil {
+			t.stats = walkedStats
+			t.statAt = statNow
+		} else {
+			if t.statAt.IsZero() || statNow.Before(t.statAt) {
+				t.statAt = statNow
+			}
+			for k, fi := range walkedStats {
+				if _, exists := t.stats[k]; !exists {
+					t.stats[k] = fi
+				}
+			}
+		}
+		t.statMu.Unlock()
+	}
 	if errors.Is(err, fs.ErrNotExist) && dir == "" {
 		return t.overlayFiles(nil, dir, shallow, skip), nil
 	}
@@ -239,6 +282,52 @@ func (t *srcTree) mkFiles(dir string, shallow bool, skip func(rel, name string) 
 		return out, err
 	}
 	return t.overlayFiles(out, dir, shallow, skip), nil
+}
+
+// statInfo returns rel's cached ReadDir FileInfo (or Lstat on single-file
+// fallback) and the timestamp captured before that stat, or false when the
+// tree has no OS root or rel is overridden by an in-memory overlay.
+func (t *srcTree) statInfo(rel string) (os.FileInfo, time.Time, bool) {
+	if t == nil || t.osRoot == "" || t.mem != nil {
+		return nil, time.Time{}, false
+	}
+	if _, overlay := t.extra[rel]; overlay {
+		return nil, time.Time{}, false
+	}
+	t.statMu.Lock()
+	if fi, ok := t.stats[rel]; ok && fi != nil {
+		at := t.statAt
+		t.statMu.Unlock()
+		return fi, at, true
+	}
+	t.statMu.Unlock()
+
+	nowFn := t.now
+	if nowFn == nil {
+		nowFn = time.Now
+	}
+	at := nowFn()
+	fi, err := os.Lstat(filepath.Join(t.osRoot, filepath.FromSlash(rel)))
+	if err != nil {
+		return nil, time.Time{}, false
+	}
+	t.statMu.Lock()
+	if t.stats == nil {
+		t.stats = map[string]os.FileInfo{}
+	}
+	if existing, ok := t.stats[rel]; ok && existing != nil {
+		at = t.statAt
+		t.statMu.Unlock()
+		return existing, at, true
+	}
+	if t.statAt.IsZero() {
+		t.statAt = at
+	} else {
+		at = t.statAt
+	}
+	t.stats[rel] = fi
+	t.statMu.Unlock()
+	return fi, at, true
 }
 
 // skippedDir applies skip to every ancestor directory of d.

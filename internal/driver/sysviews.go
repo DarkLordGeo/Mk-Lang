@@ -128,11 +128,19 @@ func (p *pipeline) loadSysViews() []*diag.Diagnostic {
 	for _, b := range p.builds {
 		for _, m := range b.mods {
 			for _, f := range m.files {
-				if f.src == nil || !strings.Contains(f.src.Text, "c.") {
+				if f.src == nil {
 					continue
 				}
 				fw := cimport.Want{}
-				cimport.Uses(f.src.Text, fw)
+				if f.statHit {
+					applyStatCUses(f.statCUses, fw)
+				} else {
+					text := f.src.Contents()
+					if !strings.Contains(text, "c.") {
+						continue
+					}
+					cimport.Uses(text, fw)
+				}
 				for v, names := range fw {
 					if _, ok := sysview.Named(v); !ok || !m.std && !m.sysview && b.ownsCImport(v) {
 						continue

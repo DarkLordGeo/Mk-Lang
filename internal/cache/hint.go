@@ -51,28 +51,57 @@ type hintRec struct {
 // stat of anything but a regular file never matches: DirEntry.Info
 // is an Lstat, so for a symbolic link every field, the change identity
 // included, is the link's, and an edit of its target changes none of them.
+// FileStamp holds a regular file's size, mtime, OS change identity, and the
+// store clock time at stat for racy-window validation.
+type FileStamp struct {
+	Size    int64
+	MtimeNs int64
+	Ident   [2]uint64
+	Written int64
+}
+
+// StampOf records fi's stat metadata anchored at statAt against store clock now.
+// Returns false when fi is nil or not a regular file (for example a symlink).
+func StampOf(fi os.FileInfo, statAt, now time.Time) (FileStamp, bool) {
+	if fi == nil || !fi.Mode().IsRegular() {
+		return FileStamp{}, false
+	}
+	if statAt.After(now) {
+		statAt = now
+	}
+	written := int64(math.MinInt64)
+	if !statAt.IsZero() {
+		written = statAt.UnixNano()
+	}
+	return FileStamp{
+		Size:    fi.Size(),
+		MtimeNs: fi.ModTime().UnixNano(),
+		Ident:   changeIdentity(fi),
+		Written: written,
+	}, true
+}
+
+// Matches reports whether fi still matches s and s was taken outside the racy window.
+func (s FileStamp) Matches(fi os.FileInfo) bool {
+	if fi == nil || !fi.Mode().IsRegular() {
+		return false
+	}
+	if fi.Size() != s.Size || fi.ModTime().UnixNano() != s.MtimeNs || changeIdentity(fi) != s.Ident {
+		return false
+	}
+	return time.Unix(0, s.MtimeNs).Before(time.Unix(0, s.Written).Add(-racyWindow))
+}
+
 func (r hintRec) matches(fi os.FileInfo) bool {
-	if !fi.Mode().IsRegular() {
-		return false
-	}
-	if fi.Size() != r.size || fi.ModTime().UnixNano() != r.mtime || changeIdentity(fi) != r.ident {
-		return false
-	}
-	return time.Unix(0, r.mtime).Before(time.Unix(0, r.written).Add(-racyWindow))
+	return FileStamp{Size: r.size, MtimeNs: r.mtime, Ident: r.ident, Written: r.written}.Matches(fi)
 }
 
 // newRec makes the record of fi and content. written is statAt, the time the
 // stat was taken, clamped to now so a caller's clock running ahead
 // cannot make a record look older than it is.
 func newRec(fi os.FileInfo, content source.Hash, statAt, now time.Time) hintRec {
-	if statAt.After(now) {
-		statAt = now
-	}
-	written := int64(math.MinInt64) // a zero statAt: racy for every mtime
-	if !statAt.IsZero() {
-		written = statAt.UnixNano()
-	}
-	return hintRec{size: fi.Size(), mtime: fi.ModTime().UnixNano(), ident: changeIdentity(fi), hash: content, written: written}
+	st, _ := StampOf(fi, statAt, now)
+	return hintRec{size: st.Size, mtime: st.MtimeNs, ident: st.Ident, hash: content, written: st.Written}
 }
 
 // Hints is the local stat hint for source files (the size and mtime

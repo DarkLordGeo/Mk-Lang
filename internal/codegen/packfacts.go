@@ -13,8 +13,6 @@
 package codegen
 
 import (
-	"slices"
-
 	"mk/internal/mir"
 	"mk/internal/source"
 	"mk/internal/types"
@@ -77,37 +75,19 @@ func PackFacts(u *Unit, p int, env Env, cfg Config, h *source.Hasher) bool {
 	if cfg.Debug || cfg.PGO != nil || cfg.PGOGen || p < 0 || p >= len(u.Packs) {
 		return false
 	}
-	h.String("mk.codegen.packfacts.v1")
+	h.String("mk.codegen.packfacts.v2")
 	h.String(cfg.Target.Name)
 	h.String(cfg.Target.LLVMTriple)
 	h.Uvarint(uint64(cfg.Profile))
 	h.String(cfg.CPU)
 	h.String(cfg.DataLayout)
 	h.String(cfg.triple())
-	h.String(cfg.RootModule)
-	h.String(cfg.Main.String())
 	h.Bool(cfg.GeneralRegsOnly)
 	h.Bool(cfg.TestNoOverflowChecks)
 	h.Bool(cfg.TestNoBoundsChecks)
-	// Library and Display are hashed into every pack's key. Library
-	// changes only the support pack; Display names a dependency in any
-	// pack's error and panic text, so adding or renaming a dependency
-	// recompiles every pack, std's included (correct, if coarse).
-	h.Bool(cfg.Library)
-	h.String(cfg.LibName)
 	fpSizeFacts(cfg, h) // frame pointers and --profile size (fpsize.go)
-	// The trapped call (trapform.go).
-	trapFormFacts(u, env, cfg, h)
-	ids := make([]string, 0, len(cfg.Display))
-	for id := range cfg.Display {
-		ids = append(ids, id)
-	}
-	slices.Sort(ids)
-	h.Uvarint(uint64(len(ids)))
-	for _, id := range ids {
-		h.String(id)
-		h.String(cfg.Display[id])
-	}
+	// The trapped call (trapform.go), hashed only when pack p inspects TrapEntry.
+	trapFormFacts(u, p, env, cfg, h)
 	items := env.Items()
 	// The solecall rule runs in release only (soleCallAttr), so a dev key
 	// does not move with a call count.
@@ -143,6 +123,7 @@ func PackFacts(u *Unit, p int, env Env, cfg Config, h *source.Hasher) bool {
 		h.Bool(f.Local)
 		h.Bool(u.tailItems()[f.Item]) // split by tailbody.go: another pack's become reaches it
 		h.Bool(ag.internalABI(fi))    // its own lowering, which other packs' consts and fn values move
+		h.Bool(ag.wrappedMain(f))     // whether RootModule.Main is wrapped by Config.Main
 		h.Bool(sc != nil && sc.outside[f.Item])
 		h.Bool(sg != nil && sg.smallFn(fi))
 		h.Bool(sg != nil && sg.crossSole(fi))
@@ -209,12 +190,34 @@ func PackFacts(u *Unit, p int, env Env, cfg Config, h *source.Hasher) bool {
 	for _, e := range hints {
 		h.String(u.Funcs[e].Symbol)
 	}
-	walkPackConsts(u, p, env, cfg, func(types.TypeID) {}, func(f types.FnRef) {
+	walkPackConstsRefs(u, p, env, cfg, func(types.TypeID) {}, func(f types.FnRef) {
 		if fi, ok := fg.findFunc(f.Item, f.Args); ok {
-			h.Uvarint(tailForwards(u.Funcs[fi].Body))
+			cf := &u.Funcs[fi]
+			h.Bool(true)
+			h.String(cf.Symbol)
+			h.String(cf.Key)
+			h.Bool(cf.Body == nil)
+			h.Bool(cf.AddrTaken)
+			h.Bool(cf.Spawned)
+			h.Bool(cf.Local)
+			h.Bool(ag.internalABI(fi))
+			h.Uvarint(tailForwards(cf.Body))
 		} else {
-			h.Uvarint(0)
+			h.Bool(false)
+			h.String(items.Get(f.Item).Key.String())
 		}
+	}, func(item types.ItemID) {
+		h.String(items.Get(item).Key.String())
+		for _, gl := range u.Globals {
+			if gl.Item == item {
+				h.Bool(gl.Pack == p)
+				h.Bool(gl.Local)
+				h.Bool(gl.Pack == p && gl.Define)
+				break
+			}
+		}
+	}, func(sitePath string) {
+		h.String(DisplaySitePath(sitePath, cfg.Display))
 	})
 	// The preserve_nonecc tail-dispatch split and table bindings (pnone.go).
 	pnonePackFacts(ag, p, h)
@@ -233,14 +236,97 @@ func PackFacts(u *Unit, p int, env Env, cfg Config, h *source.Hasher) bool {
 			h.Bool(false)
 		}
 	}
-	h.Uvarint(uint64(len(u.Globals)))
+	var ownGlobals int
 	for _, gl := range u.Globals {
+		if gl.Pack == p {
+			ownGlobals++
+		}
+	}
+	h.Uvarint(uint64(ownGlobals))
+	for _, gl := range u.Globals {
+		if gl.Pack != p {
+			continue
+		}
 		h.String(items.Get(gl.Item).Key.String())
-		h.Bool(gl.Pack == p)
 		h.Bool(gl.Local)
 		h.Bool(gl.Define)
 	}
 	return true
+}
+
+// PackRefs visits, in deterministic order, every function (member, direct
+// callee, fn-ref, reloc, asm sym, import hint, cover cmp) and every global or
+// section-const item owned or referenced by pack p. own is true when pack p
+// defines the global (gl.Pack == p).
+func PackRefs(u *Unit, p int, env Env, cfg Config, fnRef func(fi int, ref types.FnRef), globalRef func(item types.ItemID, own bool)) {
+	if p < 0 || p >= len(u.Packs) {
+		return
+	}
+	items := env.Items()
+	ag := newPackGen(u, p, env, &cfg, nil)
+	cg := &fnGen{g: ag}
+	for _, fi := range u.Packs[p] {
+		f := &u.Funcs[fi]
+		if fnRef != nil {
+			fnRef(fi, types.FnRef{Item: f.Item, Args: f.Args})
+		}
+		b := f.Body
+		if b == nil {
+			continue
+		}
+		cg.f, cg.fi, cg.b = f, fi, b
+		for bi := range b.Blocks {
+			t := &b.Blocks[bi].Term
+			if isCall(t) && t.Callee.Kind == mir.CallDirect {
+				args := cg.calleeArgs(t)
+				if fd, isFn := items.Get(t.Callee.Fn.Item).Decl.(*types.FuncDecl); !isFn || !fd.Intrinsic || supportBodies[items.Get(t.Callee.Fn.Item).Key.String()] {
+					j := cg.callIndex(t)
+					if fnRef != nil {
+						fnRef(j, types.FnRef{Item: t.Callee.Fn.Item, Args: args})
+					}
+				} else if fnRef != nil {
+					fnRef(-1, types.FnRef{Item: t.Callee.Fn.Item, Args: args})
+				}
+			}
+		}
+	}
+	var walkGlobal func(item types.ItemID)
+	if globalRef != nil {
+		walkGlobal = func(item types.ItemID) {
+			own := false
+			for _, gl := range u.Globals {
+				if gl.Item == item && gl.Pack == p {
+					own = true
+					break
+				}
+			}
+			globalRef(item, own)
+		}
+	}
+	walkPackConstsRefs(u, p, env, cfg, func(types.TypeID) {}, func(f types.FnRef) {
+		if fnRef == nil {
+			return
+		}
+		if fi, ok := ag.findFunc(f.Item, f.Args); ok {
+			fnRef(fi, f)
+		} else {
+			fnRef(-1, f)
+		}
+	}, walkGlobal, nil)
+	if cfg.Cover && fnRef != nil {
+		if id, ok := items.ByKey(keyCoverCmp); ok {
+			if cmpFI, ok := ag.findFunc(id, nil); ok {
+				fnRef(cmpFI, types.FnRef{Item: id})
+			}
+		}
+	}
+	if globalRef != nil {
+		for _, gl := range u.Globals {
+			if gl.Pack == p {
+				globalRef(gl.Item, true)
+			}
+		}
+	}
 }
 
 // PackConstTypes calls visit, once per type in a deterministic order, with
@@ -266,19 +352,27 @@ func PackFacts(u *Unit, p int, env Env, cfg Config, h *source.Hasher) bool {
 // types by name. A reloc codegen would refuse (an ICE) is skipped: the
 // pack's codegen then fails anyway.
 func PackConstTypes(u *Unit, p int, env Env, cfg Config, visit func(types.TypeID)) {
-	walkPackConsts(u, p, env, cfg, visit, nil)
+	walkPackConstsRefs(u, p, env, cfg, visit, nil, nil, nil)
 }
 
-// walkPackConsts is PackConstTypes' walk; fnRef, when set, is called too
-// with every function a const reloc, an RvFnRef or an asm sym operand
-// names, in walk
-// order (PackFacts keys their tail-forward bits).
+// walkPackConsts is PackConstTypes' walk.
 func walkPackConsts(u *Unit, p int, env Env, cfg Config, visit func(types.TypeID), fnRef func(types.FnRef)) {
+	walkPackConstsRefs(u, p, env, cfg, visit, fnRef, nil, nil)
+}
+
+// walkPackConstsRefs walks pack p's const values, relocations, globals, asm
+// symbols, import hints, and std.rt.Site paths.
+func walkPackConstsRefs(u *Unit, p int, env Env, cfg Config, visit func(types.TypeID), fnRef func(types.FnRef), globalRef func(types.ItemID), sitePath func(string)) {
 	if p < 0 || p >= len(u.Packs) {
 		return
 	}
 	g := newPackGen(u, p, env, &cfg, nil)
 	consts := env.Consts()
+	siteItem, hasSiteItem := g.items.ByKey(types.ItemKey("std.rt", "Site"))
+	var siteTy types.TypeID
+	if hasSiteItem {
+		siteTy = g.tt.Named(siteItem, nil)
+	}
 	seenT := map[types.TypeID]bool{}
 	ty := func(t types.TypeID) {
 		if t == types.NoType || seenT[t] {
@@ -299,6 +393,14 @@ func walkPackConsts(u *Unit, p int, env Env, cfg Config, visit func(types.TypeID
 			return
 		}
 		ty(cv.Type)
+		if sitePath != nil && len(cfg.Display) > 0 && hasSiteItem && cv.Type == siteTy &&
+			len(cv.Bytes) == 24 && len(cv.Relocs) == 1 && cv.Relocs[0].Kind == types.RelocData && cv.Relocs[0].Offset == 0 {
+			file := consts.Get(cv.Relocs[0].Data).Bytes
+			n := types.LoadUint(cv.Bytes[8:], 8)
+			if n <= uint64(len(file)) {
+				sitePath(string(file[:n]))
+			}
+		}
 		for _, rl := range cv.Relocs {
 			switch rl.Kind {
 			case types.RelocData:
@@ -354,14 +456,20 @@ func walkPackConsts(u *Unit, p int, env Env, cfg Config, visit func(types.TypeID
 				op(&rv.B)
 				// A const read by value (constItem) or by address (&C:
 				// globalRef emits its storage here through constGlobal).
-				// A var global's own pack keys its value (the u.Globals
-				// loop), so only a ConstDecl is walked.
 				if rv.Kind == mir.RvFnRef && fnRef != nil {
 					fnRef(types.FnRef{Item: rv.Fn.Item, Args: b.GenericArgs[rv.Fn.Args.Start:rv.Fn.Args.End()]})
 				}
 				if rv.Kind == mir.RvConstRef || rv.Kind == mir.RvGlobalRef {
-					if d, ok := g.items.Get(rv.Item).Decl.(*types.ConstDecl); ok && d.HasValue {
-						walk(d.Value)
+					if globalRef != nil {
+						globalRef(rv.Item)
+					}
+					switch d := g.items.Get(rv.Item).Decl.(type) {
+					case *types.ConstDecl:
+						if d.HasValue {
+							walk(d.Value)
+						}
+					case *types.GlobalDecl:
+						ty(d.Type)
 					}
 				}
 			}
@@ -377,8 +485,12 @@ func walkPackConsts(u *Unit, p int, env Env, cfg Config, visit func(types.TypeID
 				walk(a.Const)
 				if a.Kind == mir.AsmSym {
 					g.asmSymTypes(a.Sym, ty)
-					if _, isFn := g.items.Get(a.Sym).Decl.(*types.FuncDecl); isFn && fnRef != nil {
-						fnRef(types.FnRef{Item: a.Sym})
+					if _, isFn := g.items.Get(a.Sym).Decl.(*types.FuncDecl); isFn {
+						if fnRef != nil {
+							fnRef(types.FnRef{Item: a.Sym})
+						}
+					} else if globalRef != nil {
+						globalRef(a.Sym)
 					}
 				}
 			}

@@ -15,6 +15,7 @@ package driver
 
 import (
 	"encoding/binary"
+	"runtime"
 	"sync"
 
 	"mk/internal/eval"
@@ -24,6 +25,89 @@ import (
 	"mk/internal/source"
 	"mk/internal/types"
 )
+
+// FuncEdges returns pre-recorded symbolic outgoing call edges for id when
+// available from a front-end interface hit (without decoding bodies).
+func (e *monoEnv) FuncEdges(id types.ItemID) ([]iface.CallEdge, bool) {
+	if id == types.NoItem || e.w.items == nil || e.w.sem5 == nil {
+		return nil, false
+	}
+	it := e.w.items.Get(id)
+	if it == nil {
+		return nil, false
+	}
+	if m := e.w.sem5.module(it.Module); m != nil && m.hit != nil {
+		if fr, ok := m.hit.funcRefs[it.Key]; ok && len(fr.Edges) > 0 {
+			return fr.Edges, true
+		}
+	}
+	return nil, false
+}
+
+// Prefetch decodes undecoded lazy function results from module cache hits in
+// parallel before mono's substitution workers inspect them. It waits on a local
+// WaitGroup so concurrent instance-limit walks and native builds never share
+// frontCache.preWG.
+func (e *monoEnv) Prefetch(ids []types.ItemID) {
+	fc := e.w.front
+	if fc == nil || len(ids) == 0 {
+		return
+	}
+	var es []*bodyEntry
+	e.w.sem5.mu.RLock()
+	for _, id := range ids {
+		be := e.w.sem5.bodies[id]
+		if be != nil && be.lazy != nil && !be.lazy.done.Load() {
+			es = append(es, be)
+		}
+	}
+	e.w.sem5.mu.RUnlock()
+	if len(es) == 0 {
+		return
+	}
+	if len(es) == 1 {
+		es[0].lazy.once.Do(es[0].lazy.decode)
+		return
+	}
+	workers := runtime.NumCPU()
+	if e.w.cfg.Jobs > 0 && e.w.cfg.Jobs < workers {
+		workers = e.w.cfg.Jobs
+	}
+	if workers <= 1 {
+		for _, be := range es {
+			be.lazy.once.Do(be.lazy.decode)
+		}
+		return
+	}
+	fc.preOnce.Do(func() { fc.preSem = make(chan struct{}, runtime.NumCPU()) })
+	chunks := min(workers, len(es))
+	chunkSize := (len(es) + chunks - 1) / chunks
+	var errs []*source.InternalError
+	var wg sync.WaitGroup
+	for start := 0; start < len(es); start += chunkSize {
+		end := min(start+chunkSize, len(es))
+		chunk := es[start:end]
+		idx := len(errs)
+		errs = append(errs, nil)
+		wg.Add(1)
+		go func(idx int, chunk []*bodyEntry) {
+			defer wg.Done()
+			errs[idx] = source.Guard("prefetch", source.Span{}, func() {
+				fc.preSem <- struct{}{}
+				defer func() { <-fc.preSem }()
+				for _, be := range chunk {
+					be.lazy.once.Do(be.lazy.decode)
+				}
+			})
+		}(idx, chunk)
+	}
+	wg.Wait()
+	for _, ie := range errs {
+		if ie != nil {
+			panic(ie)
+		}
+	}
+}
 
 // monoEnv is mono.Env over the session: the body store, check's layouts and
 // impl table, borrow's guard decisions. Every method is safe for concurrent
@@ -264,7 +348,8 @@ func callsSliceFn(items *types.Items, b *mir.Body) bool {
 // monoOptions are the build's mono.Options. Validate is on, as for lower
 // (the driver validates in dev and test builds of mk itself).
 func (w *world) monoOptions() mono.Options {
-	opt := mono.Options{Profile: w.cfg.Profile, Target: w.cfg.Target, Known: &w.sem5.known, Validate: true, LibcMode: w.libcBuild()}
+	opt := mono.Options{Profile: w.cfg.Profile, Target: w.cfg.Target, Known: &w.sem5.known, Validate: true, LibcMode: w.libcBuild(),
+		Jobs: w.cfg.Jobs, Debug: w.cfg.Debug}
 	w.lazyMonoOptions(&opt) // lazylink.go
 	return opt
 }

@@ -52,7 +52,7 @@ var DAG = []Edge{
 	{"pgo", []string{"source"}},
 	{"llvm", nil},
 	{"abi", []string{"types", "source"}},
-	{"mono", []string{"mir", "types", "iface", "diag", "fmtspec"}},
+	{"mono", []string{"mir", "types", "iface", "diag", "fmtspec", "source"}},
 	{"gen", []string{"eval", "syntax", "ast", "types", "mir", "diag", "source"}},
 	{"eval", []string{"mir", "types", "diag", "source"}},
 	{"borrow", []string{"mir", "types", "diag", "source"}},

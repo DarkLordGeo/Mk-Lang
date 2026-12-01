@@ -75,12 +75,34 @@ func TestPackFactsConfigFields(t *testing.T) {
 			cfg.Target = types.X86_64Linux
 		case "Profile":
 			cfg.Profile = types.Release
-		case "Main":
-			cfg.Main = types.ItemKey("main", "Wrapper")
 		case "PGO":
 			cfg.PGO = &pgo.Profile{}
-		case "Display":
-			cfg.Display = map[string]string{"lib_00000000": "lib"}
+		case "RootModule", "Main":
+			// Only packs defining RootModule.Main move when Main or RootModule changes.
+			if f.Name == "RootModule" {
+				cfg.RootModule = "mainx"
+			} else {
+				cfg.Main = types.ItemKey("main", "Wrapper")
+			}
+			if now, _ := pfHash(u, 0, e, cfg); now != h0 {
+				t.Errorf("Config.%s moved an unrelated pack without Main", f.Name)
+			}
+			continue
+		case "LibName", "Library", "Display":
+			// LibName only changes the support pack; Library only changes optimized packs
+			// with import hints; Display only changes packs containing a matching std.rt.Site.
+			switch f.Name {
+			case "LibName":
+				cfg.LibName = "mylib"
+			case "Library":
+				cfg.Library = true
+			case "Display":
+				cfg.Display = map[string]string{"lib_00000000": "lib"}
+			}
+			if now, _ := pfHash(u, 0, e, cfg); now != h0 {
+				t.Errorf("Config.%s moved an unaffected pack", f.Name)
+			}
+			continue
 		case "Lazy":
 			// Read only at a dl.Present call (presentFacts), which pfUnit
 			// has none of: no pack moves. internal/driver's

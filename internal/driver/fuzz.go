@@ -318,7 +318,7 @@ func counted[N int | uint64](n N, noun string) string {
 // testFileText is the text of the source file holding test tc's block.
 func (s *Session) testFileText(tc testCase) string {
 	if f := s.w.sm.File(s.w.items.Get(tc.item).Span.File); f != nil {
-		return f.Text
+		return f.Contents()
 	}
 	return ""
 }

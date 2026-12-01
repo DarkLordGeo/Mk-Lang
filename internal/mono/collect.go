@@ -6,27 +6,31 @@
 // instance body makes (callReq, asmSymReqs, constArgOf), with the E0708
 // limits of limit.go.
 //
-// How: the worklist runs level by level in key order on one goroutine, and
-// a node's parent is chosen by (caller key, request order), so the result
-// does not depend on GOMAXPROCS.
+// How: the worklist runs level by level in key order. Within each level, MIR
+// substitution runs across bounded guarded worker goroutines while literal
+// canonicalization, IoReads, and request merges execute sequentially in key
+// order so the result does not depend on GOMAXPROCS.
 
 package mono
 
 import (
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 
 	"mk/internal/diag"
 	"mk/internal/mir"
+	"mk/internal/source"
 	"mk/internal/types"
 )
 
 // Collect collects the instances roots reach and builds their bodies.
 // Diagnostics are E0708 only; any other failure is an ICE. A root whose
 // function has a const value parameter is skipped: it has instances only at
-// the constants its callers pass. Deterministic whatever GOMAXPROCS: the
-// worklist runs level by level in key order, on one goroutine (mono cannot
-// start a guarded goroutine without source.Guard).
+// the constants its callers pass. Deterministic whatever GOMAXPROCS: substitution
+// within each level is parallelized across guarded workers while canonicalization
+// and request merges run in key order.
 func Collect(env Env, roots []Root, opt Options) (*Instances, []*diag.Diagnostic) {
 	c := &collector{env: env, opt: opt.withDefaults(), index: map[string]int{}, plainIndex: map[types.ItemID]int{}, lits: newLiterals(env)}
 	c.tasksInit()
@@ -150,12 +154,54 @@ type pend struct {
 // (deadio.go), merged in that order.
 func (c *collector) drain(level []int) {
 	for len(level) > 0 {
-		var reqs []pend
+		active := make([]int, 0, len(level))
 		for _, i := range level {
 			if c.nodes[c.nodes[i].root].stopped {
 				continue // its root reported: that root's collection stopped after that level
 			}
-			for _, r := range c.build(i) {
+			active = append(active, i)
+		}
+		if len(active) == 0 {
+			break
+		}
+		c.prefetchLevel(active)
+
+		results := make([]buildResult, len(active))
+		workers := min(c.opt.Jobs, len(active))
+		if workers > 1 {
+			var nextSlot atomic.Int64
+			errs := make([]*source.InternalError, workers)
+			var wg sync.WaitGroup
+			for w := range workers {
+				wg.Add(1)
+				go func(w int) {
+					defer wg.Done()
+					errs[w] = source.Guard("mono worker", source.Span{}, func() {
+						for {
+							slot := int(nextSlot.Add(1)) - 1
+							if slot >= len(active) {
+								return
+							}
+							results[slot] = c.prepareInstance(active[slot])
+						}
+					})
+				}(w)
+			}
+			wg.Wait()
+			for _, ie := range errs {
+				if ie != nil {
+					panic(ie)
+				}
+			}
+		} else {
+			for slot, i := range active {
+				results[slot] = c.prepareInstance(i)
+			}
+		}
+
+		var reqs []pend
+		for slot, i := range active {
+			for _, r := range c.commitInstance(i, results[slot]) {
 				reqs = append(reqs, pend{i, r})
 			}
 			reqs = append(reqs, c.io.activated...)
@@ -169,6 +215,39 @@ func (c *collector) drain(level []int) {
 		}
 		c.sortLevel(next)
 		level = next
+	}
+}
+
+func (c *collector) prefetchLevel(active []int) {
+	pf, ok := c.env.(Prefetcher)
+	if !ok {
+		return
+	}
+	ep, hasEdges := c.env.(EdgeProvider)
+	items := c.env.Items()
+	seen := make(map[types.ItemID]bool, len(active)*2)
+	var todo []types.ItemID
+	add := func(id types.ItemID) {
+		if id != types.NoItem && !seen[id] {
+			seen[id] = true
+			todo = append(todo, id)
+		}
+	}
+	for _, i := range active {
+		id := c.nodes[i].inst.Item
+		add(id)
+		if hasEdges {
+			if edges, ok := ep.FuncEdges(id); ok {
+				for _, ed := range edges {
+					if tid, found := items.ByKey(ed.Target); found {
+						add(tid)
+					}
+				}
+			}
+		}
+	}
+	if len(todo) > 0 {
+		pf.Prefetch(todo)
 	}
 }
 
@@ -240,31 +319,62 @@ func (c *collector) merge(caller int, r request) int {
 	return j
 }
 
-// build makes node i's instance body and returns its requests in body
-// order.
-func (c *collector) build(i int) []request {
+type buildResult struct {
+	owner    types.ModuleID
+	name     string
+	symbol   string
+	gb       *mir.Body
+	body     *mir.Body
+	fmtProbs []fmtProblem
+}
+
+func (c *collector) prepareInstance(i int) buildResult {
+	n := c.nodes[i]
+	in := n.inst
+	it := c.env.Items().Get(in.Item)
+	name := nameOf(c.env, in.Item, in.Args)
+	if len(n.extra) > 0 {
+		name += cpuSuffix(n.extra)
+	}
+	symbol := symbolOf(c.env, in.Item, in.Key, in.Args)
+	gb := c.env.Body(in.Item)
+	body, probs := instantiate(c.env, in.Item, in.Args, c.opt, nil)
+	return buildResult{
+		owner:    it.Module,
+		name:     name,
+		symbol:   symbol,
+		gb:       gb,
+		body:     body,
+		fmtProbs: probs,
+	}
+}
+
+func (c *collector) commitInstance(i int, res buildResult) []request {
 	n := c.nodes[i]
 	n.built = true
 	in := &n.inst
-	it := c.env.Items().Get(in.Item)
-	in.Owner = it.Module
-	in.Name = nameOf(c.env, in.Item, in.Args)
-	if len(n.extra) > 0 {
-		in.Name += cpuSuffix(n.extra)
-	}
-	in.Symbol = symbolOf(c.env, in.Item, in.Key, in.Args)
-	c.noteFolded(i, c.env.Body(in.Item))
-	var probs []fmtProblem
-	in.Body, probs = instantiate(c.env, in.Item, in.Args, c.opt, c.lits)
-	for _, p := range probs {
+	in.Owner = res.owner
+	in.Name = res.name
+	in.Symbol = res.symbol
+	c.noteFolded(i, res.gb)
+	in.Body = res.body
+	for _, p := range res.fmtProbs {
 		c.formatProblem(i, p)
 	}
 	if in.Body == nil {
 		return c.lazyReqs(in)
 	}
+	if c.lits != nil {
+		bl := &builder{env: c.env, tab: c.env.Table(), opt: c.opt, item: in.Item, gb: res.gb, lits: c.lits}
+		if in.Body == res.gb && bl.canonLiterals(res.gb, false) {
+			in.Body = cloneBody(res.gb)
+		}
+		bl.canonLiterals(in.Body, true)
+	}
 	c.asmRegisters(i) // E1104
 	c.generalRegs(i)  // E1108
-	in.Generics = VisibleGenerics(c.env.Body(in.Item))
+	in.Generics = VisibleGenerics(res.gb)
+	in.Ops = 0
 	for bi := range in.Body.Blocks {
 		in.Ops += uint32(len(in.Body.Blocks[bi].Stmts)) + 1
 	}
@@ -274,6 +384,12 @@ func (c *collector) build(i int) []request {
 	c.cur = i
 	c.ioReads(in.Body)
 	return c.scan(in.Body)
+}
+
+// build makes node i's instance body and returns its requests in body
+// order.
+func (c *collector) build(i int) []request {
+	return c.commitInstance(i, c.prepareInstance(i))
 }
 
 // lazyReqs are the requests of a bodiless instance: for an extern the build
@@ -306,6 +422,7 @@ func (c *collector) finish() *Instances {
 	for i := range out.List {
 		out.index[out.List[i].Key.Text] = i
 	}
+	c.polymorphize(out)
 	return out
 }
 

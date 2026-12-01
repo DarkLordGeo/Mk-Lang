@@ -107,6 +107,8 @@ type frontCache struct {
 	deferWrites bool
 	writeWG     sync.WaitGroup
 	writeDelay  time.Duration // TestHooks.StoreWritesDelay
+	srcManOnce  sync.Once
+	srcMan      *statCache
 }
 
 // frontHit is what a module hit loaded, kept until stages 5 to 7 would
@@ -114,6 +116,9 @@ type frontCache struct {
 type frontHit struct {
 	ifc    *iface.Interface
 	bodies map[types.ItemID]*bodyEntry
+	// funcRefs indexes ifc.Funcs by item key so prekey and mono can inspect
+	// precomputed SmallFn, ValueFn, and outgoing call edges without decoding bodies.
+	funcRefs map[types.Key]iface.FuncRef
 	// lazy are the bodies' entries in the record's order, for the walk's
 	// prefetch (prefetchWalked): a hit's results are decoded only when a
 	// stage reads them, never all of them on every build.
@@ -307,7 +312,7 @@ func closureFileHash(m *modNode) func(path string) (source.Hash, bool) {
 		for _, d := range append([]*modNode{m}, closure(m)...) {
 			for _, f := range d.files {
 				if f.src != nil && f.src.Path == path {
-					return source.HashBytes(fileReadDomain, []byte(f.src.Text)), true
+					return source.HashBytes(fileReadDomain, []byte(f.src.Contents())), true
 				}
 			}
 		}
@@ -561,7 +566,14 @@ func (fc *frontCache) load(w *world, m *modNode, entry source.Hash) bool {
 	for _, f := range ifc.Funcs {
 		itemOf[f.Entry] = f.Item
 	}
-	hit := &frontHit{ifc: ifc, bodies: map[types.ItemID]*bodyEntry{}}
+	hit := &frontHit{
+		ifc:      ifc,
+		bodies:   map[types.ItemID]*bodyEntry{},
+		funcRefs: make(map[types.Key]iface.FuncRef, len(ifc.Funcs)),
+	}
+	for _, fr := range ifc.Funcs {
+		hit.funcRefs[fr.Item] = fr
+	}
 	lazy := make([]*bodyEntry, 0, len(funcs))
 	for i, b := range funcs {
 		k, ok := itemOf[refs[i].key]
@@ -814,7 +826,11 @@ func (b *build) storeEntries(m *modNode, items []types.ItemID, shapes []iface.Sh
 				// Loaded from its own entry this build: the frame names it.
 				refs = append(refs, u.entry)
 				keys = append(keys, u.entry.key)
-				ifc.Funcs = append(ifc.Funcs, iface.FuncRef{Item: it.Key, Entry: u.entry.key})
+				facts, edges := u.facts, u.edges
+				if !facts.Has && e.mir != nil {
+					facts, edges = w.funcFacts(it, e.mir)
+				}
+				ifc.Funcs = append(ifc.Funcs, iface.FuncRef{Item: it.Key, Entry: u.entry.key, Facts: facts, Edges: edges})
 				if p, ok := b.funcPrefix(m, it); ok {
 					current = append(current, p)
 				}
@@ -826,19 +842,21 @@ func (b *build) storeEntries(m *modNode, items []types.ItemID, shapes []iface.Sh
 					computed = append(computed, len(refs))
 					refs = append(refs, funcRef{key: k})
 					keys = append(keys, k)
-					ifc.Funcs = append(ifc.Funcs, iface.FuncRef{Item: it.Key, Entry: k})
+					ifc.Funcs = append(ifc.Funcs, iface.FuncRef{Item: it.Key, Entry: k, Facts: u.facts, Edges: u.edges})
 					current = append(current, p)
 					continue
 				}
 			}
-			r := &iface.FuncResult{Item: it.Key, Accept: e.state == eval.BodyReady, Body: e.mir, Borrow: encodeFlow(w, it, e)}
+			facts, edges := w.funcFacts(it, e.mir)
+			r := &iface.FuncResult{Item: it.Key, Accept: e.state == eval.BodyReady, Body: e.mir, Borrow: encodeFlow(w, it, e),
+				Facts: facts, Edges: edges}
 			fb := iface.EncodeFuncResult(fc.env, s.hash, r)
 			k := funcEntryKey(ifKey, it.Key)
 			outs = append(outs, fres{key: k, bytes: fb})
 			computed = append(computed, len(refs))
 			refs = append(refs, funcRef{key: k})
 			keys = append(keys, k)
-			ifc.Funcs = append(ifc.Funcs, iface.FuncRef{Item: it.Key, Entry: k})
+			ifc.Funcs = append(ifc.Funcs, iface.FuncRef{Item: it.Key, Entry: k, Facts: facts, Edges: edges})
 		}
 		rec = iface.EncodeInterface(fc.env, s.hash, ifc)
 		if len(ltypes) > 0 {
@@ -1133,59 +1151,4 @@ func (b *build) ownInstance(m *modNode, t types.TypeID) bool {
 		walk(a.Type)
 	}
 	return ok && (own || !foreign)
-}
-
-// funcEntryKey is the payload key of one function result stored with an
-// interface: a function of the interface's key and the item's key, so the
-// payload under a key is determined by the key.
-func funcEntryKey(ifKey source.Hash, item types.Key) source.Hash {
-	h := source.NewHasher("mk.driver.fres.v1")
-	h.Hash(ifKey)
-	h.String(item.String())
-	return h.Sum()
-}
-
-// encodeFlow writes the driver's part of a body entry: the state, whether
-// stage 7 accepted it, and the onerr guard decisions. borrow.EncodeFacts
-// exists, but the guard decisions are all a later stage reads of
-// borrow.Facts (flowCheck), so the driver stores them and not the facts they
-// are derived from.
-func encodeFlow(w *world, it *types.Item, e *bodyEntry) []byte {
-	var enc iface.Encoder
-	enc.Uvarint(uint64(e.state))
-	enc.Bool(e.flowed)
-	enc.Bool(e.onerr != nil)
-	enc.Uvarint(uint64(len(e.onerr)))
-	for _, r := range e.onerr {
-		enc.Bool(r)
-	}
-	if canCacheBodyHash(w, it, e) {
-		enc.Bool(true)
-		enc.Hash(w.sem5.hash.Body(e.mir))
-	} else {
-		enc.Bool(false)
-	}
-	return enc.Out()
-}
-
-func decodeFlow(b []byte) (*bodyEntry, error) {
-	d := iface.NewDecoder(b)
-	e := &bodyEntry{state: eval.BodyState(d.U8())}
-	e.flowed = d.Bool()
-	has := d.Bool()
-	n := d.Count(1)
-	if has {
-		e.onerr = make([]bool, n)
-		for i := range e.onerr {
-			e.onerr[i] = d.Bool()
-		}
-	}
-	if d.Bool() {
-		e.bodyHash = d.Hash()
-		e.hasBodyHash = true
-	}
-	if err := d.Done(); err != nil {
-		return nil, fmt.Errorf("flow facts: %w", err)
-	}
-	return e, nil
 }

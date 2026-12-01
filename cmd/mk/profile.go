@@ -61,3 +61,19 @@ func backendFlag(cfg *driver.Config, v string, stderr io.Writer) bool {
 		return false
 	}
 }
+
+// ltoFlag applies --lto=on|off to cfg ("" keeps ThinLTO enabled for
+// optimized builds).
+func ltoFlag(cfg *driver.Config, v string, stderr io.Writer) bool {
+	switch v {
+	case "", "on":
+		cfg.LTOOff = false
+		return true
+	case "off":
+		cfg.LTOOff = true
+		return true
+	default:
+		fmt.Fprintf(stderr, "mk: unknown --lto %q (on or off)\n", v)
+		return false
+	}
+}

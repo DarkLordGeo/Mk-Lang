@@ -56,7 +56,7 @@ func addManifestFixes(b *build, in *source.Interner, ds []*diag.Diagnostic) {
 						continue
 					}
 					if c := pkgCallAt(f.ast, in, d, mf.Struct); c != nil && len(c.Args) > 0 {
-						at, text := fieldInsert(f.src.Text, c.Args[len(c.Args)-1].Span(), mf.Text)
+						at, text := fieldInsert(f.src.Contents(), c.Args[len(c.Args)-1].Span(), mf.Text)
 						d.Fix(diag.Fix{Class: diag.Proven, Edits: []diag.Edit{{Span: source.Span{File: d.At.File, Start: at, End: at}, Text: text}},
 							Why: mf.Why})
 					}

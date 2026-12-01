@@ -25,11 +25,14 @@
 package driver
 
 import (
+	"fmt"
 	"slices"
 
 	"mk/internal/cache"
+	"mk/internal/eval"
 	"mk/internal/iface"
 	"mk/internal/source"
+	"mk/internal/types"
 )
 
 // funcRef locates one function result: the bundle entry it is in and its
@@ -304,4 +307,59 @@ func (fc *frontCache) updateFuncIndex(m *modNode, current []source.Hash, adds []
 		}
 	}
 	_ = fc.st.Put(cache.KindManifest, fc.funcIndexKey(m.path), encodeFuncIndex(nx))
+}
+
+// funcEntryKey is the payload key of one function result stored with an
+// interface: a function of the interface's key and the item's key, so the
+// payload under a key is determined by the key.
+func funcEntryKey(ifKey source.Hash, item types.Key) source.Hash {
+	h := source.NewHasher("mk.driver.fres.v1")
+	h.Hash(ifKey)
+	h.String(item.String())
+	return h.Sum()
+}
+
+// encodeFlow writes the driver's part of a body entry: the state, whether
+// stage 7 accepted it, and the onerr guard decisions. borrow.EncodeFacts
+// exists, but the guard decisions are all a later stage reads of
+// borrow.Facts (flowCheck), so the driver stores them and not the facts they
+// are derived from.
+func encodeFlow(w *world, it *types.Item, e *bodyEntry) []byte {
+	var enc iface.Encoder
+	enc.Uvarint(uint64(e.state))
+	enc.Bool(e.flowed)
+	enc.Bool(e.onerr != nil)
+	enc.Uvarint(uint64(len(e.onerr)))
+	for _, r := range e.onerr {
+		enc.Bool(r)
+	}
+	if canCacheBodyHash(w, it, e) {
+		enc.Bool(true)
+		enc.Hash(w.sem5.hash.Body(e.mir))
+	} else {
+		enc.Bool(false)
+	}
+	return enc.Out()
+}
+
+func decodeFlow(b []byte) (*bodyEntry, error) {
+	d := iface.NewDecoder(b)
+	e := &bodyEntry{state: eval.BodyState(d.U8())}
+	e.flowed = d.Bool()
+	has := d.Bool()
+	n := d.Count(1)
+	if has {
+		e.onerr = make([]bool, n)
+		for i := range e.onerr {
+			e.onerr[i] = d.Bool()
+		}
+	}
+	if d.Bool() {
+		e.bodyHash = d.Hash()
+		e.hasBodyHash = true
+	}
+	if err := d.Done(); err != nil {
+		return nil, fmt.Errorf("flow facts: %w", err)
+	}
+	return e, nil
 }

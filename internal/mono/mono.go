@@ -22,10 +22,24 @@
 package mono
 
 import (
+	"runtime"
+
 	"mk/internal/iface"
 	"mk/internal/mir"
 	"mk/internal/types"
 )
+
+// EdgeProvider is optionally implemented by Env to expose pre-recorded symbolic
+// outgoing call edges (for example from .mki function facts) for prefetching.
+type EdgeProvider interface {
+	FuncEdges(types.ItemID) ([]iface.CallEdge, bool)
+}
+
+// Prefetcher is optionally implemented by Env to warm lazy function bodies in
+// parallel before a level's MIR substitutions consume them.
+type Prefetcher interface {
+	Prefetch([]types.ItemID)
+}
 
 // Env is what mono reads; the driver implements it over check, lower, borrow,
 // iface and the cache. Every method is safe for concurrent use.
@@ -133,6 +147,12 @@ type Options struct {
 	// none of them. Nil binds nothing lazily.
 	LazySyms    map[string]bool
 	LazyRuntime []types.ItemID
+	// Jobs bounds worker goroutines for parallel per-level MIR substitution.
+	// Zero defaults to min(GOMAXPROCS, 8); 1 runs sequentially.
+	Jobs int
+	// Debug preserves distinct per-instance codegen bodies for full debug info
+	// (--debug), disabling body sharing across polymorphic instances.
+	Debug bool
 }
 
 func (o Options) withDefaults() Options {
@@ -144,6 +164,12 @@ func (o Options) withDefaults() Options {
 	}
 	if o.PackOps <= 0 {
 		o.PackOps = DefaultPackOps
+	}
+	if o.Jobs <= 0 {
+		o.Jobs = min(runtime.GOMAXPROCS(0), 8)
+		if o.Jobs < 1 {
+			o.Jobs = 1
+		}
 	}
 	return o
 }
@@ -193,6 +219,9 @@ type Instance struct {
 	// Ops is statements plus terminators of Body.
 	Ops   uint32
 	Depth uint32
+	// ShareOf, when > 0, is the 1-based Instances.List index of the canonical
+	// instance whose compiled body this instance shares in codegen (0 = own body).
+	ShareOf int
 }
 
 // Key is the nominal instance identity. Hash is iface.Hasher.InstanceName(

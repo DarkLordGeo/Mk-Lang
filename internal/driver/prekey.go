@@ -1,10 +1,9 @@
 // Why: a warm or edit build should generate IR only for the packs whose
 // inputs changed; keying a pack by its IR means generating the IR first.
 //
-// What: the pack key before emission: preKeys and prekeysFor, unitDigest
-// (the part every pack reads), packWorld (the deep layout parts of pack
-// keys), the memo entries (memoGet, memoPut, memoVerify) and PackEvent for
-// tests.
+// What: the pack key before emission: preKeys and prekeysFor, packWorld (the
+// deep layout parts of pack keys), localized callee/global ref hashing, the
+// memo entries (memoGet, memoPut, memoVerify), and PackEvent for tests.
 //
 // How: a pack whose pre-emission key names a stored object is not
 // generated at all. The object store stays keyed by the IR (objKey); a
@@ -35,127 +34,57 @@ import (
 type preKeys struct {
 	w     *world
 	tools *toolchain.Tools
-	unit  source.Hash // unitDigest
 	world *packWorld
 }
 
 // prekeysFor is the bin's pre-emission key state, or nil when every pack
 // must be emitted: no store or no build ID (nothing to look up), no front
-// cache context, --emit-ll or the OnLL hook (they want every pack's IR), or
-// an ICE while digesting the unit. Under MK_CACHE_VERIFY the keys are formed
-// and every pack is emitted, so the memo is checked against the IR
-// (emitPacks).
+// cache context, --emit-ll or the OnLL hook (they want every pack's IR).
+// Under MK_CACHE_VERIFY the keys are formed and every pack is emitted, so
+// the memo is checked against the IR (emitPacks).
 func (w *world) prekeysFor(u *codegen.Unit, tools *toolchain.Tools, st *cache.Store, llDir string) *preKeys {
 	if st == nil || w.buildID().IsZero() || w.front == nil || w.sem5 == nil || llDir != "" || w.cfg.TestHooks.OnLL != nil {
 		return nil
 	}
-	pk := &preKeys{w: w, tools: tools, world: newPackWorld(w)}
-	if ie := source.Guard("pack keys", source.Span{}, func() { pk.unit = w.unitDigestInto(u, pk.world.decls) }); ie != nil {
-		return nil
-	}
-	return pk
+	return &preKeys{w: w, tools: tools, world: newPackWorld(w)}
 }
 
-// unitDigest is the part of every pack's key that reads the whole unit:
-// per Func in unit order its symbol, key, item key, whether it has a body,
-// AddrTaken, Spawned and Local, and, for an item outside std, its
-// mk.decl.v1 hash (signature, cpu clause, naked, extern: what a call or
-// declare of it prints); per Global its key, declaration, type and value.
-// A std item's declaration is in the front cache's context instead (the
-// build ID with an embedded std, every std file's hash under MK_STD). So
-// an edit that adds or removes an instance, or changes a flag of one,
-// misses every pack; an edit of one body keeps the others.
-func (w *world) unitDigest(u *codegen.Unit) source.Hash {
-	return w.unitDigestInto(u, map[types.ItemID]source.Hash{})
+// funcFacts computes precomputed .mki function facts and symbolic edges from b.
+func (w *world) funcFacts(it *types.Item, b *mir.Body) (iface.FuncFacts, []iface.CallEdge) {
+	if b == nil {
+		return iface.FuncFacts{}, nil
+	}
+	naked := false
+	if it != nil {
+		if fd, ok := it.Decl.(*types.FuncDecl); ok {
+			naked = fd.Naked
+		}
+	}
+	return iface.ComputeFuncFacts(w.items, w.tab.Consts(), b, naked)
 }
 
-func (w *world) unitDigestInto(u *codegen.Unit, decls map[types.ItemID]source.Hash) source.Hash {
-	hs := w.sem5.hash
-	// Precompute Decl hashes for non-std functions in parallel on large units
-	// so unitDigestInto does not serialize thousands of SHA-256 calls on 1 core.
-	var parDecls []source.Hash
-	var parIsStd []bool
-	if len(u.Funcs) >= 128 && w.cfg.Jobs > 1 {
-		parDecls = make([]source.Hash, len(u.Funcs))
-		parIsStd = make([]bool, len(u.Funcs))
-		const chunk = 64
-		chunks := (len(u.Funcs) + chunk - 1) / chunk
-		if faults := w.parallel(chunks, func(int) string { return "unit decls" }, func(c int) {
-			lo := c * chunk
-			hi := min(lo+chunk, len(u.Funcs))
-			for i := lo; i < hi; i++ {
-				it := w.items.Get(u.Funcs[i].Item)
-				if isStdPath(w.items.Module(it.Module).Path) {
-					parIsStd[i] = true
-					continue
-				}
-				parDecls[i] = hs.Decl(it)
+// mkiFuncInfo returns precomputed FuncFacts and symbolic outgoing edges for item
+// id from its cached .mki interface or live lowered body.
+func (w *world) mkiFuncInfo(id types.ItemID) (iface.FuncFacts, []iface.CallEdge, bool) {
+	if id == types.NoItem || w.items == nil {
+		return iface.FuncFacts{}, nil, false
+	}
+	it := w.items.Get(id)
+	if it == nil {
+		return iface.FuncFacts{}, nil, false
+	}
+	if w.sem5 != nil {
+		if m := w.sem5.module(it.Module); m != nil && m.hit != nil {
+			if fr, ok := m.hit.funcRefs[it.Key]; ok && fr.Facts.Has {
+				return fr.Facts, fr.Edges, true
 			}
-		}); len(faults) > 0 {
-			source.ICEf(source.Span{}, "prekey unitDigestInto: %s", faults[0].Message)
+		}
+		if e := w.sem5.body(id); e != nil && e.mir != nil {
+			facts, edges := w.funcFacts(it, e.mir)
+			return facts, edges, facts.Has
 		}
 	}
-	h := source.NewHasher("mk.driver.prekey.unit.v1")
-	h.Uvarint(uint64(len(u.Funcs)))
-	for i := range u.Funcs {
-		f := &u.Funcs[i]
-		it := w.items.Get(f.Item)
-		h.String(f.Symbol)
-		h.String(f.Key)
-		h.String(it.Key.String())
-		h.Bool(f.Body == nil)
-		h.Bool(f.AddrTaken)
-		h.Bool(f.Spawned)
-		h.Bool(f.Local)
-		if parDecls != nil {
-			if parIsStd[i] {
-				h.Bool(false)
-				continue
-			}
-			d := parDecls[i]
-			decls[f.Item] = d
-			h.Bool(true)
-			h.Hash(d)
-			continue
-		}
-		if isStdPath(w.items.Module(it.Module).Path) {
-			h.Bool(false)
-			continue
-		}
-		d, ok := decls[f.Item]
-		if !ok {
-			d = hs.Decl(it)
-			decls[f.Item] = d
-		}
-		h.Bool(true)
-		h.Hash(d)
-	}
-	h.Uvarint(uint64(len(u.Globals)))
-	for _, gl := range u.Globals {
-		it := w.items.Get(gl.Item)
-		h.String(it.Key.String())
-		d, ok := decls[gl.Item]
-		if !ok {
-			d = hs.Decl(it)
-			decls[gl.Item] = d
-		}
-		h.Hash(d)
-		switch d := it.Decl.(type) {
-		case *types.GlobalDecl:
-			h.Hash(hs.Type(d.Type))
-			h.Bool(d.HasValue)
-			if d.HasValue {
-				h.Hash(hs.Const(d.Value))
-			}
-		case *types.ConstDecl:
-			h.Hash(hs.Type(d.Type))
-			h.Bool(d.HasValue)
-			if d.HasValue {
-				h.Hash(hs.Const(d.Value))
-			}
-		}
-	}
-	return h.Sum()
+	return iface.FuncFacts{}, nil, false
 }
 
 // isStdPath reports whether a module path is std's.
@@ -163,17 +92,17 @@ func isStdPath(p string) bool { return p == "std" || strings.HasPrefix(p, "std."
 
 // key is pack i's pre-emission key, false when it has none (codegen's
 // PackFacts refuses the configuration, or an ICE while hashing: the pack
-// is then emitted, never wrongly hit). It is the object key's options
-// (build ID, toolchain, triple, CPU, -O level, -flto), the front cache's
-// context, the unit digest, codegen's PackFacts, each member's
-// InstanceContentHash over packWorld's layouts, and packWorld's layout of
-// every type codegen.PackConstTypes reports.
+// is then emitted, never wrongly hit). It scopes inputs strictly to pack i:
+// object job options, front context, codegen.PackFacts, pack i's own members
+// and globals, the declarations, flags, and precomputed .mki SmallFn/ValueFn
+// facts of callees and globals referenced by pack i, each member's
+// InstanceContentHash, and packWorld's deep layouts of pack i's consts.
 func (pk *preKeys) key(u *codegen.Unit, i int, cfg codegen.Config, job toolchain.CompileJob) (source.Hash, bool) {
 	w := pk.w
 	var out source.Hash
 	ok := false
 	ie := source.Guard("pack key", source.Span{}, func() {
-		h := source.NewHasher("mk.driver.prekey.v1")
+		h := source.NewHasher("mk.driver.prekey.v2")
 		h.Hash(w.buildID())
 		h.Hash(pk.tools.Identity())
 		h.String(job.Triple)
@@ -187,10 +116,111 @@ func (pk *preKeys) key(u *codegen.Unit, i int, cfg codegen.Config, job toolchain
 			h.Uvarint(uint64(w.cfg.Backend))
 		}
 		h.Hash(w.front.ctx)
-		h.Hash(pk.unit)
 		if !codegen.PackFacts(u, i, cgEnv{w}, cfg, h) {
 			return
 		}
+		type fnVisitKey struct {
+			fi   int
+			item types.ItemID
+			args source.Hash
+		}
+		type globalVisitKey struct {
+			item types.ItemID
+			own  bool
+		}
+		seenFn := map[fnVisitKey]bool{}
+		seenGlobal := map[globalVisitKey]bool{}
+		hashArgs := func(args []types.GenericArg) {
+			if len(args) == 0 {
+				return
+			}
+			h.Hash(w.sem5.hash.GenericArgs(args))
+			for _, a := range args {
+				if !a.IsConst {
+					part, _ := pk.world.LayoutPart(a.Type, types.NoItem)
+					h.Hash(part)
+				} else if a.Const.Kind == types.CASizeOf {
+					part, _ := pk.world.LayoutPart(a.Const.Type, types.NoItem)
+					h.Hash(part)
+				}
+			}
+		}
+		codegen.PackRefs(u, i, cgEnv{w}, cfg, func(fi int, ref types.FnRef) {
+			var ah source.Hash
+			if len(ref.Args) > 0 {
+				ah = w.sem5.hash.GenericArgs(ref.Args)
+			}
+			vk := fnVisitKey{fi: fi, item: ref.Item, args: ah}
+			if seenFn[vk] {
+				return
+			}
+			seenFn[vk] = true
+			it := w.items.Get(ref.Item)
+			h.String(it.Key.String())
+			h.Hash(pk.world.DeclHash(it))
+			hashArgs(ref.Args)
+			facts, _, hasFacts := w.mkiFuncInfo(ref.Item)
+			if !hasFacts && fi >= 0 && u.Funcs[fi].Body != nil {
+				facts, _ = w.funcFacts(w.items.Get(u.Funcs[fi].Item), u.Funcs[fi].Body)
+				hasFacts = facts.Has
+			}
+			h.Bool(hasFacts)
+			if hasFacts {
+				if cfg.Profile.Optimized() {
+					h.Bool(facts.SmallFn)
+					h.Uvarint(uint64(facts.BodyOps))
+					h.Bool(facts.HasLoops)
+					h.Bool(facts.HasAsms)
+				}
+				h.Bool(facts.ValueFn)
+				h.Bool(facts.HasTailCall)
+				h.Uvarint(facts.TailForwards)
+				h.Uvarint(facts.NonVarParams)
+			}
+			h.Bool(fi >= 0)
+			if fi >= 0 {
+				f := &u.Funcs[fi]
+				h.String(f.Symbol)
+				h.String(f.Key)
+				h.Bool(f.Body == nil)
+				h.Bool(f.AddrTaken)
+				h.Bool(f.Spawned)
+				h.Bool(f.Local)
+				if f.Item != ref.Item {
+					fit := w.items.Get(f.Item)
+					h.String(fit.Key.String())
+					h.Hash(pk.world.DeclHash(fit))
+					hashArgs(f.Args)
+				}
+			}
+		}, func(item types.ItemID, own bool) {
+			gk := globalVisitKey{item: item, own: own}
+			if seenGlobal[gk] {
+				return
+			}
+			seenGlobal[gk] = true
+			it := w.items.Get(item)
+			h.String(it.Key.String())
+			h.Hash(pk.world.DeclHash(it))
+			switch d := it.Decl.(type) {
+			case *types.GlobalDecl:
+				part, _ := pk.world.LayoutPart(d.Type, types.NoItem)
+				h.Hash(part)
+				if own {
+					h.Bool(d.HasValue)
+					if d.HasValue {
+						h.Hash(w.sem5.hash.Const(d.Value))
+					}
+				}
+			case *types.ConstDecl:
+				part, _ := pk.world.LayoutPart(d.Type, types.NoItem)
+				h.Hash(part)
+				h.Bool(d.HasValue)
+				if d.HasValue {
+					h.Hash(w.sem5.hash.Const(d.Value))
+				}
+			}
+		})
 		for _, fi := range u.Packs[i] {
 			b := u.Funcs[fi].Body
 			if b == nil {

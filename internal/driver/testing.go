@@ -93,10 +93,14 @@ func (s *Session) selectTest(tc testCase, opt TestOptions) bool {
 func (s *Session) testText(tc testCase) string {
 	sp := s.w.items.Get(tc.item).Span
 	f := s.w.sm.File(sp.File)
-	if f == nil || int(sp.Start) > len(f.Text) {
+	if f == nil {
 		return ""
 	}
-	return blockText(f.Text[sp.Start:])
+	text := f.Contents()
+	if int(sp.Start) > len(text) {
+		return ""
+	}
+	return blockText(text[sp.Start:])
 }
 
 // blockText is t up to the brace that closes its first brace, or all of t.

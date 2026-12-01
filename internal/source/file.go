@@ -17,6 +17,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 )
 
 // MaxFileSize is the largest normalized text a File may hold, in bytes, so every
@@ -55,7 +56,8 @@ type File struct {
 	// and unique within the SourceMap. Diagnostics print it and sort by it.
 	Path string
 	// Text is the normalized text (see Normalize). Every offset of this file is
-	// a byte offset into Text, and len(Text) <= MaxFileSize.
+	// a byte offset into Text, and len(Text) <= MaxFileSize. For lazily added
+	// files, call Contents() or Ensure() before reading Text directly.
 	Text string
 	// Hash is the stable hash of Text under the domain "mk.file.v1": the file's
 	// content identity for the cache. It does not depend on Path or ID.
@@ -63,32 +65,83 @@ type File struct {
 	// lineStarts[0] == 0 and lineStarts[i] is the offset just after the i-th
 	// '\n'. A file ending in '\n' therefore has an empty last line.
 	lineStarts []uint32
+
+	lazyOnce sync.Once
+	loadFn   func() ([]byte, error)
+	loaded   atomic.Bool
 }
 
-// newFile builds the line table and hash of already normalized text.
-func newFile(path, text string) *File {
+func computeLineStarts(text string) []uint32 {
 	ls := make([]uint32, 1, 1+strings.Count(text, "\n"))
 	for i := 0; i < len(text); i++ {
 		if text[i] == '\n' {
 			ls = append(ls, uint32(i+1))
 		}
 	}
+	return ls
+}
+
+// newFile builds the line table and hash of already normalized text.
+func newFile(path, text string) *File {
 	h := NewHasher(fileHashDomain)
 	h.String(text)
-	return &File{Path: path, Text: text, Hash: h.Sum(), lineStarts: ls}
+	f := &File{Path: path, Text: text, Hash: h.Sum(), lineStarts: computeLineStarts(text)}
+	f.loaded.Store(true)
+	return f
+}
+
+// Ensure materializes the normalized text and line table for a lazily registered file.
+func (f *File) Ensure() {
+	if f.loaded.Load() {
+		return
+	}
+	f.lazyOnce.Do(func() {
+		defer f.loaded.Store(true)
+		if f.loadFn == nil {
+			f.lineStarts = []uint32{0}
+			return
+		}
+		raw, err := f.loadFn()
+		if err != nil {
+			f.lineStarts = []uint32{0}
+			return
+		}
+		text := Normalize(raw)
+		if uint64(len(text)) > MaxFileSize {
+			ICEf(Span{File: f.ID}, "SourceMap.Ensure: %s is %d bytes, over MaxFileSize", f.Path, len(text))
+		}
+		f.Text = text
+		f.lineStarts = computeLineStarts(text)
+	})
+}
+
+// Loaded reports whether the file's contents have been materialized in memory.
+func (f *File) Loaded() bool { return f.loaded.Load() }
+
+// Contents ensures the file is loaded and returns its normalized text.
+func (f *File) Contents() string {
+	f.Ensure()
+	return f.Text
 }
 
 // Len is the length of the normalized text in bytes; Len() is itself a valid
 // offset (end of file, where the end-of-file token sits).
-func (f *File) Len() uint32 { return uint32(len(f.Text)) }
+func (f *File) Len() uint32 {
+	f.Ensure()
+	return uint32(len(f.Text))
+}
 
 // LineCount is the number of lines, at least 1. A trailing '\n' starts one more,
 // empty, line.
-func (f *File) LineCount() int { return len(f.lineStarts) }
+func (f *File) LineCount() int {
+	f.Ensure()
+	return len(f.lineStarts)
+}
 
 // LineStart returns the offset of the first byte of 1-based line n. It raises an
 // ICE when n is out of range.
 func (f *File) LineStart(n int) uint32 {
+	f.Ensure()
 	if n < 1 || n > len(f.lineStarts) {
 		ICEf(Span{File: f.ID}, "%s: line %d out of range 1..%d", f.Path, n, len(f.lineStarts))
 	}
@@ -98,6 +151,7 @@ func (f *File) LineStart(n int) uint32 {
 // Line returns the text of 1-based line n without its '\n'. It raises an ICE
 // when n is out of range.
 func (f *File) Line(n int) string {
+	f.Ensure()
 	start := f.LineStart(n)
 	end := uint32(len(f.Text))
 	if n < len(f.lineStarts) {
@@ -109,6 +163,7 @@ func (f *File) Line(n int) string {
 // LineCol converts an offset to a 1-based line and 1-based byte column in
 // O(log lines). off may equal Len(). An offset past the end is an ICE.
 func (f *File) LineCol(off uint32) LineCol {
+	f.Ensure()
 	if off > uint32(len(f.Text)) {
 		ICEf(Span{File: f.ID}, "%s: offset %d past end %d", f.Path, off, len(f.Text))
 	}
@@ -120,6 +175,7 @@ func (f *File) LineCol(off uint32) LineCol {
 // position in the file. A column may point at the line's '\n' or, on the last
 // line, at the end of the file.
 func (f *File) Offset(lc LineCol) (uint32, bool) {
+	f.Ensure()
 	if lc.Line < 1 || int(lc.Line) > len(f.lineStarts) || lc.Col < 1 {
 		return 0, false
 	}
@@ -138,6 +194,7 @@ func (f *File) Offset(lc LineCol) (uint32, bool) {
 // Slice returns the text a span of this file covers. A span of another file,
 // or one outside the text, is an ICE.
 func (f *File) Slice(s Span) string {
+	f.Ensure()
 	if s.File != f.ID || s.Start > s.End || s.End > uint32(len(f.Text)) {
 		ICEf(s, "%s: span %v not in file #%d of length %d", f.Path, s, f.ID, len(f.Text))
 	}
@@ -186,6 +243,26 @@ func (m *SourceMap) Add(path string, raw []byte) *File {
 	defer m.mu.Unlock()
 	if _, dup := m.byPath[path]; dup {
 		ICEf(Span{}, "SourceMap.Add: duplicate path %q", path)
+	}
+	f.ID = FileID(m.files.Append(f))
+	m.byPath[path] = f
+	return f
+}
+
+// AddLazy registers a file at path with pre-validated hash without reading its
+// bytes until Text, line lookups, or slices are demanded.
+func (m *SourceMap) AddLazy(path string, hash Hash, load func() ([]byte, error)) *File {
+	if path == "" || strings.ContainsRune(path, '\\') {
+		ICEf(Span{}, "SourceMap.AddLazy: bad path %q (need nonempty, '/' separators)", path)
+	}
+	if load == nil {
+		ICEf(Span{}, "SourceMap.AddLazy: nil loader for %q", path)
+	}
+	f := &File{Path: path, Hash: hash, loadFn: load}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, dup := m.byPath[path]; dup {
+		ICEf(Span{}, "SourceMap.AddLazy: duplicate path %q", path)
 	}
 	f.ID = FileID(m.files.Append(f))
 	m.byPath[path] = f

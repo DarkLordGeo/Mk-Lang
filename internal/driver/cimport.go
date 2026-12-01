@@ -329,8 +329,16 @@ func (ci *cImports) prune(w *world, builds []*build) {
 		}
 		for _, m := range b.mods {
 			for _, f := range m.files {
+				if f.statHit {
+					applyStatCUses(f.statCUses, want)
+					continue
+				}
 				if f.src != nil {
-					cimport.Uses(f.src.Text, want)
+					cimport.Uses(f.src.Contents(), want)
+					continue
+				}
+				if en, ok := w.statHitLookup(m, f, false); ok && (w.front == nil || !w.front.verify) {
+					applyStatCUses(en.CUses, want)
 					continue
 				}
 				if raw, err := m.tree.readFile(f.rel); err == nil {

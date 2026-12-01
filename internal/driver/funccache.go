@@ -61,6 +61,8 @@ type unitRec struct {
 	reused bool
 	entry  funcRef                  // the function result it was loaded from, when reused
 	priv   *iface.PrivateUnitRecord // stage 7 SCC cache metadata when newly computed
+	facts  iface.FuncFacts          // precomputed MIR codegen facts
+	edges  []iface.CallEdge         // symbolic outgoing edges for mono and prekey
 }
 
 // noteUnit records a unit's result for store, under readsMu.
@@ -295,7 +297,11 @@ func (b *build) funcCandLookup(m *modNode, it *types.Item, filterPrivate bool) (
 			entry = e
 			entry.mir = fr.Body
 		}
-		rec := &unitRec{reused: true, entry: ref}
+		facts, edges := fr.Facts, fr.Edges
+		if !facts.Has && entry.mir != nil {
+			facts, edges = b.w.funcFacts(it, entry.mir)
+		}
+		rec := &unitRec{reused: true, entry: ref, facts: facts, edges: edges}
 		for _, rd := range c.Reads {
 			rec.reads.Add(rd)
 		}
@@ -475,7 +481,7 @@ func (b *build) contractNames(m *modNode) map[string][]string {
 		switch {
 		case f.src == nil:
 		case f.ast != nil:
-			walk(f.src.Text, f.ast)
+			walk(f.src.Contents(), f.ast)
 		case f.sum != nil:
 			out[""] = append(out[""], b.anchorIdents(m, f.sum.FileAnchor)...)
 			for _, it := range f.sum.Items {
@@ -484,7 +490,7 @@ func (b *build) contractNames(m *modNode) map[string][]string {
 		}
 	}
 	if m.gen != nil && m.gen.out != nil && m.gen.out.File != nil && m.gen.out.AST != nil {
-		walk(m.gen.out.File.Text, m.gen.out.AST)
+		walk(m.gen.out.File.Contents(), m.gen.out.AST)
 	}
 	return out
 }
@@ -497,7 +503,7 @@ func (b *build) anchorIdents(m *modNode, a iface.Anchor) []string {
 	var text string
 	for _, f := range m.files {
 		if f.src.ID == a.File {
-			text = f.src.Text
+			text = f.src.Contents()
 			break
 		}
 	}
@@ -570,7 +576,10 @@ func (b *build) encodeFunc(m *modNode, it *types.Item, e *bodyEntry, rec *unitRe
 		return source.Hash{}, source.Hash{}, nil, nil, false
 	}
 	key := iface.FuncKey(p, reads)
-	fr := &iface.FuncResult{Item: it.Key, Accept: e.state == eval.BodyReady, Body: e.mir, Borrow: encodeFlow(b.w, it, e)}
+	facts, edges := b.w.funcFacts(it, e.mir)
+	rec.facts, rec.edges = facts, edges
+	fr := &iface.FuncResult{Item: it.Key, Accept: e.state == eval.BodyReady, Body: e.mir, Borrow: encodeFlow(b.w, it, e),
+		Facts: facts, Edges: edges}
 	for _, rs := range reads {
 		fr.Reads.Add(rs)
 	}

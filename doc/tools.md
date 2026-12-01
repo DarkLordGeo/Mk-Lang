@@ -65,6 +65,7 @@ mk build --target x86_64-linux hello.mk
 | `--profile size` | A release build optimized for size (`-Oz`) |
 | `--profile checked` | Optimized as `--release`, with contracts on and `build.Profile` set to `Checked` |
 | `--symbols` | With `--release`, keep symbols and debug information (PDB, DWARF) for profilers |
+| `--lto on\|off` | Control ThinLTO in optimized builds (default `on`). `--lto=off` compiles `-O3` native objects directly and links without ThinLTO for fast release iteration |
 | `--debug` | Full debug information, variables and types included, in either profile |
 | `--bin name` | Build only this bin |
 | `-o path` | The output file (one bin) or directory (several bins). A path that ends in `/` or names an existing directory is a directory: each bin goes to `<path>/<bin>` (`.exe` on Windows) |
@@ -115,6 +116,7 @@ PASS src "words"
 | `--run text` | Run only the tests whose names contain `text` |
 | `--timeout d` | The time limit per test process (under `--fuzz`, until the test reaches its loop). The default is `60s`; `0` turns it off |
 | `--release` | Build the tests in the release profile |
+| `--lto on\|off` | Control ThinLTO in optimized test builds (default `on`) |
 | `--prop` | Run the property tester over the contracts instead of the tests ([section 7](#7-contracts-and-the-property-tester)) |
 | `--sim seed` | Give every test this seed as `MK_SIM_SEED`, for a test that builds a simulated world from it, and seed the property tester ([section 9](#9-simulation-record-and-replay)) |
 | `--cover`, `--cover-out file` | Print line coverage per file, and write it as lcov |
@@ -696,7 +698,9 @@ Contracts are checked in the callee, so editing a contract does not rebuild the 
 
 See [std.testing](std/testing.md) for fuzz targets and benchmarks.
 
-**Build profiles.** `--profile size` optimizes for size. `--release --symbols` keeps symbols and debug information for profilers. `--profile checked` optimizes as `--release` does, with contracts on.
+**Build profiles.** `--profile size` optimizes for size. `--release --symbols` keeps symbols and debug information for profilers. `--profile checked` optimizes as `--release` does, with contracts on. `--release --lto=off` compiles optimized `-O3` native objects in a single pass and links directly without the ThinLTO index/backend step, trading cross-module link-time optimization for sub-second release iteration while keeping ThinLTO as the default for `--release`.
+
+**Build cache and incremental checks.** `MK_CACHE` (else the per-user cache directory) stores front-end summaries, stat-validated source import/token manifests, per-pack objects, and executables. Warm single-file `mk check` edits skip reading untouched `.mk` files from disk outside the filesystem racy window while verifying content and token digests on `MK_CACHE_VERIFY=1`, and distinct project workspaces sharing `MK_CACHE` reuse cached `std.*` object packs across matching compiler build IDs, targets, CPUs, profiles, and flags.
 
 **Profile-guided optimization.**
 

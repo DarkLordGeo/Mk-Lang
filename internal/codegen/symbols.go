@@ -50,14 +50,18 @@ func unitIndex(u *Unit) *symIndex {
 	ix := &symIndex{byKey: make(map[string]int, len(u.Funcs))}
 	for i := range u.Funcs {
 		f := &u.Funcs[i]
+		target := i
+		if f.Alias > 0 {
+			target = f.Alias - 1
+		}
 		if extra := keyCPU(f.Key); len(extra) > 0 {
 			// A variant inheriting features is found only by
 			// callIndex, with the caller's set; the plain key stays the
 			// baseline instance's.
-			ix.byKey[cpuIndexKey(f.Item, f.Args, extra)] = i
+			ix.byKey[cpuIndexKey(f.Item, f.Args, extra)] = target
 			continue
 		}
-		ix.byKey[argsKey(f.Item, f.Args)] = i
+		ix.byKey[argsKey(f.Item, f.Args)] = target
 	}
 	return ix
 }
@@ -65,10 +69,16 @@ func unitIndex(u *Unit) *symIndex {
 // findFunc is the Funcs index of item's instance with args, if the unit
 // has it: Unit.Lookup, else the unit's shared exact index.
 func (g *packGen) findFunc(item types.ItemID, args []types.GenericArg) (int, bool) {
+	var i int
+	var ok bool
 	if g.u.Lookup != nil {
-		return g.u.Lookup(item, args)
+		i, ok = g.u.Lookup(item, args)
+	} else {
+		i, ok = g.syms.byKey[argsKey(item, args)]
 	}
-	i, ok := g.syms.byKey[argsKey(item, args)]
+	if ok && g.u.Funcs[i].Alias > 0 {
+		i = g.u.Funcs[i].Alias - 1
+	}
 	return i, ok
 }
 

@@ -303,7 +303,7 @@ func (w *world) docOf(it *types.Item) string {
 	if f == nil {
 		return ""
 	}
-	text := f.Text
+	text := f.Contents()
 	start := int(it.Span.Start)
 	if start > len(text) {
 		return ""

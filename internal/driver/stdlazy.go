@@ -32,6 +32,7 @@ import (
 type rawRead struct {
 	data []byte
 	err  error
+	stat *srcManifestEntry
 }
 
 // isStdTestFile reports whether rel (a slash-separated path inside std) is a
@@ -288,24 +289,63 @@ func (p *pipeline) isCBuild(b *build) bool {
 // into the SourceMap in p.builds order.
 func (p *pipeline) loadLazyStd(testing bool) (fails, tooLarge []*diag.Diagnostic) {
 	stdB := p.builds[0]
+	modBuild := map[*modNode]*build{}
+	for _, b := range p.builds {
+		for _, m := range b.mods {
+			modBuild[m] = b
+		}
+	}
 	type job struct {
-		m   *modNode
-		f   *fileNode
-		raw []byte
-		err error
+		m     *modNode
+		f     *fileNode
+		raw   []byte
+		err   error
+		stat  *srcManifestEntry
+		imps  []string
+		rem   bool
+		ready bool
 	}
 	readMods := func(mods []*modNode) ([]job, []*diag.Diagnostic) {
 		var jobs []job
+		var toRead []int
+		verify := p.w.front != nil && p.w.front.verify
 		for _, m := range mods {
+			keep := false
+			if b := modBuild[m]; b != nil {
+				keep = b.keepSyntax
+			}
 			for _, f := range m.files {
-				jobs = append(jobs, job{m: m, f: f})
+				j := job{m: m, f: f}
+				if en, ok := p.w.statHitLookup(m, f, keep); ok {
+					if verify {
+						cp := en
+						f.statVerify = &cp
+					} else {
+						cp := en
+						j.stat = &cp
+						j.imps = en.StdImports
+						j.rem = en.HasRem
+						j.ready = true
+						jobs = append(jobs, j)
+						continue
+					}
+				}
+				toRead = append(toRead, len(jobs))
+				jobs = append(jobs, j)
 			}
 		}
 		if len(jobs) == 0 {
 			return nil, nil
 		}
-		faults := p.w.parallel(len(jobs), func(i int) string { return "read " + jobs[i].m.tree.path(jobs[i].f.rel) }, func(i int) {
-			jobs[i].raw, jobs[i].err = jobs[i].m.tree.readFile(jobs[i].f.rel)
+		if len(toRead) == 0 {
+			return jobs, nil
+		}
+		faults := p.w.parallel(len(toRead), func(k int) string {
+			j := jobs[toRead[k]]
+			return "read " + j.m.tree.path(j.f.rel)
+		}, func(k int) {
+			idx := toRead[k]
+			jobs[idx].raw, jobs[idx].err = jobs[idx].m.tree.readFile(jobs[idx].f.rel)
 		})
 		return jobs, faults
 	}
@@ -332,11 +372,24 @@ func (p *pipeline) loadLazyStd(testing bool) (fails, tooLarge []*diag.Diagnostic
 	}
 	hasPercent := false
 	for _, j := range nonStdJobs {
+		if j.ready {
+			pre[j.f] = rawRead{stat: j.stat}
+			if j.rem {
+				hasPercent = true
+			}
+			for _, imp := range j.imps {
+				enqueue(stdB.byName[imp])
+			}
+			continue
+		}
 		pre[j.f] = rawRead{data: j.raw, err: j.err}
 		if j.err != nil {
 			continue
 		}
 		imps, rem := scanStdSource(j.raw)
+		j.f.statStdImports = imps
+		j.f.statHasRem = rem
+		j.f.statScanKnown = true
 		if rem {
 			hasPercent = true
 		}
@@ -355,11 +408,25 @@ func (p *pipeline) loadLazyStd(testing bool) (fails, tooLarge []*diag.Diagnostic
 			return wf, nil
 		}
 		for _, j := range jobs {
+			if j.ready {
+				pre[j.f] = rawRead{stat: j.stat}
+				if p.w.cfg.StdDir != "" && j.rem && !hasPercent {
+					hasPercent = true
+					enqueue(stdB.byName["std.math"])
+				}
+				for _, imp := range j.imps {
+					enqueue(stdB.byName[imp])
+				}
+				continue
+			}
 			pre[j.f] = rawRead{data: j.raw, err: j.err}
 			if j.err != nil {
 				continue
 			}
 			imps, rem := scanStdSource(j.raw)
+			j.f.statStdImports = imps
+			j.f.statHasRem = rem
+			j.f.statScanKnown = true
 			if p.w.cfg.StdDir != "" && rem && !hasPercent {
 				hasPercent = true
 				enqueue(stdB.byName["std.math"])
@@ -406,10 +473,11 @@ func (p *pipeline) loadLazyStd(testing bool) (fails, tooLarge []*diag.Diagnostic
 func (b *build) readAllWith(pre map[*fileNode]rawRead) (readFailures, tooLarge []*diag.Diagnostic) {
 	b.w.cfg.hook("read")
 	type job struct {
-		m   *modNode
-		f   *fileNode
-		raw []byte
-		err error
+		m    *modNode
+		f    *fileNode
+		raw  []byte
+		err  error
+		stat *srcManifestEntry
 	}
 	var jobs []job
 	var missing []int
@@ -417,7 +485,7 @@ func (b *build) readAllWith(pre map[*fileNode]rawRead) (readFailures, tooLarge [
 		for _, f := range m.files {
 			j := job{m: m, f: f}
 			if r, ok := pre[f]; ok {
-				j.raw, j.err = r.data, r.err
+				j.raw, j.err, j.stat = r.data, r.err, r.stat
 			} else {
 				missing = append(missing, len(jobs))
 			}
@@ -438,6 +506,10 @@ func (b *build) readAllWith(pre map[*fileNode]rawRead) (readFailures, tooLarge [
 	}
 	for _, j := range jobs {
 		m, f, raw := j.m, j.f, j.raw
+		if j.stat != nil {
+			f.applyStatEntry(b.w, m, j.stat)
+			continue
+		}
 		p := m.tree.path(f.rel)
 		if err := j.err; err != nil {
 			readFailures = append(readFailures, diag.Toolchain("fs", "read "+p, pathErrText(err),
@@ -454,6 +526,9 @@ func (b *build) readAllWith(pre map[*fileNode]rawRead) (readFailures, tooLarge [
 		}
 		f.src = b.w.sm.Add(p, raw)
 		b.w.noteSitePath(f.src.ID, m.tree.sitePath(f.rel))
+		if f.statVerify != nil && b.w.front != nil {
+			b.w.front.verifyStatLoad(m, f, raw, f.statStdImports, f.statHasRem, f.statScanKnown)
+		}
 	}
 	return readFailures, tooLarge
 }

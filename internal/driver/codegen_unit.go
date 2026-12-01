@@ -147,6 +147,11 @@ func (w *world) unitOf(in *mono.Instances, packs []mono.Pack, pkg []*modNode) *c
 	}
 	for i := range in.List {
 		inst := &in.List[i]
+		if inst.ShareOf > 0 {
+			u.Funcs[i] = codegen.Func{Symbol: inst.Symbol, Key: inst.Key.Text, Item: inst.Item, Args: inst.Args,
+				Pack: -1, Alias: inst.ShareOf}
+			continue
+		}
 		u.Funcs[i] = codegen.Func{Symbol: inst.Symbol, Key: inst.Key.Text, Item: inst.Item, Args: inst.Args,
 			Body: w.codegenBody(in, i, packOf), Spawned: inst.Spawned, AddrTaken: inst.AddrTaken, Pack: -1}
 	}

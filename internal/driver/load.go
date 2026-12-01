@@ -467,25 +467,51 @@ func dirLabel(m *modNode) string {
 func (b *build) readAll() (readFailures, tooLarge []*diag.Diagnostic) {
 	b.w.cfg.hook("read")
 	type job struct {
-		m   *modNode
-		f   *fileNode
-		raw []byte
-		err error
+		m    *modNode
+		f    *fileNode
+		raw  []byte
+		err  error
+		stat *srcManifestEntry
 	}
 	var jobs []job
+	var toRead []int
+	verify := b.w.front != nil && b.w.front.verify
 	for _, m := range b.mods {
 		for _, f := range m.files {
-			jobs = append(jobs, job{m: m, f: f})
+			j := job{m: m, f: f}
+			if en, ok := b.w.statHitLookup(m, f, b.keepSyntax); ok {
+				if verify {
+					cp := en
+					f.statVerify = &cp
+				} else {
+					cp := en
+					j.stat = &cp
+					jobs = append(jobs, j)
+					continue
+				}
+			}
+			toRead = append(toRead, len(jobs))
+			jobs = append(jobs, j)
 		}
 	}
-	faults := b.w.parallel(len(jobs), func(i int) string { return "read " + jobs[i].m.tree.path(jobs[i].f.rel) }, func(i int) {
-		jobs[i].raw, jobs[i].err = jobs[i].m.tree.readFile(jobs[i].f.rel)
-	})
-	if len(faults) > 0 {
-		return faults, nil
+	if len(toRead) > 0 {
+		faults := b.w.parallel(len(toRead), func(k int) string {
+			j := jobs[toRead[k]]
+			return "read " + j.m.tree.path(j.f.rel)
+		}, func(k int) {
+			idx := toRead[k]
+			jobs[idx].raw, jobs[idx].err = jobs[idx].m.tree.readFile(jobs[idx].f.rel)
+		})
+		if len(faults) > 0 {
+			return faults, nil
+		}
 	}
 	for _, j := range jobs {
 		m, f, raw := j.m, j.f, j.raw
+		if j.stat != nil {
+			f.applyStatEntry(b.w, m, j.stat)
+			continue
+		}
 		p := m.tree.path(f.rel)
 		if err := j.err; err != nil {
 			readFailures = append(readFailures, diag.Toolchain("fs", "read "+p, pathErrText(err),
@@ -502,6 +528,9 @@ func (b *build) readAll() (readFailures, tooLarge []*diag.Diagnostic) {
 		}
 		f.src = b.w.sm.Add(p, raw)
 		b.w.noteSitePath(f.src.ID, m.tree.sitePath(f.rel))
+		if f.statVerify != nil && b.w.front != nil {
+			b.w.front.verifyStatLoad(m, f, raw, f.statStdImports, f.statHasRem, f.statScanKnown)
+		}
 	}
 	return readFailures, tooLarge
 }
@@ -558,19 +587,25 @@ func (b *build) parseAll() []*diag.Diagnostic {
 			}
 		}
 		slots[i], encs[i], put[i] = b.parseFile(f, key, stored)
+		if fc != nil && fc.verify && f.statVerify != nil {
+			fc.verifyStatParse(m, f)
+		}
 	})
+	fNodes := make([]*fileNode, len(files))
+	for i, j := range files {
+		fNodes[i] = j.f
+	}
 	if coldParse {
 		// On a cold cache build, defer encoding, key computation (which joins
 		// async buildID), and parse-index writes to storeParseIndexesCold.
-		fNodes := make([]*fileNode, len(files))
-		for i, j := range files {
-			fNodes[i] = j.f
-			put[i] = len(slots[i]) == 0 && j.f.sum != nil
+		for i := range files {
+			put[i] = len(slots[i]) == 0 && fNodes[i].sum != nil
 		}
 		faults = append(faults, b.storeParseIndexesCold(mods, fNodes, put)...)
 	} else {
 		faults = append(faults, b.storeParseIndexes(mods, keys, encs, put)...)
 	}
+	b.storeStatManifests(mods, fNodes, slots)
 	releaseParseIndexes(mods)
 	var out []*diag.Diagnostic
 	for i, j := range files {

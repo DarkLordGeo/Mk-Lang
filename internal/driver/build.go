@@ -174,13 +174,21 @@ func (w *world) startResolve(core *modNode) {
 
 // fileNode is one source file of a module.
 type fileNode struct {
-	rel      string // relative to the module's tree root
-	src      *source.File
-	ast      *ast.File           // nil until parsed: a file whose summary hit is parsed only when its module misses
-	sum      *iface.ParseSummary // set in the parse step, from the AST or the cache (parsesum.go)
-	bodiless bool                // parsed with AllowBodiless: std files and the test prelude
-	prelude  bool                // the corpus unit's test prelude
-	tooLarge bool                // E0101 file-too-large: added empty, never parsed
+	rel             string // relative to the module's tree root
+	src             *source.File
+	ast             *ast.File           // nil until parsed: a file whose summary hit is parsed only when its module misses
+	sum             *iface.ParseSummary // set in the parse step, from the AST or the cache (parsesum.go)
+	bodiless        bool                // parsed with AllowBodiless: std files and the test prelude
+	prelude         bool                // the corpus unit's test prelude
+	tooLarge        bool                // E0101 file-too-large: added empty, never parsed
+	statHit         bool
+	statScanKnown   bool
+	statHasRem      bool
+	statStdImports  []string
+	statContentHash source.Hash
+	statTokenHash   source.Hash
+	statCUses       []statCUse
+	statVerify      *srcManifestEntry
 }
 
 // modNode is one module of a build.

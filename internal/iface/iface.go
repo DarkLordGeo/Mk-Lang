@@ -74,11 +74,15 @@ type GenRef struct {
 
 // FuncRef names a function's result entry. HasDiags is true when the result
 // holds diagnostics: on a module hit the driver loads exactly those entries
-// to replay them.
+// to replay them. Facts and Edges hold precomputed small-fn, value-fn, and
+// symbolic outgoing call-edge summaries so codegen prekeys and mono can avoid
+// scanning unrelated modules or decoding cold bodies.
 type FuncRef struct {
 	Item     types.Key
 	Entry    source.Hash
 	HasDiags bool
+	Facts    FuncFacts
+	Edges    []CallEdge
 }
 
 // errLoaded is returned when a module's items are already in the session.
@@ -259,6 +263,8 @@ func EncodeInterface(env *Env, h *Hasher, m *Interface) []byte {
 		w.key(f.Item)
 		e.Hash(f.Entry)
 		e.Bool(f.HasDiags)
+		w.writeFuncFacts(f.Facts)
+		w.writeCallEdges(f.Edges)
 	}
 	gens := slices.Clone(m.Gens)
 	slices.SortFunc(gens, func(a, b GenRef) int { return a.Gen.Compare(b.Gen) })
@@ -373,9 +379,15 @@ func decodeInterface(env *Env, b []byte, into *types.Module) (*Interface, error)
 		for i := 0; i < n && d.Err == nil; i++ {
 			out.Bodies = append(out.Bodies, BodyRef{Item: r.key(d), BodyHash: d.Hash(), Entry: d.Hash()})
 		}
-		n = d.Count(34)
+		n = d.Count(4)
 		for i := 0; i < n && d.Err == nil; i++ {
-			out.Funcs = append(out.Funcs, FuncRef{Item: r.key(d), Entry: d.Hash(), HasDiags: d.Bool()})
+			out.Funcs = append(out.Funcs, FuncRef{
+				Item:     r.key(d),
+				Entry:    d.Hash(),
+				HasDiags: d.Bool(),
+				Facts:    readFuncFacts(d),
+				Edges:    r.readCallEdges(d),
+			})
 		}
 		n = d.Count(33)
 		for i := 0; i < n && d.Err == nil; i++ {

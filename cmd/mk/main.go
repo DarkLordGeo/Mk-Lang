@@ -342,6 +342,7 @@ type testFlags struct {
 	run     string
 	timeout string
 	release bool
+	lto     string
 	std     string
 	sim     string // --sim SEED; "" when absent
 	prop    bool
@@ -362,6 +363,7 @@ func newTestFlagSet(stderr io.Writer, tf *testFlags) *flag.FlagSet {
 	fs.StringVar(&tf.run, "run", "", "run only the tests whose names contain this substring")
 	fs.StringVar(&tf.timeout, "timeout", "60s", "per test child process; 0 disables")
 	fs.BoolVar(&tf.release, "release", false, "release profile")
+	fs.StringVar(&tf.lto, "lto", "", "on or off: ThinLTO in optimized builds (default: on)")
 	fs.StringVar(&tf.std, "std", "", "test std's own test blocks of this module and the modules under it (std for all); takes no path")
 	fs.StringVar(&tf.sim, "sim", "", "give every test this seed as MK_SIM_SEED, for a std.sim world it builds, and seed --prop (an unsigned decimal)")
 	fs.BoolVar(&tf.prop, "prop", false, "run the property tester over the contracts")
@@ -400,7 +402,7 @@ func runTest(args []string, stdout, stderr io.Writer) int {
 	if tf.release {
 		cfg.Profile = driver.ProfileRelease
 	}
-	if !backendFlag(&cfg, tf.backend, stderr) {
+	if !ltoFlag(&cfg, tf.lto, stderr) || !backendFlag(&cfg, tf.backend, stderr) {
 		return 2
 	}
 	s, err := driver.NewSession(cfg)

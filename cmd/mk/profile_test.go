@@ -8,6 +8,7 @@ package main
 
 import (
 	"io"
+	"strings"
 	"testing"
 
 	"mk/internal/driver"
@@ -73,5 +74,51 @@ func TestProfileChecked(t *testing.T) {
 				t.Errorf("%s %q: profile %v size %v symbols %v", name, c.args, cfg.Profile, cfg.Size, cfg.Symbols)
 			}
 		}
+	}
+}
+
+func TestLTOFlags(t *testing.T) {
+	for _, name := range []string{"build", "run"} {
+		for _, c := range []struct {
+			args   []string
+			ok     bool
+			ltoOff bool
+		}{
+			{[]string{"--release"}, true, false},
+			{[]string{"--release", "--lto=off"}, true, true},
+			{[]string{"--release", "--lto=on"}, true, false},
+			{[]string{"--profile", "size", "--lto=off"}, true, true},
+			{[]string{"--profile", "checked", "--lto=off"}, true, true},
+			{[]string{"--release", "--lto=bogus"}, false, false},
+		} {
+			var nf nativeFlags
+			fs := newNativeFlagSet(name, io.Discard, &nf)
+			if _, _, err := parseArgs(fs, c.args, false); err != nil {
+				t.Fatal(err)
+			}
+			var errBuf strings.Builder
+			cfg, ok := nf.config("", &errBuf)
+			if ok != c.ok {
+				t.Errorf("%s %q: ok %v, want %v (%s)", name, c.args, ok, c.ok, errBuf.String())
+				continue
+			}
+			if ok && cfg.LTOOff != c.ltoOff {
+				t.Errorf("%s %q: LTOOff=%v, want %v", name, c.args, cfg.LTOOff, c.ltoOff)
+			}
+		}
+	}
+
+	// Verify mk test parses --lto=off and rejects unknown --lto values.
+	var tf testFlags
+	tfs := newTestFlagSet(io.Discard, &tf)
+	if _, _, err := parseArgs(tfs, []string{"--release", "--lto=off"}, false); err != nil {
+		t.Fatal(err)
+	}
+	var cfg driver.Config
+	if !ltoFlag(&cfg, tf.lto, io.Discard) || !cfg.LTOOff {
+		t.Errorf("mk test --release --lto=off: LTOOff=%v, want true", cfg.LTOOff)
+	}
+	if ltoFlag(&cfg, "invalid", io.Discard) {
+		t.Errorf("ltoFlag accepted invalid value")
 	}
 }

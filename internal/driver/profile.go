@@ -26,11 +26,13 @@ package driver
 import "mk/internal/toolchain"
 
 // profileCompile is a pack's compile level and LTO under the profile:
-// -Oz for the size profile, with compileOpts' LTO, else what compileOpts
-// chose.
+// -Oz for the size profile, with LTO disabled when LTOOff is set.
 func (w *world) profileCompile(opt toolchain.OptLevel, lto bool) (toolchain.OptLevel, bool) {
 	if w.cfg.Size {
-		return toolchain.Oz, lto
+		opt = toolchain.Oz
+	}
+	if w.cfg.LTOOff {
+		lto = false
 	}
 	return opt, lto
 }

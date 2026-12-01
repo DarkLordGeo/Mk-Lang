@@ -23,10 +23,11 @@ import (
 // runs under source.Guard; an internal fault returns a file with its tokens and
 // no items, and one diag.FromInternal diagnostic (E0000).
 func ParseFile(f *source.File, in *source.Interner, opts Options) (*ast.File, []*diag.Diagnostic) {
-	lx := lexWith(f.ID, f.Text, false)
+	text := f.Contents()
+	lx := lexWith(f.ID, text, false)
 	file := &ast.File{Path: f.Path, Tokens: lx.toks}
 	var diags []*diag.Diagnostic
-	whole := source.Span{File: f.ID, Start: 0, End: uint32(len(f.Text))}
+	whole := source.Span{File: f.ID, Start: 0, End: uint32(len(text))}
 	ie := source.Guard("parse "+f.Path, whole, func() {
 		p := newParser(f, in, opts, lx)
 		p.parseFile(file)

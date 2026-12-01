@@ -86,9 +86,24 @@ func (ci *cImports) shareViews(w *world, builds []*build) *diag.Diagnostic {
 		}
 		for _, m := range b.mods {
 			for _, f := range m.files {
+				if f.statHit {
+					for _, u := range f.statCUses {
+						if _, ok := sysview.Named(u.View); ok && !slices.Contains(ci.names, u.View) {
+							named[u.View] = true
+						}
+					}
+					continue
+				}
 				var text string
 				if f.src != nil {
-					text = f.src.Text
+					text = f.src.Contents()
+				} else if en, ok := w.statHitLookup(m, f, false); ok && (w.front == nil || !w.front.verify) {
+					for _, u := range en.CUses {
+						if _, ok := sysview.Named(u.View); ok && !slices.Contains(ci.names, u.View) {
+							named[u.View] = true
+						}
+					}
+					continue
 				} else if raw, err := m.tree.readFile(f.rel); err == nil {
 					text = source.Normalize(raw)
 				}

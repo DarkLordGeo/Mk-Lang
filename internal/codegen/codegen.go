@@ -172,6 +172,9 @@ type Func struct {
 	Local bool
 	// Pack is the index in Unit.Packs of the pack that defines it.
 	Pack int
+	// Alias, when > 0, is the 1-based Unit.Funcs index of the canonical body
+	// that this polymorphic instance shares (it has Pack == -1 and Body == nil).
+	Alias int
 }
 
 // Unit is the build's functions and their packs. Packs[p] lists the indices

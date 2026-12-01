@@ -30,6 +30,8 @@ type FuncResult struct {
 	Body   *mir.Body // nil when rejected before MIR
 	Borrow []byte    // borrow.Facts, encoded by borrow
 	Reads  types.ReadSet
+	Facts  FuncFacts
+	Edges  []CallEdge
 	// Anchors are every anchor a stored span uses, filled by decoding.
 	Anchors []AnchorUse
 }
@@ -49,6 +51,8 @@ func EncodeFuncResult(env *Env, h *Hasher, r *FuncResult) []byte {
 	}
 	e.Bytes(r.Borrow)
 	writeReads(&e, r.Reads.Sorted())
+	w.writeFuncFacts(r.Facts)
+	w.writeCallEdges(r.Edges)
 	return p.finish(recFunc, e.Out())
 }
 
@@ -68,6 +72,8 @@ func DecodeFuncResult(env *Env, b []byte) (*FuncResult, error) {
 			out.Borrow = nil
 		}
 		out.Reads = readSetOf(readReads(d))
+		out.Facts = readFuncFacts(d)
+		out.Edges = r.readCallEdges(d)
 		out.Anchors = slices.Clone(r.uses)
 		sortAnchorUses(out.Anchors)
 		return d.Err

@@ -196,9 +196,43 @@ func trapUnit(u *Unit, env Env, cfg *Config) bool {
 
 // trapFormFacts hashes the setting, and whether the unit traps a call,
 // into a pack key when it is on.
-func trapFormFacts(u *Unit, env Env, cfg Config, h *source.Hasher) {
+func trapFormFacts(u *Unit, p int, env Env, cfg Config, h *source.Hasher) {
 	if cfg.TrapForm {
 		h.String("trapform")
-		h.Bool(trapUnit(u, env, &cfg))
+		if packNeedsUnitTraps(u, p, env.Items()) {
+			h.Bool(trapUnit(u, env, &cfg))
+		} else {
+			h.Bool(false)
+		}
 	}
+}
+
+func packNeedsUnitTraps(u *Unit, p int, items *types.Items) bool {
+	if p < 0 || p >= len(u.Packs) {
+		return false
+	}
+	trapEntry, hasEntry := items.ByKey(types.ItemKey("std.sys", "TrapEntry"))
+	if !hasEntry {
+		return false
+	}
+	for _, fi := range u.Packs[p] {
+		b := u.Funcs[fi].Body
+		if b == nil {
+			continue
+		}
+		for bi := range b.Blocks {
+			t := &b.Blocks[bi].Term
+			if isCall(t) && t.Callee.Kind == mir.CallDirect && t.Callee.Fn.Item == trapEntry {
+				return true
+			}
+		}
+		for i := range b.Blocks {
+			for j := range b.Blocks[i].Stmts {
+				if b.Blocks[i].Stmts[j].Rvalue.Kind == mir.RvFnRef && b.Blocks[i].Stmts[j].Rvalue.Fn.Item == trapEntry {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }

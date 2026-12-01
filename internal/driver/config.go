@@ -170,6 +170,10 @@ type Config struct {
 	// Cover builds with a counter per basic block (codegen's Config.Cover,
 	// cover.go); mk test --cover sets it.
 	Cover bool
+	// LTOOff disables ThinLTO on optimized profiles (--release, --profile size,
+	// --profile checked): packs compile straight to native objects at -O3/-Oz
+	// (-emit-obj) and link without LTO or thinLink.
+	LTOOff bool
 }
 
 // PGOMode says how a release build uses a profile.

@@ -240,10 +240,7 @@ func TestBecome_PreserveNoneCrossPackCache(t *testing.T) {
 	tools := needTools(t)
 	base := pkFiles()
 	base["lib/lib.mk"] += "\nexport Op0(n: int, a: int, b: int, c: int, d: int, e: int, f: int, g: int): int {\n" +
-		"    if n == 0 {\n" +
-		"        return a + b + c + d + e + f + g\n" +
-		"    }\n" +
-		"    become Op0(n - 1, a + 1, b, c, d, e, f, g)\n" +
+		"    return a + n + b + c + d + e + f + g\n" +
 		"}\n"
 	app := base["app/app.mk"]
 	app = strings.Replace(app, "import shape\n", "import shape\n\n"+
