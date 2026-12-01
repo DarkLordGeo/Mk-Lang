@@ -22,6 +22,9 @@ Every user-visible change to Mk, newest first. The format follows [Keep a Change
 - Added module-private algebraic lifetime, store, and `ends` flow inference inside modules (`BoundarySummary`) while keeping explicit `from` / `into` / `ends` contracts mandatory on exported functions, interface methods, indirect `fn` types, and `extern` declarations (`E0601`, `E0604`).
 - Implemented deterministic module-local Tarjan SCC flow condensation and fixpoint solving (`MustEndOnSuccess`, monotone `BoundarySummary`, verification replay, wrapper checking, and deferred `E0608` validation on `fn` conversions).
 - Persisted canonical versioned `BoundarySummary` records and `PrivateUnitRecord` SCC cache sidecars tracked by `ReadPrivateFlow`, preserving caller cache reuse when private callee summaries are unchanged under `MK_CACHE_VERIFY=1`.
+- Added full Unicode 18.0.0 `SpecialCasing.txt` support in `std.text`: `CaseLocale`, `ToUpperFull`, `ToLowerFull`, `ToUpperLocale`, and `ToLowerLocale` with multi-codepoint expansions, Greek `Final_Sigma`, and `Default`/`Lithuanian`/`Turkish`/`Azeri` context rules.
+- Added `std.text.wtf8` (`Wtf8`, `CodePoints`, `FromUtf16`, `ToUtf16`, `Concat`, `Join`, and ECMA-262 surrogate-preserving `NormalizeWtf8` across `Nfc`, `Nfd`, `Nfkc`, and `Nfkd`).
+- Added 16-bit `[]u16` SIMD kernels to `std.simd`: `IndexUnit16`, `Equal16`, `Count16`, `PrefilterPair16`, and `IndexSub16` with AVX-512BW, AVX2, 128-bit baseline vector, and freestanding fallbacks.
 
 ## 0.8.0 (2026-11-30)
 
