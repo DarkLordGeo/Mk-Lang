@@ -1025,6 +1025,9 @@ func (u *unit) fnConvert(e ast.Expr, want, got types.TypeID) bool {
 // fnFlowsCovered is E0608 at e when the fn value of type got has a flow
 // the fn type want does not declare.
 func (u *unit) fnFlowsCovered(e ast.Expr, want, got types.TypeID) {
+	if u.deferFnFlowsCovered(e, want) {
+		return
+	}
 	vf, vi := types.FnFlows(u.tab.Get(got).Fn)
 	tf, ti := types.FnFlows(u.tab.Get(want).Fn)
 	if flowsCovered(vf, tf, vi, ti) {

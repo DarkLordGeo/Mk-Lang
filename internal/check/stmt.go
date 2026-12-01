@@ -193,6 +193,7 @@ func (u *unit) stmtInner(s ast.Stmt) bool {
 			t = types.Poison
 		}
 		u.bindName(s.Name, t)
+		u.recordPendingFnBind(s.Name, s.Value, s.Type != nil)
 		return u.never(s.Value)
 	case *ast.DestructureStmt:
 		u.destructure(s)

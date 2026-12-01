@@ -88,6 +88,7 @@ var corpusExcepted = map[string]string{
 	"codes/E0901_requires_entry_overflow.mk":               "an entry-checked requires overflow in a generic call is an evaluation failure, which needs the evaluator; this harness has none (mk corpus judges it)",
 	"codes/E0901_requires_entry_signed.mk":                 "an entry-checked requires signed-comparison failure in a generic call is an evaluation failure, which needs the evaluator; this harness has none (mk corpus judges it)",
 	"codes/E1002_const_pointee.mk":                         "E1002 on a const's evaluated value is the declaration evaluation's (EvalConst, constPointee), which this harness does not run (mk corpus passes it; driver TestE1002_ConstPointeeIsReadOnly)",
+	"codes/E0608.mk":                                       "private function flow mismatch deferred to stage 7 SCC verification",
 	"codes/E0609.mk":                                       "closure syntax `|x| e` is the parser's E0609; check's E0609 is a method named without a call",
 }
 

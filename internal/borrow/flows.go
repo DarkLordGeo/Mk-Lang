@@ -24,11 +24,12 @@ type flowView struct {
 	sources    []types.Source
 	// fields is the callee's per-field clause, read by step 5
 	// (fields.go resultFV); sources is then its union.
-	fields []types.FieldSources
-	stores []types.Store
-	ends   []types.ParamIndex
-	result types.TypeID
-	errors types.ErrorSetID
+	fields   []types.FieldSources
+	stores   []types.Store
+	ends     []types.ParamIndex
+	boundary *types.BoundarySummary
+	result   types.TypeID
+	errors   types.ErrorSetID
 	// generics is the callee's generic list length (Signature.Generics),
 	// -1 for a fn type; storesLoans substitutes only when the call's
 	// arguments match it.
@@ -38,8 +39,12 @@ type flowView struct {
 	recvMut bool
 }
 
-func sigFlows(s *types.Signature) *flowView {
-	fv := &flowView{sources: s.Flows.Sources, fields: s.Flows.Fields, stores: s.Flows.Stores, ends: s.Flows.Ends, result: s.Result, errors: s.Errors,
+func sigFlows(s *types.Signature, bs *types.BoundarySummary) *flowView {
+	ends := s.Flows.Ends
+	if bs != nil {
+		ends = bs.MustEndOnSuccess
+	}
+	fv := &flowView{sources: s.Flows.Sources, fields: s.Flows.Fields, stores: s.Flows.Stores, ends: ends, boundary: bs, result: s.Result, errors: s.Errors,
 		generics: len(s.Generics), recvMut: s.Receiver == types.ByMut}
 	for _, p := range s.Params {
 		fv.paramTypes = append(fv.paramTypes, p.Type)
@@ -69,8 +74,16 @@ func (c *checker) calleeFlows(t *mir.Terminator) *flowView {
 	case fv == nil:
 	case t.Callee.Kind == mir.CallDirect:
 		c.readSig(t.Callee.Fn.Item)
+		if fv.boundary != nil {
+			c.readPrivateFlow(t.Callee.Fn.Item, fv.boundary)
+		}
 	case t.Callee.Kind == mir.CallInterface:
 		c.readSig(t.Callee.Iface)
+	case t.Callee.Kind == mir.CallValue:
+		if item := c.indirectCalleeItem(t); item != types.NoItem && fv.boundary != nil {
+			c.readSig(item)
+			c.readPrivateFlow(item, fv.boundary)
+		}
 	}
 	return fv
 }
@@ -85,16 +98,23 @@ func (c *checker) peekFlows(t *mir.Terminator) *flowView {
 			return nil
 		}
 		if s := c.env.Callee(t.Callee.Fn.Item); s != nil {
-			return sigFlows(s)
+			return sigFlows(s, c.calleeBoundary(t.Callee.Fn.Item, s))
 		}
 	case mir.CallInterface:
 		if c.env.Method == nil {
 			return nil
 		}
 		if s := c.env.Method(t.Callee.Iface, t.Callee.Method); s != nil {
-			return sigFlows(s)
+			return sigFlows(s, nil)
 		}
 	case mir.CallValue:
+		if item := c.indirectCalleeItem(t); item != types.NoItem && c.env.Callee != nil {
+			if s := c.env.Callee(item); s != nil {
+				if bs := c.calleeBoundary(item, s); bs != nil {
+					return sigFlows(s, bs)
+				}
+			}
+		}
 		ty := c.tab.Get(c.body.OperandType(t.Callee.Value))
 		if ty.Kind == types.KFn && ty.Fn != nil {
 			return fnFlows(ty.Fn)

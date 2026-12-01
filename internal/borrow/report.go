@@ -30,7 +30,9 @@ import (
 // report pass calls it.
 func (c *checker) errAt(code diag.Code, sp mir.SpanID, format string, args ...any) *diag.Diagnostic {
 	d := diag.New(code, c.body.Span(sp), fmt.Sprintf(format, args...))
-	c.diags = append(c.diags, d)
+	if !c.env.CollectSummaryOnly {
+		c.diags = append(c.diags, d)
+	}
 	return d
 }
 
@@ -258,6 +260,10 @@ func (c *checker) fieldName(t types.TypeID, i uint32) string {
 // finish is the last steps of Check: body-level reports, suppression, order,
 // facts.
 func (c *checker) finish() {
+	if c.env.CollectSummaryOnly {
+		c.finalizeSummary()
+		return
+	}
 	c.emitE0411()
 	c.endsDecl()
 	diags := c.diags
@@ -322,6 +328,9 @@ func (c *checker) finish() {
 	slices.SortFunc(c.guards, func(a, b OnerrRun) int { return cmp.Compare(a.Block, b.Block) })
 	c.guards = slices.CompactFunc(c.guards, func(a, b OnerrRun) bool { return a.Block == b.Block })
 	c.res.Facts.OnerrRuns = c.guards
+	if c.env.InferBoundary {
+		c.finalizeSummary()
+	}
 }
 
 func sortU32(xs []uint32) { slices.Sort(xs) }

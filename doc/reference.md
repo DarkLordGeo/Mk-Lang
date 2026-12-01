@@ -5357,8 +5357,9 @@ export Main(sys: &System): OutOfMemory|WriteError!void {
 | `defer s`, `onerr s` | Run `s` at every exit, or at error exits only | [R21](memory.md#r21-onerr-and-exits), [`onerr`](#cleanup-on-the-error-path-onerr) |
 
 - A borrow lasts until the last use of anything that holds it, not until the end of the block.
-- Most signatures need no `from`: the types decide where a result comes from. A function that stores one parameter inside another says so with `into`. When a clause is missing, the compiler asks for it (E0601, E0604) and its message proposes one.
-- A caller sees only signatures, never a body. Each function is checked against its own signature.
+- Most signatures need no `from`: the types decide where a result comes from. Exported functions, interface methods, indirect `fn` types, and `extern` declarations require explicit `from` or `into` clauses when types alone do not settle them (`E0601`, `E0604`), and propose a fix.
+- Module-private functions that omit flow clauses infer their exact algebraic lifetime, store, and `ends` summaries across their module's call graph; callers still enforce all lifetimes, and any exported or explicit-clause wrapper checks its body against its declared contract.
+- A cross-module or indirect caller sees only signatures, never a body. Each function is checked against its contract.
 - Where a `[]T` is expected, pass a `mut []T` local `xs` as its shared view `xs[..]`. Passing `xs` itself is E0301.
 - `from p.f` on a `view` field, and clauses that name more sources than the body uses: [R10](memory.md#r10-where-a-result-comes-from). When locals end: [R14](memory.md#r14-temporaries). Containers made in an arena: [R11](memory.md#r11-into-and-q-into-p).
 

@@ -46,6 +46,19 @@ type Env struct {
 	// Method returns the signature of method number m of interface iface as
 	// declared, with Self abstract.
 	Method func(iface types.ItemID, m uint32) *types.Signature
+	// InferBoundary enables stage-7 algebraic boundary summary inference for
+	// flow-pending module-private functions.
+	InferBoundary bool
+	// CollectSummaryOnly suppresses diagnostic recording during intra-SCC
+	// summary iterations; final verification replay leaves it false.
+	CollectSummaryOnly bool
+	// MustEndOnSuccess holds pre-computed grounded whole-parameter ends when
+	// InferBoundary runs after the SCC must-end fixpoint.
+	MustEndOnSuccess []types.ParamIndex
+	// PrivateCallee optionally returns the current working BoundarySummary for
+	// a same-module private callee during SCC iteration before Signature.Boundary
+	// is published.
+	PrivateCallee func(types.ItemID) *types.BoundarySummary
 	// Facts returns the ownership facts of any type that occurs in the body,
 	// and of the declared parameter types of every signature the body calls,
 	// generic ones included: a KParam not bounded by Plain is Linear and a
@@ -92,6 +105,11 @@ type Result struct {
 	// Elapsed is wall time when Env.Timing, else 0. Never cached, never in
 	// --json.
 	Elapsed time.Duration
+	// Boundary is the extracted canonical summary when Env.InferBoundary was set.
+	Boundary *types.BoundarySummary
+	// HasLocalEscape reports whether InferBoundary observed any LOCAL origin in
+	// a return or externally visible write row.
+	HasLocalEscape bool
 }
 
 // Facts is what eval, codegen and the driver read from a checked body. It

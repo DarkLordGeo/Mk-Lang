@@ -135,6 +135,9 @@ type Module struct {
 	Diags []*diag.Diagnostic // stage 5 diagnostics, unsorted (diag.Order sorts)
 	// Reads holds each item's stage-5 read set, by item, in item order.
 	Reads []ItemReads
+	// pendingFlows marks eligible module-private functions awaiting stage-7
+	// algebraic flow inference.
+	pendingFlows map[types.ItemID]bool
 
 	c    *Checker
 	mod  *types.Module

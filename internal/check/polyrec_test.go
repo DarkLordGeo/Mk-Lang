@@ -37,12 +37,12 @@ func addWithin(t *testing.T, w *world, src string) *built {
 // (privateFieldChanging).
 func TestPolyRec_FlowWalksEnd(t *testing.T) {
 	t.Parallel()
-	const g = "struct G[T] {\n    v: T\n    next: ?&G[?T]\n}\n\n"
+	const g = "export struct G[T] {\n    export v: T\n    export next: ?&G[?T]\n}\n\n"
 	for _, c := range []struct{ name, src, fn string }{
-		{"c1", g + "Next(g: &G[int]): ?&G[?int] {\n    return g.next\n}\n", "Next"},
-		{"c1s", "struct S[T] {\n    v: T\n    kids: []S[?T]\n}\n\nKids(s: &S[int]): []S[?int] {\n    return s.kids\n}\n", "Kids"},
-		{"c1e", "enum E[T] {\n    Leaf(v: T)\n    Node(next: &E[?T])\n}\n\nInner(e: &E[int]): ?&E[?int] {\n    return none\n}\n", "Inner"},
-		{"mut", "struct M[T] {\n    v: T\n    next: ?mut M[?T]\n}\n\nPeek(m: &M[int], k: &int): ?&M[?int] {\n    return none\n}\n", "Peek"},
+		{"c1", g + "export Next(g: &G[int]): ?&G[?int] {\n    return g.next\n}\n", "Next"},
+		{"c1s", "export struct S[T] {\n    export v: T\n    export kids: []S[?T]\n}\n\nexport Kids(s: &S[int]): []S[?int] {\n    return s.kids\n}\n", "Kids"},
+		{"c1e", "export enum E[T] {\n    Leaf(v: T)\n    Node(next: &E[?T])\n}\n\nexport Inner(e: &E[int]): ?&E[?int] {\n    return none\n}\n", "Inner"},
+		{"mut", "export struct M[T] {\n    export v: T\n    export next: ?mut M[?T]\n}\n\nexport Peek(m: &M[int], k: &int): ?&M[?int] {\n    return none\n}\n", "Peek"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()

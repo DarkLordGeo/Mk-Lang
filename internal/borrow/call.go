@@ -298,6 +298,15 @@ func (c *checker) call(st *state, ctx *stmtCtx, t *mir.Terminator) []out {
 		c.callStored = nil
 		for round := 0; ; round++ {
 			grew := false
+			if fv.boundary != nil {
+				if c.applyBoundaryWrites(st, ctx, t, fv, args, argH, argSh, own, round, endsRoots, endsStored) {
+					grew = true
+				}
+				if !grew {
+					break
+				}
+				continue
+			}
 			// Step 3: x into p, in parameter order.
 			for x, p := range fv.into {
 				if p == types.NoParam || x >= len(args) || int(p) > len(args) {
@@ -400,18 +409,22 @@ func (c *checker) call(st *state, ctx *stmtCtx, t *mir.Terminator) []out {
 	res := emptySet
 	var resFV fvID
 	if fv != nil && c.w.carrier(c.body.PlaceType(t.Dest)) {
-		res = c.sourcesSet(st, fv.sources, argH)
-		if t.Dest.Proj.Len == 0 {
-			resFV = c.resultFV(st, fv, argH, c.body.PlaceType(t.Dest), rootID(t.Dest.Local))
-		}
-		// A result that may point into global memory holds the
-		// global node's static loan, so a store through it is judged as a
-		// store into a global (E0605), as `&G` in this body would be. The
-		// result is then whole (an indirect callee's per-field clause may
-		// stand for a function that names no source for any field).
-		if c.global.root != noRoot && c.resultGlobal(t, fv) {
-			res = c.sets.add(res, uint32(c.global.loan))
-			resFV = 0
+		if fv.boundary != nil {
+			res, resFV = c.applyBoundaryResult(st, t, fv, argH)
+		} else {
+			res = c.sourcesSet(st, fv.sources, argH)
+			if t.Dest.Proj.Len == 0 {
+				resFV = c.resultFV(st, fv, argH, c.body.PlaceType(t.Dest), rootID(t.Dest.Local))
+			}
+			// A result that may point into global memory holds the
+			// global node's static loan, so a store through it is judged as a
+			// store into a global (E0605), as `&G` in this body would be. The
+			// result is then whole (an indirect callee's per-field clause may
+			// stand for a function that names no source for any field).
+			if c.global.root != noRoot && c.resultGlobal(t, fv) {
+				res = c.sets.add(res, uint32(c.global.loan))
+				resFV = 0
+			}
 		}
 	}
 	c.endSlots(st, ctx)
@@ -453,7 +466,7 @@ func (c *checker) call(st *state, ctx *stmtCtx, t *mir.Terminator) []out {
 // (env.go Check).
 func (c *checker) remnantReach(st *state, fv *flowView, argH []setID) bool {
 	for i, S := range argH {
-		if fv != nil && i < len(fv.into) && fv.into[i] != types.NoParam {
+		if fv != nil && ((fv.boundary != nil && boundaryOriginMovesParam(fv.boundary, types.ParamIndex(i+1))) || (i < len(fv.into) && fv.into[i] != types.NoParam)) {
 			continue
 		}
 		seen := emptySet
@@ -549,6 +562,10 @@ func (c *checker) mentionsParam(t types.TypeID) bool {
 // themselves make writable (a mut reference among them) is reachable from p
 // once they are in it, so it receives S too, with the same self filter.
 func (c *checker) storeArg(st *state, ctx *stmtCtx, argH, argSh, own []setID, round, p int, S, sh setID, endsRoots []rootID, stored []setID, drop setID, dropAt rootID) bool {
+	return c.storeArgTarget(st, ctx, emptySet, argH, argSh, own, round, p, S, sh, endsRoots, stored, drop, dropAt)
+}
+
+func (c *checker) storeArgTarget(st *state, ctx *stmtCtx, targetOverride setID, argH, argSh, own []setID, round, p int, S, sh setID, endsRoots []rootID, stored []setID, drop setID, dropAt rootID) bool {
 	if S == emptySet {
 		return false
 	}
@@ -558,7 +575,9 @@ func (c *checker) storeArg(st *state, ctx *stmtCtx, argH, argSh, own []setID, ro
 	added := c.sets.minus(c.sets.minus(argH[p], own[p]), argSh[p])
 	var roots []rootID
 	var fld []int
-	if round == 0 {
+	if targetOverride != emptySet {
+		roots, fld = c.writableSkip(st, targetOverride, emptySet, noRoot)
+	} else if round == 0 {
 		roots, fld = c.writableSkip(st, c.sets.unite(own[p], added), emptySet, noRoot)
 	} else {
 		roots, fld = c.writableSkip(st, c.sets.unite(own[p], c.sets.minus(added, S)), S, c.argRoot(st, own[p]))

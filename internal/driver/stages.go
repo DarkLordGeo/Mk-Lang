@@ -293,6 +293,9 @@ func (a *accounting) accounted(c types.ItemID) bool {
 // hash's ICE for a changed read and recheck a function that was unchanged,
 // depending on the schedule (TestInvalidation_ClauseTextReaderReused).
 func (b *build) bodies(cm *checker.Module, units []types.ItemID, late []*checker.Body, sigClean bool) []unitResult {
+	if sigClean {
+		return b.bodiesSCC(cm, units, late)
+	}
 	w := b.w
 	n := len(units) + len(late)
 	res := make([]unitResult, n)

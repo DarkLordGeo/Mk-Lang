@@ -39,8 +39,9 @@ type checker struct {
 	statics   map[types.ItemID]staticNode
 	// global is the global-memory node (globalNode), root noRoot until
 	// setup makes it.
-	global staticNode
-	tags   map[tagKey]loanID
+	global   staticNode
+	staticRO staticNode
+	tags     map[tagKey]loanID
 
 	rpo     []mir.BlockID
 	rpoNum  []int32
@@ -64,6 +65,10 @@ type checker struct {
 	// lets it win over a clause E0604 at the same span and drops the E0605
 	// that follows from it there.
 	staticStore map[*diag.Diagnostic]bool
+	// inferSum collects the inferred algebraic summary when Env.InferBoundary is set.
+	inferSum       *types.BoundarySummary
+	hasLocalEscape bool
+	fnValOrigins   map[mir.LocalID]types.ItemID
 	// lastDiscr maps, within the current block, a discriminant's local to
 	// the place it reads (for variant narrowing).
 	lastDiscr map[mir.LocalID]mir.Place
@@ -219,6 +224,7 @@ func newChecker(body *mir.Body, env *Env) *checker {
 		slots:          make(map[siteKey]slotInfo),
 		statics:        make(map[types.ItemID]staticNode),
 		global:         staticNode{root: noRoot, loan: noLoan},
+		staticRO:       staticNode{root: noRoot, loan: noLoan},
 		tags:           make(map[tagKey]loanID),
 		partly:         make(map[rootID]bool),
 		lastDiscr:      make(map[mir.LocalID]mir.Place),
@@ -239,6 +245,9 @@ func newChecker(body *mir.Body, env *Env) *checker {
 		pruneMax:       onPruneMax,
 	}
 	c.w = newWalker(env, &res.Reads)
+	if env.InferBoundary && env.Sig != nil {
+		c.inferSum = initBoundaryDictionaryWalker(c.w, env.Sig)
+	}
 	return c
 }
 

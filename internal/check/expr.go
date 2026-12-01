@@ -38,12 +38,13 @@ type unit struct {
 	targetFolded map[ast.NodeID]bool
 	// litVals holds the value of each integer operator over constants the
 	// body has folded (litfold.go), for the operator around it.
-	litVals map[ast.NodeID]fval
-	it      *types.Item
-	fx      *fileIndex
-	x       *tctx
-	env     *Env
-	sig     *types.Signature
+	litVals         map[ast.NodeID]fval
+	pendingFnLocals map[LocalID][]pendingFnRef
+	it              *types.Item
+	fx              *fileIndex
+	x               *tctx
+	env             *Env
+	sig             *types.Signature
 	// fmtA is 1 + the generic slot of the record parameter A when the unit
 	// is a function of the Print shape, or a fn literal inside one, whose
 	// Fields[Format] env drops; fmtF is the local of that

@@ -68,6 +68,10 @@ type bodyEntry struct {
 	// (lazybody.go). Read the fields only after force (semantics.body
 	// forces).
 	lazy *lazyBody
+	// draft is true when store published an unverified lowered MIR stub
+	// during stage 6 so contract-body hashing can inspect it before stage 7
+	// finalizes the body (finishBody).
+	draft bool
 }
 
 // semantics is the world's stage-5 and stage-6 machinery: one Checker, one
@@ -248,6 +252,17 @@ func (s *semantics) store(id types.ItemID, e *bodyEntry) {
 	s.mu.Unlock()
 }
 
+// finishBody publishes a stage-7 finalized body, replacing an unverified stage-6
+// draft stub while still respecting any finalized earlier store (e.g. prepare).
+func (s *semantics) finishBody(id types.ItemID, e *bodyEntry) {
+	s.mu.Lock()
+	cur := s.bodies[id]
+	if cur == nil || cur.draft {
+		s.bodies[id] = e
+	}
+	s.mu.Unlock()
+}
+
 // prepare is check.Config.Prepare:
 // an early const's initializer, checked in stage 5, is lowered at once so
 // the stage-5 evaluation that needs it finds it ready. A checked body with
@@ -292,6 +307,64 @@ type lowered struct {
 	poisonReads []types.ItemID
 }
 
+// bodyDraft is the stage-6 lowered MIR and bounds state before stage 7 flows
+// settle for the module's SCCs.
+type bodyDraft struct {
+	in          lower.Input
+	mb          *mir.Body
+	proved      lower.ProvedBounds
+	lreads      types.ReadSet
+	ice         *diag.Diagnostic
+	held        *diag.Diagnostic
+	poisonReads []types.ItemID
+}
+
+// lowerDraft lowers one checked body into MIR under source.Guard with
+// Validate on, deferring stage 7 borrow checking until SCC flow inference.
+func (w *world) lowerDraft(b *checker.Body) bodyDraft {
+	if len(b.Diags) > 0 {
+		return bodyDraft{}
+	}
+	s := w.sem5
+	it := w.items.Get(b.Item)
+	var out bodyDraft
+	out.poisonReads = b.PoisonReads
+	// lower's impl queries (the Slice implementer) go through a copy
+	// of the configuration whose Impls records their reads, which
+	// lower.ImplsOf drops, into the unit's (implreads.go).
+	lcfg := *s.lcfg
+	lcfg.Impls = func(iface types.ItemID, args []types.GenericArg, t types.TypeID) types.ItemID {
+		var rs types.ReadSet
+		id := types.NoItem
+		if ie := source.Guard("ImplOf", source.Span{}, func() {
+			if x, ok := s.chk.ImplOf(iface, args, t, &rs); ok {
+				id = x
+			}
+		}); ie != nil {
+			return types.NoItem
+		}
+		out.lreads.Merge(&rs)
+		return id
+	}
+	if ie := source.Guard("lower "+it.Key.String(), it.Span, func() {
+		out.in = lower.FromCheck(&lcfg, s.chk, b)
+		out.mb, out.proved = lower.LowerProved(&lcfg, out.in)
+	}); ie != nil {
+		ice := diag.FromInternal(ie)
+		if poisonedAt(b.PoisonAt, ice.At) {
+			// Lower met the Poison of a read of a const with no value: the
+			// E0000 is held, and the module drops it when those consts
+			// account for it (heldICE). An E0000 elsewhere in the body is
+			// reported as any other.
+			out.held = ice
+		} else {
+			out.ice = ice
+		}
+		out.mb = nil
+	}
+	return out
+}
+
 // lowerBody turns one checked body into MIR under source.Guard, with
 // Validate on, then runs stage 7 on it under the same Guard (borrow only on
 // a body whose check, lower and Validate were clean). A body with check
@@ -306,49 +379,39 @@ func (w *world) lowerBody(b *checker.Body) lowered {
 	if len(b.Diags) > 0 {
 		return lowered{entry: bodyEntry{state: eval.BodyPoisoned}}
 	}
-	s := w.sem5
-	it := w.items.Get(b.Item)
-	var out lowered
-	// lower's impl queries (the Slice implementer) go through a copy
-	// of the configuration whose Impls records their reads, which
-	// lower.ImplsOf drops, into the unit's (implreads.go).
-	lcfg := *s.lcfg
-	var lreads types.ReadSet
-	lcfg.Impls = func(iface types.ItemID, args []types.GenericArg, t types.TypeID) types.ItemID {
-		var rs types.ReadSet
-		id := types.NoItem
-		if ie := source.Guard("ImplOf", source.Span{}, func() {
-			if x, ok := s.chk.ImplOf(iface, args, t, &rs); ok {
-				id = x
-			}
-		}); ie != nil {
-			return types.NoItem
+	d := w.lowerDraft(b)
+	if d.ice != nil || d.held != nil || d.mb == nil {
+		return lowered{
+			entry:       bodyEntry{state: eval.BodyPoisoned},
+			ice:         d.ice,
+			held:        d.held,
+			poisonReads: d.poisonReads,
 		}
-		lreads.Merge(&rs)
-		return id
 	}
-	if ie := source.Guard("lower "+it.Key.String(), it.Span, func() {
-		in := lower.FromCheck(&lcfg, s.chk, b)
-		mb, proved := lower.LowerProved(&lcfg, in)
-		out.entry = bodyEntry{mir: mb, state: eval.BodyReady}
+	it := w.items.Get(b.Item)
+	out := lowered{
+		entry:       bodyEntry{mir: d.mb, state: eval.BodyReady},
+		reads:       d.lreads,
+		poisonReads: d.poisonReads,
+	}
+	if ie := source.Guard("flow "+it.Key.String(), it.Span, func() {
 		start := w.clock()
-		res, onerr := w.flowCheck(mb, in, it)
+		res, onerr := w.flowCheck(d.mb, d.in, it)
 		out.flowTook = w.since(start)
-		out.reads = res.Reads
-		out.reads.Merge(&lreads)
+		out.reads.Merge(&res.Reads)
 		if w.noFlow {
 			// Through is before flow: the verdict is neither reported
 			// nor poisons the body; an accepted body keeps its decisions for
 			// the walk and eval (walkEnv).
 			if len(res.Diags) == 0 {
 				out.entry.onerr, out.entry.flowed = onerr, true
-				proved.Fold(mb) // as below
+				d.proved.Fold(d.mb) // as below
 			}
 			return
 		}
 		if len(res.Diags) > 0 {
 			out.flow = res.Diags
-			out.entry = bodyEntry{mir: mb, state: eval.BodyPoisoned}
+			out.entry = bodyEntry{mir: d.mb, state: eval.BodyPoisoned}
 			return
 		}
 		out.entry.onerr, out.entry.flowed = onerr, true
@@ -358,18 +421,9 @@ func (w *world) lowerBody(b *checker.Body) lowered {
 		// count is unchanged, so onerr's guard decisions stay valid, and the
 		// compares stay, so eval's step count is unchanged. This is
 		// FoldProvedBounds without its second run of the analysis.
-		proved.Fold(mb)
+		d.proved.Fold(d.mb)
 	}); ie != nil {
-		l := lowered{entry: bodyEntry{state: eval.BodyPoisoned}, ice: diag.FromInternal(ie)}
-		if poisonedAt(b.PoisonAt, l.ice.At) {
-			// Lower met the Poison of a read of a const with no value: the
-			// E0000 is held, and the module drops it when those consts
-			// account for it (heldICE). An E0000 elsewhere in the body is
-			// reported as any other.
-			l.held, l.ice = l.ice, nil
-			l.poisonReads = b.PoisonReads
-		}
-		return l
+		return lowered{entry: bodyEntry{state: eval.BodyPoisoned}, ice: diag.FromInternal(ie)}
 	}
 	return out
 }

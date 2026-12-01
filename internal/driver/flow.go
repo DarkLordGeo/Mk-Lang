@@ -69,7 +69,13 @@ func (w *world) borrowEnv(in lower.Input, it *types.Item) *borrow.Env {
 // reads (eval.Body.OnerrRuns; nil when the body has no TermOnerrGuard). The
 // caller records Result.Reads in the body's read set.
 func (w *world) flowCheck(mb *mir.Body, in lower.Input, it *types.Item) (*borrow.Result, []bool) {
-	res := borrow.Check(mb, w.borrowEnv(in, it))
+	return w.flowCheckWithEnv(mb, w.borrowEnv(in, it))
+}
+
+// flowCheckWithEnv runs stage 7 on mb using an explicit borrow.Env (for SCC
+// boundary inference and verification replay).
+func (w *world) flowCheckWithEnv(mb *mir.Body, env *borrow.Env) (*borrow.Result, []bool) {
+	res := borrow.Check(mb, env)
 	if len(res.Diags) > 0 || len(res.Facts.OnerrRuns) == 0 {
 		return res, nil
 	}

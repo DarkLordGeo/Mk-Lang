@@ -60,7 +60,7 @@ var snaps = []snap{
 	{code: diag.E0412, src: "struct Hidden {\n\tn: int\n}\n\nexport F(h: Hidden) {\n}\n"},
 	{code: diag.E0507, src: "Put(p: &int, q: &int)\n\t*q into p\n{\n}\n"},
 	{code: diag.E0508, name: "E0508_capture_immutable", src: "Each(const f: fn(x: &int): bool): bool {\n\tx := 1\n\treturn f(&x)\n}\n\nF(k: int): bool {\n\tn := k\n\treturn Each(fn(a: &int): bool {\n\t\tp := mut n\n\t\treturn *p > *a\n\t})\n}\n"},
-	{code: diag.E0601, src: "Longer(a: &str, b: &str): &str {\n\treturn a\n}\n"},
+	{code: diag.E0601, src: "export Longer(a: &str, b: &str): &str {\n\treturn a\n}\n"},
 	{code: diag.E0607, src: "struct Sink {\n\tbuf: mut []u8\n}\n\nSink.Out(mut self): mut []u8 from self.buf {\n\treturn mut *self.buf\n}\n"},
 	{code: diag.E0608, src: `interface I {
 	Get(&self, t: &Tok): str from t.s

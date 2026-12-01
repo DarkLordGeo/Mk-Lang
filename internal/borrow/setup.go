@@ -162,6 +162,7 @@ const argBase = 1 << 30
 
 func (c *checker) setup() {
 	b := c.body
+	c.computeFnValOrigins()
 	nl := len(b.Locals)
 	c.roots = make([]rootInfo, nl, nl+8)
 	for i := range b.Locals {
@@ -213,8 +214,14 @@ func (c *checker) setup() {
 				c.staticOf(rv.Item, b.PlaceType(st.Place), rv.Kind == mir.RvGlobalRef)
 			}
 		}
-		if t := &b.Blocks[bi].Term; isCall(t) && c.global.root == noRoot && c.resultGlobal(t, c.peekFlows(t)) {
-			c.globalNode()
+		if t := &b.Blocks[bi].Term; isCall(t) {
+			fv := c.peekFlows(t)
+			if c.global.root == noRoot && c.resultGlobal(t, fv) {
+				c.globalNode()
+			}
+			if fv != nil && fv.boundary != nil && c.staticRO.root == noRoot {
+				c.staticRONode()
+			}
 		}
 	}
 	for bi := range b.Blocks {
@@ -472,6 +479,10 @@ func (c *checker) staticTakesStores(r rootID) bool {
 func (c *checker) resultGlobal(t *mir.Terminator, fv *flowView) bool {
 	if fv == nil || t.Spawn != mir.NoLocal {
 		return false
+	}
+	if fv.boundary != nil {
+		dt := c.body.PlaceType(t.Dest)
+		return boundaryHasGlobalWritable(fv.boundary) || (c.w.carrier(dt) && c.w.storesFirst(dt))
 	}
 	direct := t.Callee.Kind == mir.CallDirect
 	if direct && (len(fv.sources) > 0 || len(fv.fields) > 0 || c.w.rawParam(fv.paramTypes)) {

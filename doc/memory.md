@@ -783,7 +783,7 @@ StillHolds(a: &Arena) {
 
 ### R9. Result sources
 
-A result that can hold loans must come from somewhere the caller can see. Usually the types decide which parameter that is, and you write nothing. When more than one parameter could supply the result, the signature names its sources with `from`. Why: the caller checks its own body against the signature alone, so the signature must say which arguments the result keeps borrowed.
+A result that can hold loans must come from somewhere the caller can see. Exported functions, interface methods, indirect `fn` types, and `extern` declarations state that boundary on their signature: usually the types decide which parameter supplies the result, and when more than one parameter could supply it, the signature names its sources with `from` (`E0601`). Module-private functions without explicit flow clauses infer their exact algebraic lifetime and store summaries inside their defining module instead, while still forbidding local escapes (`E0603`). Why: public boundaries and cross-module callers check against signatures alone, while intra-module helpers propagate exact flows without boilerplate.
 
 ```mk
 // verdict: ok
@@ -795,17 +795,22 @@ At(xs: []i32, i: i32): &i32 {
     return &xs[i]
 }
 
-Longest(a: str, b: str): str from a, b {
+// Private helper without `from`: algebraic summary infers from a, b inside its module.
+PrivLongest(a: str, b: str): str {
     if a.Len() > b.Len() {
         return a
     }
     return b
 }
+
+export Longest(a: str, b: str): str from a, b {
+    return PrivLongest(a, b)
+}
 ```
 
 ```mk
 // verdict: reject E0601
-Longer(a: str, b: str): str { // <- E0601
+export Longer(a: str, b: str): str { // <- E0601
     if a.Len() > b.Len() {
         return a
     }
@@ -1098,7 +1103,7 @@ Fix: write `from self`. The result then keeps `self` borrowed, which is what an 
 
 ### R11. `into`, and `*q into p`
 
-A function that stores one parameter inside another says so in its signature with `into`. Nothing is inferred: a body that stores without saying so is rejected. Why: after the call, the caller must know which of its values now hold loans of which others, and it reads that from the signature alone.
+An exported function, interface method, indirect `fn` type, or `extern` declaration that stores one parameter inside another says so in its signature with `into`; omitting it is rejected (`E0604`). Module-private functions without explicit flow clauses infer their field-precise store summaries inside their defining module automatically, and callers track those stores against every argument's lifetime. Why: cross-module and indirect callers rely on declared signatures alone, while module-private helpers stay annotation-light.
 
 ```mk
 // verdict: ok
@@ -1126,11 +1131,11 @@ Deep.Mix(mut self) *self into self {
 
 ```mk
 // verdict: reject E0604
-struct Index {
-    words: List[str]
+export struct Index {
+    export words: List[str]
 }
 
-Index.Add(mut self, word: str): OutOfMemory!void {
+export Index.Add(mut self, word: str): OutOfMemory!void {
     try self.words.Push(word) // <- E0604
 }
 ```
@@ -1149,15 +1154,15 @@ A parameter that holds no loans (`H(x)` is empty, as for a by-value non-carrier)
 
 ```mk
 // verdict: reject E0604
-struct Holder {
-    slot: &Cell[&i32]
+export struct Holder {
+    export slot: &Cell[&i32]
 }
 
-Put(c: &Cell[&i32], v: &i32 into c) {
+export Put(c: &Cell[&i32], v: &i32 into c) {
     c.Store(v)
 }
 
-Stash(h: &Holder, v: &i32) {
+export Stash(h: &Holder, v: &i32) {
     Put(h.slot, v) // <- E0604
 }
 ```
@@ -1319,12 +1324,12 @@ Shelf.PutShared(&self, x: &i32 into self) {
 
 ```mk
 // verdict: reject E0604
-struct Deep {
-    a: &i32
-    b: mut &i32
+export struct Deep {
+    export a: &i32
+    export b: mut &i32
 }
 
-Deep.Mix(mut self) {
+export Deep.Mix(mut self) {
     *self.b = self.a // <- E0604
 }
 ```
@@ -1739,7 +1744,7 @@ The rules:
 // verdict: reject E0602
 var Latest: Mutex[?&i32] = Mutex.New(none)
 
-Pick(d: &Mutex[?&i32]): &Mutex[?&i32] {
+export Pick(d: &Mutex[?&i32]): &Mutex[?&i32] {
     _ = d
     return &Latest // <- E0602
 }
@@ -1876,11 +1881,11 @@ Fix: read `n` after the `scope` block. A helper that spawns must declare that it
 
 ```mk
 // verdict: reject E0604
-Bump(out: mut i32) {
+export Bump(out: mut i32) {
     *out += 1
 }
 
-Helper(s: &Scope, x: mut i32) {
+export Helper(s: &Scope, x: mut i32) {
     s.go Bump(x) // <- E0604
 }
 ```

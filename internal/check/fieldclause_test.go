@@ -27,7 +27,7 @@ view struct Out {
     dst: mut []u8
 }
 
-Pager.Peek(mut self): []u8 {
+export Pager.Peek(mut self): []u8 {
     self.at += 1
     return self.text
 }
@@ -64,7 +64,7 @@ Out.Dest(mut self): mut []u8 {
 		name, clause, at string
 		exported         bool
 	}{
-		{"Pager:Peek", "from self.text", "12:27", false},
+		{"Pager:Peek", "from self.text", "12:34", true},
 		{"Pager:Tail", "from self.text", "17:34", true},
 		{"Pager:Inline", "", "", false},
 		{"Pager:Either", "", "", false},

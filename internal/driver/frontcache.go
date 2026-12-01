@@ -852,6 +852,7 @@ func (b *build) storeEntries(m *modNode, items []types.ItemID, shapes []iface.Sh
 	for i, o := range outs {
 		items2[i] = bundleItem{key: o.key, bytes: o.bytes}
 	}
+	items2 = b.appendPrivateUnitsToBundle(m, ifc, items2)
 	bk := bundleKey(items2)
 	for _, i := range computed {
 		refs[i].bundle = bk

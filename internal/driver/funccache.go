@@ -59,7 +59,8 @@ type unitRec struct {
 	diags  []*diag.Diagnostic // stage 6
 	flow   []*diag.Diagnostic // stage 7
 	reused bool
-	entry  funcRef // the function result it was loaded from, when reused
+	entry  funcRef                  // the function result it was loaded from, when reused
+	priv   *iface.PrivateUnitRecord // stage 7 SCC cache metadata when newly computed
 }
 
 // noteUnit records a unit's result for store, under readsMu.
@@ -196,29 +197,62 @@ func (m *modNode) dropNames() {
 	m.namesMu.Unlock()
 }
 
+type funcCand struct {
+	entry *bodyEntry
+	diags []*diag.Diagnostic
+	flow  []*diag.Diagnostic
+	rec   *unitRec
+	reads []types.Read
+	priv  *iface.PrivateUnitRecord
+}
+
 // funcLookup is the per-function lookup for one unit of a module that
 // missed: the first candidate whose reads hold and whose result decodes.
 // It returns nil on a miss. On a hit the unit's body entry is stored and
 // its diagnostics are in r.
 func (b *build) funcLookup(m *modNode, it *types.Item, r *unitResult) bool {
+	c, ok := b.funcCandLookup(m, it, false)
+	if !ok {
+		return false
+	}
+	r.diags, r.flow = c.diags, c.flow
+	b.w.sem5.finishBody(it.ID, c.entry)
+	m.noteUnit(it.ID, c.rec)
+	return true
+}
+
+// funcCandLookup returns the first cached candidate for unit it whose reads
+// validate. When filterPrivate is true, ReadPrivateFlow reads are deferred to
+// stage-7 SCC validation and PrivateUnitRecord sidecar metadata is required.
+func (b *build) funcCandLookup(m *modNode, it *types.Item, filterPrivate bool) (*funcCand, bool) {
 	w := b.w
 	fc := w.front
 	if fc == nil || fc.verify || !m.reusable(it, b.w.items) {
-		return false
+		return nil, false
 	}
 	p, ok := b.funcPrefix(m, it)
 	if !ok {
-		return false
+		return nil, false
 	}
 	idx := m.funcIndexOf(fc)
 	man := idx.lookupCandidates(p)
 	if man == nil {
-		return false
+		return nil, false
 	}
 	world := b.lookupWorld(m)
 	for _, c := range man.Candidates {
+		readsToCheck := c.Reads
+		if filterPrivate {
+			var filtered []types.Read
+			for _, rd := range c.Reads {
+				if rd.Kind != types.ReadPrivateFlow {
+					filtered = append(filtered, rd)
+				}
+			}
+			readsToCheck = filtered
+		}
 		var valid bool
-		if ie := source.Guard("validate "+it.Key.String(), it.Span, func() { valid, _ = iface.Valid(world, c.Reads) }); ie != nil || !valid {
+		if ie := source.Guard("validate "+it.Key.String(), it.Span, func() { valid, _ = iface.Valid(world, readsToCheck) }); ie != nil || !valid {
 			continue
 		}
 		ref := funcRef{bundle: idx.refs[c.Entry], key: c.Entry}
@@ -233,6 +267,24 @@ func (b *build) funcLookup(m *modNode, it *types.Item, r *unitResult) bool {
 		}
 		if fr.Item != it.Key || (fr.Accept && fr.Body == nil) {
 			continue
+		}
+		var pur *iface.PrivateUnitRecord
+		if filterPrivate {
+			var pok bool
+			pur, pok = fc.readPrivateUnit(ref.bundle, c.Entry)
+			if !pok {
+				continue
+			}
+			missingDep := false
+			for _, depKey := range pur.LocalDeps {
+				if _, exists := b.w.items.ByKey(depKey); !exists {
+					missingDep = true
+					break
+				}
+			}
+			if missingDep {
+				continue
+			}
 		}
 		entry := &bodyEntry{state: eval.BodyPoisoned}
 		if fr.Accept {
@@ -255,12 +307,16 @@ func (b *build) funcLookup(m *modNode, it *types.Item, r *unitResult) bool {
 				rec.diags = append(rec.diags, &d)
 			}
 		}
-		r.diags, r.flow = rec.diags, rec.flow
-		w.sem5.store(it.ID, entry)
-		m.noteUnit(it.ID, rec)
-		return true
+		return &funcCand{
+			entry: entry,
+			diags: rec.diags,
+			flow:  rec.flow,
+			rec:   rec,
+			reads: c.Reads,
+			priv:  pur,
+		}, true
 	}
-	return false
+	return nil, false
 }
 
 // unitReads is a computed unit's reads: resolve's for its item, check's

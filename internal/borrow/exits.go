@@ -25,7 +25,14 @@ import (
 // not on a frame root (else E0603), or made through a deref. Skipped when the
 // signature carries the E0601 or E0607 mark.
 func (c *checker) boundary(st *state, ctx *stmtCtx, _ setID) {
-	if !c.report || c.env.Sig == nil || c.env.Sig.Flows.Ambiguous || c.env.Sig.Flows.ClauseError {
+	if !c.report || c.env.Sig == nil {
+		return
+	}
+	if c.env.InferBoundary {
+		c.inferReturnBoundary(st, ctx)
+		return
+	}
+	if c.env.Sig.Flows.Ambiguous || c.env.Sig.Flows.ClauseError {
 		return
 	}
 	if len(c.env.Sig.Flows.Fields) > 0 {

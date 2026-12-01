@@ -333,6 +333,16 @@ func (c *checker) storeInto(st *state, ctx *stmtCtx, t rootID, S setID, fld int)
 			if !c.loans[l].static {
 				c.errAt(diag.E0605, ctx.span, "a value stored into global memory may hold only static loans").
 					Fact("loan", c.loanFact(loanID(l)))
+				if c.env.InferBoundary && !c.csrConst && c.loanIsLocalFrame(loanID(l)) {
+					c.hasLocalEscape = true
+					if c.inferSum != nil {
+						var seen map[loanID]bool
+						c.projectLoanToPair(st, loanID(l), &c.inferSum.WriteGlobal, &seen)
+					}
+				}
+			} else if c.env.InferBoundary && !c.csrConst && c.inferSum != nil {
+				var seen map[loanID]bool
+				c.projectLoanToPair(st, loanID(l), &c.inferSum.WriteGlobal, &seen)
 			}
 		}
 		return
@@ -409,6 +419,12 @@ func (c *checker) storeAbstract(ctx *stmtCtx, t rootID, l loanID) {
 				c.staticStore[d] = true
 				return
 			}
+			if c.env.InferBoundary {
+				if c.inferSum != nil {
+					c.recordAbstractWrite(t, p, l)
+				}
+				return
+			}
 			d := c.errAt(diag.E0604, ctx.span, "this stores a reference into global memory (%s), which takes stores, into %s; no clause can name a static, so %s's caller would not see it and would judge a store through it into nothing",
 				c.rootName(lo.target), c.paramName(p), c.paramName(p)).Fact("loan", c.loanFact(l))
 			if c.staticStore == nil {
@@ -420,6 +436,8 @@ func (c *checker) storeAbstract(ctx *stmtCtx, t rootID, l loanID) {
 				d.Text("signature", c.sigString(c.env.Sig))
 			}
 			d.Alt("return the reference from a function whose result names no source")
+		} else if c.env.InferBoundary && !c.csrConst && !c.hiddenParam(p) && c.inferSum != nil {
+			c.recordAbstractWrite(t, p, l)
 		}
 		return
 	case lo.abstract:
@@ -431,9 +449,6 @@ func (c *checker) storeAbstract(ctx *stmtCtx, t rootID, l loanID) {
 		// be stored into another: it is judged as any other; a hidden
 		// environment parameter's fields are independent captures too.
 		if node.depth == 1 && !c.byValueParamIndex(p) && !c.hiddenParam(p) && (l == c.params[p].inner || lo.tag != nil && lo.base == c.params[p].inner) {
-			return
-		}
-		if c.declaredInto(p, l) {
 			return
 		}
 		if c.hiddenParam(p) {
@@ -457,6 +472,13 @@ func (c *checker) storeAbstract(ctx *stmtCtx, t rootID, l loanID) {
 				c.paramName(p)+"`; a capture is no parameter, so no clause can name it")
 			return
 		}
+		if c.env.InferBoundary && !c.csrConst && c.inferSum != nil {
+			c.recordAbstractWrite(t, p, l)
+			return
+		}
+		if c.declaredInto(p, l) {
+			return
+		}
 		d := c.errAt(diag.E0604, ctx.span, "this stores a loan of %s into %s, which the signature does not declare%s",
 			c.paramName(lo.param), c.paramName(p), c.viaText(t)).Fact("loan", c.loanFact(l))
 		c.storeFix(d, l, p)       // the clause to write, and its edit
@@ -467,6 +489,12 @@ func (c *checker) storeAbstract(ctx *stmtCtx, t rootID, l loanID) {
 			d.Text("signature", c.sigString(c.env.Sig))
 		}
 	case lo.target != noRoot && c.roots[lo.target].frame():
+		if c.env.InferBoundary && !c.csrConst {
+			c.hasLocalEscape = true
+			if c.inferSum != nil {
+				c.recordAbstractWrite(t, p, l)
+			}
+		}
 		tk := c.roots[lo.target].kind
 		if tk == rkTemp || tk == rkHolder {
 			c.errAt(diag.E0506, lo.site, "this temporary is stored into memory that outlives the call").

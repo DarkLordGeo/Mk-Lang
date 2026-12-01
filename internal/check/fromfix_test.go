@@ -25,13 +25,13 @@ func TestE0601_FromFix(t *testing.T) {
 		clause    string
 		line, col int // where the clause is inserted (1-based)
 	}{
-		{"both returned (from.mk)", "Longer(a: str, b: str): str {\n\tif a.Len() > b.Len() {\n\t\treturn a\n\t}\n\treturn b\n}\n", diag.Proven, " from a, b", 1, 28},
-		{"one returned", "Longer(a: &str, b: &str): &str {\n\treturn a\n}\n", diag.Proven, " from a", 1, 31},
-		{"paths", "Pick(a: []u8, b: []u8, i: int): []u8 {\n\tif i > 0 {\n\t\treturn (b[1..])\n\t}\n\treturn b[0..i]\n}\n", diag.Proven, " from b", 1, 37},
-		{"call result", "Id(s: str): str from s {\n\treturn s\n}\n\nLonger(a: str, b: str): str {\n\treturn Id(a)\n}\n", diag.Proven, " from a, b", 5, 28},
-		{"literal's own return", "Longer(a: str, b: str): str {\n\tf := fn(x: int): int { return x }\n\t_ = f\n\treturn a\n}\n", diag.Proven, " from a", 1, 28},
+		{"both returned (exported)", "export Longer(a: str, b: str): str {\n\tif a.Len() > b.Len() {\n\t\treturn a\n\t}\n\treturn b\n}\n", diag.Compiles, " from a, b", 1, 35},
+		{"one returned", "export Longer(a: &str, b: &str): &str {\n\treturn a\n}\n", diag.Compiles, " from a", 1, 38},
+		{"paths", "export Pick(a: []u8, b: []u8, i: int): []u8 {\n\tif i > 0 {\n\t\treturn (b[1..])\n\t}\n\treturn b[0..i]\n}\n", diag.Compiles, " from b", 1, 44},
+		{"call result", "Id(s: str): str from s {\n\treturn s\n}\n\nexport Longer(a: str, b: str): str {\n\treturn Id(a)\n}\n", diag.Compiles, " from a, b", 5, 35},
+		{"literal's own return", "export Longer(a: str, b: str): str {\n\tf := fn(x: int): int { return x }\n\t_ = f\n\treturn a\n}\n", diag.Compiles, " from a", 1, 35},
 		{"exported", "export Longer(a: str, b: str): str {\n\treturn b\n}\n", diag.Compiles, " from b", 1, 35},
-		{"self", "struct T {\n\ts: str\n}\n\nT.Pick(&self, b: &str): &str {\n\treturn &self.s\n}\n", diag.Proven, " from self", 5, 29},
+		{"self", "export struct T {\n\texport s: str\n}\n\nexport T.Pick(&self, b: &str): &str {\n\treturn &self.s\n}\n", diag.Compiles, " from self", 5, 36},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -85,5 +85,11 @@ func TestE0601_FromFix(t *testing.T) {
 		if x.Code == diag.E0601 && len(x.Fixes) != 0 {
 			t.Fatalf("fix offered for a fn type\n%s", dump(w, ds))
 		}
+	}
+	// A module-private function omitting `from` is pending for stage-7
+	// inference and draws no stage-5 E0601.
+	wp, dsp := capDiags(t, "Longer(a: str, b: str): str {\n\tif a.Len() > b.Len() {\n\t\treturn a\n\t}\n\treturn b\n}\n")
+	if len(dsp) != 0 {
+		t.Fatalf("private ambiguous return drew unexpected stage-5 diagnostics:\n%s", dump(wp, dsp))
 	}
 }
