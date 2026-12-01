@@ -3098,6 +3098,15 @@ export struct Method
 A method of an interface, an inherent function of a named struct or enum
 (Type.Methods), or a function named as a gen argument (Receiver Static).
 
+### `Method.Doc`
+
+```
+export Method.Doc(&self): str
+```
+
+The method's or function's doc comment: the `///` lines directly above
+it, empty when there are none. Compile time only.
+
 ### `Method.Flows`
 
 ```
@@ -3158,9 +3167,9 @@ only.
 export Method.Result(&self): Type
 ```
 
-The result type with its error set: a Fallible for E!T, the Scalar void
-when there is no result. On a generic method it is E0901. Compile time
-only.
+The result type with its error set: a Fallible for E!T, the Void type
+(TypeKind.Void) when there is no result. On a generic method it is E0901.
+Compile time only.
 
 ### `Method.Signature`
 
@@ -4447,6 +4456,34 @@ export Type.Args(&self): []Type
 The generic arguments of a named type, in order; const arguments are left
 out. Compile time only.
 
+### `Type.ArrayLen`
+
+```
+export Type.ArrayLen(&self): int
+```
+
+The length of a fixed-length array `[N]T`; any other kind or a
+non-constant length is E0901. Compile time only.
+
+### `Type.ConstArgs`
+
+```
+export Type.ConstArgs(&self): []i64
+```
+
+The const integer generic arguments of a named type, in order. Non-integer
+or unresolved const arguments fail with E0901. Compile time only.
+
+### `Type.Doc`
+
+```
+export Type.Doc(&self): str
+```
+
+The declared type's doc comment: the `///` lines directly above it, empty
+when there are none or for an unnamed type. Opaque is E0906. Compile time
+only.
+
 ### `Type.Elem`
 
 ```
@@ -4475,6 +4512,44 @@ The fields of a struct or error in declaration order, or of a record in
 canonical order, with an instance's arguments substituted. Only exported
 fields for a type of another module. Opaque is E0906, any other kind E0901.
 Compile time only.
+
+### `Type.FnError`
+
+```
+export Type.FnError(&self): ?Type
+```
+
+The error type of a `fn` type (`TypeKind.Fn`), or `none` when the `fn`
+type cannot fail. Any other kind is E0901. Compile time only.
+
+### `Type.FnParams`
+
+```
+export Type.FnParams(&self): []Param
+```
+
+The parameter types of a `fn` type (`TypeKind.Fn`), in order; `Param.Name`
+is `""` and `Param.Const` is `false`. Any other kind is E0901. Compile time
+only.
+
+### `Type.FnResult`
+
+```
+export Type.FnResult(&self): Type
+```
+
+The ok return type of a `fn` type (`TypeKind.Fn`), without its error set
+(`Void` for `fn(): E!void` or `fn()`). Any other kind is E0901. Compile
+time only.
+
+### `Type.IsMut`
+
+```
+export Type.IsMut(&self): bool
+```
+
+Whether the type is a mutable reference or mutable slice (`mut T` or
+`mut []T`). Compile time only.
 
 ### `Type.Kind`
 
@@ -4556,6 +4631,8 @@ Variants:
 - `Fallible`: A fallible type, E!T.
 - `Fn`: A function type.
 - `RawPtr`: A raw pointer, *T.
+- `Void`: The void unit type.
+- `SelfType`: The Self type inside an interface declaration.
 - `Opaque`: A name not resolved yet, such as an item a later gen line makes.
 
 ### `Utf8Error`
@@ -4573,6 +4650,24 @@ export struct Variant
 ```
 
 A variant of an enum.
+
+### `Variant.Discr`
+
+```
+export Variant.Discr(&self): ?i64
+```
+
+The variant's integer discriminant if known and representable as `i64`;
+none when it overflows `i64` or could not be resolved. Compile time only.
+
+### `Variant.Doc`
+
+```
+export Variant.Doc(&self): str
+```
+
+The variant's doc comment: the `///` lines directly above it, empty when
+there are none. Compile time only.
 
 ### `Variant.Fields`
 

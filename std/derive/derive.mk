@@ -28,6 +28,8 @@
 // ends in E0902 first), so Must cannot fire outside the soundness checker's
 // injected allocation failures.
 
+import std.codegen
+
 /// The generator behind `gen derive.Eq(T)`: it writes `impl Eq for T`,
 /// whose Eq compares every field with the field type's own Eq, in
 /// declaration order, and is true when all are equal. For an enum it
@@ -49,6 +51,13 @@ export Eq(g: mut Gen, t: Type) {
     }
     var body := g.Block()
     for f in t.Fields() {
+        skip := DeriveSkip(g, f)
+        if !skip.ok {
+            return
+        }
+        if skip.skip {
+            continue
+        }
         body.Add(quote {
             if !self.$(f.Name()).Eq(&other.$(f.Name())) {
                 return false
@@ -85,6 +94,13 @@ export Hash(g: mut Gen, t: Type) {
     }
     var body := g.Block()
     for f in t.Fields() {
+        skip := DeriveSkip(g, f)
+        if !skip.ok {
+            return
+        }
+        if skip.skip {
+            continue
+        }
         body.Add(quote {
             self.$(f.Name()).Hash(h)
         })
@@ -123,12 +139,21 @@ export Format(g: mut Gen, t: Type) {
         try w.Str($(g.Str(t.Text())))
         try w.Str("(")
     })
-    for i, f in t.Fields() {
-        if i > 0 {
+    var first := true
+    for f in t.Fields() {
+        skip := DeriveSkip(g, f)
+        if !skip.ok {
+            return
+        }
+        if skip.skip {
+            continue
+        }
+        if !first {
             body.Add(quote {
                 try w.Str(", ")
             })
         }
+        first = false
         body.Add(quote {
             try w.Str($(g.Str(f.Name())))
             try w.Str(": ")
@@ -160,6 +185,13 @@ EqEnum(g: mut Gen, t: Type) {
     for v in vs {
         var cmp := g.Block()
         for f in v.Fields() {
+            skip := DeriveSkip(g, f)
+            if !skip.ok {
+                return
+            }
+            if skip.skip {
+                continue
+            }
             cmp.Add(quote {
                 if !$(Bound(&*g, f, 1)).Eq($(Bound(&*g, f, 2))) {
                     return false
@@ -169,9 +201,11 @@ EqEnum(g: mut Gen, t: Type) {
         cmp.Add(quote {
             return true
         })
+        p2 := Pattern(g, v, 2)
+        p1 := Pattern(g, v, 1)
         var inner := g.Block()
         inner.Add(quote {
-            $(Pattern(&*g, v, 2)) {
+            $p2 {
                 $cmp
             }
         })
@@ -183,7 +217,7 @@ EqEnum(g: mut Gen, t: Type) {
             })
         }
         arms.Add(quote {
-            $(Pattern(&*g, v, 1)) {
+            $p1 {
                 match other {
                     $inner
                 }
@@ -217,12 +251,19 @@ HashEnum(g: mut Gen, t: Type) {
             h.U64($i)
         })
         for f in v.Fields() {
+            skip := DeriveSkip(g, f)
+            if !skip.ok {
+                return
+            }
+            if skip.skip {
+                continue
+            }
             body.Add(quote {
                 $(Bound(&*g, f, 1)).Hash(h)
             })
         }
         arms.Add(quote {
-            $(Pattern(&*g, v, 1)) {
+            $(Pattern(g, v, 1)) {
                 $body
             }
         })
@@ -254,16 +295,31 @@ FormatEnum(g: mut Gen, t: Type) {
             try w.Str($(g.Str(v.Name())))
         })
         fs := v.Fields()
-        if fs.Len() > 0 {
+        var shown := 0
+        for f in fs {
+            skip := DeriveSkip(g, f)
+            if !skip.ok {
+                return
+            }
+            if !skip.skip {
+                shown += 1
+            }
+        }
+        if shown > 0 {
             body.Add(quote {
                 try w.Str("(")
             })
-            for i, f in fs {
-                if i > 0 {
+            var first := true
+            for f in fs {
+                if DeriveSkip(g, f).skip {
+                    continue
+                }
+                if !first {
                     body.Add(quote {
                         try w.Str(", ")
                     })
                 }
+                first = false
                 body.Add(quote {
                     try w.Str($(g.Str(f.Name())))
                     try w.Str(": ")
@@ -275,7 +331,7 @@ FormatEnum(g: mut Gen, t: Type) {
             })
         }
         arms.Add(quote {
-            $(Pattern(&*g, v, 1)) {
+            $(Pattern(g, v, 1)) {
                 $body
             }
         })
@@ -292,33 +348,48 @@ FormatEnum(g: mut Gen, t: Type) {
 }
 
 // Pattern is `.V(f: f1, g: g1)` for variant v on side 1 (`f2` on side 2), or
-// `.V` when v has no payload.
-Pattern(g: &Gen, v: Variant, side: int): Code {
+// `.V` when v has no payload; skipped payload fields bind `_`.
+Pattern(g: mut Gen, v: Variant, side: int): Code {
     fs := v.Fields()
     if fs.Len() == 0 {
         return quote { .$(v.Name()) }
     }
-    var binds := quote { $(fs[0].Name()): $(Bound(g, fs[0], side)) }
-    for i in 1..fs.Len() {
-        binds = binds.Then(quote { , $(fs[i].Name()): $(Bound(g, fs[i], side)) })
+    var binds := quote {}
+    for i in 0..fs.Len() {
+        if i > 0 {
+            binds = binds.Then(quote { , })
+        }
+        f := fs[i]
+        if DeriveSkip(g, f).skip {
+            binds = binds.Then(quote { $(f.Name()): _ })
+        } else {
+            binds = binds.Then(quote { $(f.Name()): $(Bound(&*g, f, side)) })
+        }
     }
     return quote { .$(v.Name())($binds) }
 }
 
+// DeriveSkip reads `/// derive: skip` on f via std.codegen.Directive.
+DeriveSkip(g: mut Gen, f: Field): (skip: bool, ok: bool) {
+    match codegen.Directive(f.Doc(), "derive") {
+        some(dir) {
+            if dir == "skip" {
+                return (skip: true, ok: true)
+            }
+            if dir.Len() > 0 {
+                g.FailAt(f, "derive: unknown directive (expected `skip`)")
+                return (skip: false, ok: false)
+            }
+        }
+        none {}
+    }
+    return (skip: false, ok: true)
+}
+
 // Bound is the name payload field f is bound to on a side (1 or 2): f's name
-// followed by the digit, in the run's arena. Built with a Text, not
-// Arena.Fmt("{name}{side}"): the evaluator refuses a format string with an
-// empty literal piece (E0901, pointer-bytes in Writer.Bytes: lower gives the
-// empty piece the dangling pointer 1).
+// followed by the digit, in the run's arena.
 Bound(g: &Gen, f: Field, side: int): str {
     a := g.Arena()
-    var t := Text.New(a)
     // TestDeriveEnumFormsDeclared pins the statement form below.
-    t.Push(f.Name()).Must()
-    if side == 1 {
-        t.Push("1").Must()
-    } else {
-        t.Push("2").Must()
-    }
-    return a.Dup(t.Str()).Must()
+    return a.Fmt("{name}{side}", (name: f.Name(), side: side)).Must()
 }

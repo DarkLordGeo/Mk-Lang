@@ -15,6 +15,7 @@ import std.json
 - [Parsing](#parsing)
 - [Values](#values)
 - [Typed JSON with the codec](#typed-json-with-the-codec)
+- [Field and variant directives](#field-and-variant-directives)
 - [Errors](#errors)
 - [Memory and cost](#memory-and-cost)
 - [Examples](#examples): [walk a value](#walk-a-value), [find what is wrong](#find-what-is-wrong), [read and write a struct](#read-and-write-a-struct)
@@ -86,7 +87,21 @@ When reading:
 - A missing or `null` member of a `?T` field reads as `none`. Any other missing member is `Mismatch`.
 - `FromJson` copies every string it reads into `a`, so its result borrows `a` alone and the `Value` may end first.
 
-Every field must be exported, since `FromJson` builds `T` from the JSON alone and a field has no default. An unexported field, or a field whose type has no JSON form (`char`, `[N]T`, a reference, `json.Value`), is error E0903 at that field. A field of a struct or enum type with no `gen json.Codec` line of its own is E0905 in the written code.
+Every field must be exported, since `FromJson` builds `T` from the JSON alone and a field has no default, unless marked `/// json: skip`. An unexported non-skipped field, an invalid `/// json:` directive, or a field whose type has no JSON form (`char`, `[N]T`, a reference, `json.Value`) is error E0903 at that field. A field of a struct or enum type with no `gen json.Codec` line of its own is E0905 in the written code.
+
+## Field and variant directives
+
+A struct field or enum variant payload field may carry a `/// json:` doc line (parsed by [`codegen.Directive`](codegen.md)) with comma-separated options:
+
+| Directive | Effect |
+|---|---|
+| `/// json: "custom-name"` | Encode and decode the field under `"custom-name"` instead of the Mk field name |
+| `/// json: optional` | For a `?T` field: omit the member from `FormatJson` when `none` (instead of writing `null`). `FromJson` reads missing or `null` as `none`. On a non-`?T` field it is E0903 |
+| `/// json: skip` | Omit the field from `FormatJson` and ignore it in `FromJson`, initializing it to its default (`none`, `false`, `""`, or `0`). Supported for `?T`, scalars (except `char`), and `str`; private fields are allowed when skipped. Other types are E0903 |
+
+Options combine with commas, for example `/// json: "content-type", optional`. An unrecognized option or invalid string literal is E0903 at the field.
+
+An enum variant may also carry `/// json: "custom-tag"` on the `///` lines directly above it to use `"custom-tag"` instead of the variant name in both `FormatJson` and `FromJson`. Only a quoted name is allowed on variants (E0903 on `skip`, `optional`, or empty names).
 
 ## Errors
 
@@ -249,6 +264,48 @@ Mismatch(offset: -1)
 
 - `Shape` has its own `gen` line because `Item` has a `Shape` field.
 - `FormatJson` writes `none` as `null`; `FromJson` reads a missing member and `null` alike as `none`.
+
+### Directives for renaming, optional and skipped fields
+
+```mk
+// verdict: ok
+import std.json
+
+export struct Header {
+    /// json: "content-type"
+    export content_type: str
+    /// json: "cache-control", optional
+    export cache_control: ?str
+    /// json: skip
+    seen_at: int
+}
+
+export enum Status {
+    /// json: "ok"
+    Ok
+    /// json: "err"
+    Fail(msg: str)
+}
+
+gen json.Codec(Header)
+gen json.Codec(Status)
+
+export Main(sys: &System): OutOfMemory|WriteError|json.Error!void {
+    text := "{\"content-type\":\"text/plain\",\"seen_at\":99}"
+    v := try json.Parse(sys.arena, text)
+    h := try Header.FromJson(sys.arena, &v)
+    var out := Text.New(sys.arena)
+    var w := out.Writer()
+    try h.FormatJson(mut w)
+    try sys.Print("{s} {seen}\n", (s: out.Str(), seen: h.seen_at))
+    sv := try json.Parse(sys.arena, "\"ok\"")
+    st := try Status.FromJson(sys.arena, &sv)
+    var sout := Text.New(sys.arena)
+    var sw := sout.Writer()
+    try st.FormatJson(mut sw)
+    try sys.Print("{s}\n", (s: sout.Str()))
+}
+```
 
 ## API
 

@@ -54,6 +54,9 @@ export Text.New(a: &Arena): Text
 export Text.Push(mut self, s: str): OutOfMemory!void
 export Text.Str(&self): str from self
 export Arena.Dup(&self, s: str): OutOfMemory!str from self
+export Arena.Fmt[A: Fields[Format] + Plain](&self, const f: str, args: A): OutOfMemory!str from self
+export str.Len(self): int
+export str.AsBytes(self): []u8
 export struct Hasher {
 	v: u64
 }
@@ -463,9 +466,9 @@ func (g mkGenWorld) Decl(item types.ItemID, from types.ModuleID) (*DeclView, boo
 		}
 		return out
 	}
-	out := &DeclView{Item: d.Item, Kind: d.Kind, Exported: d.Exported, Generics: d.Generics, Fields: fields(d.Fields)}
+	out := &DeclView{Item: d.Item, Kind: d.Kind, Exported: d.Exported, Span: d.Span, Generics: d.Generics, Fields: fields(d.Fields)}
 	for _, vr := range d.Variants {
-		out.Variants = append(out.Variants, VariantView{Name: vr.Name, Fields: fields(vr.Fields), Span: vr.Span})
+		out.Variants = append(out.Variants, VariantView{Name: vr.Name, Fields: fields(vr.Fields), HasDiscr: vr.HasDiscr, Discr: vr.Discr, Span: vr.Span})
 	}
 	for _, mt := range d.Methods {
 		out.Methods = append(out.Methods, MethodView{Sig: mt.Sig, Span: mt.Span})

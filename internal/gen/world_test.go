@@ -69,17 +69,27 @@ var apiDecls = [][]string{
 	{"Type", "Text", "&", "str"},
 	{"Type", "Kind", "&", "TypeKind"},
 	{"Type", "Exported", "&", "bool"},
+	{"Type", "IsMut", "&", "bool"},
 	{"Type", "Same", "&", "Type", "bool"},
 	{"Type", "Args", "&", "[]Type"},
+	{"Type", "ConstArgs", "&", "[]i64"},
 	{"Type", "Elem", "&", "Type"},
+	{"Type", "ArrayLen", "&", "int"},
+	{"Type", "FnParams", "&", "[]Param"},
+	{"Type", "FnResult", "&", "Type"},
+	{"Type", "FnError", "&", "?Type"},
+	{"Type", "Doc", "&", "str"},
 	{"Type", "Fields", "&", "[]Field"},
 	{"Type", "Variants", "&", "[]Variant"},
 	{"Type", "Methods", "&", "[]Method"},
 	{"Field", "Name", "&", "str"},
 	{"Field", "Type", "&", "Type"},
 	{"Field", "Exported", "&", "bool"},
+	{"Field", "Doc", "&", "str"},
 	{"Variant", "Name", "&", "str"},
 	{"Variant", "Fields", "&", "[]Field"},
+	{"Variant", "Discr", "&", "?i64"},
+	{"Variant", "Doc", "&", "str"},
 	{"Method", "Name", "&", "str"},
 	{"Method", "Receiver", "&", "Receiver"},
 	{"Method", "Params", "&", "[]Param"},
@@ -93,6 +103,7 @@ var apiDecls = [][]string{
 	{"Flow", "Field", "&", "str"},
 	{"Gen", "Input", "&", "str", "[]u8"},
 	{"Method", "Signature", "&", "Code"},
+	{"Method", "Doc", "&", "str"},
 	{"Param", "Name", "&", "str"},
 	{"Param", "Type", "&", "Type"},
 	{"Param", "Const", "&", "bool"},
@@ -128,7 +139,7 @@ func newWorld(t testing.TB) *world {
 		return w.item("std.core", name, types.KindEnum, d)
 	}
 	k.TypeKind = enum("TypeKind", "Struct", "Enum", "Error", "Interface", "Record", "Scalar", "Ref", "Slice", "Array",
-		"Optional", "Fallible", "Fn", "RawPtr", "Opaque")
+		"Optional", "Fallible", "Fn", "RawPtr", "Void", "SelfType", "Opaque")
 	k.Receiver = enum("Receiver", "Static", "Value", "Ref", "Mut")
 	k.FlowKind = enum("FlowKind", "From", "Into", "Ends", "Store")
 	for _, d := range apiDecls {
@@ -163,6 +174,10 @@ func (w *world) typeNamed(s string) types.TypeID {
 	switch s {
 	case "void":
 		return types.Void
+	case "int":
+		return types.Int
+	case "i64":
+		return types.I64
 	case "str":
 		return types.Str
 	case "bool":
@@ -172,6 +187,9 @@ func (w *world) typeNamed(s string) types.TypeID {
 	}
 	if s[0] == '&' {
 		return w.tab.Ref(w.typeNamed(s[1:]))
+	}
+	if s[0] == '?' {
+		return w.tab.Optional(w.typeNamed(s[1:]))
 	}
 	if s[:2] == "[]" {
 		return w.tab.Slice(w.typeNamed(s[2:]))
@@ -398,6 +416,17 @@ func (w *world) compute(t types.TypeID) *types.Layout {
 		v := w.consts.Get(ty.Len.Value)
 		n := types.LoadUint(v.Bytes, len(v.Bytes))
 		return &types.Layout{Shape: types.Shape{Size: e.Shape.Size * n, Align: e.Shape.Align}}
+	case types.KOptional:
+		e := w.layoutLocked(ty.Elem)
+		a := max(uint64(e.Shape.Align), 1)
+		off := (1 + a - 1) &^ (a - 1)
+		size := (off + e.Shape.Size + a - 1) &^ (a - 1)
+		return &types.Layout{
+			Shape:    types.Shape{Size: size, Align: uint32(a)},
+			HasTag:   true,
+			Tag:      types.TagLayout{Offset: 0, Size: 1},
+			Variants: []types.VariantLayout{{Discr: 0}, {Discr: 1, Fields: []types.FieldLayout{{Offset: off, Type: ty.Elem}}}},
+		}
 	case types.KNamed:
 		switch d := w.items.Get(ty.Item).Decl.(type) {
 		case *types.StructDecl:

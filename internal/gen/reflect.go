@@ -15,7 +15,6 @@
 package gen
 
 import (
-	"slices"
 	"strconv"
 	"strings"
 
@@ -42,6 +41,8 @@ const (
 	tkFallible
 	tkFn
 	tkRawPtr
+	tkVoid
+	tkSelfType
 	tkOpaque
 )
 
@@ -204,6 +205,10 @@ func (r *run) kind(h hostType) uint64 {
 		return tkFn
 	case types.KRawPtr:
 		return tkRawPtr
+	case types.KVoid:
+		return tkVoid
+	case types.KSelf:
+		return tkSelfType
 	case types.KParam:
 		source.ICEf(r.line.Span, "gen: a type parameter reached the host")
 	}
@@ -388,7 +393,7 @@ func (r *run) typeVariants(m *eval.Machine, c *eval.Call) *types.EvalError {
 	args := r.argsOf(h)
 	hs := make([]uint32, 0, len(v.Variants))
 	for _, vv := range v.Variants {
-		r.variants = append(r.variants, variantH{name: vv.Name, fields: r.fieldHandles(vv.Fields, args)})
+		r.variants = append(r.variants, variantH{name: vv.Name, fields: r.fieldHandles(vv.Fields, args), hasDiscr: vv.HasDiscr, discr: vv.Discr, span: vv.Span})
 		hs = append(hs, uint32(len(r.variants)-1))
 	}
 	m.SetHandles(c.Result, elemType(m, r, c), hs)
@@ -416,7 +421,7 @@ func (r *run) typeMethods(m *eval.Machine, c *eval.Call) *types.EvalError {
 	}
 	hs := make([]uint32, 0, len(v.Methods))
 	for i := range v.Methods {
-		r.methods = append(r.methods, methodH{iface: it, sig: &v.Methods[i].Sig, flows: v.Methods[i].Flows})
+		r.methods = append(r.methods, methodH{iface: it, sig: &v.Methods[i].Sig, flows: v.Methods[i].Flows, span: v.Methods[i].Span})
 		hs = append(hs, uint32(len(r.methods)-1))
 	}
 	m.SetHandles(c.Result, elemType(m, r, c), hs)
@@ -472,16 +477,7 @@ func (r *run) fieldDoc(m *eval.Machine, c *eval.Call) *types.EvalError {
 	if err != nil {
 		return err
 	}
-	doc := ""
-	if sp := r.fields[h].span; sp.File != source.NoFile && r.c.Sources != nil {
-		if f := r.c.Sources.File(sp.File); f != nil {
-			doc = docAbove(f.Text, sp.Start)
-			// Added on every call: the read belongs to the running
-			// segment's set, which keeps one entry per read.
-			m.Reads().Add(types.Read{Kind: types.ReadFile, Name: f.Path, Hash: r.docFileHash(sp.File, f.Text)})
-		}
-	}
-	m.SetStr(c.Result, doc)
+	m.SetStr(c.Result, r.docAtSpan(m, r.fields[h].span, false))
 	return nil
 }
 
@@ -509,25 +505,7 @@ func (r *run) docFileHash(id source.FileID, text string) source.Hash {
 // name (check's declaration view), so an exported field's `export ` precedes
 // it. Linear in the doc lines and the declaration's line prefix.
 func docAbove(text string, off uint32) string {
-	if int(off) > len(text) {
-		return ""
-	}
-	ls := strings.LastIndexByte(text[:off], '\n') + 1
-	if !declStartsLine(text[ls:off]) {
-		return ""
-	}
-	var lines []string
-	for end := ls; end > 0; {
-		prev := strings.LastIndexByte(text[:end-1], '\n') + 1
-		line := strings.TrimLeft(strings.TrimSuffix(text[prev:end-1], "\r"), " \t")
-		if !strings.HasPrefix(line, "///") || strings.HasPrefix(line, "////") {
-			break
-		}
-		lines = append(lines, strings.TrimPrefix(strings.TrimPrefix(line, "///"), " "))
-		end = prev
-	}
-	slices.Reverse(lines)
-	return strings.Join(lines, "\n")
+	return docAbovePrefix(text, off, declStartsLine)
 }
 
 // declStartsLine reports whether prefix, a line's text before a

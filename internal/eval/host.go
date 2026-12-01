@@ -163,6 +163,54 @@ func (m *Machine) SetStr(dst Value, s string) {
 // type's width (the generator API's TypeKind and Receiver results).
 func (m *Machine) SetUint(dst Value, x uint64) { m.store(m.loc(dst), x) }
 
+// SetInt writes a signed integer, truncated to the destination's width.
+func (m *Machine) SetInt(dst Value, x int64) { m.store(m.loc(dst), uint64(x)) }
+
+// SetOptI64 writes an ?i64 optional (some(x) when ok is true, none otherwise).
+func (m *Machine) SetOptI64(dst Value, ok bool, x int64) {
+	m.setOptScalar(dst, ok, 8, uint64(x))
+}
+
+// SetOptHandle writes a ?T optional whose payload is a u32 handle struct.
+func (m *Machine) SetOptHandle(dst Value, ok bool, h uint32) {
+	m.setOptScalar(dst, ok, 4, uint64(h))
+}
+
+func (m *Machine) setOptScalar(dst Value, ok bool, width int, val uint64) {
+	l := m.loc(dst)
+	lay := l.ti.layout
+	if m.tg != nil {
+		m.tacc(l.a, l.off, uint64(l.ti.size), l.tag, accWrite)
+	}
+	al := m.mem.access(l.a, l.off, uint64(l.ti.size), true)
+	clear(al.bytes[l.off : l.off+uint32(l.ti.size)])
+	m.writeTag(l, lay, b2u(ok))
+	if !ok {
+		return
+	}
+	fl := lay.Variants[1].Fields[0]
+	m.mem.access(l.a, l.off+uint32(fl.Offset), uint64(width), true).storeScalar(l.off+uint32(fl.Offset), width, val)
+}
+
+// SetI64s writes a []i64 of length len(xs) into a fresh own allocation,
+// charged ceil(8·len/16) steps.
+func (m *Machine) SetI64s(dst Value, xs []int64) {
+	n := uint64(len(xs)) * 8
+	m.charge(c(n))
+	l := m.loc(dst)
+	var w uint64
+	if len(xs) > 0 {
+		a := m.mem.newAlloc(allocOwn, n)
+		for i, x := range xs {
+			m.mem.at(a).storeScalar(uint32(uint64(i)*8), 8, uint64(x))
+		}
+		w = ptrWord(a, 0)
+	}
+	al := m.mem.access(l.a, l.off, 16, true)
+	al.storePtr(l.off, w)
+	al.storeScalar(l.off+8, 8, uint64(len(xs)))
+}
+
 // Copy copies the value at src into dst, charged ceil(size/16) steps as an
 // assignment of its bytes is; pointer words keep their tags (gen's
 // Gen.Arena hands out the run's arena value). The two types must have one

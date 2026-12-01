@@ -62,7 +62,7 @@ func (c *Context) bindFunction(r *run, a Arg, pt types.TypeID) (uint32, *diag.Di
 			Alt("wrap the instance you want in a non-generic function and name that"), false
 	}
 	sig := v.Sig
-	r.methods = append(r.methods, methodH{iface: a.Item, sig: &sig, flows: v.Flows})
+	r.methods = append(r.methods, methodH{iface: a.Item, sig: &sig, flows: v.Flows, span: v.Span})
 	return uint32(len(r.methods) - 1), nil, false
 }
 
@@ -120,7 +120,7 @@ func (r *run) typeFuncs(m *eval.Machine, c *eval.Call, h hostType) *types.EvalEr
 			continue
 		}
 		sig := v.Sig
-		r.methods = append(r.methods, methodH{iface: id, sig: &sig, flows: v.Flows})
+		r.methods = append(r.methods, methodH{iface: id, sig: &sig, flows: v.Flows, span: v.Span})
 		hs = append(hs, uint32(len(r.methods)-1))
 	}
 	m.SetHandles(c.Result, elemType(m, r, c), hs)

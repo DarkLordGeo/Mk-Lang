@@ -236,7 +236,7 @@ func TestDeriveEnumFormsDeclared(t *testing.T) {
 		"if t.Kind() == TypeKind.Enum {\n        EqEnum(g, t)",
 		"if t.Kind() == TypeKind.Enum {\n        HashEnum(g, t)",
 		"if t.Kind() == TypeKind.Enum {\n        FormatEnum(g, t)",
-		"t.Push(f.Name()).Must()\n    if side == 1 {\n        t.Push(\"1\").Must()\n    } else {\n        t.Push(\"2\").Must()",
+		"a.Fmt(\"{name}{side}\", (name: f.Name(), side: side)).Must()",
 		"h.U64($i)",
 		"match other {\n                    $inner",
 	} {

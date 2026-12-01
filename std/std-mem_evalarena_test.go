@@ -88,6 +88,18 @@ EvalFmtProbe(): int {
     if a.Fmt("{x}{y}", (x: 5, y: "q")).Must() != "5q" {
         bad += 1
     }
+    if a.Fmt("{name}{side}", (name: "x", side: 1)).Must() != "x1" {
+        bad += 1
+    }
+    if a.Fmt("", ()).Must() != "" {
+        bad += 1
+    }
+    if a.Fmt("lit", ()).Must() != "lit" {
+        bad += 1
+    }
+    if a.Fmt("{x:2}{y}", (x: 5, y: "q")).Must() != " 5q" {
+        bad += 1
+    }
     return bad
 }
 

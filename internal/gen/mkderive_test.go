@@ -74,6 +74,7 @@ func TestStdDeriveGoldens(t *testing.T) {
 	} {
 		t.Run(c.gen, func(t *testing.T) {
 			w := newMkWorld(t)
+			w.addStd("std.codegen", "std/codegen/codegen.mk")
 			w.addStd("std.derive", "std/derive/derive.mk")
 			m := w.addLoose("main", false, map[string]string{"main.mk": userModule("std.derive", "derive."+c.gen)})
 			golden(t, c.golden, mustGen(t, w, m))
@@ -260,6 +261,7 @@ func TestSketches(t *testing.T) {
 // the module built once.
 func BenchmarkGenDeriveEq(b *testing.B) {
 	w := newMkWorld(b)
+	w.addStd("std.codegen", "std/codegen/codegen.mk")
 	w.addStd("std.derive", "std/derive/derive.mk")
 	var src strings.Builder
 	src.WriteString("import std.derive\n\nstruct User {\n")

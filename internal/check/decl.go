@@ -580,22 +580,7 @@ func (m *Module) declEnum(it *types.Item, x *tctx, n *ast.EnumDecl) {
 		}
 	}
 	tt := tab.Get(tag)
-	bits := uint(tt.Bits)
-	if tt.Kind == types.KIntPtr {
-		bits = 64
-	}
-	mask := ^uint64(0)
-	if bits < 64 {
-		mask = 1<<bits - 1
-	}
-	// The largest representable discriminant, as a masked value: a default
-	// (the previous value plus 1) past it does not fit, E0303.
-	// One report per run of overflowing defaults; an explicit
-	// value starts a new run.
-	maxDiscr := mask
-	if tt.Signed {
-		maxDiscr = mask >> 1
-	}
+	bits, mask, maxDiscr := enumTagSpec(tt)
 	var next uint64
 	overflow, reported := false, false
 	first := map[uint64]source.Span{}
@@ -638,21 +623,52 @@ func (m *Module) declEnum(it *types.Item, x *tctx, n *ast.EnumDecl) {
 	}
 }
 
-// discriminant folds an explicit `= Expr`: an integer literal of the
-// tag type. A computed value is not folded here.
-func (x *tctx) discriminant(e ast.Expr, tag types.TypeID, bits uint, signed bool) (uint64, bool) {
-	lit, neg := e, false
+// enumTagSpec computes the width, bitmask and maximum signed/unsigned value
+// (masked) for an integer enum tag type.
+func enumTagSpec(tt *types.Type) (bits uint, mask, maxDiscr uint64) {
+	bits = uint(tt.Bits)
+	if tt.Kind == types.KIntPtr {
+		bits = 64
+	}
+	mask = ^uint64(0)
+	if bits < 64 {
+		mask = 1<<bits - 1
+	}
+	// The largest representable discriminant, as a masked value: a default
+	// (the previous value plus 1) past it does not fit, E0303.
+	// One report per run of overflowing defaults; an explicit
+	// value starts a new run.
+	maxDiscr = mask
+	if tt.Signed {
+		maxDiscr = mask >> 1
+	}
+	return bits, mask, maxDiscr
+}
+
+// parseDiscrLit extracts an optional unary minus and integer literal from e.
+func parseDiscrLit(e ast.Expr) (v uint64, neg bool, raw string, isInt bool, parsed bool) {
+	lit := e
 	if u, ok := e.(*ast.UnaryExpr); ok && u.Op == ast.TokMinus {
 		lit, neg = u.X, true
 	}
 	b, ok := lit.(*ast.BasicLit)
 	if !ok || b.Kind != ast.TokInt {
+		return 0, false, "", false, false
+	}
+	v, ok = parseIntLit(b.Raw)
+	return v, neg, b.Raw, true, ok
+}
+
+// discriminant folds an explicit `= Expr`: an integer literal of the
+// tag type. A computed value is not folded here.
+func (x *tctx) discriminant(e ast.Expr, tag types.TypeID, bits uint, signed bool) (uint64, bool) {
+	v, neg, raw, isInt, parsed := parseDiscrLit(e)
+	if !isInt {
 		x.errorf(diag.E0705, e.Span(), "a discriminant must be an integer constant").Text("param", "discriminant")
 		return 0, false
 	}
-	v, ok := parseIntLit(b.Raw)
-	if !ok || !intFits(v, neg, bits, signed) {
-		s := b.Raw
+	if !parsed || !intFits(v, neg, bits, signed) {
+		s := raw
 		if neg {
 			s = "-" + s
 		}

@@ -40,6 +40,7 @@ type DeclView struct {
 	Item     types.ItemID
 	Kind     types.ItemKind // KindStruct, KindEnum, KindError, KindInterface
 	Exported bool
+	Span     source.Span
 	Generics []types.GenericParam
 	Fields   []FieldView   // struct and error, declaration order
 	Variants []VariantView // enum, declaration order
@@ -59,9 +60,11 @@ type FieldView struct {
 
 // VariantView is one enum variant.
 type VariantView struct {
-	Name   source.Symbol
-	Fields []FieldView
-	Span   source.Span
+	Name     source.Symbol
+	Fields   []FieldView
+	HasDiscr bool
+	Discr    int64
+	Span     source.Span
 }
 
 // MethodView is one interface method, with Self as KSelf, or a

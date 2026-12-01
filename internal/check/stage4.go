@@ -14,6 +14,8 @@
 package check
 
 import (
+	"math"
+
 	"mk/internal/ast"
 	"mk/internal/resolve"
 	"mk/internal/source"
@@ -39,6 +41,7 @@ type GenDecl struct {
 	Item     types.ItemID
 	Kind     types.ItemKind // KindStruct, KindEnum, KindError, KindInterface
 	Exported bool
+	Span     source.Span
 	// Generics have names, Const and a const parameter's Type; bounds are
 	// not translated at stage 4 (none of the generator API reads them).
 	Generics []types.GenericParam
@@ -61,9 +64,11 @@ type GenField struct {
 
 // GenVariant is one enum variant.
 type GenVariant struct {
-	Name   source.Symbol
-	Fields []GenField
-	Span   source.Span
+	Name     source.Symbol
+	Fields   []GenField
+	HasDiscr bool
+	Discr    int64
+	Span     source.Span
 }
 
 // GenMethod is one interface method: receiver first as `self` of type Self,
@@ -146,9 +151,24 @@ func (v *GenView) TypeOf(file int, n ast.Node) (types.TypeID, source.Symbol) {
 	return g.typ(n)
 }
 
+// discrToI64 converts a masked enum discriminant into a signed i64 when it fits.
+func discrToI64(raw uint64, bits uint, signed bool) (int64, bool) {
+	if signed {
+		if bits < 64 {
+			shift := 64 - bits
+			return int64(raw<<shift) >> shift, true
+		}
+		return int64(raw), true
+	}
+	if raw > math.MaxInt64 {
+		return 0, false
+	}
+	return int64(raw), true
+}
+
 // fromDecl is the view of a declaration through stage 5.
 func (v *GenView) fromDecl(it *types.Item) *GenDecl {
-	d := &GenDecl{Item: it.ID, Kind: it.Kind, Exported: it.Exported}
+	d := &GenDecl{Item: it.ID, Kind: it.Kind, Exported: it.Exported, Span: it.Span}
 	fields := func(fs []types.FieldDecl) []GenField {
 		out := make([]GenField, 0, len(fs))
 		for _, f := range fs {
@@ -163,8 +183,19 @@ func (v *GenView) fromDecl(it *types.Item) *GenDecl {
 		d.Fields = fields(x.Fields)
 	case *types.EnumDecl:
 		d.Generics = x.Generics
+		tag := x.Tag
+		if tag == types.NoType {
+			tag = types.U32
+		}
+		tt := v.c.cfg.Types.Get(tag)
+		bits, _, _ := enumTagSpec(tt)
 		for _, vr := range x.Variants {
 			gv := GenVariant{Name: vr.Name, Span: vr.Span, Fields: fields(vr.Fields)}
+			if tt.IsInteger() {
+				if dv, fits := discrToI64(vr.Discr, bits, tt.Signed); fits {
+					gv.HasDiscr, gv.Discr = true, dv
+				}
+			}
 			for i := range gv.Fields {
 				gv.Fields[i].Exported = true // a variant's fields are as visible as the enum
 			}
@@ -184,7 +215,7 @@ func (v *GenView) fromDecl(it *types.Item) *GenDecl {
 // fromAST is the view of a declaration of this module, from its node.
 func (v *GenView) fromAST(it *types.Item, fx *fileIndex, id ast.NodeID) *GenDecl {
 	g := &gctx{v: v, fx: fx, self: types.NoType}
-	d := &GenDecl{Item: it.ID, Kind: it.Kind, Exported: it.Exported}
+	d := &GenDecl{Item: it.ID, Kind: it.Kind, Exported: it.Exported, Span: it.Span}
 	switch n := fx.node(id).(type) {
 	case *ast.StructDecl:
 		d.Generics = g.generics(n.TypeParams)
@@ -201,11 +232,50 @@ func (v *GenView) fromAST(it *types.Item, fx *fileIndex, id ast.NodeID) *GenDecl
 		}
 	case *ast.EnumDecl:
 		d.Generics = g.generics(n.TypeParams)
+		tag := types.U32
+		tagOK := true
+		if n.Tag != nil {
+			if t, _ := g.typ(n.Tag); t != types.NoType && v.c.cfg.Types.Get(t).IsInteger() {
+				tag = t
+			} else {
+				tagOK = false
+			}
+		}
+		tt := v.c.cfg.Types.Get(tag)
+		bits, mask, maxDiscr := enumTagSpec(tt)
+		var next uint64
+		overflow, runOK := false, tagOK
 		for _, vr := range n.Variants {
 			if vr == nil || vr.Name == nil {
 				continue
 			}
 			gv := GenVariant{Name: vr.Name.Name, Span: vr.Span()}
+			var raw uint64
+			if vr.Value != nil {
+				overflow, runOK = false, tagOK
+				if runOK {
+					val, neg, _, isInt, parsed := parseDiscrLit(vr.Value)
+					if isInt && parsed && intFits(val, neg, bits, tt.Signed) {
+						if neg {
+							val = -val
+						}
+						raw = val & mask
+					} else {
+						runOK = false
+					}
+				}
+			} else if overflow {
+				runOK = false
+			} else {
+				raw = next & mask
+			}
+			if runOK {
+				if dv, fits := discrToI64(raw, bits, tt.Signed); fits {
+					gv.HasDiscr, gv.Discr = true, dv
+				}
+				overflow = raw == maxDiscr
+				next = raw + 1
+			}
 			for _, f := range vr.Fields {
 				if f != nil && f.Name != nil {
 					gv.Fields = append(gv.Fields, g.field(f.Name, f.Type, true, f.Span()))
@@ -444,8 +514,13 @@ func (g *gctx) resolved(n ast.Node, r resolve.Ref, args []ast.TypeOrExpr) (types
 		return g.self, 0
 	case resolve.RefItem:
 		it := g.v.c.cfg.Items.Get(types.ItemID(r.A))
+		gps := g.itemGenerics(it)
 		ga := make([]types.GenericArg, 0, len(args))
-		for _, a := range args {
+		for i, a := range args {
+			if i < len(gps) && gps[i].Const {
+				ga = append(ga, g.constGenericArg(a, gps[i].Type))
+				continue
+			}
 			t, un := g.typ(a)
 			if t == types.NoType {
 				return types.NoType, un
@@ -498,6 +573,79 @@ func (g *gctx) alias(it *types.Item, args []types.GenericArg) (types.TypeID, sou
 		t = g.v.c.subst(t, args, types.NoType)
 	}
 	return t, 0
+}
+
+func (g *gctx) itemGenerics(it *types.Item) []types.GenericParam {
+	if it.Module == g.v.mod {
+		ii := g.v.byItem[it.ID]
+		if ii == nil || ii.File < 0 || ii.File >= len(g.v.files) {
+			return nil
+		}
+		gx := &gctx{v: g.v, fx: g.v.files[ii.File]}
+		switch n := g.v.files[ii.File].node(ii.Node).(type) {
+		case *ast.StructDecl:
+			return gx.generics(n.TypeParams)
+		case *ast.EnumDecl:
+			return gx.generics(n.TypeParams)
+		case *ast.InterfaceDecl:
+			return gx.generics(n.TypeParams)
+		case *ast.AliasDecl:
+			return gx.generics(n.TypeParams)
+		}
+		return nil
+	}
+	switch d := it.Decl.(type) {
+	case *types.StructDecl:
+		return d.Generics
+	case *types.EnumDecl:
+		return d.Generics
+	case *types.InterfaceDecl:
+		return d.Generics
+	case *types.AliasDecl:
+		return d.Generics
+	}
+	return nil
+}
+
+func (g *gctx) constGenericArg(a ast.TypeOrExpr, pt types.TypeID) types.GenericArg {
+	expr, ok := a.(ast.Expr)
+	if !ok {
+		return types.ConstGenericArg(types.ConstArg{Kind: types.CANone})
+	}
+	if pt != types.NoType {
+		tt := g.v.c.cfg.Types.Get(pt)
+		if tt.Kind == types.KBool {
+			if id, ok := expr.(*ast.Ident); ok && g.ref(expr).Kind == resolve.RefUniverse {
+				name := g.v.c.cfg.Interner.Str(id.Name)
+				if name == "true" || name == "false" {
+					var v uint64
+					if name == "true" {
+						v = 1
+					}
+					return types.ConstGenericArg(types.ConstArg{Kind: types.CAValue, Value: g.v.c.scalarConst(pt, 1, v), Type: pt})
+				}
+			}
+		}
+		if tt.IsInteger() {
+			if v, neg, _, isInt, parsed := parseDiscrLit(expr); isInt && parsed {
+				bits, mask, _ := enumTagSpec(tt)
+				if intFits(v, neg, bits, tt.Signed) {
+					raw := v & mask
+					if neg {
+						raw = (^v + 1) & mask
+					}
+					return types.ConstGenericArg(types.ConstArg{Kind: types.CAValue, Value: g.v.c.scalarConst(pt, int(bits/8), raw), Type: pt})
+				}
+			}
+		}
+	}
+	if r := g.ref(expr); r.Kind == resolve.RefItem {
+		cit := g.v.c.cfg.Items.Get(types.ItemID(r.A))
+		if cd, ok := cit.Decl.(*types.ConstDecl); ok && cd.HasValue {
+			return types.ConstGenericArg(types.ConstArg{Kind: types.CAValue, Value: cd.Value, Type: pt})
+		}
+	}
+	return types.ConstGenericArg(types.ConstArg{Kind: types.CANone})
 }
 
 // errorSet is a `|` set of errors standing as a type, the target of an

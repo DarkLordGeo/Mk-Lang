@@ -8120,13 +8120,13 @@ These types are in the prelude, so a generator module needs no import for them. 
 | `g.Fail(msg)`, `g.FailAt(f, msg)`, `g.FailOn(t, msg)` | Report E0903 at the `gen` line, at field `f`, or at type `t`. The run continues; its output is discarded |
 | `c.Then(d)` | A `Code` of `c`'s tokens followed by `d`'s |
 | `t.Name()`, `t.Text()` | The type as a resolved `Code`, or its bare name as a `str` |
-| `t.Kind()` | A `TypeKind`: `Struct`, `Enum`, `Error`, `Interface`, `Record`, `Scalar`, `Ref`, `Slice`, `Array`, `Optional`, `Fallible`, `Fn`, `RawPtr` or `Opaque` |
-| `t.Exported()`, `t.Same(u)`, `t.Args()`, `t.Elem()` | Whether it is exported; type identity; generic arguments; element type |
+| `t.Kind()` | A `TypeKind`: `Struct`, `Enum`, `Error`, `Interface`, `Record`, `Scalar`, `Ref`, `Slice`, `Array`, `Optional`, `Fallible`, `Fn`, `RawPtr`, `Void`, `SelfType` or `Opaque` |
+| `t.Exported()`, `t.IsMut()`, `t.Same(u)`, `t.Args()`, `t.ConstArgs()`, `t.Elem()`, `t.ArrayLen()`, `t.FnParams()`, `t.FnResult()`, `t.FnError()`, `t.Doc()` | Whether it is exported; mutable ref/slice; type identity; generic/const args; element/array length; function type params, result and error set; declaration `///` comment |
 | `t.Fields()` | The fields of a struct or error in declaration order, or of a record in name order. For a type of another module, its exported fields only |
-| `t.Variants()` | An enum's variants; each has `Name()` and `Fields()` |
+| `t.Variants()` | An enum's variants; each has `Name()`, `Fields()`, `Discr()` and `Doc()` |
 | `t.Methods()` | An interface's methods, or a struct's or enum's own functions, in declaration order, read from their signatures |
 | `f.Name()`, `f.Type()`, `f.Exported()`, `f.Doc()` | A field's name, type, visibility and `///` comment |
-| `m.Name()`, `m.Receiver()`, `m.Params()`, `m.Result()`, `m.Generic()`, `m.Signature()` | A method's signature. `m.Flows()` and `m.HasFlows()` give its `from`, `into` and `ends` clauses |
+| `m.Name()`, `m.Receiver()`, `m.Params()`, `m.Result()`, `m.Generic()`, `m.Signature()`, `m.Doc()` | A method's signature and `///` comment. `m.Flows()` and `m.HasFlows()` give its `from`, `into` and `ends` clauses |
 | `fl.Kind()`, `fl.Param()`, `fl.Path()`, `fl.Field()` | One `Flow` of `m.Flows()`: its `FlowKind` (`From`, `Into`, `Ends`, or `Store` for `*q into p`); the destination (`result` for `From`, the receiving parameter for `Into` and `Store`, the ended parameter for `Ends`, `self` for the receiver); the source as written, `""` for `Ends`; the result field of a per-field clause, else `""`. `m.Flows()` lists one entry per source, by kind, field, parameter and path |
 | `p.Name()`, `p.Type()`, `p.Const()` | A parameter |
 
@@ -11702,6 +11702,7 @@ This table lists the importable modules and the names each one exports. The [lib
 | `std.crypto` | `Hmac256 ChaCha20Poly1305 X25519 Ed25519 Random Equal Error Hmac384 Hmac512 HkdfExtract HkdfExpand HkdfExpandLabel Prk HashKind AesGcm Aes ChaCha20Block EcSecret Curve EcdhShared EcdsaSign EcdsaVerify SigFormat RsaPublic RsaVerifyPkcs1 RsaVerifyPss PublicKey PrivateKey ParsePublicKey ParsePrivateKey Wipe Argon2id Argon2idVerify Argon2Cost` |
 | `std.compress` | `Inflate Gunzip Deflate Gzip Inflater Error Zlib Unzlib Adler32 Adler32State Encoder Framing ZstdDecoder Content GzipContent DeflateContent ZstdContent` |
 | `std.cli` | `Args Error` |
+| `std.codegen` | `Snake Pascal IsKeyword SafeIdent Directive` |
 | `std.log` | `Logger Level Sink Stderr Stdout ToFile` |
 | `std.dyn`, `std.derive` | Generators: `dyn.Of`, `derive.Eq`, `derive.Hash`, `derive.Format` |
 | `std.dyn` | `Ref` |
@@ -11774,6 +11775,7 @@ The [library guide](std/README.md) holds the conventions every module shares. Ea
 - [`std.big`](std/big.md)
 - [`std.build`](std/build.md)
 - [`std.cli`](std/cli.md)
+- [`std.codegen`](std/codegen.md)
 - [`std.coll`](std/coll.md)
 - [`std.compress`](std/compress.md)
 - [`std.crypto`](std/crypto.md)
@@ -13432,6 +13434,13 @@ enum Level {
     Error
 }
 
+// std.codegen
+codegen.Snake(a: &Arena, name: str): OutOfMemory!str from a
+codegen.Pascal(a: &Arena, name: str): OutOfMemory!str from a
+codegen.IsKeyword(w: str): bool
+codegen.SafeIdent(a: &Arena, name: str): OutOfMemory!str from a
+codegen.Directive(doc: str, key: str): ?str from doc
+
 // std.dyn
 dyn.Of(g: mut Gen, i: Type)
 Ref.Of[T](x: mut T): Ref from x
@@ -14092,7 +14101,17 @@ enum ProfileKind {
 }
 
 // std.core: the generator API's methods and flows
+Type.IsMut(&self): bool
+Type.ConstArgs(&self): []i64
+Type.ArrayLen(&self): int
+Type.FnParams(&self): []Param
+Type.FnResult(&self): Type
+Type.FnError(&self): ?Type
+Type.Doc(&self): str
 Type.Methods(&self): []Method
+Variant.Discr(&self): ?i64
+Variant.Doc(&self): str
+Method.Doc(&self): str
 Method.Flows(&self): []Flow
 Method.HasFlows(&self): bool
 Flow.Kind(&self): FlowKind

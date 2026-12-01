@@ -42,8 +42,11 @@ type fieldH struct {
 }
 
 type variantH struct {
-	name   source.Symbol
-	fields []uint32
+	name     source.Symbol
+	fields   []uint32
+	hasDiscr bool
+	discr    int64
+	span     source.Span
 }
 
 type methodH struct {
@@ -52,6 +55,7 @@ type methodH struct {
 	iface types.ItemID
 	sig   *types.Signature
 	flows []FlowView
+	span  source.Span
 }
 
 // flowH is one Flow handle.
@@ -139,9 +143,16 @@ var hostKeys = map[string]func(*run, *eval.Machine, *eval.Call) *types.EvalError
 	"std.core.Type:Text":        (*run).typeText,
 	"std.core.Type:Kind":        (*run).typeKind,
 	"std.core.Type:Exported":    (*run).typeExported,
+	"std.core.Type:IsMut":       (*run).typeIsMut,
 	"std.core.Type:Same":        (*run).typeSame,
 	"std.core.Type:Args":        (*run).typeArgs,
+	"std.core.Type:ConstArgs":   (*run).typeConstArgs,
 	"std.core.Type:Elem":        (*run).typeElem,
+	"std.core.Type:ArrayLen":    (*run).typeArrayLen,
+	"std.core.Type:FnParams":    (*run).typeFnParams,
+	"std.core.Type:FnResult":    (*run).typeFnResult,
+	"std.core.Type:FnError":     (*run).typeFnError,
+	"std.core.Type:Doc":         (*run).typeDoc,
 	"std.core.Type:Fields":      (*run).typeFields,
 	"std.core.Type:Variants":    (*run).typeVariants,
 	"std.core.Type:Methods":     (*run).typeMethods,
@@ -151,6 +162,8 @@ var hostKeys = map[string]func(*run, *eval.Machine, *eval.Call) *types.EvalError
 	"std.core.Field:Doc":        (*run).fieldDoc,
 	"std.core.Variant:Name":     (*run).variantName,
 	"std.core.Variant:Fields":   (*run).variantFields,
+	"std.core.Variant:Discr":    (*run).variantDiscr,
+	"std.core.Variant:Doc":      (*run).variantDoc,
 	"std.core.Method:Name":      (*run).methodName,
 	"std.core.Method:Receiver":  (*run).methodReceiver,
 	"std.core.Method:Params":    (*run).methodParams,
@@ -164,6 +177,7 @@ var hostKeys = map[string]func(*run, *eval.Machine, *eval.Call) *types.EvalError
 	"std.core.Flow:Field":       (*run).flowField,
 	"std.core.Gen:Input":        (*run).genInput,
 	"std.core.Method:Signature": (*run).methodSignature,
+	"std.core.Method:Doc":       (*run).methodDoc,
 	"std.core.Param:Name":       (*run).paramName,
 	"std.core.Param:Type":       (*run).paramType,
 	"std.core.Param:Const":      (*run).paramConst,

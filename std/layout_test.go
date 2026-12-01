@@ -109,7 +109,7 @@ var moduleDirs = struct {
 	modules, targetDirs []string
 	notModule           string
 }{
-	modules: []string{"core", "raw", "fs", "net", "time", "proc", "sync", "atomic", "math", "derive", "rt", "task", "pkg", "coll", "hash", "mem", "json", "http", "regex", "crypto", "compress", "cli", "log", "text", "dyn", "sim", "simd", "mmio", "db", "libc", "free", "db/sqlite", "dyn/erased", "big", "csv", "dl", "encoding", "encoding/cjk", "url", "simd/kernel", "time/tzdata", "x509", "term", "tls", "websocket", "target", "runtime", "vm", "testing", "build", "image", "window", "gpu", "gpu/dx", "gpu/vk", "http/fields", "http/h2", "http/h3", "net/pipe", "sync/lead", "quic"}, // a nested path names the module with dots: db/sqlite is std.db.sqlite, dyn/erased is std.dyn.erased
+	modules: []string{"core", "raw", "fs", "net", "time", "proc", "sync", "atomic", "math", "derive", "rt", "task", "pkg", "coll", "hash", "mem", "json", "http", "regex", "crypto", "compress", "cli", "log", "text", "dyn", "sim", "simd", "mmio", "db", "libc", "free", "db/sqlite", "dyn/erased", "big", "csv", "dl", "encoding", "encoding/cjk", "url", "simd/kernel", "time/tzdata", "x509", "term", "tls", "websocket", "target", "runtime", "vm", "testing", "build", "image", "window", "gpu", "gpu/dx", "gpu/vk", "http/fields", "http/h2", "http/h3", "net/pipe", "sync/lead", "quic", "codegen"}, // a nested path names the module with dots: db/sqlite is std.db.sqlite, dyn/erased is std.dyn.erased
 	// free/sys is std.sys on x86_64-freestanding, sys/nutshell on
 	// the Nutshell targets, sys/macos on macOS; linux/linux is std.linux
 	// for os "linux", linux/other its empty placeholder elsewhere;
@@ -422,6 +422,8 @@ const genSurface = `enum TypeKind {
     Fallible
     Fn
     RawPtr
+    Void
+    SelfType
     Opaque
 }
 
@@ -457,9 +459,16 @@ Type.Name(&self): Code
 Type.Text(&self): str
 Type.Kind(&self): TypeKind
 Type.Exported(&self): bool
+Type.IsMut(&self): bool
 Type.Same(&self, other: Type): bool
 Type.Args(&self): []Type
+Type.ConstArgs(&self): []i64
 Type.Elem(&self): Type
+Type.ArrayLen(&self): int
+Type.FnParams(&self): []Param
+Type.FnResult(&self): Type
+Type.FnError(&self): ?Type
+Type.Doc(&self): str
 Type.Fields(&self): []Field
 Type.Variants(&self): []Variant
 Type.Methods(&self): []Method
@@ -471,6 +480,8 @@ Field.Doc(&self): str
 
 Variant.Name(&self): str
 Variant.Fields(&self): []Field
+Variant.Discr(&self): ?i64
+Variant.Doc(&self): str
 
 Method.Name(&self): str
 Method.Receiver(&self): Receiver
@@ -480,6 +491,7 @@ Method.Generic(&self): bool
 Method.Flows(&self): []Flow
 Method.HasFlows(&self): bool
 Method.Signature(&self): Code
+Method.Doc(&self): str
 
 Flow.Kind(&self): FlowKind
 Flow.Param(&self): str

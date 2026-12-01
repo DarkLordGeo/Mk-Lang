@@ -470,9 +470,9 @@ func (g genWorld) Decl(item types.ItemID, from types.ModuleID) (*gen.DeclView, b
 	if !ok {
 		return nil, false
 	}
-	out := &gen.DeclView{Item: d.Item, Kind: d.Kind, Exported: d.Exported, Generics: d.Generics, Fields: genFields(d.Fields)}
+	out := &gen.DeclView{Item: d.Item, Kind: d.Kind, Exported: d.Exported, Span: d.Span, Generics: d.Generics, Fields: genFields(d.Fields)}
 	for _, vr := range d.Variants {
-		out.Variants = append(out.Variants, gen.VariantView{Name: vr.Name, Fields: genFields(vr.Fields), Span: vr.Span})
+		out.Variants = append(out.Variants, gen.VariantView{Name: vr.Name, Fields: genFields(vr.Fields), HasDiscr: vr.HasDiscr, Discr: vr.Discr, Span: vr.Span})
 	}
 	for _, mt := range d.Methods {
 		out.Methods = append(out.Methods, genMethod(mt))

@@ -3,7 +3,7 @@
 // them without a language feature.
 //
 // What: Of, the gen function behind `gen dyn.Of(I)`, and its text helpers
-// (Refusal, FoldMatch, Reserved, Snake, Slot, Join).
+// (Refusal, FoldMatch, Slot, Join).
 //
 // How: it runs at compile time only; the code it emits uses the lowest layer
 // of std alone, so a freestanding program may use it. Soundness rests on
@@ -41,6 +41,8 @@
 // the evaluator, which never refuses one (it charges the bytes as fuel, so a
 // runaway run ends in E0902 first), so Must cannot fire outside the
 // soundness checker's injected allocation failures.
+
+import std.codegen
 
 /// The generator behind `gen dyn.Of(I)`: it writes IDyn, one value type
 /// for every type that implements the interface I, which calls the right
@@ -98,7 +100,7 @@ export Of(g: mut Gen, i: Type) {
         adapt := g.Ident(Join(&*g, "Adapt", m.Name()))
         method := g.Ident(m.Name())
         result := m.Result()
-        is_void := IsVoid(result)
+        is_void := result.Kind() == TypeKind.Void
         // o names the adapter's erased-object parameter and f the forwarding
         // method's fn local; each is a name no parameter of m folds to,
         // since both sit beside m's own parameters.
@@ -146,7 +148,7 @@ export Of(g: mut Gen, i: Type) {
             quote {}
         } else if result.Kind() != TypeKind.Fallible {
             quote { return }
-        } else if IsVoid(result.Elem()) {
+        } else if result.Elem().Kind() == TypeKind.Void {
             quote { try }
         } else {
             quote { return try }
@@ -211,11 +213,6 @@ export Of(g: mut Gen, i: Type) {
     })
 }
 
-// IsVoid reports whether ty is void.
-IsVoid(ty: Type): bool {
-    return ty.Kind() == TypeKind.Scalar && ty.Text() == "void"
-}
-
 // Refusal is why m cannot be forwarded through an erased object, or "".
 Refusal(m: Method): str {
     r := m.Receiver()
@@ -250,17 +247,29 @@ Refusal(m: Method): str {
 }
 
 // HasSelf reports whether ty is Self or holds it as an element, a generic
-// argument, a record field or a part of a fn type. Self is a Scalar to the
-// generator API, spelled Self. The API has no accessor for a fn type's
-// parameters and result, so a fn type is searched in its text, which spells
-// every part, for the word Self.
+// argument, a record field or a part of a fn type.
 HasSelf(ty: Type): bool {
     k := ty.Kind()
-    if k == TypeKind.Scalar {
-        return ty.Text() == "Self"
+    if k == TypeKind.SelfType {
+        return true
     }
     if k == TypeKind.Fn {
-        return HasWord(ty.Text(), "Self")
+        for p in ty.FnParams() {
+            if HasSelf(p.Type()) {
+                return true
+            }
+        }
+        if HasSelf(ty.FnResult()) {
+            return true
+        }
+        match ty.FnError() {
+            some(e) {
+                return HasSelf(e)
+            }
+            none {
+                return false
+            }
+        }
     }
     if k == TypeKind.Ref || k == TypeKind.Slice || k == TypeKind.Array || k == TypeKind.Optional || k == TypeKind.RawPtr || k == TypeKind.Fallible {
         return HasSelf(ty.Elem())
@@ -306,36 +315,6 @@ FoldMatch(name: str, want: str, whole: bool): bool {
     return j == w.Len()
 }
 
-// HasWord reports whether text holds word as a whole identifier: not
-// inside a longer one (SelfLike, MySelf and Self_ are not Self). ASCII.
-HasWord(text: str, word: str): bool {
-    b := text.AsBytes()
-    w := word.AsBytes()
-    n := b.Len()
-    m := w.Len()
-    if m == 0 || m > n {
-        return false
-    }
-    for i in 0..n - m + 1 {
-        var same := true
-        for j in 0..m {
-            if b[i + j] != w[j] {
-                same = false
-                break
-            }
-        }
-        if same && (i == 0 || !IdentByte(b[i - 1])) && (i + m == n || !IdentByte(b[i + m])) {
-            return true
-        }
-    }
-    return false
-}
-
-// IdentByte reports whether c can be part of an identifier.
-IdentByte(c: u8): bool {
-    return c == 95 || (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122)
-}
-
 // Slot is the table field of the method name: its snake_case, with an
 // underscore after it when that is a keyword or a contextual word (Error
 // is error_, Is is is_, Type is type_), which Gen.Ident refuses or a
@@ -343,28 +322,8 @@ IdentByte(c: u8): bool {
 // method's slot: two methods whose names fold to one (E0206) are already
 // refused by the interface.
 Slot(g: &Gen, name: str): str from g {
-    s := Snake(g, name)
-    if Reserved(s) {
-        return Join(g, s, "_")
-    }
-    return s
-}
-
-// Reserved reports whether w is one of the 39 keywords of the language or
-// one of the contextual words from, into, ends, fuel, packed, self, result
-// and fields. internal/gen's TestKeywordTableMatchesLexer holds this
-// list to the lexer's.
-Reserved(w: str): bool {
-    for k in ["import", "export", "struct", "enum", "error", "interface", "impl", "type", "const", "var",
-        "linear", "view", "gen", "quote", "test", "extern", "if", "else", "for", "in", "match", "return",
-        "break", "continue", "defer", "onerr", "fail", "try", "scope", "go", "unsafe", "mut", "fn", "is",
-        "requires", "ensures", "invariant", "asm", "become",
-        "from", "into", "ends", "fuel", "packed", "self", "result", "fields"] {
-        if k == w {
-            return true
-        }
-    }
-    return false
+    ar := g.Arena()
+    return codegen.SafeIdent(ar, codegen.Snake(ar, name).Must()).Must()
 }
 
 // Local is a name for a local the generated code declares beside the
@@ -413,32 +372,5 @@ Join(g: &Gen, a: str, b: str): str from g {
     var t := Text.New(ar)
     t.Push(a).Must()
     t.Push(b).Must()
-    return ar.Dup(t.Str()).Must()
-}
-
-// Snake is name in snake_case, in the run's arena: an upper-case ASCII
-// letter becomes lower case, after an underscore unless it starts the name
-// or follows another upper-case letter that a lower-case one does not
-// follow (ReadAt is read_at, HTTPGet is http_get, ID is id).
-Snake(g: &Gen, name: str): str from g {
-    ar := g.Arena()
-    var t := Text.New(ar)
-    b := name.AsBytes()
-    n := b.Len()
-    for i in 0..n {
-        c := b[i]
-        if c >= 65 && c <= 90 {
-            if i > 0 {
-                prev_upper := b[i - 1] >= 65 && b[i - 1] <= 90
-                next_lower := i + 1 < n && b[i + 1] >= 97 && b[i + 1] <= 122
-                if !prev_upper || next_lower {
-                    t.PushChar('_').Must()
-                }
-            }
-            t.PushChar(Cast[char](c + 32)).Must()
-        } else {
-            t.PushChar(Cast[char](c)).Must()
-        }
-    }
     return ar.Dup(t.Str()).Must()
 }

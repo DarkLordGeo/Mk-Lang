@@ -52,8 +52,14 @@ var allModulesUses = map[string]string{
 func allModulesProgram(t *testing.T) string {
 	t.Helper()
 	var imports, params []string
+	var usedCodegen bool
 	for _, m := range userModules {
 		if m == "std.derive" || m == "std.linux" {
+			continue
+		}
+		if m == "std.codegen" {
+			imports = append(imports, "import std.codegen")
+			usedCodegen = true
 			continue
 		}
 		use, ok := allModulesUses[m]
@@ -64,9 +70,13 @@ func allModulesProgram(t *testing.T) string {
 		params = append(params, use)
 	}
 	if len(params) != len(allModulesUses) {
-		t.Fatalf("allModulesUses has %d modules, userModules %d besides std.derive and std.linux", len(allModulesUses), len(params))
+		t.Fatalf("allModulesUses has %d modules, userModules %d besides std.derive, std.codegen and std.linux", len(allModulesUses), len(params))
 	}
-	return strings.Join(imports, "\n") + "\n\nUse(" + strings.Join(params, ", ") + "): f64 {\n    return math.Sqrt(g)\n}\n\nexport Main(sys: &System) {\n}\n"
+	body := "    return math.Sqrt(g)\n"
+	if usedCodegen {
+		body = "    if codegen.IsKeyword(\"if\") {\n        return math.Sqrt(g)\n    }\n    return math.Sqrt(g)\n"
+	}
+	return strings.Join(imports, "\n") + "\n\nUse(" + strings.Join(params, ", ") + "): f64 {\n" + body + "}\n\nexport Main(sys: &System) {\n}\n"
 }
 
 // TestStdChecksClean: mk check of every user-importable std module (and so

@@ -167,21 +167,21 @@ func BenchmarkFieldDocWide(b *testing.B) {
 	}
 }
 
-// TestKeywordTableMatchesLexer: std/dyn/dyn.mk's Reserved holds the
+// TestKeywordTableMatchesLexer: std/codegen/codegen.mk's IsKeyword holds the
 // lexer's every keyword (ast.Keyword: FirstKeyword..LastKeyword and asm) and
 // the contextual words, so a table slot named after a method (Error is
 // error, Is is is) never reaches Gen.Ident as a keyword. A keyword added to
 // the lexer and not to the table fails here, not as E0901 in a user's gen
 // line.
 func TestKeywordTableMatchesLexer(t *testing.T) {
-	src := readRepo(t, "std/dyn/dyn.mk")
-	start := strings.Index(src, "\nReserved(")
+	src := readRepo(t, "std/codegen/codegen.mk")
+	start := strings.Index(src, "\nexport IsKeyword(")
 	if start < 0 {
-		t.Fatal("std/dyn/dyn.mk has no Reserved function")
+		t.Fatal("std/codegen/codegen.mk has no IsKeyword function")
 	}
 	end := strings.Index(src[start:], "\n}\n")
 	if end < 0 {
-		t.Fatal("Reserved has no end")
+		t.Fatal("IsKeyword has no end")
 	}
 	var table []string
 	for _, m := range regexp.MustCompile(`"([a-z_]+)"`).FindAllStringSubmatch(src[start:start+end], -1) {

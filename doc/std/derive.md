@@ -13,6 +13,7 @@ import std.derive
 
 - [The main pieces](#the-main-pieces)
 - [What each generator writes](#what-each-generator-writes)
+- [Skipping fields](#skipping-fields)
 - [Enums](#enums)
 - [Errors](#errors)
 - [Memory and cost](#memory-and-cost)
@@ -40,6 +41,36 @@ The `gen` line goes at the top level of the module that declares `T`. Each field
 - `Eq` is a method: call it as `a.Eq(&b)`. The operator `==` stays undefined on `T` (E0308).
 - `Format` is the structural form of printing, the one to use for a debug print: format specs have no `?` or `#` form. Each field prints through its own `Format` ([formatting](core.md#formatting-and-printing)), so a `str` field prints as written, without quotes.
 
+## Skipping fields
+
+A field annotated with `/// derive: skip` is excluded from `Eq`, `Hash`, and `Format`, on both struct fields and enum variant payloads:
+
+- `Eq` does not compare skipped fields (an enum payload binds them to `_`).
+- `Hash` does not feed skipped fields to the `Hasher`.
+- `Format` omits skipped fields; if every payload field of an enum variant is skipped, `Format` writes only the variant's name.
+- Any other `/// derive:` directive is E0903 at that field.
+
+```mk
+// verdict: ok
+import std.derive
+
+struct Cached {
+    id: int
+    /// derive: skip
+    hits: int
+}
+
+gen derive.Eq(Cached)
+gen derive.Hash(Cached)
+gen derive.Format(Cached)
+
+export Main(sys: &System): WriteError!void {
+    a := Cached(id: 7, hits: 1)
+    b := Cached(id: 7, hits: 99)
+    try sys.Print("{eq} {a}\n", (eq: a.Eq(&b), a))
+}
+```
+
 ## Enums
 
 For an enum, the generators work variant by variant, in declaration order:
@@ -52,7 +83,7 @@ For an enum, the generators work variant by variant, in declaration order:
 
 | Code | When |
 |---|---|
-| E0903 | `T` is not a struct or an enum, or is an enum with no variants. Reported at `T`'s declaration, or at the `gen` line when `T` is a built-in type |
+| E0903 | `T` is not a struct or an enum, is an enum with no variants, or a field carries an unrecognized `/// derive:` directive. Reported at `T`'s declaration, the field, or at the `gen` line when `T` is a built-in type |
 | E0905 | The output does not compile, most often because a field's type does not implement the interface. Reported at the `gen` line, with the inner error |
 | E0704 | `T` already has that interface, from a second `gen` line or a handwritten `impl`, or `T` is declared in another module. Reported at the `gen` line |
 
@@ -79,6 +110,18 @@ struct Reading {
 }
 
 gen derive.Hash(Reading) // <- E0905
+```
+
+```mk
+// verdict: reject E0903
+import std.derive
+
+struct Bad {
+    /// derive: bogus
+    n: int // <- E0903
+}
+
+gen derive.Eq(Bad)
 ```
 
 ## Memory and cost

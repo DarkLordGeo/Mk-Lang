@@ -88,7 +88,7 @@ func TestStdSurfaceInSync(t *testing.T) {
 			t.Errorf("gen's host implements %s, which std/core/core_gen.mk does not declare", k)
 		}
 	}
-	want := 36 + 1 + flowMethods // the 36 base methods, Field.Doc, the flow methods
+	want := 36 + 1 + flowMethods + 10 // the 36 base methods, Field.Doc, 1.3's six flow methods, plus 10 reflection methods
 	for k := range hostedAhead {
 		if slices.Contains(declared, k) {
 			want++
@@ -96,7 +96,7 @@ func TestStdSurfaceInSync(t *testing.T) {
 		}
 	}
 	if len(declared) != want {
-		t.Errorf("%d API methods declared, want %d (2.3's 36, Field.Doc and 1.3's six)", len(declared), want)
+		t.Errorf("%d API methods declared, want %d", len(declared), want)
 	}
 	// FlowKind: check's FlowFrom to FlowStore, in std's declaration order.
 	if want := []string{"From", "Into", "Ends", "Store"}; !slices.Equal(enums["FlowKind"], want) {
@@ -104,7 +104,7 @@ func TestStdSurfaceInSync(t *testing.T) {
 	}
 	// TypeKind: gen's tk constants, in std's declaration order.
 	kinds := []string{"Struct", "Enum", "Error", "Interface", "Record", "Scalar", "Ref", "Slice", "Array", "Optional",
-		"Fallible", "Fn", "RawPtr", "Opaque"}
+		"Fallible", "Fn", "RawPtr", "Void", "SelfType", "Opaque"}
 	if !slices.Equal(enums["TypeKind"], kinds) || tkOpaque != uint64(len(kinds)-1) || tkInterface != 3 {
 		t.Errorf("TypeKind is %v in std, gen assumes %v", enums["TypeKind"], kinds)
 	}
