@@ -51,6 +51,10 @@ Every user-visible change to Mk, newest first. The format follows [Keep a Change
 - Added `runtime.RemoveFaultFilter(id: FilterId)` (`unsafe` only, E1101) to unregister fault filters dynamically while preserving registration order and freeing retired snapshot slabs once active fault handlers exit.
 - Eliminated per-window `VirtualProtect` / `mprotect` syscalls on Windows and Linux dual-mapped `vm.CodeRegion`s by keeping the separate writable view read-write (never executable) and the executable view read-execute (never writable), relying on linear `vm.CodeWriter` exclusivity plus `CodeWriter.Flush` while keeping `pthread_jit_write_protect_np` on `aarch64-macos` and `mprotect` fallback when single-mapped.
 - Added `CodeRegion.RegisterUnwind(mut self, offset: int, len: int): Error!void` and `CodeRegion.UnregisterUnwind(mut self)` (also invoked automatically by `CodeRegion.Release`) registering Win64 `.pdata` via `RtlAddFunctionTable`/`RtlDeleteFunctionTable`, dynamic `.eh_frame` via `__register_frame`/`__deregister_frame`, and Mk's in-process `std/rt/ehframe.mk` DWARF CFA unwinder and backtrace hooks on Linux and macOS (`x86_64` and `aarch64`).
+- Multi-scrutinee `match` (`match a, b { .Int(x), .Int(y) { ... } }`) with comma-separated patterns, arity checking, multi-column Maranget exhaustiveness checking, decision-tree compilation, and formatting.
+- Pattern bindings inside `|` alternatives (`.Move(dx) | .Jump(dx)`), enforcing matching binding names, types, mutability, and borrow modes across alternatives and lowering into shared arm locals.
+- Match arm guards (`Pat if cond { ... }`) with immutable borrowing of pattern bindings during guard evaluation before arm moves, non-exhaustive guarded row handling, and backtracking decision-tree / fallback lowering.
+- Static-`str` recursive error payloads (`?str`, `[N]str`, and `Plain` structs/enums/records containing `str`) with recursive `E0605` static-lifetime enforcement across error construction, mutation, and `mut` borrows.
 
 ## 0.8.0 (2026-11-30)
 
