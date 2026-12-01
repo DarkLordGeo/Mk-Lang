@@ -76,6 +76,12 @@ Every user-visible change to Mk, newest first. The format follows [Keep a Change
 - Modernized `Dogfoods/lox` and `Dogfoods/chat` to use multi-scrutinee and guarded `match` arms, `Pool[T].IterMut`, `coll.SmallList`, and single-bind `http.Server.Listen` / `Server.Serve` for ephemeral `--web :0` ports while preserving `http.ServeWith` coverage for explicit addresses.
 - Refreshed `Dogfoods/*/README.md` Section 18 blocks (`bigcalc`, `cron`, `kvd`, `lox`, `orderbook`) to match current `std` signatures (`Handle[T]`, `crypto.Error` `BadCost`, `Sim.New` `from a`, `Pool[T].IterMut`, `SmallList[T, N]`) so `tools/dogfood list` passes across all 21 dogfoods.
 - Updated outdated missing-feature claims in `imgproc`, `notes`, `pack`, `procman`, and `sketch` documentation and comments (`std.math` transcendental functions, `std.fs` append mode, `std.proc` child signals, `HeapList.Extend`, and the Linux `std.window` backend).
+- Bumped compiler interface cache schema to `FormatVersion = 5` (`mk.*.v5` domains) and extended `.mki` function records (`FuncRef`, `FuncResult`) with compact `FuncFacts` and symbolic `CallEdge` lists.
+- Replaced the whole-unit `unitDigest` in pack pre-emission keying with per-pack localized dependency hashing (`codegen.PackFacts`, `codegen.PackRefs`, callee `.mki` facts, and referenced global/const layouts) so unrelated module edits preserve pack codegen and object cache hits.
+- Added per-tree stat-hinted source manifests (`srcManifest`) keyed under `(size, mtime_ns, change_identity, stat_time)` with Git-style 2s racy-window safety so warm single-file `mk check` edits skip reading untouched `.mk` files from disk via lazy `SourceMap` loading (`SourceMap.AddLazy` / `File.Contents`) while remaining verifiable under `MK_CACHE_VERIFY=1`.
+- Parallelized per-level MIR substitution in `internal/mono` across bounded `source.Guard`-wrapped worker goroutines with `.mki` edge prefetching while keeping literal canonicalization, requests, and pack ordering deterministic.
+- Added safe non-debug polymorphization (`internal/mono/poly.go`) sharing codegen bodies for generic instances differing only in phantom type parameters or identical-ABI non-carrier `&T` types where `TypeKey` and `if T is` are unused (`--debug` preserves distinct bodies).
+- Verified cross-workspace `std.*` pack object reuse in `MK_CACHE` for matching `(buildID, target, cpu, profile, flags)` and added `--lto=off` (`--lto=on|off`) on `mk build`, `mk run`, and `mk test` for single-pass `-O3` native release iteration without ThinLTO `thinLink`.
 
 ## 0.8.0 (2026-11-30)
 
