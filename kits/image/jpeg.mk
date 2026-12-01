@@ -623,7 +623,7 @@ DecodeBlock(
     if !fr.is_prog {
         s := try bits.DecodeHuff(&fr.dc_huff[sp.dc_tab])
         diff := try ReceiveExtend(bits, s)
-        dc := fr.comps[sp.comp_idx].dc_pred + diff
+        dc := fr.comps[sp.comp_idx].dc_pred +% diff
         fr.comps[sp.comp_idx].dc_pred = dc
         blk[0] = Trunc[i16](dc)
         var k := 1
@@ -653,12 +653,12 @@ DecodeBlock(
         if ah == 0 {
             s := try bits.DecodeHuff(&fr.dc_huff[sp.dc_tab])
             diff := try ReceiveExtend(bits, s)
-            dc := fr.comps[sp.comp_idx].dc_pred + diff
+            dc := fr.comps[sp.comp_idx].dc_pred +% diff
             fr.comps[sp.comp_idx].dc_pred = dc
             blk[0] = Trunc[i16](dc << Trunc[u32](al))
         } else {
             b := try bits.ReadBits(1)
-            blk[0] += Trunc[i16](b << Trunc[u32](al))
+            blk[0] = blk[0] +% Trunc[i16](b << Trunc[u32](al))
         }
         return
     }
@@ -731,9 +731,9 @@ DecodeAcRefine(
                     rb := try bits.ReadBits(1)
                     if rb != 0 {
                         if c > 0 {
-                            blk[zi] = c + p1
+                            blk[zi] = c +% p1
                         } else {
-                            blk[zi] = c - p1
+                            blk[zi] = c -% p1
                         }
                     }
                     k += 1
@@ -762,9 +762,9 @@ DecodeAcRefine(
                 rb := try bits.ReadBits(1)
                 if rb != 0 {
                     if c > 0 {
-                        blk[zi] = c + p1
+                        blk[zi] = c +% p1
                     } else {
-                        blk[zi] = c - p1
+                        blk[zi] = c -% p1
                     }
                 }
             }
@@ -793,13 +793,13 @@ RenderJpeg(a: &Arena, fr: &JpegFrame, coeffs: []i16, limits: Limits): image.Erro
         ph := c.by * 8
         plane := try a.Slice[u8](pw * ph)
         qt := &fr.qts[c.qt]
-        var block_in: [64]i32 = [0; 64]
+        var block_in: [64]i64 = [0; 64]
         var block_out: [64]u8 = [0; 64]
         for by in 0..c.by {
             for bx in 0..c.bx {
                 boff := c.off + (by * c.bx + bx) * 64
                 for k in 0..64 {
-                    block_in[k] = i32(coeffs[boff + k]) * qt[k]
+                    block_in[k] = i64(coeffs[boff + k]) * i64(qt[k])
                 }
                 Idct8x8(&block_in, mut block_out)
                 for py in 0..8 {
@@ -883,8 +883,9 @@ RenderJpeg(a: &Arena, fr: &JpegFrame, coeffs: []i16, limits: Limits): image.Erro
 }
 
 // IJG integer slow IDCT (ITU-T.81 A.3.3, 13-bit fixed-point Loeffler scaled).
-Idct8x8(block: &[64]i32, out: mut [64]u8) {
-    var ws: [64]i32 = [0; 64]
+// Intermediate products widen to i64 so malformed quantized blocks never trap on i32 overflow.
+Idct8x8(block: &[64]i64, out: mut [64]u8) {
+    var ws: [64]i64 = [0; 64]
     // Pass 1: process columns -> ws.
     for col in 0..8 {
         if block[8 + col] == 0 && block[16 + col] == 0 && block[24 + col] == 0 &&

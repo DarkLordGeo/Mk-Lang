@@ -8,10 +8,14 @@ import src.input
 
 /// `textkit fold`: folds the case of each line, for caseless comparison.
 struct FoldOptions {
-    /// Map each letter to lower case, one scalar to one, instead of full folding
+    /// Map each letter to lower case, one scalar to one (or full with --full)
     export lower: bool
-    /// Map each letter to upper case, one scalar to one
+    /// Map each letter to upper case, one scalar to one (or full with --full)
     export upper: bool
+    /// Use full SpecialCasing mappings (including multi-scalar expansions and Final_Sigma)
+    export full: bool
+    /// Language locale for --full: default, lt, tr, az
+    export locale: ?str
     /// Read and write lines of code points in hex
     export hex: bool
     /// The read buffer, in bytes (default 16384)
@@ -31,14 +35,26 @@ enum Mapping {
 
 struct FoldState {
     mapping: Mapping
+    full: bool
+    locale: text.CaseLocale
     hex: bool
     size: int
     bad: int
 }
 
+ParseFoldLocale(s: str): ?text.CaseLocale {
+    return match s {
+        "default" { some(text.CaseLocale.Default) }
+        "lt" { some(text.CaseLocale.Lithuanian) }
+        "tr" { some(text.CaseLocale.Turkish) }
+        "az" { some(text.CaseLocale.Azeri) }
+        _ { none }
+    }
+}
+
 /// Runs `textkit fold` with `args`. Returns the exit status.
 export Fold(c: &input.Ctx, s: mut input.Streams, stdin: mut Reader, args: []str): int {
-    synopsis := "fold [--lower | --upper] [--hex] [--buffer n] [file...]"
+    synopsis := "fold [--lower | --upper] [--full] [--locale default|lt|tr|az] [--hex] [--buffer n] [file...]"
     if input.WantsHelp(args) {
         return input.Help(s, synopsis, FoldOptions.Usage)
     }
@@ -49,11 +65,23 @@ export Fold(c: &input.Ctx, s: mut input.Streams, stdin: mut Reader, args: []str)
         Print(mut s.err, "textkit fold: --lower and --upper exclude each other\n") else {}
         return input.Usage
     }
+    var loc := text.CaseLocale.Default
+    var full := opts.full
+    if lstr := opts.locale {
+        parsed_loc := ParseFoldLocale(lstr) else {
+            Print(mut s.err, "textkit fold: unknown locale {lstr}: use default, lt, tr or az\n", (lstr)) else {}
+            return input.Usage
+        }
+        loc = parsed_loc
+        full = true
+    }
     size := input.Size(s, "fold", "--buffer", opts.buffer, input.BufferSize, 1) else {
         return input.Usage
     }
     var st := FoldState(
         mapping: if opts.lower { Mapping.Lower } else if opts.upper { Mapping.Upper } else { Mapping.Fold },
+        full: full,
+        locale: loc,
         hex: opts.hex,
         size: size,
         bad: 0,
@@ -76,8 +104,26 @@ FoldInput(c: &input.Ctx, st: mut FoldState, s: mut input.Streams, r: mut Reader,
         }
         mapped := match st.mapping {
             .Fold { try text.FoldCase(&scratch, decoded) }
-            .Lower { try decoded.ToLower(&scratch) }
-            .Upper { try decoded.ToUpper(&scratch) }
+            .Lower {
+                if st.full {
+                    match st.locale {
+                        .Default { try text.ToLowerFull(&scratch, decoded) }
+                        _ { try text.ToLowerLocale(&scratch, decoded, st.locale) }
+                    }
+                } else {
+                    try decoded.ToLower(&scratch)
+                }
+            }
+            .Upper {
+                if st.full {
+                    match st.locale {
+                        .Default { try text.ToUpperFull(&scratch, decoded) }
+                        _ { try text.ToUpperLocale(&scratch, decoded, st.locale) }
+                    }
+                } else {
+                    try decoded.ToUpper(&scratch)
+                }
+            }
         }
         try Encode(mut s.out, mapped, st.hex)
         try s.out.Str("\n")

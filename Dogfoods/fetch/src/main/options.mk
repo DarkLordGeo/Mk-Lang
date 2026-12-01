@@ -229,7 +229,7 @@ Set(o: mut Options, name: str, value: str into o, at: int): OptionError!void {
         "--fetch-limit" { o.fetch_limit = i64(try Count(value, at)) }
         "--max-memory" { o.max_memory = try Count(value, at) }
         "--compressed" {
-            for d in ["gzip", "deflate", "zstd"] {
+            for d in ["gzip", "deflate", "zstd", "br"] {
                 try o.decoders.Push(d)
             }
         }
@@ -287,7 +287,7 @@ Set(o: mut Options, name: str, value: str into o, at: int): OptionError!void {
 }
 
 /// The content codings --decode accepts.
-const KnownDecoders: []str = ["gzip", "deflate", "zstd"]
+const KnownDecoders: []str = ["gzip", "deflate", "zstd", "br"]
 
 /// The address classes --deny accepts.
 const DenyClasses: []str = ["loopback", "private", "link-local", "ipv4", "ipv6", "all"]

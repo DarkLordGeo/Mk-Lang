@@ -19,7 +19,6 @@ export ServeHttp(l: &net.Listener, h: &Heap, io: Io, c: &Context, o: &http.Serve
 }
 
 AnswerHttp(c: &Context, a: &Arena, io: Io, req: &http.Request, res: mut http.Response, link: &http.Link): http.Error!void {
-    _ = link
     route := Find(c.script, req.method, req.path) else {
         res.Status(404)
         try res.Body("not found\n".AsBytes())
@@ -39,6 +38,16 @@ AnswerHttp(c: &Context, a: &Arena, io: Io, req: &http.Request, res: mut http.Res
         if colon := line.Find(":") {
             try res.Header(line[..colon].Trim(), line[colon + 1..].Trim())
         }
+    }
+    if route.chunked && reply.body.Len() > ChunkBytes {
+        var rest := reply.body
+        for rest.Len() > ChunkBytes {
+            try res.Body(rest[..ChunkBytes])
+            try res.Flush(io, link)
+            rest = rest[ChunkBytes..]
+        }
+        try res.Body(rest)
+        return
     }
     try res.Body(reply.body)
 }

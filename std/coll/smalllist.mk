@@ -253,6 +253,9 @@ export SmallList[T, N].Remove(mut self, i: int): T {
 /// Appends every element of xs, spilling to the arena when needed. T may not
 /// be linear (E0701 at the call). Amortized O(xs.Len()).
 export SmallList[T, N].Extend(mut self, xs: []T): OutOfMemory!void *xs into self {
+    if raw.IsLinear[T]() {
+        raw.Fail(8, "SmallList.Extend cannot copy linear elements")
+    }
     m := xs.Len()
     if m == 0 {
         return
@@ -427,6 +430,9 @@ export HeapSmallList[T, N].Remove(mut self, i: int): T {
 /// Appends every element of xs, spilling or growing from a (code 12 if not
 /// owner). Amortized O(xs.Len()).
 export HeapSmallList[T, N].Extend(mut self, a: &Alloc, xs: []T): OutOfMemory!void *xs into self {
+    if raw.IsLinear[T]() {
+        raw.Fail(8, "HeapSmallList.Extend cannot copy linear elements")
+    }
     m := xs.Len()
     if m == 0 {
         return

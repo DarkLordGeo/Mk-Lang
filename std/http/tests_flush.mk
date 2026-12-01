@@ -230,3 +230,33 @@ test "Flush reuses body and writer scratch buffers in O(1) arena memory across 1
     Assert(cnt.Bytes() == bytes_warmup)
     Assert(sink.total > 500000)
 }
+
+test "FlushTo streams 64 MiB under strict 2 MiB mem.Limit arena cap" (sys: &System) {
+    var lim := mem.Limit.New(sys.heap.Alloc(), 2 * 1024 * 1024)
+    var cnt := mem.Counting.New(lim.Alloc())
+    var ar := Arena.NewIn(cnt.Alloc()).Must()
+    defer ar.Free()
+
+    var res := Response.New(&ar)
+    var chunk := sys.arena.Slice[u8](16384).Must()
+    for i in 0..16384 {
+        chunk[i] = Trunc[u8]((i * 13 + 7) & 0xFF)
+    }
+
+    var sink := FlStreamSink(total: 0, chunks: 0, h: 14695981039346656037)
+    var wbuf: [16384]u8 = [0; 16384]
+    var w := (&FlSinkPort).Writer(sys.io, mut sink, mut wbuf[..])
+
+    // Stream 4096 * 16 KiB = 64 MiB (67,108,864 payload bytes) inside 2 MiB mem.Limit.
+    for _ in 0..4096 {
+        res.Body(chunk[..]).Must()
+        res.FlushTo(sys.io, mut w).Must()
+        Assert(lim.Bytes() <= 2 * 1024 * 1024)
+        Assert(cnt.Peak() <= 2 * 1024 * 1024)
+    }
+    res.FlushTo(sys.io, mut w).Must()
+    w.Flush().Must()
+    Assert(sink.total > 67108864)
+    Assert(cnt.Peak() < 256 * 1024)
+    Assert(lim.Bytes() <= 2 * 1024 * 1024)
+}

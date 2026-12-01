@@ -3,6 +3,8 @@ Options:
   --big          Write or read big-endian code units (default little-endian)
   --bom          Begin the encoded output with a byte order mark
   --hex          Write or read code units as hex numbers, one line of text per line
+  --wtf8         Preserve unpaired surrogates using WTF-8 instead of reporting Unpaired
+  --find <str>   Require the 16-bit hex code unit (e.g. D800) to occur via simd.IndexUnit16
   --limit <int>  The most bytes to read, all inputs together (default 8388608)
 Arguments:
   <args>...      encode or decode, then the files to read; none, or -, is standard input

@@ -99,7 +99,8 @@ export Decoders(a: &Arena, names: []str): OutOfMemory![]compress.Content from a 
         c := match name {
             "gzip" { compress.GzipContent }
             "deflate" { compress.DeflateContent }
-            _ { compress.ZstdContent }
+            "zstd" { compress.ZstdContent }
+            _ { compress.BrotliContent }
         }
         try list.Push(c)
     }

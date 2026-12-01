@@ -272,11 +272,17 @@ export WinCreateRestrictedToken(
                 _ = fn_close(new_tok)
                 return (ok: false, err: e, token: 0, is_restricted: false, actual_rid: 0)
             }
-            // TOKEN_MANDATORY_LABEL on Win64: Sid ptr (8 bytes) + Attributes (u32=0x20, SE_GROUP_INTEGRITY) + 4 pad.
-            var tml: [16]u8 = [0; 16]
+            // TOKEN_MANDATORY_LABEL on Win64: Sid ptr (8 bytes) + Attributes (u32=0x20, SE_GROUP_INTEGRITY) + 4 pad,
+            // with trailing buffer space up to 16 + GetLengthSid(sid) (max 84 bytes) for SetTokenInformation's length check.
+            var tml: [96]u8 = [0; 96]
             WriteAddr64(mut tml[..], 0, raw.Addr(sid))
             WriteU32LE(mut tml[..], 8, 0x20)
             info_sz := 16 + fn_len_sid(sid)
+            if info_sz <= 16 || info_sz > 96 {
+                _ = fn_free_sid(sid)
+                _ = fn_close(new_tok)
+                return (ok: false, err: 87, token: 0, is_restricted: false, actual_rid: 0)
+            }
             ok_set := fn_set_tok(new_tok, 25, raw.Data(tml[..]), info_sz)
             _ = fn_free_sid(sid)
             if ok_set == 0 {
