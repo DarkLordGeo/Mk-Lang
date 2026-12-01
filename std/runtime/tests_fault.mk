@@ -394,13 +394,176 @@ HoldThen(n: int): int {
     }
 }
 
-test "Filter a 64th live code region routes its fault, and a 65th is refused" {
+// CodeRegion.New grows dynamically beyond 64 simultaneous live regions so
+// faults in 65th+ live code regions still reach fault filters cleanly.
+test "Filter more than 64 live code regions grow the table dynamically and route faults" {
     unsafe "AddFaultFilter is unsafe only" {
         _ = AddFaultFilter(SkipAnyLoad)
     }
     Assert(HoldThen(63) == 42)
-    Assert(HoldThen(64) == 5)
+    Assert(HoldThen(64) == 42)
+    Assert(HoldThen(95) == 42)
     Assert(HoldThen(63) == 42)
+}
+
+var OrderLog: raw.Atomic[u64] = raw.Atomic[u64].New(0)
+var PassSeen: raw.Atomic[u64] = raw.Atomic[u64].New(0)
+var DynFaultAddr: raw.Atomic[u64] = raw.Atomic[u64].New(0)
+
+CountPass(c: &FaultContext): FaultAction {
+    if c.Addr() == Trunc[uint](DynFaultAddr.Load()) {
+        _ = PassSeen.Add(1)
+    }
+    return FaultAction.Pass
+}
+
+OrderA(c: &FaultContext): FaultAction {
+    if c.Addr() == Trunc[uint](DynFaultAddr.Load()) {
+        for {
+            cur := OrderLog.Load()
+            if OrderLog.Cas(cur, (cur << 4) | 0xA) {
+                break
+            }
+        }
+    }
+    return FaultAction.Pass
+}
+
+OrderB(c: &FaultContext): FaultAction {
+    if c.Addr() == Trunc[uint](DynFaultAddr.Load()) {
+        for {
+            cur := OrderLog.Load()
+            if OrderLog.Cas(cur, (cur << 4) | 0xB) {
+                break
+            }
+        }
+    }
+    return FaultAction.Pass
+}
+
+OrderC(c: &FaultContext): FaultAction {
+    if c.Addr() == Trunc[uint](DynFaultAddr.Load()) {
+        for {
+            cur := OrderLog.Load()
+            if OrderLog.Cas(cur, (cur << 4) | 0xC) {
+                break
+            }
+        }
+    }
+    return FaultAction.Pass
+}
+
+ResumeDyn(c: &FaultContext): FaultAction {
+    unsafe "DynFaultAddr and SkipAnyLoad handle protected page" {
+        at := Trunc[uint](DynFaultAddr.Load())
+        if c.Addr() != at {
+            return FaultAction.Pass
+        }
+        _ = sys.VmProtect(raw.FromAddr[u8](at), PageSizeOf(), 2)
+    }
+    return FaultAction.Resume(ctx: *c)
+}
+
+test "Filter more than 16 concurrent filters and RemoveFaultFilter lifecycle" {
+    ps := PageSizeOf()
+    unsafe "AddFaultFilter and RemoveFaultFilter are unsafe only; vm too" {
+        r := vm.Reserve(ps, ps) else {
+            Assert(false)
+            return
+        }
+        defer r.Release()
+        r.Commit(0, ps) else {
+            Assert(false)
+        }
+        DynFaultAddr.Store(u64(r.Base()))
+        var pass_ids: [20]FilterId = [AddFaultFilter(CountPass); 20]
+        // 20 already added (index 0 was first; replace remaining 19 sequentially):
+        // note [expr; 20] evaluates once in Mk, so add 19 more explicitly:
+        for i in 1..20 {
+            pass_ids[i] = AddFaultFilter(CountPass)
+        }
+        id_a := AddFaultFilter(OrderA)
+        id_b := AddFaultFilter(OrderB)
+        id_c := AddFaultFilter(OrderC)
+        id_res := AddFaultFilter(ResumeDyn)
+        // Total live filters now: 24 (> old 16 cap).
+        r.Protect(0, ps, vm.Prot.None) else {
+            Assert(false)
+        }
+        Assert(ProtectedRead(r.Base()) == 0)
+        Assert(PassSeen.Load() == 20)
+        Assert(OrderLog.Load() == 0xABC)
+
+        // Removing id_b keeps exact A -> C -> Resume order.
+        RemoveFaultFilter(id_b)
+        RemoveFaultFilter(id_b) // idempotent repeat removal
+        PassSeen.Store(0)
+        OrderLog.Store(0)
+        r.Protect(0, ps, vm.Prot.None) else {
+            Assert(false)
+        }
+        Assert(ProtectedRead(r.Base()) == 0)
+        Assert(PassSeen.Load() == 20)
+        Assert(OrderLog.Load() == 0xAC)
+
+        // Unregister all 24 filters, returning table to empty, then re-register cleanly.
+        for pid in pass_ids {
+            RemoveFaultFilter(pid)
+        }
+        RemoveFaultFilter(id_a)
+        RemoveFaultFilter(id_c)
+        RemoveFaultFilter(id_res)
+
+        PassSeen.Store(0)
+        OrderLog.Store(0)
+        id_c2 := AddFaultFilter(OrderC)
+        id_res2 := AddFaultFilter(ResumeDyn)
+        r.Protect(0, ps, vm.Prot.None) else {
+            Assert(false)
+        }
+        Assert(ProtectedRead(r.Base()) == 0)
+        Assert(PassSeen.Load() == 0)
+        Assert(OrderLog.Load() == 0xC)
+        RemoveFaultFilter(id_c2)
+        RemoveFaultFilter(id_res2)
+    }
+}
+
+FaultMutateWorker(count: int) {
+    unsafe "worker exercises concurrent AddFaultFilter/RemoveFaultFilter" {
+        for _ in 0..count {
+            id := AddFaultFilter(CountPass)
+            RemoveFaultFilter(id)
+        }
+    }
+}
+
+test "Filter concurrent AddFaultFilter and RemoveFaultFilter across tasks during faults [env MK_CARRIERS=4]" (sys: &System) {
+    ps := PageSizeOf()
+    unsafe "AddFaultFilter and RemoveFaultFilter are unsafe only; vm too" {
+        r := vm.Reserve(ps, ps) else {
+            Assert(false)
+            return
+        }
+        defer r.Release()
+        r.Commit(0, ps) else {
+            Assert(false)
+        }
+        DynFaultAddr.Store(u64(r.Base()))
+        id_res := AddFaultFilter(ResumeDyn)
+        defer RemoveFaultFilter(id_res)
+        scope sc := sys.io.Scope() {
+            for _ in 0..4 {
+                sc.go FaultMutateWorker(40)
+            }
+            for _ in 0..20 {
+                r.Protect(0, ps, vm.Prot.None) else {
+                    Assert(false)
+                }
+                Assert(ProtectedRead(r.Base()) == 0)
+            }
+        }
+    }
 }
 
 // AddFaultFilter returns only once its filter can
@@ -818,9 +981,9 @@ ProbeWriteByte(addr: uint) {
     }
 }
 
-// Outside Edit a code region is sealed: a raw write to its writable address
-// faults at that address (Access), while Entry's code runs throughout and a
-// subsequent Edit writes cleanly without faulting.
+// A CodeRegion's executable mapping is never writable: a raw write through
+// Entry's address faults at that address (Access), while Entry's code runs
+// throughout and Edit writes cleanly through the writable view without faulting.
 test "Filter a write to a sealed code region faults outside Edit" {
     unsafe "AddFaultFilter is unsafe only; vm's functions too" {
         var c := vm.CodeRegion.New(4096) else {
@@ -832,18 +995,17 @@ test "Filter a write to a sealed code region faults outside Edit" {
             Assert(false)
             return
         }
-        var b := w.Bytes()
-        waddr := raw.Addr(raw.DataMut(b))
-        WriteRetAt(b, 0, 42)
+        WriteRetAt(w.Bytes(), 0, 42)
         w.Flush(0, RetLen())
         w.Done()
-        Assert(CallCode(c.Entry(0)) == 42)
-        FaultPage.Store(u64(waddr))
+        xaddr := c.Entry(0)
+        Assert(CallCode(xaddr) == 42)
+        FaultPage.Store(u64(xaddr))
         _ = AddFaultFilter(SkipSealedWrite)
-        ProbeWriteByte(waddr)
+        ProbeWriteByte(xaddr)
         Assert(FaultSeen.Load() == 1)
         Assert(FaultKindSeen.Load() == 2)
-        Assert(CallCode(c.Entry(0)) == 42)
+        Assert(CallCode(xaddr) == 42)
         var w2 := c.Edit() else {
             Assert(false)
             return
@@ -851,12 +1013,13 @@ test "Filter a write to a sealed code region faults outside Edit" {
         SetImmAt(w2.Bytes(), 0, 9)
         w2.Flush(0, RetLen())
         w2.Done()
-        Assert(CallCode(c.Entry(0)) == 9)
+        Assert(CallCode(xaddr) == 9)
         Assert(FaultSeen.Load() == 1)
     }
 }
 
-// Commit always commits pages in the sealed state (non-writable until Edit).
+// Commit always commits pages whose executable address is read-execute (and on
+// macOS sealed until Edit); a raw write to Entry faults with Access.
 test "Filter a page a reserved code region commits is sealed until Edit" {
     ps := PageSizeOf()
     unsafe "AddFaultFilter is unsafe only; vm's functions too" {
@@ -865,17 +1028,10 @@ test "Filter a page a reserved code region commits is sealed until Edit" {
             return
         }
         defer c.Release()
-        // Capture the writable base address before committing page 2.
-        var w0 := c.Edit() else {
-            Assert(false)
-            return
-        }
-        wbase := raw.Addr(raw.DataMut(w0.Bytes()))
-        w0.Done()
         c.Commit(2 * ps, ps) else {
             Assert(false)
         }
-        page2 := wbase + Trunc[uint](2 * ps)
+        page2 := c.Entry(2 * ps)
         Assert(raw.Read(raw.FromAddr[u8](page2)) == 0)
         FaultPage.Store(u64(page2))
         _ = AddFaultFilter(SkipSealedWrite)

@@ -1,8 +1,9 @@
 // Why: some programs (a JIT, a garbage collector, a sandbox) need to see a
 // hardware fault first and sometimes resume from it.
 //
-// What: runtime.AddFaultFilter, FaultContext, FaultAction (Pass, Resume)
-// and FaultKind, and RunFilters, which the fault handlers call.
+// What: runtime.AddFaultFilter, runtime.RemoveFaultFilter, FaultContext,
+// FaultAction (Pass, Resume) and FaultKind, and RunFilters, which the fault
+// handlers call.
 //
 // How: filters run in the order added, before Mk's own report. On Windows
 // in the vectored handler on the faulting stack (a stack overflow's inside
@@ -12,8 +13,10 @@
 // offsets of ContextReg and ContextPc, per OS and architecture. A filter runs
 // inside a fault: it must not take a lock the faulting code may hold,
 // allocate, or suspend, and a fault inside a filter is reported, not
-// filtered (RunFilters). The list is lock-free: append only, each filter
-// written before the count that publishes it.
+// filtered (RunFilters). Backed in std.rt by copy-on-write OS-page
+// snapshots with lock-free hazard-pointer reclamation so handlers read
+// safely without locks while AddFaultFilter and RemoveFaultFilter mutate
+// the table dynamically.
 
 import std.raw
 import std.rt
@@ -71,10 +74,10 @@ export enum FaultAction {
     Pass
 }
 
-/// The registration of one filter. A filter stays for the life of the
-/// process; there is no way to remove one.
+/// The registration of one filter. Pass it to RemoveFaultFilter to
+/// unregister the filter when it is no longer needed.
 export struct FilterId {
-    n: int
+    id: u64
 }
 
 /// What faulted. O(1); allocates nothing.
@@ -127,26 +130,15 @@ export FaultContext.SetReg(mut self, n: int, v: u64) {
     self.regs[n] = v
 }
 
-// The filter list: FilterMax slots, the first ready of them written.
-const FilterMax: int = 16
-
-struct FilterList {
-    claimed: u64
-    ready: u64
-    hooked: u64
-    f: [16]fn(&FaultContext): FaultAction
+FnWord(f: fn(&FaultContext): FaultAction): u64 {
+    unsafe "fn(&FaultContext): FaultAction is a code pointer stored in an 8-byte word" {
+        return raw.Read(raw.PtrCast[fn(&FaultContext): FaultAction, u64](raw.Of(&f)))
+    }
 }
 
-NoFilter(c: &FaultContext): FaultAction {
-    return FaultAction.Pass
-}
-
-var FilterSet: FilterList = FilterList(claimed: 0, ready: 0, hooked: 0, f: [NoFilter; 16])
-
-// FWord is one of the list's counters, as an atomic.
-FWord(p: *u64): &raw.Atomic[u64] {
-    unsafe "FilterSet is static; a u64 has raw.Atomic[u64]'s layout, and every access to the counters is atomic" {
-        return &*raw.PtrCast[u64, raw.Atomic[u64]](p)
+WordFn(w: u64): fn(&FaultContext): FaultAction {
+    unsafe "w was recorded from a valid fn(&FaultContext): FaultAction by AddFaultFilter" {
+        return raw.Read(raw.PtrCast[u64, fn(&FaultContext): FaultAction](raw.Of(&w)))
     }
 }
 
@@ -180,42 +172,23 @@ FWord(p: *u64): &raw.Atomic[u64] {
 /// is never reported as Mk's. C code that installs a signal handler of its
 /// own replaces std's.
 ///
-/// Callable only in unsafe (E1101). Panics with code 8 past 16 filters.
-/// O(1) besides waiting for an earlier addition to publish; allocates
-/// nothing.
+/// Grows dynamically when filters are added (panics with code 8 if OS page
+/// backing cannot be committed). Callable only in unsafe (E1101).
 export AddFaultFilter(f: fn(&FaultContext): FaultAction): FilterId {
-    // Edge: the claim needs no edge; the slot is this caller's alone.
-    i := FWord(raw.Of(&FilterSet.claimed)).Add(1)
-    if i >= u64(FilterMax) {
-        raw.Fail(8, "runtime.AddFaultFilter: 16 filters are added")
+    id := rt.FilterAdd(FnWord(f), RunFilters)
+    if id == 0 {
+        raw.Fail(8, "runtime.AddFaultFilter: out of memory")
     }
-    unsafe "slot i is this caller's alone (the claim), and no handler calls it before ready passes it" {
-        raw.Write(raw.Offset(raw.PtrCast[[16]fn(&FaultContext): FaultAction, fn(&FaultContext): FaultAction](raw.Of(&FilterSet.f)), Trunc[int](i)), f)
-    }
-    // Edge: release after the slot's write; an earlier claimant publishes
-    // first, so ready only grows over written slots.
-    for FWord(raw.Of(&FilterSet.ready)).LoadOrd(1) != i {
-        sys.ThreadYield()
-    }
-    FWord(raw.Of(&FilterSet.ready)).StoreOrd(i + 1, 2)
-    // Edge: seq_cst; the Cas admits one installer (hooked 0 to 1), whose
-    // Store of 2 comes after FaultFilterHook installed the hook; every
-    // other caller waits for 2, so no AddFaultFilter returns before its
-    // filter can run (three states). The hook runs
-    // only filters below ready, so installing it after the first publish
-    // is enough.
-    h := FWord(raw.Of(&FilterSet.hooked))
-    if h.Load() != 2 {
-        if h.Cas(0, 1) {
-            sys.FaultFilterHook(RunFilters)
-            h.Store(2)
-        } else {
-            for h.Load() != 2 {
-                sys.ThreadYield()
-            }
-        }
-    }
-    return FilterId(n: Trunc[int](i))
+    return FilterId(id: id)
+}
+
+/// Removes the filter registration id so future faults no longer call it,
+/// preserving the registration order of all remaining filters. Safe to call
+/// multiple times with the same id (subsequent calls are no-ops). Filters
+/// already executing on a concurrent thread's fault finish safely before
+/// their snapshot is reclaimed. Callable only in unsafe (E1101).
+export RemoveFaultFilter(id: FilterId) {
+    rt.FilterRemove(id.id)
 }
 
 // ContextReg is the offset of encoding register n in the OS context std.sys
@@ -294,16 +267,20 @@ RunFilters(os: *u8, kind: u32, addr: uint, pc: uint): bool {
 
 // RunFiltersIn is RunFilters inside the thread's mark.
 RunFiltersIn(os: *u8, kind: u32, addr: uint, pc: uint): bool {
+    lease := rt.FilterLeaseBegin()
+    defer rt.FilterLeaseEnd(lease.slot)
+    if lease.snap == 0 {
+        return false
+    }
     var c := FaultContext(k: KindOf(kind, addr), at: addr, regs: [0; 32], ip: pc)
     unsafe "os is the faulting thread's OS context, live while the handler runs" {
         for n in 0..RegCount() {
             c.regs[n] = raw.Read(raw.PtrCast[u8, u64](raw.Offset(os, ContextReg(n))))
         }
     }
-    // Edge: acquire, pairing with AddFaultFilter's release of ready.
-    k := FWord(raw.Of(&FilterSet.ready)).LoadOrd(1)
-    for i in 0..Trunc[int](k) {
-        f := FilterSet.f[i]
+    len := rt.FilterSnapLen(lease.snap)
+    for i in 0..len {
+        f := WordFn(rt.FilterSnapFn(lease.snap, i))
         match f(&c) {
             .Resume(ctx) {
                 unsafe "os is the faulting thread's OS context; the handler installs it when it resumes" {

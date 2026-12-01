@@ -12,6 +12,7 @@ package std
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -415,6 +416,59 @@ export Main(sys: &System) {
 `,
 			want: "E1101",
 		},
+		{
+			name: "register_unwind_needs_unsafe",
+			src: `import std.vm
+
+BadUnw(c: mut vm.CodeRegion): vm.Error!void {
+    try c.RegisterUnwind(0, 12)
+}
+
+export Main(sys: &System) {
+}
+`,
+			want: "E1101",
+		},
+		{
+			name: "register_unwind_cross_target_valid",
+			src: `import std.raw
+import std.vm
+
+export Main(sys: &System): vm.Error!void {
+    unsafe "valid RegisterUnwind and UnregisterUnwind lifecycle" {
+        var c := try vm.CodeRegion.New(vm.PageSize())
+        onerr c.Release()
+        var w := try c.Edit()
+        zeros: [4]u8 = [0, 0, 0, 0]
+        (mut w.Bytes()[0..4]).CopyFrom(zeros[..])
+        w.Flush(0, 4)
+        w.Done()
+        try c.RegisterUnwind(0, 12)
+        c.UnregisterUnwind()
+        _ = raw.Addr(raw.FromAddr[u8](c.Entry(0)))
+        c.Release()
+    }
+}
+`,
+			want: "",
+		},
+		{
+			name: "register_unwind_while_editing_rejected",
+			src: `import std.vm
+
+export Main(sys: &System): vm.Error!void {
+    unsafe "cannot RegisterUnwind while CodeWriter borrows c mutably" {
+        var c := try vm.CodeRegion.New(vm.PageSize())
+        onerr c.Release()
+        var w := try c.Edit()
+        try c.RegisterUnwind(0, 12)
+        w.Done()
+        c.Release()
+    }
+}
+`,
+			want: "E0501",
+		},
 	}
 
 	for _, tc := range cases {
@@ -444,6 +498,107 @@ export Main(sys: &System) {
 			}
 			if status == 0 || !strings.Contains(out, tc.want) {
 				t.Errorf("mk check: status %d, want %s\n%s", status, tc.want, out)
+			}
+		})
+	}
+}
+
+func TestVm_RegisterUnwindWin64Backtrace(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Win64 .pdata/.xdata unwind verification requires Windows host")
+	}
+	root, stdDir := missStd(t)
+	cases := []struct {
+		name string
+		src  string
+		want []string
+	}{
+		{
+			name: "panic_through_jit_frame",
+			src: `import std.raw
+import std.vm
+
+MkPanicCb() {
+    Panic("win64-jit-cb")
+}
+
+export Main(sys: &System): vm.Error!void {
+    unsafe "emit Win64 ABI JIT wrapper with .xdata and .pdata" {
+        var c := try vm.CodeRegion.New(vm.PageSize())
+        onerr c.Release()
+        var w := try c.Edit()
+        var b := w.Bytes()
+        code: [11]u8 = [0x48, 0x83, 0xEC, 0x28, 0xFF, 0xD1, 0x48, 0x83, 0xC4, 0x28, 0xC3]
+        xdata: [8]u8 = [0x01, 0x04, 0x01, 0x00, 0x04, 0x42, 0x00, 0x00]
+        pdata: [12]u8 = [0, 0, 0, 0, 11, 0, 0, 0, 64, 0, 0, 0]
+        (mut b[0..11]).CopyFrom(code[..])
+        (mut b[64..72]).CopyFrom(xdata[..])
+        (mut b[80..92]).CopyFrom(pdata[..])
+        w.Flush(0, 96)
+        w.Done()
+        try c.RegisterUnwind(80, 12)
+        f := raw.FnFromAddr[fn(fn())](c.Entry(0))
+        f(MkPanicCb)
+        c.Release()
+    }
+}
+`,
+			want: []string{"panic: win64-jit-cb", "backtrace:", "MkPanicCb (app/main.mk)", "0x", "Main (app/main.mk)"},
+		},
+		{
+			name: "fault_in_jit_frame",
+			src: `import std.raw
+import std.vm
+
+export Main(sys: &System): vm.Error!void {
+    unsafe "emit Win64 ABI faulting JIT stub with .xdata and .pdata" {
+        var c := try vm.CodeRegion.New(vm.PageSize())
+        onerr c.Release()
+        var w := try c.Edit()
+        var b := w.Bytes()
+        // sub rsp, 40; mov rax, [0] (faults at offset 4); add rsp, 40; ret (17 bytes)
+        code: [17]u8 = [0x48, 0x83, 0xEC, 0x28, 0x48, 0x8B, 0x04, 0x25, 0, 0, 0, 0, 0x48, 0x83, 0xC4, 0x28, 0xC3]
+        xdata: [8]u8 = [0x01, 0x04, 0x01, 0x00, 0x04, 0x42, 0x00, 0x00]
+        pdata: [12]u8 = [0, 0, 0, 0, 17, 0, 0, 0, 64, 0, 0, 0]
+        (mut b[0..17]).CopyFrom(code[..])
+        (mut b[64..72]).CopyFrom(xdata[..])
+        (mut b[80..92]).CopyFrom(pdata[..])
+        w.Flush(0, 96)
+        w.Done()
+        try c.RegisterUnwind(80, 12)
+        f := raw.FnFromAddr[fn(): u64](c.Entry(0))
+        _ = f()
+        c.Release()
+    }
+}
+`,
+			want: []string{"panic: fault in a code region", "backtrace:", "0x", "Main (app/main.mk)"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := filepath.Join(root, tc.name)
+			if err := os.MkdirAll(filepath.Join(dir, "app"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "pkg.mk"), []byte(vmWriterPkg), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "app", "main.mk"), []byte(tc.src), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			out, status := mkCmd(t, dir, stdDir, "run", ".")
+			if status != 101 {
+				t.Fatalf("mk run: status %d, want 101\n%s", status, out)
+			}
+			pos := 0
+			for _, sub := range tc.want {
+				idx := strings.Index(out[pos:], sub)
+				if idx < 0 {
+					t.Fatalf("output missing ordered %q after offset %d:\n%s", sub, pos, out)
+				}
+				pos += idx + len(sub)
 			}
 		})
 	}

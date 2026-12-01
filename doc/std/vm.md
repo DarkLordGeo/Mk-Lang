@@ -31,6 +31,7 @@ import std.vm
 | Give the space back | `Region.Release` |
 | Memory for generated code | `CodeRegion.New` (committed) or `CodeRegion.Reserve` (committed by the page) |
 | Write code, then run it | `CodeRegion.Edit`, `CodeRegion.EditRange` -> `CodeWriter` (`Bytes`, `Flush`, `Done`), then `CodeRegion.Entry` |
+| Register JIT unwind data | `CodeRegion.RegisterUnwind`, `CodeRegion.UnregisterUnwind` |
 
 ## Regions
 
@@ -47,20 +48,21 @@ Two tasks that commit overlapping ranges at once must exclude each other themsel
 
 ## Code regions
 
-A `CodeRegion` is memory for code that the program generates, enforcing W^X on every target: no page is writable and executable at once, and the region stays sealed (not writable) outside an active `CodeWriter` returned by `Edit`.
+A `CodeRegion` is memory for code that the program generates, enforcing W^X on every target: no page is ever writable and executable at once.
 
 1. Open an exclusive write window with `var w := try c.Edit()` (or `try c.EditRange(offset, len)` for a single page-aligned range).
 2. Write the bytes into `w.Bytes()`.
 3. Call `w.Flush(offset, len)`, the instruction-cache flush.
-4. Close the window with `w.Done()` (or `defer w.Done()`), re-sealing the region.
-5. Turn `c.Entry(offset)`, the executable address, into a `fn` value with `raw.FnFromAddr[F](...)`, and call it.
+4. Close the window with `w.Done()` (or `defer w.Done()`).
+5. Optionally register unwind metadata with `try c.RegisterUnwind(offset, len)` so panics, stack unwinding and hardware fault backtraces walk through JIT frames (removed explicitly by `UnregisterUnwind()` or automatically by `Release()`).
+6. Turn `c.Entry(offset)`, the executable address, into a `fn` value with `raw.FnFromAddr[F](...)`, and call it.
 
-- `CodeWriter` is linear and borrows `CodeRegion` mutably (`mut self`), so the compiler prevents forgetting `Done` (E0402), prevents holding `w.Bytes()` past `Done` (E0503), and prevents calling `Entry`, `Commit`, `Edit` or `Release` while a write window is open.
+- `CodeWriter` is linear and borrows `CodeRegion` mutably (`mut self`), so the compiler prevents forgetting `Done` (E0402), prevents holding `w.Bytes()` past `Done` (E0503), and prevents calling `Entry`, `Commit`, `Edit`, `RegisterUnwind`, `UnregisterUnwind` or `Release` while a write window is open.
 - Do not hold a `CodeWriter` across an `Io` wait or task suspension: on arm64 macOS JIT write protection belongs to the calling OS thread, so resuming on another carrier would leave the original carrier write-enabled.
-- `CodeRegion.New(size)` commits every page in the sealed state. `CodeRegion.Reserve(size)` commits none, and `Commit(offset, len)` takes pages in the sealed state as code grows. A write to a page not committed faults, and so does a read or call into one (a call faults as a fault in a code region).
-- A fault in a code region goes to the fault filters of [std.runtime](runtime.md#fault-filters), never to Mk's report of a fault in Mk code. The runtime tracks code regions for this in a table of 64, so `New` and `Reserve` fail with `Unsupported` while 64 are live.
+- `CodeRegion.New(size)` commits every page ready to execute at `Entry`. `CodeRegion.Reserve(size)` commits none, and `Commit(offset, len)` adds committed pages as code grows. A write to a page not committed faults, and so does a read or call into one (a call faults as a fault in a code region).
+- A fault in a code region goes to the fault filters of [std.runtime](runtime.md#fault-filters), never to Mk's report of a fault in Mk code. The runtime tracks live code regions in a dynamically growable lock-free table with no fixed region count cap.
 - `Entry` panics with code 2 for an offset outside `[0, Size())`.
-- On Windows a code region is a pagefile-backed section mapped twice (the writable view read-only outside `Edit`, the executable view read-execute throughout); on Linux a memfd mapped twice the same way; on arm64 macOS a `MAP_JIT` mapping whose write-vs-execute mode switches per thread through `pthread_jit_write_protect_np` when the host supports it (other threads stay in execute mode while one thread edits), falling back to a private anonymous mapping toggled between read-write during `Edit` and read-execute outside it via `mprotect` (as on x86_64 macOS) when per-thread JIT write protection is unavailable or `MAP_JIT` is refused by policy.
+- On Windows a code region is a pagefile-backed section mapped twice (the writable view read-write and never executable, the executable view read-execute and never writable throughout, so `Edit`, `EditRange` and `Done` perform zero `VirtualProtect` system calls); on Linux a memfd mapped twice the same way (`Edit`, `EditRange` and `Done` perform zero `mprotect` system calls); on arm64 macOS a `MAP_JIT` mapping whose write-vs-execute mode switches per thread through `pthread_jit_write_protect_np` when the host supports it (other threads stay in execute mode while one thread edits), falling back to a private anonymous mapping toggled between read-write during `Edit` and read-execute outside it via `mprotect` (as on x86_64 macOS) when per-thread JIT write protection is unavailable or `MAP_JIT` is refused by policy.
 
 ## Tasks
 
@@ -82,9 +84,9 @@ A reservation or a code mapping belongs to the process, not to a thread, on ever
 
 | Member | Meaning |
 |---|---|
-| `Misaligned` | An offset, length or size is not a whole number of pages, or is outside the region |
-| `OutOfMemory` | The OS has no such range, or refuses the commit charge |
-| `Unsupported` | This target cannot do it, or 64 code regions are live |
+| `Misaligned` | An offset, length or size is not whole pages (or 4-byte / 12-byte aligned for `RegisterUnwind`), or is outside the region |
+| `OutOfMemory` | The OS has no such range, or refuses the commit charge (including dynamic region or unwind metadata slabs) |
+| `Unsupported` | This target cannot do it |
 | `Os(code)` | Any other refusal, with the OS's code (`GetLastError` on Windows, `errno` on Linux and macOS) |
 
 A `Commit` that fails part way leaves the pages it committed before the failure committed.
@@ -93,7 +95,7 @@ A `Commit` that fails part way leaves the pages it committed before the failure 
 
 `std.vm` never allocates from a Mk allocator. A `Region` keeps one bit per page in a bitmap of its own, a second reservation rounded up to a page. That is one page for up to 128 MiB of 4 KiB pages, 1 MiB for 32 GiB. On Linux the reservation is made with `MAP_NORESERVE`, so even a 32 GiB reservation costs no commit charge, and the bitmap is not charged either. On Windows the bitmap is charged.
 
-`Reserve` and `Release` are a few system calls. `Commit`, `Decommit` and `Protect` cost one system call per run of pages they change, plus a scan of the bitmap at 64 pages per word. `CodeRegion.Edit` and `CodeWriter.Done` are O(1) on arm64 macOS when `MAP_JIT` per-thread write protection is active; on Windows, Linux, x86_64 macOS and arm64 macOS fallback they cost one system call per run of committed pages (one in all for `CodeRegion.New`) plus the bitmap scan.
+`Reserve` and `Release` are a few system calls. `Commit`, `Decommit` and `Protect` cost one system call per run of pages they change, plus a scan of the bitmap at 64 pages per word. `CodeRegion.Edit`, `CodeRegion.EditRange` and `CodeWriter.Done` are O(1) with zero protection system calls on Windows, Linux, and arm64 macOS when `MAP_JIT` per-thread write protection is active; on x86_64 macOS and arm64 macOS fallback they cost one system call per run of committed pages (or one `mprotect` call for `EditRange`) plus the bitmap scan.
 
 ## Examples
 
@@ -260,16 +262,18 @@ Stability: Stable.
 export linear struct CodeRegion
 ```
 
-Memory for generated code, enforcing W^X on every target: no page is
-writable and executable at once, and the region stays sealed (not
-writable) outside an active CodeWriter from Edit. To emit or patch code,
-call Edit to open a linear CodeWriter, write through CodeWriter.Bytes,
+Memory for generated machine code, enforcing W^X on every target: no page
+is writable and executable at once. To emit or patch code, call Edit or
+EditRange to open a linear CodeWriter, write through CodeWriter.Bytes,
 flush the instruction cache with CodeWriter.Flush, close the window with
-CodeWriter.Done, and run at Entry.
+CodeWriter.Done, register optional unwind data with RegisterUnwind, and run
+at Entry.
 
-On Windows it is a pagefile-backed section mapped twice (a writable view
-kept read-only outside Edit, and a read-execute view untouched
-throughout); on Linux a memfd mapped twice the same way; on arm64 macOS a
+On Windows it is a pagefile-backed section mapped twice (a read-write
+view that is never executable, and a read-execute view that is never
+writable, untouched throughout, so Edit, EditRange and Done require zero
+VirtualProtect system calls); on Linux a memfd mapped twice the same way
+(zero mprotect system calls on Edit/EditRange/Done); on arm64 macOS a
 MAP_JIT mapping whose write-vs-execute mode switches per thread through
 pthread_jit_write_protect_np when the host supports it, falling back to a
 private anonymous mapping toggled between read-write during Edit and
@@ -312,19 +316,20 @@ export CodeRegion.Edit(mut self): Error!CodeWriter from self
 - Errors: Error (OutOfMemory, Misaligned, Os(code: i64), Unsupported)
 
 Opens an exclusive write window into the region, returning a linear
-CodeWriter borrowing self. On Windows and Linux every committed page of
-the writable view becomes read-write while the executable view stays
-read-execute; on arm64 macOS with per-thread JIT write protection the
-calling thread switches to JIT write mode (pthread_jit_write_protect_np(0))
-while other threads remain in execute mode; on x86_64 macOS and arm64 macOS
-fallback every committed page switches from read-execute to read-write.
+CodeWriter borrowing self. On Windows and Linux no protection system call
+is made: the separate writable view stays read-write (never executable)
+while the executable view stays read-execute (never writable), and the
+linear writer enforces exclusive write access; on arm64 macOS with
+per-thread JIT write protection the calling thread switches to JIT write
+mode (pthread_jit_write_protect_np(0)) while other threads remain in
+execute mode; on x86_64 macOS and arm64 macOS fallback every committed page
+switches from read-execute to read-write.
 
 Fails with Os when the OS refuses; any pages already made writable before
-the refusal are sealed again as far as the OS allows and the region stays
-sealed. O(1) on arm64 macOS with MAP_JIT; on Windows, Linux, x86_64 macOS
-and arm64 macOS fallback O(Size / (64 pages)) bitmap words plus one system
-call per run of committed pages (one in all for a region from New);
-allocates nothing.
+the refusal are sealed again as far as the OS allows. O(1) on Windows,
+Linux, and arm64 macOS with MAP_JIT; on x86_64 macOS and arm64 macOS
+fallback O(Size / (64 pages)) bitmap words plus one system call per run of
+committed pages; allocates nothing.
 
 ### `CodeRegion.EditRange`
 
@@ -372,13 +377,38 @@ export CodeRegion.New(size: int): Error!CodeRegion
 - Errors: Error (OutOfMemory, Misaligned, Os(code: i64), Unsupported)
 
 A code region of size bytes, rounded up to whole pages, committed whole
-and sealed (not writable until Edit).
+and executable at Entry.
 
 Fails with Misaligned for a size that is not positive, Os when the OS
-refuses (Os(38), ENOSYS, on x86_64-nutshell), and Unsupported while 64
-code regions are live: a fault in a 65th could not reach
-runtime.AddFaultFilter's filters. O(1) system calls, and a scan of the
-64 region slots; allocates nothing on the heap.
+refuses (Os(38), ENOSYS, on x86_64-nutshell), and OutOfMemory if the
+dynamic region table cannot commit an additional backing page. Allocates
+nothing on the heap.
+
+### `CodeRegion.RegisterUnwind`
+
+```
+export CodeRegion.RegisterUnwind(mut self, offset: int, len: int): Error!void
+```
+
+- Errors: Error (OutOfMemory, Misaligned, Os(code: i64), Unsupported)
+
+Registers unwind metadata in `[offset, offset + len)` of self's executable
+view for runtime stack unwinding, panics and hardware fault backtraces.
+
+Format by target:
+- Windows (`x86_64-windows`): `.pdata` `RUNTIME_FUNCTION` entries (12
+  bytes each, RVA relative to `Entry(0)` via `RtlAddFunctionTable`).
+  `len` must be a positive multiple of 12 bytes.
+- Linux and macOS (`x86_64` and `aarch64`): DWARF `.eh_frame` records
+  (`len > 0`; a trailing 4-byte zero CIE length is recommended on dynamic
+  Linux builds for `libgcc_s`). Registers with Mk's in-process unwinder
+  and calls `__register_frame` when dynamically available.
+
+Fails with Misaligned if offset or len is negative, not 4-byte aligned on
+offset, out of bounds, len <= 0 (or not a multiple of 12 on Windows);
+Os(487) if any page in `[offset, offset + len)` of a reserved region is
+uncommitted; OutOfMemory if unwind tracking allocation fails; Os or
+Unsupported if OS registration fails. Callable only in unsafe (E1101).
 
 ### `CodeRegion.Release`
 
@@ -386,8 +416,9 @@ runtime.AddFaultFilter's filters. O(1) system calls, and a scan of the
 export CodeRegion.Release(self)
 ```
 
-Unmaps the region's view(s), and gives back a reserved region's commit
-bitmap. O(1) system calls; allocates nothing.
+Unregisters any unwind metadata, removes the region from the fault path's
+table, unmaps the region's view(s), and gives back a reserved region's
+commit bitmap. O(1) system calls plus unwind cleanup; allocates nothing.
 
 ### `CodeRegion.Reserve`
 
@@ -406,9 +437,8 @@ a section made SEC_RESERVE; on Linux a memfd with both views mapped with
 no access; on macOS a mapping with PROT_NONE (MAP_JIT on arm64).
 
 Fails as New does, and with OutOfMemory when its commit bitmap (one bit
-per page rounded up to a page, as a Region's) cannot be made. O(1)
-system calls, and a scan of the 64 region slots; allocates nothing on
-the heap.
+per page rounded up to a page, as a Region's) or a region-table chunk
+cannot be made. Allocates nothing on the heap.
 
 ### `CodeRegion.Size`
 
@@ -418,6 +448,16 @@ export CodeRegion.Size(&self): int
 
 The region's size in bytes, a whole number of pages. O(1); allocates
 nothing.
+
+### `CodeRegion.UnregisterUnwind`
+
+```
+export CodeRegion.UnregisterUnwind(mut self)
+```
+
+Unregisters all unwind tables registered on self by RegisterUnwind.
+Safe when nothing is registered; Release also unregisters automatically.
+Callable only in unsafe (E1101).
 
 ### `CodeWriter`
 
@@ -460,17 +500,15 @@ nothing.
 export CodeWriter.Done(self)
 ```
 
-Closes the write window and seals the region again: every committed page
-of the writable view (or only `[off, off + len)` for a writer opened by
-EditRange with `len > 0`) becomes read-only on Windows and Linux; on
-x86_64 macOS and arm64 macOS fallback the affected committed pages return
-to read-execute; on arm64 macOS with MAP_JIT the calling thread's JIT
-write protection is re-enabled (pthread_jit_write_protect_np(1) when no
-nested window remains).
+Closes the write window: zero system calls on Windows and Linux dual-mapped
+regions; on x86_64 macOS and arm64 macOS fallback the affected committed
+pages return to read-execute; on arm64 macOS with MAP_JIT the calling
+thread's JIT write protection is re-enabled (pthread_jit_write_protect_np(1)
+when no nested window remains).
 
 Infallible so `defer w.Done()` works on every path; if the OS refuses a
 page protection change, Done still attempts every remaining committed
-run. O(1) on arm64 macOS with MAP_JIT; on Windows, Linux, x86_64 macOS
+run. O(1) on Windows, Linux, and arm64 macOS with MAP_JIT; on x86_64 macOS
 and arm64 macOS fallback O(Size / (64 pages)) bitmap words for Edit or
 O(1) system call for EditRange; allocates nothing.
 
@@ -657,6 +695,6 @@ allocates nothing on the heap.
 export error Unsupported
 ```
 
-This target cannot do it, or 64 code regions are live.
+This target cannot do it.
 
 <!-- api:end -->

@@ -14,9 +14,11 @@
 // line, and neither have the frames below the last one outside std.task,
 // std.rt and std.sys: the start of Main or of a task, the same in every
 // program. The frames come from sys.UnwindFrames
-// (Windows: RtlVirtualUnwind, as FaultOwner walks), or on Linux from the
-// frame chain when the build has frame pointers on; with them off the
-// report says so (there is no .eh_frame unwinder).
+// (Windows: RtlVirtualUnwind, as FaultOwner walks, plus JIT tables registered
+// via CodeRegion.RegisterUnwind), or on Linux and macOS from the frame chain
+// when the build has frame pointers on (with an in-process .eh_frame unwinder
+// hooked lazily when vm.CodeRegion.RegisterUnwind registers JIT frames); with
+// frame pointers off and no registered JIT unwind table, the report says so.
 // The walk stops at a frame it cannot unwind. Frames carry no line numbers
 // (the line tables are not read); the site keeps its exact line.
 //
@@ -99,27 +101,71 @@ InImage(pc: uint): bool {
     return hi != 0 && pc >= Trunc[uint](Rt.image_lo.Load()) && pc < hi
 }
 
+var JitBacktraceHook: raw.Atomic[u64] = raw.Atomic[u64].New(0)
+var JitEhUnregHook: raw.Atomic[u64] = raw.Atomic[u64].New(0)
+
+// SetJitUnwindHooks installs the JIT .eh_frame unwinder and cleanup hooks on
+// the first vm.CodeRegion.RegisterUnwind call, leaving programs that never
+// register JIT unwind tables completely free of .eh_frame code.
+export SetJitUnwindHooks(bt: fn(mut []uint): int, unreg: fn(uint)) {
+    var btw: u64 = 0
+    var uw: u64 = 0
+    unsafe "function values fit in 8 bytes and are stored atomically before publishing" {
+        btw = raw.Read(raw.PtrCast[fn(mut []uint): int, u64](raw.Of(&bt)))
+        uw = raw.Read(raw.PtrCast[fn(uint), u64](raw.Of(&unreg)))
+    }
+    JitEhUnregHook.Store(uw)
+    JitBacktraceHook.Store(btw)
+}
+
+/// EhUnregister notifies the JIT `.eh_frame` registry to remove entries for
+/// x_base when hooks have been installed; no-op otherwise.
+export EhUnregister(x_base: uint) {
+    w := JitEhUnregHook.Load()
+    if w == 0 {
+        return
+    }
+    unsafe "w was stored by SetJitUnwindHooks" {
+        var f := raw.Read(raw.PtrCast[u64, fn(uint)](raw.Of(&w)))
+        f(x_base)
+    }
+}
+
+InJitPc(pc: uint): bool {
+    return sys.InCodeRegion(pc) || sys.InCodeRegion(pc -% 1)
+}
+
 /// WriteBacktrace writes the running thread's frames to standard error:
 /// "backtrace:" then one line per frame, from the first frame outside the
 /// report's own code (std.rt and std.sys) to the last outside the start
 /// of Main or of a task; or "backtrace: frame
 /// pointers were off" on a target walked by the frame chain when the build
-/// has none. Reads only inside the running stack's bounds. O(frames x
-/// rows); allocates nothing (1 KiB of stack).
+/// has none (and no registered JIT `.eh_frame` applies). Reads only inside
+/// the running stack's bounds. O(frames x rows); allocates nothing.
 export WriteBacktrace() {
     var pcs: [64]uint = [0; 64]
     w := Writer()
     // A target with no unwinder of its own needs the frame chain; a
     // constant, so Windows links no chain walk (hello's budget).
     chain := !sys.UnwindsFrames
-    if chain && !FramePointers() {
+    btw := JitBacktraceHook.Load()
+    var n := -1
+    if btw != 0 {
+        unsafe "btw was stored by SetJitUnwindHooks" {
+            var jit_walk := raw.Read(raw.PtrCast[u64, fn(mut []uint): int](raw.Of(&btw)))
+            n = jit_walk(mut pcs[..])
+        }
+    }
+    if n < 0 && chain && !FramePointers() {
         w("backtrace: frame pointers were off\n".AsBytes())
         return
     }
     // The header first: a fault in the walk (a nested panic at stage 2,
     // which only exits) leaves it and the report's line written.
     w("backtrace:\n".AsBytes())
-    n := if chain { ChainFrames(mut pcs[..], FramePointer()) } else { sys.UnwindFrames(mut pcs[..]) }
+    if n < 0 {
+        n = if chain { ChainFrames(mut pcs[..], FramePointer()) } else { sys.UnwindFrames(mut pcs[..]) }
+    }
     // The frames below the last Significant one are the start of Main or
     // of a task, the same in every program: left out. A walk that filled
     // pcs may have stopped short of the start, and one with no
@@ -149,8 +195,11 @@ export WriteBacktrace() {
         if raw.IsNull(row) {
             // Code of the image with no site is a support routine, a
             // thunk or a function the compiler made (Main's report
-            // wrapper): nothing a reader wrote, so no line.
-            if skipping || InImage(pc) {
+            // wrapper): nothing a reader wrote, so no line. A frame inside
+            // a vm.CodeRegion stops internal-frame skipping so JIT frames print.
+            if InJitPc(pc) {
+                skipping = false
+            } else if skipping || InImage(pc) {
                 continue
             }
             // The digits from the last, as many as the address needs (a
@@ -244,26 +293,36 @@ ChainFrames(pcs: mut []uint, var fp: uint): int {
     return n
 }
 
-// StackRange is the running stack: a task's slot below its header, or the
-// thread's own stack, from the OS or, where the OS gives none (Linux's
-// main thread), from the recorded system stacks; (0, 0) when none is known.
-StackRange(): (lo: uint, hi: uint) {
-    sp := StackPointer()
-    slot := CurrentSlot()
-    if !raw.IsNull(slot) {
-        if SlotTop(sp) != 0 {
+// StackRangeAt returns the thread or task stack bounds containing sp, checking
+// task slots, any registered external stack for CurrentSlot, OS thread bounds,
+// and finally SysStackAt when sp lies on the main stack before SysStacks.
+export StackRangeAt(sp: uint): (lo: uint, hi: uint) {
+    unsafe "sp is a stack address passed as a non-dereferenced key to SlotOf" {
+        slot := SlotOf(raw.FromAddr[u8](sp))
+        if !raw.IsNull(slot) {
             hi := raw.Addr(slot)
             return (lo: SlotBase(hi + Trunc[uint](HeaderBytes)), hi: hi)
         }
-        ext := ExternalStackAt(slot, sp)
+    }
+    cur := CurrentSlot()
+    if !raw.IsNull(cur) {
+        ext := ExternalStackAt(cur, sp)
         if ext.active && ext.lo != 0 {
             return (lo: ext.lo, hi: ext.hi)
         }
         return (lo: 0, hi: 0)
     }
     b := sys.ThreadStackBounds()
-    if b.lo == 0 && b.hi == 0 {
-        return SysStackAt(sp)
+    if b.lo != 0 || b.hi != 0 {
+        return (lo: b.lo, hi: b.hi)
     }
-    return (lo: b.lo, hi: b.hi)
+    return SysStackAt(sp)
+}
+
+// StackRange is the running stack: a task's slot below its header, an active
+// external stack registration for CurrentSlot, or the thread's own stack, from
+// the OS or, where the OS gives none (Linux's main thread), from the recorded
+// system stacks; (0, 0) when none is known.
+StackRange(): (lo: uint, hi: uint) {
+    return StackRangeAt(StackPointer())
 }

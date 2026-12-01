@@ -157,7 +157,7 @@ var keywordDocs = map[string][]keywordDoc{
 		{Section: "reference: Errors", Text: "`e else { ... }` handles a failure where it happens. When `e` succeeds, the result is its value. When it fails, the block runs. `else` works on `E!T` and on an optional `?T`, where `none` is the failure."},
 	},
 	"ends": {
-		{Section: "reference: Ownership and borrowing", Text: "`from`, `into`, `ends`, `plain view struct`, `view struct`, `mut view struct`, `linear struct`: What signatures and type declarations promise about loans and consumption. A receiver takes `into` like a parameter: `Names.Keys(&self into arena, arena: &Arena)` | Signatures at a glance"},
+		{Section: "reference: Ownership and borrowing", Text: "`from`, `into`, `ends`, `plain view struct`, `view struct`, `mut view struct`, `linear struct`: What signatures and type declarations promise about loans and consumption. A parameter or receiver takes one or more `into` targets and 1–2 step field paths (`into a, b`, `into c.field`, `*q into c.field`): `Names.Keys(&self into arena, arena: &Arena)` | Signatures at a glance"},
 		{Section: "memory model: Signatures at a glance", Text: "`ends self`: The call ends every loan on `self` | R18"},
 	},
 	"ensures": {
@@ -194,7 +194,7 @@ var keywordDocs = map[string][]keywordDoc{
 		{Section: "reference: Statements", Text: "`for` is Mk's only loop. Its header says what it repeats over."},
 	},
 	"from": {
-		{Section: "reference: Ownership and borrowing", Text: "`from`, `into`, `ends`, `plain view struct`, `view struct`, `mut view struct`, `linear struct`: What signatures and type declarations promise about loans and consumption. A receiver takes `into` like a parameter: `Names.Keys(&self into arena, arena: &Arena)` | Signatures at a glance"},
+		{Section: "reference: Ownership and borrowing", Text: "`from`, `into`, `ends`, `plain view struct`, `view struct`, `mut view struct`, `linear struct`: What signatures and type declarations promise about loans and consumption. A parameter or receiver takes one or more `into` targets and 1–2 step field paths (`into a, b`, `into c.field`, `*q into c.field`): `Names.Keys(&self into arena, arena: &Arena)` | Signatures at a glance"},
 		{Section: "memory model: Rules", Text: "`from p`: Borrows `p`: the result holds `H(p)`, and `p` stays borrowed, whatever the table above says | Several parameters could supply the result"},
 	},
 	"gen": {
@@ -240,7 +240,7 @@ var keywordDocs = map[string][]keywordDoc{
 		{Section: "reference: Generics and interfaces", Text: "`interface I { M(&self): int }`: An interface: methods a type can implement"},
 	},
 	"into": {
-		{Section: "reference: Declarations", Text: "`x: &T`, `x: mut T`, `x: T into self`, `: &T from a`: Ownership and borrowing"},
+		{Section: "reference: Declarations", Text: "`x: &T`, `x: mut T`, `x: T into self`, `x: T into a, b`, `x: T into c.field`, `: &T from a`: Ownership and borrowing"},
 		{Section: "memory model: Rules", Text: "`x: T into p`: Every carrier root reachable from `p`'s argument that can be written also holds `H(x)`"},
 	},
 	"invariant": {

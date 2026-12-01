@@ -27,10 +27,13 @@ struct FaultState {
     img_hi: raw.Atomic[u64]
     own: raw.Atomic[u64]
     own_set: raw.Atomic[u32]
+    ctx_tid: raw.Atomic[u64]
+    ctx_ptr: raw.Atomic[uint]
 }
 
 var Faults: FaultState = FaultState(hook: raw.Atomic[u64].New(0), set: raw.Atomic[u32].New(0), img_lo: raw.Atomic[u64].New(0),
-    img_hi: raw.Atomic[u64].New(0), own: raw.Atomic[u64].New(0), own_set: raw.Atomic[u32].New(0))
+    img_hi: raw.Atomic[u64].New(0), own: raw.Atomic[u64].New(0), own_set: raw.Atomic[u32].New(0),
+    ctx_tid: raw.Atomic[u64].New(0), ctx_ptr: raw.Atomic[uint].New(0))
 
 // Darwin's sa_flags (<sys/signal.h>).
 const SaOnStack: u32 = 0x1
@@ -196,6 +199,11 @@ SigFault(sig: i32, info: *u8, uc: *u8) {
         }
         kind: u32 = if InCodeRegion(pc) { 4 } else { own }
         f := FaultInfo(kind: kind, addr: addr, pc: pc, sp: sp)
+        me := ThreadId()
+        if Faults.ctx_tid.Cas(0, 1) {
+            Faults.ctx_ptr.Store(raw.Addr(mc))
+            Faults.ctx_tid.Store(me)
+        }
         // Edge: FaultHook's Swap to 1 came after the hook's bytes were written,
         // so a Load of 1 reads them.
         if Faults.set.Load() == 1 {
@@ -205,6 +213,16 @@ SigFault(sig: i32, info: *u8, uc: *u8) {
     }
     FatalWrite("panic: fault\n".AsBytes())
     Exit(101)
+}
+
+/// FaultContextOf returns the saved thread state address for thread tid if
+/// it is inside an unresumed fault report on the alternate signal stack; 0
+/// otherwise. O(1); allocates nothing.
+export FaultContextOf(tid: u64): uint {
+    if Faults.ctx_tid.Load() == tid {
+        return Faults.ctx_ptr.Load()
+    }
+    return 0
 }
 
 /// FatalWrite writes data to standard error, synchronously and unbuffered,

@@ -569,3 +569,10 @@ export FaultOwned(pc: uint, sp: uint): bool {
 export FaultOwnedBy(pc: uint, sp: uint, made: bool): bool {
     return true
 }
+
+/// FaultContextOf returns the saved OS fault context for thread tid when
+/// reporting on an alternate signal stack; 0 on Windows where RtlVirtualUnwind
+/// walks straight across exception dispatch. O(1); allocates nothing.
+export FaultContextOf(tid: u64): uint {
+    return 0
+}

@@ -87,6 +87,8 @@ extern RegisterWaitForSingleObject(wait: *uint, h: uint, callback: fn(*u8, u8), 
 extern ReleaseSemaphore(h: uint, n: i32, previous: *i32): i32
 extern RemoveDirectoryW(name: *u16): i32
 extern RemoveVectoredExceptionHandler(h: *u8): u32
+extern RtlAddFunctionTable(table: *u8, count: u32, base: uint): u8
+extern RtlDeleteFunctionTable(table: *u8): u8
 extern RtlLookupFunctionEntry(pc: uint, base: *uint, history: *u8): *u8
 extern RtlVirtualUnwind(kind: u32, base: uint, pc: uint, entry: *u8, ctx: *u8, data: *u8, frame: *uint, ptrs: *u8): *u8
 extern SearchPathW(path: *u16, name: *u16, ext: *u16, size: u32, buf: *u16, part: *u8): u32

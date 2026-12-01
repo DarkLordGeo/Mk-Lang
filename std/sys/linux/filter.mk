@@ -11,24 +11,36 @@
 
 import std.raw
 
-// FilterState holds the hook's fn bytes (set is 1 once written) and the
-// code regions: CodeSlots pairs (lo, hi), each with a state word st whose
-// low two bits are the slot's state (0 free, 1 claimed, 2 live, 3 being
-// removed) and whose other bits count the slot's uses. Every change of a
-// slot moves its st word forward, so a reader that sees the same live st
-// word before and after it reads lo and hi read one region's pair
-// (a seqlock with no waiting: a reader that sees a change skips the slot).
-struct FilterState {
-    hook: raw.Atomic[u64]
-    set: raw.Atomic[u32]
+// FilterState holds the hook's fn bytes (set is 1 once written) and a
+// lock-free linked list of code-region chunks starting at head. Each chunk
+// holds CodeSlots pairs (lo, hi), each with a state word st whose low two
+// bits are the slot's state (0 free, 1 claimed, 2 live, 3 being removed) and
+// whose other bits count the slot's uses. Every change of a slot moves its
+// st word forward, so a reader that sees the same live st word before and
+// after it reads lo and hi read one region's pair (a seqlock with no waiting:
+// a reader that sees a change skips the slot). Allocated chunks stay linked
+// for the process lifetime so InCodeRegion never dereferences freed memory.
+const CodeSlots: int = 64
+const CodeChunkPage: int = 4096
+
+struct CodeChunk {
+    next: u64
     st: [64]u64
     lo: [64]u64
     hi: [64]u64
 }
 
-const CodeSlots: int = 64
+struct FilterState {
+    hook: raw.Atomic[u64]
+    set: raw.Atomic[u32]
+    head: CodeChunk
+}
 
-var Filters: FilterState = FilterState(hook: raw.Atomic[u64].New(0), set: raw.Atomic[u32].New(0), st: [0; 64], lo: [0; 64], hi: [0; 64])
+var Filters: FilterState = FilterState(
+    hook: raw.Atomic[u64].New(0),
+    set: raw.Atomic[u32].New(0),
+    head: CodeChunk(next: 0, st: [0; 64], lo: [0; 64], hi: [0; 64]),
+)
 
 /// FaultFilterHook installs f, called on a fault as f(context, kind, addr,
 /// pc): context the kernel's ucontext_t, kind 2 (SIGSEGV or SIGBUS: an
@@ -45,51 +57,94 @@ export FaultFilterHook(f: fn(*u8, u32, uint, uint): bool) {
     Filters.set.Store(1)
 }
 
-// FilterWord is word k of the code-region table's array a (0 lo, 1 hi, 2
-// st), as an atomic.
-FilterWord(a: int, k: int): &raw.Atomic[u64] {
-    unsafe "Filters is static; a u64 has raw.Atomic[u64]'s layout, and every access to these words is atomic" {
-        p := if a == 0 { raw.Of(&Filters.lo[k]) } else if a == 1 { raw.Of(&Filters.hi[k]) } else { raw.Of(&Filters.st[k]) }
+HeadChunkAddr(): uint {
+    unsafe "Filters.head is static for the lifetime of the process" {
+        return raw.Addr(raw.Of(&Filters.head))
+    }
+}
+
+ChunkNext(chunk: uint): &raw.Atomic[uint] {
+    unsafe "chunk is &Filters.head or a committed CodeChunk slab; next at offset 0 has raw.Atomic[uint]'s layout" {
+        return &*raw.PtrCast[u8, raw.Atomic[uint]](raw.FromAddr[u8](chunk))
+    }
+}
+
+// ChunkWord is word k of chunk's array a (0 lo, 1 hi, 2 st), as an atomic.
+ChunkWord(chunk: uint, a: int, k: int): &raw.Atomic[u64] {
+    unsafe "chunk is a live CodeChunk whose arrays have raw.Atomic[u64]'s layout, and every access is atomic" {
+        c := raw.PtrCast[u8, CodeChunk](raw.FromAddr[u8](chunk))
+        p := if a == 0 { raw.Of(&(*c).lo[k]) } else if a == 1 { raw.Of(&(*c).hi[k]) } else { raw.Of(&(*c).st[k]) }
         return &*raw.PtrCast[u64, raw.Atomic[u64]](p)
     }
 }
 
-/// CodeRegionAdd records [lo, hi) as a code region; false when CodeSlots
-/// regions are recorded (std.vm's CodeRegion.New then fails). Lock-free:
-/// a slot is claimed (st 0 to 1), written, then published (st 2).
-/// O(CodeSlots); allocates nothing.
+/// CodeRegionAdd records [lo, hi) as a code region, growing the chunk list
+/// by one OS page whenever all existing slots are occupied; false only if
+/// allocating a new chunk page fails. Lock-free: a slot is claimed (st 0 to
+/// 1), written, then published (st 2), or slot 0 of a fresh chunk is set
+/// live before linking next.
 export CodeRegionAdd(lo: uint, hi: uint): bool {
-    for k in 0..CodeSlots {
-        // Edge: seq_cst; the Cas from a free st word (state 0) claims the
-        // slot for this caller alone, and the Store of state 2 below
-        // publishes lo and hi, written before it, to InCodeRegion's Loads.
-        s := FilterWord(2, k).Load()
-        if s & 3 == 0 && FilterWord(2, k).Cas(s, s + 1) {
-            FilterWord(0, k).Store(u64(lo))
-            FilterWord(1, k).Store(u64(hi))
-            FilterWord(2, k).Store(s + 2)
+    var cur := HeadChunkAddr()
+    for {
+        for k in 0..CodeSlots {
+            // Edge: seq_cst; the Cas from a free st word (state 0) claims the
+            // slot for this caller alone, and the Store of state 2 below
+            // publishes lo and hi, written before it, to InCodeRegion's Loads.
+            s := ChunkWord(cur, 2, k).Load()
+            if s & 3 == 0 && ChunkWord(cur, 2, k).Cas(s, s + 1) {
+                ChunkWord(cur, 0, k).Store(u64(lo))
+                ChunkWord(cur, 1, k).Store(u64(hi))
+                ChunkWord(cur, 2, k).Store(s + 2)
+                return true
+            }
+        }
+        nxt := ChunkNext(cur).Load()
+        if nxt != 0 {
+            cur = nxt
+            continue
+        }
+        p := Reserve(CodeChunkPage, CodeChunkPage)
+        if raw.IsNull(p) {
+            return false
+        }
+        if !Commit(p, CodeChunkPage) {
+            Release(p, CodeChunkPage)
+            return false
+        }
+        na := raw.Addr(p)
+        // Edge: seq_cst; Cas below publishes the zero-committed slab and slot
+        // 0's (lo, hi, st=2) to any reader following cur.next.
+        ChunkWord(na, 0, 0).Store(u64(lo))
+        ChunkWord(na, 1, 0).Store(u64(hi))
+        ChunkWord(na, 2, 0).Store(2)
+        if ChunkNext(cur).Cas(0, na) {
             return true
         }
+        Release(p, CodeChunkPage)
+        cur = HeadChunkAddr()
     }
-    return false
 }
 
 /// CodeRegionRemove forgets the code region that starts at lo, recorded by
 /// CodeRegionAdd and removed once (std.vm's CodeRegion.Release): its slot
 /// goes from live to being removed (st 3), is cleared, and is freed with
-/// its use count advanced. O(CodeSlots). Allocates nothing.
+/// its use count advanced. Allocates nothing.
 export CodeRegionRemove(lo: uint) {
-    for k in 0..CodeSlots {
-        // Edge: seq_cst; only the region's owner removes it, so a live st
-        // word whose lo is this one stays live until the Cas below, and a
-        // reader that read the slot before the Cas sees st change after.
-        s := FilterWord(2, k).Load()
-        if s & 3 == 2 && FilterWord(0, k).Load() == u64(lo) && FilterWord(2, k).Cas(s, s + 1) {
-            FilterWord(0, k).Store(0)
-            FilterWord(1, k).Store(0)
-            FilterWord(2, k).Store(s + 2)
-            return
+    var cur := HeadChunkAddr()
+    for cur != 0 {
+        for k in 0..CodeSlots {
+            // Edge: seq_cst; only the region's owner removes it, so a live st
+            // word whose lo is this one stays live until the Cas below, and a
+            // reader that read the slot before the Cas sees st change after.
+            s := ChunkWord(cur, 2, k).Load()
+            if s & 3 == 2 && ChunkWord(cur, 0, k).Load() == u64(lo) && ChunkWord(cur, 2, k).Cas(s, s + 1) {
+                ChunkWord(cur, 0, k).Store(0)
+                ChunkWord(cur, 1, k).Store(0)
+                ChunkWord(cur, 2, k).Store(s + 2)
+                return
+            }
         }
+        cur = ChunkNext(cur).Load()
     }
 }
 
@@ -97,20 +152,24 @@ export CodeRegionRemove(lo: uint) {
 /// when its st word is live and the same before and after lo and hi are
 /// read; a slot changing meanwhile is skipped, since the region at pc, if
 /// any, was recorded before the fault and is not being removed. Never
-/// waits (the fault handlers call it). O(CodeSlots); allocates nothing.
+/// waits (the fault handlers call it); allocates nothing.
 export InCodeRegion(pc: uint): bool {
-    for k in 0..CodeSlots {
-        // Edge: seq_cst; the first Load of a live st word pairs with
-        // CodeRegionAdd's Store of it, so lo and hi read after it are that
-        // region's, unless st moved, which the second Load sees.
-        s := FilterWord(2, k).Load()
-        if s & 3 == 2 {
-            l := FilterWord(0, k).Load()
-            h := FilterWord(1, k).Load()
-            if FilterWord(2, k).Load() == s && u64(pc) >= l && u64(pc) < h {
-                return true
+    var cur := HeadChunkAddr()
+    for cur != 0 {
+        for k in 0..CodeSlots {
+            // Edge: seq_cst; the first Load of a live st word pairs with
+            // CodeRegionAdd's Store of it, so lo and hi read after it are that
+            // region's, unless st moved, which the second Load sees.
+            s := ChunkWord(cur, 2, k).Load()
+            if s & 3 == 2 {
+                l := ChunkWord(cur, 0, k).Load()
+                h := ChunkWord(cur, 1, k).Load()
+                if ChunkWord(cur, 2, k).Load() == s && u64(pc) >= l && u64(pc) < h {
+                    return true
+                }
             }
         }
+        cur = ChunkNext(cur).Load()
     }
     return false
 }

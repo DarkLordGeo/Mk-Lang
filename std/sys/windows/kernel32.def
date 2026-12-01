@@ -77,6 +77,8 @@ RegisterWaitForSingleObject
 ReleaseSemaphore
 RemoveDirectoryW
 RemoveVectoredExceptionHandler
+RtlAddFunctionTable
+RtlDeleteFunctionTable
 RtlLookupFunctionEntry
 RtlVirtualUnwind
 SearchPathW

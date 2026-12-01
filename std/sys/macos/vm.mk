@@ -37,26 +37,43 @@ const VmEinval: i64 = 22
 
 // JitWrites tracks how many nested CodeWriter windows each OS thread holds on
 // arm64 macOS, so an inner Done or a CodeRegion.New on the same thread does
-// not re-enable write protection while an outer CodeWriter is still live. At
-// most 64 code regions can be live at once (filter.mk's CodeSlots).
+// not re-enable write protection while an outer CodeWriter is still live.
+// Grows dynamically by OS pages when more than JitSlots OS threads hold
+// open write windows at once.
 const JitSlots: int = 64
+const JitChunkPage: int = 4096
 
-struct JitState {
+struct JitChunk {
+    next: u64
     tid: [64]u64
     depth: [64]u32
 }
 
-var JitWrites: JitState = JitState(tid: [0; 64], depth: [0; 64])
+var JitWrites: JitChunk = JitChunk(next: 0, tid: [0; 64], depth: [0; 64])
 
-JitTidWord(k: int): &raw.Atomic[u64] {
-    unsafe "JitWrites is static; a u64 has raw.Atomic[u64]'s layout, and every access to tid is atomic" {
-        return &*raw.PtrCast[u64, raw.Atomic[u64]](raw.Of(&JitWrites.tid[k]))
+JitHeadAddr(): uint {
+    unsafe "JitWrites is static for the lifetime of the process" {
+        return raw.Addr(raw.Of(&JitWrites))
     }
 }
 
-JitDepthWord(k: int): &raw.Atomic[u32] {
-    unsafe "JitWrites is static; a u32 has raw.Atomic[u32]'s layout, and slot k's depth is accessed only by its owner thread" {
-        return &*raw.PtrCast[u32, raw.Atomic[u32]](raw.Of(&JitWrites.depth[k]))
+JitNext(chunk: uint): &raw.Atomic[uint] {
+    unsafe "chunk is &JitWrites or a committed JitChunk slab; next at offset 0 has raw.Atomic[uint]'s layout" {
+        return &*raw.PtrCast[u8, raw.Atomic[uint]](raw.FromAddr[u8](chunk))
+    }
+}
+
+JitTidWord(chunk: uint, k: int): &raw.Atomic[u64] {
+    unsafe "chunk is a live JitChunk; tid has raw.Atomic[u64]'s layout, and every access is atomic" {
+        c := raw.PtrCast[u8, JitChunk](raw.FromAddr[u8](chunk))
+        return &*raw.PtrCast[u64, raw.Atomic[u64]](raw.Of(&(*c).tid[k]))
+    }
+}
+
+JitDepthWord(chunk: uint, k: int): &raw.Atomic[u32] {
+    unsafe "chunk is a live JitChunk; slot k's depth is accessed only by its owning thread" {
+        c := raw.PtrCast[u8, JitChunk](raw.FromAddr[u8](chunk))
+        return &*raw.PtrCast[u32, raw.Atomic[u32]](raw.Of(&(*c).depth[k]))
     }
 }
 
@@ -65,10 +82,14 @@ JitDepthWord(k: int): &raw.Atomic[u32] {
 JitEnsureExec() {
     unsafe "pthread_self and pthread_jit_write_protect_np are libSystem calls passing no memory" {
         me := pthread_self()
-        for k in 0..JitSlots {
-            if JitTidWord(k).Load() == me {
-                return
+        var cur := JitHeadAddr()
+        for cur != 0 {
+            for k in 0..JitSlots {
+                if JitTidWord(cur, k).Load() == me {
+                    return
+                }
             }
+            cur = JitNext(cur).Load()
         }
         pthread_jit_write_protect_np(1)
     }
@@ -79,24 +100,55 @@ JitEnsureExec() {
 JitWriteEnter() {
     unsafe "pthread_self and pthread_jit_write_protect_np are libSystem calls passing no memory" {
         me := pthread_self()
-        for k in 0..JitSlots {
-            if JitTidWord(k).Load() == me {
-                d := JitDepthWord(k)
-                // Edge: relaxed; slot k belongs to this thread alone while tid[k] == me.
-                d.StoreOrd(d.LoadOrd(0) + 1, 0)
-                return
-            }
-        }
-        for _ in 0..4 {
+        var cur := JitHeadAddr()
+        for cur != 0 {
             for k in 0..JitSlots {
-                if JitTidWord(k).Load() == 0 && JitTidWord(k).Cas(0, me) {
-                    JitDepthWord(k).StoreOrd(1, 0)
+                if JitTidWord(cur, k).Load() == me {
+                    d := JitDepthWord(cur, k)
+                    // Edge: relaxed; slot k belongs to this thread alone while tid[k] == me.
+                    d.StoreOrd(d.LoadOrd(0) + 1, 0)
+                    return
+                }
+            }
+            cur = JitNext(cur).Load()
+        }
+        cur = JitHeadAddr()
+        for {
+            for k in 0..JitSlots {
+                if JitTidWord(cur, k).Load() == 0 && JitTidWord(cur, k).Cas(0, me) {
+                    JitDepthWord(cur, k).StoreOrd(1, 0)
                     pthread_jit_write_protect_np(0)
                     return
                 }
             }
+            nxt := JitNext(cur).Load()
+            if nxt != 0 {
+                cur = nxt
+                continue
+            }
+            p := Reserve(JitChunkPage, JitChunkPage)
+            if !raw.IsNull(p) && Commit(p, JitChunkPage) {
+                na := raw.Addr(p)
+                JitDepthWord(na, 0).StoreOrd(1, 0)
+                // Edge: seq_cst; Cas below publishes the zero-committed slab and
+                // slot 0's (tid=me, depth=1) before linking next.
+                JitTidWord(na, 0).Store(me)
+                if JitNext(cur).Cas(0, na) {
+                    pthread_jit_write_protect_np(0)
+                    return
+                }
+            }
+            if !raw.IsNull(p) {
+                Release(p, JitChunkPage)
+            }
+            nxt2 := JitNext(cur).Load()
+            if nxt2 != 0 {
+                cur = nxt2
+            } else {
+                pthread_jit_write_protect_np(0)
+                return
+            }
         }
-        pthread_jit_write_protect_np(0)
     }
 }
 
@@ -105,21 +157,25 @@ JitWriteEnter() {
 JitWriteExit() {
     unsafe "pthread_self and pthread_jit_write_protect_np are libSystem calls passing no memory" {
         me := pthread_self()
-        for k in 0..JitSlots {
-            if JitTidWord(k).Load() == me {
-                d := JitDepthWord(k)
-                n := d.LoadOrd(0)
-                if n > 1 {
-                    d.StoreOrd(n - 1, 0)
+        var cur := JitHeadAddr()
+        for cur != 0 {
+            for k in 0..JitSlots {
+                if JitTidWord(cur, k).Load() == me {
+                    d := JitDepthWord(cur, k)
+                    n := d.LoadOrd(0)
+                    if n > 1 {
+                        d.StoreOrd(n - 1, 0)
+                        return
+                    }
+                    d.StoreOrd(0, 0)
+                    // Edge: seq_cst; clears the slot after depth is zeroed so the
+                    // next thread claiming slot k never races with depth.
+                    JitTidWord(cur, k).Store(0)
+                    pthread_jit_write_protect_np(1)
                     return
                 }
-                d.StoreOrd(0, 0)
-                // Edge: seq_cst; clears the slot after depth is zeroed so the
-                // next thread claiming slot k never races with depth.
-                JitTidWord(k).Store(0)
-                pthread_jit_write_protect_np(1)
-                return
             }
+            cur = JitNext(cur).Load()
         }
         pthread_jit_write_protect_np(1)
     }
@@ -274,4 +330,193 @@ export VmFlush(x: *u8, n: int) {
 /// targets alone. O(1); allocates nothing.
 export RawSyscall(nr: uint, a0: uint, a1: uint, a2: uint, a3: uint, a4: uint, a5: uint): int {
     return -78
+}
+
+const MacUnwPage: int = 4096
+const MacUnwSlots: int = 127
+const MacRtldDefault: uint = 0xFFFF_FFFF_FFFF_FFFE
+const MacRegFrameSym: str = "__register_frame\0"
+const MacDeregFrameSym: str = "__deregister_frame\0"
+
+struct MacUnwEntry {
+    base: u64
+    fde: u64
+}
+
+struct MacUnwChunk {
+    next: uint
+    pad: uint
+    entries: [127]MacUnwEntry
+}
+
+struct MacUnwState {
+    mu: raw.Atomic[u32]
+    head: raw.Atomic[uint]
+    unreg: raw.Atomic[u64]
+    dereg_fn: raw.Atomic[u64]
+}
+
+var MacUnw: MacUnwState = MacUnwState(mu: raw.Atomic[u32].New(0), head: raw.Atomic[uint].New(0), unreg: raw.Atomic[u64].New(0), dereg_fn: raw.Atomic[u64].New(0))
+
+MacUnwLock() {
+    for !MacUnw.mu.Cas(0, 1) {
+        ThreadYield()
+    }
+}
+
+MacUnwUnlock() {
+    MacUnw.mu.StoreOrd(0, 2)
+}
+
+MacUnwUnregAll(x_base: uint) {
+    MacUnwLock()
+    defer MacUnwUnlock()
+    df := MacUnw.dereg_fn.Load()
+    var cur := MacUnw.head.Load()
+    for cur != 0 {
+        var nxt: uint = 0
+        unsafe "cur is a committed MacUnwChunk slab under MacUnw.mu" {
+            ch := raw.PtrCast[u8, MacUnwChunk](raw.FromAddr[u8](cur))
+            nxt = (*ch).next
+            for k in 0..MacUnwSlots {
+                if (*ch).entries[k].base == u64(x_base) {
+                    fde := (*ch).entries[k].fde
+                    (*ch).entries[k].base = 0
+                    (*ch).entries[k].fde = 0
+                    if df != 0 && fde != 0 {
+                        var df_w := df
+                        dereg := raw.Read(raw.PtrCast[u64, fn(*u8)](raw.OfMut(mut df_w)))
+                        dereg(raw.FromAddr[u8](Trunc[uint](fde)))
+                    }
+                }
+            }
+        }
+        cur = nxt
+    }
+}
+
+MacUnwInstallUnreg() {
+    var f: fn(uint) = MacUnwUnregAll
+    unsafe "f's bytes are a function pointer written before the atomic hook stores it" {
+        MacUnw.unreg.Store(raw.Read(raw.PtrCast[fn(uint), u64](raw.Of(&f))))
+    }
+}
+
+MacUnwAddEntry(x_base: uint, fde: u64, df: u64): bool {
+    var free_chunk: uint = 0
+    var free_idx: int = -1
+    var cur := MacUnw.head.Load()
+    var prev: uint = 0
+    for cur != 0 {
+        unsafe "cur is a committed MacUnwChunk slab under MacUnw.mu" {
+            ch := raw.PtrCast[u8, MacUnwChunk](raw.FromAddr[u8](cur))
+            nxt := (*ch).next
+            for k in 0..MacUnwSlots {
+                if (*ch).entries[k].base == u64(x_base) && (*ch).entries[k].fde == fde {
+                    if df != 0 {
+                        var df_w := df
+                        dereg := raw.Read(raw.PtrCast[u64, fn(*u8)](raw.OfMut(mut df_w)))
+                        dereg(raw.FromAddr[u8](Trunc[uint](fde)))
+                    }
+                    (*ch).entries[k].base = 0
+                    (*ch).entries[k].fde = 0
+                }
+                if (*ch).entries[k].base == 0 && free_chunk == 0 {
+                    free_chunk = cur
+                    free_idx = k
+                }
+            }
+            prev = cur
+            cur = nxt
+        }
+    }
+    if free_chunk == 0 {
+        p := Reserve(MacUnwPage, MacUnwPage)
+        if raw.IsNull(p) {
+            return false
+        }
+        if !Commit(p, MacUnwPage) {
+            Release(p, MacUnwPage)
+            return false
+        }
+        free_chunk = raw.Addr(p)
+        free_idx = 0
+        if prev == 0 {
+            MacUnw.head.Store(free_chunk)
+        } else {
+            unsafe "prev is the tail MacUnwChunk slab under MacUnw.mu" {
+                (*raw.PtrCast[u8, MacUnwChunk](raw.FromAddr[u8](prev))).next = free_chunk
+            }
+        }
+    }
+    unsafe "free_chunk is a committed MacUnwChunk slab" {
+        (*raw.PtrCast[u8, MacUnwChunk](raw.FromAddr[u8](free_chunk))).entries[free_idx] = MacUnwEntry(base: u64(x_base), fde: fde)
+    }
+    return true
+}
+
+/// VmCodeRegisterUnwind registers each FDE in [x_base + offset, x_base + offset
+/// + len) with libSystem's libunwind (`__register_frame`) via dlsym(RTLD_DEFAULT).
+export VmCodeRegisterUnwind(x_base: uint, x_total: int, offset: int, len: int): i64 {
+    if len <= 0 || (offset & 3) != 0 || offset < 0 || offset + len > x_total {
+        return 22
+    }
+    unsafe "dlsym looks up __register_frame and __deregister_frame in libSystem; records lie inside [x_base + offset, x_base + offset + len)" {
+        rf := dlsym(raw.FromAddr[u8](MacRtldDefault), raw.StrData(MacRegFrameSym))
+        if raw.IsNull(rf) {
+            _ = dlerror()
+            return 0
+        }
+        df := dlsym(raw.FromAddr[u8](MacRtldDefault), raw.StrData(MacDeregFrameSym))
+        if raw.IsNull(df) {
+            _ = dlerror()
+        } else {
+            MacUnw.dereg_fn.Store(u64(raw.Addr(df)))
+        }
+        df_w := u64(raw.Addr(df))
+        var rf_w := u64(raw.Addr(rf))
+        reg := raw.Read(raw.PtrCast[u64, fn(*u8)](raw.OfMut(mut rf_w)))
+        MacUnwInstallUnreg()
+        MacUnwLock()
+        defer MacUnwUnlock()
+        start := x_base + Trunc[uint](offset)
+        end := start + Trunc[uint](len)
+        var p := start
+        for p + 4 <= end {
+            rec_len := raw.ReadUnaligned(raw.FromAddr[u32](p))
+            if rec_len == 0 {
+                break
+            }
+            if rec_len == 0xFFFF_FFFF {
+                break
+            }
+            nxt := p + 4 + Trunc[uint](rec_len)
+            if nxt > end {
+                break
+            }
+            if rec_len >= 4 {
+                cie_id := raw.ReadUnaligned(raw.FromAddr[u32](p + 4))
+                if cie_id != 0 {
+                    if !MacUnwAddEntry(x_base, u64(p), df_w) {
+                        return -1
+                    }
+                    reg(raw.FromAddr[u8](p))
+                }
+            }
+            p = nxt
+        }
+    }
+    return 0
+}
+
+/// VmCodeUnregisterUnwind deregisters libunwind FDEs for region base x_base.
+export VmCodeUnregisterUnwind(x_base: uint) {
+    w := MacUnw.unreg.Load()
+    if w == 0 {
+        return
+    }
+    unsafe "w was installed by MacUnwInstallUnreg" {
+        var f := raw.Read(raw.PtrCast[u64, fn(uint)](raw.Of(&w)))
+        f(x_base)
+    }
 }

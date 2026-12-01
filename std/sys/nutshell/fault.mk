@@ -45,3 +45,9 @@ export FaultOwned(pc: uint, sp: uint): bool {
 export FaultOwnedBy(pc: uint, sp: uint, made: bool): bool {
     return true
 }
+
+/// FaultContextOf has std/sys/linux's contract; this placeholder returns 0.
+/// O(1); allocates nothing.
+export FaultContextOf(tid: u64): uint {
+    return 0
+}

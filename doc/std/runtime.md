@@ -42,12 +42,12 @@ import std.runtime
 | Wake a task from any thread | `Waker`: `New`, `Wait`, `Wake` |
 | Run code on one OS thread | `Dedicated`, or `Thread` and `Joined.Join` |
 | Get the current task's `Io` from C-called code | `TaskIo` |
-| See hardware faults first | `AddFaultFilter`, `FaultContext`, `FaultAction`, `FaultKind` (unsafe) |
+| See hardware faults first | `AddFaultFilter`, `RemoveFaultFilter`, `FaultContext`, `FaultAction`, `FaultKind`, `FilterId` (unsafe) |
 | Write a crash dump | `WriteDump` |
 | Run code at a panic | `export extern MkPanicHook(info: &runtime.PanicInfo)` |
 | Make an `Io` over your own operations | `ForeignIo`, `IoTable`, `InertTable` (unsafe) |
 
-Everything here is safe except `AddFaultFilter`, `ForeignIo` and `ForeignContext`, which are callable only in `unsafe` (E1101).
+Everything here is safe except `AddFaultFilter`, `RemoveFaultFilter`, `ForeignIo` and `ForeignContext`, which are callable only in `unsafe` (E1101).
 
 ## Carriers, tasks and stacks
 
@@ -121,11 +121,11 @@ A library ([packages](../packages.md#15-libraries)) has its own runtime, and onl
 
 ## Fault filters
 
-`AddFaultFilter(f)` lets a JIT, a garbage collector or a sandbox see a hardware fault before Mk reports it, and sometimes resume.
+`AddFaultFilter(f)` registers a fault filter and returns a `FilterId`; `RemoveFaultFilter(id)` removes it dynamically. Fault filters let a JIT, a garbage collector or a sandbox see a hardware fault before Mk reports it, and sometimes resume.
 
 - Filters run in the order added, before Mk's own report. Each gets a `FaultContext`: the `FaultKind`, the address, `Pc`, `Sp` and the general registers. It returns `FaultAction.Pass`, or `FaultAction.Resume` with a context it edited, which the handler installs.
 - A filter runs inside the fault. It must not take a lock, allocate or suspend. On Windows a filter runs on the faulting stack: during a task's stack overflow it has 8 KiB, out of the 16 KiB the runtime keeps for the report. On Linux and macOS filters run on the carrier's 64 KiB alternate signal stack. A fault inside a filter ends the process with `panic: fault in a fault filter`, status 101.
-- There can be at most 16 filters, and they stay for the life of the process; one more panics with code 8. `Reg(n)` numbers the registers as the target encodes them, `RegCount()` of them: x86_64's 16 (0 rax, 1 rcx, ..., 15 r15) or aarch64's x0 to x30 and sp (31).
+- The fault filter table grows dynamically with no fixed 16-filter ceiling, and `RemoveFaultFilter(id)` unregisters a filter (preserving the order of remaining filters and reclaiming retired snapshot pages once active handlers leave). `Reg(n)` numbers the registers as the target encodes them, `RegCount()` of them: x86_64's 16 (0 rax, 1 rcx, ..., 15 r15) or aarch64's x0 to x30 and sp (31).
 
 Which faults reach the filters depends on the target:
 
@@ -486,7 +486,8 @@ NullCheck(ctx: &runtime.FaultContext): runtime.FaultAction {
 
 export Main(sys: &System): vm.Error|WriteError!void {
     unsafe "NullLoad is a whole function, flushed before the call; NullCheck resumes only its load" {
-        _ = runtime.AddFaultFilter(NullCheck)
+        id := runtime.AddFaultFilter(NullCheck)
+        defer runtime.RemoveFaultFilter(id)
         var code := try vm.CodeRegion.New(4096)
         onerr code.Release()
         var w := try code.Edit()
@@ -582,9 +583,8 @@ another process or thread sends (kill, tgkill): it is not a fault and
 is never reported as Mk's. C code that installs a signal handler of its
 own replaces std's.
 
-Callable only in unsafe (E1101). Panics with code 8 past 16 filters.
-O(1) besides waiting for an earlier addition to publish; allocates
-nothing.
+Grows dynamically when filters are added (panics with code 8 if OS page
+backing cannot be committed). Callable only in unsafe (E1101).
 
 ### `Blocking`
 
@@ -862,8 +862,8 @@ Variants:
 export struct FilterId
 ```
 
-The registration of one filter. A filter stays for the life of the
-process; there is no way to remove one.
+The registration of one filter. Pass it to RemoveFaultFilter to
+unregister the filter when it is no longer needed.
 
 ### `Foreign`
 
@@ -1237,6 +1237,18 @@ export RegCount(): int
 
 RegCount is how many general registers a FaultContext holds: 16 on
 x86_64, 32 on aarch64 (x0 to x30 and sp). O(1); allocates nothing.
+
+### `RemoveFaultFilter`
+
+```
+export RemoveFaultFilter(id: FilterId)
+```
+
+Removes the filter registration id so future faults no longer call it,
+preserving the registration order of all remaining filters. Safe to call
+multiple times with the same id (subsequent calls are no-ops). Filters
+already executing on a concurrent thread's fault finish safely before
+their snapshot is reclaimed. Callable only in unsafe (E1101).
 
 ### `Root`
 

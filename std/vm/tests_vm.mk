@@ -690,3 +690,151 @@ test "VM CodeRegion.EditRange edits page 0 and page 1 independently" {
     Assert(CallAt(c.Entry(ps)) == 222)
     c.Release()
 }
+
+// Allocate more than 64 CodeRegions simultaneously, verify every entry runs and
+// release cleanly, then allocate again.
+HoldMoreCodeRegions(n: int, v: u8): bool {
+    if n == 0 {
+        var c := CodeRegion.New(PageSize()) else {
+            return false
+        }
+        defer c.Release()
+        EmitRet(mut c, 0, v) else {
+            return false
+        }
+        return CallAt(c.Entry(0)) == u32(v)
+    }
+    var c := CodeRegion.Reserve(PageSize()) else {
+        return false
+    }
+    defer c.Release()
+    c.Commit(0, PageSize()) else {
+        return false
+    }
+    EmitRet(mut c, 0, v) else {
+        return false
+    }
+    if CallAt(c.Entry(0)) != u32(v) {
+        return false
+    }
+    return HoldMoreCodeRegions(n - 1, v +% 1)
+}
+
+test "VM more than 64 live code regions execute and release cleanly" {
+    Assert(HoldMoreCodeRegions(80, 1))
+    Assert(HoldMoreCodeRegions(70, 5))
+}
+
+test "VM dual-view repeated Edit, EditRange, and Done updates executable code cleanly" {
+    ps := PageSize()
+    var c := CodeRegion.New(2 * ps) else {
+        Assert(false)
+        return
+    }
+    defer c.Release()
+    for i in 1..65 {
+        val := Trunc[u8](i)
+        var w := c.EditRange(if (i & 1) == 0 { 0 } else { ps }, ps) else {
+            Assert(false)
+            return
+        }
+        WriteRet(w.Bytes(), 0, val)
+        w.Flush(0, RetLen())
+        w.Done()
+        off := if (i & 1) == 0 { 0 } else { ps }
+        Assert(CallAt(c.Entry(off)) == u32(val))
+    }
+}
+
+CheckRegisterUnwindErr(r: mut CodeRegion, off: int, len: int): ?Error {
+    r.RegisterUnwind(off, len) else e {
+        return some(e)
+    }
+    return none
+}
+
+test "VM CodeRegion.RegisterUnwind validates bounds, alignment, and uncommitted pages" {
+    ps := PageSize()
+    var r := CodeRegion.Reserve(2 * ps) else {
+        Assert(false)
+        return
+    }
+    defer r.Release()
+    r.Commit(0, ps) else {
+        Assert(false)
+    }
+    var mis := 0
+    for tc in 0..4 {
+        off := if tc == 0 { -4 } else if tc == 1 { 2 } else if tc == 2 { ps } else { 0 }
+        ln := if tc == 2 { ps + 12 } else if tc == 3 { 0 } else { 12 }
+        match CheckRegisterUnwindErr(mut r, off, ln) {
+            some(e) {
+                if IsMisaligned(e) {
+                    mis += 1
+                }
+            }
+            none {}
+        }
+    }
+    Assert(mis == 4)
+    if Target.os == core.Os.Windows {
+        match CheckRegisterUnwindErr(mut r, 0, 8) {
+            some(e) { Assert(IsMisaligned(e)) }
+            none { Assert(false) }
+        }
+    }
+    var got487 := false
+    match CheckRegisterUnwindErr(mut r, ps, 12) {
+        some(e) {
+            match e {
+                Os(code) { got487 = code == 487 }
+                _ {}
+            }
+        }
+        none {}
+    }
+    Assert(got487)
+    r.UnregisterUnwind()
+}
+
+WinPanicCb() {
+    Panic("jit-unwind-ok")
+}
+
+// Emit Win64 JIT wrapper `sub rsp, 40; call rcx; add rsp, 40; ret`, .xdata, and
+// .pdata, register it with RegisterUnwind, and verify panicking inside the
+// callback unwinds cleanly through the JIT frame.
+test "VM CodeRegion.RegisterUnwind allows Win64 stack unwind through JIT frame on panic [exit 101: jit-unwind-ok]" {
+    if Target.os != core.Os.Windows || Target.arch != Arch.X64 {
+        Panic("jit-unwind-ok")
+    }
+    var c := CodeRegion.New(PageSize()) else {
+        Assert(false)
+        return
+    }
+    defer c.Release()
+    var w := c.Edit() else {
+        Assert(false)
+        return
+    }
+    var b := w.Bytes()
+    // sub rsp, 40; call rcx; add rsp, 40; ret (11 bytes)
+    code: [11]u8 = [0x48, 0x83, 0xEC, 0x28, 0xFF, 0xD1, 0x48, 0x83, 0xC4, 0x28, 0xC3]
+    (mut b[0..11]).CopyFrom(code[..])
+    // UNWIND_INFO at offset 64: version=1, prolog=4, codes=1, frame=0, UWOP_ALLOC_SMALL 40 at 4
+    xdata: [8]u8 = [0x01, 0x04, 0x01, 0x00, 0x04, 0x42, 0x00, 0x00]
+    (mut b[64..72]).CopyFrom(xdata[..])
+    // RUNTIME_FUNCTION at offset 80: begin=0, end=11, unwind=64
+    pdata: [12]u8 = [0, 0, 0, 0, 11, 0, 0, 0, 64, 0, 0, 0]
+    (mut b[80..92]).CopyFrom(pdata[..])
+    w.Flush(0, 96)
+    w.Done()
+    c.RegisterUnwind(80, 12) else {
+        Assert(false)
+        return
+    }
+    unsafe "entry holds valid Win64 ABI code with registered unwind metadata" {
+        f := raw.FnFromAddr[fn(fn())](c.Entry(0))
+        f(WinPanicCb)
+    }
+}

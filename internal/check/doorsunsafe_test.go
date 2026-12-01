@@ -27,6 +27,7 @@ var doorsStubs = []struct{ path, src string }{
 		"Helper(): int {\n\treturn PageSize()\n}\n"},
 	{"std.linux", "export Syscall(nr: uint, a0: uint, a1: uint, a2: uint, a3: uint, a4: uint, a5: uint): int {\n\treturn 0\n}\n"},
 	{"std.runtime", "export AddFaultFilter(f: fn(int): int): int {\n\treturn 0\n}\n\n" +
+		"export RemoveFaultFilter(id: int) {\n}\n\n" +
 		"export ForeignIo(ctx: *u8): int {\n\treturn 0\n}\n\n" +
 		"export ForeignContext(x: int): int {\n\treturn x\n}\n\n" +
 		"export Processors(): int {\n\treturn 1\n}\n"},
@@ -54,6 +55,7 @@ func TestDoorsNeedUnsafe(t *testing.T) {
 		{"linux.Syscall", "F(): int {\n\treturn linux.Syscall(39, 0, 0, 0, 0, 0, 0)\n}\n", "E1101@7:9", "linux.Syscall"},
 		{"linux.Syscall in unsafe", "F(): int {\n\tunsafe \"getpid reads nothing\" {\n\t\treturn linux.Syscall(39, 0, 0, 0, 0, 0, 0)\n\t}\n}\n", "", ""},
 		{"runtime.AddFaultFilter", "G(x: int): int {\n\treturn x\n}\n\nF(): int {\n\treturn runtime.AddFaultFilter(G)\n}\n", "E1101@11:9", "runtime.AddFaultFilter"},
+		{"runtime.RemoveFaultFilter", "F() {\n\truntime.RemoveFaultFilter(0)\n}\n", "E1101@7:2", "runtime.RemoveFaultFilter"},
 		{"runtime.ForeignIo", "F(p: *u8): int {\n\treturn runtime.ForeignIo(p)\n}\n", "E1101@7:9", "runtime.ForeignIo"},
 		{"runtime.ForeignContext", "F(): int {\n\treturn runtime.ForeignContext(1)\n}\n", "E1101@7:9", "runtime.ForeignContext"},
 		{"runtime.Processors is safe", "F(): int {\n\treturn runtime.Processors()\n}\n", "", ""},

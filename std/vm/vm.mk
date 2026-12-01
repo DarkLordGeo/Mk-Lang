@@ -10,24 +10,28 @@
 // as fs.Map is: a Region hands out raw
 // addresses whose pages may be inaccessible, and a CodeRegion runs what it
 // is given. W^X on every page: Prot has no executable value, and a
-// CodeRegion is always sealed outside an active linear CodeWriter from Edit.
-// On Windows and Linux its writable and executable views are two mappings of
-// one memory (the writable view read-only outside Edit, the executable view
-// read-execute throughout); on arm64 macOS it is one MAP_JIT mapping whose
-// write-vs-execute mode switches per thread via pthread_jit_write_protect_np
-// when the host supports it, else a private anonymous mapping toggled between
-// read-write and read-execute via mprotect (as on x86_64 macOS). Built on
-// std.sys's pages (Reserve, Commit, Decommit, Release, PageSize, VmProtect,
-// VmCodeNew, VmCodeCommit, VmCodePerPage, VmCodeBeginWrite, VmCodeEndWrite,
-// VmCodeProtect, VmCodeFree, VmFlush). There is no large-page support.
+// CodeRegion's executable mapping is never writable. On Windows and Linux
+// its writable and executable views are two mappings of one memory (the
+// writable view read-write and never executable, the executable view
+// read-execute and never writable throughout, so Edit, EditRange and Done
+// perform zero VirtualProtect/mprotect system calls); on arm64 macOS it is
+// one MAP_JIT mapping whose write-vs-execute mode switches per thread via
+// pthread_jit_write_protect_np when the host supports it, else a private
+// anonymous mapping toggled between read-write and read-execute via mprotect
+// (as on x86_64 macOS). Built on std.sys's pages (Reserve, Commit, Decommit,
+// Release, PageSize, VmProtect, VmCodeNew, VmCodeCommit, VmCodePerPage,
+// VmCodeBeginWrite, VmCodeEndWrite, VmCodeProtect, VmCodeFree, VmFlush,
+// VmCodeRegisterUnwind, VmCodeUnregisterUnwind). There is no large-page
+// support.
 
 import std.raw
+import std.rt
 import std.sys
 
 /// An offset, length or size is not a whole number of pages, or is
 /// outside the region.
 export error Misaligned
-/// This target cannot do it, or 64 code regions are live.
+/// This target cannot do it.
 export error Unsupported
 /// The OS refused, with its code (GetLastError on Windows, errno on Linux
 /// and macOS).
@@ -322,16 +326,18 @@ export enum Prot {
     ReadWrite
 }
 
-/// Memory for generated code, enforcing W^X on every target: no page is
-/// writable and executable at once, and the region stays sealed (not
-/// writable) outside an active CodeWriter from Edit. To emit or patch code,
-/// call Edit to open a linear CodeWriter, write through CodeWriter.Bytes,
+/// Memory for generated machine code, enforcing W^X on every target: no page
+/// is writable and executable at once. To emit or patch code, call Edit or
+/// EditRange to open a linear CodeWriter, write through CodeWriter.Bytes,
 /// flush the instruction cache with CodeWriter.Flush, close the window with
-/// CodeWriter.Done, and run at Entry.
+/// CodeWriter.Done, register optional unwind data with RegisterUnwind, and run
+/// at Entry.
 ///
-/// On Windows it is a pagefile-backed section mapped twice (a writable view
-/// kept read-only outside Edit, and a read-execute view untouched
-/// throughout); on Linux a memfd mapped twice the same way; on arm64 macOS a
+/// On Windows it is a pagefile-backed section mapped twice (a read-write
+/// view that is never executable, and a read-execute view that is never
+/// writable, untouched throughout, so Edit, EditRange and Done require zero
+/// VirtualProtect system calls); on Linux a memfd mapped twice the same way
+/// (zero mprotect system calls on Edit/EditRange/Done); on arm64 macOS a
 /// MAP_JIT mapping whose write-vs-execute mode switches per thread through
 /// pthread_jit_write_protect_np when the host supports it, falling back to a
 /// private anonymous mapping toggled between read-write during Edit and
@@ -390,13 +396,12 @@ export linear view struct CodeWriter {
 }
 
 /// A code region of size bytes, rounded up to whole pages, committed whole
-/// and sealed (not writable until Edit).
+/// and executable at Entry.
 ///
 /// Fails with Misaligned for a size that is not positive, Os when the OS
-/// refuses (Os(38), ENOSYS, on x86_64-nutshell), and Unsupported while 64
-/// code regions are live: a fault in a 65th could not reach
-/// runtime.AddFaultFilter's filters. O(1) system calls, and a scan of the
-/// 64 region slots; allocates nothing on the heap.
+/// refuses (Os(38), ENOSYS, on x86_64-nutshell), and OutOfMemory if the
+/// dynamic region table cannot commit an additional backing page. Allocates
+/// nothing on the heap.
 export CodeRegion.New(size: int): Error!CodeRegion {
     n := try CodeSize(size)
     c := sys.VmCodeNew(n, true)
@@ -404,7 +409,7 @@ export CodeRegion.New(size: int): Error!CodeRegion {
         fail Os(code: c.err)
     }
     if !CodeAdd(&c, n) {
-        fail Unsupported
+        fail OutOfMemory
     }
     return CodeRegion(c: c, n: n, bits: 0, bitn: 0)
 }
@@ -418,9 +423,8 @@ export CodeRegion.New(size: int): Error!CodeRegion {
 /// no access; on macOS a mapping with PROT_NONE (MAP_JIT on arm64).
 ///
 /// Fails as New does, and with OutOfMemory when its commit bitmap (one bit
-/// per page rounded up to a page, as a Region's) cannot be made. O(1)
-/// system calls, and a scan of the 64 region slots; allocates nothing on
-/// the heap.
+/// per page rounded up to a page, as a Region's) or a region-table chunk
+/// cannot be made. Allocates nothing on the heap.
 export CodeRegion.Reserve(size: int): Error!CodeRegion {
     n := try CodeSize(size)
     bitn := BitBytes(n)
@@ -435,7 +439,7 @@ export CodeRegion.Reserve(size: int): Error!CodeRegion {
     }
     if !CodeAdd(&c, n) {
         sys.Release(b, bitn)
-        fail Unsupported
+        fail OutOfMemory
     }
     return CodeRegion(c: c, n: n, bits: raw.Addr(b), bitn: bitn)
 }
@@ -514,19 +518,20 @@ export CodeRegion.Commit(mut self, offset: int, len: int): Error!void {
 }
 
 /// Opens an exclusive write window into the region, returning a linear
-/// CodeWriter borrowing self. On Windows and Linux every committed page of
-/// the writable view becomes read-write while the executable view stays
-/// read-execute; on arm64 macOS with per-thread JIT write protection the
-/// calling thread switches to JIT write mode (pthread_jit_write_protect_np(0))
-/// while other threads remain in execute mode; on x86_64 macOS and arm64 macOS
-/// fallback every committed page switches from read-execute to read-write.
+/// CodeWriter borrowing self. On Windows and Linux no protection system call
+/// is made: the separate writable view stays read-write (never executable)
+/// while the executable view stays read-execute (never writable), and the
+/// linear writer enforces exclusive write access; on arm64 macOS with
+/// per-thread JIT write protection the calling thread switches to JIT write
+/// mode (pthread_jit_write_protect_np(0)) while other threads remain in
+/// execute mode; on x86_64 macOS and arm64 macOS fallback every committed page
+/// switches from read-execute to read-write.
 ///
 /// Fails with Os when the OS refuses; any pages already made writable before
-/// the refusal are sealed again as far as the OS allows and the region stays
-/// sealed. O(1) on arm64 macOS with MAP_JIT; on Windows, Linux, x86_64 macOS
-/// and arm64 macOS fallback O(Size / (64 pages)) bitmap words plus one system
-/// call per run of committed pages (one in all for a region from New);
-/// allocates nothing.
+/// the refusal are sealed again as far as the OS allows. O(1) on Windows,
+/// Linux, and arm64 macOS with MAP_JIT; on x86_64 macOS and arm64 macOS
+/// fallback O(Size / (64 pages)) bitmap words plus one system call per run of
+/// committed pages; allocates nothing.
 export CodeRegion.Edit(mut self): Error!CodeWriter from self {
     e := sys.VmCodeBeginWrite(&self.c)
     if e != 0 {
@@ -673,17 +678,15 @@ export CodeWriter.Flush(&self, offset: int, len: int) {
     }
 }
 
-/// Closes the write window and seals the region again: every committed page
-/// of the writable view (or only `[off, off + len)` for a writer opened by
-/// EditRange with `len > 0`) becomes read-only on Windows and Linux; on
-/// x86_64 macOS and arm64 macOS fallback the affected committed pages return
-/// to read-execute; on arm64 macOS with MAP_JIT the calling thread's JIT
-/// write protection is re-enabled (pthread_jit_write_protect_np(1) when no
-/// nested window remains).
+/// Closes the write window: zero system calls on Windows and Linux dual-mapped
+/// regions; on x86_64 macOS and arm64 macOS fallback the affected committed
+/// pages return to read-execute; on arm64 macOS with MAP_JIT the calling
+/// thread's JIT write protection is re-enabled (pthread_jit_write_protect_np(1)
+/// when no nested window remains).
 ///
 /// Infallible so `defer w.Done()` works on every path; if the OS refuses a
 /// page protection change, Done still attempts every remaining committed
-/// run. O(1) on arm64 macOS with MAP_JIT; on Windows, Linux, x86_64 macOS
+/// run. O(1) on Windows, Linux, and arm64 macOS with MAP_JIT; on x86_64 macOS
 /// and arm64 macOS fallback O(Size / (64 pages)) bitmap words for Edit or
 /// O(1) system call for EditRange; allocates nothing.
 export CodeWriter.Done(self) {
@@ -703,11 +706,79 @@ export CodeWriter.Done(self) {
     }
 }
 
-/// Unmaps the region's view(s), and gives back a reserved region's commit
-/// bitmap. O(1) system calls; allocates nothing.
+/// Registers unwind metadata in `[offset, offset + len)` of self's executable
+/// view for runtime stack unwinding, panics and hardware fault backtraces.
+///
+/// Format by target:
+/// - Windows (`x86_64-windows`): `.pdata` `RUNTIME_FUNCTION` entries (12
+///   bytes each, RVA relative to `Entry(0)` via `RtlAddFunctionTable`).
+///   `len` must be a positive multiple of 12 bytes.
+/// - Linux and macOS (`x86_64` and `aarch64`): DWARF `.eh_frame` records
+///   (`len > 0`; a trailing 4-byte zero CIE length is recommended on dynamic
+///   Linux builds for `libgcc_s`). Registers with Mk's in-process unwinder
+///   and calls `__register_frame` when dynamically available.
+///
+/// Fails with Misaligned if offset or len is negative, not 4-byte aligned on
+/// offset, out of bounds, len <= 0 (or not a multiple of 12 on Windows);
+/// Os(487) if any page in `[offset, offset + len)` of a reserved region is
+/// uncommitted; OutOfMemory if unwind tracking allocation fails; Os or
+/// Unsupported if OS registration fails. Callable only in unsafe (E1101).
+export CodeRegion.RegisterUnwind(mut self, offset: int, len: int): Error!void {
+    if offset < 0 || len <= 0 || (offset & 3) != 0 || offset > self.n || len > self.n - offset {
+        fail Misaligned
+    }
+    if sys.UnwindsFrames && len % 12 != 0 {
+        fail Misaligned
+    }
+    if self.bits != 0 {
+        ps := sys.PageSize()
+        first := offset / ps
+        last := (offset + len - 1) / ps
+        if !AllCommitted(self.bits, first, last - first + 1) {
+            fail Os(code: 487)
+        }
+    }
+    x_base := raw.Addr(self.c.x)
+    e := sys.VmCodeRegisterUnwind(x_base, self.n, offset, len)
+    if e < 0 {
+        fail OutOfMemory
+    }
+    if e != 0 {
+        if e == 38 {
+            fail Unsupported
+        }
+        fail Os(code: e)
+    }
+    if !sys.UnwindsFrames {
+        if !rt.EhRegister(x_base, x_base + Trunc[uint](offset), len) {
+            sys.VmCodeUnregisterUnwind(x_base)
+            fail OutOfMemory
+        }
+    }
+}
+
+/// Unregisters all unwind tables registered on self by RegisterUnwind.
+/// Safe when nothing is registered; Release also unregisters automatically.
+/// Callable only in unsafe (E1101).
+export CodeRegion.UnregisterUnwind(mut self) {
+    x_base := raw.Addr(self.c.x)
+    if !sys.UnwindsFrames {
+        rt.EhUnregister(x_base)
+    }
+    sys.VmCodeUnregisterUnwind(x_base)
+}
+
+/// Unregisters any unwind metadata, removes the region from the fault path's
+/// table, unmaps the region's view(s), and gives back a reserved region's
+/// commit bitmap. O(1) system calls plus unwind cleanup; allocates nothing.
 export CodeRegion.Release(self) {
     CodeRegion(c, n, bits, bitn) := self
-    sys.CodeRegionRemove(raw.Addr(c.x))
+    x_base := raw.Addr(c.x)
+    if !sys.UnwindsFrames {
+        rt.EhUnregister(x_base)
+    }
+    sys.VmCodeUnregisterUnwind(x_base)
+    sys.CodeRegionRemove(x_base)
     sys.VmCodeFree(&c, n)
     if bits != 0 {
         unsafe "bits is the bitmap Reserve made, of bitn bytes, released once: Release takes the linear region" {

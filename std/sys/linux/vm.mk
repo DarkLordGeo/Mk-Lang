@@ -55,16 +55,18 @@ export struct VmCode {
 // VmName is the memfd's name, as /proc/<pid>/maps shows it ("memfd:mk-code").
 const VmName: str = "mk-code\0"
 
-/// VmCodeNew makes a code region of size bytes (a whole number of pages),
-/// sealed by default: memfd_create (MFD_EXEC where the kernel knows it),
-/// ftruncate, then one MAP_SHARED mapping read-only and one read-execute of
-/// the same pages (commit), or both with no access until VmCodeCommit (not
-/// commit); the fd is closed, the mappings keep the memory. On any failure
+/// VmCodeNew makes a code region of size bytes (a whole number of pages):
+/// memfd_create (MFD_EXEC where the kernel knows it), ftruncate, then one
+/// MAP_SHARED read-write (never executable) mapping and one read-execute
+/// (never writable) mapping of the same pages (commit), or both with no
+/// access until VmCodeCommit (not commit); the fd is closed, the mappings
+/// keep the memory. Because w is never executable and x is never writable,
+/// Edit, EditRange and Done need zero mprotect system calls. On any failure
 /// what was made is undone and err holds the errno.
 /// O(1): five system calls (six on a kernel before 6.3); commits nothing
 /// until written.
 export VmCodeNew(size: int, commit: bool): VmCode {
-    wp: uint = if commit { VmProtRead } else { ProtNone }
+    wp: uint = if commit { ProtRW } else { ProtNone }
     xp: uint = if commit { VmProtRead | VmProtExec } else { ProtNone }
     unsafe "system calls on an fd this function owns and closes; the mappings are new and the caller's" {
         var fd := Syscall(Nrs().memfd_create, raw.Addr(raw.StrData(VmName)), MfdCloexec | MfdExec, 0, 0, 0, 0)
@@ -96,17 +98,17 @@ export VmCodeNew(size: int, commit: bool): VmCode {
 }
 
 /// VmCodeCommit commits [offset, offset + size) of a region VmCodeNew made
-/// with commit false, page-aligned and inside it, in the sealed state: the
-/// writable view's pages become read-only, then the executable view's
-/// read-execute; the memfd supplies pages on touch, so nothing is charged
-/// before it. When the second mprotect fails the first is undone. 0, or the
-/// errno.
+/// with commit false, page-aligned and inside it: the writable view's pages
+/// become read-write (never executable), then the executable view's pages
+/// become read-execute (never writable); the memfd supplies pages on touch,
+/// so nothing is charged before it. When the second mprotect fails the first
+/// is undone. 0, or the errno.
 /// O(1): two system calls; allocates nothing.
 export VmCodeCommit(c: &VmCode, offset: int, size: int): i64 {
     o := Trunc[uint](offset)
     n := Trunc[uint](size)
     unsafe "system calls; both ranges lie in the caller's views" {
-        e := Syscall(Nrs().mprotect, raw.Addr(c.w) + o, n, VmProtRead, 0, 0, 0)
+        e := Syscall(Nrs().mprotect, raw.Addr(c.w) + o, n, ProtRW, 0, 0, 0)
         if IsErr(e) {
             return VmErrno(e)
         }
@@ -119,11 +121,12 @@ export VmCodeCommit(c: &VmCode, offset: int, size: int): i64 {
     }
 }
 
-/// VmCodePerPage is true on Linux: entering and leaving a write window
-/// updates the writable view's committed runs through VmCodeProtect.
+/// VmCodePerPage is false on Linux: the separate writable view stays
+/// PROT_READ|PROT_WRITE (never PROT_EXEC) while the executable view stays
+/// PROT_READ|PROT_EXEC, so Edit, EditRange and Done need no mprotect calls.
 /// O(1); allocates nothing.
 export VmCodePerPage(c: &VmCode): bool {
-    return true
+    return false
 }
 
 /// VmCodeBeginWrite is a no-op on Linux (VmCodeProtect unseals committed
@@ -189,5 +192,169 @@ export VmFlush(x: *u8, n: int) {
 export RawSyscall(nr: uint, a0: uint, a1: uint, a2: uint, a3: uint, a4: uint, a5: uint): int {
     unsafe "std.linux.Syscall is unsafe only (E1101): its caller justifies every argument" {
         return Syscall(nr, a0, a1, a2, a3, a4, a5)
+    }
+}
+
+const LinUnwPage: int = 4096
+const LinUnwSlots: int = 127
+const LinRegFrameSym: str = "__register_frame\0"
+const LinDeregFrameSym: str = "__deregister_frame\0"
+
+struct LinUnwEntry {
+    base: u64
+    table: u64
+}
+
+struct LinUnwChunk {
+    next: uint
+    pad: uint
+    entries: [127]LinUnwEntry
+}
+
+struct LinUnwState {
+    mu: raw.Atomic[u32]
+    head: raw.Atomic[uint]
+    unreg: raw.Atomic[u64]
+    dereg_fn: raw.Atomic[u64]
+}
+
+var LinUnw: LinUnwState = LinUnwState(mu: raw.Atomic[u32].New(0), head: raw.Atomic[uint].New(0), unreg: raw.Atomic[u64].New(0), dereg_fn: raw.Atomic[u64].New(0))
+
+LinUnwLock() {
+    for !LinUnw.mu.Cas(0, 1) {
+        ThreadYield()
+    }
+}
+
+LinUnwUnlock() {
+    LinUnw.mu.StoreOrd(0, 2)
+}
+
+LinUnwUnregAll(x_base: uint) {
+    LinUnwLock()
+    defer LinUnwUnlock()
+    df := LinUnw.dereg_fn.Load()
+    var cur := LinUnw.head.Load()
+    for cur != 0 {
+        var nxt: uint = 0
+        unsafe "cur is a committed LinUnwChunk slab under LinUnw.mu" {
+            ch := raw.PtrCast[u8, LinUnwChunk](raw.FromAddr[u8](cur))
+            nxt = (*ch).next
+            for k in 0..LinUnwSlots {
+                if (*ch).entries[k].base == u64(x_base) {
+                    tbl := (*ch).entries[k].table
+                    (*ch).entries[k].base = 0
+                    (*ch).entries[k].table = 0
+                    if df != 0 && tbl != 0 {
+                        var df_w := df
+                        dereg := raw.Read(raw.PtrCast[u64, fn(*u8)](raw.OfMut(mut df_w)))
+                        dereg(raw.FromAddr[u8](Trunc[uint](tbl)))
+                    }
+                }
+            }
+        }
+        cur = nxt
+    }
+}
+
+LinUnwInstallUnreg() {
+    var f: fn(uint) = LinUnwUnregAll
+    unsafe "f's bytes are a function pointer written before the atomic hook stores it" {
+        LinUnw.unreg.Store(raw.Read(raw.PtrCast[fn(uint), u64](raw.Of(&f))))
+    }
+}
+
+/// VmCodeRegisterUnwind notifies dynamically linked libgcc/libunwind
+/// (`__register_frame`) of a zero-terminated `.eh_frame` table at
+/// [x_base + offset, x_base + offset + len) when available via dlsym. Static
+/// Linux builds return 0 and rely on std.rt's `.eh_frame` unwinder.
+export VmCodeRegisterUnwind(x_base: uint, x_total: int, offset: int, len: int): i64 {
+    if len <= 0 || (offset & 3) != 0 || offset < 0 || offset + len > x_total {
+        return 22
+    }
+    var dw := LibcFn(LcDlsym)
+    if dw == 0 || len < 4 {
+        return 0
+    }
+    tbl_addr := x_base + Trunc[uint](offset)
+    var zero_term := false
+    unsafe "tbl_addr + len - 4 is inside the committed executable mapping" {
+        zero_term = raw.ReadUnaligned(raw.FromAddr[u32](tbl_addr + Trunc[uint](len - 4))) == 0
+    }
+    if !zero_term {
+        return 0
+    }
+    unsafe "dlsym via LibcFn looks up C unwind registration symbols when dynamic" {
+        sym := raw.Read(raw.PtrCast[u64, fn(*u8, *u8): *u8](raw.OfMut(mut dw)))
+        rf := sym(raw.Null[u8](), raw.StrData(LinRegFrameSym))
+        df := sym(raw.Null[u8](), raw.StrData(LinDeregFrameSym))
+        if raw.IsNull(rf) {
+            return 0
+        }
+        if !raw.IsNull(df) {
+            LinUnw.dereg_fn.Store(u64(raw.Addr(df)))
+        }
+        LinUnwInstallUnreg()
+        LinUnwLock()
+        defer LinUnwUnlock()
+        var free_chunk: uint = 0
+        var free_idx: int = -1
+        var cur := LinUnw.head.Load()
+        var prev: uint = 0
+        for cur != 0 {
+            ch := raw.PtrCast[u8, LinUnwChunk](raw.FromAddr[u8](cur))
+            nxt := (*ch).next
+            for k in 0..LinUnwSlots {
+                if (*ch).entries[k].base == u64(x_base) && (*ch).entries[k].table == u64(tbl_addr) {
+                    if !raw.IsNull(df) {
+                        var df_w := u64(raw.Addr(df))
+                        dereg := raw.Read(raw.PtrCast[u64, fn(*u8)](raw.OfMut(mut df_w)))
+                        dereg(raw.FromAddr[u8](tbl_addr))
+                    }
+                    (*ch).entries[k].base = 0
+                    (*ch).entries[k].table = 0
+                }
+                if (*ch).entries[k].base == 0 && free_chunk == 0 {
+                    free_chunk = cur
+                    free_idx = k
+                }
+            }
+            prev = cur
+            cur = nxt
+        }
+        if free_chunk == 0 {
+            p := Reserve(LinUnwPage, LinUnwPage)
+            if raw.IsNull(p) {
+                return -1
+            }
+            if !Commit(p, LinUnwPage) {
+                Release(p, LinUnwPage)
+                return -1
+            }
+            free_chunk = raw.Addr(p)
+            free_idx = 0
+            if prev == 0 {
+                LinUnw.head.Store(free_chunk)
+            } else {
+                (*raw.PtrCast[u8, LinUnwChunk](raw.FromAddr[u8](prev))).next = free_chunk
+            }
+        }
+        var rf_w := u64(raw.Addr(rf))
+        reg := raw.Read(raw.PtrCast[u64, fn(*u8)](raw.OfMut(mut rf_w)))
+        reg(raw.FromAddr[u8](tbl_addr))
+        (*raw.PtrCast[u8, LinUnwChunk](raw.FromAddr[u8](free_chunk))).entries[free_idx] = LinUnwEntry(base: u64(x_base), table: u64(tbl_addr))
+    }
+    return 0
+}
+
+/// VmCodeUnregisterUnwind deregisters OS `.eh_frame` entries for region x_base.
+export VmCodeUnregisterUnwind(x_base: uint) {
+    w := LinUnw.unreg.Load()
+    if w == 0 {
+        return
+    }
+    unsafe "w was installed by LinUnwInstallUnreg" {
+        var f := raw.Read(raw.PtrCast[u64, fn(uint)](raw.Of(&w)))
+        f(x_base)
     }
 }

@@ -39,7 +39,7 @@ export VmCodeCommit(c: &VmCode, offset: int, size: int): i64 {
 /// VmCodePerPage has std/sys/linux's contract.
 /// O(1); allocates nothing.
 export VmCodePerPage(c: &VmCode): bool {
-    return true
+    return false
 }
 
 /// VmCodeBeginWrite has std/sys/linux's contract; this placeholder returns 38.
@@ -62,6 +62,17 @@ export VmCodeProtect(c: &VmCode, offset: int, size: int, writable: bool): i64 {
 /// VmCodeFree has std/sys/linux's contract; this placeholder does nothing.
 /// O(1); allocates nothing.
 export VmCodeFree(c: &VmCode, size: int) {
+}
+
+/// VmCodeRegisterUnwind has std/sys/linux's contract; this placeholder returns 38.
+/// O(1); allocates nothing.
+export VmCodeRegisterUnwind(x_base: uint, x_total: int, offset: int, len: int): i64 {
+    return 38
+}
+
+/// VmCodeUnregisterUnwind has std/sys/linux's contract; this placeholder does nothing.
+/// O(1); allocates nothing.
+export VmCodeUnregisterUnwind(x_base: uint) {
 }
 
 /// VmFlush has std/sys/linux's contract; this placeholder does nothing.

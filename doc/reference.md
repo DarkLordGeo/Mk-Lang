@@ -11752,7 +11752,7 @@ This table lists the importable modules and the names each one exports. The [lib
 | `std.quic` | `Version1 Config DefaultConfig Connector Acceptor`, Experimental |
 | `std.csv` | `Records Record Options DefaultOptions WriteRecord Codec Error` |
 | `std.dl` | `Open Present Library Search Error`, Provisional |
-| `std.runtime` | `Processors Carriers StackBounds StackRemaining Blocking Waker PanicInfo AddFaultFilter FaultContext FaultAction FaultKind FilterId RegCount ForeignIo Foreign ForeignContext IoTable IoResult SysErr IoStat IoAddr IoChild IoCallArgs IoWords InertTable Dedicated Thread Joined TaskIo Cycles Likely Unlikely Cold WriteDump Unsupported OsError Error`; `AddFaultFilter`, `ForeignIo` and `ForeignContext` only inside an unsafe block, and `ForeignIo` and the `Io` table Provisional |
+| `std.runtime` | `Processors Carriers StackBounds StackRemaining Blocking Waker PanicInfo AddFaultFilter RemoveFaultFilter FaultContext FaultAction FaultKind FilterId RegCount ForeignIo Foreign ForeignContext IoTable IoResult SysErr IoStat IoAddr IoChild IoCallArgs IoWords InertTable Dedicated Thread Joined TaskIo Cycles Likely Unlikely Cold WriteDump Unsupported OsError Error`; `AddFaultFilter`, `RemoveFaultFilter`, `ForeignIo` and `ForeignContext` only inside an unsafe block, and `ForeignIo` and the `Io` table Provisional |
 | `std.vm` | `PageSize Reserve Region CodeRegion CodeWriter Prot Misaligned Unsupported Os Error`, every call inside an unsafe block |
 | `std.linux` | `Syscall`, every call inside an unsafe block, on x86_64-linux only |
 | `std.testing` | `Fuzz FuzzSys Bench BenchSys ExpectPanic` |
@@ -13941,6 +13941,7 @@ Waker.New(): Waker
 Waker.Wait(&self, io: Io): Canceled!void
 Waker.Wake(&self)
 runtime.AddFaultFilter(f: fn(&FaultContext): FaultAction): FilterId
+runtime.RemoveFaultFilter(id: FilterId)
 FaultContext.Kind(&self): FaultKind
 FaultContext.Addr(&self): uint
 FaultContext.Pc(&self): uint
@@ -14006,6 +14007,8 @@ CodeRegion.Entry(&self, offset: int): uint
 CodeRegion.Commit(mut self, offset: int, len: int): vm.Error!void
 CodeRegion.Edit(mut self): vm.Error!CodeWriter from self
 CodeRegion.EditRange(mut self, offset: int, len: int): vm.Error!CodeWriter from self
+CodeRegion.RegisterUnwind(mut self, offset: int, len: int): vm.Error!void
+CodeRegion.UnregisterUnwind(mut self)
 CodeRegion.Release(self)
 CodeWriter.Bytes(mut self): mut []u8 from self
 CodeWriter.Flush(&self, offset: int, len: int)
