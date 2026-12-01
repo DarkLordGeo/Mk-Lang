@@ -4,7 +4,7 @@
 //
 // What: TestStdCollAudit_IterMutPositive, TestStdCollAudit_IterMutBorrowNegative,
 // TestStdCollAudit_HeapPoolLinearNoLeak, TestStdCollAudit_SmallListAlignZstMoveEval,
-// TestStdCollAudit_SmallListExtendLinearPanic, and TestStdCollAudit_Differential1000.
+// TestStdCollAudit_SmallListExtendLinearRejectsE0701, and TestStdCollAudit_Differential1000.
 //
 // How: builds and checks targeted negative/positive/differential Mk programs
 // using collRun/dynCheck across dev, release, and compile-time eval.
@@ -585,9 +585,15 @@ export Main(sys: &System): OutOfMemory!void {
 	}
 }
 
-func TestStdCollAudit_SmallListExtendLinearPanic(t *testing.T) {
+func TestStdCollAudit_SmallListExtendLinearRejectsE0701(t *testing.T) {
 	t.Parallel()
-	src := `import std.coll
+	cases := []struct {
+		name string
+		src  string
+	}{
+		{
+			name: "HeapSmallList",
+			src: `import std.coll
 
 linear struct Lin {
     id: int
@@ -601,18 +607,44 @@ export Main(sys: &System) {
     h := sys.heap.Alloc()
     var hsl := coll.HeapSmallList[Lin, 4].New(h)
     arr: [1]Lin = [Lin(id: 7)]
-    hsl.Extend(h, arr[..]) else {
-        hsl.FreeEach(h, Burn)
-        [l0] := arr
-        Burn(l0)
-        return
-    }
+    _ = hsl.Extend(h, arr[..])
     hsl.FreeEach(h, Burn)
     [l0] := arr
     Burn(l0)
 }
-`
-	dynRun(t, src, 101, "", "HeapSmallList.Extend cannot copy linear elements")
+`,
+		},
+		{
+			name: "SmallList",
+			src: `import std.coll
+
+linear struct Lin {
+    id: int
+}
+
+Burn(l: Lin) {
+    Lin(id: _) := l
+}
+
+export Main(sys: &System) {
+    var sl := coll.SmallList[Lin, 4].New(sys.arena)
+    arr: [1]Lin = [Lin(id: 7)]
+    _ = sl.Extend(arr[..])
+    [l0] := arr
+    Burn(l0)
+}
+`,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			out, status := dynCheck(t, tc.src)
+			if status == 0 || !strings.Contains(out, "E0701") {
+				t.Fatalf("%s: expected E0701 for linear Extend, status=%d\n%s", tc.name, status, out)
+			}
+		})
+	}
 }
 
 func TestStdCollAudit_Differential1000(t *testing.T) {

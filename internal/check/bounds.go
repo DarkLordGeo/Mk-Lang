@@ -571,9 +571,10 @@ func (c *Checker) sliceImplicit(it *types.Item) (types.Bound, bool) {
 }
 
 // listCopies reports whether it is std.core's `HeapList[T].Extend`,
-// `List[T].Extend` or `List[T].Resize`, which copy elements and which
-// KnownItems does not name: matched by module, owner and name, as
-// freebound.go's release rows are.
+// `List[T].Extend`, `List[T].Resize`, or std.coll's `SmallList[T, N].Extend`
+// / `HeapSmallList[T, N].Extend`, which copy elements and which KnownItems
+// does not name: matched by module, owner and name, as freebound.go's release
+// rows are.
 func (c *Checker) listCopies(it *types.Item) bool {
 	if it.Kind != types.KindFunc || it.Owner == types.NoItem {
 		return false
@@ -586,17 +587,18 @@ func (c *Checker) listCopies(it *types.Item) bool {
 	if o == nil {
 		return false
 	}
-	switch c.cfg.Interner.Str(o.Name) {
-	case "List":
-	case "HeapList":
-		if name != "Extend" {
-			return false
-		}
-	default:
+	mod := c.cfg.Items.Module(o.Module)
+	if mod == nil || !mod.Std {
 		return false
 	}
-	mod := c.cfg.Items.Module(o.Module)
-	return mod != nil && mod.Std && mod.Path == "std.core"
+	owner := c.cfg.Interner.Str(o.Name)
+	switch mod.Path {
+	case "std.core":
+		return owner == "List" || (owner == "HeapList" && name == "Extend")
+	case "std.coll":
+		return (owner == "SmallList" || owner == "HeapSmallList") && name == "Extend"
+	}
+	return false
 }
 
 // withSliceImplicit is gens with sliceImplicit's bound added to the first

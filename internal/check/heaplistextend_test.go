@@ -94,3 +94,38 @@ func TestListExtendPlain(t *testing.T) {
 		})
 	}
 }
+
+// TestSmallListExtendPlain: std.coll's `SmallList[T, N].Extend` and
+// `HeapSmallList[T, N].Extend` copy slice elements, so their bodies see
+// implicit `T: Plain` and non-plain or unbounded generic calls reject with E0701.
+func TestSmallListExtendPlain(t *testing.T) {
+	core := fakePrelude() + "export Slice[T].CopyFrom(mut self, src: []T) {\n}\n"
+	coll := "import std.core\n" +
+		"export struct SmallList[T, const N: int] {\n\tn: int\n}\n" +
+		"export SmallList[T, N].Extend(mut self, xs: []T, d: mut []T) {\n\td.CopyFrom(xs)\n}\n" +
+		"export SmallList[T, N].Other(mut self, xs: []T) {\n}\n" +
+		"export struct HeapSmallList[T, const N: int] {\n\tn: int\n}\n" +
+		"export HeapSmallList[T, N].Extend(mut self, xs: []T, d: mut []T) {\n\td.CopyFrom(xs)\n}\n" +
+		"export HeapSmallList[T, N].Other(mut self, xs: []T) {\n}\n"
+	for _, tc := range []struct{ name, src, want string }{
+		{"plain SmallList", "import std.coll\nF(l: mut coll.SmallList[int, 4], xs: []int, d: mut []int) {\n\tl.Extend(xs, d)\n}\n", ""},
+		{"plain HeapSmallList", "import std.coll\nF(l: mut coll.HeapSmallList[int, 4], xs: []int, d: mut []int) {\n\tl.Extend(xs, d)\n}\n", ""},
+		{"not plain SmallList", "import std.coll\nF(l: mut coll.SmallList[Box[int], 4], xs: []Box[int], d: mut []Box[int]) {\n\tl.Extend(xs, d)\n}\n", "E0701@3:4"},
+		{"not plain HeapSmallList", "import std.coll\nF(l: mut coll.HeapSmallList[Box[int], 4], xs: []Box[int], d: mut []Box[int]) {\n\tl.Extend(xs, d)\n}\n", "E0701@3:4"},
+		{"not plain namespace", "import std.coll\nF(l: mut coll.SmallList[Box[int], 4], xs: []Box[int], d: mut []Box[int]) {\n\tcoll.SmallList[Box[int], 4].Extend(l, xs, d)\n}\n", "E0701@3:30"},
+		{"generic caller unbounded", "import std.coll\nF[T](l: mut coll.HeapSmallList[T, 4], xs: []T, d: mut []T) {\n\tl.Extend(xs, d)\n}\n", "E0701@3:4"},
+		{"generic caller plain", "import std.coll\nF[T: Plain](l: mut coll.HeapSmallList[T, 4], xs: []T, d: mut []T) {\n\tl.Extend(xs, d)\n}\n", ""},
+		{"other method has no bound", "import std.coll\nF(l: mut coll.SmallList[Box[int], 4], xs: []Box[int]) {\n\tl.Other(xs)\n}\n", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newWorldCore(t, true, core)
+			w.add("std.coll", opt{std: true}, coll)
+			for _, p := range []string{"std.core", "std.coll"} {
+				if got := codes(w, w.mods[p].bodyDiags(t)); got != "" {
+					t.Fatalf("%s bodies: %s", p, got)
+				}
+			}
+			checkBody(t, w, tc.want, tc.src)
+		})
+	}
+}
