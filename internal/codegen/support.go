@@ -132,7 +132,8 @@ func emitSupport(u *Unit, env Env, cfg *Config, w io.Writer) error {
 		} else {
 			if cfg.Library {
 				s.libEntries() // exports.go
-			} else {
+			}
+			if cfg.LibName == "" {
 				s.imageBaseStub(u, env) // exports.go
 			}
 			s.yieldHook()

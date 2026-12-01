@@ -133,3 +133,112 @@ test "RT-HeapRemoteFree blocks freed by tasks on other carriers are reused, and 
     // add none.
     Assert(segs[5] == segs[2])
 }
+
+const XThreadPairs: int = 4
+const XThreadSlotsPerPair: int = 32
+const XThreadItemsPerPair: int = 1024
+
+// HmXProducer allocates mixed-size blocks and hands pointers lock-free to its
+// consumer task while reusing freed slots across waves.
+HmXProducer(io: Io, pair: int, addrs: uint, sizes: uint, tags: uint, states: uint, bad: &raw.Atomic[u32]) {
+    unsafe "backing arrays outlive the scope" {
+        a := raw.FromAddr[uint](addrs)
+        sz := raw.FromAddr[int](sizes)
+        tg := raw.FromAddr[u64](tags)
+        st := raw.FromAddr[raw.Atomic[u32]](states)
+        base := pair * XThreadSlotsPerPair
+        var x := Trunc[u64](pair) *% 0x9E37_79B9_7F4A_7C15 +% 17
+        for i in 0..XThreadItemsPerPair {
+            idx := base + (i % XThreadSlotsPerPair)
+            sp := raw.Offset(st, idx)
+            // Edge: acquire Load waits for consumer to finish Free on reused slot.
+            for (*sp).LoadOrd(1) != 0 {
+                YieldNow()
+            }
+            x = Mix(x)
+            n := HmSize(x)
+            p := rt.HeapAlloc(n, 8)
+            if raw.IsNull(p) {
+                // Edge: atomic error counter incremented on OOM.
+                _ = bad.Add(1)
+                // Edge: release Store 2 signals error entry to consumer.
+                (*sp).StoreOrd(2, 2)
+                continue
+            }
+            HmFill(p, n, x)
+            raw.Write(raw.Offset(a, idx), raw.Addr(p))
+            raw.Write(raw.Offset(sz, idx), n)
+            raw.Write(raw.Offset(tg, idx), x)
+            // Edge: release Store 1 publishes pointer, size, tag, and pattern before consumer frees.
+            (*sp).StoreOrd(1, 2)
+            if (i & 15) == 15 {
+                YieldNow()
+            }
+        }
+    }
+}
+
+// HmXConsumer claims blocks produced on another carrier, verifies their
+// pattern, and frees them lock-free via HeapFree -> FreeRemote.
+HmXConsumer(io: Io, pair: int, addrs: uint, sizes: uint, tags: uint, states: uint, bad: &raw.Atomic[u32]) {
+    unsafe "backing arrays outlive the scope" {
+        a := raw.FromAddr[uint](addrs)
+        sz := raw.FromAddr[int](sizes)
+        tg := raw.FromAddr[u64](tags)
+        st := raw.FromAddr[raw.Atomic[u32]](states)
+        base := pair * XThreadSlotsPerPair
+        for i in 0..XThreadItemsPerPair {
+            idx := base + (i % XThreadSlotsPerPair)
+            sp := raw.Offset(st, idx)
+            // Edge: acquire Load observes published block address, size, tag, and pattern.
+            var s := (*sp).LoadOrd(1)
+            for s == 0 {
+                YieldNow()
+                // Edge: acquire Load re-checks slot after yielding.
+                s = (*sp).LoadOrd(1)
+            }
+            if s == 1 {
+                p := raw.FromAddr[u8](raw.Read(raw.Offset(a, idx)))
+                n := raw.Read(raw.Offset(sz, idx))
+                tag := raw.Read(raw.Offset(tg, idx))
+                if !HmCheck(p, n, tag) {
+                    // Edge: atomic error counter incremented on pattern mismatch.
+                    _ = bad.Add(1)
+                }
+                rt.HeapFree(p, n, 8)
+            }
+            // Edge: release Store 0 lets producer reuse the slot.
+            (*sp).StoreOrd(0, 2)
+        }
+    }
+}
+
+test "RT-Heap-XThreadStress concurrent cross-carrier allocators and remote freers keep memory valid and bounded" (sys: &System) {
+    bad := raw.Atomic[u32].New(0)
+    total := XThreadPairs * XThreadSlotsPerPair
+    var addrs: [128]uint = [0; 128]
+    var sizes: [128]int = [0; 128]
+    var tags: [128]u64 = [0; 128]
+    var states: [128]u32 = [0; 128]
+    Assert(SizeOf[raw.Atomic[u32]]() == SizeOf[u32]())
+    var segs_wave: [3]int = [0; 3]
+    for wave in 0..3 {
+        unsafe "stack buffers outlive the scope" {
+            a_base := raw.Addr(raw.Data(addrs[..]))
+            s_base := raw.Addr(raw.Data(sizes[..]))
+            t_base := raw.Addr(raw.Data(tags[..]))
+            st_base := raw.Addr(raw.Data(states[..]))
+            scope s := sys.io.Scope() {
+                for p in 0..XThreadPairs {
+                    s.go HmXProducer(sys.io, p, a_base, s_base, t_base, st_base, &bad)
+                    s.go HmXConsumer(sys.io, p, a_base, s_base, t_base, st_base, &bad)
+                }
+            }
+        }
+        segs_wave[wave] = rt.HeapSegments()
+    }
+    // Edge: relaxed Load after scope join observes all atomic bad increments.
+    Assert(bad.Load() == 0)
+    Assert(total == 128)
+    Assert(segs_wave[2] <= segs_wave[0] + 1)
+}

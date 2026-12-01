@@ -72,10 +72,27 @@ var floatRemRoots = []types.Key{
 	types.ItemKey("std.math", "Rem32"),
 }
 
+// sansRuntimeRoots are the minimal runtime hooks needed by a runtime: "none"
+// C-ABI library: panic reporting and float remainder helpers, without std.task.
+var sansRuntimeRoots = []types.Key{
+	types.ItemKey("std.rt", "PanicAt"),
+	types.ItemKey("std.rt", "PanicMsg"),
+	types.ItemKey("std.rt", "PanicErr"),
+	types.ItemKey("std.math", "Rem64"),
+	types.ItemKey("std.math", "Rem32"),
+}
+
 // rootsFor is the runtime root list of target t, for a bin built
 // general-regs-only when gro.
 func rootsFor(t types.Target, gro bool) []types.Key {
+	return rootsForRuntime(t, gro, false)
+}
+
+func rootsForRuntime(t types.Target, gro, noRuntime bool) []types.Key {
 	if !isFree(t) {
+		if noRuntime {
+			return sansRuntimeRoots
+		}
 		return runtimeRoots
 	}
 	if gro {
@@ -255,7 +272,24 @@ var freeTaskIntrinsics = map[string]string{
 // is reported at its declaration). Judged over the build's instances only,
 // so a function nothing reaches stays as mk check leaves it. One diagnostic
 // per site, in instance order.
+// freeTaskUses reports E0202 at each task or scope site reached on x86_64-freestanding.
 func (w *world) freeTaskUses(in *mono.Instances) []*diag.Diagnostic {
+	return w.taskUseDiags(in, "x86_64-freestanding does not form: a freestanding program has no scheduler", "freestanding", false)
+}
+
+// noRuntimeTaskUses reports E0202 when a runtime: "none" library reaches any
+// task, scheduler, or poller construct.
+func (w *world) noRuntimeTaskUses(binName string, in *mono.Instances) []*diag.Diagnostic {
+	out := w.taskUseDiags(in, "runtime \"none\" library "+binName+" omits: a sans-runtime library has no scheduler", "not-built", true)
+	if len(out) > 0 {
+		return out
+	}
+	return []*diag.Diagnostic{diag.New(diag.E0202, source.Span{},
+		"bin "+binName+": runtime \"none\" library cannot use tasks or scheduler I/O (std.task is omitted)").
+		Text("module", "std.task").Text("reason", "not-built")}
+}
+
+func (w *world) taskUseDiags(in *mono.Instances, clause, reason string, includeDirect bool) []*diag.Diagnostic {
 	var out []*diag.Diagnostic
 	seen := map[source.Span]bool{} // a generic body's sites recur per instance
 	report := func(b *mir.Body, span mir.SpanID, what string) {
@@ -264,10 +298,20 @@ func (w *world) freeTaskUses(in *mono.Instances) []*diag.Diagnostic {
 			return
 		}
 		seen[at] = true
-		out = append(out, diag.New(diag.E0202, at, what+" needs std.task, which x86_64-freestanding does not form: "+
-			"a freestanding program has no scheduler").Text("module", "std.task").Text("reason", "freestanding"))
+		out = append(out, diag.New(diag.E0202, at, what+" needs std.task, which "+clause).
+			Text("module", "std.task").Text("reason", reason))
 	}
-	name := func(it types.ItemID) string { return freeTaskIntrinsics[w.items.Get(it).Key.String()] }
+	name := func(it types.ItemID) string {
+		k := w.items.Get(it).Key
+		s := k.String()
+		if n := freeTaskIntrinsics[s]; n != "" {
+			return n
+		}
+		if includeDirect && (strings.HasPrefix(s, "std.task.") || s == "std.rt.TakeSlot") {
+			return s
+		}
+		return ""
+	}
 	named := map[types.ItemID]bool{} // intrinsics reported at a site
 	for i := range in.List {
 		b := in.List[i].Body
@@ -305,7 +349,7 @@ func (w *world) freeTaskUses(in *mono.Instances) []*diag.Diagnostic {
 		if n := name(it); n != "" && !named[it] {
 			named[it] = true
 			out = append(out, diag.New(diag.E0202, w.items.Get(it).Span, "`"+n+"` is reached through the fn value of a const or global, and needs std.task, "+
-				"which x86_64-freestanding does not form: a freestanding program has no scheduler").Text("module", "std.task").Text("reason", "freestanding"))
+				"which "+clause).Text("module", "std.task").Text("reason", reason))
 		}
 	}
 	return out

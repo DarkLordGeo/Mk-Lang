@@ -309,6 +309,7 @@ CarrierMain(p: *u8) {
 // stop waits on.
 CarrierEnd(c: *Carrier) {
     unsafe "c is this thread's carrier record" {
+        rt.AbandonCarrier(int((*c).index))
         rt.UnbindCarrierThread(int((*c).index))
         rt.ClearSysStack(int((*c).index))
         // Edge: StopLibrary reads the count, then joins the thread.
@@ -896,6 +897,7 @@ PinMain(p: *u8) {
         c := raw.PtrCast[u8, Carrier](p)
         CarrierStack(c)
         PinRun(c)
+        rt.AbandonCarrier(int((*c).index))
         rt.UnbindCarrierThread(int((*c).index))
         d := PinOf(c)
         // Edge: seq_cst; Join's wait compares the word with 0 under the

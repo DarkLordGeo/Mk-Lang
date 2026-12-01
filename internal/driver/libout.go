@@ -34,9 +34,10 @@ import (
 // libJob is a library bin's output: its kind, ABI number and the final
 // path of the library file; header and implib are written beside it.
 type libJob struct {
-	kind toolchain.OutputKind
-	abi  string
-	dest string
+	kind      toolchain.OutputKind
+	abi       string
+	dest      string
+	noRuntime bool
 	// exports are the library's own package's export extern functions
 	// (libExports of own); notes are the build's notes on it
 	// (exports with no C form, a static library's links), which
@@ -135,7 +136,7 @@ func (s *Session) buildLibrary(bin binTarget, out string, several bool) (string,
 			ownMods = append(ownMods, m)
 		}
 	}
-	lib := &libJob{kind: k, abi: bin.abi, dest: dest, exports: s.w.libExports(ownMods)}
+	lib := &libJob{kind: k, abi: bin.abi, dest: dest, noRuntime: bin.runtime == "none", exports: s.w.libExports(ownMods)}
 	var vleft []cExport
 	lib.vars, vleft = s.w.libVars(ownMods)
 	_, left := s.w.cSplit(lib.exports)
@@ -223,8 +224,9 @@ func (w *world) finishLibrary(ctx context.Context, tools *toolchain.Tools, st *c
 	for _, id := range lib.vars {
 		data = append(data, w.in.Str(w.items.Get(id).Name))
 	}
-	// The runtime's two entries, exported with the functions.
-	if s, t := codegen.LibEntryNames(cIdent(j.name)); true {
+	// The runtime's two entries, exported with the functions unless runtime: "none".
+	if !lib.noRuntime {
+		s, t := codegen.LibEntryNames(cIdent(j.name))
 		names = append(names, s, t)
 	}
 	file := filepath.Base(lib.dest)
@@ -304,7 +306,7 @@ func (w *world) finishLibrary(ctx context.Context, tools *toolchain.Tools, st *c
 	}
 	header := filepath.Join(work, j.name+".h")
 	if err := os.WriteFile(header, []byte(w.libHeader(j.name, lib.exports, lib.vars, lib.kind == toolchain.Dynamic && job.Format == toolchain.COFF,
-		lib.kind == toolchain.Dynamic && job.Format == toolchain.ELF)), 0o644); err != nil {
+		lib.kind == toolchain.Dynamic && job.Format == toolchain.ELF, lib.noRuntime)), 0o644); err != nil {
 		return "", fsErr(err, "write "+j.name+".h")
 	}
 	if j.place != nil {
@@ -352,8 +354,8 @@ func versionScript(name, abi string, exports []string) string {
 // which its <name>_mk_start and <name>_mk_stop call. Not on freestanding.
 // They are user roots (RootExport): they take task slots, so their reach
 // makes UsesTasks true (internal/mono tasks.go).
-func (w *world) fromCRoots(roots []mono.Root, lib bool) []mono.Root {
-	if isFree(w.cfg.Target) {
+func (w *world) fromCRoots(roots []mono.Root, lib, noRuntime bool) []mono.Root {
+	if isFree(w.cfg.Target) || noRuntime {
 		return roots
 	}
 	var keys []types.Key
@@ -384,9 +386,9 @@ func (w *world) fromCRoots(roots []mono.Root, lib bool) []mono.Root {
 }
 
 // libNameOf is a library build's name for its runtime entries, "" for an
-// executable.
+// executable or a runtime: "none" library.
 func libNameOf(j nativeJob) string {
-	if j.lib == nil {
+	if j.lib == nil || j.lib.noRuntime {
 		return ""
 	}
 	return cIdent(j.name)

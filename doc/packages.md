@@ -78,6 +78,7 @@ Mk supports a zero-manager local workflow (like Odin's collections and vendoring
 | `link_script` | A linker script, package-relative, for `x86_64-freestanding` only |
 | `kind` | `""` for an executable, `"dynamic"` or `"static"` for a library ([section 15](#15-libraries)) |
 | `abi` | A library's ABI number, `""` meaning `"1"` |
+| `runtime` | `""` for the Mk runtime, or `"none"` for a sans-runtime C-ABI library ([section 15](#15-libraries)) |
 
 | `pkg.CImport` field | Meaning |
 |---|---|
@@ -374,7 +375,22 @@ const Package = pkg.Package(
 
 **Static libraries.** A static library carries the Mk runtime and std, so at most one Mk static library can be linked into one program.
 
-**The header.** `mk build` writes `<name>.h` beside every library. It holds an include guard, includes of `<stdint.h>`, `<stddef.h>` and `<stdbool.h>`, `extern "C"` under `__cplusplus`, one declaration per export, the options struct `<Name>MkOptions { carriers: u32, stack_reserve: u64 }` and the two entries.
+**Sans-runtime libraries (`runtime: "none"`).** A library bin (`kind: "dynamic"` or `kind: "static"`) with `runtime: "none"` builds a pure C-ABI library with no Mk task scheduler, carrier threads, or call-entry thunks:
+
+```mk
+// verdict: parse
+const Package = pkg.Package(
+    name: "fastmath",
+    bins: [pkg.Bin(name: "fastmath", root: "src", kind: "static", runtime: "none")],
+)
+```
+
+- `<name>.h` and the export tables (`.def`, version script) omit `<Name>MkOptions`, `<name>_mk_start` and `<name>_mk_stop`.
+- Exported `export extern` functions execute directly on the caller's thread with the platform C ABI (`fromCFuncs` / `RunFromC` are omitted).
+- General heap allocation (`ProcessHeap`, `std.libc`) still initializes process heap state lazily without `<name>_mk_start`.
+- Reaching `std.task`, scopes (`s.go`, `Io.Scope`) or scheduler-backed `Io` fails with E0202, and setting `runtime: "none"` on an executable (`kind: ""`) is E0202 (`reason: invalid`).
+
+**The header.** `mk build` writes `<name>.h` beside every library. It holds an include guard, includes of `<stdint.h>`, `<stddef.h>` and `<stdbool.h>`, `extern "C"` under `__cplusplus`, one declaration per export, and (when `runtime` is `""`) the options struct `<Name>MkOptions { carriers: u32, stack_reserve: u64 }` and the two entries.
 
 - `<name>_mk_start` returns 0, 1 or 2. A library cannot start again after `<name>_mk_stop`.
 - On Windows, an exported variable is declared `__declspec(dllimport)`.

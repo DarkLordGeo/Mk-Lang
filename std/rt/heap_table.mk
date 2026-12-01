@@ -57,21 +57,22 @@ CountingFree(ctx: *u8, p: *u8, size: int, align: int) {
     HeapFree(p, size, align)
 }
 
+// InitHeapOn initializes the heap table and spare budget on state page st.
+InitHeapOn(st: *RtState, with_mags: bool) {
+    unsafe "st is the mapped RtState page, before it is shared" {
+        (*st).heap = core.MakeHeap(raw.Null[u8](), raw.Of(&HeapTable))
+        if !sys.AddressLimited() {
+            // Edge: initialize the shared budget before allocations debit it.
+            (*st).hs.spare.Store(HugeSpareBudget)
+        }
+    }
+    if with_mags {
+        _ = MagInit()
+    }
+}
+
 /// HeapInit makes the process Heap over HeapTable (during Start).
 /// O(1) besides MagInit's mapping; allocates nothing from the Heap.
 export HeapInit() {
-    unsafe "Init ran, so R() is the page it mapped, which lives until exit; HeapTable is a constant" {
-        (*R()).heap = core.MakeHeap(raw.Null[u8](), raw.Of(&HeapTable))
-    }
-    // Without magazines every allocation takes the shared lock; nothing
-    // else changes.
-    _ = MagInit()
-    // Huge blocks reserve room to grow in place unless the address space
-    // is limited (HugeSpareBudget).
-    if !sys.AddressLimited() {
-        unsafe "the RtState page, before any task exists" {
-            // Edge: initialize the shared budget before tasks can debit it.
-            (*HS()).spare.Store(HugeSpareBudget)
-        }
-    }
+    InitHeapOn(R(), true)
 }

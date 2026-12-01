@@ -58,14 +58,16 @@ export struct RtState {
 struct RtWords {
     state: raw.Atomic[u64]
     counting: raw.Atomic[u32]
+    lazy: raw.Atomic[u32]
     live_count: raw.Atomic[i64]
     live_bytes: raw.Atomic[i64]
     image_lo: raw.Atomic[u64]
     image_hi: raw.Atomic[u64]
 }
 
-var Rt: RtWords = RtWords(state: raw.Atomic[u64].New(0), counting: raw.Atomic[u32].New(0), live_count: raw.Atomic[i64].New(0),
-    live_bytes: raw.Atomic[i64].New(0), image_lo: raw.Atomic[u64].New(0), image_hi: raw.Atomic[u64].New(0))
+var Rt: RtWords = RtWords(state: raw.Atomic[u64].New(0), counting: raw.Atomic[u32].New(0), lazy: raw.Atomic[u32].New(0),
+    live_count: raw.Atomic[i64].New(0), live_bytes: raw.Atomic[i64].New(0), image_lo: raw.Atomic[u64].New(0),
+    image_hi: raw.Atomic[u64].New(0))
 
 const StateBytes: int = 65536
 
@@ -78,16 +80,14 @@ export R(): *RtState {
     }
 }
 
-/// Init maps the state page and records sp (Start steps before 2). false
-/// when the page cannot be had.
-/// O(1): one mapping, kept until exit.
-export Init(sp: *u8): bool {
+// AllocStatePage maps and initializes a fresh RtState page without publishing it.
+AllocStatePage(sp: *u8): *RtState {
     if SizeOf[RtState]() > StateBytes {
-        return false
+        return raw.Null[RtState]()
     }
     p := sys.Reserve(StateBytes, 65536)
     if raw.IsNull(p) || !sys.Commit(p, StateBytes) {
-        return false
+        return raw.Null[RtState]()
     }
     (lo, hi) := sys.ImageBounds(sp)
     // Edge: written once, before any task or fault (FaultSite reads them).
@@ -98,10 +98,58 @@ export Init(sp: *u8): bool {
         (*st).init_sp = sp
         (*st).exe_name = ""
         (*st).func_table = FuncTable()
-        // Edge: the page's fields are written before its address is published;
-        // R() loads the address after this store.
-        Rt.state.Store(u64(raw.Addr(p)))
+        return st
     }
+}
+
+// EnsureState returns R(), initializing RtState and its heap lazily once when
+// called in a sans-runtime library where Start/StartLibrary never ran.
+EnsureState(): *RtState {
+    st := R()
+    if !raw.IsNull(st) {
+        return st
+    }
+    return LazyInit()
+}
+
+LazyInit(): *RtState {
+    // Edge: seq_cst Cas admits one lazy initializer before Rt.state is stored.
+    if Rt.lazy.Cas(0, 1) {
+        st := AllocStatePage(raw.Null[u8]())
+        if raw.IsNull(st) {
+            // Edge: release error status 3 if RtState mapping fails so waiters exit.
+            Rt.lazy.Store(3)
+            sys.FatalExit(101)
+        }
+        InitHeapOn(st, false)
+        // Edge: heap and state fields are written before Rt.state is published.
+        Rt.state.Store(u64(raw.Addr(st)))
+        // Edge: release ready status 2 after Rt.state publish.
+        Rt.lazy.Store(2)
+        return st
+    }
+    // Edge: waits for the single initializer's Store(2) or Store(3) after Rt.state.
+    for Rt.lazy.Load() == 1 && raw.IsNull(R()) {
+        sys.ThreadYield()
+    }
+    st := R()
+    if raw.IsNull(st) {
+        sys.FatalExit(101)
+    }
+    return st
+}
+
+/// Init maps the state page and records sp (Start steps before 2). false
+/// when the page cannot be had.
+/// O(1): one mapping, kept until exit.
+export Init(sp: *u8): bool {
+    st := AllocStatePage(sp)
+    if raw.IsNull(st) {
+        return false
+    }
+    // Edge: the page's fields are written before its address is published;
+    // R() loads the address after this store.
+    Rt.state.Store(u64(raw.Addr(st)))
     return true
 }
 

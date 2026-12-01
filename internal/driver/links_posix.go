@@ -32,7 +32,8 @@ func (w *world) nativeInstances(j *nativeJob, env mono.Env, opt *mono.Options, b
 	var ds []*diag.Diagnostic
 	collect := func() {
 		if ie := source.Guard("instances of "+j.mainMod, source.Span{}, func() {
-			insts, ds = mono.Collect(env, w.fromCRoots(w.buildRoots(j.mainMod, j.pkg, j.allFuncs, j.gro), j.lib != nil), *opt)
+			noRt := j.lib != nil && j.lib.noRuntime
+			insts, ds = mono.Collect(env, w.fromCRoots(w.buildRootsWith(j.mainMod, j.pkg, j.allFuncs, j.gro, noRt), j.lib != nil, noRt), *opt)
 		}); ie != nil {
 			ds = []*diag.Diagnostic{diag.FromInternal(ie)}
 		}

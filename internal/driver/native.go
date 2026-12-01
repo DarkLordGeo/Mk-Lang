@@ -50,9 +50,10 @@ type binTarget struct {
 	// script as an absolute path, "" for none (free.go). subsystem is its
 	// subsystem: "", "console" or, on x86_64-windows, "windows".
 	cpu, script, subsystem string
-	// kind and abi are its pkg.Bin kind and abi: "" builds an
-	// executable, "dynamic" or "static" a library (libout.go).
-	kind, abi string
+	// kind, abi and runtime are its pkg.Bin fields: "" builds an
+	// executable, "dynamic" or "static" a library, and "none" omits the
+	// Mk tasks/scheduler runtime (libout.go).
+	kind, abi, runtime string
 }
 
 // bins lists the build's executables in name order: the bins
@@ -69,7 +70,7 @@ func (s *Session) bins() ([]binTarget, error) {
 		for _, bin := range s.pkgMan.Bins {
 			for _, m := range s.pkgB.mods {
 				if m.dir == bin.Root {
-					bt := binTarget{name: bin.Name, mod: m, cpu: bin.CPU, subsystem: bin.Subsystem, kind: bin.Kind, abi: bin.ABI}
+					bt := binTarget{name: bin.Name, mod: m, cpu: bin.CPU, subsystem: bin.Subsystem, kind: bin.Kind, abi: bin.ABI, runtime: bin.Runtime}
 					if bin.LinkScript != "" {
 						bt.script = filepath.Join(s.root.dir, filepath.FromSlash(bin.LinkScript))
 					}
@@ -564,6 +565,10 @@ func (w *world) native(j nativeJob) (string, []*diag.Diagnostic) {
 	if isFree(w.cfg.Target) {
 		if fd := w.freeTaskUses(insts); len(fd) > 0 {
 			return "", fd // never codegen's missing-runtime-entry ICE
+		}
+	} else if j.lib != nil && j.lib.noRuntime && insts.UsesTasks() {
+		if fd := w.noRuntimeTaskUses(j.name, insts); len(fd) > 0 {
+			return "", fd
 		}
 	}
 	if nb := w.noBody(insts); len(nb) > 0 {

@@ -30,8 +30,11 @@ test "RT-HeapClasses RT-F9-HeapClassCount the 32 classes follow the rule of 3.8"
     Assert(Classes.Len() == 32)
     Assert(Classes[31] == SmallMax)
     var hs: HeapState = HeapState(lock: raw.Atomic[u32].New(0), segs: raw.Null[SegHeader](),
-        lists: [raw.Null[PageMeta](); 32], mags: raw.Null[Mag](), empty: 0, over: raw.Atomic[u32].New(0),
+        lists: [raw.Null[PageMeta](); 32], mags: raw.Null[Mag](),
+        delayed: raw.Atomic[uint].New(0), empty: 0, over: raw.Atomic[u32].New(0),
         idle_head: raw.Null[SegHeader](), idle_tail: raw.Null[SegHeader](), spare: raw.Atomic[int].New(0))
+    Assert(SizeOf[PageMeta]() == 64)
+    Assert(SizeOf[SegHeader]() <= HeaderCommit)
     Assert(hs.lists.Len() == 32)
     // A power-of-two class is aligned to its size; every align up to 4 KiB
     // is honoured.
@@ -221,8 +224,8 @@ test "RT-Heap-SmallClassOf the fast path's class equals ClassIndex for every sma
 // page. Each block releases the segment at its end.
 MtCache(): HeapState {
     return HeapState(lock: raw.Atomic[u32].New(0), segs: raw.Null[SegHeader](), lists: [raw.Null[PageMeta](); 32],
-        mags: raw.Null[Mag](), empty: 0, over: raw.Atomic[u32].New(0), idle_head: raw.Null[SegHeader](),
-        idle_tail: raw.Null[SegHeader](), spare: raw.Atomic[int].New(0))
+        mags: raw.Null[Mag](), delayed: raw.Atomic[uint].New(0), empty: 0, over: raw.Atomic[u32].New(0),
+        idle_head: raw.Null[SegHeader](), idle_tail: raw.Null[SegHeader](), spare: raw.Atomic[int].New(0))
 }
 
 // MtRelease releases a private cache's one segment, whose blocks are not
@@ -557,4 +560,68 @@ test "RT-HeapHugeBudget a huge block reserves spare only while the budget lasts,
         Assert((*hs).spare.Load() == total * (HugeSpare - 1))
         (*hs).spare.Store(before)
     }
+}
+
+test "RT-HeapXThread-StateTag FreeRemote CAS freelist queues once on hs.delayed, drains LIFO, and reclaims empty pages" {
+    var hs := MtCache()
+    var p0: [8]*u8 = [raw.Null[u8](); 8]
+    var p1: [8]*u8 = [raw.Null[u8](); 8]
+    for k in 0..8 {
+        p0[k] = SmallAlloc(raw.OfMut(mut hs), 31)
+        Assert(!raw.IsNull(p0[k]))
+    }
+    for k in 0..8 {
+        p1[k] = SmallAlloc(raw.OfMut(mut hs), 31)
+        Assert(!raw.IsNull(p1[k]))
+    }
+    h0 := HeaderOf(p0[0], 16)
+    h1 := HeaderOf(p1[0], 16)
+    unsafe "private cache segments are live until MtRelease" {
+        m0 := raw.Of(&(*h0).pages[Trunc[int]((raw.Addr(p0[0]) - (*h0).base) >> 16)])
+        m1 := raw.Of(&(*h1).pages[Trunc[int]((raw.Addr(p1[0]) - (*h1).base) >> 16)])
+        // Edge: relaxed Load checks initial DelayUse tag on both fresh pages.
+        Assert(((*m0).xthread_free.LoadOrd(0) & DelayMask) == DelayUse)
+        // Edge: relaxed Load verifies hs.delayed starts empty.
+        Assert(hs.delayed.LoadOrd(0) == 0)
+
+        // First FreeRemote transitions DelayUse -> DelayNone and schedules m0 once.
+        FreeRemote(raw.OfMut(mut hs), m0, p0[0])
+        // Edge: acquire Load observes published DelayNone tag on m0.
+        Assert(((*m0).xthread_free.LoadOrd(1) & DelayMask) == DelayNone)
+        // Edge: acquire Load sees m0 at the head of hs.delayed.
+        Assert(hs.delayed.LoadOrd(1) == raw.Addr(m0))
+
+        // Remaining frees on m0 chain lock-free onto xthread_free without duplicating hs.delayed.
+        for k in 1..8 {
+            FreeRemote(raw.OfMut(mut hs), m0, p0[k])
+        }
+        // Edge: relaxed Load confirms m0 remained at head once per drain cycle.
+        Assert(hs.delayed.LoadOrd(0) == raw.Addr(m0))
+        Assert(raw.IsNull((*m0).xnext))
+        Assert((*m0).used == 8)
+        Assert(!PageCanFree(m0))
+
+        // Global delayed drain steals LIFO chain, resets DelayUse, and reclaims empty m0
+        // back to its segment because m1 still holds hs.lists[31].
+        DrainGlobalDelayed(raw.OfMut(mut hs))
+        // Edge: relaxed Load confirms hs.delayed was emptied and DelayUse restored.
+        Assert(hs.delayed.LoadOrd(0) == 0)
+        // Edge: relaxed Load confirms DelayUse after DrainGlobalDelayed reset.
+        Assert(((*m0).xthread_free.LoadOrd(0) & DelayMask) == DelayUse)
+        Assert((*m0).class == 0)
+        Assert((*m1).used == 8)
+
+        // Remote-freeing 7 blocks of m1 and draining hands them back in LIFO order p1[6..0].
+        for k in 0..7 {
+            FreeRemote(raw.OfMut(mut hs), m1, p1[k])
+        }
+        DrainGlobalDelayed(raw.OfMut(mut hs))
+        // Edge: relaxed Load confirms DelayUse restored on m1 after drain.
+        Assert(((*m1).xthread_free.LoadOrd(0) & DelayMask) == DelayUse)
+        for k in 0..7 {
+            q := SmallAlloc(raw.OfMut(mut hs), 31)
+            Assert(raw.Same(q, p1[6 - k]))
+        }
+    }
+    MtRelease(hs.segs)
 }

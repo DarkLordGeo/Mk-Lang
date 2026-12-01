@@ -55,6 +55,10 @@ var runtimeRoots = []types.Key{
 // (rootsFor; gro marks a general-regs-only bin). Sorted by kind then key, so
 // the list depends on the source tree only.
 func (w *world) buildRoots(mainMod string, pkg []*modNode, allFuncs, gro bool) []mono.Root {
+	return w.buildRootsWith(mainMod, pkg, allFuncs, gro, false)
+}
+
+func (w *world) buildRootsWith(mainMod string, pkg []*modNode, allFuncs, gro, noRuntime bool) []mono.Root {
 	var roots []mono.Root
 	if id := w.mainEntry(mainMod); id != types.NoItem {
 		roots = append(roots, mono.Root{Kind: mono.RootMain, Item: id})
@@ -82,7 +86,7 @@ func (w *world) buildRoots(mainMod string, pkg []*modNode, allFuncs, gro bool) [
 	for _, id := range exports {
 		roots = append(roots, mono.Root{Kind: mono.RootExport, Item: id})
 	}
-	for _, k := range rootsFor(w.cfg.Target, gro) {
+	for _, k := range rootsForRuntime(w.cfg.Target, gro, noRuntime) {
 		if id, ok := w.items.ByKey(k); ok {
 			roots = append(roots, mono.Root{Kind: mono.RootRuntime, Item: id})
 		}

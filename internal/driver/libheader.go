@@ -174,7 +174,7 @@ func (c *cForm) byValueOrder() []types.ItemID {
 // comment. dllimport marks a DLL's data exports (exportVar); elfShared
 // (a .so) adds, when it has data exports, the note that a host reaches
 // them through the GOT (they are protected).
-func (w *world) libHeader(name string, exports, vars []types.ItemID, dllimport, elfShared bool) string {
+func (w *world) libHeader(name string, exports, vars []types.ItemID, dllimport, elfShared, noRuntime bool) string {
 	c := newCForm(w)
 	var decls []cExport
 	for _, id := range exports {
@@ -230,25 +230,27 @@ func (w *world) libHeader(name string, exports, vars []types.ItemID, dllimport, 
 		}
 		b.WriteString("};\n\n")
 	}
-	// The runtime's options and entries.
-	id := cIdent(name)
-	opts := strings.ToUpper(id[:1]) + id[1:] + "MkOptions"
-	start, stop := codegen.LibEntryNames(id)
-	fmt.Fprintf(&b, "/* The options of %s: carriers, 0 for the default (MK_CARRIERS or the\n", start)
-	b.WriteString("   processor count); stack_reserve, each carrier's system stack in bytes, 0 for 8 MiB,\n")
-	b.WriteString("   at least 256 KiB (a smaller value is raised to it), and 8 MiB above 1 GiB. */\n")
-	fmt.Fprintf(&b, "typedef struct %s {\n    uint32_t carriers;\n    uint64_t stack_reserve;\n} %s;\n\n", opts, opts)
-	b.WriteString("/* Starts the library's runtime before its first call (which otherwise starts it\n")
-	b.WriteString("   with the defaults); options may be NULL. 0, or 1 when it already runs with\n")
-	b.WriteString("   other options, or 2 after a stop. Safe from any thread; it waits for a stop in\n")
-	b.WriteString("   progress to end. */\n")
-	fmt.Fprintf(&b, "int32_t %s(const %s *options);\n\n", start, opts)
-	b.WriteString("/* Stops the runtime when no call into the library is running: its threads end\n")
-	b.WriteString("   and are joined, and its fault handler is removed. 0, or 1 while a call runs (nothing\n")
-	b.WriteString("   stops). A stop before any start does nothing and answers 0. A call into the library\n")
-	b.WriteString("   during a stop waits for a stop in progress to end, and goes on when it was refused.\n")
-	b.WriteString("   A call into the library after a stop is a panic (code 16). */\n")
-	fmt.Fprintf(&b, "int32_t %s(void);\n\n", stop)
+	// The runtime's options and entries, omitted for runtime: "none" libraries.
+	if !noRuntime {
+		id := cIdent(name)
+		opts := strings.ToUpper(id[:1]) + id[1:] + "MkOptions"
+		start, stop := codegen.LibEntryNames(id)
+		fmt.Fprintf(&b, "/* The options of %s: carriers, 0 for the default (MK_CARRIERS or the\n", start)
+		b.WriteString("   processor count); stack_reserve, each carrier's system stack in bytes, 0 for 8 MiB,\n")
+		b.WriteString("   at least 256 KiB (a smaller value is raised to it), and 8 MiB above 1 GiB. */\n")
+		fmt.Fprintf(&b, "typedef struct %s {\n    uint32_t carriers;\n    uint64_t stack_reserve;\n} %s;\n\n", opts, opts)
+		b.WriteString("/* Starts the library's runtime before its first call (which otherwise starts it\n")
+		b.WriteString("   with the defaults); options may be NULL. 0, or 1 when it already runs with\n")
+		b.WriteString("   other options, or 2 after a stop. Safe from any thread; it waits for a stop in\n")
+		b.WriteString("   progress to end. */\n")
+		fmt.Fprintf(&b, "int32_t %s(const %s *options);\n\n", start, opts)
+		b.WriteString("/* Stops the runtime when no call into the library is running: its threads end\n")
+		b.WriteString("   and are joined, and its fault handler is removed. 0, or 1 while a call runs (nothing\n")
+		b.WriteString("   stops). A stop before any start does nothing and answers 0. A call into the library\n")
+		b.WriteString("   during a stop waits for a stop in progress to end, and goes on when it was refused.\n")
+		b.WriteString("   A call into the library after a stop is a panic (code 16). */\n")
+		fmt.Fprintf(&b, "int32_t %s(void);\n\n", stop)
+	}
 	for _, e := range decls {
 		if e.decl == "" {
 			fmt.Fprintf(&b, "/* %s: no C form across the library boundary (E1109); not declared. */\n\n", e.name)

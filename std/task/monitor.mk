@@ -298,6 +298,7 @@ StandInMain(p: *u8) {
         CarrierStack(c)
         StandInRun(c)
         FlushSlots(c, int((*c).slot_count))
+        rt.AbandonCarrier(int((*c).index))
         rt.UnbindCarrierThread(int((*c).index))
         rt.ClearSysStack(int((*c).index))
         k := int((*c).stand_in) - 1

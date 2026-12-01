@@ -140,6 +140,9 @@ TrimSpare(c: *Carrier) {
             }
         }
     }
+    unsafe "c is the calling thread's carrier" {
+        rt.FlushCarrier(int((*c).index))
+    }
     _ = rt.TrimHeap()
 }
 

@@ -55,6 +55,8 @@ export struct Bin {
     export kind: str
     /// The library's ABI number for its soname and version node; "" is "1".
     export abi: str
+    /// "" (the Mk runtime) or "none" (a sans-runtime C-ABI library).
+    export runtime: str
 }
 
 /// A dependency on another package: exactly one of path (a directory relative to the manifest

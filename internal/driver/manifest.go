@@ -87,10 +87,10 @@ type Manifest struct {
 
 // Bin is one pkg.Bin. LinkScript and CPU are its link_script and cpu fields: ""
 // when the manifest's std.pkg has no such field yet (free.go). Subsystem is
-// "console" (or "") or "windows". Kind and ABI are the library outputs: "" (an
-// executable), "dynamic" or "static", and the ABI number ("" is "1");
-// libout.go gives them meaning.
-type Bin struct{ Name, Root, LinkScript, CPU, Subsystem, Kind, ABI string }
+// "console" (or "") or "windows". Kind, ABI and Runtime are the library outputs:
+// "" (an executable), "dynamic" or "static", the ABI number ("" is "1"), and
+// "" (the Mk runtime) or "none" (sans-runtime C-ABI); libout.go gives them meaning.
+type Bin struct{ Name, Root, LinkScript, CPU, Subsystem, Kind, ABI, Runtime string }
 
 // TargetSel is one pkg.Select: the module directories of one OS.
 type TargetSel struct {
@@ -630,6 +630,18 @@ func (d *manDecoder) pkg(c cview, t types.TypeID) {
 					bin.ABI = d.str(e, fo)
 					if a := bin.ABI; a != "" && strings.Trim(a, "0123456789") != "" {
 						d.fail(p+".abi", "invalid", "`%s.abi` is %q; it must be \"\" (meaning \"1\") or a decimal number", p, a)
+					}
+				}
+				if fo, ok := d.hasField(bt, "runtime"); ok {
+					bin.Runtime = d.str(e, fo)
+					switch bin.Runtime {
+					case "":
+					case "none":
+						if bin.Kind == "" {
+							d.fail(p+".runtime", "invalid", "`%s.runtime` is \"none\", which only a \"dynamic\" or \"static\" library takes", p)
+						}
+					default:
+						d.fail(p+".runtime", "invalid", "`%s.runtime` is %q; it must be \"\" (the Mk runtime) or \"none\" (a sans-runtime library)", p, bin.Runtime)
 					}
 				}
 				m.Bins = append(m.Bins, bin)
