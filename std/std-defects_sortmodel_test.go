@@ -10,27 +10,29 @@ package std
 // The Go model of std.core's Slice.Sort (std/core/core_sort.mk): Go's
 // pdqsort_func, copied from the Go 1.27 source (sort/zsortfunc.go, BSD-style
 // licence, the Go Authors) with lessSwap made generic, plus what the Mk sort
-// takes from Rust's ipnsort (core::slice::sort::unstable and shared): the
-// branch-free cyclic Lomuto partition for an element of at most
-// PdqLomutoBytes (32) bytes, for a range whose pivot sample did not read
-// increasing and for the partition of the elements equal to the pivot;
-// and, for an element of 1 to 8 bytes, median3_rec's pseudo-median, its
-// samples centred (mkMed3Rec), for a range of 64 or more whose ninther
-// sample read neither increasing nor decreasing, and leaves of up to
-// PdqSmallMax (16) elements sorted by the sort9 or sort13 network and an
-// insertion sort of the rest, a whole slice that short skipping a network
-// its sorted prefix spans or leaves two or fewer after. The model makes
-// the same calls of less in the same order and leaves the same
-// permutation, so a test compares Mk's permutation and comparison count
-// with it exactly. Its insertion sorts swap where Mk's shift a held
-// element: the same calls of less on the same values, and the same result.
+// takes from Rust's ipnsort (core::slice::sort::unstable and shared) and
+// Edelkamp & Weiß's BlockQuicksort: the branch-free cyclic Lomuto partition
+// for an element of at most PdqLomutoBytes (8) bytes (when the pivot sample
+// did not read increasing, plus the equal partition), branchless cyclic block
+// partitioning (64-element offset buffers) for larger elements, increasing
+// non-already-partitioned ranges, and large-element equal partitions; and, for
+// an element of 1 to 8 bytes, median3_rec's pseudo-median, its samples
+// centred (mkMed3Rec), for a range of 64 or more whose ninther sample read
+// neither increasing nor decreasing, and leaves of up to PdqSmallMax (16)
+// elements sorted by the sort9 or sort13 network and an insertion sort of the
+// rest, a whole slice that short skipping a network its sorted prefix spans or
+// leaves two or fewer after. The model makes the same calls of less in the same
+// order and leaves the same permutation, so a test compares Mk's permutation
+// and comparison count with it exactly. Its insertion sorts swap where Mk's
+// shift a held element: the same calls of less on the same values, and the same
+// result.
 
 import (
 	"math/bits"
 )
 
 // mkSortSlice is the data the model sorts: s ordered by less; lomuto when
-// the Mk element is at most 32 bytes, small when it is 1 to 8.
+// the Mk element is at most 8 bytes, small when it is 1 to 8.
 type mkSortSlice[T any] struct {
 	s      []T
 	less   func(a, b *T) bool
@@ -44,7 +46,7 @@ func (d mkSortSlice[T]) Swap(i, j int)      { d.s[i], d.s[j] = d.s[j], d.s[i] }
 // mkSortModel sorts s as Mk's Slice.Sort does for an element of elemBytes
 // bytes.
 func mkSortModel[T any](s []T, elemBytes int, less func(a, b *T) bool) {
-	d := mkSortSlice[T]{s: s, less: less, lomuto: elemBytes <= 32, small: elemBytes > 0 && elemBytes <= 8}
+	d := mkSortSlice[T]{s: s, less: less, lomuto: elemBytes <= 8, small: elemBytes > 0 && elemBytes <= 8}
 	if d.small && len(s) <= mkSmallMax {
 		// Mk's Slice.Sort: a whole short slice goes to PdqSmall with the
 		// length of its sorted prefix.
@@ -361,8 +363,10 @@ func mkPdqsort[T any](data mkSortSlice[T], a, b, limit int) {
 // Moves elements in data[a:b] around, so that data[i]<p and data[j]>=p for i<newpivot and j>newpivot.
 // On return, data[newpivot] = p
 //
-// The Mk sort takes the Lomuto partition only when the pivot sample did not
-// read increasing: an increasing range keeps Go's partition.
+// The Mk sort takes the Lomuto partition for elements up to PdqLomutoBytes (8)
+// when the pivot sample did not read increasing; increasing ranges and larger
+// elements scan the outer prefix/suffix (detecting already-partitioned ranges)
+// and partition the interior branchlessly with mkPartitionBlock.
 func mkPartition[T any](data mkSortSlice[T], a, b, pivot int, increasing bool) (newpivot int, alreadyPartitioned bool) {
 	if data.lomuto && !increasing {
 		return mkPartitionLomuto(data, a, b, pivot, false), false
@@ -380,49 +384,144 @@ func mkPartition[T any](data mkSortSlice[T], a, b, pivot int, increasing bool) (
 		data.Swap(j, a)
 		return j, true
 	}
+	if i == j {
+		data.Swap(i-1, a)
+		return i - 1, false
+	}
 	data.Swap(i, j)
 	i++
 	j--
 
-	for {
-		for i <= j && data.Less(i, a) {
-			i++
-		}
-		for i <= j && !data.Less(j, a) {
-			j--
-		}
-		if i > j {
-			break
-		}
-		data.Swap(i, j)
-		i++
-		j--
+	split := i
+	if i <= j {
+		split = mkPartitionBlock(data, a, i, j+1, false)
 	}
-	data.Swap(j, a)
-	return j, false
+	data.Swap(split-1, a)
+	return split - 1, false
 }
 
-// partitionEqual_func partitions data[a:b] into elements equal to data[pivot] followed by elements greater than data[pivot].
-// It assumed that data[a:b] does not contain elements smaller than the data[pivot].
-func mkPartitionEqual[T any](data mkSortSlice[T], a, b, pivot int) (newpivot int) {
-	data.Swap(a, pivot)
-	i, j := a+1, b-1 // i and j are inclusive of the elements remaining to be partitioned
+const mkBlock = 64
 
+// mkPartitionBlock mirrors PdqPartitionBlock: branchless cyclic block
+// partitioning over data[l0:r0] around pivot data[p].
+func mkPartitionBlock[T any](data mkSortSlice[T], p, l0, r0 int, neg bool) int {
+	if l0 == r0 {
+		return l0
+	}
+	var offL [mkBlock]uint8
+	var offR [mkBlock]uint8
+	l, r := l0, r0
+	numL, numR := 0, 0
+	startL, startR := 0, 0
+	lenL, lenR := 0, 0
 	for {
-		for i <= j && !data.Less(a, i) {
-			i++
-		}
-		for i <= j && data.Less(a, j) {
-			j--
-		}
-		if i > j {
+		unscanned := (r - lenR) - (l + lenL)
+		if unscanned == 0 {
 			break
 		}
-		data.Swap(i, j)
-		i++
-		j--
+		if numL == 0 && numR == 0 {
+			if unscanned < 2*mkBlock {
+				lenL = unscanned / 2
+				lenR = unscanned - lenL
+			} else {
+				lenL = mkBlock
+				lenR = mkBlock
+			}
+		} else if numL == 0 {
+			lenL = min(unscanned, mkBlock)
+		} else {
+			lenR = min(unscanned, mkBlock)
+		}
+		if numL == 0 && lenL > 0 {
+			startL = 0
+			for k := range lenL {
+				var rightSide bool
+				if neg {
+					rightSide = data.Less(p, l+k)
+				} else {
+					rightSide = !data.Less(l+k, p)
+				}
+				offL[numL] = uint8(k)
+				if rightSide {
+					numL++
+				}
+			}
+		}
+		if numR == 0 && lenR > 0 {
+			startR = 0
+			for k := range lenR {
+				var leftSide bool
+				if neg {
+					leftSide = !data.Less(p, r-1-k)
+				} else {
+					leftSide = data.Less(r-1-k, p)
+				}
+				offR[numR] = uint8(k)
+				if leftSide {
+					numR++
+				}
+			}
+		}
+		if numL > 0 && numR > 0 {
+			num := min(numL, numR)
+			firstL := l + int(offL[startL])
+			firstR := (r - 1) - int(offR[startR])
+			tmp := data.s[firstL]
+			data.s[firstL] = data.s[firstR]
+			prevR := firstR
+			for t := 1; t < num; t++ {
+				curL := l + int(offL[startL+t])
+				curR := (r - 1) - int(offR[startR+t])
+				data.s[prevR] = data.s[curL]
+				data.s[curL] = data.s[curR]
+				prevR = curR
+			}
+			data.s[prevR] = tmp
+			numL -= num
+			numR -= num
+			startL += num
+			startR += num
+		}
+		if numL == 0 {
+			l += lenL
+			lenL = 0
+		}
+		if numR == 0 {
+			r -= lenR
+			lenR = 0
+		}
 	}
-	return i
+	if numL > 0 {
+		pos := r - 1
+		for idx := startL + numL - 1; idx >= startL; idx-- {
+			off := int(offL[idx])
+			if l+off != pos {
+				data.Swap(l+off, pos)
+			}
+			pos--
+		}
+		return pos + 1
+	}
+	if numR > 0 {
+		pos := l
+		for idx := startR + numR - 1; idx >= startR; idx-- {
+			off := int(offR[idx])
+			ri := r - 1 - off
+			if ri != pos {
+				data.Swap(ri, pos)
+			}
+			pos++
+		}
+		return pos
+	}
+	return l
+}
+
+// mkPartitionEqual partitions data[a:b] into elements equal to data[pivot]
+// followed by elements greater than data[pivot].
+func mkPartitionEqual[T any](data mkSortSlice[T], a, b, pivot int) (newpivot int) {
+	data.Swap(a, pivot)
+	return mkPartitionBlock(data, a, a+1, b, true)
 }
 
 // partialInsertionSort_func partially sorts a slice, returns true if the slice is sorted at the end.

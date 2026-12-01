@@ -17,5 +17,7 @@ func TestE0608_FnValue(t *testing.T) {
 		{"other parameter", two + "Run() {\n\tTake(Second)\n}\n", "E0608@13:7"},
 		{"typed binding", two + "Run() {\n\tf: fn(a: &i32, b: &i32): &i32 from a = Second\n\tTake(f)\n}\n", "E0608@13:41"},
 		{"other shape is E0301", two + "Third(a: &i32): &i32 {\n\treturn a\n}\n\nRun() {\n\tTake(Third)\n}\n", "E0301@17:7"},
+		{"record field pending fn", "struct Holder {\n\ttable: (pick: fn(&i32): str)\n}\n\nAdapt(x: &i32): str {\n\treturn \"ok\"\n}\n\nMake(): Holder {\n\treturn Holder(table: (pick: Adapt))\n}\n", ""},
+		{"record field widened error", "error ErrA\nerror ErrB\nstruct Wrap {\n\tr: (e: ErrA|ErrB)\n}\n\nMake(): Wrap {\n\treturn Wrap(r: (e: ErrA))\n}\n", ""},
 	})
 }

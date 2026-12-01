@@ -9,11 +9,11 @@
 package std
 
 // TestStdDefects_SortElementSizes checks Slice.Sort against its Go model
-// (mkSortModel) for elements on both sides of PdqLomutoBytes: 32 bytes (the
-// Lomuto partition) and 40 bytes (Go's Hoare partition), on random keys
-// with many ties and with few, at dev and release, comparing the number of
-// less calls and the permutation exactly; TestSortSmallElementsMatchModel
-// does the same for elements of 1 to 8 bytes, PdqSmall's path.
+// (mkSortModel) for 32-byte and 40-byte elements (both over PdqLomutoBytes,
+// taking PdqPartitionBlock / PdqPartitionEqual), on random keys with many ties
+// and with few, at dev and release, comparing the number of less calls and the
+// permutation exactly; TestSortSmallElementsMatchModel does the same for
+// elements of 1 to 8 bytes (at most PdqLomutoBytes, PdqSmall's path).
 
 import (
 	"fmt"

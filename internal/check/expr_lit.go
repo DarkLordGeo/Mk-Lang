@@ -297,21 +297,28 @@ func (u *unit) recordLit(e *ast.RecordLit, want types.TypeID) types.TypeID {
 				w = x.Type
 			}
 		}
+		var val ast.Expr
 		var t types.TypeID
 		if f.Value != nil {
+			val = f.Value
 			t = u.expr(f.Value, w)
 		} else {
 			u.punAt = f.Name
+			val = f.Name
 			t = u.expr(f.Name, w)
 			u.punAt = nil
 		}
-		if f.Value != nil {
-			u.scopeEscapes(f.Value, t)
-		} else {
-			u.scopeEscapes(f.Name, t)
-		}
+		u.scopeEscapes(val, t)
 		if t == types.Poison {
 			poison = true
+		} else if w != types.NoType && w != types.Poison && !u.assignable(w, t) {
+			// Preserve conversions u.expr accepted for the field (error widening
+			// or fn-flow subsumption) so the enclosing record matches want.
+			if u.widens(w, t) {
+				t = w
+			} else if wt, gt := u.tab.Get(w), u.tab.Get(t); wt.Kind == types.KFn && gt.Kind == types.KFn && types.SameFnShape(wt.Fn, gt.Fn) {
+				t = w
+			}
 		}
 		fs = appendField(fs, f.Name.Name, t)
 	}

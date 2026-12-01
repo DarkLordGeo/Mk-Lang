@@ -3104,8 +3104,8 @@ A method of an interface, an inherent function of a named struct or enum
 export Method.Doc(&self): str
 ```
 
-The method's or function's doc comment: the `///` lines directly above
-it, empty when there are none. Compile time only.
+The method's or function's doc comment: the /// lines directly above it,
+empty when there are none. Compile time only.
 
 ### `Method.Flows`
 
@@ -3167,9 +3167,8 @@ only.
 export Method.Result(&self): Type
 ```
 
-The result type with its error set: a Fallible for E!T, the Void type
-(TypeKind.Void) when there is no result. On a generic method it is E0901.
-Compile time only.
+The result type with its error set: a Fallible for E!T, the Void type when
+there is no result. On a generic method it is E0901. Compile time only.
 
 ### `Method.Signature`
 
@@ -4480,7 +4479,7 @@ or unresolved const arguments fail with E0901. Compile time only.
 export Type.Doc(&self): str
 ```
 
-The declared type's doc comment: the `///` lines directly above it, empty
+The declared type's doc comment: the /// lines directly above it, empty
 when there are none or for an unnamed type. Opaque is E0906. Compile time
 only.
 
@@ -4666,7 +4665,7 @@ none when it overflows `i64` or could not be resolved. Compile time only.
 export Variant.Doc(&self): str
 ```
 
-The variant's doc comment: the `///` lines directly above it, empty when
+The variant's doc comment: the /// lines directly above it, empty when
 there are none. Compile time only.
 
 ### `Variant.Fields`

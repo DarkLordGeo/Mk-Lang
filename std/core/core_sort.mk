@@ -8,7 +8,7 @@
 //
 // How: Sort is Go's pdqsort_func (Go 1.27, zsortfunc.go): ninther pivots,
 // pattern breaking with a xorshift seeded by the length, heapsort after too
-// many bad pivots; with four parts of Rust's ipnsort (core::slice::sort):
+// many bad pivots; with ipnsort / BlockQuicksort components:
 // - an element of 1 to 8 bytes sorts a range of up to PdqSmallMax by the
 //   sort13 or sort9 network and an insertion sort of the rest (PdqSmall),
 //   whose compare-and-swaps feed no branch, and a whole slice that short
@@ -21,11 +21,15 @@
 // - an element of at most PdqLomutoBytes is partitioned by the branch-free
 //   cyclic Lomuto partition (partition_lomuto_branchless_cyclic), whose
 //   comparisons feed no branch, so random keys cost no mispredictions,
-//   unless its pivot sample reads increasing; such a range, and a larger
-//   element, take Go's Hoare partition, which moves fewer bytes and leaves
-//   an ordered range in order;
-// - the elements equal to the pivot are split off by the same Lomuto
-//   partition, for an element of at most PdqLomutoBytes.
+//   unless its pivot sample reads increasing;
+// - an increasing range or an element larger than PdqLomutoBytes takes
+//   Hoare's edge scan (leaving an already-partitioned range in order and
+//   detecting it) followed by Edelkamp & Weiß's branchless cyclic block
+//   partitioning (PdqPartitionBlock) using two 64-element raw.Select offset
+//   buffers;
+// - the elements equal to the pivot are split off by Lomuto for elements
+//   of at most PdqLomutoBytes and by PdqPartitionBlock with neg=true for
+//   larger elements.
 // The insertion sorts hold one element out and shift (Go's swap per step
 // makes the same calls of less and the same order). Unstable, in place,
 // deterministic: std's tests hold it to a Go model
@@ -47,11 +51,11 @@
 // but the slice itself is a permutation of its input between two calls only
 // while no value is held out of it: during an insertion sort's shift
 // (PdqInsertFrom: Sort's leaves, StableSort's base runs and second buffer,
-// DriftSort's small sorts), the Lomuto partition (an element of at most 32
-// bytes), a merge through StableSort's cache, and DriftSort's partitions
-// and merges through its scratch (mem_drift.mk), a slot keeps a stale copy
-// until the move that fills it, so a less that reads the slice through a
-// capture may see one value twice and another not at all.
+// DriftSort's small sorts), the Lomuto or cyclic block partition, a merge
+// through StableSort's cache, and DriftSort's partitions and merges through
+// its scratch (mem_drift.mk), a slot keeps a stale copy until the move that
+// fills it, so a less that reads the slice through a capture may see one
+// value twice and another not at all.
 //
 // Search's unsafe block only reads, and rests on its loop's invariant
 // rather than on a check: i + n <= Len() whatever less answers, so each
@@ -77,11 +81,13 @@ const PdqShortestShifting = 50
 // PdqMedRecLen is the shortest range PdqMed3Rec picks the pivot of
 // (ipnsort's PSEUDO_MEDIAN_REC_THRESHOLD).
 const PdqMedRecLen = 64
-// PdqLomutoBytes is the largest element the Lomuto partition moves: two
-// moves per element where Hoare's makes one per misplaced pair, so a large
-// element keeps Hoare's. Rust's ipnsort takes up to 96 bytes; 32 is a
-// guess, measured only at 8 bytes (u64).
-const PdqLomutoBytes = 32
+// PdqLomutoBytes is the largest element the single-sided Lomuto partition
+// moves: two moves per element where BlockQuicksort's cyclic block
+// partition moves only misplaced elements; elements larger than 8 bytes
+// (and increasing ranges) take PdqPartitionBlock.
+const PdqLomutoBytes = 8
+// PdqBlock is the block width of PdqPartitionBlock's offset buffers.
+const PdqBlock = 64
 
 /// Sorts the elements by less, in place; equal elements may change order.
 /// O(n log n) in the worst case, and the same result on every run; it
@@ -148,15 +154,7 @@ PdqBreakPatterns[T](s: mut []T, a: int, b: int) {
 // insertionSort_func, a swap per step, makes the same calls of less and
 // leaves the same order.
 PdqInsertion[T](s: mut []T, a: int, b: int, const less: fn(&T, &T): bool) {
-    if b - a < 2 {
-        return
-    }
-    if a < 0 || b > s.Len() {
-        raw.Fail(2, "sort: insertion range out of bounds")
-    }
-    unsafe "0 <= a < a + 2 <= b <= s.Len() (checked above): the b - a elements at p + a are s[a..b], initialized, as PdqInsertFrom needs" {
-        PdqInsertFrom(raw.Offset(raw.DataMut(s), a), 1, b - a, less)
-    }
+    PdqSmallRange(s, a, b, 1, false, less)
 }
 
 // PdqInsertFrom insertion sorts the n elements at p, whose first k are
@@ -199,6 +197,12 @@ PdqSmallFast[T](): bool {
 // the sorted prefix (ipnsort's small_sort_network sorts each half of a range
 // of up to 32 so).
 PdqSmall[T](s: mut []T, a: int, b: int, k0: int, const less: fn(&T, &T): bool) {
+    PdqSmallRange(s, a, b, k0, true, less)
+}
+
+// PdqSmallRange sorts s[a..b] (whose first k0 >= 1 elements are sorted)
+// with the sort13/sort9 networks when net is true, followed by PdqInsertFrom.
+PdqSmallRange[T](s: mut []T, a: int, b: int, k0: int, const net: bool, const less: fn(&T, &T): bool) {
     n := b - a
     if n < 2 {
         return
@@ -209,15 +213,17 @@ PdqSmall[T](s: mut []T, a: int, b: int, k0: int, const less: fn(&T, &T): bool) {
     unsafe "0 <= a < a + 2 <= b <= s.Len() and k0 >= 1 (checked above): the n = b - a elements at p are s[a..b], initialized; sort13 runs only when n >= 13 and sort9 when n >= 9, and PdqInsertFrom gets k >= 1" {
         p := raw.Offset(raw.DataMut(s), a)
         var k := k0
-        if n >= 13 {
-            if k < 13 && n - k > 2 {
-                PdqSort13(p, less)
-                k = 13
-            }
-        } else if n >= 9 {
-            if k < 9 && n - k > 2 {
-                PdqSort9(p, less)
-                k = 9
+        if net {
+            if n >= 13 {
+                if k < 13 && n - k > 2 {
+                    PdqSort13(p, less)
+                    k = 13
+                }
+            } else if n >= 9 {
+                if k < 9 && n - k > 2 {
+                    PdqSort9(p, less)
+                    k = 9
+                }
             }
         }
         PdqInsertFrom(p, k, n, less)
@@ -492,14 +498,12 @@ PdqPartialInsertion[T](s: mut []T, a: int, b: int, const less: fn(&T, &T): bool)
     return false
 }
 
-// PdqPartition is Go's partition_func; alreadyPartitioned is set when no
-// element moved. An element of at most PdqLomutoBytes goes to
-// PdqPartitionLomuto, which never reports already partitioned, unless
-// increasing (the pivot sample's hint 1): the cyclic Lomuto rotates the
-// part not less than the pivot by one, so on a nearly sorted range the
-// next PdqPartialInsertion would shift that element across the range and
-// fail, about 3 times Go's comparisons at 100 swaps in 10^6; Go's
-// Hoare partition leaves an ordered range in order and says so.
+// PdqPartition partitions s[a..b] around s[pivot] and sets already when no
+// element moved. Elements of at most PdqLomutoBytes take PdqPartitionLomuto
+// unless increasing (its rotation would defeat PdqPartialInsertion on nearly
+// sorted input). Increasing ranges and elements larger than PdqLomutoBytes
+// scan the outer prefix/suffix (detecting already-partitioned ranges) and
+// partition the interior branchlessly with PdqPartitionBlock.
 PdqPartition[T](s: mut []T, a: int, b: int, pivot: int, increasing: bool, already: mut bool, const less: fn(&T, &T): bool): int {
     if SizeOf[T]() <= PdqLomutoBytes && !increasing {
         *already = false
@@ -519,26 +523,154 @@ PdqPartition[T](s: mut []T, a: int, b: int, pivot: int, increasing: bool, alread
         *already = true
         return j
     }
+    if i == j {
+        SwapAt(s, i - 1, a)
+        *already = false
+        return i - 1
+    }
     SwapAt(s, i, j)
     i += 1
     j -= 1
-    for {
-        for i <= j && less(&s[i], &s[a]) {
-            i += 1
-        }
-        for i <= j && !less(&s[j], &s[a]) {
-            j -= 1
-        }
-        if i > j {
-            break
-        }
-        SwapAt(s, i, j)
-        i += 1
-        j -= 1
+    var split := i
+    if i <= j {
+        split = PdqPartitionBlock(s, a, i, j + 1, false, less)
     }
-    SwapAt(s, j, a)
+    SwapAt(s, split - 1, a)
     *already = false
-    return j
+    return split - 1
+}
+
+// PdqPartitionBlock partitions s[l0..r0] around the pivot at s[p] using
+// branchless cyclic block partitioning (64-element raw.Select offset
+// buffers), returning split in l0..=r0 such that elements before split
+// belong left and elements from split belong right. With neg false, left
+// is less(x, pivot); with neg true, left is !less(pivot, x).
+PdqPartitionBlock[T](s: mut []T, p: int, l0: int, r0: int, const neg: bool, const less: fn(&T, &T): bool): int {
+    if p < 0 || p >= s.Len() || l0 < 0 || l0 > r0 || r0 > s.Len() || (p >= l0 && p < r0) {
+        raw.Fail(2, "sort: partition block range out of bounds")
+    }
+    if l0 == r0 {
+        return l0
+    }
+    var off_l: [PdqBlock]u8 = [0; PdqBlock]
+    var off_r: [PdqBlock]u8 = [0; PdqBlock]
+    unsafe "0 <= p < s.Len(), 0 <= l0 < r0 <= s.Len(), and p is outside l0..r0 (checked above): pv aliases no slot in l0..r0; every block [l, l + len_l) and [r - len_r, r) stays disjoint inside l0..r0, cyclic swaps move distinct initialized slots once each, and tail compaction swaps in-range slots of [l, r)" {
+        base := raw.DataMut(s)
+        pv := raw.Offset(base, p)
+        var l := l0
+        var r := r0
+        var num_l := 0
+        var num_r := 0
+        var start_l := 0
+        var start_r := 0
+        var len_l := 0
+        var len_r := 0
+        for {
+            unscanned := (r - len_r) - (l + len_l)
+            if unscanned == 0 {
+                break
+            }
+            if num_l == 0 && num_r == 0 {
+                if unscanned < 2 * PdqBlock {
+                    len_l = unscanned / 2
+                    len_r = unscanned - len_l
+                } else {
+                    len_l = PdqBlock
+                    len_r = PdqBlock
+                }
+            } else if num_l == 0 {
+                len_l = if unscanned < PdqBlock { unscanned } else { PdqBlock }
+            } else {
+                len_r = if unscanned < PdqBlock { unscanned } else { PdqBlock }
+            }
+            if num_l == 0 && len_l > 0 {
+                start_l = 0
+                lp := raw.Offset(base, l)
+                for k in 0..len_l {
+                    ep := raw.Offset(lp, k)
+                    right_side := if neg { less(&*pv, &*ep) } else { !less(&*ep, &*pv) }
+                    off_l[num_l] = Trunc[u8](k)
+                    num_l += raw.Select(right_side, 1, 0)
+                }
+            }
+            if num_r == 0 && len_r > 0 {
+                start_r = 0
+                rp := raw.Offset(base, r - 1)
+                for k in 0..len_r {
+                    ep := raw.Offset(rp, -k)
+                    left_side := if neg { !less(&*pv, &*ep) } else { less(&*ep, &*pv) }
+                    off_r[num_r] = Trunc[u8](k)
+                    num_r += raw.Select(left_side, 1, 0)
+                }
+            }
+            if num_l > 0 && num_r > 0 {
+                num := if num_l < num_r { num_l } else { num_r }
+                l_base := raw.Offset(base, l)
+                r_base := raw.Offset(base, r - 1)
+                first_l := raw.Offset(l_base, Cast[int](off_l[start_l]))
+                first_r := raw.Offset(r_base, -Cast[int](off_r[start_r]))
+                tmp := raw.Read(first_l)
+                raw.Write(first_l, raw.Read(first_r))
+                var prev_r := first_r
+                for t in 1..num {
+                    cur_l := raw.Offset(l_base, Cast[int](off_l[start_l + t]))
+                    cur_r := raw.Offset(r_base, -Cast[int](off_r[start_r + t]))
+                    raw.Write(prev_r, raw.Read(cur_l))
+                    raw.Write(cur_l, raw.Read(cur_r))
+                    prev_r = cur_r
+                }
+                raw.Write(prev_r, tmp)
+                num_l -= num
+                num_r -= num
+                start_l += num
+                start_r += num
+            }
+            if num_l == 0 {
+                l += len_l
+                len_l = 0
+            }
+            if num_r == 0 {
+                r -= len_r
+                len_r = 0
+            }
+        }
+        if num_l > 0 {
+            var pos := r - 1
+            var idx := start_l + num_l - 1
+            for idx >= start_l {
+                off := Cast[int](off_l[idx])
+                if l + off != pos {
+                    lp := raw.Offset(base, l + off)
+                    pp := raw.Offset(base, pos)
+                    t := raw.Read(lp)
+                    raw.Write(lp, raw.Read(pp))
+                    raw.Write(pp, t)
+                }
+                pos -= 1
+                idx -= 1
+            }
+            return pos + 1
+        }
+        if num_r > 0 {
+            var pos := l
+            var idx := start_r + num_r - 1
+            for idx >= start_r {
+                off := Cast[int](off_r[idx])
+                ri := r - 1 - off
+                if ri != pos {
+                    rp := raw.Offset(base, ri)
+                    pp := raw.Offset(base, pos)
+                    t := raw.Read(rp)
+                    raw.Write(rp, raw.Read(pp))
+                    raw.Write(pp, t)
+                }
+                pos += 1
+                idx -= 1
+            }
+            return pos
+        }
+        return l
+    }
 }
 
 // PdqPartitionLomuto puts s[pivot] at a, then partitions s[a + 1..b] in
@@ -583,23 +715,7 @@ PdqPartitionLomuto[T](s: mut []T, a: int, b: int, pivot: int, const neg: bool, c
 
 PdqPartitionEqual[T](s: mut []T, a: int, b: int, pivot: int, const less: fn(&T, &T): bool): int {
     SwapAt(s, a, pivot)
-    var i := a + 1
-    var j := b - 1
-    for {
-        for i <= j && !less(&s[a], &s[i]) {
-            i += 1
-        }
-        for i <= j && less(&s[a], &s[j]) {
-            j -= 1
-        }
-        if i > j {
-            break
-        }
-        SwapAt(s, i, j)
-        i += 1
-        j -= 1
-    }
-    return i
+    return PdqPartitionBlock(s, a, a + 1, b, true, less)
 }
 
 Pdq[T](s: mut []T, a0: int, b0: int, limit0: int, const less: fn(&T, &T): bool) {

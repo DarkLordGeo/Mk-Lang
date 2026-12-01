@@ -165,7 +165,7 @@ impl TsElem for TsB9 {
     }
 }
 
-// 16 bytes: the largest key, an id; sentinels have ids -1 to -8.
+// 16 bytes, over PdqLomutoBytes: block partitions; sentinels have ids -1 to -8.
 struct TsP16 {
     k: int
     id: int
@@ -194,7 +194,7 @@ impl TsElem for TsP16 {
     }
 }
 
-// 40 bytes, over PdqLomutoBytes: Hoare's partitions; three words derived
+// 40 bytes, over PdqLomutoBytes: block partitions; three words derived
 // from the key and id.
 struct TsP40 {
     k: int

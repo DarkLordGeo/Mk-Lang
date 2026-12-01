@@ -85,9 +85,9 @@ export Directive(doc: str, key: str): ?str from doc
 
 - Flows: The result borrows from doc.
 
-Extracts the trimmed remainder of the first line in `doc` starting with
-`key:` (after optional ASCII spaces or tabs), or `none` if absent. O(doc);
-allocates nothing.
+Finds the first line of `doc` whose trimmed content begins with `key:` and
+returns the trimmed remainder after `:` as a view of `doc`, or `none`.
+O(doc.Len()); allocates nothing.
 
 ### `IsKeyword`
 
@@ -95,7 +95,8 @@ allocates nothing.
 export IsKeyword(w: str): bool
 ```
 
-Whether `w` is a reserved keyword in Mk.
+Reports whether `w` is an Mk keyword or contextual keyword (`from`,
+`into`, `ends`, `fuel`, `packed`, `self`, `result`, `fields`).
 
 ### `Pascal`
 
@@ -103,10 +104,12 @@ Whether `w` is a reserved keyword in Mk.
 export Pascal(a: &Arena, name: str): OutOfMemory!str from a
 ```
 
-- Errors: OutOfMemory
 - Flows: The result borrows from a.
+- Errors: OutOfMemory
 
-Converts `snake_case` to `PascalCase` in `a`. O(name).
+Converts a `snake_case` or `kebab-case` name to `PascalCase` in arena `a`
+(`http_server` -> `HttpServer`, `content-type` -> `ContentType`). O(n) in
+`name.Len()`.
 
 ### `SafeIdent`
 
@@ -114,11 +117,13 @@ Converts `snake_case` to `PascalCase` in `a`. O(name).
 export SafeIdent(a: &Arena, name: str): OutOfMemory!str from a
 ```
 
-- Errors: OutOfMemory
 - Flows: The result borrows from a.
+- Errors: OutOfMemory
 
-Returns a safe Mk identifier for `name` in `a`, appending `_` if
-`IsKeyword(name)` is true. O(name).
+Returns a valid non-keyword Mk identifier derived from `name` in arena
+`a`: replaces non-identifier bytes with `_`, prefixes `_` if `name` starts
+with a digit, turns `""` or `"_"` into `"__"`, and appends `_` when the
+result is a keyword. O(n) in `name.Len()`.
 
 ### `Snake`
 
@@ -126,10 +131,11 @@ Returns a safe Mk identifier for `name` in `a`, appending `_` if
 export Snake(a: &Arena, name: str): OutOfMemory!str from a
 ```
 
-- Errors: OutOfMemory
 - Flows: The result borrows from a.
+- Errors: OutOfMemory
 
-Converts a CamelCase/PascalCase identifier (preserving uppercase acronyms) to
-`snake_case` in `a`. O(name).
+Converts an identifier or name to snake_case in arena `a` (`HTTPServer`
+-> `http_server`, `UserID` -> `user_id`, `content-type` -> `content_type`).
+O(n) in `name.Len()`.
 
 <!-- api:end -->

@@ -11777,8 +11777,8 @@ This table lists the importable modules and the names each one exports. The [lib
 | `std.cli` | `Args Error` |
 | `std.codegen` | `Snake Pascal IsKeyword SafeIdent Directive` |
 | `std.log` | `Logger Level Sink Stderr Stdout ToFile` |
-| `std.dyn`, `std.derive` | Generators: `dyn.Of`, `derive.Eq`, `derive.Hash`, `derive.Format` |
-| `std.dyn` | `Ref` |
+| `std.dyn`, `std.derive` | Generators: `dyn.Of`, `dyn.OfShared`, `derive.Eq`, `derive.Hash`, `derive.Format` |
+| `std.dyn` | `Ref SharedRef` |
 | `std.dyn.erased` | `Key` |
 | `std.sim` | `Sim Op Fault NetFaults Recorder Replayer` |
 | `std.db.sqlite` | `Open Db Stmt Error` |
@@ -13516,10 +13516,14 @@ codegen.Directive(doc: str, key: str): ?str from doc
 
 // std.dyn
 dyn.Of(g: mut Gen, i: Type)
+dyn.OfShared(g: mut Gen, i: Type)
 Ref.Of[T](x: mut T): Ref from x
 Ref.Mut[T](mut self): mut T from self
 Ref.Get[T](&self): &T from self
 Ref.Is[T](&self): bool
+SharedRef.Of[T: Share](x: &T): SharedRef from x
+SharedRef.Get[T](&self): &T from self
+SharedRef.Is[T](&self): bool
 
 // std.dyn.erased
 Key[T](): u64

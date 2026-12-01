@@ -1,6 +1,6 @@
 # std.dyn
 
-`std.dyn` gives you values of an interface: one type that holds any type implementing the interface and calls that type's methods at run time. Mk has no `dyn` type of its own; `gen dyn.Of(I)` writes the type for an interface `I` while your program compiles. Reach for it when a list or a field must hold values of several types behind one interface. When the set of types is fixed, an `enum` with a variant per type is simpler and needs no indirect call. When the code can be generic, a type parameter `T: I` needs none either.
+`std.dyn` gives you values of an interface: one type that holds any type implementing the interface and calls that type's methods at run time. Mk has no `dyn` type of its own; `gen dyn.Of(I)` writes an exclusive value type (`IDyn`) and `gen dyn.OfShared(I)` writes a shared, copyable value type (`IDynShared`) while your program compiles. Reach for it when a list or a field must hold values of several types behind one interface. When the set of types is fixed, an `enum` with a variant per type is simpler and needs no indirect call. When the code can be generic, a type parameter `T: I` needs none either.
 
 [Generators](../reference.md#generators) in the reference explain how a `gen` line works.
 
@@ -12,27 +12,29 @@ import std.dyn
 ## Contents
 
 - [The main pieces](#the-main-pieces)
-- [What gen dyn.Of writes](#what-gen-dynof-writes)
+- [What gen dyn.Of and gen dyn.OfShared write](#what-gen-dynof-and-gen-dynofshared-write)
 - [Ownership and loans](#ownership-and-loans)
 - [Interfaces it refuses](#interfaces-it-refuses)
 - [Cost and safety](#cost-and-safety)
-- [dyn.Ref by hand](#dynref-by-hand)
+- [dyn.Ref and dyn.SharedRef by hand](#dynref-and-dynsharedref-by-hand)
 - [std.dyn.erased](#stddynerased)
-- [Examples](#examples): [a list of shapes](#a-list-of-shapes), [methods that write and fail](#methods-that-write-and-fail), [a Ref by hand](#a-ref-by-hand)
+- [Examples](#examples): [a list of shapes](#a-list-of-shapes), [shared shapes](#shared-shapes), [methods that write and fail](#methods-that-write-and-fail), [a Ref by hand](#a-ref-by-hand)
 - [API](#api)
 
 ## The main pieces
 
 | Task | Use |
 |---|---|
-| Make a value type for interface `I` | `gen dyn.Of(I)`, which declares `IDyn` |
-| Wrap an object as an `IDyn` | `IDyn.Of(x)`, with `x` a `mut T` for some `T: I` |
-| Call a method | `d.M(...)`, as on any `I`: `IDyn` implements `I` |
-| Erase a type by hand | `dyn.Ref.Of(x)` |
-| Get the object back | `Ref.Get[T]()` to read, `Ref.Mut[T]()` to write |
-| Ask which type it was | `Ref.Is[T]()` |
+| Make an exclusive interface type for `I` | `gen dyn.Of(I)`, which declares `IDyn` |
+| Wrap a `mut T` object as an `IDyn` | `IDyn.Of(x)`, with `x` a `mut T` for some `T: I` |
+| Make a shared, copyable type for `&self`-only `I` | `gen dyn.OfShared(I)`, which declares `IDynShared` |
+| Wrap a `&T` object as an `IDynShared` | `IDynShared.Of(x)`, with `x` a `&T` for some `T: I + Share` |
+| Call a method | `d.M(...)`, as on any `I`: `IDyn` and `IDynShared` implement `I` |
+| Erase a type by hand | `dyn.Ref.Of(mut x)` or `dyn.SharedRef.Of(&x)` |
+| Get the object back | `Get[T]()` to read (`Ref` and `SharedRef`), `Ref.Mut[T]()` to write |
+| Ask which type it was | `Ref.Is[T]()` or `SharedRef.Is[T]()` |
 
-## What gen dyn.Of writes
+## What gen dyn.Of and gen dyn.OfShared write
 
 For an interface `Shape`, `gen dyn.Of(Shape)` declares, in the module that holds the `gen` line:
 
@@ -41,7 +43,13 @@ For an interface `Shape`, `gen dyn.Of(Shape)` declares, in the module that holds
 - `impl Shape for ShapeDyn`, one method per method of `Shape`. Each loads its `fn` from the table and calls it. So a `ShapeDyn` passes wherever a `Shape` does, generic code included.
 - `ShapeDyn.AdaptArea[T]` and one such function per method: the functions the table points at. Each gets the `T` back from the `dyn.Ref` and calls `T`'s method.
 
-When `Shape` is exported, `ShapeDyn` and `ShapeDyn.Of` are exported too. The fields `obj` and `table` stay private to the module with the `gen` line, so only that module can reach the `dyn.Ref`, as in `d.obj.Is[T]()`. The output names `dyn.Ref` itself, so it works under any import name, as with `import d = std.dyn` and `gen d.Of(Shape)`. `mk query members` shows what was declared; for the interface in the [first example](#a-list-of-shapes):
+For an `&self`-only interface `Shape`, `gen dyn.OfShared(Shape)` declares the shared counterpart:
+
+- `plain view struct ShapeDynShared`, with `obj: dyn.SharedRef` and `table`, a record of `fn(&dyn.SharedRef, ...)` fields. Because `ShapeDynShared` is `plain view`, it can be copied and passed wherever a `Share` value is needed.
+- `ShapeDynShared.Of[T: Shape + Share](x: &T): ShapeDynShared from x`, which wraps a shared `&T` loan.
+- `ShapeDynShared.AdaptArea[T]` and one `&dyn.SharedRef` adapter per method, plus `impl Shape for ShapeDynShared`.
+
+When `Shape` is exported, `ShapeDyn` / `ShapeDynShared` and `.Of` are exported too. The fields `obj` and `table` stay private to the module with the `gen` line, so only that module can reach the erased handle, as in `d.obj.Is[T]()`. The output names `dyn.Ref` and `dyn.SharedRef` directly, so it works under any import name, as with `import d = std.dyn` and `gen d.Of(Shape)`. `mk query members` shows what was declared; for the interface in the [first example](#a-list-of-shapes):
 
 ```text
 $ mk query members ShapeDyn
@@ -54,25 +62,28 @@ impl Shape
 ```
 
 - A table field is the method's name in snake_case: `ReadAt` is `read_at`, `HTTPGet` is `http_get`. A name that is a keyword, or one of the contextual words `from`, `into`, `ends`, `fuel`, `packed`, `self`, `result` and `fields`, gets `_` after it. For example, `Error` is `error_` and `Result` is `result_`.
-- A method with a `mut self` receiver gets a slot that takes a `mut dyn.Ref`; one with `&self` gets a slot that takes a `&dyn.Ref`. The method's own parameters follow.
+- In `dyn.Of(I)`, a method with a `mut self` receiver gets a slot taking `mut dyn.Ref`, and one with `&self` gets a slot taking `&dyn.Ref`. In `dyn.OfShared(I)`, every method has `&self` and every slot takes `&dyn.SharedRef`. The method's own parameters follow.
 - An adapter's first parameter is `obj`. When a parameter of the method has that name, ignoring case and underscores, it is `obj2` (or `obj3`, and so on), so your parameter names are kept.
 
 ## Ownership and loans
 
-`IDyn.Of(x)` takes an exclusive loan of `x`: the `IDyn` holds it until its last use, and `x` cannot be read or written another way while it lives. `IDyn` is a `view` type, so it is unique: it moves and is never copied ([value kinds](../memory.md#r1-value-kinds)).
+`IDyn.Of(x)` takes an exclusive loan of `x`: the `IDyn` holds it until its last use, and `x` cannot be read or written another way while it lives. `IDyn` is a `mut view` type, so it is unique: it moves and is never copied ([value kinds](../memory.md#r1-value-kinds)).
 
-- An object must outlive every `IDyn` made from it. A list of `IDyn` values in an arena needs its objects in that arena too, or in memory that lives longer: put each with `a.Put(...)`. A local stored into a longer-lived list is E0505.
-- Loop over such a list with `for d in &list`, or with `for d in mut list` when a method takes `mut self`. `for d in list` would copy each element out, which a unique value cannot do (E0409).
-- Once the last use of the `IDyn` has passed, the object is free again.
+`IDynShared.Of(x)` takes a shared loan of `x` (`T: I + Share`): `x` can still be read alongside `IDynShared` (just not mutated while it lives), and because `IDynShared` is a `plain view`, copies of the `IDynShared` share the same shared loan without copying the underlying `x`.
+
+- An object must outlive every `IDyn` or `IDynShared` made from it. A list of interface values in an arena needs its objects in that arena too, or in memory that lives longer: put each with `a.Put(...)`. A local stored into a longer-lived list is E0505.
+- Loop over a list of `IDyn` with `for d in &list`, or with `for d in mut list` when a method takes `mut self`. `for d in list` would copy each element out, which a `mut view` value cannot do (E0409). For `IDynShared`, `for d in &list` or copying elements by value both work.
+- Once the last use of the `IDyn` or `IDynShared` has passed, the object can be mutated again.
 
 ## Interfaces it refuses
 
-`gen dyn.Of(I)` reports E0903 at `I` when the interface cannot be called through an erased object:
+`gen dyn.Of(I)` and `gen dyn.OfShared(I)` report E0903 at `I` when the interface cannot be called through an erased object:
 
 | Refused | Why |
 |---|---|
 | Not an interface | Only an interface has methods to forward |
 | An interface with no method | Nothing to forward |
+| A `mut self` method (`dyn.OfShared` only) | A shared reference cannot take `mut self` |
 | A method that takes `self` by value | It would move the object out of its owner |
 | A method with no receiver | There is no object to call it on |
 | A method with type parameters of its own | A `fn` value needs all its types |
@@ -93,23 +104,37 @@ interface Shape { // <- E0903
 gen dyn.Of(Shape)
 ```
 
+```mk
+// verdict: reject E0903
+import std.dyn
+
+interface Counter { // <- E0903
+    Get(&self): int
+    Inc(mut self) // mut self cannot be called through IDynShared
+}
+
+gen dyn.OfShared(Counter)
+```
+
 ## Cost and safety
 
-A call through an `IDyn` loads one `fn` from the value itself, with no second load through a table pointer, and makes one indirect call. The adapter then compares the stored type key with its own `T`'s: one integer comparison.
+A call through an `IDyn` or `IDynShared` loads one `fn` from the value itself, with no second load through a table pointer, and makes one indirect call. The adapter then compares the stored type key with its own `T`'s: one integer comparison.
 
-That comparison runs on every call. The generated code is ordinary code in your module, with your module's rights. Code there could build an `IDyn` by hand and pair one type's object with another type's function. With the check, such a mistake panics with code 8 ([panic codes](runtime.md#panics)) instead of reading memory as the wrong type. Code written by `gen dyn.Of` never pairs them wrongly.
+That comparison runs on every call. The generated code is ordinary code in your module, with your module's rights. Code there could build an `IDyn` or `IDynShared` by hand and pair one type's object with another type's function. With the check, such a mistake panics with code 8 ([panic codes](runtime.md#panics)) instead of reading memory as the wrong type. Code written by `gen dyn.Of` and `gen dyn.OfShared` never pairs them wrongly.
 
-The code `gen dyn.Of` writes uses layer 0 only ([layers](README.md#1-layers)), so a freestanding program may use it. `std.dyn` allocates nothing at run time.
+The code `gen dyn.Of` and `gen dyn.OfShared` write uses layer 0 only ([layers](README.md#1-layers)), so a freestanding program may use them. `std.dyn` allocates nothing at run time.
 
-## dyn.Ref by hand
+## dyn.Ref and dyn.SharedRef by hand
 
-`dyn.Ref` is the erased object itself: a `mut view struct` holding an address and a type key. `Ref.Of(x)` makes one from a `mut T`, holding `x`'s exclusive loan. `Get[T]` and `Mut[T]` give the object back only as the type it was made from, and panic with code 8 for any other type; `Is[T]` tests first.
+`dyn.Ref` is the exclusive erased handle: a `mut view struct` holding an address (`*u8`) and a type key (`u64`). `Ref.Of(x)` makes one from a `mut T`, holding `x`'s exclusive loan. `Get[T]` and `Mut[T]` give the object back only as the type it was made from, and panic with code 8 for any other type; `Is[T]` tests first.
 
-Use a `Ref` directly to keep a function and its state of any type together, without an interface. The cookbook's [Queue jobs whose states have different types](../cookbook.md#queue-jobs-whose-states-have-different-types) does that.
+`dyn.SharedRef` is the shared counterpart: a `plain view struct` holding a shared `&u8` and a type key. `SharedRef.Of(x)` makes one from a `&T` where `T: Share`, holding `x`'s shared loan so it can be copied and read concurrently; `Get[T]` recovers `&T` under the same key check (panic code 8 on mismatch) and `Is[T]` tests first.
+
+Use a `Ref` or `SharedRef` directly to keep a function and its state of any type together, without an interface. The cookbook's [Queue jobs whose states have different types](../cookbook.md#queue-jobs-whose-states-have-different-types) does that.
 
 ## std.dyn.erased
 
-`std.dyn.erased` holds one function, `Key[T]()`: the `u64` type key a `Ref` stores and compares. The compiler computes it, so it is a constant, different for each distinct type of one program. If two types ever met one key, the compiler stops with an internal error naming both rather than build the program. Most code never calls it; `Ref.Is` is the test to use.
+`std.dyn.erased` holds one function, `Key[T]()`: the `u64` type key a `Ref` or `SharedRef` stores and compares. The compiler computes it, so it is a constant, different for each distinct type of one program. If two types ever met one key, the compiler stops with an internal error naming both rather than build the program. Most code never calls it; `Is[T]` is the test to use.
 
 ## Examples
 
@@ -168,6 +193,58 @@ total: 19
 ```
 
 - `ShapeDyn.Of(sq)` takes `sq`'s loan. With `var sq := Square(...)` on the stack instead, the push is E0505: the list in `sys.arena` would outlive the local.
+
+### Shared shapes
+
+```mk
+// verdict: ok
+import std.dyn
+
+interface Shape {
+    Area(&self): f64
+    Name(&self): str
+}
+
+struct Square {
+    side: f64
+}
+
+impl Shape for Square {
+    Area(&self): f64 { return self.side * self.side }
+    Name(&self): str { return "square" }
+}
+
+struct Rect {
+    w: f64
+    h: f64
+}
+
+impl Shape for Rect {
+    Area(&self): f64 { return self.w * self.h }
+    Name(&self): str { return "rect" }
+}
+
+gen dyn.OfShared(Shape) // ShapeDynShared: copyable plain view for &self methods
+
+SumArea(xs: []ShapeDynShared): f64 {
+    var total := 0.0
+    for s in xs { // ShapeDynShared is plain view: iterating by value copies the handle
+        total += s.Area()
+    }
+    return total
+}
+
+export Main(sys: &System): WriteError!void {
+    sq := Square(side: 3.0)
+    r := Rect(w: 2.0, h: 5.0)
+    s0 := ShapeDynShared.Of(&sq)
+    s0_copy := s0 // shared handles copy cleanly
+    shapes := [s0_copy, ShapeDynShared.Of(&r)]
+    // sq can still be read while the shared handles are live
+    try sys.Print("side={side} area={total}\n", (side: sq.side, total: SumArea(shapes[..])))
+    _ = s0.Name()
+}
+```
 
 ### Methods that write and fail
 
@@ -320,6 +397,27 @@ Runs at compile time, O(methods and their parameters); allocates the
 emitted code in the run's arena. Each call through the output costs
 one key comparison and one indirect call.
 
+### `OfShared`
+
+```
+export OfShared(g: mut Gen, i: Type)
+```
+
+The generator behind `gen dyn.OfShared(I)`: for an `&self`-only
+interface `I`, it writes `IDynShared`, a copyable `plain view struct`
+backed by `dyn.SharedRef` for non-exclusive shared dispatch. For an
+interface `Shape` it emits, in the gen line's module:
+
+- `plain view struct ShapeDynShared`, with `obj: dyn.SharedRef` and
+  `table`, a record with one `fn(&dyn.SharedRef, ...)` field per method;
+- `ShapeDynShared.Of[T: Shape + Share](x: &T): ShapeDynShared from x`,
+  holding `x`'s shared loan;
+- `impl Shape for ShapeDynShared`, forwarding each `&self` method.
+
+When `I` is exported, `ShapeDynShared` and `ShapeDynShared.Of` are too.
+Refused with E0903 for everything `dyn.Of` refuses and also when any
+method takes `mut self`.
+
 ### `Ref`
 
 ```
@@ -374,6 +472,50 @@ export Ref.Of[T](x: mut T): Ref from x
 
 Of erases x's type: the Ref holds x's exclusive loan, so x cannot be
 used another way until the Ref's last use. O(1); allocates nothing.
+
+### `SharedRef`
+
+```
+export plain view struct SharedRef
+```
+
+SharedRef is an object whose type is erased, backed by a shared `&T`
+reference: the object's address and its type's key. It is a `plain view`
+holding a shared loan of a `Share` value, so it can be copied and read
+concurrently without exclusive access.
+
+### `SharedRef.Get`
+
+```
+export SharedRef.Get[T](&self): &T from self
+```
+
+- Flows: The result borrows from self.
+
+Get gives the object back for reading, as the T it was made from. It
+panics (code 8), as Ref.Get does, when the SharedRef was made from
+another type. O(1).
+
+### `SharedRef.Is`
+
+```
+export SharedRef.Is[T](&self): bool
+```
+
+Is reports whether the SharedRef was made from a T, so a caller can test
+before Get. O(1).
+
+### `SharedRef.Of`
+
+```
+export SharedRef.Of[T: Share](x: &T): SharedRef from x
+```
+
+- Flows: The result borrows from x.
+
+Of erases a shared `Share` reference x: the SharedRef holds x's shared
+loan, so x can still be read alongside it but cannot be mutated or
+outlived until the SharedRef's last use. O(1); allocates nothing.
 
 ### Module `std.dyn.erased`
 

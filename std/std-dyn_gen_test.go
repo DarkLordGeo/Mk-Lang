@@ -527,3 +527,175 @@ func TestSTDDYN_ErasedIsSealed(t *testing.T) {
 		})
 	}
 }
+
+const sharedStoreIface = `import std.dyn
+
+export error Missing
+
+export interface ReadStore {
+    Get(&self, key: str): Missing!int
+    Name(&self): str
+    ID(&self): u64
+}
+
+gen dyn.OfShared(ReadStore)
+`
+
+const sharedStoreGolden = `export plain view struct ReadStoreDynShared {
+    obj: dyn.SharedRef
+    table: (
+        get: fn(&dyn.SharedRef, str): Missing!int,
+        name: fn(&dyn.SharedRef): str,
+        id: fn(&dyn.SharedRef): u64
+    )
+}
+
+export ReadStoreDynShared.Of[T: ReadStore + Share](x: &T): ReadStoreDynShared from x {
+    return ReadStoreDynShared(obj: dyn.SharedRef.Of(x), table: (
+        get: ReadStoreDynShared.AdaptGet[T],
+        name: ReadStoreDynShared.AdaptName[T],
+        id: ReadStoreDynShared.AdaptID[T]
+    ))
+}
+
+ReadStoreDynShared.AdaptGet[T: ReadStore](obj: &dyn.SharedRef, key: str): Missing!int {
+    return try obj.Get[T]().Get(key)
+}
+
+ReadStoreDynShared.AdaptName[T: ReadStore](obj: &dyn.SharedRef): str {
+    return obj.Get[T]().Name()
+}
+
+ReadStoreDynShared.AdaptID[T: ReadStore](obj: &dyn.SharedRef): u64 {
+    return obj.Get[T]().ID()
+}
+
+impl ReadStore for ReadStoreDynShared {
+    Get(&self, key: str): Missing!int {
+        f := self.table.get
+        return try f(&self.obj, key)
+    }
+    Name(&self): str {
+        f := self.table.name
+        return f(&self.obj)
+    }
+    ID(&self): u64 {
+        f := self.table.id
+        return f(&self.obj)
+    }
+}
+`
+
+// TestSTDDYN_SharedGolden: gen dyn.OfShared emits plain view struct IDynShared
+// with dyn.SharedRef, T: I + Share constructor, &dyn.SharedRef adapters, and
+// checks cleanly.
+func TestSTDDYN_SharedGolden(t *testing.T) {
+	t.Parallel()
+	out, status, view := dynView(t, sharedStoreIface+"\nexport Main(sys: &System) {\n}\n")
+	if status != 0 {
+		t.Fatalf("mk check: exit %d\n%s", status, out)
+	}
+	if view != sharedStoreGolden {
+		t.Errorf("gen view:\n%s\nwant:\n%s", view, sharedStoreGolden)
+	}
+}
+
+// TestSTDDYN_SharedRefusals: dyn.OfShared refuses mut self methods and all
+// common invalid interfaces with E0903 at I, never E0905.
+func TestSTDDYN_SharedRefusals(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct{ name, decl, msg string }{
+		{"struct", "struct I {\n    x: int\n}", "dyn.OfShared: needs an interface"},
+		{"empty", "interface I {\n}", "the interface has no method"},
+		{"mut-self", "interface I {\n    Get(&self): int\n    Reset(mut self)\n}", "takes mut self"},
+		{"value", "interface I {\n    Close(self)\n}", "takes self by value"},
+		{"static", "interface I {\n    Count(): int\n}", "has no receiver"},
+		{"generic", "interface I {\n    Map[U](&self, u: U): int\n}", "has type parameters"},
+		{"flow", "interface I {\n    Name(&self): str from self\n}", "declares a flow clause"},
+		{"const", "interface I {\n    At(&self, const n: int): int\n}", "has a const parameter"},
+		{"self-param", "interface I {\n    Same(&self, other: &Self): bool\n}", "mentions Self"},
+		{"of", "interface I {\n    Of(&self): int\n}", "is Of, Obj or Table or starts with Adapt"},
+		{"obj", "interface I {\n    Obj(&self): int\n}", "is Of, Obj or Table or starts with Adapt"},
+		{"table", "interface I {\n    Table(&self)\n}", "is Of, Obj or Table or starts with Adapt"},
+		{"adapt", "interface I {\n    AdaptRead(&self): int\n}", "is Of, Obj or Table or starts with Adapt"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			out, _ := dynCheck(t, "import std.dyn\n\n"+c.decl+"\n\ngen dyn.OfShared(I)\n")
+			if got := strings.Join(diagCodes(out), ","); got != "3 E0903" {
+				t.Errorf("want one E0903 at the interface (line 3), got %q\n%s", got, out)
+			}
+			if !strings.Contains(out, c.msg) || !strings.Contains(out, "generator: dyn.OfShared") {
+				t.Errorf("want %q from generator dyn.OfShared\n%s", c.msg, out)
+			}
+			if strings.Contains(out, "E0905") {
+				t.Errorf("dyn.OfShared emitted invalid code:\n%s", out)
+			}
+		})
+	}
+}
+
+// TestSTDDYN_SharedRefLoansAndShare: SharedRef and IDynShared are plain view
+// (copyable, concurrent shared reads, mutating while live is E0504, escape is
+// E0603), private fields are sealed (E0204), and non-Share T is rejected (E0701).
+func TestSTDDYN_SharedRefLoansAndShare(t *testing.T) {
+	t.Parallel()
+	base := `import std.dyn
+
+interface Reader {
+    Read(&self): int
+}
+
+gen dyn.OfShared(Reader)
+
+struct Val {
+    n: int
+}
+
+impl Reader for Val {
+    Read(&self): int {
+        return self.n
+    }
+}
+
+struct NonShareBox {
+    c: Cell[int]
+}
+
+impl Reader for NonShareBox {
+    Read(&self): int {
+        return self.c.Load()
+    }
+}
+`
+	for _, c := range []struct{ name, body, want string }{
+		{"read-p", "Peek(r: &dyn.SharedRef): &u8 {\n    return r.p\n}\n", "E0204"},
+		{"literal", "Forge(p: &u8): dyn.SharedRef {\n    return dyn.SharedRef(p: p, key: 0)\n}\n", "E0204"},
+		{"escape-ref", "Leak(): dyn.SharedRef {\n    x := 1\n    return dyn.SharedRef.Of(&x)\n}\n", "E0603"},
+		{"escape-dyn", "LeakDyn(): ReaderDynShared {\n    v := Val(n: 1)\n    return ReaderDynShared.Of(&v)\n}\n", "E0603"},
+		{"mut-while-live", "Mutate(): int {\n    var v := Val(n: 1)\n    d := ReaderDynShared.Of(&v)\n    v.n += 1\n    return d.Read()\n}\n", "E0502"},
+		{"non-share-ref", "BadRef(b: &NonShareBox): dyn.SharedRef {\n    return dyn.SharedRef.Of(b)\n}\n", "E0701"},
+		{"non-share-dyn", "BadDyn(b: &NonShareBox): ReaderDynShared {\n    return ReaderDynShared.Of(b)\n}\n", "E0701"},
+		{"copy-and-read", "Both(): int {\n    v := Val(n: 7)\n    d1 := ReaderDynShared.Of(&v)\n    d2 := d1\n    return d1.Read() + d2.Read() + v.n\n}\n", ""},
+		{"share-generic", "NeedShare[T: Share](x: T): T {\n    return x\n}\n\nPass(v: &Val): int {\n    d := ReaderDynShared.Of(v)\n    d2 := NeedShare(d)\n    return d2.Read()\n}\n", ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			out, status := dynCheck(t, base+c.body)
+			codes := diagCodes(out)
+			if c.want == "" {
+				if status != 0 || len(codes) != 0 {
+					t.Errorf("want no diagnostic, exit %d\n%s", status, out)
+				}
+				return
+			}
+			found := false
+			for _, code := range codes {
+				found = found || strings.HasSuffix(code, " "+c.want)
+			}
+			if !found {
+				t.Errorf("want %s, got %v\n%s", c.want, codes, out)
+			}
+		})
+	}
+}

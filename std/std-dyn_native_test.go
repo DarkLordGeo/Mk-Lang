@@ -164,3 +164,168 @@ export Main(sys: &System): WriteError!void {
 		})
 	}
 }
+
+// TestSTDDYN_SharedRuns: gen dyn.OfShared dispatches &self methods across
+// multiple implementations (including zero-size types and carrier/fallible
+// results), copies plain-view handles while concurrent reads of the backing
+// values continue, passes through T: I generics, and runs at compile time.
+func TestSTDDYN_SharedRuns(t *testing.T) {
+	t.Parallel()
+	src := `import std.dyn
+
+error BadKey
+
+interface Source {
+    Get(&self, k: int): BadKey!int
+    Tag(&self): str
+}
+
+struct Pair {
+    k: int
+    v: int
+}
+
+impl Source for Pair {
+    Get(&self, k: int): BadKey!int {
+        if k != self.k {
+            fail BadKey
+        }
+        return self.v
+    }
+    Tag(&self): str {
+        return "pair"
+    }
+}
+
+struct Empty {
+}
+
+impl Source for Empty {
+    Get(&self, k: int): BadKey!int {
+        return k + 100
+    }
+    Tag(&self): str {
+        return "empty"
+    }
+}
+
+gen dyn.OfShared(Source)
+
+ReadAny[T: Source](s: &T, k: int): int {
+    return s.Get(k) else { -1 }
+}
+
+SumTags(xs: []SourceDynShared): int {
+    var total := 0
+    for s in xs {
+        total += s.Tag().Len()
+    }
+    return total
+}
+
+EvalCheck(): int {
+    p := Pair(k: 3, v: 42)
+    e := Empty()
+    s1 := SourceDynShared.Of(&p)
+    s2 := s1
+    s3 := SourceDynShared.Of(&e)
+    r := dyn.SharedRef.Of(&p)
+    var ok := 0
+    if r.Is[Pair]() && !r.Is[Empty]() {
+        ok = r.Get[Pair]().v
+    }
+    arr := [s1, s2, s3]
+    return ReadAny(&s2, 3) + ReadAny(&s2, 4) + ReadAny(&s3, 5) + SumTags(arr[..]) + ok
+}
+
+const EvalVal = EvalCheck()
+
+export Main(sys: &System): WriteError!void {
+    var out := sys.Stdout()
+    p := Pair(k: 3, v: 42)
+    e := Empty()
+    s1 := SourceDynShared.Of(&p)
+    s2 := s1
+    s3 := SourceDynShared.Of(&e)
+    r := dyn.SharedRef.Of(&p)
+    nat := EvalCheck()
+    ev := EvalVal
+    is_p := s1.obj.Is[Pair]()
+    is_e := r.Is[Empty]()
+    side := p.v
+    arr := [s1, s2, s3]
+    tags := SumTags(arr[..])
+    try Print(mut out, "{nat} {ev} {is_p} {is_e} {side} {tags}\n", (nat, ev, is_p, is_e, side, tags))
+}
+`
+	for _, flags := range [][]string{nil, {"--release"}} {
+		name := "dev"
+		if flags != nil {
+			name = "release"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			// EvalCheck: 42 + (-1) + 105 + (4 + 4 + 5) + 42 = 201; tags = 13.
+			dynRun(t, src, 0, "201 201 true false 42 13\n", "", flags...)
+		})
+	}
+}
+
+// TestSTDDYN_SharedForgedMixPanics: pairing an object's SharedRef with another
+// type's table panics with code 8 in dev and release.
+func TestSTDDYN_SharedForgedMixPanics(t *testing.T) {
+	t.Parallel()
+	src := `import std.dyn
+
+interface Ping {
+    Val(&self): int
+}
+
+struct A {
+    x: int
+}
+
+impl Ping for A {
+    Val(&self): int {
+        return self.x
+    }
+}
+
+struct B {
+    x: int
+}
+
+impl Ping for B {
+    Val(&self): int {
+        return self.x + 1
+    }
+}
+
+gen dyn.OfShared(Ping)
+
+Forge(a: &A, b: &B): int {
+    da := PingDynShared.Of(a)
+    bad := PingDynShared(obj: dyn.SharedRef.Of(b), table: da.table)
+    return bad.Val()
+}
+
+export Main(sys: &System): WriteError!void {
+    var out := sys.Stdout()
+    a := A(x: 1)
+    b := B(x: 2)
+    try out.Str("start\n")
+    k := Forge(&a, &b)
+    try Print(mut out, "unreachable {k}\n", (k: k))
+}
+`
+	for _, flags := range [][]string{nil, {"--release"}} {
+		name := "dev"
+		if flags != nil {
+			name = "release"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dynRun(t, src, 101, "start\n", "dyn: an erased object recovered as a type it was not made from", flags...)
+		})
+	}
+}

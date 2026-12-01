@@ -2,13 +2,14 @@
 // product, so a program that wants interface values over many types gets
 // them without a language feature.
 //
-// What: Of, the gen function behind `gen dyn.Of(I)`, and its text helpers
-// (Refusal, FoldMatch, Slot, Join).
+// What: Of and OfShared, the gen functions behind `gen dyn.Of(I)` and
+// `gen dyn.OfShared(I)`, and their text helpers (Refusal, FoldMatch, Slot,
+// Join).
 //
 // How: it runs at compile time only; the code it emits uses the lowest layer
 // of std alone, so a freestanding program may use it. Soundness rests on
-// ref.mk: a Ref gives its object back only as the type it was made from, so
-// a forged table can only panic.
+// ref.mk: Ref and SharedRef give an object back only as the type they were
+// made from, so a forged table can only panic.
 //
 // For an interface I, gen dyn.Of(I) emits, in the gen line's module:
 // - mut view struct IDyn { obj: dyn.Ref, table: (one fn field per method of
@@ -23,19 +24,27 @@
 //   from the dyn.Ref (checked against T's key) and calls T's M;
 // - impl I for IDyn, one forwarding method per method of I, each a load of
 //   its field and one indirect call.
+//
+// For an &self-only interface I, gen dyn.OfShared(I) emits:
+// - plain view struct IDynShared { obj: dyn.SharedRef, table: (...) };
+// - IDynShared.Of[T: I + Share](x: &T): IDynShared from x;
+// - per method M, IDynShared.Adapt<M>[T: I], taking &dyn.SharedRef;
+// - impl I for IDynShared.
+//
 // The adapter's object parameter (obj) and the forwarding method's fn local
 // (f) take a digit (obj2, f2) when a parameter of the method folds to them.
-// When I is exported, IDyn and IDyn.Of are exported; the adapters stay
-// private. dyn.Ref is a literal name naming this module's own export: it
-// comes out resolved, so the gen line's module needs no import for it, and
-// it survives a cache load of std.dyn (an import binding of a quote does
-// not).
+// When I is exported, IDyn / IDynShared and Of are exported; the adapters
+// stay private. dyn.Ref and dyn.SharedRef are literal names naming this
+// module's own exports: they come out resolved, so the gen line's module
+// needs no import for them, and they survive a cache load of std.dyn (an
+// import binding of a quote does not).
 //
 // Refused with E0903 at I (Gen.FailOn): anything but an interface, an
-// interface with no method, and a method with a by-value or no receiver,
-// type parameters of its own, a flow clause, a const parameter, Self in a
-// parameter or the result, or a name that folds (E0206) to a member the
-// output already declares: Of, Obj, Table, or one starting with Adapt.
+// interface with no method, a mut self method (for dyn.OfShared), and a
+// method with a by-value or no receiver, type parameters of its own, a flow
+// clause, a const parameter, Self in a parameter or the result, or a name
+// that folds (E0206) to a member the output already declares: Of, Obj,
+// Table, or one starting with Adapt.
 //
 // The text helpers below call Must on the run's arena: its pages come from
 // the evaluator, which never refuses one (it charges the bytes as fuel, so a
@@ -71,23 +80,46 @@ import std.codegen
 /// emitted code in the run's arena. Each call through the output costs
 /// one key comparison and one indirect call.
 export Of(g: mut Gen, i: Type) {
+    EmitDyn(g, i, false)
+}
+
+/// The generator behind `gen dyn.OfShared(I)`: for an `&self`-only
+/// interface `I`, it writes `IDynShared`, a copyable `plain view struct`
+/// backed by `dyn.SharedRef` for non-exclusive shared dispatch. For an
+/// interface `Shape` it emits, in the gen line's module:
+///
+/// - `plain view struct ShapeDynShared`, with `obj: dyn.SharedRef` and
+///   `table`, a record with one `fn(&dyn.SharedRef, ...)` field per method;
+/// - `ShapeDynShared.Of[T: Shape + Share](x: &T): ShapeDynShared from x`,
+///   holding `x`'s shared loan;
+/// - `impl Shape for ShapeDynShared`, forwarding each `&self` method.
+///
+/// When `I` is exported, `ShapeDynShared` and `ShapeDynShared.Of` are too.
+/// Refused with E0903 for everything `dyn.Of` refuses and also when any
+/// method takes `mut self`.
+export OfShared(g: mut Gen, i: Type) {
+    EmitDyn(g, i, true)
+}
+
+EmitDyn(g: mut Gen, i: Type, shared: bool) {
     if i.Kind() != TypeKind.Interface {
-        g.FailOn(i, "dyn.Of: needs an interface")
+        g.FailOn(i, if shared { "dyn.OfShared: needs an interface" } else { "dyn.Of: needs an interface" })
         return
     }
     ms := i.Methods()
     if ms.Len() == 0 {
-        g.FailOn(i, "dyn.Of: the interface has no method to forward")
+        g.FailOn(i, if shared { "dyn.OfShared: the interface has no method to forward" } else { "dyn.Of: the interface has no method to forward" })
         return
     }
     for m in ms {
-        why := Refusal(m)
+        why := Refusal(m, !shared)
         if why.Len() > 0 {
             g.FailOn(i, why)
             return
         }
     }
-    name := g.Ident(Join(&*g, i.Text(), "Dyn"))
+    suffix := if shared { "DynShared" } else { "Dyn" }
+    name := g.Ident(Join(&*g, i.Text(), suffix))
     // table is the record type of the fn fields and init its value; both
     // are built as Code, one `slot: ...` per method joined by commas.
     var table := quote {}
@@ -109,18 +141,12 @@ export Of(g: mut Gen, i: Type) {
         // obj is the adapter's first parameter and recv how it recovers the
         // T; recvp is the forwarding method's receiver and pass the call's
         // arguments, its object first; slot_ty is the fn type's parameters.
-        var obj := quote { $o: &dyn.Ref }
-        var recv := quote { $o.Get[T]() }
-        var recvp := quote { &self }
-        var pass := quote { &self.obj }
-        var slot_ty := quote { &dyn.Ref }
-        if m.Receiver() == Receiver.Mut {
-            obj = quote { $o: mut dyn.Ref }
-            recv = quote { $o.Mut[T]() }
-            recvp = quote { mut self }
-            pass = quote { mut self.obj }
-            slot_ty = quote { mut dyn.Ref }
-        }
+        is_mut := !shared && m.Receiver() == Receiver.Mut
+        var obj := if shared { quote { $o: &dyn.SharedRef } } else if is_mut { quote { $o: mut dyn.Ref } } else { quote { $o: &dyn.Ref } }
+        var recv := if is_mut { quote { $o.Mut[T]() } } else { quote { $o.Get[T]() } }
+        var recvp := if is_mut { quote { mut self } } else { quote { &self } }
+        var pass := if is_mut { quote { mut self.obj } } else { quote { &self.obj } }
+        var slot_ty := if shared { quote { &dyn.SharedRef } } else if is_mut { quote { mut dyn.Ref } } else { quote { &dyn.Ref } }
         var params := quote {}
         var args := quote {}
         var first := true
@@ -176,8 +202,33 @@ export Of(g: mut Gen, i: Type) {
             $init
         }
     }
-    if i.Exported() {
-        g.Emit(quote {
+    var head := g.Block()
+    if shared {
+        if i.Exported() {
+            head.Add(quote {
+                export plain view struct $name {
+                    obj: dyn.SharedRef
+                    table: ($table)
+                }
+
+                export $name.Of[T: $(i.Name()) + Share](x: &T): $name from x {
+                    return $name(obj: dyn.SharedRef.Of(x), table: ($init))
+                }
+            })
+        } else {
+            head.Add(quote {
+                plain view struct $name {
+                    obj: dyn.SharedRef
+                    table: ($table)
+                }
+
+                $name.Of[T: $(i.Name()) + Share](x: &T): $name from x {
+                    return $name(obj: dyn.SharedRef.Of(x), table: ($init))
+                }
+            })
+        }
+    } else if i.Exported() {
+        head.Add(quote {
             export mut view struct $name {
                 obj: dyn.Ref
                 table: ($table)
@@ -186,24 +237,21 @@ export Of(g: mut Gen, i: Type) {
             export $name.Of[T: $(i.Name())](x: mut T): $name from x {
                 return $name(obj: dyn.Ref.Of(x), table: ($init))
             }
+        })
+    } else {
+        head.Add(quote {
+            mut view struct $name {
+                obj: dyn.Ref
+                table: ($table)
+            }
 
-            $adapters
-
-            impl $(i.Name()) for $name {
-                $forwards
+            $name.Of[T: $(i.Name())](x: mut T): $name from x {
+                return $name(obj: dyn.Ref.Of(x), table: ($init))
             }
         })
-        return
     }
     g.Emit(quote {
-        mut view struct $name {
-            obj: dyn.Ref
-            table: ($table)
-        }
-
-        $name.Of[T: $(i.Name())](x: mut T): $name from x {
-            return $name(obj: dyn.Ref.Of(x), table: ($init))
-        }
+        $head
 
         $adapters
 
@@ -214,34 +262,37 @@ export Of(g: mut Gen, i: Type) {
 }
 
 // Refusal is why m cannot be forwarded through an erased object, or "".
-Refusal(m: Method): str {
+Refusal(m: Method, allow_mut: bool): str {
     r := m.Receiver()
     if r == Receiver.Value {
-        return "dyn.Of: a method takes self by value, which would move the object out of its owner"
+        return "a method takes self by value, which would move the object out of its owner"
     }
     if r == Receiver.Static {
-        return "dyn.Of: a method has no receiver, so there is no object to dispatch on"
+        return "a method has no receiver, so there is no object to dispatch on"
+    }
+    if !allow_mut && r == Receiver.Mut {
+        return "dyn.OfShared: a method takes mut self, which a shared reference cannot call"
     }
     if m.Generic() {
-        return "dyn.Of: a method has type parameters, and a fn value needs all of its types"
+        return "a method has type parameters, and a fn value needs all of its types"
     }
     if m.HasFlows() {
-        return "dyn.Of: a method declares a flow clause, which cannot be stated over the erased object"
+        return "a method declares a flow clause, which cannot be stated over the erased object"
     }
     n := m.Name()
     if FoldMatch(n, "of", true) || FoldMatch(n, "obj", true) || FoldMatch(n, "table", true) || FoldMatch(n, "adapt", false) {
-        return "dyn.Of: a method's name, ignoring case and underscores, is Of, Obj or Table or starts with Adapt, which the generated type already uses (E0206)"
+        return "a method's name, ignoring case and underscores, is Of, Obj or Table or starts with Adapt, which the generated type already uses (E0206)"
     }
     for p in m.Params() {
         if p.Const() {
-            return "dyn.Of: a method has a const parameter, which a fn value cannot have"
+            return "a method has a const parameter, which a fn value cannot have"
         }
         if HasSelf(p.Type()) {
-            return "dyn.Of: a method mentions Self, whose type an erased object does not know"
+            return "a method mentions Self, whose type an erased object does not know"
         }
     }
     if HasSelf(m.Result()) {
-        return "dyn.Of: a method mentions Self, whose type an erased object does not know"
+        return "a method mentions Self, whose type an erased object does not know"
     }
     return ""
 }

@@ -161,7 +161,7 @@ view struct Adv {
     gas: int
 }
 
-Freeze(adv: &Adv, x: int) {
+FreezeVal(adv: &Adv, x: int) {
     adv.val[x].Store(adv.nsolid.Load())
     adv.nsolid.Store(adv.nsolid.Load() + 1)
 }
@@ -172,9 +172,9 @@ AdvLess(adv: &Adv, a: &int, b: &int): bool {
     adv.ncmp.Store(adv.ncmp.Load() + 1)
     if adv.val[x].Load() == adv.gas && adv.val[y].Load() == adv.gas {
         if x == adv.cand.Load() {
-            Freeze(adv, x)
+            FreezeVal(adv, x)
         } else {
-            Freeze(adv, y)
+            FreezeVal(adv, y)
         }
     }
     if adv.val[x].Load() == adv.gas {
