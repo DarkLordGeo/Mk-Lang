@@ -45,6 +45,8 @@ Every user-visible change to Mk, newest first. The format follows [Keep a Change
 - Scoped pathed `into c.field` stores strictly to the targeted field's carrier root so overwriting `c.field` clears its stored loan without falsely tainting sibling carrier fields.
 - Added shallow read untainting for `Plain` non-carrier values and static-literal reads from containers, slices, and views, and refined loop-store provenance so `Arena.Dup` in loops over container views (`json.Value` / `List`) avoids spurious scratch-arena borrows.
 - Wired the built-in `Freeze` bound (`[T: Freeze]`) into bound checking and Stage-7 R16 validation so higher-order generics (`Apply[T, U: Freeze]`, `OrElse[T: Freeze]`) accept frozen types cleanly while rejecting interior-mutable types (including `&Mutex[?&i32]` and `Cell`) with `E0701` and `impl Freeze` with `E0704`.
+- Completed indirect-call value profiling (`VP`) under `--release --pgo-gen`, `mk profile merge`, and `--pgo`: instrumented indirect call sites to record top-2 callee targets into `.mkprof` `MKVP` entries and emitted LLVM `!prof !{"VP", ...}` call metadata so ThinLTO can specialize hot `dyn` and function-pointer calls.
+- Added the `--backend=native` option to `mk build`, `mk run`, and `mk test` backed by a pure-Go direct x86-64 dev object emitter targeting COFF (Windows) and ELF (Linux), with automatic per-pack fallback to `clang` on optimized profiles, debug info, coverage, PGO, inline assembly, SIMD intrinsics, or unsupported targets and operations.
 
 ## 0.8.0 (2026-11-30)
 
