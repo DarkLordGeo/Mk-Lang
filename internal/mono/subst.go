@@ -141,11 +141,12 @@ func (s *substituter) typ1(t types.TypeID) types.TypeID {
 		fn := *ty.Fn
 		fn.Params = make([]types.FnParam, len(ty.Fn.Params))
 		for i, p := range ty.Fn.Params {
-			fn.Params[i] = types.FnParam{Type: s.typ(p.Type), Into: p.Into}
+			fn.Params[i] = types.FnParam{Type: s.typ(p.Type), Into: p.Into, IntoTargets: s.intoTargets(p.IntoTargets)}
 		}
 		fn.Result = s.typ(ty.Fn.Result)
 		fn.Errors = s.errors(ty.Fn.Errors)
 		fn.Sources = s.sources(ty.Fn.Sources)
+		fn.Stores = s.stores(ty.Fn.Stores)
 		if len(ty.Fn.Fields) > 0 {
 			// A per-field clause's paths, as Sources'.
 			fn.Fields = make([]types.FieldSources, len(ty.Fn.Fields))
@@ -158,6 +159,39 @@ func (s *substituter) typ1(t types.TypeID) types.TypeID {
 	return t
 }
 
+func (s *substituter) fieldSteps(steps []types.FieldStep) []types.FieldStep {
+	if len(steps) == 0 {
+		return steps
+	}
+	out := make([]types.FieldStep, len(steps))
+	for j, st := range steps {
+		out[j] = types.FieldStep{Field: st.Field, Type: s.typ(st.Type)}
+	}
+	return out
+}
+
+func (s *substituter) intoTargets(ts []types.IntoTarget) []types.IntoTarget {
+	if len(ts) == 0 {
+		return ts
+	}
+	out := make([]types.IntoTarget, len(ts))
+	for i, tgt := range ts {
+		out[i] = types.IntoTarget{Param: tgt.Param, Path: s.fieldSteps(tgt.Path)}
+	}
+	return out
+}
+
+func (s *substituter) stores(ss []types.Store) []types.Store {
+	if len(ss) == 0 {
+		return ss
+	}
+	out := make([]types.Store, len(ss))
+	for i, st := range ss {
+		out[i] = types.Store{From: st.From, Into: st.Into, IntoPath: s.fieldSteps(st.IntoPath)}
+	}
+	return out
+}
+
 func (s *substituter) sources(ss []types.Source) []types.Source {
 	if len(ss) == 0 {
 		return ss
@@ -165,12 +199,7 @@ func (s *substituter) sources(ss []types.Source) []types.Source {
 	out := make([]types.Source, len(ss))
 	for i, src := range ss {
 		out[i] = src
-		if len(src.Path) > 0 {
-			out[i].Path = make([]types.FieldStep, len(src.Path))
-			for j, st := range src.Path {
-				out[i].Path[j] = types.FieldStep{Field: st.Field, Type: s.typ(st.Type)}
-			}
-		}
+		out[i].Path = s.fieldSteps(src.Path)
 	}
 	return out
 }

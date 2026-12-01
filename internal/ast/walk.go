@@ -53,7 +53,18 @@ func EachChild(n Node, f func(Node)) {
 	case *Ident, *BasicLit, *BadItem, *BadType, *BadExpr, *BadStmt, *BadPattern,
 		*WildcardPattern, *NonePattern:
 	case *SelfParam:
-		opt(f, n.Into)
+		if len(n.IntoTargets) > 0 {
+			for _, x := range n.IntoTargets {
+				f(x)
+			}
+		} else {
+			opt(f, n.Into)
+		}
+	case *IntoTarget:
+		opt(f, n.Target)
+		for _, x := range n.Path {
+			f(x)
+		}
 	case *Path:
 		for _, x := range n.Names {
 			f(x)
@@ -172,7 +183,13 @@ func EachChild(n Node, f func(Node)) {
 	case *Param:
 		f(n.Name)
 		f(n.Type)
-		opt(f, n.Into)
+		if len(n.IntoTargets) > 0 {
+			for _, x := range n.IntoTargets {
+				f(x)
+			}
+		} else {
+			opt(f, n.Into)
+		}
 	case *FromFlow:
 		for _, x := range n.Sources {
 			f(x)
@@ -190,6 +207,9 @@ func EachChild(n Node, f func(Node)) {
 	case *StoreFlow:
 		f(n.From)
 		f(n.Into)
+		for _, x := range n.IntoPath {
+			f(x)
+		}
 	case *Source:
 		for _, x := range n.Names {
 			f(x)
@@ -243,7 +263,13 @@ func EachChild(n Node, f func(Node)) {
 	case *FnParam:
 		opt(f, n.Name)
 		f(n.Type)
-		opt(f, n.Into)
+		if len(n.IntoTargets) > 0 {
+			for _, x := range n.IntoTargets {
+				f(x)
+			}
+		} else {
+			opt(f, n.Into)
+		}
 	case *RecordType:
 		for _, x := range n.Fields {
 			f(x)
@@ -296,12 +322,17 @@ func EachChild(n Node, f func(Node)) {
 	case *FieldsSource:
 		f(n.X)
 	case *MatchStmt:
-		f(n.X)
+		for _, x := range n.AllScrutinees() {
+			f(x)
+		}
 		for _, x := range n.Arms {
 			f(x)
 		}
 	case *Arm:
-		f(n.Pat)
+		for _, x := range n.AllPats() {
+			f(x)
+		}
+		optNode(f, n.Guard)
 		f(n.Body)
 	case *ReturnStmt:
 		optNode(f, n.Value)

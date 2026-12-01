@@ -114,8 +114,8 @@ func TestRoundTripReadSets(t *testing.T) {
 	if !reflect.DeepEqual(got, set.Sorted()) {
 		t.Errorf("reads: got %v", got)
 	}
-	if len(got) != 14 {
-		t.Errorf("%d reads, want one per kind (14, ReadData included)", len(got))
+	if len(got) != 15 {
+		t.Errorf("%d reads, want one per kind (15, ReadData and ReadPrivateFlow included)", len(got))
 	}
 	gs := readSetOf(got)
 	if gs.Hash() != set.Hash() {
@@ -548,4 +548,40 @@ func TestReadExports(t *testing.T) {
 	if ok, _ := Valid(g.world("app", types.X86_64Windows), []types.Read{{Kind: types.ReadExports, Key: types.KeyFromString("nowhere")}}); ok {
 		t.Error("exports of a missing module held")
 	}
+}
+
+func TestReadPrivateFlow(t *testing.T) {
+	f := newWorldFixture()
+	privKey := types.KeyFromString("geo.Priv")
+	privID := f.item(f.mod, privKey, "Priv", types.KindFunc, false)
+	fd := &types.FuncDecl{
+		Sig: types.Signature{
+			Item:   privID,
+			Name:   f.in.Intern("Priv"),
+			Params: []types.Param{{Name: f.in.Intern("x"), Type: types.I32}},
+			Result: types.Void,
+		},
+	}
+	f.items.Get(privID).Decl = fd
+
+	pubRead := f.record(t, types.ReadSignature, "geo.Priv", "")
+	privRead := f.record(t, types.ReadPrivateFlow, "geo.Priv", "")
+	f.check(t, "private flow initially absent", privRead, true)
+
+	bs := &types.BoundarySummary{NumParams: 1}
+	bs.MustEndOnSuccess = []types.ParamIndex{1}
+	bs.Canonicalize()
+	fd.Sig.Boundary = bs
+
+	f.check(t, "public signature unchanged when Boundary added", pubRead, true)
+	f.check(t, "private flow changed when Boundary added", privRead, false)
+
+	privRead2 := f.record(t, types.ReadPrivateFlow, "geo.Priv", "")
+	f.check(t, "private flow stable", privRead2, true)
+	fd.Sig.Boundary = &types.BoundarySummary{
+		NumParams:   1,
+		WriteGlobal: types.OriginPair{Exclusive: types.OriginBits{1}},
+	}
+	f.check(t, "public signature still unchanged when Boundary edited", pubRead, true)
+	f.check(t, "private flow invalidated when Boundary edited", privRead2, false)
 }

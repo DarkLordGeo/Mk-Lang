@@ -254,23 +254,33 @@ const (
 	ByMut
 )
 
+// IntoTarget is one target of a parameter's `into` clause: Target, or
+// Target { "." Name } for a field path (into c.field).
+type IntoTarget struct {
+	Base
+	Target *Ident
+	Path   []*Ident
+}
+
 // SelfParam is [ "&" | "mut" ] "self" [ ParamFlow ], where ParamFlow is
-// "into" Name, as on a Param.
+// "into" Name { "." Name } (or comma-separated targets in IntoTargets).
 type SelfParam struct {
 	Base
-	Mode ReceiverMode
-	Into *Ident // nil when absent
+	Mode        ReceiverMode
+	Into        *Ident        // nil when absent
+	IntoTargets []*IntoTarget // non-empty for multi-target or pathed into
 }
 
 // Param is [ "const" | "var" ] Name ":" Type [ ParamFlow ], where ParamFlow
-// is "into" Name.
+// is "into" Name { "." Name } (or comma-separated targets in IntoTargets).
 type Param struct {
 	Base
-	Const bool
-	Var   bool
-	Name  *Ident
-	Type  Type
-	Into  *Ident // nil when absent
+	Const       bool
+	Var         bool
+	Name        *Ident
+	Type        Type
+	Into        *Ident        // nil when absent
+	IntoTargets []*IntoTarget // non-empty for multi-target or pathed into
 }
 
 // FromFlow is "from" ( Sources | "(" FieldSrc { "," FieldSrc } [ "," ] ")" ).
@@ -296,11 +306,12 @@ type EndsFlow struct {
 	Name *Ident
 }
 
-// StoreFlow is "*" Name "into" Name: *From into Into.
+// StoreFlow is "*" Name "into" Name { "." Name }: *From into Into[.IntoPath].
 type StoreFlow struct {
 	Base
-	From *Ident
-	Into *Ident
+	From     *Ident
+	Into     *Ident
+	IntoPath []*Ident
 }
 
 // Source is Name { "." Name }: a parameter, then field steps.

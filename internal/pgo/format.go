@@ -23,6 +23,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"sort"
 	"unicode/utf8"
 
@@ -33,23 +34,40 @@ import (
 const (
 	// Magic opens every version-1 profile.
 	Magic = "MKPROF\x00\x01"
+	// vpMagic opens the optional trailing indirect-call value-profile section.
+	vpMagic = "MKVP\x00\x00\x00\x01"
 	// MaxKeyLen is the longest key Read accepts and Write emits (64 KiB).
 	MaxKeyLen = 64 << 10
-	// MaxCount bounds both count-like fields of the format: the record count and a
-	// record's counter count n (2^24 each).
+	// MaxCount bounds count-like fields of the format (2^24 each).
 	MaxCount = 1 << 24
 	// HashDomain is the source.Hasher domain of Profile.Hash.
 	HashDomain = "mk.pgo.v1"
 )
 
+// VPTarget is one observed indirect-call target GUID and its execution count.
+type VPTarget struct {
+	GUID  uint64
+	Count uint64
+}
+
+// VPSite is the value-profile histogram for one indirect call site inside a
+// function. In canonical records, sites are strictly sorted ascending by Site
+// and targets are strictly sorted ascending by GUID.
+type VPSite struct {
+	Site    uint32
+	Total   uint64
+	Targets []VPTarget
+}
+
 // Record is one function's counters: Key is the function's symbol (stable
 // across builds), Checksum the first 16 bytes of the instance body's mir
 // CFGChecksum, Counts its counters in codegen's counter order: Counts[0] is
-// the entry count.
+// the entry count. VP holds optional indirect-call value-profile histograms.
 type Record struct {
 	Key      string
 	Checksum source.Hash128
 	Counts   []uint64
+	VP       []VPSite
 }
 
 // Profile is a set of records sorted by (Key, Checksum), bytewise, and unique
@@ -163,12 +181,103 @@ func Read(r io.Reader) (*Profile, error) {
 		}
 		p.Records = append(p.Records, rec)
 	}
-	if _, err := br.ReadByte(); err == nil {
-		return nil, fmt.Errorf("pgo: bytes after the last of %d records", count)
-	} else if err != io.EOF {
-		return nil, fmt.Errorf("pgo: reading past the last record: %w", err)
+	if err := readVP(br, p, count, &buf); err != nil {
+		return nil, err
 	}
 	return p, nil
+}
+
+func readVP(br *bufio.Reader, p *Profile, count uint64, buf *[4096]byte) error {
+	first, err := br.ReadByte()
+	if err == io.EOF {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("pgo: reading past the last record: %w", err)
+	}
+	if first != vpMagic[0] {
+		return fmt.Errorf("pgo: bytes after the last of %d records", count)
+	}
+	var vpm [len(vpMagic) - 1]byte
+	if _, err := io.ReadFull(br, vpm[:]); err != nil {
+		return readErr("value-profile magic", err)
+	}
+	if string(vpm[:]) != vpMagic[1:] {
+		return errors.New("pgo: bad value-profile magic")
+	}
+	var w4 [4]byte
+	var w8 [8]byte
+	if _, err := io.ReadFull(br, w4[:]); err != nil {
+		return readErr("value-profile record count", err)
+	}
+	vpRecCount := binary.LittleEndian.Uint32(w4[:])
+	if vpRecCount == 0 || uint64(vpRecCount) > count {
+		return fmt.Errorf("pgo: value-profile record count %d out of 1..%d", vpRecCount, count)
+	}
+	var prevRec uint32
+	for vi := uint32(0); vi < vpRecCount; vi++ {
+		if _, err := io.ReadFull(br, w4[:]); err != nil {
+			return readErr("value-profile record index", err)
+		}
+		recIdx := binary.LittleEndian.Uint32(w4[:])
+		if uint64(recIdx) >= count || (vi > 0 && recIdx <= prevRec) {
+			return fmt.Errorf("pgo: value-profile record index %d out of range or order", recIdx)
+		}
+		prevRec = recIdx
+		if _, err := io.ReadFull(br, w4[:]); err != nil {
+			return recErr(uint64(recIdx), "value-profile site count", err)
+		}
+		numSites := binary.LittleEndian.Uint32(w4[:])
+		if numSites == 0 || numSites > MaxCount {
+			return fmt.Errorf("pgo: record %d: value-profile site count %d out of 1..%d", recIdx, numSites, MaxCount)
+		}
+		sites := make([]VPSite, 0, min(int(numSites), 64))
+		for si := uint32(0); si < numSites; si++ {
+			if _, err := io.ReadFull(br, w4[:]); err != nil {
+				return recErr(uint64(recIdx), "value-profile site", err)
+			}
+			siteID := binary.LittleEndian.Uint32(w4[:])
+			if si > 0 && siteID <= sites[len(sites)-1].Site {
+				return fmt.Errorf("pgo: record %d: value-profile site %d out of order or duplicated", recIdx, siteID)
+			}
+			if _, err := io.ReadFull(br, w8[:]); err != nil {
+				return recErr(uint64(recIdx), "value-profile total", err)
+			}
+			total := binary.LittleEndian.Uint64(w8[:])
+			if _, err := io.ReadFull(br, w4[:]); err != nil {
+				return recErr(uint64(recIdx), "value-profile target count", err)
+			}
+			numTgts := binary.LittleEndian.Uint32(w4[:])
+			if numTgts > MaxCount {
+				return fmt.Errorf("pgo: record %d: value-profile target count %d exceeds %d", recIdx, numTgts, MaxCount)
+			}
+			// Read targets in bounded chunks so forged counts fail before allocation.
+			tgts := make([]VPTarget, 0, min(int(numTgts), len(buf)/16))
+			for left := int(numTgts); left > 0; {
+				k := min(left, len(buf)/16)
+				if _, err := io.ReadFull(br, buf[:k*16]); err != nil {
+					return recErr(uint64(recIdx), "value-profile targets", err)
+				}
+				for j := 0; j < k; j++ {
+					guid := binary.LittleEndian.Uint64(buf[j*16:])
+					cnt := binary.LittleEndian.Uint64(buf[j*16+8:])
+					if len(tgts) > 0 && guid <= tgts[len(tgts)-1].GUID {
+						return fmt.Errorf("pgo: record %d: value-profile target GUID %d out of order or duplicated", recIdx, guid)
+					}
+					tgts = append(tgts, VPTarget{GUID: guid, Count: cnt})
+				}
+				left -= k
+			}
+			sites = append(sites, VPSite{Site: siteID, Total: total, Targets: tgts})
+		}
+		p.Records[recIdx].VP = sites
+	}
+	if _, err := br.ReadByte(); err == nil {
+		return errors.New("pgo: trailing bytes after value-profile section")
+	} else if err != io.EOF {
+		return fmt.Errorf("pgo: reading past value-profile section: %w", err)
+	}
+	return nil
 }
 
 func readErr(what string, err error) error {
@@ -208,16 +317,35 @@ func (p *Profile) Check() error {
 		if i > 0 && !less(&recs[i-1], r) {
 			return fmt.Errorf("pgo: record %d: %q checksum %s is out of order or duplicated", i, r.Key, r.Checksum)
 		}
+		if len(r.VP) > MaxCount {
+			return fmt.Errorf("pgo: record %d (%q): value-profile site count %d is over the limit %d", i, r.Key, len(r.VP), MaxCount)
+		}
+		for si := range r.VP {
+			s := &r.VP[si]
+			if si > 0 && s.Site <= r.VP[si-1].Site {
+				return fmt.Errorf("pgo: record %d (%q): value-profile site %d is out of order or duplicated", i, r.Key, s.Site)
+			}
+			if len(s.Targets) > MaxCount {
+				return fmt.Errorf("pgo: record %d (%q): value-profile target count %d is over the limit %d", i, r.Key, len(s.Targets), MaxCount)
+			}
+			for ti := range s.Targets {
+				if ti > 0 && s.Targets[ti].GUID <= s.Targets[ti-1].GUID {
+					return fmt.Errorf("pgo: record %d (%q): value-profile target GUID %d is out of order or duplicated", i, r.Key, s.Targets[ti].GUID)
+				}
+			}
+		}
 	}
 	return nil
 }
 
 // encode appends p's records in their order in the file layout. On a canonical
-// profile the result is the canonical bytes.
+// profile the result is the canonical bytes. When no record carries VP data,
+// the output stays byte-for-byte identical to the v1 base layout.
 func (p *Profile) encode(b []byte) []byte {
 	b = append(b, Magic...)
 	recs := p.records()
 	b = binary.LittleEndian.AppendUint64(b, uint64(len(recs)))
+	vpRecCount := uint32(0)
 	for i := range recs {
 		r := &recs[i]
 		b = binary.LittleEndian.AppendUint32(b, uint32(len(r.Key)))
@@ -227,6 +355,32 @@ func (p *Profile) encode(b []byte) []byte {
 		for _, c := range r.Counts {
 			b = binary.LittleEndian.AppendUint64(b, c)
 		}
+		if len(r.VP) > 0 {
+			vpRecCount++
+		}
+	}
+	if vpRecCount == 0 {
+		return b
+	}
+	b = append(b, vpMagic...)
+	b = binary.LittleEndian.AppendUint32(b, vpRecCount)
+	for i := range recs {
+		r := &recs[i]
+		if len(r.VP) == 0 {
+			continue
+		}
+		b = binary.LittleEndian.AppendUint32(b, uint32(i))
+		b = binary.LittleEndian.AppendUint32(b, uint32(len(r.VP)))
+		for si := range r.VP {
+			s := &r.VP[si]
+			b = binary.LittleEndian.AppendUint32(b, s.Site)
+			b = binary.LittleEndian.AppendUint64(b, s.Total)
+			b = binary.LittleEndian.AppendUint32(b, uint32(len(s.Targets)))
+			for _, t := range s.Targets {
+				b = binary.LittleEndian.AppendUint64(b, t.GUID)
+				b = binary.LittleEndian.AppendUint64(b, t.Count)
+			}
+		}
 	}
 	return b
 }
@@ -234,8 +388,19 @@ func (p *Profile) encode(b []byte) []byte {
 // size is the encoded length of p.
 func (p *Profile) size() int {
 	n := len(Magic) + 8
+	hasVP := false
 	for _, r := range p.records() {
 		n += 4 + len(r.Key) + 16 + 4 + 8*len(r.Counts)
+		if len(r.VP) > 0 {
+			if !hasVP {
+				n += len(vpMagic) + 4
+				hasVP = true
+			}
+			n += 8
+			for _, s := range r.VP {
+				n += 16 + 16*len(s.Targets)
+			}
+		}
 	}
 	return n
 }
@@ -299,6 +464,18 @@ func (p *Profile) HasKey(key string) bool {
 	return i < len(recs) && recs[i].Key == key
 }
 
+// LookupVP returns the indirect-call value-profile sites recorded for key with
+// exactly this checksum, or (nil, false) when absent or empty. The returned
+// slice aliases the profile and must not be modified. p must be canonical.
+func (p *Profile) LookupVP(key string, sum source.Hash128) ([]VPSite, bool) {
+	recs := p.records()
+	i := sort.Search(len(recs), func(i int) bool { return cmpKey(&recs[i], key, sum) >= 0 })
+	if i == len(recs) || cmpKey(&recs[i], key, sum) != 0 || len(recs[i].VP) == 0 {
+		return nil, false
+	}
+	return recs[i].VP, true
+}
+
 // Equal reports whether p and q hold the same records in the same order.
 func (p *Profile) Equal(q *Profile) bool {
 	pr, qr := p.records(), q.records()
@@ -307,13 +484,20 @@ func (p *Profile) Equal(q *Profile) bool {
 	}
 	for i := range pr {
 		a, b := &pr[i], &qr[i]
-		if a.Key != b.Key || a.Checksum != b.Checksum || len(a.Counts) != len(b.Counts) {
+		if a.Key != b.Key || a.Checksum != b.Checksum || !slices.Equal(a.Counts, b.Counts) || !vpEqual(a.VP, b.VP) {
 			return false
 		}
-		for j := range a.Counts {
-			if a.Counts[j] != b.Counts[j] {
-				return false
-			}
+	}
+	return true
+}
+
+func vpEqual(a, b []VPSite) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i].Site != b[i].Site || a[i].Total != b[i].Total || !slices.Equal(a[i].Targets, b[i].Targets) {
+			return false
 		}
 	}
 	return true

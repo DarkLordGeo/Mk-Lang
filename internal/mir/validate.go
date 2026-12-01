@@ -226,7 +226,11 @@ func (v *validator) ts(t types.TypeID) string {
 		}
 	}
 	for _, st := range fn.Stores {
-		fl = append(fl, "*$"+strconv.Itoa(int(st.From))+" into $"+strconv.Itoa(int(st.Into)))
+		entry := "*$" + strconv.Itoa(int(st.From)) + " into $" + strconv.Itoa(int(st.Into))
+		for _, step := range st.IntoPath {
+			entry += "." + strconv.Itoa(int(step.Field))
+		}
+		fl = append(fl, entry)
 	}
 	for _, e := range fn.Ends {
 		fl = append(fl, "ends $"+strconv.Itoa(int(e)))

@@ -94,4 +94,21 @@ func TestFnCovers(t *testing.T) {
 	if tab.FnCovers(tab.Optional(none), tab.Optional(h1)) {
 		t.Error("?fn compared modulo flows")
 	}
+	// Multi-target into and pathed store coverage.
+	multi := tab.Fn(FnType{
+		Params: []FnParam{{Type: ri}, {Type: ri}, {Type: ri, IntoTargets: []IntoTarget{{Param: 1, Path: []FieldStep{{Field: 0, Type: ri}}}, {Param: 2}}}},
+		Result: ri,
+		Stores: []Store{{From: 3, Into: 1, IntoPath: []FieldStep{{Field: 1, Type: ri}}}},
+	})
+	singlePath := tab.Fn(FnType{
+		Params: []FnParam{{Type: ri}, {Type: ri}, {Type: ri, IntoTargets: []IntoTarget{{Param: 1, Path: []FieldStep{{Field: 0, Type: ri}}}}}},
+		Result: ri,
+	})
+	wrongPath := tab.Fn(FnType{
+		Params: []FnParam{{Type: ri}, {Type: ri}, {Type: ri, IntoTargets: []IntoTarget{{Param: 1, Path: []FieldStep{{Field: 1, Type: ri}}}}}},
+		Result: ri,
+	})
+	if !tab.FnCovers(singlePath, multi) || tab.FnCovers(multi, singlePath) || tab.FnCovers(wrongPath, multi) {
+		t.Error("multi-target into cover check failed")
+	}
 }

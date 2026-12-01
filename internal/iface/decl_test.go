@@ -537,3 +537,154 @@ func TestShapeTermGeneric(t *testing.T) {
 		t.Error("a field type change left the shape term hash equal (IR-179)")
 	}
 }
+
+func TestRoundTripBoundarySummaryPrivacy(t *testing.T) {
+	a := withDecls(newGeo(false))
+	sig := divSig(a)
+	pubSigHash := a.h.Signature(&sig)
+	divIt := a.items.Get(a.id("geo.Div"))
+	pubDeclHash := a.h.Decl(divIt)
+
+	bs := &types.BoundarySummary{NumParams: uint32(len(sig.Params))}
+	pathID, ok := bs.AddPathOrigin(1, []uint32{0, 2})
+	if !ok {
+		t.Fatal("AddPathOrigin failed")
+	}
+	ret := bs.EnsureReturn(false, 1)
+	ret.Shared.Set(bs.HeldOrigin(1))
+	ret.Exclusive.Set(pathID)
+	wd := bs.EnsureWrite(2, []uint32{1})
+	wd.Exclusive.Set(types.OriginIDLocal)
+	wd.Shared.Set(types.OriginIDStaticRO)
+	bs.WriteGlobal.Exclusive.Set(bs.BehindAnyOrigin(1))
+	bs.MustEndOnSuccess = []types.ParamIndex{2}
+	bs.Canonicalize()
+
+	sig.Boundary = bs
+	if a.h.Signature(&sig) != pubSigHash {
+		t.Error("Signature.Boundary leaked into Hasher.Signature")
+	}
+	divIt.Decl.(*types.FuncDecl).Sig.Boundary = bs
+	if a.h.Decl(divIt) != pubDeclHash {
+		t.Error("Signature.Boundary leaked into Hasher.Decl")
+	}
+
+	var got types.Signature
+	read := func(r *reader, d *Decoder) { got = r.readSig(d) }
+	if _, err := storeTrip(a, a.env, func(w *walker) { w.writeSig(&sig, false) }, read); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, sig) {
+		t.Errorf("boundary summary round-trip mismatch:\n got %+v\nwant %+v", got.Boundary, sig.Boundary)
+	}
+	b := withDecls(newGeo(true))
+	enc, err := storeTrip(a, b.env, func(w *walker) { w.writeSig(&sig, false) }, read)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Boundary == nil || !got.Boundary.Equal(sig.Boundary) {
+		t.Errorf("cross-session boundary mismatch:\n got %+v\nwant %+v", got.Boundary, sig.Boundary)
+	}
+	if got.Boundary.Hash() != sig.Boundary.Hash() {
+		t.Error("BoundarySummary hash differs across sessions")
+	}
+	re, err := storeTrip(b, b.env, func(w *walker) { w.writeSig(&got, false) }, read)
+	if err != nil || !bytes.Equal(re, enc) {
+		t.Errorf("re-encoding signature with Boundary changed bytes (err %v)", err)
+	}
+}
+
+func TestRoundTripSigIntoTargetsAndFreeze(t *testing.T) {
+	a := withDecls(newGeo(false))
+	base := divSig(a)
+	sig := divSig(a)
+	pointT := a.tab.Named(a.id("geo.Point"), nil)
+	sig.Generics[0].Bounds = append(sig.Generics[0].Bounds,
+		types.Bound{Kind: types.BoundFreeze},
+		types.Bound{Kind: types.BoundFields, Inner: types.BoundFreeze},
+	)
+	sig.Params[1].IntoTargets = []types.IntoTarget{
+		{Param: 1, Path: []types.FieldStep{{Field: 0, Type: pointT}}},
+		{Param: 3},
+	}
+	sig.Flows.Stores = append(sig.Flows.Stores, types.Store{
+		From:     2,
+		Into:     1,
+		IntoPath: []types.FieldStep{{Field: 1, Type: types.F64}},
+	})
+	if a.h.Signature(&sig) == a.h.Signature(&base) {
+		t.Error("IntoTargets, Store.IntoPath, and BoundFreeze did not change signature hash")
+	}
+
+	var got types.Signature
+	read := func(r *reader, d *Decoder) { got = r.readSig(d) }
+	if _, err := storeTrip(a, a.env, func(w *walker) { w.writeSig(&sig, false) }, read); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, sig) {
+		t.Errorf("same-session mismatch:\n got %+v\nwant %+v", got, sig)
+	}
+
+	b := withDecls(newGeo(true))
+	enc, err := storeTrip(a, b.env, func(w *walker) { w.writeSig(&sig, false) }, read)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.h.Signature(&sig) != b.h.Signature(&got) {
+		t.Error("signature hash with IntoTargets/Store.IntoPath/BoundFreeze differs across sessions")
+	}
+	re, err := storeTrip(b, b.env, func(w *walker) { w.writeSig(&got, false) }, read)
+	if err != nil || !bytes.Equal(re, enc) {
+		t.Errorf("re-encoding changed bytes (err %v)", err)
+	}
+}
+
+func TestRoundTripPayloadEnumWithExplicitTag(t *testing.T) {
+	tags := []types.TypeID{types.U8, types.U16, types.U32, types.U64, types.I8, types.I16, types.I32, types.I64}
+	a := withDecls(newGeo(false))
+	b := withDecls(newGeo(true))
+	sym := a.in.Intern
+	itA := a.items.Get(a.id("geo.Shape"))
+	itB := b.items.Get(b.id("geo.Shape"))
+
+	seen := make(map[source.Hash]types.TypeID, len(tags))
+	for _, tag := range tags {
+		decl := &types.EnumDecl{
+			Tag: tag,
+			Variants: []types.VariantDecl{
+				{Name: sym("Circle"), Fields: []types.FieldDecl{{Name: sym("r"), Type: types.F64, Exported: true}}},
+				{Name: sym("Pair"), Discr: 2, Fields: []types.FieldDecl{
+					{Name: sym("x"), Type: types.I32, Exported: true},
+					{Name: sym("y"), Type: types.I32, Exported: true},
+				}},
+			},
+		}
+		itA.Decl = decl
+
+		var got types.Decl
+		write := func(w *walker) { w.writeDecl(decl) }
+		read := func(r *reader, d *Decoder) { got = r.readDecl(d) }
+		if _, err := storeTrip(a, a.env, write, read); err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(got, decl) {
+			t.Errorf("tag %s same-session round-trip mismatch: got %+v, want %+v", a.tab.TypeString(tag, nil), got, decl)
+		}
+		if _, err := storeTrip(a, b.env, write, read); err != nil {
+			t.Fatal(err)
+		}
+		gotEnum, ok := got.(*types.EnumDecl)
+		if !ok || gotEnum.Tag != tag {
+			t.Fatalf("tag %s decoded as %T tag=%v", a.tab.TypeString(tag, nil), got, gotEnum)
+		}
+		itB.Decl = gotEnum
+		ha, hb := a.h.Decl(itA), b.h.Decl(itB)
+		if ha != hb {
+			t.Errorf("tag %s decl hash differs across sessions", a.tab.TypeString(tag, nil))
+		}
+		if prev, dup := seen[ha]; dup {
+			t.Errorf("tag %s shares decl hash with tag %s", a.tab.TypeString(tag, nil), a.tab.TypeString(prev, nil))
+		}
+		seen[ha] = tag
+	}
+}

@@ -60,12 +60,15 @@ const (
 	// failed read source.HashBytes("mk.datafail.v1", reason, a zero byte,
 	// path).
 	ReadData
+	// ReadPrivateFlow: the private algebraic lifetime contract of a private
+	// function Key, invalidated when that summary changes.
+	ReadPrivateFlow
 
 	numReadKinds
 )
 
 var readKindNames = [numReadKinds]string{"", "signature", "shape", "fields", "value", "body", "layout",
-	"impl", "no-impl", "no-item", "exports", "target", "pkg", "file", "data"}
+	"impl", "no-impl", "no-item", "exports", "target", "pkg", "file", "data", "private-flow"}
 
 // String names the kind.
 func (k ReadKind) String() string {

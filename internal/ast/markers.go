@@ -223,6 +223,7 @@ func (*Field) aNode()                {}
 func (*Signature) aNode()            {}
 func (*FuncName) aNode()             {}
 func (*SelfParam) aNode()            {}
+func (*IntoTarget) aNode()           {}
 func (*Param) aNode()                {}
 func (*Source) aNode()               {}
 func (*FieldSrc) aNode()             {}
@@ -273,4 +274,6 @@ var AllNodeTypes = []string{
 	"FieldSrc",
 	// Tail calls and range patterns.
 	"BecomeStmt", "RangePattern",
+	// Multi-target into destination.
+	"IntoTarget",
 }

@@ -66,6 +66,7 @@ func (w *walker) writeSig(s *types.Signature, literal bool) {
 		e.Bool(p.Const)
 		e.Bool(p.Var)
 		e.Uvarint(uint64(p.Into))
+		w.writeIntoTargets(p.IntoTargets)
 		w.span(p.Span)
 	}
 	w.typ(s.Result)
@@ -103,8 +104,61 @@ func (w *walker) writeSig(s *types.Signature, literal bool) {
 		// The declaration's spelling of its aliases: display only, so
 		// not in the hash, which a spelling-only edit then keeps.
 		w.writeStrings(s.Spelled)
+		// Private lifetime contracts are store-only so private body edits
+		// never perturb public API hashes (mk.sig / APIHash).
+		w.writeBoundaryOpt(s.Boundary)
 	}
 	w.span(s.Span)
+}
+
+func (w *walker) writeOriginBits(bs types.OriginBits) {
+	w.e.Uvarint(uint64(len(bs)))
+	for _, word := range bs {
+		w.e.Uvarint(word)
+	}
+}
+
+func (w *walker) writeOriginPair(p types.OriginPair) {
+	w.writeOriginBits(p.Shared)
+	w.writeOriginBits(p.Exclusive)
+}
+
+func (w *walker) writeBoundaryOpt(b *types.BoundarySummary) {
+	e := w.e
+	if b == nil {
+		e.Bool(false)
+		return
+	}
+	e.Bool(true)
+	e.Uvarint(uint64(b.NumParams))
+	e.Uvarint(uint64(len(b.PathOrigins)))
+	for _, po := range b.PathOrigins {
+		e.Uvarint(uint64(po.Param))
+		e.Uvarint(uint64(len(po.Path)))
+		for _, step := range po.Path {
+			e.Uvarint(uint64(step))
+		}
+	}
+	e.Uvarint(uint64(len(b.Returns)))
+	for _, r := range b.Returns {
+		e.Bool(r.Whole)
+		e.Uvarint(uint64(r.Field))
+		w.writeOriginPair(r.OriginPair)
+	}
+	e.Uvarint(uint64(len(b.Writes)))
+	for _, wd := range b.Writes {
+		e.Uvarint(uint64(wd.Param))
+		e.Uvarint(uint64(len(wd.Path)))
+		for _, step := range wd.Path {
+			e.Uvarint(uint64(step))
+		}
+		w.writeOriginPair(wd.OriginPair)
+	}
+	w.writeOriginPair(b.WriteGlobal)
+	e.Uvarint(uint64(len(b.MustEndOnSuccess)))
+	for _, p := range b.MustEndOnSuccess {
+		e.Uvarint(uint64(p))
+	}
 }
 
 // sig is the mk.sig hash of s, in literal form when literal is set.
@@ -152,6 +206,12 @@ func (r *reader) readBounds(d *Decoder) []types.Bound {
 func (r *reader) readBound(d *Decoder) types.Bound {
 	b := types.Bound{Kind: types.BoundKind(d.U8()), Item: r.item(d), Args: r.readGenericArgs(d, 0)}
 	b.Inner = types.BoundKind(d.U8())
+	if b.Kind > types.BoundFreeze {
+		d.Failf("bound kind %d", b.Kind)
+	}
+	if b.Inner > types.BoundFreeze || b.Inner == types.BoundFields {
+		d.Failf("inner bound kind %d", b.Inner)
+	}
 	return b
 }
 
@@ -160,7 +220,7 @@ func (r *reader) readSig(d *Decoder) types.Signature {
 	s := types.Signature{Item: r.item(d), Name: r.sym(d), Receiver: types.Receiver(d.U8())}
 	s.Generics = r.readGenerics(d)
 	s.OwnGenerics = d.U32()
-	n := d.Count(6)
+	n := d.Count(7)
 	if n > 0 {
 		s.Params = make([]types.Param, n)
 	}
@@ -171,6 +231,7 @@ func (r *reader) readSig(d *Decoder) types.Signature {
 		p.Const = d.Bool()
 		p.Var = d.Bool()
 		p.Into = types.ParamIndex(d.U32())
+		p.IntoTargets = r.readIntoTargets(d, 0)
 		p.Span = r.span(d)
 	}
 	s.Result = r.typ(d, 0)
@@ -178,7 +239,7 @@ func (r *reader) readSig(d *Decoder) types.Signature {
 	s.Flows.Sources = r.readSources(d, 0)
 	s.Flows.Fields = r.readFieldSources(d, 0)
 	s.Flows.Declared = d.Bool()
-	s.Flows.Stores = r.readStores(d)
+	s.Flows.Stores = r.readStores(d, 0)
 	s.Flows.Ends = r.readEnds(d)
 	s.Flows.Ambiguous = d.Bool()
 	s.Flows.ClauseError = d.Bool()
@@ -193,6 +254,110 @@ func (r *reader) readSig(d *Decoder) types.Signature {
 	s.Extern = d.Bool()
 	s.CPU = readStrings(d)
 	s.Spelled = readStrings(d)
+	s.Boundary = r.readBoundaryOpt(d)
 	s.Span = r.span(d)
 	return s
+}
+
+func (r *reader) readOriginBits(d *Decoder) types.OriginBits {
+	n := d.Count(1)
+	if n == 0 {
+		return nil
+	}
+	out := make(types.OriginBits, n)
+	for i := range out {
+		out[i] = d.Uvarint()
+	}
+	return out
+}
+
+func (r *reader) readOriginPair(d *Decoder) types.OriginPair {
+	return types.OriginPair{
+		Shared:    r.readOriginBits(d),
+		Exclusive: r.readOriginBits(d),
+	}
+}
+
+func (r *reader) readBoundaryOpt(d *Decoder) *types.BoundarySummary {
+	if !d.Bool() {
+		return nil
+	}
+	b := &types.BoundarySummary{NumParams: d.U32()}
+	nPath := d.Count(2)
+	if nPath > types.MaxBoundaryPathOrigins {
+		d.Failf("boundary path origins %d exceeds cap %d", nPath, types.MaxBoundaryPathOrigins)
+		return nil
+	}
+	if nPath > 0 {
+		b.PathOrigins = make([]types.BoundaryPathOrigin, nPath)
+	}
+	for i := range b.PathOrigins {
+		p := types.ParamIndex(d.U32())
+		if p == types.NoParam || uint32(p) > b.NumParams {
+			d.Failf("boundary path origin param %d out of 1..%d", p, b.NumParams)
+			return nil
+		}
+		m := d.Count(1)
+		if m == 0 || m > types.MaxBoundaryPathSteps {
+			d.Failf("boundary path steps %d out of 1..%d", m, types.MaxBoundaryPathSteps)
+			return nil
+		}
+		path := make([]uint32, m)
+		for j := range path {
+			path[j] = d.U32()
+		}
+		b.PathOrigins[i] = types.BoundaryPathOrigin{Param: p, Path: path}
+	}
+	nRet := d.Count(4)
+	if nRet > 0 {
+		b.Returns = make([]types.ReturnDest, nRet)
+	}
+	for i := range b.Returns {
+		b.Returns[i] = types.ReturnDest{
+			Whole:      d.Bool(),
+			Field:      d.U32(),
+			OriginPair: r.readOriginPair(d),
+		}
+	}
+	nWrite := d.Count(4)
+	if nWrite > 0 {
+		b.Writes = make([]types.WriteDest, nWrite)
+	}
+	for i := range b.Writes {
+		p := types.ParamIndex(d.U32())
+		if p == types.NoParam || uint32(p) > b.NumParams {
+			d.Failf("boundary write param %d out of 1..%d", p, b.NumParams)
+			return nil
+		}
+		m := d.Count(1)
+		var path []uint32
+		if m > 0 {
+			path = make([]uint32, m)
+			for j := range path {
+				path[j] = d.U32()
+			}
+		}
+		b.Writes[i] = types.WriteDest{
+			Param:      p,
+			Path:       path,
+			OriginPair: r.readOriginPair(d),
+		}
+	}
+	b.WriteGlobal = r.readOriginPair(d)
+	nEnd := d.Count(1)
+	if nEnd > 0 {
+		b.MustEndOnSuccess = make([]types.ParamIndex, nEnd)
+	}
+	for i := range b.MustEndOnSuccess {
+		p := types.ParamIndex(d.U32())
+		if p == types.NoParam || uint32(p) > b.NumParams {
+			d.Failf("boundary must-end param %d out of 1..%d", p, b.NumParams)
+			return nil
+		}
+		b.MustEndOnSuccess[i] = p
+	}
+	if d.Err != nil {
+		return nil
+	}
+	return b
 }

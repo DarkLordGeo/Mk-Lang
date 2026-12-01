@@ -161,6 +161,8 @@ func Describe(n Node, in *source.Interner) (name, attrs string) {
 	case *SelfParam:
 		name = "SelfParam"
 		a = append(a, [...]string{"self", "&self", "mut self"}[n.Mode%3])
+	case *IntoTarget:
+		name = "IntoTarget"
 	case *Param:
 		name = "Param"
 		flag(n.Const, "const")

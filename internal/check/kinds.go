@@ -308,6 +308,8 @@ func (w *factsWalk) param(i uint32) (types.Facts, int) {
 			f.Send = true
 		case types.BoundShare:
 			f.Share = true
+		case types.BoundFreeze:
+			f.Freeze = true
 		}
 	}
 	return f, noLow
@@ -513,7 +515,8 @@ func (w *factsWalk) assertionHolds(impl types.ItemID, args []types.GenericArg) (
 			switch {
 			case b.Kind == types.BoundPlain && x.Kind != types.Plain,
 				b.Kind == types.BoundSend && !x.Send,
-				b.Kind == types.BoundShare && !x.Share:
+				b.Kind == types.BoundShare && !x.Share,
+				b.Kind == types.BoundFreeze && !x.MeetsFreeze():
 				return false, low
 			}
 		}

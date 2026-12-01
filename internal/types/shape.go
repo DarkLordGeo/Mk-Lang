@@ -111,6 +111,10 @@ type Shape struct {
 	Freeze bool
 }
 
+// MeetsFreeze reports whether a type with this shape satisfies the built-in
+// Freeze bound (!LoanInterior && Freeze).
+func (s Shape) MeetsFreeze() bool { return !s.LoanInterior && s.Freeze }
+
 // Facts is what the loan pass and codegen read about a type, so neither touches
 // a Layout. One per concrete TypeID, written only by the shape pass.
 type Facts struct {
@@ -143,6 +147,10 @@ type Facts struct {
 	Freeze    bool
 	IsFn      bool
 }
+
+// MeetsFreeze reports whether a type with these facts satisfies the built-in
+// Freeze bound (!LoanInterior && Freeze).
+func (f Facts) MeetsFreeze() bool { return !f.LoanInterior && f.Freeze }
 
 // FieldLayout is one field's offset and type.
 type FieldLayout struct {

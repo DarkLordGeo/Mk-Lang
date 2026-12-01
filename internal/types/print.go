@@ -140,8 +140,19 @@ func (t *Table) writeType(b *strings.Builder, id TypeID, gs []GenericParam) {
 				b.WriteString(", ")
 			}
 			t.writeType(b, p.Type, gs)
-			if p.Into != NoParam {
-				b.WriteString(" into $" + strconv.Itoa(int(p.Into)))
+			if targets := p.AllIntoTargets(); len(targets) > 0 {
+				b.WriteString(" into ")
+				for j, tgt := range targets {
+					if j > 0 {
+						b.WriteString(", ")
+					}
+					b.WriteByte('$')
+					b.WriteString(strconv.Itoa(int(tgt.Param)))
+					for _, st := range tgt.Path {
+						b.WriteByte('.')
+						b.WriteString(strconv.Itoa(int(st.Field)))
+					}
+				}
 			}
 		}
 		b.WriteByte(')')
@@ -233,4 +244,23 @@ func (t *Table) writeConstArg(b *strings.Builder, c ConstArg, gs []GenericParam)
 	default:
 		b.WriteString("_")
 	}
+}
+
+// String names a BoundKind for debugging and diagnostics.
+func (k BoundKind) String() string {
+	switch k {
+	case BoundInterface:
+		return "interface"
+	case BoundPlain:
+		return "Plain"
+	case BoundSend:
+		return "Send"
+	case BoundShare:
+		return "Share"
+	case BoundFields:
+		return "Fields"
+	case BoundFreeze:
+		return "Freeze"
+	}
+	return "bound(" + strconv.Itoa(int(k)) + ")"
 }

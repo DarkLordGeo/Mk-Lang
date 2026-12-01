@@ -78,9 +78,10 @@ type FnType struct {
 // FnParam is [ Name ":" ] Type [ ParamFlow ].
 type FnParam struct {
 	Base
-	Name *Ident // nil when absent
-	Type Type
-	Into *Ident // nil when absent
+	Name        *Ident // nil when absent
+	Type        Type
+	Into        *Ident        // nil when absent
+	IntoTargets []*IntoTarget // non-empty for multi-target or pathed into
 }
 
 // RecordType is "(" Fields ")".

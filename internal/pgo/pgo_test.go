@@ -487,3 +487,172 @@ func TestPGOLLVMSummary(t *testing.T) {
 		t.Errorf("TotalCount does not saturate: %d", s.TotalCount)
 	}
 }
+
+func TestPGOVPRoundTripAndCanonicalBytes(t *testing.T) {
+	t.Parallel()
+	base := &Profile{
+		Records: []Record{
+			{Key: "a", Checksum: sum(1), Counts: []uint64{10, 5}},
+			{Key: "b", Checksum: sum(2), Counts: []uint64{20}},
+		},
+	}
+	baseBytes, err := base.Bytes()
+	if err != nil {
+		t.Fatalf("base Bytes: %v", err)
+	}
+
+	withVP := &Profile{
+		Records: []Record{
+			{Key: "a", Checksum: sum(1), Counts: []uint64{10, 5}},
+			{
+				Key:      "b",
+				Checksum: sum(2),
+				Counts:   []uint64{20},
+				VP: []VPSite{
+					{Site: 0, Total: 15, Targets: []VPTarget{{GUID: 100, Count: 12}, {GUID: 200, Count: 3}}},
+					{Site: 2, Total: 5},
+				},
+			},
+		},
+	}
+	if err := withVP.Check(); err != nil {
+		t.Fatalf("withVP Check: %v", err)
+	}
+	vpBytes, err := withVP.Bytes()
+	if err != nil {
+		t.Fatalf("withVP Bytes: %v", err)
+	}
+	if len(vpBytes) <= len(baseBytes) {
+		t.Fatalf("VP section did not append bytes (%d <= %d)", len(vpBytes), len(baseBytes))
+	}
+	if withVP.Equal(base) {
+		t.Error("Equal ignored VP differences")
+	}
+	if withVP.Hash() == base.Hash() {
+		t.Error("Hash ignored VP differences")
+	}
+
+	got, err := Read(bytes.NewReader(vpBytes))
+	if err != nil {
+		t.Fatalf("Read(vpBytes): %v", err)
+	}
+	if !got.Equal(withVP) {
+		t.Errorf("round-trip mismatch:\n got %+v\nwant %+v", got, withVP)
+	}
+	if _, ok := got.LookupVP("a", sum(1)); ok {
+		t.Error("LookupVP found empty VP for a")
+	}
+	sites, ok := got.LookupVP("b", sum(2))
+	if !ok || len(sites) != 2 || sites[0].Targets[0] != (VPTarget{GUID: 100, Count: 12}) {
+		t.Errorf("LookupVP(b) = (%+v, %v)", sites, ok)
+	}
+	var wbuf bytes.Buffer
+	if err := withVP.Write(&wbuf); err != nil || !bytes.Equal(wbuf.Bytes(), vpBytes) {
+		t.Errorf("Write != Bytes (err %v)", err)
+	}
+
+	// Non-canonical VP orders must be rejected by Check/Bytes.
+	badOrderSites := &Profile{Records: []Record{{
+		Key: "x", Checksum: sum(1),
+		VP: []VPSite{{Site: 2}, {Site: 1}},
+	}}}
+	if err := badOrderSites.Check(); err == nil {
+		t.Error("Check accepted unsorted VPSites")
+	}
+	badOrderTgts := &Profile{Records: []Record{{
+		Key: "x", Checksum: sum(1),
+		VP: []VPSite{{Site: 1, Targets: []VPTarget{{GUID: 9, Count: 1}, {GUID: 9, Count: 2}}}},
+	}}}
+	if err := badOrderTgts.Check(); err == nil {
+		t.Error("Check accepted duplicate target GUIDs")
+	}
+}
+
+func TestPGOVPMerge(t *testing.T) {
+	t.Parallel()
+	p1 := &Profile{
+		Records: []Record{
+			{
+				Key: "f", Checksum: sum(1), Counts: []uint64{10},
+				VP: []VPSite{
+					{Site: 2, Total: math.MaxUint64 - 1, Targets: []VPTarget{{GUID: 30, Count: math.MaxUint64 - 2}, {GUID: 10, Count: 4}}},
+					{Site: 1, Total: 5, Targets: []VPTarget{{GUID: 20, Count: 5}}},
+				},
+			},
+			{Key: "noVP", Checksum: sum(1), Counts: []uint64{1}},
+		},
+	}
+	p2 := &Profile{
+		Records: []Record{
+			{
+				Key: "f", Checksum: sum(1), Counts: []uint64{3},
+				VP: []VPSite{
+					{Site: 2, Total: 10, Targets: []VPTarget{{GUID: 10, Count: 6}, {GUID: 30, Count: 9}}},
+					{Site: 3, Total: 2, Targets: []VPTarget{{GUID: 99, Count: 2}}},
+				},
+			},
+		},
+	}
+	m1, err := Merge(p1, p2)
+	if err != nil {
+		t.Fatalf("Merge(p1, p2): %v", err)
+	}
+	m2, err := Merge(p2, p1)
+	if err != nil {
+		t.Fatalf("Merge(p2, p1): %v", err)
+	}
+	if !m1.Equal(m2) {
+		t.Errorf("Merge depends on argument order:\n m1=%+v\n m2=%+v", m1, m2)
+	}
+	wantVP := []VPSite{
+		{Site: 1, Total: 5, Targets: []VPTarget{{GUID: 20, Count: 5}}},
+		{Site: 2, Total: math.MaxUint64, Targets: []VPTarget{{GUID: 10, Count: 10}, {GUID: 30, Count: math.MaxUint64}}},
+		{Site: 3, Total: 2, Targets: []VPTarget{{GUID: 99, Count: 2}}},
+	}
+	gotVP, ok := m1.LookupVP("f", sum(1))
+	if !ok || !vpEqual(gotVP, wantVP) {
+		t.Errorf("merged VP = %+v (ok=%v), want %+v", gotVP, ok, wantVP)
+	}
+	// Mutating inputs must not alias merged slices.
+	p1.Records[0].VP[1].Targets[0].Count = 9999
+	if m1.Records[0].VP[0].Targets[0].Count == 9999 {
+		t.Error("merged VP aliases input slice")
+	}
+	if err := m1.Check(); err != nil {
+		t.Fatalf("merged profile failed Check: %v", err)
+	}
+}
+
+func TestPGOVPReadRejects(t *testing.T) {
+	t.Parallel()
+	good := &Profile{
+		Records: []Record{
+			{Key: "a", Checksum: sum(1), Counts: []uint64{10}},
+			{Key: "b", Checksum: sum(2), Counts: []uint64{20}, VP: []VPSite{{Site: 1, Total: 5, Targets: []VPTarget{{GUID: 7, Count: 5}}}}},
+		},
+	}
+	enc, err := good.Bytes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	base, _ := (&Profile{Records: []Record{{Key: "a", Checksum: sum(1), Counts: []uint64{10}}, {Key: "b", Checksum: sum(2), Counts: []uint64{20}}}}).Bytes()
+	cases := map[string][]byte{
+		"bad vp magic":     append(append([]byte(nil), base...), "MKVP\x00\x00\x00\x02"...),
+		"zero vp rec":      append(append(append([]byte(nil), base...), vpMagic...), le(4, 0)...),
+		"vp rec too large": append(append(append([]byte(nil), base...), vpMagic...), le(4, 3)...),
+		"zero vp sites":    append(append(append(append([]byte(nil), base...), vpMagic...), le(4, 1)...), append(le(4, 0), le(4, 0)...)...),
+		"trailing vp byte": append(append([]byte(nil), enc...), 0),
+	}
+	// Every truncation within the VP section is also rejected cleanly.
+	for i := len(base) + 1; i < len(enc); i++ {
+		cases["truncated vp at "+string(rune('0'+i/10))+string(rune('0'+i%10))] = enc[:i]
+	}
+	for name, data := range cases {
+		p, err := Read(bytes.NewReader(data))
+		if err == nil {
+			t.Errorf("%s: Read accepted malformed VP input: %+v", name, p)
+		} else if !strings.HasPrefix(err.Error(), "pgo: ") {
+			t.Errorf("%s: error %q lacks pgo: prefix", name, err)
+		}
+	}
+}

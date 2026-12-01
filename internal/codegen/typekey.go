@@ -101,11 +101,24 @@ func (e *typeKeyEnc) typ(id types.TypeID) {
 	}
 }
 
+func (e *typeKeyEnc) fieldSteps(steps []types.FieldStep) {
+	e.h.Uvarint(uint64(len(steps)))
+	for _, st := range steps {
+		e.h.Uvarint(uint64(st.Field))
+		e.typ(st.Type)
+	}
+}
+
 func (e *typeKeyEnc) fn(f *types.FnType) {
 	e.h.Uvarint(uint64(len(f.Params)))
 	for _, p := range f.Params {
 		e.typ(p.Type)
 		e.h.Uvarint(uint64(p.Into))
+		e.h.Uvarint(uint64(len(p.IntoTargets)))
+		for _, tgt := range p.IntoTargets {
+			e.h.Uvarint(uint64(tgt.Param))
+			e.fieldSteps(tgt.Path)
+		}
 	}
 	e.typ(f.Result)
 	e.errors(f.Errors)
@@ -113,16 +126,13 @@ func (e *typeKeyEnc) fn(f *types.FnType) {
 	for _, s := range f.Sources {
 		e.h.Uvarint(uint64(s.Param))
 		e.h.Bool(s.Behind)
-		e.h.Uvarint(uint64(len(s.Path)))
-		for _, st := range s.Path {
-			e.h.Uvarint(uint64(st.Field))
-			e.typ(st.Type)
-		}
+		e.fieldSteps(s.Path)
 	}
 	e.h.Uvarint(uint64(len(f.Stores)))
 	for _, s := range f.Stores {
 		e.h.Uvarint(uint64(s.From))
 		e.h.Uvarint(uint64(s.Into))
+		e.fieldSteps(s.IntoPath)
 	}
 	e.h.Uvarint(uint64(len(f.Ends)))
 	for _, p := range f.Ends {

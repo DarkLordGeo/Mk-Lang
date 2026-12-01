@@ -154,10 +154,10 @@ func (t *Table) Intern(ty Type) TypeID {
 		c.Fields = slices.Clone(ty.Fields)
 		if ty.Fn != nil {
 			fn := *ty.Fn
-			fn.Params = slices.Clone(fn.Params)
+			fn.Params = cloneFnParams(fn.Params)
 			fn.Sources = cloneSources(fn.Sources)
 			fn.Fields = CloneFieldSources(fn.Fields)
-			fn.Stores = slices.Clone(fn.Stores)
+			fn.Stores = cloneStores(fn.Stores)
 			fn.Ends = slices.Clone(fn.Ends)
 			c.Fn = &fn
 		}
@@ -181,6 +181,22 @@ func cloneSources(s []Source) []Source {
 	out := slices.Clone(s)
 	for i := range out {
 		out[i].Path = slices.Clone(out[i].Path)
+	}
+	return out
+}
+
+func cloneFnParams(ps []FnParam) []FnParam {
+	out := slices.Clone(ps)
+	for i := range out {
+		out[i].IntoTargets = cloneIntoTargets(out[i].IntoTargets)
+	}
+	return out
+}
+
+func cloneStores(ss []Store) []Store {
+	out := slices.Clone(ss)
+	for i := range out {
+		out[i].IntoPath = slices.Clone(out[i].IntoPath)
 	}
 	return out
 }
@@ -282,11 +298,23 @@ func encodeType(b []byte, ty *Type) []byte {
 		u(uint64(f.Type))
 	}
 	if fn := ty.Fn; fn != nil {
+		steps := func(path []FieldStep) {
+			u(uint64(len(path)))
+			for _, st := range path {
+				u(uint64(st.Field))
+				u(uint64(st.Type))
+			}
+		}
 		u(1)
 		u(uint64(len(fn.Params)))
 		for _, p := range fn.Params {
 			u(uint64(p.Type))
 			u(uint64(p.Into))
+			u(uint64(len(p.IntoTargets)))
+			for _, tgt := range p.IntoTargets {
+				u(uint64(tgt.Param))
+				steps(tgt.Path)
+			}
 		}
 		u(uint64(fn.Result))
 		u(uint64(fn.Errors))
@@ -295,11 +323,7 @@ func encodeType(b []byte, ty *Type) []byte {
 			for _, s := range ss {
 				u(uint64(s.Param))
 				bo(s.Behind)
-				u(uint64(len(s.Path)))
-				for _, st := range s.Path {
-					u(uint64(st.Field))
-					u(uint64(st.Type))
-				}
+				steps(s.Path)
 			}
 		}
 		srcs(fn.Sources)
@@ -313,6 +337,7 @@ func encodeType(b []byte, ty *Type) []byte {
 		for _, s := range fn.Stores {
 			u(uint64(s.From))
 			u(uint64(s.Into))
+			steps(s.IntoPath)
 		}
 		u(uint64(len(fn.Ends)))
 		for _, e := range fn.Ends {

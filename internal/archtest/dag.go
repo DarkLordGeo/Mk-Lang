@@ -25,7 +25,7 @@ type Edge struct {
 // below lists every internal package the driver may import: everything but
 // itself, the packages above it (corpus, stdtest, lsp, repl and cmd/mk),
 // archtest and the tools.
-var below = []string{"cimport", "sysview", "fetch", "git", "release", "format", "toolchain", "cache", "iface", "codegen", "pgo", "llvm", "abi", "mono", "gen",
+var below = []string{"cimport", "sysview", "fetch", "git", "release", "format", "toolchain", "cache", "iface", "codegen", "native", "pgo", "llvm", "abi", "mono", "gen",
 	"eval", "borrow", "lower", "check", "fmtspec", "resolve", "syntax", "mir", "types", "ast", "diag", "source", "std"}
 
 // DAG is the package hierarchy, row by row. A package missing here, or an
@@ -48,6 +48,7 @@ var DAG = []Edge{
 	{"cache", []string{"source"}},
 	{"iface", []string{"mir", "types", "diag", "source"}},
 	{"codegen", []string{"llvm", "abi", "pgo", "mir", "types", "borrow", "source"}},
+	{"native", []string{"abi", "mir", "types", "source"}},
 	{"pgo", []string{"source"}},
 	{"llvm", nil},
 	{"abi", []string{"types", "source"}},

@@ -395,3 +395,31 @@ File [0,0) "every.mk"
           Ident [0,0) self
           Arg [0,0)
             Ident [0,0) self
+  FuncDecl [0,0)
+    Signature [0,0)
+      FuncName [0,0)
+        Ident [0,0) Main
+      SelfParam [0,0) &self
+        IntoTarget [0,0)
+          Ident [0,0) from
+          Ident [0,0) Len
+      Param [0,0)
+        Ident [0,0) from
+        PathType [0,0)
+          Path [0,0)
+            Ident [0,0) int
+        IntoTarget [0,0)
+          Ident [0,0) self
+      StoreFlow [0,0)
+        Ident [0,0) from
+        Ident [0,0) self
+        Ident [0,0) Len
+    Block [0,0)
+      MatchStmt [0,0)
+        Ident [0,0) self
+        Ident [0,0) self
+        Arm [0,0)
+          WildcardPattern [0,0)
+          WildcardPattern [0,0)
+          Ident [0,0) self
+          Block [0,0)

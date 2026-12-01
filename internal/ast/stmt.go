@@ -138,19 +138,48 @@ type FieldsSource struct {
 	X Expr
 }
 
-// MatchStmt is "match" Expr "{" { Arm Term } "}". Like IfStmt, it is also
-// an Expr, in any Expr field.
+// MatchStmt is "match" Expr { "," Expr } "{" { Arm Term } "}". Like IfStmt, it
+// is also an Expr, in any Expr field. Single-scrutinee parses populate X;
+// multi-scrutinee parses populate Scrutinees.
 type MatchStmt struct {
 	Base
-	X    Expr
-	Arms []*Arm
+	X          Expr
+	Scrutinees []Expr
+	Arms       []*Arm
 }
 
-// Arm is Pattern Block.
+// AllScrutinees returns Scrutinees when non-empty, else a single-element slice
+// containing X when X != nil, else nil.
+func (m *MatchStmt) AllScrutinees() []Expr {
+	if len(m.Scrutinees) > 0 {
+		return m.Scrutinees
+	}
+	if m.X != nil {
+		return []Expr{m.X}
+	}
+	return nil
+}
+
+// Arm is Pattern { "," Pattern } [ "if" Expr ] Block. Single-pattern arms
+// populate Pat; multi-pattern arms populate Pats; Guard is nil when absent.
 type Arm struct {
 	Base
-	Pat  Pattern
-	Body *Block
+	Pat   Pattern
+	Pats  []Pattern
+	Guard Expr // nil when absent
+	Body  *Block
+}
+
+// AllPats returns Pats when non-empty, else a single-element slice containing
+// Pat when Pat != nil, else nil.
+func (a *Arm) AllPats() []Pattern {
+	if len(a.Pats) > 0 {
+		return a.Pats
+	}
+	if a.Pat != nil {
+		return []Pattern{a.Pat}
+	}
+	return nil
 }
 
 // ReturnStmt is "return" [ Expr ].

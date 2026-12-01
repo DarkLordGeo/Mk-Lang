@@ -262,12 +262,36 @@ func (w *walker) subst(t types.TypeID, args []types.GenericArg) types.TypeID {
 		fn := *ty.Fn
 		fn.Params = make([]types.FnParam, len(ty.Fn.Params))
 		for i, p := range ty.Fn.Params {
-			fn.Params[i] = types.FnParam{Type: w.subst(p.Type, args), Into: p.Into}
+			var tgts []types.IntoTarget
+			if len(p.IntoTargets) > 0 {
+				tgts = make([]types.IntoTarget, len(p.IntoTargets))
+				for j, tgt := range p.IntoTargets {
+					tgts[j] = types.IntoTarget{Param: tgt.Param, Path: w.substSteps(tgt.Path, args)}
+				}
+			}
+			fn.Params[i] = types.FnParam{Type: w.subst(p.Type, args), Into: p.Into, IntoTargets: tgts}
+		}
+		if len(ty.Fn.Stores) > 0 {
+			fn.Stores = make([]types.Store, len(ty.Fn.Stores))
+			for i, st := range ty.Fn.Stores {
+				fn.Stores[i] = types.Store{From: st.From, Into: st.Into, IntoPath: w.substSteps(st.IntoPath, args)}
+			}
 		}
 		fn.Result = w.subst(ty.Fn.Result, args)
 		return w.tab.Fn(fn)
 	}
 	return t
+}
+
+func (w *walker) substSteps(steps []types.FieldStep, args []types.GenericArg) []types.FieldStep {
+	if len(steps) == 0 {
+		return nil
+	}
+	out := make([]types.FieldStep, len(steps))
+	for i, st := range steps {
+		out[i] = types.FieldStep{Field: st.Field, Type: w.subst(st.Type, args)}
+	}
+	return out
 }
 
 // holdsView reports whether some type in inline(t) is a view.

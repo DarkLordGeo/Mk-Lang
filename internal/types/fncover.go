@@ -30,6 +30,24 @@ package types
 // value leaves it out or is whole), which covers a whole value under a
 // per-field target and two per-field clauses.
 func FlowsCovered(value, target Flows, valueInto, targetInto []ParamIndex) bool {
+	vi := make([][]IntoTarget, len(valueInto))
+	for i, p := range valueInto {
+		if p != NoParam {
+			vi[i] = []IntoTarget{{Param: p}}
+		}
+	}
+	ti := make([][]IntoTarget, len(targetInto))
+	for i, p := range targetInto {
+		if p != NoParam {
+			ti[i] = []IntoTarget{{Param: p}}
+		}
+	}
+	return FlowsCoveredTargets(value, target, vi, ti)
+}
+
+// FlowsCoveredTargets is FlowsCovered supporting multi-target and pathed
+// parameter `into` lists positionally.
+func FlowsCoveredTargets(value, target Flows, valueInto, targetInto [][]IntoTarget) bool {
 	if !sourcesCovered(value.Sources, target.Sources) {
 		return false
 	}
@@ -41,7 +59,7 @@ func FlowsCovered(value, target Flows, valueInto, targetInto []ParamIndex) bool 
 	for _, s := range value.Stores {
 		ok := false
 		for _, t := range target.Stores {
-			if t == s {
+			if t.Equal(s) {
 				ok = true
 				break
 			}
@@ -50,9 +68,25 @@ func FlowsCovered(value, target Flows, valueInto, targetInto []ParamIndex) bool 
 			return false
 		}
 	}
-	for i, p := range valueInto {
-		if p != NoParam && (i >= len(targetInto) || targetInto[i] != p) {
+	for i, vs := range valueInto {
+		if len(vs) == 0 {
+			continue
+		}
+		if i >= len(targetInto) {
 			return false
+		}
+		ts := targetInto[i]
+		for _, vt := range vs {
+			ok := false
+			for _, tt := range ts {
+				if tt.Equal(vt) {
+					ok = true
+					break
+				}
+			}
+			if !ok {
+				return false
+			}
 		}
 	}
 	for _, e := range value.Ends {
@@ -137,7 +171,15 @@ func (t *Table) FnCovers(value, target TypeID) bool {
 	if v.Kind != KFn || g.Kind != KFn || !SameFnShape(v.Fn, g.Fn) {
 		return false
 	}
-	vf, vi := FnFlows(v.Fn)
-	tf, ti := FnFlows(g.Fn)
-	return FlowsCovered(vf, tf, vi, ti)
+	vf := Flows{Sources: v.Fn.Sources, Fields: v.Fn.Fields, Stores: v.Fn.Stores, Ends: v.Fn.Ends}
+	tf := Flows{Sources: g.Fn.Sources, Fields: g.Fn.Fields, Stores: g.Fn.Stores, Ends: g.Fn.Ends}
+	vi := make([][]IntoTarget, len(v.Fn.Params))
+	for i, p := range v.Fn.Params {
+		vi[i] = p.AllIntoTargets()
+	}
+	ti := make([][]IntoTarget, len(g.Fn.Params))
+	for i, p := range g.Fn.Params {
+		ti[i] = p.AllIntoTargets()
+	}
+	return FlowsCoveredTargets(vf, tf, vi, ti)
 }

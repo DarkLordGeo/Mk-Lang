@@ -100,14 +100,15 @@ func (w *walker) writeType(ty *types.Type) {
 	}
 }
 
-// writeFnType writes a fn payload: params (type, into), result, error set,
-// sources, per-field sources, stores, ends (positional flows).
+// writeFnType writes a fn payload: params (type, into, intoTargets), result,
+// error set, sources, per-field sources, stores, ends (positional flows).
 func (w *walker) writeFnType(fn *types.FnType) {
 	e := w.e
 	e.Uvarint(uint64(len(fn.Params)))
 	for _, p := range fn.Params {
 		w.typ(p.Type)
 		e.Uvarint(uint64(p.Into))
+		w.writeIntoTargets(p.IntoTargets)
 	}
 	w.typ(fn.Result)
 	w.errset(fn.Errors)
@@ -128,17 +129,29 @@ func (w *walker) writeFieldSources(fs []types.FieldSources) {
 	}
 }
 
+func (w *walker) writeFieldSteps(steps []types.FieldStep) {
+	w.e.Uvarint(uint64(len(steps)))
+	for _, st := range steps {
+		w.e.Uvarint(uint64(st.Field))
+		w.typ(st.Type)
+	}
+}
+
+func (w *walker) writeIntoTargets(ts []types.IntoTarget) {
+	w.e.Uvarint(uint64(len(ts)))
+	for _, t := range ts {
+		w.e.Uvarint(uint64(t.Param))
+		w.writeFieldSteps(t.Path)
+	}
+}
+
 func (w *walker) writeSources(ss []types.Source) {
 	e := w.e
 	e.Uvarint(uint64(len(ss)))
 	for _, s := range ss {
 		e.Uvarint(uint64(s.Param))
 		e.Bool(s.Behind)
-		e.Uvarint(uint64(len(s.Path)))
-		for _, st := range s.Path {
-			e.Uvarint(uint64(st.Field))
-			w.typ(st.Type)
-		}
+		w.writeFieldSteps(s.Path)
 	}
 }
 
@@ -147,6 +160,7 @@ func (w *walker) writeStores(ss []types.Store) {
 	for _, s := range ss {
 		w.e.Uvarint(uint64(s.From))
 		w.e.Uvarint(uint64(s.Into))
+		w.writeFieldSteps(s.IntoPath)
 	}
 }
 

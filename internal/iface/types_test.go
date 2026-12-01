@@ -11,6 +11,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -220,5 +221,55 @@ func TestSpanLocatesInnermostAnchor(t *testing.T) {
 	}
 	if k, _ := s.anchors.Locate(f.ID, uint32(len(text))); k != FileAnchorKey("geo/a.mk") {
 		t.Errorf("Locate outside items: %s", k)
+	}
+}
+
+func TestRoundTripFnTypeMultiIntoTargetsAndStorePath(t *testing.T) {
+	makeFn := func(s *session, includeSecondTarget bool, storePath bool) types.TypeID {
+		point := s.tab.Named(s.id("geo.Point"), nil)
+		targets := []types.IntoTarget{{Param: 1, Path: []types.FieldStep{{Field: 0, Type: types.F64}}}}
+		if includeSecondTarget {
+			targets = append(targets, types.IntoTarget{Param: 2})
+		}
+		st := types.Store{From: 2, Into: 1}
+		if storePath {
+			st.IntoPath = []types.FieldStep{{Field: 1, Type: types.F64}}
+		}
+		return s.tab.Fn(types.FnType{
+			Params: []types.FnParam{
+				{Type: s.tab.Mut(point)},
+				{Type: s.tab.Ref(types.F64), Into: 1, IntoTargets: targets},
+			},
+			Result: types.Void,
+			Stores: []types.Store{st},
+		})
+	}
+
+	a := newGeo(false)
+	base := makeFn(a, false, false)
+	withPath := makeFn(a, true, true)
+	if a.h.Type(base) == a.h.Type(withPath) {
+		t.Fatal("IntoTargets and Store.IntoPath did not distinguish fn type hashes")
+	}
+
+	enc := encodeBundle(a, []types.TypeID{withPath}, nil, nil)
+	gotSame, _, _, err := decodeBundle(a.env, enc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(a.tab.Get(gotSame[0]).Fn, a.tab.Get(withPath).Fn) {
+		t.Errorf("same-session FnType mismatch: got %+v, want %+v", a.tab.Get(gotSame[0]).Fn, a.tab.Get(withPath).Fn)
+	}
+
+	b := newGeo(true)
+	gotCross, _, _, err := decodeBundle(b.env, enc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.h.Type(withPath) != b.h.Type(gotCross[0]) {
+		t.Error("FnType hash with IntoTargets/IntoPath differs across sessions")
+	}
+	if re := encodeBundle(b, gotCross, nil, nil); !bytes.Equal(re, enc) {
+		t.Error("re-encoding FnType with IntoTargets/IntoPath changed bytes")
 	}
 }

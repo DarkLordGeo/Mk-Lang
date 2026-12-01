@@ -9,6 +9,7 @@
 package pgo
 
 import (
+	"cmp"
 	"fmt"
 	"math"
 	"slices"
@@ -48,7 +49,12 @@ func Merge(ps ...*Profile) (*Profile, error) {
 			j, ok := index[k]
 			if !ok {
 				index[k] = len(out)
-				out = append(out, Record{Key: r.Key, Checksum: r.Checksum, Counts: slices.Clone(r.Counts)})
+				out = append(out, Record{
+					Key:      r.Key,
+					Checksum: r.Checksum,
+					Counts:   slices.Clone(r.Counts),
+					VP:       mergeVP(nil, r.VP),
+				})
 				continue
 			}
 			dst := &out[j]
@@ -62,6 +68,9 @@ func Merge(ps ...*Profile) (*Profile, error) {
 			}
 			for c := range dst.Counts {
 				dst.Counts[c] = addSat(dst.Counts[c], r.Counts[c])
+			}
+			if len(r.VP) > 0 {
+				dst.VP = mergeVP(dst.VP, r.VP)
 			}
 		}
 	}
@@ -96,4 +105,57 @@ func addSat(a, b uint64) uint64 {
 		return s
 	}
 	return math.MaxUint64
+}
+
+// mergeVP merges src sites into dst by Site and target GUID using addSat,
+// returning a newly allocated slice canonicalized in ascending Site/GUID order.
+func mergeVP(dst, src []VPSite) []VPSite {
+	if len(dst) == 0 && len(src) == 0 {
+		return nil
+	}
+	bySite := make(map[uint32]int, len(dst)+len(src))
+	var out []VPSite
+	addSite := func(s VPSite) {
+		idx, ok := bySite[s.Site]
+		if !ok {
+			bySite[s.Site] = len(out)
+			out = append(out, VPSite{Site: s.Site, Total: s.Total, Targets: mergeVPTargets(nil, s.Targets)})
+			return
+		}
+		out[idx].Total = addSat(out[idx].Total, s.Total)
+		out[idx].Targets = mergeVPTargets(out[idx].Targets, s.Targets)
+	}
+	for _, s := range dst {
+		addSite(s)
+	}
+	for _, s := range src {
+		addSite(s)
+	}
+	slices.SortFunc(out, func(a, b VPSite) int { return cmp.Compare(a.Site, b.Site) })
+	return out
+}
+
+func mergeVPTargets(dst, src []VPTarget) []VPTarget {
+	if len(dst) == 0 && len(src) == 0 {
+		return nil
+	}
+	byGUID := make(map[uint64]int, len(dst)+len(src))
+	var out []VPTarget
+	addTarget := func(t VPTarget) {
+		idx, ok := byGUID[t.GUID]
+		if !ok {
+			byGUID[t.GUID] = len(out)
+			out = append(out, t)
+			return
+		}
+		out[idx].Count = addSat(out[idx].Count, t.Count)
+	}
+	for _, t := range dst {
+		addTarget(t)
+	}
+	for _, t := range src {
+		addTarget(t)
+	}
+	slices.SortFunc(out, func(a, b VPTarget) int { return cmp.Compare(a.GUID, b.GUID) })
+	return out
 }

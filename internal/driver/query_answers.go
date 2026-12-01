@@ -40,6 +40,8 @@ func (qx *queryIndex) boundString(b types.Bound, gs []types.GenericParam) string
 			return "Send"
 		case types.BoundShare:
 			return "Share"
+		case types.BoundFreeze:
+			return "Freeze"
 		}
 		if item == types.NoItem {
 			return "?"

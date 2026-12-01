@@ -180,6 +180,10 @@ func (m *Module) coherence(it *types.Item) {
 		m.implConflict(it, "built-in bound", "`Plain` and `Fields` are computed from the fields and cannot be implemented", types.NoItem).
 			Alt("delete this impl")
 		return
+	case types.BoundFreeze:
+		m.implConflict(it, "built-in bound", "`Freeze` is computed from the fields and cannot be implemented", types.NoItem).
+			Alt("delete this impl")
+		return
 	case types.BoundSend, types.BoundShare:
 		name := "Send"
 		if d.Bound.Kind == types.BoundShare {

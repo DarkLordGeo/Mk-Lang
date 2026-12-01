@@ -499,17 +499,48 @@ func (r *reader) readType(d *Decoder, own uint32) types.Type {
 
 func (r *reader) readFnType(d *Decoder, own uint32) *types.FnType {
 	fn := &types.FnType{}
-	n := d.Count(2)
+	n := d.Count(3)
 	for j := 0; j < n; j++ {
-		fn.Params = append(fn.Params, types.FnParam{Type: r.needTyp(d, own), Into: types.ParamIndex(d.U32())})
+		fn.Params = append(fn.Params, types.FnParam{
+			Type:        r.needTyp(d, own),
+			Into:        types.ParamIndex(d.U32()),
+			IntoTargets: r.readIntoTargets(d, own),
+		})
 	}
 	fn.Result = r.needTyp(d, own)
 	fn.Errors = r.errset(d, own)
 	fn.Sources = r.readSources(d, own)
 	fn.Fields = r.readFieldSources(d, own)
-	fn.Stores = r.readStores(d)
+	fn.Stores = r.readStores(d, own)
 	fn.Ends = r.readEnds(d)
 	return fn
+}
+
+func (r *reader) readFieldSteps(d *Decoder, limit uint32) []types.FieldStep {
+	m := d.Count(2)
+	if m == 0 {
+		return nil
+	}
+	out := make([]types.FieldStep, 0, m)
+	for k := 0; k < m; k++ {
+		out = append(out, types.FieldStep{Field: d.U32(), Type: r.typ(d, limit)})
+	}
+	return out
+}
+
+func (r *reader) readIntoTargets(d *Decoder, limit uint32) []types.IntoTarget {
+	n := d.Count(2)
+	if n == 0 {
+		return nil
+	}
+	out := make([]types.IntoTarget, 0, n)
+	for j := 0; j < n; j++ {
+		out = append(out, types.IntoTarget{
+			Param: types.ParamIndex(d.U32()),
+			Path:  r.readFieldSteps(d, limit),
+		})
+	}
+	return out
 }
 
 func (r *reader) readSources(d *Decoder, limit uint32) []types.Source {
@@ -517,10 +548,7 @@ func (r *reader) readSources(d *Decoder, limit uint32) []types.Source {
 	var out []types.Source
 	for j := 0; j < n; j++ {
 		s := types.Source{Param: types.ParamIndex(d.U32()), Behind: d.Bool()}
-		m := d.Count(2)
-		for k := 0; k < m; k++ {
-			s.Path = append(s.Path, types.FieldStep{Field: d.U32(), Type: r.typ(d, limit)})
-		}
+		s.Path = r.readFieldSteps(d, limit)
 		out = append(out, s)
 	}
 	return out
@@ -538,11 +566,15 @@ func (r *reader) readFieldSources(d *Decoder, limit uint32) []types.FieldSources
 	return out
 }
 
-func (r *reader) readStores(d *Decoder) []types.Store {
-	n := d.Count(2)
+func (r *reader) readStores(d *Decoder, limit uint32) []types.Store {
+	n := d.Count(3)
 	var out []types.Store
 	for j := 0; j < n; j++ {
-		out = append(out, types.Store{From: types.ParamIndex(d.U32()), Into: types.ParamIndex(d.U32())})
+		out = append(out, types.Store{
+			From:     types.ParamIndex(d.U32()),
+			Into:     types.ParamIndex(d.U32()),
+			IntoPath: r.readFieldSteps(d, limit),
+		})
 	}
 	return out
 }

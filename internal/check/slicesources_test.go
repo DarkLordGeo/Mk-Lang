@@ -71,7 +71,7 @@ func TestSliceNamespaceSources(t *testing.T) {
 			}
 			continue
 		}
-		if len(d.Sig.Flows.Stores) != 1 || d.Sig.Flows.Stores[0] != want {
+		if len(d.Sig.Flows.Stores) != 1 || !d.Sig.Flows.Stores[0].Equal(want) {
 			t.Errorf("%s: stores %+v, want [%+v]", name, d.Sig.Flows.Stores, want)
 		}
 	}

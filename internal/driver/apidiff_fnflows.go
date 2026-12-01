@@ -102,12 +102,20 @@ func fnFlowSpelling(ft *types.FnType) string {
 		}
 		out = append(out, "field "+strconv.Itoa(int(f.Field))+" from "+strings.Join(from, " "))
 	}
+	pathStr := func(steps []types.FieldStep) string {
+		var p strings.Builder
+		for _, st := range steps {
+			p.WriteByte('.')
+			p.WriteString(strconv.FormatUint(uint64(st.Field), 10))
+		}
+		return p.String()
+	}
 	for _, st := range ft.Stores {
-		out = append(out, "*"+name(st.From)+" into "+name(st.Into))
+		out = append(out, "*"+name(st.From)+" into "+name(st.Into)+pathStr(st.IntoPath))
 	}
 	for i, p := range ft.Params {
-		if p.Into != types.NoParam {
-			out = append(out, name(types.ParamIndex(i+1))+" into "+name(p.Into))
+		for _, tgt := range p.AllIntoTargets() {
+			out = append(out, name(types.ParamIndex(i+1))+" into "+name(tgt.Param)+pathStr(tgt.Path))
 		}
 	}
 	for _, e := range ft.Ends {

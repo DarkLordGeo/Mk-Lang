@@ -12,7 +12,11 @@
 
 package types
 
-import "mk/internal/source"
+import (
+	"slices"
+
+	"mk/internal/source"
+)
 
 // ParamIndex names a parameter by position, 1-based, receiver first: the
 // receiver (or the first parameter) is ParamIndex(1). It is the same number
@@ -50,8 +54,52 @@ type Param struct {
 	// Into is the parameter the value is stored into (x: T into p), NoParam
 	// when absent. It is always written, never inferred.
 	Into ParamIndex
-	Span source.Span
+	// IntoTargets lists all into destinations (including field paths or
+	// multiple targets) when multi-target or pathed into is written; empty when
+	// Into alone is used.
+	IntoTargets []IntoTarget
+	Span        source.Span
 }
+
+// IntoTarget is one destination of a parameter's `into` clause: parameter
+// Param, or a field path within it (x: T into c.field).
+type IntoTarget struct {
+	Param ParamIndex
+	Path  []FieldStep
+}
+
+// Equal reports whether t and o name the same parameter and field path.
+func (t IntoTarget) Equal(o IntoTarget) bool {
+	return t.Param == o.Param && slices.Equal(t.Path, o.Path)
+}
+
+func cloneIntoTargets(ts []IntoTarget) []IntoTarget {
+	if len(ts) == 0 {
+		return nil
+	}
+	out := make([]IntoTarget, len(ts))
+	for i, t := range ts {
+		out[i] = IntoTarget{Param: t.Param, Path: slices.Clone(t.Path)}
+	}
+	return out
+}
+
+func allIntoTargets(into ParamIndex, targets []IntoTarget) []IntoTarget {
+	if len(targets) > 0 {
+		return targets
+	}
+	if into != NoParam {
+		return []IntoTarget{{Param: into}}
+	}
+	return nil
+}
+
+// AllIntoTargets returns the parameter's into targets: IntoTargets when
+// non-empty, else a single target for Into when Into != NoParam, else nil.
+func (p Param) AllIntoTargets() []IntoTarget { return allIntoTargets(p.Into, p.IntoTargets) }
+
+// HasInto reports whether the parameter has any into target.
+func (p Param) HasInto() bool { return p.Into != NoParam || len(p.IntoTargets) > 0 }
 
 // FieldStep is one field step of from p.f.g: the field's index in the
 // declaring struct's Fields, and the type after the step.
@@ -79,11 +127,18 @@ type FieldSources struct {
 	Sources []Source
 }
 
-// Store is *From into Into: From's contents are written into everything
-// writable from Into. From may equal Into (*self into self).
+// Store is *From into Into[.IntoPath]: From's contents are written into
+// everything writable from Into (or Into.IntoPath when non-empty). From may
+// equal Into (*self into self).
 type Store struct {
-	From ParamIndex
-	Into ParamIndex
+	From     ParamIndex
+	Into     ParamIndex
+	IntoPath []FieldStep
+}
+
+// Equal reports whether s and o represent the same store clause.
+func (s Store) Equal(o Store) bool {
+	return s.From == o.From && s.Into == o.Into && slices.Equal(s.IntoPath, o.IntoPath)
 }
 
 // Flows are a signature's flows as data. Sources are final after stage 5:
@@ -145,6 +200,8 @@ const (
 	BoundShare
 	// BoundFields is Fields[I] over interface Item with Args.
 	BoundFields
+	// BoundFreeze is Freeze: no interior mutability (!Shape.LoanInterior && Shape.Freeze).
+	BoundFreeze
 )
 
 // Bound is one bound of a type parameter, or what an impl implements.
@@ -154,9 +211,9 @@ type Bound struct {
 	Args []GenericArg
 	// Inner is read only when Kind is BoundFields: the kind of the bound
 	// every field must meet. Its zero value, BoundInterface, means Item and
-	// Args name that interface (Fields[Eq]); BoundPlain, BoundSend and
-	// BoundShare are Fields[Plain], Fields[Send] and Fields[Share], with
-	// Item NoItem and no Args. It is never BoundFields.
+	// Args name that interface (Fields[Eq]); BoundPlain, BoundSend, BoundShare
+	// and BoundFreeze are Fields[Plain], Fields[Send], Fields[Share] and
+	// Fields[Freeze], with Item NoItem and no Args. It is never BoundFields.
 	Inner BoundKind
 }
 
@@ -185,8 +242,12 @@ type Signature struct {
 	// Result is the T of E!T, or Void.
 	Result TypeID
 	// Errors is EmptyErrors when the function cannot fail.
-	Errors    ErrorSetID
-	Flows     Flows
+	Errors ErrorSetID
+	Flows  Flows
+	// Boundary is the optional private algebraic lifetime contract for
+	// private-to-private verification; nil when absent and excluded from
+	// FnType and public API hashes.
+	Boundary  *BoundarySummary
 	Contracts []Contract
 	// Variadic is true for a bodiless extern ending in "...".
 	Variadic bool
@@ -237,7 +298,7 @@ func (s *Signature) ReturnType(t *Table) TypeID { return t.ReturnType(s.Result, 
 func (s *Signature) FnType(t *Table) TypeID {
 	ps := make([]FnParam, len(s.Params))
 	for i, p := range s.Params {
-		ps[i] = FnParam{Type: p.Type, Into: p.Into}
+		ps[i] = FnParam{Type: p.Type, Into: p.Into, IntoTargets: cloneIntoTargets(p.IntoTargets)}
 	}
 	return t.Fn(FnType{Params: ps, Result: s.Result, Errors: s.Errors,
 		Sources: s.Flows.Sources, Fields: s.Flows.Fields, Stores: s.Flows.Stores, Ends: s.Flows.Ends})

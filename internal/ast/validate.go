@@ -50,9 +50,50 @@ func Validate(f *File, text string) error {
 			return
 		}
 		seen[id] = true
-		if ff, ok := n.(*FromFlow); ok && (len(ff.Sources) == 0) == (len(ff.Fields) == 0) {
-			err = fmt.Errorf("FromFlow at %v: %d sources and %d fields, want exactly one form", n.Span(), len(ff.Sources), len(ff.Fields))
-			return
+		switch node := n.(type) {
+		case *FromFlow:
+			if (len(node.Sources) == 0) == (len(node.Fields) == 0) {
+				err = fmt.Errorf("FromFlow at %v: %d sources and %d fields, want exactly one form", n.Span(), len(node.Sources), len(node.Fields))
+				return
+			}
+		case *IntoTarget:
+			if node.Target == nil {
+				err = fmt.Errorf("IntoTarget at %v: nil target", n.Span())
+				return
+			}
+		case *SelfParam:
+			if node.Into != nil && len(node.IntoTargets) > 0 && node.Into != node.IntoTargets[0].Target {
+				err = fmt.Errorf("SelfParam at %v: Into and IntoTargets[0].Target disagree", n.Span())
+				return
+			}
+		case *Param:
+			if node.Into != nil && len(node.IntoTargets) > 0 && node.Into != node.IntoTargets[0].Target {
+				err = fmt.Errorf("Param at %v: Into and IntoTargets[0].Target disagree", n.Span())
+				return
+			}
+		case *FnParam:
+			if node.Into != nil && len(node.IntoTargets) > 0 && node.Into != node.IntoTargets[0].Target {
+				err = fmt.Errorf("FnParam at %v: Into and IntoTargets[0].Target disagree", n.Span())
+				return
+			}
+		case *MatchStmt:
+			if len(node.AllScrutinees()) == 0 {
+				err = fmt.Errorf("MatchStmt at %v: no scrutinee", n.Span())
+				return
+			}
+			if node.X != nil && len(node.Scrutinees) > 0 && node.Scrutinees[0] != node.X {
+				err = fmt.Errorf("MatchStmt at %v: X and Scrutinees[0] disagree", n.Span())
+				return
+			}
+		case *Arm:
+			if len(node.AllPats()) == 0 {
+				err = fmt.Errorf("Arm at %v: no pattern", n.Span())
+				return
+			}
+			if node.Pat != nil && len(node.Pats) > 0 && node.Pats[0] != node.Pat {
+				err = fmt.Errorf("Arm at %v: Pat and Pats[0] disagree", n.Span())
+				return
+			}
 		}
 		sp := n.Span()
 		if sp.File != file || sp.Start > sp.End || sp.End > uint32(len(text)) {

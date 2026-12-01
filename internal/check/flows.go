@@ -578,7 +578,7 @@ func (c *Checker) signatureFlows(fn flowFn, cl *flowClauses) (types.Flows, []*di
 
 func appendStore(ss []types.Store, s types.Store) []types.Store {
 	for _, x := range ss {
-		if x == s {
+		if x.Equal(s) {
 			return ss
 		}
 	}

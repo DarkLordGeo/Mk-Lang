@@ -180,11 +180,19 @@ type RecordField struct {
 }
 
 // FnParam is one parameter of a fn type: its type and, for x: T into p, the
-// ParamIndex of p (NoParam when absent).
+// ParamIndex of p (NoParam when absent) or multi-target/pathed IntoTargets.
 type FnParam struct {
-	Type TypeID
-	Into ParamIndex
+	Type        TypeID
+	Into        ParamIndex
+	IntoTargets []IntoTarget
 }
+
+// AllIntoTargets returns the parameter's into targets: IntoTargets when
+// non-empty, else a single target for Into when Into != NoParam, else nil.
+func (p FnParam) AllIntoTargets() []IntoTarget { return allIntoTargets(p.Into, p.IntoTargets) }
+
+// HasInto reports whether the parameter has any into target.
+func (p FnParam) HasInto() bool { return p.Into != NoParam || len(p.IntoTargets) > 0 }
 
 // FnType is the payload of a KFn type. Flows are positional: two
 // spellings that differ only in parameter names are one type.

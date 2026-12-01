@@ -895,6 +895,8 @@ func (c *Checker) boundString(b types.Bound, gens []types.GenericParam) string {
 		return "Send"
 	case types.BoundShare:
 		return "Share"
+	case types.BoundFreeze:
+		return "Freeze"
 	}
 	if b.Item == types.NoItem {
 		return "?"

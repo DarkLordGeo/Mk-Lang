@@ -16,6 +16,12 @@ func FuzzPGORead(f *testing.F) {
 	f.Add(file(0), []byte(Magic), 0)
 	f.Add([]byte("MKPROF"), file(1, rec("a", 1)), -1)
 	f.Add(file(1, rec("a", 1, 1, 2, 3)), file(1, rec("a", 1, 1, 2)), 3)
+	if vpSeed, err := (&Profile{Records: []Record{{
+		Key: "a", Checksum: [16]byte{1}, Counts: []uint64{5},
+		VP: []VPSite{{Site: 0, Total: 3, Targets: []VPTarget{{GUID: 42, Count: 3}}}},
+	}}}).Bytes(); err == nil {
+		f.Add(vpSeed, good, 1)
+	}
 	f.Fuzz(func(t *testing.T, a, b []byte, n int) {
 		p, errP := Read(bytes.NewReader(a))
 		q, errQ := Read(bytes.NewReader(b))

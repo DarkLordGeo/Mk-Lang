@@ -470,6 +470,12 @@ func (u *unit) expectedFlows(s *types.Signature, want types.TypeID) {
 		if s.Params[i].Into == types.NoParam {
 			s.Params[i].Into = ft.Params[i].Into
 		}
+		if len(s.Params[i].IntoTargets) == 0 && len(ft.Params[i].IntoTargets) > 0 {
+			s.Params[i].IntoTargets = make([]types.IntoTarget, len(ft.Params[i].IntoTargets))
+			for j, t := range ft.Params[i].IntoTargets {
+				s.Params[i].IntoTargets[j] = types.IntoTarget{Param: t.Param, Path: append([]types.FieldStep(nil), t.Path...)}
+			}
+		}
 	}
 	s.Flows.Stores = append([]types.Store(nil), ft.Stores...)
 	s.Flows.Ends = append([]types.ParamIndex(nil), ft.Ends...)
@@ -492,7 +498,7 @@ func sameParamTypes(ft *types.FnType, s *types.Signature) bool {
 // anyInto reports whether some parameter of a fn type flows `into` another.
 func anyInto(ps []types.FnParam) bool {
 	for _, p := range ps {
-		if p.Into != types.NoParam {
+		if p.HasInto() {
 			return true
 		}
 	}

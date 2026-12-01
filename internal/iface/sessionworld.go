@@ -518,6 +518,15 @@ func (w *SessionWorld) part(r types.Read) (source.Hash, bool) {
 			return source.Hash{}, false
 		}
 		return h.Decl(it), true
+	case types.ReadPrivateFlow:
+		it, ok := w.item(r.Key)
+		if !ok {
+			return source.Hash{}, false
+		}
+		if fd, ok := it.Decl.(*types.FuncDecl); ok {
+			return fd.Sig.Boundary.Hash(), true
+		}
+		return source.Hash{}, false
 	case types.ReadShape:
 		it, ok := w.item(r.Key)
 		if !ok {

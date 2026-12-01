@@ -313,6 +313,17 @@ func everyNode() *File {
 					{Base: b.base(), Pat: &RangePattern{Base: b.base(), Hi: lp(false, TokInt, "200")}, Body: blk()}}},
 				&BecomeStmt{Base: b.base(), Call: &CallExpr{Base: b.base(), Fun: x(),
 					Args: []*Arg{{Base: b.base(), Value: x()}}}})},
+		&FuncDecl{Base: b.base(), Sig: &Signature{Base: b.base(), Name: &FuncName{Base: b.base(), Name: id(source.SymMain)},
+			Self: &SelfParam{Base: b.base(), Mode: ByShared, IntoTargets: []*IntoTarget{
+				{Base: b.base(), Target: id(source.SymFrom), Path: []*Ident{id(source.SymLen)}},
+			}},
+			Params: []*Param{{Base: b.base(), Name: id(source.SymFrom), Type: pt(source.SymInt), IntoTargets: []*IntoTarget{
+				{Base: b.base(), Target: id(source.SymSelf)},
+			}}},
+			Flows: []Flow{&StoreFlow{Base: b.base(), From: id(source.SymFrom), Into: id(source.SymSelf), IntoPath: []*Ident{id(source.SymLen)}}}},
+			Body: blk(&MatchStmt{Base: b.base(), Scrutinees: []Expr{x(), x()}, Arms: []*Arm{
+				{Base: b.base(), Pats: []Pattern{&WildcardPattern{Base: b.base()}, &WildcardPattern{Base: b.base()}}, Guard: x(), Body: blk()},
+			}})},
 	)
 	f.NodeCount = uint32(b.next)
 	return f
@@ -457,4 +468,80 @@ func TestEachChildUnknownIsICE(t *testing.T) {
 	if source.Guard("t", source.Span{}, func() { EachChild(nil, func(Node) {}) }) == nil {
 		t.Fatal("nil node accepted")
 	}
+}
+
+func TestMultiScrutineeAndIntoTargetAST(t *testing.T) {
+	var b builder
+	id := func(s source.Symbol) *Ident { return &Ident{Base: b.base(), Name: s} }
+	x := func() Expr { return id(source.SymSelf) }
+	blk := func() *Block { return &Block{Base: b.base()} }
+
+	single := &MatchStmt{Base: b.base(), X: x(), Arms: []*Arm{{Base: b.base(), Pat: &WildcardPattern{Base: b.base()}, Body: blk()}}}
+	if len(single.AllScrutinees()) != 1 || single.AllScrutinees()[0] != single.X {
+		t.Fatal("single.AllScrutinees failed")
+	}
+	if len(single.Arms[0].AllPats()) != 1 || single.Arms[0].AllPats()[0] != single.Arms[0].Pat {
+		t.Fatal("single.Arms[0].AllPats failed")
+	}
+	if len((&MatchStmt{}).AllScrutinees()) != 0 || len((&Arm{}).AllPats()) != 0 {
+		t.Fatal("empty AllScrutinees/AllPats must be empty")
+	}
+
+	multi := &MatchStmt{
+		Base:       b.base(),
+		Scrutinees: []Expr{x(), x()},
+		Arms: []*Arm{{
+			Base:  b.base(),
+			Pats:  []Pattern{&WildcardPattern{Base: b.base()}, &NonePattern{Base: b.base()}},
+			Guard: x(),
+			Body:  blk(),
+		}},
+	}
+	if len(multi.AllScrutinees()) != 2 || len(multi.Arms[0].AllPats()) != 2 {
+		t.Fatal("multi scrutinees/pats failed")
+	}
+	printed := Sprint(multi, source.NewInterner())
+	if !strings.Contains(printed, "MatchStmt") || !strings.Contains(printed, "NonePattern") || strings.Count(printed, "Ident") != 3 {
+		t.Fatalf("unexpected Sprint for multi match:\n%s", printed)
+	}
+
+	// Validate rejects missing scrutinee/pat/target and mismatched legacy+multi fields.
+	sm, in := source.NewSourceMap(), source.NewInterner()
+	f, text := smallFile(sm, in)
+	badCases := map[string]func(base NodeID) Item{
+		"nil into target": func(nid NodeID) Item {
+			return &FuncDecl{Base: Base{NID: nid, Sp: f.Sp}, Sig: &Signature{
+				Base: Base{NID: nid + 1, Sp: f.Sp},
+				Name: &FuncName{Base: Base{NID: nid + 2, Sp: f.Sp}, Name: &Ident{Base: Base{NID: nid + 3, Sp: f.Sp}, Name: in.Intern("F")}},
+				Self: &SelfParam{Base: Base{NID: nid + 4, Sp: f.Sp}, IntoTargets: []*IntoTarget{{Base: Base{NID: nid + 5, Sp: f.Sp}}}},
+			}}
+		},
+		"match no scrutinee": func(nid NodeID) Item {
+			return &FuncDecl{Base: Base{NID: nid, Sp: f.Sp},
+				Sig:  &Signature{Base: Base{NID: nid + 1, Sp: f.Sp}, Name: &FuncName{Base: Base{NID: nid + 2, Sp: f.Sp}, Name: &Ident{Base: Base{NID: nid + 3, Sp: f.Sp}, Name: in.Intern("F")}}},
+				Body: &Block{Base: Base{NID: nid + 4, Sp: f.Sp}, Stmts: []Stmt{&MatchStmt{Base: Base{NID: nid + 5, Sp: f.Sp}}}},
+			}
+		},
+		"arm no pattern": func(nid NodeID) Item {
+			return &FuncDecl{Base: Base{NID: nid, Sp: f.Sp},
+				Sig: &Signature{Base: Base{NID: nid + 1, Sp: f.Sp}, Name: &FuncName{Base: Base{NID: nid + 2, Sp: f.Sp}, Name: &Ident{Base: Base{NID: nid + 3, Sp: f.Sp}, Name: in.Intern("F")}}},
+				Body: &Block{Base: Base{NID: nid + 4, Sp: f.Sp}, Stmts: []Stmt{&MatchStmt{
+					Base: Base{NID: nid + 5, Sp: f.Sp},
+					X:    &Ident{Base: Base{NID: nid + 6, Sp: f.Sp}, Name: source.SymSelf},
+					Arms: []*Arm{{Base: Base{NID: nid + 7, Sp: f.Sp}, Body: &Block{Base: Base{NID: nid + 8, Sp: f.Sp}}}},
+				}}},
+			}
+		},
+	}
+	for name, mk := range badCases {
+		t.Run(name, func(t *testing.T) {
+			g, txt := smallFile(source.NewSourceMap(), in)
+			g.Items = []Item{mk(2)}
+			g.NodeCount = 20
+			if err := Validate(g, txt); err == nil {
+				t.Fatalf("%s: expected Validate error", name)
+			}
+		})
+	}
+	_ = text
 }
