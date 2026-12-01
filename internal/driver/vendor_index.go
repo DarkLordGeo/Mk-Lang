@@ -79,6 +79,21 @@ func canonicalIDForm(s string) bool {
 // vendor/<name> layout, or no vendor/).
 func (vi *vendorIndex) empty() bool { return vi == nil || len(vi.entries) == 0 }
 
+// hasKey reports whether the index holds a path/dir entry matching key
+// (case-folded on Windows).
+func (vi *vendorIndex) hasKey(key string) bool {
+	if vi == nil || key == "" {
+		return false
+	}
+	fk := foldPath(key)
+	for _, e := range vi.entries {
+		if e.key == key || foldPath(e.key) == fk {
+			return true
+		}
+	}
+	return false
+}
+
 // lookup is the entry of p's identity.
 func (vi *vendorIndex) lookup(p *depPkg) (vendorEntry, bool) {
 	if vi == nil {

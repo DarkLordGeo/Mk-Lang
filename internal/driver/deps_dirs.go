@@ -5,11 +5,11 @@
 // where the collection lived on the machine that vendored it broke the
 // project's move to another machine.
 //
-// What: dirLoc, dirRoot and the depWalk methods that locate a Dep: locate,
-// keyOfDir, dirOfKey, dirRootList, collectionRootDir, buildCollections and
-// replacedKit, with joinKey, keyPrefixOf and collectionSubpath; and the
-// language server's two views of a check, Session.DepDirs and
-// Session.SourceDirs.
+// What: dirLoc, dirRoot, canonDir, relCanon, joinPath, and the depWalk
+// methods that locate a Dep: locate, keyOfDir, dirOfKey, dirRootList,
+// collectionRootDir, buildCollections and replacedKit, with joinKey,
+// keyPrefixOf and collectionSubpath; and the language server's two views
+// of a check, Session.DepDirs and Session.SourceDirs.
 //
 // How: the kits directory and every named collection (pkg.mk's
 // `collections`, MK_COLLECTIONS, --collection) are roots, and a directory
@@ -31,9 +31,94 @@ package driver
 import (
 	"path"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 )
+
+// canonDir returns dir cleaned, with symlinks and Windows component casing
+// resolved along the deepest existing prefix on disk.
+func canonDir(dir string) string {
+	if dir == "" {
+		return ""
+	}
+	clean := filepath.Clean(dir)
+	if abs, err := filepath.Abs(clean); err == nil {
+		clean = abs
+	}
+	if real, err := filepath.EvalSymlinks(clean); err == nil {
+		return filepath.Clean(real)
+	}
+	cur := clean
+	var tail []string
+	for {
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return clean
+		}
+		tail = append(tail, filepath.Base(cur))
+		cur = parent
+		if real, err := filepath.EvalSymlinks(cur); err == nil {
+			out := filepath.Clean(real)
+			for i := len(tail) - 1; i >= 0; i-- {
+				out = filepath.Join(out, tail[i])
+			}
+			return out
+		}
+	}
+}
+
+// relCanon returns target relative to base with '/' separators, after
+// resolving symlinks and comparing Windows volume and path components
+// case-insensitively. Returns ("", false) when target is on another volume.
+func relCanon(base, target string) (string, bool) {
+	cb, ct := canonDir(base), canonDir(target)
+	if cb == "" || ct == "" {
+		return "", false
+	}
+	if runtime.GOOS != "windows" {
+		rel, err := filepath.Rel(cb, ct)
+		if err != nil || filepath.IsAbs(rel) {
+			return "", false
+		}
+		return filepath.ToSlash(rel), true
+	}
+	vb, vt := filepath.VolumeName(cb), filepath.VolumeName(ct)
+	if !strings.EqualFold(vb, vt) {
+		return "", false
+	}
+	splitRest := func(p, vol string) []string {
+		rest := strings.TrimPrefix(p[len(vol):], string(filepath.Separator))
+		if rest == "" {
+			return nil
+		}
+		return strings.Split(rest, string(filepath.Separator))
+	}
+	sb, st := splitRest(cb, vb), splitRest(ct, vt)
+	common := 0
+	for common < len(sb) && common < len(st) && strings.EqualFold(sb[common], st[common]) {
+		common++
+	}
+	var parts []string
+	for i := common; i < len(sb); i++ {
+		parts = append(parts, "..")
+	}
+	parts = append(parts, st[common:]...)
+	if len(parts) == 0 {
+		return ".", true
+	}
+	return strings.Join(parts, "/"), true
+}
+
+// joinPath resolves slash (which may be relative to base or already absolute)
+// into a cleaned OS path without corrupting an absolute path.
+func joinPath(base, slash string) string {
+	p := filepath.FromSlash(slash)
+	if filepath.IsAbs(p) {
+		return filepath.Clean(p)
+	}
+	return filepath.Join(base, p)
+}
 
 // dirLoc is where a path, kit or collection Dep points: key is the
 // root-relative key ("" outside every root), dir the directory on disk ("" when
@@ -120,13 +205,13 @@ func (dw *depWalk) dirRootList() []dirRoot {
 func (dw *depWalk) keyOfDir(dir string) string {
 	best, bestLen := "", -1
 	for _, r := range dw.dirRootList() {
-		rel, err := filepath.Rel(r.dir, dir)
-		if err != nil || filepath.IsAbs(rel) || rel == "." || rel == ".." ||
-			strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		rel, ok := relCanon(r.dir, dir)
+		if !ok || rel == "." || rel == ".." || strings.HasPrefix(rel, "../") {
 			continue
 		}
-		if len(r.dir) > bestLen {
-			best, bestLen = r.prefix+filepath.ToSlash(rel), len(r.dir)
+		cr := canonDir(r.dir)
+		if len(cr) > bestLen {
+			best, bestLen = r.prefix+rel, len(cr)
 		}
 	}
 	return best
@@ -154,7 +239,7 @@ func (dw *depWalk) dirOfKey(key string) string {
 // package directory of key, when that stays below the key's root.
 func joinKey(key, rel string) (string, bool) {
 	i := strings.IndexByte(key, ':')
-	if i < 0 {
+	if i < 0 || rel == "" || filepath.IsAbs(filepath.FromSlash(rel)) || strings.ContainsRune(rel, ':') {
 		return "", false
 	}
 	sub := path.Clean(path.Join(key[i+1:], rel))
@@ -177,11 +262,17 @@ func (dw *depWalk) locate(d Dep, origDir, origKey string) (dirLoc, string) {
 		key := "kit:" + d.Kit
 		return dirLoc{key, dw.dirOfKey(key)}, ""
 	case d.Path != "":
+		var dir string
+		if origDir != "" {
+			dir = joinPath(origDir, d.Path)
+			if k := dw.keyOfDir(dir); k != "" {
+				return dirLoc{k, dir}, ""
+			}
+		}
 		if origKey != "" {
 			if k, ok := joinKey(origKey, filepath.ToSlash(d.Path)); ok {
-				dir := dw.dirOfKey(k)
-				if origDir != "" {
-					dir = filepath.Join(origDir, filepath.FromSlash(d.Path))
+				if dir == "" {
+					dir = dw.dirOfKey(k)
 				}
 				return dirLoc{k, dir}, ""
 			}
@@ -189,7 +280,6 @@ func (dw *depWalk) locate(d Dep, origDir, origKey string) (dirLoc, string) {
 		if origDir == "" {
 			return dirLoc{}, "a fetched package cannot name a path dependency (it has no directory to be relative to)"
 		}
-		dir := filepath.Join(origDir, filepath.FromSlash(d.Path))
 		return dirLoc{dw.keyOfDir(dir), dir}, ""
 	}
 	return dirLoc{}, ""

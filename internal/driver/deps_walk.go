@@ -271,11 +271,11 @@ func (dw *depWalk) skipInTree(root *Manifest) {
 		if p.osDir == "" || p.vendored || p.fetched() {
 			continue
 		}
-		rel, err := filepath.Rel(dw.rootDir, p.osDir)
-		if err != nil || filepath.IsAbs(rel) || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		rel, ok := relCanon(dw.rootDir, p.osDir)
+		if !ok || rel == "." || rel == ".." || strings.HasPrefix(rel, "../") {
 			continue
 		}
-		root.extraSkip = append(root.extraSkip, filepath.ToSlash(rel))
+		root.extraSkip = append(root.extraSkip, rel)
 	}
 }
 
@@ -288,18 +288,22 @@ func foldPath(p string) string {
 	return p
 }
 
-// pathKey is a cleaned absolute directory as an identity, case-folded on
-// Windows.
-func pathKey(abs string) string { return foldPath(filepath.Clean(abs)) }
-
-// relToRoot is dir relative to the workspace root, with "/"; an absolute
-// path when it has none (another volume).
-func (dw *depWalk) relToRoot(dir string) string {
-	rel, err := filepath.Rel(dw.wsRoot, dir)
-	if err != nil || filepath.IsAbs(rel) || strings.ContainsRune(rel, ':') {
-		return filepath.ToSlash(filepath.Clean(dir))
+// pathKey is a canonicalized absolute directory as an identity, case-folded
+// on Windows.
+func pathKey(abs string) string {
+	if abs == "" {
+		return ""
 	}
-	return filepath.ToSlash(rel)
+	return foldPath(canonDir(abs))
+}
+
+// relToRoot is dir relative to the workspace root, with "/"; a canonical
+// absolute slash path when it has none (another volume).
+func (dw *depWalk) relToRoot(dir string) string {
+	if rel, ok := relCanon(dw.wsRoot, dir); ok {
+		return rel
+	}
+	return filepath.ToSlash(canonDir(dir))
 }
 
 // identityOf is the identity d gives from a manifest whose path
@@ -316,7 +320,17 @@ func (dw *depWalk) identityOf(d Dep, origDir string) (id, rel string) {
 		h, _ := fetch.ParseHash(d.Hash)
 		return "url " + d.URL + " " + h.String(), ""
 	}
-	rel = dw.relToRoot(filepath.Join(origDir, filepath.FromSlash(d.Path)))
+	if o := dw.owner(); o != nil && o.vendored && o.rel != "" && dw.vendor && !dw.vindex.empty() {
+		p := filepath.FromSlash(d.Path)
+		op := filepath.FromSlash(o.rel)
+		if !filepath.IsAbs(p) && !filepath.IsAbs(op) && !strings.ContainsRune(o.rel, ':') && !strings.ContainsRune(d.Path, ':') {
+			joined := path.Clean(path.Join(o.rel, filepath.ToSlash(d.Path)))
+			if dw.vindex.hasKey(joined) {
+				return "path " + foldPath(joined), joined
+			}
+		}
+	}
+	rel = dw.relToRoot(joinPath(origDir, d.Path))
 	return "path " + foldPath(rel), rel
 }
 
@@ -419,7 +433,7 @@ func (dw *depWalk) walk(man *Manifest, origDir, manKey string) map[string]*depPk
 		}
 		var id, rel string
 		if loc.key != "" {
-			id = "dir " + loc.key
+			id = "dir " + foldPath(loc.key)
 		} else {
 			id, rel = dw.identityOf(d, origDir)
 		}
@@ -451,7 +465,7 @@ func (dw *depWalk) walk(man *Manifest, origDir, manKey string) map[string]*depPk
 			}
 			continue
 		}
-		if d.Path != "" && id == "path "+foldPath(dw.relToRoot(dw.rootDir)) {
+		if d.Path != "" && (id == "path "+foldPath(dw.relToRoot(dw.rootDir)) || (loc.dir != "" && pathKey(loc.dir) == pathKey(dw.rootDir))) {
 			var chain []string
 			for _, q := range dw.stack {
 				chain = append(chain, q.name)
@@ -559,7 +573,7 @@ func (dw *depWalk) source(p *depPkg, d Dep, man *Manifest, origDir string, loc d
 			p.origDir = ""
 			switch {
 			case p.rel != "":
-				p.origDir = filepath.Join(dw.wsRoot, filepath.FromSlash(p.rel))
+				p.origDir = joinPath(dw.wsRoot, p.rel)
 			case p.key != "":
 				p.origDir = cmp.Or(loc.dir, dw.dirOfKey(p.key))
 			}
@@ -567,7 +581,7 @@ func (dw *depWalk) source(p *depPkg, d Dep, man *Manifest, origDir string, loc d
 			p.tree.sitePrefix = p.tree.prefix
 			return true
 		}
-		if !dw.vindex.empty() && !(d.Path != "" && d.Collection == "" && d.Kit == "" && dw.ws != nil && dw.ws.isMember(filepath.Join(origDir, filepath.FromSlash(d.Path)))) {
+		if !dw.vindex.empty() && !(d.Path != "" && d.Collection == "" && d.Kit == "" && dw.ws != nil && dw.ws.isMember(loc.dir)) {
 			// Never silent: the index is the vendored build
 			// list, and this dependency is not in it (a workspace member
 			// never is).
@@ -586,7 +600,7 @@ func (dw *depWalk) source(p *depPkg, d Dep, man *Manifest, origDir string, loc d
 				p.vendored, p.osDir = true, dir
 				p.origDir = "" // fetched, as above
 				if p.rel != "" {
-					p.origDir = filepath.Join(dw.wsRoot, filepath.FromSlash(p.rel))
+					p.origDir = joinPath(dw.wsRoot, p.rel)
 				}
 				p.tree = w.diskTree(dir, "vendor/"+d.Name+"/")
 				p.tree.sitePrefix = p.tree.prefix
@@ -711,13 +725,13 @@ func (dw *depWalk) note(format string, args ...any) {
 // module directory can spell the "@", so no package can own the prefix, and
 // Session.SourceDirs maps it back to dir.
 func (dw *depWalk) prefixOf(p *depPkg, dir string) string {
-	rel, err := filepath.Rel(dw.rootDir, dir)
-	if err != nil || filepath.IsAbs(rel) || strings.ContainsRune(rel, ':') {
+	rel, ok := relCanon(dw.rootDir, dir)
+	if !ok {
 		sum := sha256.Sum256([]byte(p.identity))
 		p.prefixDir = true
 		return hex.EncodeToString(sum[:4]) + "@dir/"
 	}
-	return filepath.ToSlash(rel) + "/"
+	return rel + "/"
 }
 
 // fetcherFor is the walk's fetcher, made on the first url dependency: the

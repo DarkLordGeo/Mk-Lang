@@ -111,7 +111,7 @@ func sameDep(t *srcTree, a, b Dep) bool {
 		}
 		return a.URL == "" && b.URL == "" && a.Source == "" && b.Source == "" && a.Hash == "" && b.Hash == "" &&
 			a.Kit == "" && b.Kit == "" &&
-			pathKey(filepath.Join(dir, filepath.FromSlash(a.Path))) == pathKey(filepath.Join(dir, filepath.FromSlash(b.Path)))
+			pathKey(joinPath(dir, a.Path)) == pathKey(joinPath(dir, b.Path))
 	}
 	return a == Dep{Name: b.Name, Path: b.Path, URL: b.URL, Hash: b.Hash, Source: b.Source, Version: b.Version, Kit: b.Kit, Collection: b.Collection, Field: a.Field}
 }

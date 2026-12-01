@@ -272,10 +272,10 @@ func (s *Session) installLocalPath(spec string, opt PkgOptions, targetField stri
 	if pathKey(absDir) == pathKey(s.root.dir) {
 		return res, usagef("mk install: %s is this package itself", spec)
 	}
-	rel, err := filepath.Rel(s.root.dir, absDir)
-	pathVal := filepath.ToSlash(rel)
-	if err != nil || filepath.IsAbs(rel) || strings.ContainsRune(rel, ':') {
-		pathVal = filepath.ToSlash(absDir)
+	rel, ok := relCanon(s.root.dir, absDir)
+	pathVal := rel
+	if !ok {
+		pathVal = filepath.ToSlash(canonDir(absDir))
 		res.Lines = append(res.Lines, "note: "+pathVal+" is on another volume, so pkg.mk now holds an absolute path and is not portable")
 	}
 	name := cmp.Or(opt.Name, packageNameFromDir(absDir), identifierOf(filepath.Base(absDir)))

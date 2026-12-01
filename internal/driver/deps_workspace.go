@@ -221,14 +221,14 @@ func (dw *depWalk) ancestorWorkspace(dir, pkgDir string) (ws *wsInfo, stop bool)
 // dependency's, so a member walked later as a path dependency has the
 // same one.
 func (dw *depWalk) prefixAt(dir string) string {
-	rel, err := filepath.Rel(dw.rootDir, dir)
-	if err != nil || filepath.IsAbs(rel) || strings.ContainsRune(rel, ':') {
-		return filepath.ToSlash(filepath.Clean(dir)) + "/"
+	rel, ok := relCanon(dw.rootDir, dir)
+	if !ok {
+		return filepath.ToSlash(canonDir(dir)) + "/"
 	}
 	if rel == "." {
 		return ""
 	}
-	return filepath.ToSlash(rel) + "/"
+	return rel + "/"
 }
 
 // memberRequirements adds every other member's source requirements to the

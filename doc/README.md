@@ -31,6 +31,12 @@
 
 - [web](../kits/web/README.md): middleware, path and query parameters, JSON bodies and validation on top of `std.http`.
 
+## Kits
+
+- [ecmaregex](../kits/ecmaregex/README.md): ECMA-262 regular expressions over `std.text.wtf8` (`Wtf8`) and `[]u16` code units.
+- [image](../kits/image/README.md): zero-`unsafe`, bounded JPEG, GIF, and WebP decoders returning `std.image.Image`.
+- [sandbox](../kits/sandbox/README.md): cross-target OS sandboxing (`seccomp-bpf` and Landlock on Linux; Job Objects, Restricted Tokens, and mitigations on Windows).
+
 ## Background
 
 - [Rationale](rationale.md): why Mk has the features it has, and what it takes from Rust, Zig and Go.

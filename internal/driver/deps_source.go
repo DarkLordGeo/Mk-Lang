@@ -141,7 +141,7 @@ type replacedManifest struct {
 // entry gives (relative to the workspace root), once: the walk of the
 // package later reuses it (dw.loaded). A load failure is in dw.diags.
 func (dw *depWalk) replacementManifest(rd Dep) (*replacedManifest, error) {
-	dir := filepath.Join(dw.wsRoot, filepath.FromSlash(rd.Path))
+	dir := joinPath(dw.wsRoot, rd.Path)
 	if m := dw.loaded[pathKey(dir)]; m != nil {
 		return &replacedManifest{dir, m}, nil
 	}
