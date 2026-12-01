@@ -2,6 +2,12 @@
 
 Every user-visible change to Mk, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/). What a 0.x release may change, at each stability level, is in [stability](doc/std/README.md#9-stability).
 
+## Unreleased
+
+- Bumped compiler interface cache schema to `FormatVersion = 4` (`mk.*.v4` domains).
+- Added indirect-call value-profile histograms (`VPTarget`, `VPSite`, `Record.VP`) to `.mkprof` PGO profiles while preserving v1 format compatibility.
+- Extended AST and type/interface representations for multi-target/pathed `into` flows, multi-scrutinee and guarded `match` arms, the built-in `Freeze` bound, explicit integer tags on payload enums, and private algebraic lifetime summaries (`BoundarySummary`).
+
 ## 0.8.0 (2026-11-30)
 
 ### Packages
