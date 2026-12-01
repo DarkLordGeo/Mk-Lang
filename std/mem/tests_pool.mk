@@ -6,9 +6,9 @@
 // of the slot map are std's Go tests. Helper names start with Tp.
 
 test "Handle is 8 bytes, plain, and a map key" (sys: &System) {
-    Assert(SizeOf[Handle]() == 8)
+    Assert(SizeOf[Handle[int]]() == 8)
     var p := Pool[int].New(sys.arena)
-    var m := Map[Handle, int].New(sys.arena)
+    var m := Map[Handle[int], int].New(sys.arena)
     for i in 0..100 {
         h := try p.Add(i)
         try m.Set(h, i * 2)
@@ -22,7 +22,7 @@ test "Iter visits the live values in slot order, skipping freed slots" (sys: &Sy
     var p := Pool[int].New(sys.arena)
     var it := p.Iter()
     Assert(it.Next().IsNone())
-    var hs := List[Handle].New(sys.arena)
+    var hs := List[Handle[int]].New(sys.arena)
     for i in 0..10 {
         try hs.Push(try p.Add(i))
     }
@@ -44,14 +44,14 @@ test "Iter visits the live values in slot order, skipping freed slots" (sys: &Sy
 
 test "Sweep drops what keep refuses, makes its handles stale, and reuses the slots" (sys: &System) {
     var p := Pool[int].New(sys.arena)
-    Assert(p.Sweep(fn(h: Handle, x: &int): bool { return false }) == 0)
-    var hs := List[Handle].New(sys.arena)
+    Assert(p.Sweep(fn(h: Handle[int], x: &int): bool { return false }) == 0)
+    var hs := List[Handle[int]].New(sys.arena)
     for i in 0..50 {
         try hs.Push(try p.Add(i))
     }
-    Assert(p.Sweep(fn(h: Handle, x: &int): bool { return true }) == 0)
+    Assert(p.Sweep(fn(h: Handle[int], x: &int): bool { return true }) == 0)
     limit := 20
-    Assert(p.Sweep(fn(h: Handle, x: &int): bool { return *x >= limit }) == 20)
+    Assert(p.Sweep(fn(h: Handle[int], x: &int): bool { return *x >= limit }) == 20)
     Assert(p.Len() == 30)
     for i in 0..50 {
         Assert(p.Get(hs[i]).IsSome() == (i >= 20))
@@ -63,7 +63,7 @@ test "Sweep drops what keep refuses, makes its handles stale, and reuses the slo
         Assert(p.Get(hs[i]).IsNone())
         Assert(*p.Get(h).Must() == 100 + i)
     }
-    Assert(p.Sweep(fn(h: Handle, x: &int): bool { return false }) == 50 && p.Len() == 0)
+    Assert(p.Sweep(fn(h: Handle[int], x: &int): bool { return false }) == 50 && p.Len() == 0)
 }
 
 test "GetPair gives two values mut, and none for equal, stale or out-of-range handles" (sys: &System) {
@@ -104,7 +104,7 @@ test "another pool's handle at the same slot is refused" (sys: &System) {
 // returns the values in the map's iteration order as base-16 digits.
 TpOrder(a: &Arena): OutOfMemory!u64 {
     var p := Pool[int].New(a)
-    var m := Map[Handle, int].New(a)
+    var m := Map[Handle[int], int].New(a)
     for i in 0..12 {
         try m.Set(try p.Add(i), i)
     }

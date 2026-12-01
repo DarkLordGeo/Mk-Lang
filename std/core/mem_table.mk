@@ -105,3 +105,31 @@ TextKeyInlineStr[K](k: &TextKey, n: int): str {
         return StrOf(raw.PtrCast[TextKey, u8](raw.Of(k)), n)
     }
 }
+
+// TableNextPtr is the first full slot at or after i in the table at t, along
+// with the table's capacity and slot array, without creating a &Table retag.
+TableNextPtr[K, V](t: *Table[K, V], i: int): (idx: int, cap: int, slots: *Slot[K, V]) {
+    var cap := 0
+    var ctrl := raw.Null[u8]()
+    var slots := raw.Null[Slot[K, V]]()
+    unsafe "t points to a live Table under the caller's mut loan" {
+        cap = (*t).cap
+        ctrl = (*t).ctrl
+        slots = (*t).slots
+    }
+    var j := i
+    for cap - j >= 8 {
+        full := ~GroupAt(ctrl, j) & GroupMsb
+        if full != 0 {
+            return (idx: j +% (raw.Ctz64(full) >> 3), cap: cap, slots: slots)
+        }
+        j = j +% 8
+    }
+    for j < cap {
+        if CtrlAt(ctrl, j) < CtrlDeleted {
+            return (idx: j, cap: cap, slots: slots)
+        }
+        j = j +% 1
+    }
+    return (idx: -1, cap: cap, slots: slots)
+}

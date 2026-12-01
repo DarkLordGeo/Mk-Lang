@@ -43,7 +43,7 @@ export mut view struct Vm {
     frames: coll.Deque[Frame]
     globals: coll.BTree[str, code.Value]
     report: Text
-    seen: Set[mem.Handle]
+    seen: Set[mem.Handle[code.Object]]
     max_frames: int
     /// Each collection's counts, one line each, for `--gc-log`.
     export log: Text
@@ -63,7 +63,7 @@ export Vm.New(a: &Arena, opts: Options): OutOfMemory!Vm from a {
         v := try host.heap.NewNative(i)
         try globals.Set(e.name, v)
     }
-    return Vm(host: host, natives: natives, stack: List[code.Value].New(a), frames: coll.Deque[Frame].New(a), globals: globals, report: Text.New(a), seen: Set[mem.Handle].New(a), max_frames: opts.max_frames, log: Text.New(a), logging: false, calls: Map[int, int].New(a), profiling: false)
+    return Vm(host: host, natives: natives, stack: List[code.Value].New(a), frames: coll.Deque[Frame].New(a), globals: globals, report: Text.New(a), seen: Set[mem.Handle[code.Object]].New(a), max_frames: opts.max_frames, log: Text.New(a), logging: false, calls: Map[int, int].New(a), profiling: false)
 }
 
 /// The message and stack trace of the last runtime error.

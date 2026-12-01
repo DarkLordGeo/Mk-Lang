@@ -57,6 +57,14 @@ export view struct TextMapIter[V] {
     i: int
 }
 
+/// A mutable iterator over a TextMap's entries, in the map's iteration order,
+/// yielding each key as `str` and each value once as `mut V`.
+export view struct TextMapIterMut[V] {
+    map: *Table[TextKey, V]
+    i: int
+    marker: [0]mut V
+}
+
 /// A growable text buffer whose memory comes from an allocator. It remembers
 /// its allocator, and a grow or free with another one panics (code 12).
 /// Linear: end it with Free. It implements no Eq or Hash, so it is no
@@ -404,6 +412,13 @@ export HeapMap[K, V].Iter(&self): MapIter[K, V] {
     return MapIter[K, V](map: &self.t, i: 0)
 }
 
+/// A mutable iterator over the entries, in the map's unspecified order,
+/// yielding `(key: &K, value: mut V)` for each live entry once. O(1); a full
+/// walk is O(capacity).
+export HeapMap[K, V].IterMut(mut self): MapIterMut[K, V] from self {
+    return MapIterMut[K, V](map: raw.OfMut(mut self.t), i: 0, mk: [], mv: [])
+}
+
 /// Releases every key and value with a, then frees the table. An a that is
 /// not the map's allocator panics (code 12). A call is E0701 when K or V is
 /// linear and not Free, so the contents never cause a panic. O(1) when
@@ -627,6 +642,13 @@ export TextMap[V].Iter(&self): TextMapIter[V] {
     return TextMapIter[V](map: &self.t, i: 0)
 }
 
+/// A mutable iterator over the entries, in the map's unspecified order,
+/// yielding `(key: str, value: mut V)` for each live entry once. O(1); a full
+/// walk is O(capacity).
+export TextMap[V].IterMut(mut self): TextMapIterMut[V] from self {
+    return TextMapIterMut[V](map: raw.OfMut(mut self.t), i: 0, marker: [])
+}
+
 /// The next entry, or none after the last; allocates nothing. A full walk is
 /// O(capacity): one 8-byte group read per 8 slots. A table never shrinks,
 /// since removal only marks slots, so one call on a map that removals left
@@ -639,6 +661,20 @@ export TextMapIter[V].Next(mut self): ?(key: str, value: &V) from self.map {
     }
     self.i = i + 1
     return some((key: TextKeyStr[V](SlotRef(KeyAt(self.map.slots, i), 0)), value: SlotRef(ValueAt(self.map.slots, i), 0)))
+}
+
+/// The next entry with key and mutable value, or none after the last;
+/// allocates nothing. A full walk is O(capacity): one 8-byte group read per
+/// 8 slots. A table never shrinks, since removal only marks slots, so one call
+/// on a map that removals left sparse may read up to capacity / 8 groups.
+export TextMapIterMut[V].Next(mut self): ?(key: str, value: mut V) from self.map {
+    r := TableNextPtr(self.map, self.i)
+    if r.idx < 0 {
+        self.i = r.cap
+        return none
+    }
+    self.i = r.idx + 1
+    return some((key: TextKeyStr[V](SlotRef(KeyAt(r.slots, r.idx), 0)), value: SlotMut(ValueAt(r.slots, r.idx), 0)))
 }
 
 /// Frees every key copy and releases every value with a, then frees the

@@ -13,7 +13,7 @@ import std.mem
 export view struct Orders {
     pool: mem.Pool[Order]
     flags: coll.Bitset
-    index: Map[ClientId, mem.Handle]
+    index: Map[ClientId, mem.Handle[Order]]
     done: Set[ClientId]
     seq: int
 }
@@ -27,7 +27,7 @@ export Orders.New(a: &Arena, capacity: int): OutOfMemory!Orders from a {
     return Orders(
         pool: mem.Pool[Order].New(a),
         flags: try coll.Bitset.New(a, capacity),
-        index: Map[ClientId, mem.Handle].NewKeyed(a, key),
+        index: Map[ClientId, mem.Handle[Order]].NewKeyed(a, key),
         done: Set[ClientId].New(a),
         seq: 0,
     )
@@ -49,7 +49,7 @@ export Orders.WasDone(&self, id: &ClientId): bool {
 }
 
 /// The handle of the live order `id`.
-export Orders.Find(&self, id: &ClientId): ?mem.Handle {
+export Orders.Find(&self, id: &ClientId): ?mem.Handle[Order] {
     h := self.index.Get(id) else {
         return none
     }
@@ -57,7 +57,7 @@ export Orders.Find(&self, id: &ClientId): ?mem.Handle {
 }
 
 /// The order `h` names if it is still live.
-export Orders.Live(&self, h: mem.Handle): ?&Order {
+export Orders.Live(&self, h: mem.Handle[Order]): ?&Order {
     o := self.pool.Get(h) else {
         return none
     }
@@ -68,19 +68,19 @@ export Orders.Live(&self, h: mem.Handle): ?&Order {
 }
 
 /// The order `h` names, live or dead, mut.
-export Orders.Mut(mut self, h: mem.Handle): ?mut Order {
+export Orders.Mut(mut self, h: mem.Handle[Order]): ?mut Order {
     return self.pool.GetMut(h)
 }
 
 /// The taker and the maker, both mut, for one execution.
-export Orders.Pair(mut self, taker: mem.Handle, maker: mem.Handle): ?(a: mut Order, b: mut Order) {
+export Orders.Pair(mut self, taker: mem.Handle[Order], maker: mem.Handle[Order]): ?(a: mut Order, b: mut Order) {
     return self.pool.GetPair(taker, maker)
 }
 
 /// Stores a new live order under `id`, numbering it with the next arrival
 /// number; a reused id leaves the done set. Fails with OutOfMemory when the
 /// arena cannot grow, and panics past the capacity.
-export Orders.Add(mut self, o: Order): OutOfMemory!mem.Handle {
+export Orders.Add(mut self, o: Order): OutOfMemory!mem.Handle[Order] {
     var order := o
     order.seq = self.seq
     h := try self.pool.Add(order)
@@ -94,7 +94,7 @@ export Orders.Add(mut self, o: Order): OutOfMemory!mem.Handle {
 /// Stores the new order `o` in place of the live order with the same id,
 /// which dies; returns the new order's handle. Fails with OutOfMemory when
 /// the arena cannot grow.
-export Orders.Reissue(mut self, o: Order): OutOfMemory!mem.Handle {
+export Orders.Reissue(mut self, o: Order): OutOfMemory!mem.Handle[Order] {
     var order := o
     order.seq = self.seq
     h := try self.pool.Add(order)
@@ -110,7 +110,7 @@ export Orders.Reissue(mut self, o: Order): OutOfMemory!mem.Handle {
 
 /// Marks the order `h` done: its flag clears, its id leaves the index and
 /// joins the done set. Fails with OutOfMemory when the done set cannot grow.
-export Orders.Retire(mut self, h: mem.Handle): OutOfMemory!void {
+export Orders.Retire(mut self, h: mem.Handle[Order]): OutOfMemory!void {
     o := self.pool.Get(h) else {
         return
     }
@@ -122,7 +122,7 @@ export Orders.Retire(mut self, h: mem.Handle): OutOfMemory!void {
 
 /// Drops an order that never entered the book, such as a market order with
 /// nothing to trade against.
-export Orders.Discard(mut self, h: mem.Handle) {
+export Orders.Discard(mut self, h: mem.Handle[Order]) {
     _ = self.pool.Free(h)
 }
 
@@ -130,7 +130,7 @@ export Orders.Discard(mut self, h: mem.Handle) {
 /// handles. Returns how many went.
 export Orders.Sweep(mut self): int {
     flags := &self.flags
-    return self.pool.Sweep(fn(h: mem.Handle, o: &Order): bool {
+    return self.pool.Sweep(fn(h: mem.Handle[Order], o: &Order): bool {
         _ = h
         return flags.Has(o.seq)
     })

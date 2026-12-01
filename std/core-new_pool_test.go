@@ -25,7 +25,7 @@ export Main(sys: &System): WriteError|OutOfMemory|ParseError!void {
     n := int(try sys.args[1].ParseInt())
     var s := Trunc[u64](try sys.args[2].ParseInt())
     var p := mem.Pool[int].New(sys.arena)
-    var hs := List[mem.Handle].New(sys.arena)
+    var hs := List[mem.Handle[int]].New(sys.arena)
     var v := 0
     for _ in 0..n {
         op := Next(mut s) % 16
@@ -51,7 +51,7 @@ export Main(sys: &System): WriteError|OutOfMemory|ParseError!void {
         } else if op <= 13 {
             m := Trunc[int](Next(mut s) % 5) + 2
             r := Trunc[int](Next(mut s) % Trunc[u64](m))
-            d := p.Sweep(fn(h: mem.Handle, x: &int): bool { return *x % m != r })
+            d := p.Sweep(fn(h: mem.Handle[int], x: &int): bool { return *x % m != r })
             try Print(mut out, "sweep {m} {r} {d} {l}\n", (m, r, d, l: p.Len()))
         } else {
             try out.Str("iter")

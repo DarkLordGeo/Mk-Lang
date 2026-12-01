@@ -86,7 +86,7 @@ export enum Command {
     Halt(ts: i64, account: u32)
     Resume(ts: i64, account: u32)
     Bust(ts: i64)
-    Trigger(handle: mem.Handle)
+    Trigger(handle: mem.Handle[Order])
 }
 
 gen derive.Eq(Command)

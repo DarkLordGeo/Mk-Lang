@@ -113,6 +113,18 @@ export view struct BTreeIter[K, V] {
     eidx: int
 }
 
+/// The entries of a BTree or HeapBTree in ascending key order with mutable
+/// values, made by IterMut and RangeMut.
+export view struct BTreeIterMut[K, V] {
+    tree: *Tree[K, V]
+    node: *BtNode[K, V]
+    idx: int
+    end: *BtNode[K, V]
+    eidx: int
+    mk: [0]&K
+    mv: [0]mut V
+}
+
 BtEdge[K, V](n: *BtNode[K, V], j: int): *BtNode[K, V] {
     return SlotRead(BtEdges(n), j)
 }
@@ -545,6 +557,11 @@ TreeIter[K, V](t: &Tree[K, V]): BTreeIter[K, V] {
     return BTreeIter[K, V](tree: t, node: s.node, idx: 0, end: raw.Null[BtNode[K, V]](), eidx: 0)
 }
 
+TreeIterMut[K, V](t: mut Tree[K, V]): BTreeIterMut[K, V] from t {
+    s := TreeFirst(&*t)
+    return BTreeIterMut[K, V](tree: raw.OfMut(t), node: s.node, idx: 0, end: raw.Null[BtNode[K, V]](), eidx: 0, mk: [], mv: [])
+}
+
 // [lo, hi): empty unless lo < hi.
 TreeRange[K: Ord, V](t: &Tree[K, V], lo: &K, hi: &K): BTreeIter[K, V] from t {
     z := raw.Null[BtNode[K, V]]()
@@ -554,6 +571,16 @@ TreeRange[K: Ord, V](t: &Tree[K, V], lo: &K, hi: &K): BTreeIter[K, V] from t {
     s := TreeLower(t, lo)
     e := TreeLower(t, hi)
     return BTreeIter[K, V](tree: t, node: s.node, idx: s.idx, end: e.node, eidx: e.idx)
+}
+
+TreeRangeMut[K: Ord, V](t: mut Tree[K, V], lo: &K, hi: &K): BTreeIterMut[K, V] from t {
+    z := raw.Null[BtNode[K, V]]()
+    if !lo.Less(hi) {
+        return BTreeIterMut[K, V](tree: raw.OfMut(t), node: z, idx: 0, end: z, eidx: 0, mk: [], mv: [])
+    }
+    s := TreeLower(&*t, lo)
+    e := TreeLower(&*t, hi)
+    return BTreeIterMut[K, V](tree: raw.OfMut(t), node: s.node, idx: s.idx, end: e.node, eidx: e.idx, mk: [], mv: [])
 }
 
 // BtFreeAll returns the subtree at n to a, depth first (depth log_B n).
@@ -668,11 +695,23 @@ export BTree[K, V].Iter(&self): BTreeIter[K, V] {
     return TreeIter(&self.t)
 }
 
+/// Every entry in ascending key order with mutable values. O(log n) to
+/// start, O(1) amortized a step.
+export BTree[K, V].IterMut(mut self): BTreeIterMut[K, V] from self {
+    return TreeIterMut(mut self.t)
+}
+
 /// The entries with lo <= key < hi in ascending order: from lo up to, not
 /// including, hi. Empty unless lo < hi. O(log n) to start, then O(1)
 /// amortized a step.
 export BTree[K, V].Range(&self, lo: &K, hi: &K): BTreeIter[K, V] from self {
     return TreeRange(&self.t, lo, hi)
+}
+
+/// The entries with lo <= key < hi in ascending order with mutable values.
+/// Empty unless lo < hi. O(log n) to start, then O(1) amortized a step.
+export BTree[K, V].RangeMut(mut self, lo: &K, hi: &K): BTreeIterMut[K, V] from self {
+    return TreeRangeMut(mut self.t, lo, hi)
 }
 
 // BtStep is the in-order position after key i of n. It reads only the
@@ -701,6 +740,21 @@ export BTreeIter[K, V].Next(mut self): ?(key: &K, value: &V) from self.tree {
     self.node = s.node
     self.idx = s.idx
     return some((key: SlotRef(BtKeys(n), i), value: SlotRef(BtVals(n), i)))
+}
+
+/// The next entry with a shared key and mutable value, or none after the
+/// last. O(1) amortized.
+export BTreeIterMut[K, V].Next(mut self): ?(key: &K, value: mut V) from self.tree {
+    n := self.node
+    if raw.IsNull(n) || (raw.Same(n, self.end) && self.idx == self.eidx) {
+        self.node = raw.Null[BtNode[K, V]]()
+        return none
+    }
+    i := self.idx
+    s := BtStep(n, i)
+    self.node = s.node
+    self.idx = s.idx
+    return some((key: SlotRef(BtKeys(n), i), value: SlotMut(BtVals(n), i)))
 }
 
 /// An empty HeapBTree on a. O(1); allocates nothing until the first Set.
@@ -796,9 +850,20 @@ export HeapBTree[K, V].Iter(&self): BTreeIter[K, V] {
     return TreeIter(&self.t)
 }
 
+/// Every entry in ascending key order with mutable values, as BTree.IterMut.
+export HeapBTree[K, V].IterMut(mut self): BTreeIterMut[K, V] from self {
+    return TreeIterMut(mut self.t)
+}
+
 /// The entries with lo <= key < hi in ascending order, as BTree.Range.
 export HeapBTree[K, V].Range(&self, lo: &K, hi: &K): BTreeIter[K, V] from self {
     return TreeRange(&self.t, lo, hi)
+}
+
+/// The entries with lo <= key < hi in ascending order with mutable values,
+/// as BTree.RangeMut.
+export HeapBTree[K, V].RangeMut(mut self, lo: &K, hi: &K): BTreeIterMut[K, V] from self {
+    return TreeRangeMut(mut self.t, lo, hi)
 }
 
 // TreeFreeNodes gives every node and every spare back to a: O(nodes).

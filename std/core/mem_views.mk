@@ -30,6 +30,15 @@ export view struct ChunksMut[T] {
     marker: [0]mut T
 }
 
+/// An exclusive iterator yielding each element of a slice or list once as
+/// `mut T`; made by Slice.IterMut. Hands out nonoverlapping mut references
+/// under the slice's mut loan.
+export view struct SliceIterMut[T] {
+    ptr: *T
+    left: int
+    marker: [0]mut T
+}
+
 /// The first i elements and the rest, both mut. Panics (code 2) unless
 /// 0 <= i <= Len(). O(1). The compiler cannot prove two views of one slice
 /// apart; the library answers for it, and each half holds the loan the
@@ -104,5 +113,25 @@ export ChunksMut[T].Next(mut self): ?mut []T from self.ptr {
         self.ptr = raw.Offset(p, m)
         self.left -= m
         return some(raw.SliceMut(p, m))
+    }
+}
+
+/// An exclusive iterator yielding each element of `self` once as `mut T`.
+/// Holds a mut loan on the slice while live; yields nothing when empty. O(1).
+export Slice[T].IterMut(mut self): SliceIterMut[T] from self {
+    s := self.ItemsMut()
+    return SliceIterMut[T](ptr: raw.DataMut(s), left: s.Len(), marker: [])
+}
+
+/// The next element as `mut T`, or none after the last. O(1); allocates nothing.
+export SliceIterMut[T].Next(mut self): ?mut T from self.ptr {
+    if self.left == 0 {
+        return none
+    }
+    p := self.ptr
+    unsafe "p holds left initialized elements of the slice whose mut loan this view holds; p is handed out once and ptr moves past it, so no two elements overlap" {
+        self.ptr = raw.Offset(p, 1)
+        self.left -= 1
+        return some(mut *p)
     }
 }

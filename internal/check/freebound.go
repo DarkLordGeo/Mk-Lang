@@ -52,6 +52,9 @@ var releaseRows = []releaseRow{
 	{"std.core", "List", "Insert", []int{0}, "T", false, []string{"HeapList"}, true},
 	{"std.coll", "Deque", "Push", []int{0}, "T", false, []string{"HeapDeque"}, true},
 	{"std.coll", "Deque", "PushFront", []int{0}, "T", false, []string{"HeapDeque"}, true},
+	{"std.coll", "SmallList", "Push", []int{0}, "T", false, []string{"HeapSmallList"}, true},
+	{"std.coll", "SmallList", "Insert", []int{0}, "T", false, []string{"HeapSmallList"}, true},
+	{"std.coll", "SmallList", "Set", []int{0}, "T", false, []string{"HeapSmallList"}, false},
 	{"std.coll", "PriorityQueue", "Push", []int{0}, "T", false, nil, true},
 	{"std.mem", "Pool", "Add", []int{0}, "T", false, nil, true},
 	{"std.core", "Arena", "Put", []int{0}, "T", false, []string{"Box"}, true},
@@ -62,6 +65,12 @@ var releaseRows = []releaseRow{
 	{"std.core", "Box", "Free", []int{0}, "T", true, []string{"Take"}, false},
 	{"std.coll", "HeapDeque", "Free", []int{0}, "T", true, []string{"FreeEmpty", "FreeEach"}, false},
 	{"std.coll", "HeapBTree", "Free", []int{0, 1}, "K V", true, []string{"FreeEmpty", "FreeEach"}, false},
+	{"std.coll", "HeapSmallList", "Free", []int{0}, "T", true, []string{"FreeEmpty", "FreeEach"}, false},
+	{"std.coll", "HeapSmallList", "Set", []int{0}, "T", false, []string{"Replace"}, false},
+	{"std.coll", "HeapPriorityQueue", "Free", []int{0}, "T", true, []string{"FreeEmpty", "FreeEach"}, false},
+	{"std.mem", "HeapPool", "Free", []int{0}, "T", true, []string{"FreeEmpty", "FreeEach"}, false},
+	{"std.mem", "HeapPool", "Remove", []int{0}, "T", false, []string{"Take", "FreeWith"}, false},
+	{"std.mem", "HeapPool", "Sweep", []int{0}, "T", false, []string{"SweepWith"}, false},
 	{"std.core", "HeapMap", "Set", []int{0, 1}, "K V", true, []string{"Replace"}, false},
 	{"std.core", "HeapMap", "Ensure", []int{0, 1}, "K V", true, []string{"Replace"}, false},
 	{"std.core", "HeapMap", "Replace", []int{0}, "K", true, nil, false},
@@ -91,6 +100,7 @@ var releaseRows = []releaseRow{
 var releaseContainers = map[string]bool{
 	"std.core.HeapList": true, "std.core.HeapMap": true, "std.core.TextMap": true, "std.core.Chan": true,
 	"std.core.Box": true, "std.coll.HeapDeque": true, "std.coll.HeapBTree": true,
+	"std.coll.HeapSmallList": true, "std.coll.HeapPriorityQueue": true, "std.mem.HeapPool": true,
 }
 
 // releaseRowOf is the row of callee item, or nil.

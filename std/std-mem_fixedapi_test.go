@@ -19,7 +19,7 @@ import (
 // their receiver: Pool[T] and its Handle (std/mem/pool.mk). A
 // pending line std/mem does not declare yet is logged; once it is declared
 // it is judged as every other line, and the test says to drop the entry.
-var memPending = map[string]string{"Pool": "std.core"}
+var memPending = map[string]string{}
 
 // memSection is the reference's std.mem items, as parseReferenceAPI routes
 // them (every item of the "// std.mem" section lands in std.mem).
@@ -103,6 +103,9 @@ func TestSTDMEM_APIMatchesReference(t *testing.T) {
 		if _, ok := want[d.text]; !ok {
 			t.Errorf("std/mem exports %q, which is no std.mem line of the reference (%s)", d.text, d.file)
 		}
+	}
+	for _, d := range implMethodDecls(t, "std.mem") {
+		have[d.text] = true
 	}
 	for w, recv := range want {
 		lane, pending := memPending[recv]

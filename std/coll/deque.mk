@@ -12,6 +12,7 @@
 // as HeapList. Push and Pop work at the back, as on List; PushFront and
 // PopFront at the front.
 
+import std.core
 import std.raw
 
 // Ring is the buffer both deques share: cap is 0 or a power of two, and
@@ -206,6 +207,89 @@ export Deque[T].GetMut(mut self, i: int): ?mut T {
     return some(SlotMut(self.r.ptr, RingSlot(&self.r, i)))
 }
 
+/// A shared iterator over the elements of a Deque or HeapDeque from front
+/// to back; made by Iter.
+export view struct DequeIter[T] {
+    ring: &Ring[T]
+    i: int
+}
+
+/// The next element reference from front to back, or none after the last.
+/// O(1); allocates nothing.
+export DequeIter[T].Next(mut self): ?&T from self.ring {
+    if self.i >= self.ring.n {
+        return none
+    }
+    v := SlotRef(self.ring.ptr, RingSlot(self.ring, self.i))
+    self.i += 1
+    return some(v)
+}
+
+/// A mutable iterator over the elements of a Deque or HeapDeque from front
+/// to back, yielding each element once as `mut T`; made by IterMut.
+export view struct DequeIterMut[T] {
+    ptr: *T
+    pos: int
+    cap: int
+    left: int
+    marker: [0]mut T
+}
+
+/// The next element as `mut T` from front to back, or none after the last.
+/// O(1); allocates nothing.
+export DequeIterMut[T].Next(mut self): ?mut T from self.ptr {
+    if self.left == 0 {
+        return none
+    }
+    idx := self.pos
+    var nxt := idx + 1
+    if nxt == self.cap {
+        nxt = 0
+    }
+    self.pos = nxt
+    self.left -= 1
+    return some(SlotMut(self.ptr, idx))
+}
+
+RingAsSlices[T](r: &Ring[T]): (front: []T, back: []T) from r {
+    if r.n == 0 {
+        e := core.MemSlice(Dangling[T](), 0)
+        return (front: e, back: e)
+    }
+    tail := r.cap - r.head
+    if r.n <= tail {
+        return (front: core.MemSlice(raw.Of(SlotRef(r.ptr, r.head)), r.n), back: core.MemSlice(Dangling[T](), 0))
+    }
+    return (front: core.MemSlice(raw.Of(SlotRef(r.ptr, r.head)), tail), back: core.MemSlice(r.ptr, r.n - tail))
+}
+
+/// Iterates the elements from front to back. O(1); allocates nothing.
+export Deque[T].Iter(&self): DequeIter[T] from self {
+    return DequeIter[T](ring: &self.r, i: 0)
+}
+
+/// Iterates the elements from front to back with mutable references, yielding
+/// each element once as `mut T`. O(1); allocates nothing.
+export Deque[T].IterMut(mut self): DequeIterMut[T] from self {
+    return DequeIterMut[T](ptr: self.r.ptr, pos: self.r.head, cap: self.r.cap, left: self.r.n, marker: [])
+}
+
+/// Views the deque's elements as one or two contiguous slices from front to
+/// back (second slice is empty unless the ring wraps). O(1); allocates
+/// nothing.
+export Deque[T].AsSlices(&self): (front: []T, back: []T) from self {
+    return RingAsSlices(&self.r)
+}
+
+/// Empties the deque while keeping its buffer for reuse. O(Len()).
+export Deque[T].Clear(mut self) {
+    for i in 0..self.r.n {
+        Drop(SlotRead(self.r.ptr, RingSlot(&self.r, i)))
+    }
+    self.r.head = 0
+    self.r.n = 0
+}
+
 /// An empty HeapDeque on a. O(1); allocates nothing until the first push.
 export HeapDeque[T].New(a: &Alloc): HeapDeque[T] {
     return HeapDeque[T](r: EmptyRing[T](), owner: raw.Of(a), marker: [])
@@ -253,6 +337,45 @@ export HeapDeque[T].Len(&self): int {
 /// The i-th value from the front; none unless 0 <= i < Len(). O(1).
 export HeapDeque[T].Get(&self, i: int): ?&T {
     return RingGet(&self.r, i)
+}
+
+/// The i-th value from the front, writable; none unless 0 <= i < Len(). O(1).
+export HeapDeque[T].GetMut(mut self, i: int): ?mut T {
+    if i < 0 || i >= self.r.n {
+        return none
+    }
+    return some(SlotMut(self.r.ptr, RingSlot(&self.r, i)))
+}
+
+/// Iterates the elements from front to back. O(1); allocates nothing.
+export HeapDeque[T].Iter(&self): DequeIter[T] from self {
+    return DequeIter[T](ring: &self.r, i: 0)
+}
+
+/// Iterates the elements from front to back with mutable references, yielding
+/// each element once as `mut T`. O(1); allocates nothing.
+export HeapDeque[T].IterMut(mut self): DequeIterMut[T] from self {
+    return DequeIterMut[T](ptr: self.r.ptr, pos: self.r.head, cap: self.r.cap, left: self.r.n, marker: [])
+}
+
+/// Views the deque's elements as one or two contiguous slices from front to
+/// back (second slice is empty unless the ring wraps). O(1); allocates
+/// nothing.
+export HeapDeque[T].AsSlices(&self): (front: []T, back: []T) from self {
+    return RingAsSlices(&self.r)
+}
+
+/// Empties the deque while keeping its buffer. A deque holding linear
+/// elements panics (code 11) rather than drop them. O(Len()).
+export HeapDeque[T].Clear(mut self) {
+    if self.r.n > 0 && raw.IsLinear[T]() {
+        raw.Fail(11, "HeapDeque.Clear of linear elements")
+    }
+    for i in 0..self.r.n {
+        Drop(SlotRead(self.r.ptr, RingSlot(&self.r, i)))
+    }
+    self.r.head = 0
+    self.r.n = 0
 }
 
 /// Frees every element with its Free, front to back, then gives the

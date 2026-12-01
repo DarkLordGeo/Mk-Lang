@@ -10,12 +10,26 @@
 import std.derive
 import std.mem
 
+/// A heap object. Strings, functions, natives and lists are runs of the string space and the item space.
+export enum Obj {
+    Str(start: int, len: int)
+    Fun(index: int, name: str)
+    Native(index: int)
+    Array(start: int, len: int, cap: int)
+}
+
+/// A garbage-collected slot value holding a mark epoch and an object payload.
+export struct Object {
+    export mark: u32
+    export obj: Obj
+}
+
 /// A Lox value. Strings, functions, natives and lists are objects named by a handle.
 export enum Value {
     Nil
     Bool(b: bool)
     Num(n: f64)
-    Obj(h: mem.Handle)
+    Obj(h: mem.Handle[Object])
 }
 
 gen derive.Eq(Value)

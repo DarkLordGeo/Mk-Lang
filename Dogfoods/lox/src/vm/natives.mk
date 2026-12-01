@@ -39,12 +39,12 @@ export mut view struct Host {
     /// Where natives build text before it becomes a string object.
     scratch: Text
     /// The lists being written, for `Heap.Write`.
-    seen: Set[mem.Handle]
+    seen: Set[mem.Handle[code.Object]]
 }
 
 /// A host over `heap` with an empty registry in `a`.
 export Host.New(a: &Arena, heap: Heap): Host from a, heap {
-    return Host(heap: heap, states: List[dyn.Ref].New(a), keys: Map[u64, int].New(a), scratch: Text.New(a), seen: Set[mem.Handle].New(a))
+    return Host(heap: heap, states: List[dyn.Ref].New(a), keys: Map[u64, int].New(a), scratch: Text.New(a), seen: Set[mem.Handle[code.Object]].New(a))
 }
 
 /// Registers `x` as the shared state of type `T`, replacing an earlier one.

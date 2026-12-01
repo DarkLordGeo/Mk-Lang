@@ -1,19 +1,16 @@
 // Why: schedulers, Dijkstra and merge steps need the least element fast
 // while elements keep arriving.
 //
-// What: PriorityQueue, a min-heap by Ord.Less in an arena, with New, Push,
-// Pop, Peek and Len. Equal elements come out in no stated order.
+// What: PriorityQueue and HeapPriorityQueue, min-heaps by Ord.Less in an
+// arena or on a heap Alloc, with New, Push, Pop, Peek, Len, Clear, and
+// Free / FreeEmpty / FreeEach on HeapPriorityQueue. Equal elements come out
+// in no stated order.
 //
 // How: an implicit four-ary heap in one array (Johnson 1975, d-heaps;
 // LaMarca and Ladner 1996: four children per node fit a cache line and
-// halve the depth). Push sifts up with a hole, writing the new value once
-// (Rust's BinaryHeap Hole): at most log4 n compares and moves. Pop is
-// bottom-up (Wegener 1993; Rust's sift_down_to_bottom): the hole runs from
-// the root to a leaf along the least child, 3 compares per level as a
-// branch-free tournament, then the last value sifts up from there, which
-// usually stops at once since the last value of a heap is large; at most
-// 3 log4 n + 3 compares on the way down plus the sift-up. Growth as List:
-// max(4, 2 cap, need), in place when the arena can, else a new buffer.
+// halve the depth). Both arena and heap forms share HeapSiftPush and
+// HeapSiftPop; HeapPriorityQueue frees outgrown backing buffers immediately
+// and supports linear elements.
 
 import std.raw
 
@@ -26,6 +23,81 @@ export view struct PriorityQueue[T: Ord] {
     n: int
     cap: int
     alloc: &Alloc
+}
+
+/// A priority queue backed by an explicit heap Alloc: Pop and Peek give the
+/// least element by T's Ord, and outgrown buffers are freed immediately.
+/// Linear: end it with Free, FreeEmpty or FreeEach.
+export linear view struct HeapPriorityQueue[T: Ord] {
+    ptr: *T
+    n: int
+    cap: int
+    owner: *Alloc
+    marker: [0]&T
+}
+
+unsafe impl[T: Ord + Send] Send for HeapPriorityQueue[T] {}
+unsafe impl[T: Ord + Share] Share for HeapPriorityQueue[T] {}
+
+HeapSiftPush[T: Ord](p: *T, n: int, x: T) {
+    var i := n
+    for i > 0 {
+        up := (i - 1) >> 2
+        if !x.Less(SlotRef(p, up)) {
+            break
+        }
+        SlotWrite(p, i, SlotRead(p, up))
+        i = up
+    }
+    SlotWrite(p, i, x)
+}
+
+HeapSiftPop[T: Ord](p: *T, rem: int): T {
+    top := SlotRead(p, 0)
+    if rem == 0 {
+        return top
+    }
+    last := SlotRead(p, rem)
+    // The hole at i has children 4i+1 to 4i+4; the first is in the heap
+    // exactly when 4i + 1 < rem, that is i < (rem + 2) / 4 (no overflow).
+    var i := 0
+    leaves := (rem + 2) >> 2
+    for i < leaves {
+        c := 4 *% i +% 1
+        var m := c
+        if c < rem - 3 {
+            var b := c + 2
+            if SlotRef(p, c + 1).Less(SlotRef(p, c)) {
+                m = c + 1
+            }
+            if SlotRef(p, c + 3).Less(SlotRef(p, c + 2)) {
+                b = c + 3
+            }
+            if SlotRef(p, b).Less(SlotRef(p, m)) {
+                m = b
+            }
+        } else {
+            var j := c + 1
+            for j < rem {
+                if SlotRef(p, j).Less(SlotRef(p, m)) {
+                    m = j
+                }
+                j += 1
+            }
+        }
+        SlotWrite(p, i, SlotRead(p, m))
+        i = m
+    }
+    for i > 0 {
+        up := (i - 1) >> 2
+        if !last.Less(SlotRef(p, up)) {
+            break
+        }
+        SlotWrite(p, i, SlotRead(p, up))
+        i = up
+    }
+    SlotWrite(p, i, last)
+    return top
 }
 
 /// An empty queue in a. O(1); allocates nothing until the first Push.
@@ -48,17 +120,7 @@ export PriorityQueue[T].Push(mut self, x: T into self): OutOfMemory!void {
         self.ptr = q
         self.cap = c
     }
-    p := self.ptr
-    var i := self.n
-    for i > 0 {
-        up := (i - 1) >> 2
-        if !x.Less(SlotRef(p, up)) {
-            break
-        }
-        SlotWrite(p, i, SlotRead(p, up))
-        i = up
-    }
-    SlotWrite(p, i, x)
+    HeapSiftPush(self.ptr, self.n, x)
     self.n += 1
 }
 
@@ -69,57 +131,7 @@ export PriorityQueue[T].Pop(mut self): ?T {
         return none
     }
     self.n -= 1
-    n := self.n
-    p := self.ptr
-    top := SlotRead(p, 0)
-    if n == 0 {
-        return some(top)
-    }
-    last := SlotRead(p, n)
-    // The hole at i has children 4i+1 to 4i+4; the first is in the heap
-    // exactly when 4i + 1 < n, that is i < (n + 2) / 4 (no overflow).
-    var i := 0
-    leaves := (n + 2) >> 2
-    for i < leaves {
-        // i < leaves gives 4i + 1 < n: the wrapping ops cannot wrap.
-        c := 4 *% i +% 1
-        var m := c
-        if c < n - 3 {
-            // All four children: a tournament of three compares, each
-            // choosing an index, so release code selects with cmov and
-            // random values take no mispredicted branch.
-            var b := c + 2
-            if SlotRef(p, c + 1).Less(SlotRef(p, c)) {
-                m = c + 1
-            }
-            if SlotRef(p, c + 3).Less(SlotRef(p, c + 2)) {
-                b = c + 3
-            }
-            if SlotRef(p, b).Less(SlotRef(p, m)) {
-                m = b
-            }
-        } else {
-            var j := c + 1
-            for j < n {
-                if SlotRef(p, j).Less(SlotRef(p, m)) {
-                    m = j
-                }
-                j += 1
-            }
-        }
-        SlotWrite(p, i, SlotRead(p, m))
-        i = m
-    }
-    for i > 0 {
-        up := (i - 1) >> 2
-        if !last.Less(SlotRef(p, up)) {
-            break
-        }
-        SlotWrite(p, i, SlotRead(p, up))
-        i = up
-    }
-    SlotWrite(p, i, last)
-    return some(top)
+    return some(HeapSiftPop(self.ptr, self.n))
 }
 
 /// The least element, left in place; none when empty. O(1).
@@ -133,4 +145,113 @@ export PriorityQueue[T].Peek(&self): ?&T {
 /// The number of elements. O(1).
 export PriorityQueue[T].Len(&self): int {
     return self.n
+}
+
+/// Removes all elements while keeping the buffer. O(Len()).
+export PriorityQueue[T].Clear(mut self) {
+    for i in 0..self.n {
+        Drop(SlotRead(self.ptr, i))
+    }
+    self.n = 0
+}
+
+/// An empty queue on a. Panics (code 12) on growth or Free with a different
+/// allocator. O(1); allocates nothing until the first Push.
+export HeapPriorityQueue[T].New(a: &Alloc): HeapPriorityQueue[T] {
+    return HeapPriorityQueue[T](ptr: Dangling[T](), n: 0, cap: 0, owner: raw.Of(a), marker: [])
+}
+
+/// Adds x, growing from a (code 12 if not owner) and freeing any outgrown
+/// buffer immediately. Fails with OutOfMemory without consuming x on
+/// allocation failure. Amortized O(log n) compares.
+export HeapPriorityQueue[T].Push(mut self, a: &Alloc, x: T into self): OutOfMemory!void {
+    if self.n == self.cap {
+        OwnerCheck(a, self.owner, "HeapPriorityQueue.Push")
+        c := NextCap(self.cap, self.n + 1)
+        q := GrowSlots(a, self.ptr, self.n, self.cap, c, true)
+        if raw.IsNull(q) {
+            fail OutOfMemory
+        }
+        self.ptr = q
+        self.cap = c
+    }
+    HeapSiftPush(self.ptr, self.n, x)
+    self.n += 1
+}
+
+/// The least element, removed; none when empty. Works for linear T. O(log n)
+/// compares and moves; allocates nothing.
+export HeapPriorityQueue[T].Pop(mut self): ?T {
+    if self.n == 0 {
+        return none
+    }
+    self.n -= 1
+    return some(HeapSiftPop(self.ptr, self.n))
+}
+
+/// The least element, left in place; none when empty. O(1).
+export HeapPriorityQueue[T].Peek(&self): ?&T {
+    if self.n == 0 {
+        return none
+    }
+    return some(SlotRef(self.ptr, 0))
+}
+
+/// The number of elements. O(1).
+export HeapPriorityQueue[T].Len(&self): int {
+    return self.n
+}
+
+/// Removes all elements while keeping the buffer. A queue holding linear
+/// elements panics (code 11) rather than drop them. O(Len()).
+export HeapPriorityQueue[T].Clear(mut self) {
+    if self.n > 0 && raw.IsLinear[T]() {
+        raw.Fail(11, "HeapPriorityQueue.Clear of linear elements")
+    }
+    for i in 0..self.n {
+        Drop(SlotRead(self.ptr, i))
+    }
+    self.n = 0
+}
+
+/// Releases every element with a and frees the buffer. Panics (code 12) when
+/// a is not the owner allocator. E0701 when T is linear and not Free; use
+/// FreeEmpty or FreeEach instead. O(1) when T needs no release, else O(Len()).
+impl[T: Ord] Free for HeapPriorityQueue[T] {
+    Free(self, a: &Alloc) {
+        HeapPriorityQueue(ptr, n, cap, owner, marker) := self
+        OwnerCheck(a, owner, "HeapPriorityQueue.Free")
+        Drop(marker)
+        if CollNeedsRelease[T]() {
+            for i in 0..n {
+                CollRelease(SlotRead(ptr, i), a)
+            }
+        }
+        FreeSlots(a, ptr, cap)
+    }
+}
+
+/// Frees the buffer of an empty queue with a. Panics (code 12) when a is not
+/// the owner allocator, or (code 11) when elements remain. O(1).
+export HeapPriorityQueue[T].FreeEmpty(self, a: &Alloc) {
+    HeapPriorityQueue(ptr, n, cap, owner, marker) := self
+    OwnerCheck(a, owner, "HeapPriorityQueue.FreeEmpty")
+    Drop(marker)
+    if n != 0 {
+        raw.Fail(11, "HeapPriorityQueue.FreeEmpty: queue is not empty")
+    }
+    FreeSlots(a, ptr, cap)
+}
+
+/// Removes every element in heap array order, passes each to release, and
+/// frees the buffer with a. Panics (code 12) when a is not the owner
+/// allocator. O(Len()).
+export HeapPriorityQueue[T].FreeEach(self, a: &Alloc, const release: fn(T)) {
+    HeapPriorityQueue(ptr, n, cap, owner, marker) := self
+    OwnerCheck(a, owner, "HeapPriorityQueue.FreeEach")
+    Drop(marker)
+    for i in 0..n {
+        release(SlotRead(ptr, i))
+    }
+    FreeSlots(a, ptr, cap)
 }

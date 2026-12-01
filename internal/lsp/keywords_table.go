@@ -260,7 +260,7 @@ var keywordDocs = map[string][]keywordDoc{
 		{Section: "memory model: Signatures at a glance", Text: "`linear struct`: Values of the type must be consumed | R1, R2"},
 	},
 	"match": {
-		{Section: "reference: Statements", Text: "`match` compares a value against patterns, top to bottom, and runs the block of the first arm that matches."},
+		{Section: "reference: Statements", Text: "`match` compares one or more values against patterns, top to bottom, and runs the block of the first arm whose patterns match and whose optional `if` guard evaluates to `true`. Multiple scrutinees and arm patterns are separated by `,`."},
 	},
 	"mut": {
 		{Section: "reference: Types and kinds", Text: "`&T`, `mut T`: Shared and exclusive references. Never null | Plain, Unique"},

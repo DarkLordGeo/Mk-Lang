@@ -9,7 +9,7 @@ Put(m: mut Map[int, Res], r: Res, q: Res): OutOfMemory!void {
 }
 
 Sweep(p: mut mem.Pool[Res]): int {
-    return p.Sweep(fn(h: mem.Handle, r: &Res): bool { // <- E0701
+    return p.Sweep(fn(h: mem.Handle[Res], r: &Res): bool { // <- E0701
         _ = h
         return r.id > 0
     })

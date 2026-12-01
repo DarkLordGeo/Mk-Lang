@@ -1,6 +1,6 @@
 # std.mem
 
-`std.mem` adds allocators and a pool to the prelude's `Arena` and `Heap`.
+`std.mem` adds allocators and generational pools to the prelude's `Arena` and `Heap`.
 
 - `Fixed` serves memory from a buffer you give it, and frees its last block only.
 - `FixedHeap` serves memory from a buffer you give it, and frees and reuses any block.
@@ -10,10 +10,10 @@
 - `Failing` fails the requests a test picks, to reach code that handles `OutOfMemory`.
 - `Null` refuses everything.
 - `Custom` is an allocator over your own functions.
-- `Pool` stores values under generational handles.
+- `Pool` and `HeapPool` store values under phantom-typed generational handles.
 - `OffsetOf`, `Prefetch` and `Zeroed` help with layout.
 
-Reach for it to put a hard budget on memory, to keep small containers off the heap, or to check in a test that code frees what it allocates, allocates nothing, or survives an allocation that fails. Its pool lets values name each other without references.
+Reach for it to put a hard budget on memory, to keep small containers off the heap, or to check in a test that code frees what it allocates, allocates nothing, or survives an allocation that fails. Its pools let values name each other without references.
 
 Read the [library guide](README.md) first.
 
@@ -30,7 +30,7 @@ import std.mem
 - [A budget for an arena](#a-budget-for-an-arena)
 - [Pools and handles](#pools-and-handles)
 - [Layout](#layout)
-- [Examples](#examples): [a list in a fixed buffer](#a-list-in-a-fixed-buffer), [a heap in a buffer](#a-heap-in-a-buffer), [small on the stack, large on the heap](#small-on-the-stack-large-on-the-heap), [an arena on a budget](#an-arena-on-a-budget), [a limit on the heap](#a-limit-on-the-heap), [count allocations](#count-allocations), [fail every allocation once](#fail-every-allocation-once), [prove a path allocates nothing](#prove-a-path-allocates-nothing), [nodes that name each other](#nodes-that-name-each-other)
+- [Examples](#examples): [a list in a fixed buffer](#a-list-in-a-fixed-buffer), [a heap in a buffer](#a-heap-in-a-buffer), [small on the stack, large on the heap](#small-on-the-stack-large-on-the-heap), [an arena on a budget](#an-arena-on-a-budget), [a limit on the heap](#a-limit-on-the-heap), [count allocations](#count-allocations), [fail every allocation once](#fail-every-allocation-once), [prove a path allocates nothing](#prove-a-path-allocates-nothing), [nodes that name each other](#nodes-that-name-each-other), [a heap pool of linear values](#a-heap-pool-of-linear-values)
 - [API](#api)
 
 ## The main pieces
@@ -45,12 +45,13 @@ import std.mem
 | Fail one allocation, or every one from some point on | `Failing.New(inner, at)` or `Failing.NewFrom(inner, at)`, then `Failing.Alloc()`; `Requests`, `Failed` |
 | Check that code allocates nothing | `Null()` |
 | An allocator over your own functions | `Custom(ctx, table)` with an `AllocTable` (unsafe) |
-| Store values under handles, reuse freed slots | `Pool[T]`: `Add`, `Get`, `GetMut`, `GetPair`, `Free`, `Iter`, `Sweep` |
+| Store values under typed handles in an arena, reuse freed slots | `Pool[T]`: `Add`, `Get`, `GetMut`, `GetPair`, `Free`, `Iter`, `IterMut`, `Sweep` |
+| Store plain or linear values under typed handles in an allocator | `HeapPool[T]`: `Add`, `Get`, `GetMut`, `GetPair`, `Take`, `Replace`, `FreeWith`, `Remove`, `Iter`, `IterMut`, `Sweep`, `SweepWith`, `Free`, `FreeEmpty`, `FreeEach` |
 | A field's byte offset | `OffsetOf[T]("field")` |
 | A prefetch hint | `Prefetch(p, write)` |
 | A value of zero bytes, such as a C struct of many fields | `Zeroed[T]()` |
 
-Each allocator gives an `&Alloc` (`Custom` an `Alloc`, which you pass as `&`), which a heap container (`HeapList`, `HeapMap`, `Box`, `coll.HeapDeque`, ...) or `Arena.NewIn` takes. `Counting`, `Limit`, `Failing` and `Fallback` take an `&Alloc` themselves, so they stack in any order.
+Each allocator gives an `&Alloc` (`Custom` an `Alloc`, which you pass as `&`), which a heap container (`HeapList`, `HeapMap`, `Box`, `HeapPool`, `coll.HeapDeque`, ...) or `Arena.NewIn` takes. `Counting`, `Limit`, `Failing` and `Fallback` take an `&Alloc` themselves, so they stack in any order.
 
 ## Allocators
 
@@ -102,15 +103,17 @@ A `Fixed` and a `Limit` both bound memory, but not the same amount. A `Fixed` bo
 
 ## Pools and handles
 
-A `Pool[T]` keeps its values in slots in its arena, each slot with a generation, and reuses a freed slot. `Add` returns a `Handle`: 8 bytes, plain, `Eq` and `Hash`, with no public fields, naming the slot and its 32-bit generation. Values can store handles to each other where references would tie them to one borrow. Wrap a `Handle` in a one-field struct to keep two kinds of handle apart.
+`Pool[T]` keeps values in slots in its arena, and `HeapPool[T]` keeps values in slots backed by an explicit `&Alloc`; both track each slot's generation and reuse freed slots. `Add` returns a `Handle[T]`: 8 bytes, plain, `Eq` and `Hash`, with no public fields, naming the slot, its 32-bit generation, and phantom element type `T`. Because `T` is part of the handle type, a `Handle[Foo]` cannot be passed to a `Pool[Bar]` or `HeapPool[Bar]`. Values can store handles to each other where references would tie them to one borrow. Wrap a `Handle[T]` in a one-field struct to keep two handle roles for the same `T` apart.
 
-- A handle whose value was freed gets `none` from `Get` and `GetMut` and `false` from `Free`: never a panic, never another value. A slot whose generation is spent, after 2^32 - 1 reuses, is retired and never reused, so a stale handle never matches again.
-- A handle from another pool is refused the same way unless its slot and generation match a live value there. A handle has no room for its pool's identity, so each pool starts its generations at its own base. Between two pools a false match takes about 2^31 reuses of one slot; among the N pools a process has made, the nearest bases are about 2^32 / N apart. A false match is never memory-unsafe, since every value of a pool is a `T`.
-- The pool lives in its arena, which frees its values unconsumed, so `Add` refuses a linear `T`, and `Free` drops the value, as `Sweep` does: each needs a `T` that is not linear (E0701 at the call). Inside a generic function, the bounds must say `T` is not linear, as `T: Plain` does.
-- `Iter` visits the live values in slot order. `Sweep` frees every value whose `keep` returns false and returns how many it freed: the sweep of a mark-and-sweep collector.
+- A handle whose value was freed or taken gets `none` from `Get`, `GetMut`, `GetPair` and `Take`, and `false` from `Free`, `Remove` and `FreeWith`: never a panic, never another value. A slot whose generation is spent, after 2^32 - 1 reuses, is retired and never reused, so a stale handle never matches again.
+- A handle from another pool of the same `T` is refused the same way unless its slot and generation match a live value there. A handle has no room for its pool's identity, so each pool starts its generations at its own base. Between two pools a false match takes about 2^31 reuses of one slot; among the N pools a process has made, the nearest bases are about 2^32 / N apart. A false match is never memory-unsafe, since every value of a pool is a `T`.
+- `Pool[T]` lives in its arena, which frees its values unconsumed, so `Pool.Add` refuses a linear `T`, and `Pool.Free` and `Pool.Sweep` drop removed values: each needs a `T` that is not linear (E0701 at the call). Inside a generic function, the bounds must say `T` is not linear, as `T: Plain` does.
+- `HeapPool[T]` is linear and follows the library's heap-container rules (code 12 on growth or teardown with another allocator). It frees outgrown slot buffers immediately with `a` on growth, and keeps vacant slots on an intrusive free list inside the slot array so `Remove`, `Take`, `Replace`, `FreeWith`, `Sweep` and `SweepWith` never allocate.
+- `HeapPool[T]` stores plain or linear values: `Remove`, `Sweep` and `Free` require a `T` that is not linear (or `T: Free` for `Free`), while `Add`, `Take`, `Replace`, `FreeWith`, `SweepWith`, `FreeEach` and `FreeEmpty` work for any `linear T`.
+- `Iter` and `IterMut` visit the live entries in slot order (`IterMut` yields `value: mut T` while holding an exclusive borrow on the pool). `Sweep` and `SweepWith` remove every entry whose `keep` returns false and return how many were removed: the sweep of a mark-and-sweep collector.
 - `GetPair` gives two values for writing, and returns `none` when the two handles are equal or stale, never a panic.
 
-`Add`, `Get`, `GetMut`, `GetPair`, `Free` and `Len` are O(1); a whole `Iter` pass is O(n), and `Sweep` is n calls of `keep`, n the slots ever used. `Add` allocates only when the pool grows, doubling its buffer in the arena, which keeps the old one until the arena is freed. A failed `Add` changes nothing and leaves the value with the caller. `Free` and `Sweep` may allocate in the arena to record a freed slot; when that fails the slot is retired, so they never fail.
+`Add`, `Get`, `GetMut`, `GetPair`, `Free`, `Take`, `Replace`, `Remove`, `FreeWith` and `Len` are O(1); a whole `Iter` or `IterMut` pass is O(n), and `Sweep` or `SweepWith` is n calls of `keep`, n the slots ever used. `Add` allocates only when the pool grows, doubling its buffer (`Pool` leaves the old buffer in the arena; `HeapPool` frees it immediately with `a`). A failed `Add` changes nothing and leaves the value with the caller. `Pool.Free` and `Pool.Sweep` may allocate in the arena to record a freed slot (retiring it if that fails); `HeapPool` uses its intrusive free list and never allocates on removal.
 
 ```mk
 // verdict: reject E0701
@@ -119,11 +122,11 @@ import std.fs
 import std.mem
 
 Purge(p: mut mem.Pool[fs.File]): int {
-    return p.Sweep(fn(h: mem.Handle, f: &fs.File): bool { return false }) // <- E0701
+    return p.Sweep(fn(h: mem.Handle[fs.File], f: &fs.File): bool { return false }) // <- E0701
 }
 
 PurgeAll[T](p: mut mem.Pool[T]): int {
-    return p.Sweep(fn(h: mem.Handle, x: &T): bool { return false }) // <- E0701
+    return p.Sweep(fn(h: mem.Handle[T], x: &T): bool { return false }) // <- E0701
 }
 ```
 
@@ -518,7 +521,7 @@ import std.mem
 
 struct Node {
     name: str
-    next: ?mem.Handle // a handle, not a reference, so nodes can name each other
+    next: ?mem.Handle[Node] // a typed handle, not a reference, so nodes can name each other
 }
 
 export Main(sys: &System): OutOfMemory|WriteError!void {
@@ -534,7 +537,7 @@ export Main(sys: &System): OutOfMemory|WriteError!void {
     try sys.Print("b after Free: {gone}, Free again: {again}\n", (gone: p.Get(b).IsNone(), again: p.Free(b)))
     c := try p.Add(Node(name: "c", next: none)) // reuses b's slot
     try sys.Print("old b names c: {same}, live: {n}\n", (same: p.Get(b).IsSome(), n: p.Len()))
-    dropped := p.Sweep(fn(h: mem.Handle, n: &Node): bool { return n.name != "c" })
+    dropped := p.Sweep(fn(h: mem.Handle[Node], n: &Node): bool { return n.name != "c" })
     try sys.Print("swept {d}, live: {n}\n", (d: dropped, n: p.Len()))
     _ = c
 }
@@ -550,6 +553,52 @@ swept 1, live: 1
 
 - `Add` puts a value in the slot freed last, so `c` takes `b`'s slot with a new generation, and the old handle `b` still gets `none`.
 - `Sweep` keeps the values for which `keep` returns true and frees the rest.
+
+### A heap pool of linear values
+
+```mk
+// verdict: ok
+import std.mem
+
+export Main(sys: &System): OutOfMemory|WriteError!void {
+    a := sys.heap.Alloc()
+    var pool := mem.HeapPool[HeapText].New(a)
+    defer pool.Free(a) // frees any remaining HeapText, then the slot buffer
+
+    var doc := HeapText.New(a)
+    onerr doc.Free(a)
+    try doc.Push(a, "hello")
+    h := try pool.Add(a, doc)
+
+    for (handle: id, value: t) in pool.IterMut() {
+        _ = id
+        try t.Push(a, " world")
+    }
+
+    var replacement := HeapText.New(a)
+    onerr replacement.Free(a)
+    try replacement.Push(a, "updated")
+    (ok: replaced, value: prev) := pool.Replace(h, replacement)
+    onerr prev.Free(a)
+    try sys.Print("replaced={r}, was={s}\n", (r: replaced, s: prev.Str()))
+    prev.Free(a)
+
+    if text := pool.Take(h) {
+        onerr text.Free(a)
+        try sys.Print("taken={s}, live={n}\n", (s: text.Str(), n: pool.Len()))
+        text.Free(a)
+    }
+}
+```
+
+```text
+$ mk run heappool.mk
+replaced=true, was=hello world
+taken=updated, live=0
+```
+
+- `Replace` swaps in the new value when `h` is live and always returns an owned linear value (the displaced entry on `ok: true`, or your input back on `ok: false`) so it is consumed on both paths.
+- `Take` extracts the value and pushes the slot onto the intrusive free list without allocating.
 
 ## API
 
@@ -889,12 +938,233 @@ from self can be used after it. O(1) besides clearing the bookkeeping.
 ### `Handle`
 
 ```
-export struct Handle
+export struct Handle[T]
 ```
 
-The name of a value in a Pool: 8 bytes, plain, Eq and Hash, with no
-public fields. It holds a slot index and that slot's 32-bit generation.
-To keep two kinds of handle apart, wrap each in a one-field struct.
+The name of a value in a Pool or HeapPool of T: 8 bytes, plain, Eq and
+Hash, with no public fields. It holds a slot index, that slot's 32-bit
+generation, and the element type T as a phantom type parameter.
+
+### `HeapPool`
+
+```
+export linear view struct HeapPool[T]
+```
+
+A generational slot pool backed by an explicit heap Alloc.
+
+Shares Handle[T] and generation-base conventions with Pool[T], frees
+outgrown slot buffers immediately on growth, and keeps vacant slots on an
+intrusive free list so Take, FreeWith, Remove and Sweep never allocate.
+Linear: end it with Free, FreeEmpty or FreeEach.
+
+### `HeapPool.Add`
+
+```
+export HeapPool[T].Add(mut self, a: &Alloc, x: T into self): OutOfMemory!Handle[T]
+```
+
+- Errors: OutOfMemory
+
+Stores x and returns its Handle[T], reusing the most recently freed slot
+or allocating at the end. Outgrown slot buffers are freed immediately with
+a. An a other than the pool's allocator panics (code 12). Fails with
+OutOfMemory without consuming x when allocation fails or 2^32 - 1 slots
+are reached. Amortized O(1).
+
+### `HeapPool.FreeEach`
+
+```
+export HeapPool[T].FreeEach(self, a: &Alloc, const release: fn(T))
+```
+
+Removes every live value in slot order, passes each to release, and frees
+the slot buffer with a. Panics (code 12) when a is not the pool's
+allocator. O(n).
+
+### `HeapPool.FreeEmpty`
+
+```
+export HeapPool[T].FreeEmpty(self, a: &Alloc)
+```
+
+Frees the slot buffer of an empty pool with a. Panics (code 12) when a is
+not the pool's allocator, or (code 11) when live values remain. O(1).
+
+### `HeapPool.FreeWith`
+
+```
+export HeapPool[T].FreeWith(mut self, h: Handle[T], const release: fn(T)): bool
+```
+
+Removes h's value and passes it to release, making its handles stale and
+returning true; false when h names no live value. Works for linear T. O(1).
+
+### `HeapPool.Get`
+
+```
+export HeapPool[T].Get(&self, h: Handle[T]): ?&T
+```
+
+- Flows: The result borrows from self.
+
+The value h names; none for a stale, foreign or out-of-range handle,
+never a panic. O(1).
+
+### `HeapPool.GetMut`
+
+```
+export HeapPool[T].GetMut(mut self, h: Handle[T]): ?mut T
+```
+
+- Flows: The result borrows from self.
+
+The value h names, to update in place; none as Get. O(1).
+
+### `HeapPool.GetPair`
+
+```
+export HeapPool[T].GetPair(mut self, h: Handle[T], k: Handle[T]): ?(a: mut T, b: mut T) from self
+```
+
+- Flows: The result borrows from self.
+
+The values of h and k, both writable; none when h and k name the same
+slot or either names no live value of this pool, never a panic. O(1).
+
+### `HeapPool.Iter`
+
+```
+export HeapPool[T].Iter(&self): HeapPoolIter[T] from self
+```
+
+- Flows: The result borrows from self.
+
+Iterates the live values in slot order. O(1); a whole pass is O(n), n
+the slots ever used. Allocates nothing.
+
+### `HeapPool.IterMut`
+
+```
+export HeapPool[T].IterMut(mut self): HeapPoolIterMut[T] from self
+```
+
+- Flows: The result borrows from self.
+
+Iterates the live values in slot order with mutable references. O(1); a
+whole pass is O(n), n the slots ever used. Allocates nothing.
+
+### `HeapPool.Len`
+
+```
+export HeapPool[T].Len(&self): int
+```
+
+The number of live values. O(1).
+
+### `HeapPool.New`
+
+```
+export HeapPool[T].New(a: &Alloc): HeapPool[T]
+```
+
+- Flows: The result borrows from a.
+
+An empty heap pool whose allocations use a. A later Add or Free with a
+different allocator panics (code 12). O(1); allocates nothing until Add.
+
+### `HeapPool.Remove`
+
+```
+export HeapPool[T].Remove(mut self, h: Handle[T]): bool
+```
+
+Drops h's value, makes its handles stale and returns true; false when h
+names no live value. T may not be linear (E0701 at the call; use Take or
+FreeWith for linear values). O(1).
+
+### `HeapPool.Replace`
+
+```
+export HeapPool[T].Replace(mut self, h: Handle[T], x: T into self): (ok: bool, value: T)
+```
+
+- Flows: The result borrows from h and x. The result borrows what self refers to; self is free after the call.
+
+Exchanges h's live value with x, returning `(ok: true, value: old)` on a
+live handle or `(ok: false, value: x)` unchanged when stale so linear
+values are never dropped. O(1).
+
+### `HeapPool.Sweep`
+
+```
+export HeapPool[T].Sweep(mut self, const keep: fn(Handle[T], &T): bool): int
+```
+
+Drops every live value whose keep returns false and returns the count
+dropped. T may not be linear (E0701 at the call; use SweepWith for
+linear values). n calls of keep, n the slots ever used.
+
+### `HeapPool.SweepWith`
+
+```
+export HeapPool[T].SweepWith(mut self, const keep: fn(Handle[T], &T): bool, const release: fn(T)): int
+```
+
+Removes every live value whose keep returns false, hands each removed value
+to release, and returns the count removed. Works for linear T. n calls of
+keep, n the slots ever used.
+
+### `HeapPool.Take`
+
+```
+export HeapPool[T].Take(mut self, h: Handle[T]): ?T
+```
+
+- Flows: The result borrows from h. The result borrows what self refers to; self is free after the call.
+
+Removes h's value from the pool, makes its handles stale and returns it;
+none when h names no live value. Works for linear T without dropping. O(1).
+
+### `HeapPoolIter`
+
+```
+export view struct HeapPoolIter[T]
+```
+
+A shared iterator over the live values of a HeapPool with their handles,
+in slot order; made by HeapPool.Iter.
+
+### `HeapPoolIter.Next`
+
+```
+export HeapPoolIter[T].Next(mut self): ?(handle: Handle[T], value: &T) from self.pool
+```
+
+- Flows: The result borrows what self.pool refers to; self is free after the call.
+
+The next live value and its handle, or none after the last. O(1)
+amortized; scanning gaps is O(n).
+
+### `HeapPoolIterMut`
+
+```
+export view struct HeapPoolIterMut[T]
+```
+
+A mutable iterator over the live values of a HeapPool with their handles,
+in slot order; made by HeapPool.IterMut. Hands out each live value once as
+`mut T`.
+
+### `HeapPoolIterMut.Next`
+
+```
+export HeapPoolIterMut[T].Next(mut self): ?(handle: Handle[T], value: mut T) from self.pool
+```
+
+- Flows: The result borrows what self.pool refers to; self is free after the call.
+
+The next live value as `mut T` and its handle, or none after the last.
 
 ### `Limit`
 
@@ -986,7 +1256,7 @@ memory-unsafe, since every value of a pool is a T.
 ### `Pool.Add`
 
 ```
-export Pool[T].Add(mut self, x: T into self): OutOfMemory!Handle
+export Pool[T].Add(mut self, x: T into self): OutOfMemory!Handle[T]
 ```
 
 - Errors: OutOfMemory
@@ -1002,7 +1272,7 @@ as T: Plain does): the arena frees the pool's values unconsumed.
 ### `Pool.Free`
 
 ```
-export Pool[T].Free(mut self, h: Handle): bool
+export Pool[T].Free(mut self, h: Handle[T]): bool
 ```
 
 Drops h's value, makes every handle to it stale and returns true;
@@ -1016,7 +1286,7 @@ free slot, the slot is retired too, so Free never fails. O(1).
 ### `Pool.Get`
 
 ```
-export Pool[T].Get(&self, h: Handle): ?&T
+export Pool[T].Get(&self, h: Handle[T]): ?&T
 ```
 
 - Flows: The result borrows from self.
@@ -1027,7 +1297,7 @@ never a panic. O(1).
 ### `Pool.GetMut`
 
 ```
-export Pool[T].GetMut(mut self, h: Handle): ?mut T
+export Pool[T].GetMut(mut self, h: Handle[T]): ?mut T
 ```
 
 - Flows: The result borrows from self.
@@ -1037,7 +1307,7 @@ The value h names, to update in place; none as Get. O(1).
 ### `Pool.GetPair`
 
 ```
-export Pool[T].GetPair(mut self, h: Handle, k: Handle): ?(a: mut T, b: mut T) from self
+export Pool[T].GetPair(mut self, h: Handle[T], k: Handle[T]): ?(a: mut T, b: mut T) from self
 ```
 
 - Flows: The result borrows from self.
@@ -1055,6 +1325,17 @@ export Pool[T].Iter(&self): PoolIter[T] from self
 
 Iterates the live values in slot order. O(1); a whole pass is O(n), n
 the slots ever used. It allocates nothing.
+
+### `Pool.IterMut`
+
+```
+export Pool[T].IterMut(mut self): PoolIterMut[T] from self
+```
+
+- Flows: The result borrows from self.
+
+Iterates the live values in slot order with mutable references. O(1); a
+whole pass is O(n), n the slots ever used. Allocates nothing.
 
 ### `Pool.Len`
 
@@ -1077,7 +1358,7 @@ An empty pool in a. O(1); allocates nothing until the first Add.
 ### `Pool.Sweep`
 
 ```
-export Pool[T].Sweep(mut self, const keep: fn(Handle, &T): bool): int
+export Pool[T].Sweep(mut self, const keep: fn(Handle[T], &T): bool): int
 ```
 
 Drops every live value whose keep returns false, as Free does, so its
@@ -1097,12 +1378,31 @@ Pool.Iter.
 ### `PoolIter.Next`
 
 ```
-export PoolIter[T].Next(mut self): ?(handle: Handle, value: &T) from self.pool
+export PoolIter[T].Next(mut self): ?(handle: Handle[T], value: &T) from self.pool
 ```
 
 - Flows: The result borrows what self.pool refers to; self is free after the call.
 
 The next live value and its handle, or none after the last.
+
+### `PoolIterMut`
+
+```
+export view struct PoolIterMut[T]
+```
+
+A mutable iterator over the live values of a pool with their handles, in
+slot order; made by Pool.IterMut. Hands out each live value once as `mut T`.
+
+### `PoolIterMut.Next`
+
+```
+export PoolIterMut[T].Next(mut self): ?(handle: Handle[T], value: mut T) from self.pool
+```
+
+- Flows: The result borrows what self.pool refers to; self is free after the call.
+
+The next live value as `mut T` and its handle, or none after the last.
 
 ### `Prefetch`
 

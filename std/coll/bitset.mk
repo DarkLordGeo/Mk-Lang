@@ -1,14 +1,14 @@
 // Why: sets of small integers (visited nodes, flags) need one bit per member
-// and constant-time tests, without a heap allocation per set.
+// and constant-time tests, without a heap allocation per set; dynamic tables
+// also need a heap-backed bitset that grows on demand and iterates set bits.
 //
-// What: Bitset, a fixed number of bits in 64-bit words borrowed from an
-// arena, with New, Set, Remove, Has, Count and Len.
+// What: Bitset (fixed arena bits), HeapBitset (dynamically growing heap bits
+// with Union, Intersect, ClearAll, Resize, and Free), and BitsetIterOnes
+// (Ctz64-accelerated set-bit iterator shared by both).
 //
-// How: bit i lives in word i >> 6 at bit i & 63, and the bits past Len() in
-// the last word stay zero, so Count can add whole words. The words are
-// reached through mem_slots.mk's helpers, so the one unsafe block here takes
-// the arena slice's data pointer. The layout follows Rust's fixedbitset and
-// Zig's std.DynamicBitSet.
+// How: bit i lives in word i >> 6 at bit i & 63, and bits past Len() in the
+// last word always stay zero, so Count, Union, Intersect and IterOnes operate
+// a 64-bit word at a time. All raw word access uses mem_slots.mk helpers.
 
 import std.raw
 
@@ -21,12 +21,64 @@ export view struct Bitset {
     alloc: &Alloc
 }
 
+/// A dynamically growing set of small integers backed by an explicit heap
+/// Alloc, in 64-bit words. Outgrown word buffers are freed immediately on
+/// growth. Linear: end it with Free.
+export linear view struct HeapBitset {
+    ptr: *u64
+    bits: int
+    cap: int
+    owner: *Alloc
+}
+
+unsafe impl Send for HeapBitset {}
+unsafe impl Share for HeapBitset {}
+
+/// An iterator over the indices of set bits in a Bitset or HeapBitset in
+/// ascending order, stepping via Ctz64.
+export view struct BitsetIterOnes {
+    ptr: *u64
+    words: int
+    word_idx: int
+    cur: u64
+    marker: [0]&u64
+}
+
+/// The next set bit index in ascending order, or none after the last.
+/// Steps one set bit per call via Ctz64; allocates nothing.
+export BitsetIterOnes.Next(mut self): ?int {
+    for self.cur == 0 {
+        if self.word_idx >= self.words {
+            return none
+        }
+        self.cur = *SlotRef(self.ptr, self.word_idx)
+        self.word_idx += 1
+    }
+    tz := raw.Ctz64(self.cur)
+    self.cur = self.cur & (self.cur - 1)
+    return some(((self.word_idx - 1) << 6) + tz)
+}
+
 // BitWords is the number of words that hold bits bits: ceil(bits / 64).
 BitWords(bits: int): int {
     if bits & 63 != 0 {
         return (bits >> 6) + 1
     }
     return bits >> 6
+}
+
+BitCountWords(ptr: *u64, words: int): int {
+    var c := 0
+    for k in 0..words {
+        c += raw.Popcount64(*SlotRef(ptr, k))
+    }
+    return c
+}
+
+BitClearWords(ptr: *u64, words: int) {
+    for k in 0..words {
+        SlotWrite(ptr, k, 0)
+    }
 }
 
 /// A Bitset of bits bits, all clear. Fails with OutOfMemory when a cannot
@@ -37,11 +89,7 @@ export Bitset.New(a: &Arena, bits: int): OutOfMemory!Bitset {
         raw.Fail(2, "Bitset.New: negative length")
     }
     s := try a.Slice[u64](BitWords(bits))
-    var p := raw.Null[u64]()
-    unsafe "the slice's data pointer; the arena keeps the words alive while the Bitset holds its loan" {
-        p = raw.DataMut(s)
-    }
-    return Bitset(ptr: p, bits: bits, alloc: a.Alloc())
+    return Bitset(ptr: raw.DataMut(s), bits: bits, alloc: a.Alloc())
 }
 
 // BitWord is the index of the word holding bit i, after the bounds check
@@ -75,14 +123,181 @@ export Bitset.Has(&self, i: int): bool {
 /// The number of set bits, counted a word at a time. O(Len() / 64);
 /// allocates nothing.
 export Bitset.Count(&self): int {
-    var c := 0
-    for k in 0..BitWords(self.bits) {
-        c += raw.Popcount64(*SlotRef(self.ptr, k))
-    }
-    return c
+    return BitCountWords(self.ptr, BitWords(self.bits))
 }
 
 /// The number of bits, set or not, fixed at New. O(1).
 export Bitset.Len(&self): int {
     return self.bits
+}
+
+/// Clears every bit in place a word at a time. O(Len() / 64).
+export Bitset.ClearAll(mut self) {
+    BitClearWords(self.ptr, BitWords(self.bits))
+}
+
+/// An iterator over all set bit indices in ascending order. O(1); allocates
+/// nothing.
+export Bitset.IterOnes(&self): BitsetIterOnes from self {
+    return BitsetIterOnes(ptr: self.ptr, words: BitWords(self.bits), word_idx: 0, cur: 0, marker: [])
+}
+
+HeapBitEnsure(b: mut HeapBitset, a: &Alloc, need_bits: int): OutOfMemory!void {
+    if need_bits <= b.bits {
+        return
+    }
+    old_words := BitWords(b.bits)
+    need_words := BitWords(need_bits)
+    if need_words > b.cap {
+        OwnerCheck(a, b.owner, "HeapBitset")
+        c := NextCap(b.cap, need_words)
+        q := GrowSlots[u64](a, b.ptr, old_words, b.cap, c, true)
+        if raw.IsNull(q) {
+            fail OutOfMemory
+        }
+        b.ptr = q
+        b.cap = c
+    }
+    for k in old_words..need_words {
+        SlotWrite(b.ptr, k, 0)
+    }
+    b.bits = need_bits
+}
+
+/// An empty dynamically growing bitset backed by a. Panics (code 12) on
+/// growth or Free with another allocator. O(1); allocates nothing until
+/// growth.
+export HeapBitset.New(a: &Alloc): HeapBitset {
+    return HeapBitset(ptr: Dangling[u64](), bits: 0, cap: 0, owner: raw.Of(a))
+}
+
+/// Resizes the bitset to bits bits, zero-initializing new bits or clearing
+/// truncated bits. Panics (code 2) when bits < 0, or (code 12) on wrong
+/// allocator when growing. O(max(Len(), bits) / 64).
+export HeapBitset.Resize(mut self, a: &Alloc, bits: int): OutOfMemory!void {
+    if bits < 0 {
+        raw.Fail(2, "HeapBitset.Resize: negative length")
+    }
+    if bits > self.bits {
+        try HeapBitEnsure(mut *self, a, bits)
+        return
+    }
+    if bits == self.bits {
+        return
+    }
+    old_words := BitWords(self.bits)
+    new_words := BitWords(bits)
+    rem := bits & 63
+    if rem != 0 {
+        w := SlotMut(self.ptr, new_words - 1)
+        *w = *w & ((u64(1) << rem) - 1)
+    }
+    for k in new_words..old_words {
+        SlotWrite(self.ptr, k, 0)
+    }
+    self.bits = bits
+}
+
+/// Sets bit i, dynamically growing the bitset with a if i >= Len(). Panics
+/// (code 2) when i < 0, or (code 12) on wrong allocator when growing.
+/// Amortized O(1) inside capacity.
+export HeapBitset.Set(mut self, a: &Alloc, i: int): OutOfMemory!void {
+    if i < 0 {
+        raw.Fail(2, "HeapBitset.Set: negative index")
+    }
+    if i == MaxBytes {
+        fail OutOfMemory
+    }
+    if i >= self.bits {
+        try HeapBitEnsure(mut *self, a, i + 1)
+    }
+    w := SlotMut(self.ptr, i >> 6)
+    *w = *w | (u64(1) << (i & 63))
+}
+
+/// Clears bit i; no-op when i >= Len(). Panics (code 2) when i < 0. O(1).
+export HeapBitset.Remove(mut self, i: int) {
+    if i < 0 {
+        raw.Fail(2, "HeapBitset.Remove: negative index")
+    }
+    if i >= self.bits {
+        return
+    }
+    w := SlotMut(self.ptr, i >> 6)
+    *w = *w & ~(u64(1) << (i & 63))
+}
+
+/// Whether bit i is set; false when i >= Len(). Panics (code 2) when i < 0.
+/// O(1).
+export HeapBitset.Has(&self, i: int): bool {
+    if i < 0 {
+        raw.Fail(2, "HeapBitset.Has: negative index")
+    }
+    if i >= self.bits {
+        return false
+    }
+    w := SlotRef(self.ptr, i >> 6)
+    return (*w >> (i & 63)) & 1 != 0
+}
+
+/// The number of set bits, counted a word at a time. O(Len() / 64).
+export HeapBitset.Count(&self): int {
+    return BitCountWords(self.ptr, BitWords(self.bits))
+}
+
+/// The current logical bit length (highest reachable index + 1, or set via
+/// Resize). O(1).
+export HeapBitset.Len(&self): int {
+    return self.bits
+}
+
+/// Clears every bit in place a word at a time, preserving Len() and
+/// capacity. O(Len() / 64).
+export HeapBitset.ClearAll(mut self) {
+    BitClearWords(self.ptr, BitWords(self.bits))
+}
+
+/// Unions other into self at word granularity, growing self with a if
+/// other.Len() > self.Len(). Panics (code 12) when a is not the owner on
+/// growth. O(max(Len(), other.Len()) / 64).
+export HeapBitset.Union(mut self, a: &Alloc, other: &HeapBitset): OutOfMemory!void {
+    if other.bits > self.bits {
+        try HeapBitEnsure(mut *self, a, other.bits)
+    }
+    m := BitWords(other.bits)
+    for k in 0..m {
+        w := SlotMut(self.ptr, k)
+        *w = *w | *SlotRef(other.ptr, k)
+    }
+}
+
+/// Intersects other into self at word granularity, clearing bits absent in
+/// other. O(Len() / 64).
+export HeapBitset.Intersect(mut self, other: &HeapBitset) {
+    sw := BitWords(self.bits)
+    ow := BitWords(other.bits)
+    m := if sw < ow { sw } else { ow }
+    for k in 0..m {
+        w := SlotMut(self.ptr, k)
+        *w = *w & *SlotRef(other.ptr, k)
+    }
+    for k in m..sw {
+        SlotWrite(self.ptr, k, 0)
+    }
+}
+
+/// An iterator over all set bit indices in ascending order, using Ctz64.
+/// O(1); allocates nothing.
+export HeapBitset.IterOnes(&self): BitsetIterOnes from self {
+    return BitsetIterOnes(ptr: self.ptr, words: BitWords(self.bits), word_idx: 0, cur: 0, marker: [])
+}
+
+/// Frees the backing word buffer with a. Panics (code 12) when a is not the
+/// owner allocator. O(1).
+impl Free for HeapBitset {
+    Free(self, a: &Alloc) {
+        HeapBitset(ptr, bits: _, cap, owner) := self
+        OwnerCheck(a, owner, "HeapBitset.Free")
+        FreeSlots(a, ptr, cap)
+    }
 }

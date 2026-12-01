@@ -18,7 +18,7 @@ import (
 const poolProgram = `import std.mem
 
 struct H {
-    h: mem.Handle
+    h: mem.Handle[int]
     q: bool // from pool q
 }
 

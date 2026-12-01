@@ -221,7 +221,7 @@ Pool(out: mut Writer, a: &Arena): WriteError|OutOfMemory!void {
         _ = handle
         total += *value
     }
-    dropped := p.Sweep(fn(g: mem.Handle, v: &int): bool {
+    dropped := p.Sweep(fn(g: mem.Handle[int], v: &int): bool {
         _ = g
         return *v != 30
     })
@@ -230,7 +230,7 @@ Pool(out: mut Writer, a: &Arena): WriteError|OutOfMemory!void {
     same := p.GetPair(h, h).IsNone()
     stale := p.GetPair(h, k).IsNone()
     gone := p.Get(k).IsNone()
-    size := SizeOf[mem.Handle]()
+    size := SizeOf[mem.Handle[int]]()
     // h is live in p; another pool refuses it (its generations start at its own base)
     var other := mem.Pool[int].New(a)
     _ = try other.Add(1)

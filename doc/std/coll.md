@@ -1,13 +1,14 @@
 # std.coll
 
-`std.coll` adds four containers to the prelude's `List`, `Map` and `Set`.
+`std.coll` adds five container families to the prelude's `List`, `Map` and `Set`.
 
-- `Deque`, a double-ended queue.
-- `PriorityQueue`, which always gives its least element.
-- `BTree`, a map that keeps its keys in order.
-- `Bitset`, a fixed set of small integers.
+- `SmallList` and `HeapSmallList`, lists with inline storage for up to `N` elements before spilling.
+- `Deque` and `HeapDeque`, double-ended queues.
+- `PriorityQueue` and `HeapPriorityQueue`, which always give their least element.
+- `BTree` and `HeapBTree`, maps that keep their keys in order.
+- `Bitset` and `HeapBitset`, fixed and dynamically growing sets of small integers.
 
-Reach for it when a `List` or a `Map` does the job badly. That is when you push at the front, want "the next smallest", iterate in sorted order or over a range of keys, or keep one bit per flag.
+Reach for it when a `List` or a `Map` does the job badly. That is when small lists should stay inline without allocating, when you push at the front, want "the next smallest", iterate in sorted order or over a range of keys, or keep one bit per flag.
 
 Read the [library guide](README.md) first.
 
@@ -24,36 +25,38 @@ import std.coll
 - [Freeing a heap container](#freeing-a-heap-container)
 - [Linear elements](#linear-elements)
 - [Memory and cost](#memory-and-cost)
-- [Examples](#examples): [a queue with two ends](#a-queue-with-two-ends), [the next job by due date](#the-next-job-by-due-date), [sorted keys and ranges](#sorted-keys-and-ranges), [a sieve in a bitset](#a-sieve-in-a-bitset), [a heap tree that owns its values](#a-heap-tree-that-owns-its-values)
+- [Examples](#examples): [a queue with two ends](#a-queue-with-two-ends), [the next job by due date](#the-next-job-by-due-date), [sorted keys and ranges](#sorted-keys-and-ranges), [a sieve in a bitset](#a-sieve-in-a-bitset), [a heap tree that owns its values](#a-heap-tree-that-owns-its-values), [inline lists that spill only when needed](#inline-lists-that-spill-only-when-needed), [a heap priority queue and growing bitsets](#a-heap-priority-queue-and-growing-bitsets)
 - [API](#api)
 
 ## The main pieces
 
 | Task | Use |
 |---|---|
-| Push and pop at both ends, index from the front | `Deque`: `Push`, `Pop`, `PushFront`, `PopFront`, `Get`, `GetMut` |
-| Take the least element first | `PriorityQueue`: `Push`, `Pop`, `Peek` |
-| A map in key order, with ranges | `BTree`: `Set`, `Replace`, `Get`, `GetMut`, `Has`, `Remove`, `Iter`, `Range` |
-| One bit per small integer | `Bitset`: `Set`, `Remove`, `Has`, `Count` |
-| The same, outliving any arena | `HeapDeque`, `HeapBTree` |
+| Store up to `N` elements inline, spill only on growth | `SmallList[T, N]`: `Push`, `Pop`, `Get`, `GetMut`, `Set`, `Insert`, `Remove`, `Extend`, `AsSlice`, `AsMutSlice`, `Iter`, `IterMut`, `Clear`, `IsSpilled` |
+| Push and pop at both ends, index or iterate from the front | `Deque`: `Push`, `Pop`, `PushFront`, `PopFront`, `Get`, `GetMut`, `Iter`, `IterMut`, `AsSlices`, `Clear` |
+| Take the least element first | `PriorityQueue`: `Push`, `Pop`, `Peek`, `Clear` |
+| A map in key order, with ranges | `BTree`: `Set`, `Replace`, `Get`, `GetMut`, `Has`, `Remove`, `Iter`, `IterMut`, `Range`, `RangeMut` |
+| One bit per small integer | `Bitset`: `Set`, `Remove`, `Has`, `Count`, `ClearAll`, `IterOnes`; `HeapBitset` adds `Resize`, `Union`, `Intersect` |
+| The same, outliving any arena | `HeapSmallList`, `HeapDeque`, `HeapPriorityQueue`, `HeapBTree`, `HeapBitset` |
 | Give a heap container back | `Free`, `FreeEmpty`, `FreeEach` |
 
-Every container has `New` and `Len`. `Deque`, `PriorityQueue`, `BTree` and `Bitset` take an `&Arena`; `HeapDeque` and `HeapBTree` take an `&Alloc`.
+Every container has `New` and `Len`. `SmallList`, `Deque`, `PriorityQueue`, `BTree` and `Bitset` take an `&Arena`; `HeapSmallList`, `HeapDeque`, `HeapPriorityQueue`, `HeapBTree` and `HeapBitset` take an `&Alloc`.
 
 ## Arena and heap forms
 
-`Deque`, `PriorityQueue`, `BTree` and `Bitset` live in an arena, as `List` does. They need no release: the arena frees them with everything else it holds. Each is a view that borrows its arena, so the arena is not reset or freed while the container is in use.
+`SmallList`, `Deque`, `PriorityQueue`, `BTree` and `Bitset` live in an arena, as `List` does. They need no release: the arena frees them with everything else it holds. Each is a view that borrows its arena, so the arena is not reset or freed while the container is in use.
 
-`HeapDeque` and `HeapBTree` are the heap forms, as `HeapList` is the heap form of `List`. They follow the library's [heap-container rules](README.md#3-memory-allocators-and-arenas). A call that grows the container or gives its storage back panics (`wrong allocator`, code 12) when the `a` it is given is not the allocator given to `New`. A push with room does not check `a`. Both are `Send` and `Share` when their elements are.
+`HeapSmallList`, `HeapDeque`, `HeapPriorityQueue`, `HeapBTree` and `HeapBitset` are the heap forms, as `HeapList` is the heap form of `List`. They follow the library's [heap-container rules](README.md#3-memory-allocators-and-arenas). A call that grows the container or gives its storage back panics (`wrong allocator`, code 12) when the `a` it is given is not the allocator given to `New`. An operation with room does not check `a`. Outgrown buffers on `HeapSmallList`, `HeapDeque`, `HeapPriorityQueue`, and `HeapBitset` are freed immediately on growth. All heap forms are `Send` and `Share` when their elements are.
 
-`Deque.GetMut` and `BTree.GetMut` borrow one element for writing, as `Slice.GetMut` does, and return `none` rather than panic for an index or key that is not there. `HeapDeque` has no `GetMut`.
+`SmallList`, `HeapSmallList`, `Deque`, `HeapDeque`, `BTree` and `HeapBTree` provide `GetMut` and `IterMut` (`BTree` and `HeapBTree` also provide `RangeMut`) to borrow elements mutably while iterating or indexing. Both `GetMut` and `Get` return `none` rather than panic for an out-of-range index or missing key.
 
 ## Order
 
-- `PriorityQueue[T]` needs `T: Ord`. `Pop` and `Peek` give the least element by `Ord.Less`. Equal elements come out in no stated order.
-- `BTree[K, V]` needs `K: Ord` and iterates in ascending key order. `Range(lo, hi)` runs from `lo` up to, not including, `hi`, and is empty unless `lo < hi`.
-- In a `Deque`, `Get(0)` is the front and `Get(Len() - 1)` the back; `PushFront` adds before `Get(0)`. A `Deque` has no iterator: index it, `for i in 0..q.Len() { x := q.Get(i).Must() }`.
-- A `Bitset` holds `bits` bits, numbered from 0, all clear at `New`. `Len` is that number and `Count` the number of set bits. An index outside `0..Len()` panics (`bounds`, code 2).
+- `SmallList[T, N]` and `HeapSmallList[T, N]` keep elements in index order (`0..Len()`), implement `Slice[T]`, store up to `N` elements directly inside the container value with no allocation (`IsSpilled() == false`), and spill to the arena or allocator once `Len()` passes `N`.
+- `PriorityQueue[T]` and `HeapPriorityQueue[T]` need `T: Ord`. `Pop` and `Peek` give the least element by `Ord.Less`. Equal elements come out in no stated order.
+- `BTree[K, V]` and `HeapBTree[K, V]` need `K: Ord` and iterate in ascending key order. `Range(lo, hi)` and `RangeMut(lo, hi)` run from `lo` up to, not including, `hi`, and are empty unless `lo < hi`.
+- In a `Deque` or `HeapDeque`, `Get(0)` is the front and `Get(Len() - 1)` the back; `PushFront` adds before `Get(0)`. `Iter` and `IterMut` walk elements from front to back, and `AsSlices` exposes the ring's one or two contiguous segments.
+- A `Bitset` holds a fixed `bits` count set at `New`, all clear initially, and an index outside `0..Len()` panics (`bounds`, code 2). A `HeapBitset` starts at `Len() == 0`, grows dynamically on `Set` or `Resize` (panicking code 2 only for negative indices), supports word-level `Union` and `Intersect`, and both bitsets provide `ClearAll` and hardware-accelerated `IterOnes`.
 
 ## Freeing a heap container
 
@@ -63,7 +66,7 @@ Every container has `New` and `Len`. `Deque`, `PriorityQueue`, `BTree` and `Bits
 | `FreeEach(a, release)` | The elements are linear and not `Free`, such as files | Hands every element to `release`, a function literal that may capture locals, then frees the storage |
 | `FreeEmpty(a)` | The container is already empty | Frees the storage; panics (`free non-empty`, code 11) if an element is left |
 
-Calls that overwrite an entry of a `HeapBTree` free what they displace with the `a` they take, as `HeapMap` does:
+`HeapBitset` holds only bits and ends with `Free(a)`. Calls that overwrite an entry of a `HeapBTree` free what they displace with the `a` they take, as `HeapMap` does:
 
 - A `Set` that finds its key frees the old value, and the key it was given.
 - A `Replace` frees the key it was given, and returns the old value.
@@ -72,9 +75,9 @@ Calls that overwrite an entry of a `HeapBTree` free what they displace with the 
 
 No call drops a linear value without saying so. Where a call would drop a key or a value and cannot free it, or would store it where its arena frees it, the element type must not be linear. A call that breaks this is E0701 at the call:
 
-- `HeapDeque.Free` and `HeapBTree.Free` need elements that are not linear or are `Free`. The diagnostic names `FreeEach` and `FreeEmpty`.
-- `HeapBTree.Set` needs the same of `K` and `V`, and `HeapBTree.Replace` of `K`. Use `Replace` to get the old value back instead.
-- An arena container frees what it holds with its arena, unconsumed, so it holds no linear value: `Deque.Push`, `Deque.PushFront`, `PriorityQueue.Push` and the arena `BTree`'s `Set` and `Replace` refuse a linear element, key or value. The diagnostic names `HeapDeque` or `HeapBTree`, which hold one.
+- `HeapSmallList.Free`, `HeapDeque.Free`, `HeapPriorityQueue.Free` and `HeapBTree.Free` need elements that are not linear or are `Free`. The diagnostic names `FreeEach` and `FreeEmpty`.
+- `HeapSmallList.Set` (`Replace` returns the old value instead) and `HeapBTree.Set` need non-linear or `Free` values; `HeapSmallList.Extend` and `HeapBTree.Replace` need non-linear elements/keys (`HeapSmallList.Clear` and `HeapPriorityQueue.Clear` panic code 11 if called while linear elements remain).
+- An arena container frees what it holds with its arena, unconsumed, so it holds no linear value: `SmallList`'s `Push`/`Insert`/`Set`/`Extend`, `Deque`'s `Push`/`PushFront`, `PriorityQueue.Push` and the arena `BTree`'s `Set` and `Replace` refuse a linear element, key or value. The diagnostic names `HeapSmallList`, `HeapDeque`, `HeapPriorityQueue` or `HeapBTree`, which hold one.
 - `Remove` by key, on either tree, drops the stored key, so `K` may not be linear.
 
 ```mk
@@ -104,15 +107,16 @@ The [memory guide](../memory.md#r2-linear-values-are-consumed-exactly-once-on-ev
 
 | Operation | Cost | Allocation |
 |---|---|---|
-| `Deque` and `HeapDeque`: push, pop, `Get` | O(1); a push amortized | A full deque doubles its buffer |
-| `PriorityQueue`: `Push`, `Pop` | O(log n) compares | `Push`: a full queue grows its array; `Pop`: none |
-| `PriorityQueue.Peek` | O(1) | None |
-| `BTree` and `HeapBTree`: `Get`, `Set`, `Remove` | O(log n) | At most one node per level, on `Set` |
-| `Iter`, `Range` | O(log n) to start, O(1) amortized a step | None |
-| `Bitset`: `Set`, `Remove`, `Has` | O(1) | None |
-| `Bitset.Count` | O(Len() / 64) | None |
+| `SmallList` and `HeapSmallList`: `Push`, `Pop`, `Get`, `GetMut` | O(1); `Push` amortized once spilled | None while `Len() <= N`; then growth allocates and `HeapSmallList` frees outgrown heap arrays immediately |
+| `Deque` and `HeapDeque`: push, pop, `Get`, `GetMut` | O(1); a push amortized | A full deque doubles its buffer (`HeapDeque` frees the old buffer immediately) |
+| `PriorityQueue` and `HeapPriorityQueue`: `Push`, `Pop` | O(log n) compares | `Push`: a full queue grows its array (`HeapPriorityQueue` frees old arrays immediately); `Pop`: none |
+| `PriorityQueue.Peek` / `HeapPriorityQueue.Peek` | O(1) | None |
+| `BTree` and `HeapBTree`: `Get`, `GetMut`, `Set`, `Remove` | O(log n) | At most one node per level, on `Set` |
+| `Iter`, `IterMut`, `Range`, `RangeMut` (`BTree` / `HeapBTree`) | O(log n) to start, O(1) amortized a step | None |
+| `Bitset` and `HeapBitset`: `Set`, `Remove`, `Has` | O(1) (`HeapBitset.Set` amortized on growth) | `Bitset`: none after `New`; `HeapBitset`: grows word buffer and frees the old one |
+| `Count`, `ClearAll`, `Union`, `Intersect`, `IterOnes` | O(Len() / 64); `IterOnes` next set bit is O(words skipped) | `Union` grows if needed; others none |
 
-`New` allocates nothing for any container but `Bitset`, which allocates its words at once. A growing arena container leaves its old buffer to the arena, as `List` does. A node that `Remove` empties is kept and reused by a later `Set`, so a tree that keeps changing does not grow its arena without bound.
+`New` allocates nothing for any container but `Bitset`, which allocates its words at once. A growing arena container leaves its old buffer to the arena, as `List` does; heap containers free outgrown backing arrays immediately. A node that `Remove` empties is kept and reused by a later `Set`, so a tree that keeps changing does not grow its arena without bound.
 
 A push or `Set` grows the container before it takes the element, so one that fails with `OutOfMemory` leaves the element with you and changes nothing.
 
@@ -308,6 +312,91 @@ $ mk run names.mk
 - `HeapText` is `Free`, so `names.Free(a)` frees each value before the nodes.
 - A `Set` that found its key would free the old `HeapText` with `a`.
 
+### Inline lists that spill only when needed
+
+```mk
+// verdict: ok
+import std.coll
+
+export Main(sys: &System): OutOfMemory|WriteError!void {
+    var tiny := coll.SmallList[int, 4].New(sys.arena)
+    try tiny.Push(1)
+    try tiny.Push(2)
+    try tiny.Push(3)
+    try sys.Print("inline: len={n}, spilled={s}\n", (n: tiny.Len(), s: tiny.IsSpilled()))
+
+    for x in tiny.IterMut() {
+        *x *= 10
+    }
+    try tiny.Push(40)
+    try tiny.Push(50) // passes N = 4 and spills to sys.arena
+    try sys.Print("spilled={s}, cap={c}, elems=", (s: tiny.IsSpilled(), c: tiny.Cap()))
+    for i in 0..tiny.Len() {
+        var sep := ""
+        if i > 0 {
+            sep = ","
+        }
+        try sys.Print("{sep}{v}", (sep, v: tiny.AsSlice()[i]))
+    }
+    try sys.Print("\n")
+}
+```
+
+```text
+$ mk run smalllist.mk
+inline: len=3, spilled=false
+spilled=true, cap=8, elems=10,20,30,40,50
+```
+
+- While `Len() <= N`, elements sit directly inside `tiny` (`IsSpilled() == false`) without allocating.
+- `HeapSmallList[T, N]` behaves the same way on an explicit `&Alloc`, frees outgrown heap buffers immediately, and accepts linear elements via `Push`, `Pop`, `Remove`, `Replace`, `FreeEach` and `FreeEmpty`.
+
+### A heap priority queue and growing bitsets
+
+```mk
+// verdict: ok
+import std.coll
+
+export Main(sys: &System): OutOfMemory|WriteError!void {
+    a := sys.heap.Alloc()
+
+    var pq := coll.HeapPriorityQueue[int].New(a)
+    defer pq.Free(a)
+    try pq.Push(a, 30)
+    try pq.Push(a, 10)
+    try pq.Push(a, 20)
+    for x := pq.Pop() {
+        try sys.Print("pop {x}\n", (x))
+    }
+
+    var flags := coll.HeapBitset.New(a)
+    defer flags.Free(a)
+    var extra := coll.HeapBitset.New(a)
+    defer extra.Free(a)
+    try flags.Set(a, 2)
+    try flags.Set(a, 70)
+    try extra.Set(a, 70)
+    try extra.Set(a, 130)
+    try flags.Union(a, &extra)
+
+    var sep := ""
+    for bit in flags.IterOnes() {
+        try sys.Print("{sep}{bit}", (sep, bit))
+        sep = " "
+    }
+    try sys.Print("\ncount={c}, len={n}\n", (c: flags.Count(), n: flags.Len()))
+}
+```
+
+```text
+$ mk run heapcoll.mk
+pop 10
+pop 20
+pop 30
+2 70 130
+count=3, len=131
+```
+
 ## API
 
 <!-- api:begin -->
@@ -365,6 +454,17 @@ export BTree[K, V].Iter(&self): BTreeIter[K, V]
 Every entry in ascending key order. O(log n) to start, O(1) amortized
 a step.
 
+### `BTree.IterMut`
+
+```
+export BTree[K, V].IterMut(mut self): BTreeIterMut[K, V] from self
+```
+
+- Flows: The result borrows from self.
+
+Every entry in ascending key order with mutable values. O(log n) to
+start, O(1) amortized a step.
+
 ### `BTree.Len`
 
 ```
@@ -394,6 +494,17 @@ export BTree[K, V].Range(&self, lo: &K, hi: &K): BTreeIter[K, V] from self
 The entries with lo <= key < hi in ascending order: from lo up to, not
 including, hi. Empty unless lo < hi. O(log n) to start, then O(1)
 amortized a step.
+
+### `BTree.RangeMut`
+
+```
+export BTree[K, V].RangeMut(mut self, lo: &K, hi: &K): BTreeIterMut[K, V] from self
+```
+
+- Flows: The result borrows from self.
+
+The entries with lo <= key < hi in ascending order with mutable values.
+Empty unless lo < hi. O(log n) to start, then O(1) amortized a step.
 
 ### `BTree.Remove`
 
@@ -460,6 +571,26 @@ export BTreeIter[K, V].Next(mut self): ?(key: &K, value: &V) from self.tree
 
 The next entry, or none after the last. O(1) amortized.
 
+### `BTreeIterMut`
+
+```
+export view struct BTreeIterMut[K, V]
+```
+
+The entries of a BTree or HeapBTree in ascending key order with mutable
+values, made by IterMut and RangeMut.
+
+### `BTreeIterMut.Next`
+
+```
+export BTreeIterMut[K, V].Next(mut self): ?(key: &K, value: mut V) from self.tree
+```
+
+- Flows: The result borrows what self.tree refers to; self is free after the call.
+
+The next entry with a shared key and mutable value, or none after the
+last. O(1) amortized.
+
 ### `Bitset`
 
 ```
@@ -469,6 +600,14 @@ export view struct Bitset
 A set of small integers: a fixed number of bits, numbered from 0 to
 Len() - 1 and all clear at New, in 64-bit words in an arena. Set,
 Remove and Has are O(1); Count is O(Len() / 64).
+
+### `Bitset.ClearAll`
+
+```
+export Bitset.ClearAll(mut self)
+```
+
+Clears every bit in place a word at a time. O(Len() / 64).
 
 ### `Bitset.Count`
 
@@ -486,6 +625,17 @@ export Bitset.Has(&self, i: int): bool
 ```
 
 Whether bit i is set; panics (code 2) unless 0 <= i < Len(). O(1).
+
+### `Bitset.IterOnes`
+
+```
+export Bitset.IterOnes(&self): BitsetIterOnes from self
+```
+
+- Flows: The result borrows from self.
+
+An iterator over all set bit indices in ascending order. O(1); allocates
+nothing.
 
 ### `Bitset.Len`
 
@@ -524,6 +674,24 @@ export Bitset.Set(mut self, i: int)
 
 Sets bit i; panics (code 2) unless 0 <= i < Len(). O(1).
 
+### `BitsetIterOnes`
+
+```
+export view struct BitsetIterOnes
+```
+
+An iterator over the indices of set bits in a Bitset or HeapBitset in
+ascending order, stepping via Ctz64.
+
+### `BitsetIterOnes.Next`
+
+```
+export BitsetIterOnes.Next(mut self): ?int
+```
+
+The next set bit index in ascending order, or none after the last.
+Steps one set bit per call via Ctz64; allocates nothing.
+
 ### `Deque`
 
 ```
@@ -535,6 +703,26 @@ index from the front, each O(1) (a push amortized). Its storage lives
 in the arena and is freed with it, its elements unconsumed, so it holds
 no linear value: Push and PushFront of one are E0701. A HeapDeque holds
 one.
+
+### `Deque.AsSlices`
+
+```
+export Deque[T].AsSlices(&self): (front: []T, back: []T) from self
+```
+
+- Flows: The result borrows from self.
+
+Views the deque's elements as one or two contiguous slices from front to
+back (second slice is empty unless the ring wraps). O(1); allocates
+nothing.
+
+### `Deque.Clear`
+
+```
+export Deque[T].Clear(mut self)
+```
+
+Empties the deque while keeping its buffer for reuse. O(Len()).
 
 ### `Deque.Get`
 
@@ -556,6 +744,27 @@ export Deque[T].GetMut(mut self, i: int): ?mut T
 
 The i-th value from the front, writable; none unless 0 <= i < Len().
 It never panics, as Slice.GetMut. O(1).
+
+### `Deque.Iter`
+
+```
+export Deque[T].Iter(&self): DequeIter[T] from self
+```
+
+- Flows: The result borrows from self.
+
+Iterates the elements from front to back. O(1); allocates nothing.
+
+### `Deque.IterMut`
+
+```
+export Deque[T].IterMut(mut self): DequeIterMut[T] from self
+```
+
+- Flows: The result borrows from self.
+
+Iterates the elements from front to back with mutable references, yielding
+each element once as `mut T`. O(1); allocates nothing.
 
 ### `Deque.Len`
 
@@ -619,6 +828,46 @@ export Deque[T].PushFront(mut self, x: T into self): OutOfMemory!void
 
 Prepends x at the front, as Push; T may not be linear (E0701 at the
 call, which names HeapDeque). Amortized O(1).
+
+### `DequeIter`
+
+```
+export view struct DequeIter[T]
+```
+
+A shared iterator over the elements of a Deque or HeapDeque from front
+to back; made by Iter.
+
+### `DequeIter.Next`
+
+```
+export DequeIter[T].Next(mut self): ?&T from self.ring
+```
+
+- Flows: The result borrows what self.ring refers to; self is free after the call.
+
+The next element reference from front to back, or none after the last.
+O(1); allocates nothing.
+
+### `DequeIterMut`
+
+```
+export view struct DequeIterMut[T]
+```
+
+A mutable iterator over the elements of a Deque or HeapDeque from front
+to back, yielding each element once as `mut T`; made by IterMut.
+
+### `DequeIterMut.Next`
+
+```
+export DequeIterMut[T].Next(mut self): ?mut T from self.ptr
+```
+
+- Flows: The result borrows what self.ptr refers to; self is free after the call.
+
+The next element as `mut T` from front to back, or none after the last.
+O(1); allocates nothing.
 
 ### `HeapBTree`
 
@@ -689,6 +938,16 @@ export HeapBTree[K, V].Iter(&self): BTreeIter[K, V]
 
 Every entry in ascending key order, as BTree.Iter.
 
+### `HeapBTree.IterMut`
+
+```
+export HeapBTree[K, V].IterMut(mut self): BTreeIterMut[K, V] from self
+```
+
+- Flows: The result borrows from self.
+
+Every entry in ascending key order with mutable values, as BTree.IterMut.
+
 ### `HeapBTree.Len`
 
 ```
@@ -716,6 +975,17 @@ export HeapBTree[K, V].Range(&self, lo: &K, hi: &K): BTreeIter[K, V] from self
 - Flows: The result borrows from self.
 
 The entries with lo <= key < hi in ascending order, as BTree.Range.
+
+### `HeapBTree.RangeMut`
+
+```
+export HeapBTree[K, V].RangeMut(mut self, lo: &K, hi: &K): BTreeIterMut[K, V] from self
+```
+
+- Flows: The result borrows from self.
+
+The entries with lo <= key < hi in ascending order with mutable values,
+as BTree.RangeMut.
 
 ### `HeapBTree.Remove`
 
@@ -761,6 +1031,127 @@ Replace). Panics (code 12) when a is not the allocator given to New;
 it checks only when it allocates a node. O(log n); allocates at most
 one node per level.
 
+### `HeapBitset`
+
+```
+export linear view struct HeapBitset
+```
+
+A dynamically growing set of small integers backed by an explicit heap
+Alloc, in 64-bit words. Outgrown word buffers are freed immediately on
+growth. Linear: end it with Free.
+
+### `HeapBitset.ClearAll`
+
+```
+export HeapBitset.ClearAll(mut self)
+```
+
+Clears every bit in place a word at a time, preserving Len() and
+capacity. O(Len() / 64).
+
+### `HeapBitset.Count`
+
+```
+export HeapBitset.Count(&self): int
+```
+
+The number of set bits, counted a word at a time. O(Len() / 64).
+
+### `HeapBitset.Has`
+
+```
+export HeapBitset.Has(&self, i: int): bool
+```
+
+Whether bit i is set; false when i >= Len(). Panics (code 2) when i < 0.
+O(1).
+
+### `HeapBitset.Intersect`
+
+```
+export HeapBitset.Intersect(mut self, other: &HeapBitset)
+```
+
+Intersects other into self at word granularity, clearing bits absent in
+other. O(Len() / 64).
+
+### `HeapBitset.IterOnes`
+
+```
+export HeapBitset.IterOnes(&self): BitsetIterOnes from self
+```
+
+- Flows: The result borrows from self.
+
+An iterator over all set bit indices in ascending order, using Ctz64.
+O(1); allocates nothing.
+
+### `HeapBitset.Len`
+
+```
+export HeapBitset.Len(&self): int
+```
+
+The current logical bit length (highest reachable index + 1, or set via
+Resize). O(1).
+
+### `HeapBitset.New`
+
+```
+export HeapBitset.New(a: &Alloc): HeapBitset
+```
+
+- Flows: The result borrows from a.
+
+An empty dynamically growing bitset backed by a. Panics (code 12) on
+growth or Free with another allocator. O(1); allocates nothing until
+growth.
+
+### `HeapBitset.Remove`
+
+```
+export HeapBitset.Remove(mut self, i: int)
+```
+
+Clears bit i; no-op when i >= Len(). Panics (code 2) when i < 0. O(1).
+
+### `HeapBitset.Resize`
+
+```
+export HeapBitset.Resize(mut self, a: &Alloc, bits: int): OutOfMemory!void
+```
+
+- Errors: OutOfMemory
+
+Resizes the bitset to bits bits, zero-initializing new bits or clearing
+truncated bits. Panics (code 2) when bits < 0, or (code 12) on wrong
+allocator when growing. O(max(Len(), bits) / 64).
+
+### `HeapBitset.Set`
+
+```
+export HeapBitset.Set(mut self, a: &Alloc, i: int): OutOfMemory!void
+```
+
+- Errors: OutOfMemory
+
+Sets bit i, dynamically growing the bitset with a if i >= Len(). Panics
+(code 2) when i < 0, or (code 12) on wrong allocator when growing.
+Amortized O(1) inside capacity.
+
+### `HeapBitset.Union`
+
+```
+export HeapBitset.Union(mut self, a: &Alloc, other: &HeapBitset): OutOfMemory!void
+```
+
+- Errors: OutOfMemory
+
+Unions other into self at word granularity, growing self with a if
+other.Len() > self.Len(). Panics (code 12) when a is not the owner on
+growth. O(max(Len(), other.Len()) / 64).
+
 ### `HeapDeque`
 
 ```
@@ -771,6 +1162,27 @@ A double-ended queue on an allocator, with the operations of Deque
 except GetMut.
 It is linear: give it back with Free, FreeEmpty or FreeEach. It is
 Send and Share when T is.
+
+### `HeapDeque.AsSlices`
+
+```
+export HeapDeque[T].AsSlices(&self): (front: []T, back: []T) from self
+```
+
+- Flows: The result borrows from self.
+
+Views the deque's elements as one or two contiguous slices from front to
+back (second slice is empty unless the ring wraps). O(1); allocates
+nothing.
+
+### `HeapDeque.Clear`
+
+```
+export HeapDeque[T].Clear(mut self)
+```
+
+Empties the deque while keeping its buffer. A deque holding linear
+elements panics (code 11) rather than drop them. O(Len()).
 
 ### `HeapDeque.FreeEach`
 
@@ -801,6 +1213,37 @@ export HeapDeque[T].Get(&self, i: int): ?&T
 - Flows: The result borrows from self.
 
 The i-th value from the front; none unless 0 <= i < Len(). O(1).
+
+### `HeapDeque.GetMut`
+
+```
+export HeapDeque[T].GetMut(mut self, i: int): ?mut T
+```
+
+- Flows: The result borrows from self.
+
+The i-th value from the front, writable; none unless 0 <= i < Len(). O(1).
+
+### `HeapDeque.Iter`
+
+```
+export HeapDeque[T].Iter(&self): DequeIter[T] from self
+```
+
+- Flows: The result borrows from self.
+
+Iterates the elements from front to back. O(1); allocates nothing.
+
+### `HeapDeque.IterMut`
+
+```
+export HeapDeque[T].IterMut(mut self): DequeIterMut[T] from self
+```
+
+- Flows: The result borrows from self.
+
+Iterates the elements from front to back with mutable references, yielding
+each element once as `mut T`. O(1); allocates nothing.
 
 ### `HeapDeque.Len`
 
@@ -862,6 +1305,308 @@ export HeapDeque[T].PushFront(mut self, a: &Alloc, x: T into self): OutOfMemory!
 
 Prepends x at the front, as Push. Amortized O(1).
 
+### `HeapPriorityQueue`
+
+```
+export linear view struct HeapPriorityQueue[T: Ord]
+```
+
+A priority queue backed by an explicit heap Alloc: Pop and Peek give the
+least element by T's Ord, and outgrown buffers are freed immediately.
+Linear: end it with Free, FreeEmpty or FreeEach.
+
+### `HeapPriorityQueue.Clear`
+
+```
+export HeapPriorityQueue[T].Clear(mut self)
+```
+
+Removes all elements while keeping the buffer. A queue holding linear
+elements panics (code 11) rather than drop them. O(Len()).
+
+### `HeapPriorityQueue.FreeEach`
+
+```
+export HeapPriorityQueue[T].FreeEach(self, a: &Alloc, const release: fn(T))
+```
+
+Removes every element in heap array order, passes each to release, and
+frees the buffer with a. Panics (code 12) when a is not the owner
+allocator. O(Len()).
+
+### `HeapPriorityQueue.FreeEmpty`
+
+```
+export HeapPriorityQueue[T].FreeEmpty(self, a: &Alloc)
+```
+
+Frees the buffer of an empty queue with a. Panics (code 12) when a is not
+the owner allocator, or (code 11) when elements remain. O(1).
+
+### `HeapPriorityQueue.Len`
+
+```
+export HeapPriorityQueue[T].Len(&self): int
+```
+
+The number of elements. O(1).
+
+### `HeapPriorityQueue.New`
+
+```
+export HeapPriorityQueue[T].New(a: &Alloc): HeapPriorityQueue[T]
+```
+
+- Flows: The result borrows from a.
+
+An empty queue on a. Panics (code 12) on growth or Free with a different
+allocator. O(1); allocates nothing until the first Push.
+
+### `HeapPriorityQueue.Peek`
+
+```
+export HeapPriorityQueue[T].Peek(&self): ?&T
+```
+
+- Flows: The result borrows from self.
+
+The least element, left in place; none when empty. O(1).
+
+### `HeapPriorityQueue.Pop`
+
+```
+export HeapPriorityQueue[T].Pop(mut self): ?T
+```
+
+- Flows: The result borrows what self refers to; self is free after the call.
+
+The least element, removed; none when empty. Works for linear T. O(log n)
+compares and moves; allocates nothing.
+
+### `HeapPriorityQueue.Push`
+
+```
+export HeapPriorityQueue[T].Push(mut self, a: &Alloc, x: T into self): OutOfMemory!void
+```
+
+- Errors: OutOfMemory
+
+Adds x, growing from a (code 12 if not owner) and freeing any outgrown
+buffer immediately. Fails with OutOfMemory without consuming x on
+allocation failure. Amortized O(log n) compares.
+
+### `HeapSmallList`
+
+```
+export linear view struct HeapSmallList[T, const N: int]
+```
+
+A heap-backed growable list that stores up to N elements inline inside the
+value before spilling to its allocator a, freeing outgrown heap buffers
+immediately. Linear: end it with Free, FreeEmpty or FreeEach.
+
+### `HeapSmallList.AsMutSlice`
+
+```
+export HeapSmallList[T, N].AsMutSlice(mut self): mut []T from self
+```
+
+- Flows: The result borrows from self.
+
+A mutable slice view over all elements. O(1); allocates nothing.
+
+### `HeapSmallList.AsSlice`
+
+```
+export HeapSmallList[T, N].AsSlice(&self): []T from self
+```
+
+- Flows: The result borrows from self.
+
+A shared slice view over all elements. O(1); allocates nothing.
+
+### `HeapSmallList.Cap`
+
+```
+export HeapSmallList[T, N].Cap(&self): int
+```
+
+The current capacity (N while inline, or the spilled capacity). O(1).
+
+### `HeapSmallList.Clear`
+
+```
+export HeapSmallList[T, N].Clear(mut self)
+```
+
+Removes all elements while keeping current storage. A list holding linear
+elements panics (code 11) rather than drop them. O(Len()).
+
+### `HeapSmallList.Extend`
+
+```
+export HeapSmallList[T, N].Extend(mut self, a: &Alloc, xs: []T): OutOfMemory!void *xs into self
+```
+
+- Flows: Stores the loans xs holds in self.
+- Errors: OutOfMemory
+
+Appends every element of xs, spilling or growing from a (code 12 if not
+owner). Amortized O(xs.Len()).
+
+### `HeapSmallList.FreeEach`
+
+```
+export HeapSmallList[T, N].FreeEach(self, a: &Alloc, const release: fn(T))
+```
+
+Removes every element in index order, passes each to release, and frees any
+spilled heap buffer with a. Panics (code 12) when a is not the owner
+allocator. O(Len()).
+
+### `HeapSmallList.FreeEmpty`
+
+```
+export HeapSmallList[T, N].FreeEmpty(self, a: &Alloc)
+```
+
+Frees any spilled buffer of an empty list with a. Panics (code 12) when a
+is not the owner allocator, or (code 11) when elements remain. O(1).
+
+### `HeapSmallList.Get`
+
+```
+export HeapSmallList[T, N].Get(&self, i: int): ?&T
+```
+
+- Flows: The result borrows from self.
+
+A shared reference to element i, or none when i is out of range. O(1).
+
+### `HeapSmallList.GetMut`
+
+```
+export HeapSmallList[T, N].GetMut(mut self, i: int): ?mut T
+```
+
+- Flows: The result borrows from self.
+
+A mutable reference to element i, or none when i is out of range. O(1).
+
+### `HeapSmallList.Insert`
+
+```
+export HeapSmallList[T, N].Insert(mut self, a: &Alloc, i: int, x: T into self): OutOfMemory!void
+```
+
+- Errors: OutOfMemory
+
+Inserts x at index i, shifting elements at i and above right. Panics
+(code 2) unless 0 <= i <= Len(), or (code 12) on wrong allocator when
+growing. O(Len()).
+
+### `HeapSmallList.IsSpilled`
+
+```
+export HeapSmallList[T, N].IsSpilled(&self): bool
+```
+
+Reports whether the list has spilled its elements out of inline storage.
+O(1).
+
+### `HeapSmallList.Iter`
+
+```
+export HeapSmallList[T, N].Iter(&self): SmallListIter[T] from self
+```
+
+- Flows: The result borrows from self.
+
+A shared iterator over the elements in index order. O(1); allocates nothing.
+
+### `HeapSmallList.IterMut`
+
+```
+export HeapSmallList[T, N].IterMut(mut self): SliceIterMut[T] from self
+```
+
+- Flows: The result borrows from self.
+
+A mutable iterator over the elements in index order, yielding each
+element once as `mut T`. O(1); allocates nothing.
+
+### `HeapSmallList.Len`
+
+```
+export HeapSmallList[T, N].Len(&self): int
+```
+
+The number of elements stored. O(1).
+
+### `HeapSmallList.New`
+
+```
+export HeapSmallList[T, N].New(a: &Alloc): HeapSmallList[T, N]
+```
+
+- Flows: The result borrows from a.
+
+An empty HeapSmallList with inline capacity N that spills into a. Growth or
+Free with another allocator panics (code 12). O(1); allocates nothing until
+growth passes N.
+
+### `HeapSmallList.Pop`
+
+```
+export HeapSmallList[T, N].Pop(mut self): ?T
+```
+
+- Flows: The result borrows what self refers to; self is free after the call.
+
+Removes and returns the last element, or none when empty. O(1).
+
+### `HeapSmallList.Push`
+
+```
+export HeapSmallList[T, N].Push(mut self, a: &Alloc, x: T into self): OutOfMemory!void
+```
+
+- Errors: OutOfMemory
+
+Appends x to the end, spilling or growing from a (code 12 if not owner)
+and freeing any outgrown heap buffer immediately. Amortized O(1).
+
+### `HeapSmallList.Remove`
+
+```
+export HeapSmallList[T, N].Remove(mut self, i: int): T
+```
+
+- Flows: The result borrows what self refers to; self is free after the call.
+
+Removes and returns element i, shifting later elements left. Panics
+(code 2) unless 0 <= i < Len(). O(Len()).
+
+### `HeapSmallList.Replace`
+
+```
+export HeapSmallList[T, N].Replace(mut self, i: int, x: T into self): T
+```
+
+- Flows: The result borrows from x. The result borrows what self refers to; self is free after the call.
+
+Replaces element i with x and returns the old value. Panics (code 2) unless
+0 <= i < Len(). Works for linear T. O(1).
+
+### `HeapSmallList.Set`
+
+```
+export HeapSmallList[T, N].Set(mut self, i: int, x: T into self)
+```
+
+Overwrites element i with x, dropping the prior value. Panics (code 2)
+unless 0 <= i < Len(). E0701 when T is linear; use Replace instead. O(1).
+
 ### `PriorityQueue`
 
 ```
@@ -872,6 +1617,14 @@ A priority queue in an arena: Pop and Peek give the least element by
 T's Ord. Push and Pop are O(log n), Peek O(1). Equal elements come out
 in no stated order. Its storage is freed with the arena, its elements
 unconsumed, so it holds no linear value: Push of one is E0701.
+
+### `PriorityQueue.Clear`
+
+```
+export PriorityQueue[T].Clear(mut self)
+```
+
+Removes all elements while keeping the buffer. O(Len()).
 
 ### `PriorityQueue.Len`
 
@@ -925,5 +1678,207 @@ cannot grow it; the queue grows before it takes x, so x is consumed
 only on success. O(log n) compares, amortized; a growth allocates from
 the arena and leaves the old array to it. T may not be linear (E0701 at
 the call).
+
+### `SmallList`
+
+```
+export view struct SmallList[T, const N: int]
+```
+
+An arena-backed growable list that stores up to N elements inline inside
+the value before spilling to its arena. Moves bitwise when not spilled.
+T may not be linear (E0701 on Push, Insert, Set and Extend): use
+HeapSmallList for linear values.
+
+### `SmallList.AsMutSlice`
+
+```
+export SmallList[T, N].AsMutSlice(mut self): mut []T from self
+```
+
+- Flows: The result borrows from self.
+
+A mutable slice view over all elements. O(1); allocates nothing.
+
+### `SmallList.AsSlice`
+
+```
+export SmallList[T, N].AsSlice(&self): []T from self
+```
+
+- Flows: The result borrows from self.
+
+A shared slice view over all elements. O(1); allocates nothing.
+
+### `SmallList.Cap`
+
+```
+export SmallList[T, N].Cap(&self): int
+```
+
+The current capacity (N while inline, or the spilled capacity). O(1).
+
+### `SmallList.Clear`
+
+```
+export SmallList[T, N].Clear(mut self)
+```
+
+Removes all elements while keeping current storage (inline or spilled).
+O(Len()).
+
+### `SmallList.Extend`
+
+```
+export SmallList[T, N].Extend(mut self, xs: []T): OutOfMemory!void *xs into self
+```
+
+- Flows: Stores the loans xs holds in self.
+- Errors: OutOfMemory
+
+Appends every element of xs, spilling to the arena when needed. T may not
+be linear (E0701 at the call). Amortized O(xs.Len()).
+
+### `SmallList.Get`
+
+```
+export SmallList[T, N].Get(&self, i: int): ?&T
+```
+
+- Flows: The result borrows from self.
+
+A shared reference to element i, or none when i is out of range. O(1).
+
+### `SmallList.GetMut`
+
+```
+export SmallList[T, N].GetMut(mut self, i: int): ?mut T
+```
+
+- Flows: The result borrows from self.
+
+A mutable reference to element i, or none when i is out of range. O(1).
+
+### `SmallList.Insert`
+
+```
+export SmallList[T, N].Insert(mut self, i: int, x: T into self): OutOfMemory!void
+```
+
+- Errors: OutOfMemory
+
+Inserts x at index i, shifting elements at i and above right. Panics
+(code 2) unless 0 <= i <= Len(). T may not be linear (E0701 at the call).
+O(Len()).
+
+### `SmallList.IsSpilled`
+
+```
+export SmallList[T, N].IsSpilled(&self): bool
+```
+
+Reports whether the list has spilled its elements out of inline storage.
+O(1).
+
+### `SmallList.Iter`
+
+```
+export SmallList[T, N].Iter(&self): SmallListIter[T] from self
+```
+
+- Flows: The result borrows from self.
+
+A shared iterator over the elements in index order. O(1); allocates nothing.
+
+### `SmallList.IterMut`
+
+```
+export SmallList[T, N].IterMut(mut self): SliceIterMut[T] from self
+```
+
+- Flows: The result borrows from self.
+
+A mutable iterator over the elements in index order, yielding each
+element once as `mut T`. O(1); allocates nothing.
+
+### `SmallList.Len`
+
+```
+export SmallList[T, N].Len(&self): int
+```
+
+The number of elements stored. O(1).
+
+### `SmallList.New`
+
+```
+export SmallList[T, N].New(a: &Arena): SmallList[T, N]
+```
+
+- Flows: The result borrows from a.
+
+An empty SmallList with inline capacity N that spills into a. O(1);
+allocates nothing until growth passes N.
+
+### `SmallList.Pop`
+
+```
+export SmallList[T, N].Pop(mut self): ?T
+```
+
+- Flows: The result borrows what self refers to; self is free after the call.
+
+Removes and returns the last element, or none when empty. O(1).
+
+### `SmallList.Push`
+
+```
+export SmallList[T, N].Push(mut self, x: T into self): OutOfMemory!void
+```
+
+- Errors: OutOfMemory
+
+Appends x to the end, spilling inline elements to the arena when growth
+passes N. T may not be linear (E0701 at the call). Amortized O(1).
+
+### `SmallList.Remove`
+
+```
+export SmallList[T, N].Remove(mut self, i: int): T
+```
+
+- Flows: The result borrows what self refers to; self is free after the call.
+
+Removes and returns element i, shifting later elements left. Panics
+(code 2) unless 0 <= i < Len(). O(Len()).
+
+### `SmallList.Set`
+
+```
+export SmallList[T, N].Set(mut self, i: int, x: T into self)
+```
+
+Overwrites element i with x. Panics (code 2) unless 0 <= i < Len().
+T may not be linear (E0701 at the call). O(1).
+
+### `SmallListIter`
+
+```
+export view struct SmallListIter[T]
+```
+
+A shared iterator over the elements of a SmallList or HeapSmallList in
+index order; made by Iter.
+
+### `SmallListIter.Next`
+
+```
+export SmallListIter[T].Next(mut self): ?&T from self.xs
+```
+
+- Flows: The result borrows what self.xs refers to; self is free after the call.
+
+The next element reference, or none after the last. O(1); allocates
+nothing.
 
 <!-- api:end -->

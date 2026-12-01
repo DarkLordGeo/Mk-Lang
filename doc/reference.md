@@ -1937,7 +1937,7 @@ Every type in the table is a `view`, because its memory sits behind a private po
 - `File`, `Stream` and `Listener`, which hold no references;
 - `Io`, `Heap` and `Alloc`, which are handles. `Io` holds no loans.
 
-The iterators `Split`, `Lines`, `Words`, `Scalars`, `MapIter`, `TextMapIter`, `Chunks`, `ChunksMut` and `PoolIter` are views too.
+The iterators `Split`, `Lines`, `Words`, `Scalars`, `MapIter`, `MapIterMut`, `TextMapIter`, `TextMapIterMut`, `Chunks`, `ChunksMut`, `SliceIterMut`, `PoolIter`, `PoolIterMut`, `HeapPoolIter`, `HeapPoolIterMut`, `SmallListIter`, `DequeIter`, `DequeIterMut`, `BTreeIter`, `BTreeIterMut` and `BitsetIterOnes` are views too.
 
 ### Zero-valid types
 
@@ -11745,7 +11745,7 @@ See also: [the tour](overview.md), which teaches the Mk forms in order, and [the
 
 The standard library is a set of modules under `std`. A small set of names, the prelude, is visible in every module without an import. Everything else comes from an `import std.x` line, and you name it through the module's last component: `fs.Open`, `time.Now`.
 
-Prelude, no import needed: `Alloc Arch Arena Block Box Canceled Cell Chan Chunks ChunksMut Closed Code Eq Field Flow FlowKind Format Free Gen Guard Hash HashKey Hasher Heap HeapList HeapMap HeapText Io Limits Lines List Map MapIter Method Mutex Ord Os OutOfMemory Param ParseError Path Print ReadError Reader Receiver Replace Scalars Scope Set Slice Split StackSize Swap System TargetInfo Text TextMap TextMapIter Type TypeKind Utf8Error Variant Words WriteError Writer`. Of these, `Gen Type Code Block Field Variant Method Param TypeKind Receiver Flow FlowKind` are the generator API of section 11, so a generator module names them with no import.
+Prelude, no import needed: `Alloc Arch Arena Block Box Canceled Cell Chan Chunks ChunksMut Closed Code Eq Field Flow FlowKind Format Free Gen Guard Hash HashKey Hasher Heap HeapList HeapMap HeapText Io Limits Lines List Map MapIter MapIterMut Method Mutex Ord Os OutOfMemory Param ParseError Path Print ReadError Reader Receiver Replace Scalars Scope Set Slice SliceIterMut Split StackSize Swap System TargetInfo Text TextMap TextMapIter TextMapIterMut Type TypeKind Utf8Error Variant Words WriteError Writer`. Of these, `Gen Type Code Block Field Variant Method Param TypeKind Receiver Flow FlowKind` are the generator API of section 11, so a generator module names them with no import.
 
 The prelude is exactly these names, and `std.core` exports them; [std.core](std/core.md) documents them. `TargetInfo`, `Arch` and `Os` are declared in `std.target` and re-exported by `std.core` as aliases, so they are the same types. The built-in bounds `Plain`, `Send`, `Share` and `Fields` are not prelude names but universe names, like `Assert`: no module declares them.
 
@@ -11761,8 +11761,8 @@ This table lists the importable modules and the names each one exports. The [lib
 | `std.sync` | `RwLock ReadGuard Select Selectable Shared Semaphore Notify Barrier Once` |
 | `std.atomic` | `AtomicInt AtomicBool Atomic Spin SpinGuard Order Relaxed Acquire Release AcqRel SeqCst Fence Unordered Pause` |
 | `std.mmio` | `Load Store Fence Reg`, every call inside an unsafe block |
-| `std.mem` | `Fixed FixedHeap Fallback Counting Limit Failing Null Pool PoolIter Handle AllocTable OffsetOf Prefetch Zeroed AsBytes SliceAsBytes` |
-| `std.coll` | `Deque HeapDeque PriorityQueue BTree HeapBTree BTreeIter Bitset` |
+| `std.mem` | `Fixed FixedHeap Fallback Counting Limit Failing Null Pool PoolIter PoolIterMut HeapPool HeapPoolIter HeapPoolIterMut Handle AllocTable OffsetOf Prefetch Zeroed AsBytes SliceAsBytes` |
+| `std.coll` | `SmallList HeapSmallList SmallListIter Deque HeapDeque DequeIter DequeIterMut PriorityQueue HeapPriorityQueue BTree HeapBTree BTreeIter BTreeIterMut Bitset HeapBitset BitsetIterOnes` |
 | `std.text` | `Graphemes Clusters Normalize Form FoldCase Width ToUtf16 FromUtf16 WordBounds SentenceBounds Bounds ParagraphBounds BidiLevels Levels Run Direction Mirror LineBreaks Breaks Capped Sink CategoryOf Category ScriptOf Script ScriptExtensions Has Property UnicodeVersion` |
 | `std.math` | `Min Max Abs Sqrt Rng Integer AddOverflow SubOverflow MulOverflow WrapI32 WrapU32 CastSat CastSatF32 MulWide DivWide AddCarry SubBorrow`, the functions of section 18 in `f64` and with an `F32` suffix in `f32`, the integer bit operations with a width suffix, `Gcd CheckedPow CheckedPowU64 Pi E Ln2 Sqrt2 Inf Nan ShortestDigits ShortestDigitsInto ExactDigits Digits DigitMode` |
 | `std.simd` | `Vec Mask Lane CpuFeatures Choice Cpu Lanes Lookup16 Dispatch IndexByte IndexAny Count Equal Compare ValidUtf8 ValidWtf8 IsAscii Utf16Len Utf16LenBytes LastIndexByte Dot Sum` |
@@ -11959,8 +11959,10 @@ Slice[T].SplitAt(mut self, i: int): (left: mut []T, right: mut []T) from self
 Slice[T].GetPair(mut self, i: int, j: int): ?(a: mut T, b: mut T) from self
 Slice[T].Chunks(&self, n: int): Chunks[T] from self
 Slice[T].ChunksMut(mut self, n: int): ChunksMut[T] from self
+Slice[T].IterMut(mut self): SliceIterMut[T] from self
 Chunks[T].Next(mut self): ?[]T from self.xs
 ChunksMut[T].Next(mut self): ?mut []T from self.ptr
+SliceIterMut[T].Next(mut self): ?mut T from self.ptr
 
 List[T].New(a: &Arena): List[T]
 List[T].Push(mut self, x: T into self): OutOfMemory!void
@@ -11985,7 +11987,9 @@ Map[K, V].Has(&self, k: &K): bool
 Map[K, V].Remove(mut self, k: &K): ?V
 Map[K, V].Len(&self): int
 Map[K, V].Iter(&self): MapIter[K, V]
+Map[K, V].IterMut(mut self): MapIterMut[K, V] from self
 MapIter[K, V].Next(mut self): ?(key: &K, value: &V) from self.map
+MapIterMut[K, V].Next(mut self): ?(key: &K, value: mut V) from self.map
 
 Set[T].New(a: &Arena): Set[T]
 Set[T].NewKeyed(a: &Arena, key: HashKey): Set[T]
@@ -12025,6 +12029,7 @@ HeapMap[K, V].Ensure(mut self, a: &Alloc, k: K into self, v: V into self): OutOf
 HeapMap[K, V].Remove(mut self, k: &K): ?V
 HeapMap[K, V].Len(&self): int
 HeapMap[K, V].Iter(&self): MapIter[K, V]
+HeapMap[K, V].IterMut(mut self): MapIterMut[K, V] from self
 HeapMap[K, V].Free(self, a: &Alloc)
 HeapMap[K, V].FreeEmpty(self, a: &Alloc)
 HeapMap[K, V].FreeEach(self, a: &Alloc, const release: fn(K, V))
@@ -12038,7 +12043,9 @@ TextMap[V].Ensure(mut self, a: &Alloc, k: str, v: V into self): OutOfMemory!mut 
 TextMap[V].Remove(mut self, a: &Alloc, k: str): ?V
 TextMap[V].Len(&self): int
 TextMap[V].Iter(&self): TextMapIter[V]
+TextMap[V].IterMut(mut self): TextMapIterMut[V] from self
 TextMapIter[V].Next(mut self): ?(key: str, value: &V) from self.map
+TextMapIterMut[V].Next(mut self): ?(key: str, value: mut V) from self.map
 TextMap[V].Free(self, a: &Alloc)
 TextMap[V].FreeEmpty(self, a: &Alloc)
 TextMap[V].FreeEach(self, a: &Alloc, const release: fn(V))
@@ -13016,17 +13023,77 @@ Failing.Failed(&self): int
 mem.Null(): &Alloc
 mem.Custom(ctx: *u8, table: &AllocTable): Alloc from table
 Pool[T].New(a: &Arena): Pool[T]
-Pool[T].Add(mut self, x: T into self): OutOfMemory!Handle
-Pool[T].Get(&self, h: Handle): ?&T
-Pool[T].GetMut(mut self, h: Handle): ?mut T
-Pool[T].Free(mut self, h: Handle): bool
+Pool[T].Add(mut self, x: T into self): OutOfMemory!Handle[T]
+Pool[T].Get(&self, h: Handle[T]): ?&T
+Pool[T].GetMut(mut self, h: Handle[T]): ?mut T
+Pool[T].Free(mut self, h: Handle[T]): bool
 Pool[T].Len(&self): int
 Pool[T].Iter(&self): PoolIter[T] from self
-PoolIter[T].Next(mut self): ?(handle: Handle, value: &T) from self.pool
-Pool[T].Sweep(mut self, const keep: fn(Handle, &T): bool): int
-Pool[T].GetPair(mut self, h: Handle, k: Handle): ?(a: mut T, b: mut T) from self
+Pool[T].IterMut(mut self): PoolIterMut[T] from self
+PoolIter[T].Next(mut self): ?(handle: Handle[T], value: &T) from self.pool
+PoolIterMut[T].Next(mut self): ?(handle: Handle[T], value: mut T) from self.pool
+Pool[T].Sweep(mut self, const keep: fn(Handle[T], &T): bool): int
+Pool[T].GetPair(mut self, h: Handle[T], k: Handle[T]): ?(a: mut T, b: mut T) from self
+HeapPool[T].New(a: &Alloc): HeapPool[T]
+HeapPool[T].Add(mut self, a: &Alloc, x: T into self): OutOfMemory!Handle[T]
+HeapPool[T].Get(&self, h: Handle[T]): ?&T
+HeapPool[T].GetMut(mut self, h: Handle[T]): ?mut T
+HeapPool[T].GetPair(mut self, h: Handle[T], k: Handle[T]): ?(a: mut T, b: mut T) from self
+HeapPool[T].Take(mut self, h: Handle[T]): ?T
+HeapPool[T].Replace(mut self, h: Handle[T], x: T into self): (ok: bool, value: T)
+HeapPool[T].FreeWith(mut self, h: Handle[T], const release: fn(T)): bool
+HeapPool[T].Remove(mut self, h: Handle[T]): bool
+HeapPool[T].Len(&self): int
+HeapPool[T].Iter(&self): HeapPoolIter[T] from self
+HeapPool[T].IterMut(mut self): HeapPoolIterMut[T] from self
+HeapPoolIter[T].Next(mut self): ?(handle: Handle[T], value: &T) from self.pool
+HeapPoolIterMut[T].Next(mut self): ?(handle: Handle[T], value: mut T) from self.pool
+HeapPool[T].Sweep(mut self, const keep: fn(Handle[T], &T): bool): int
+HeapPool[T].SweepWith(mut self, const keep: fn(Handle[T], &T): bool, const release: fn(T)): int
+HeapPool[T].Free(self, a: &Alloc)
+HeapPool[T].FreeEmpty(self, a: &Alloc)
+HeapPool[T].FreeEach(self, a: &Alloc, const release: fn(T))
 
 // std.coll
+SmallList[T, N].New(a: &Arena): SmallList[T, N]
+SmallList[T, N].Push(mut self, x: T into self): OutOfMemory!void
+SmallList[T, N].Pop(mut self): ?T
+SmallList[T, N].Get(&self, i: int): ?&T
+SmallList[T, N].GetMut(mut self, i: int): ?mut T
+SmallList[T, N].Set(mut self, i: int, x: T into self)
+SmallList[T, N].Insert(mut self, i: int, x: T into self): OutOfMemory!void
+SmallList[T, N].Remove(mut self, i: int): T
+SmallList[T, N].Extend(mut self, xs: []T): OutOfMemory!void *xs into self
+SmallList[T, N].Len(&self): int
+SmallList[T, N].Cap(&self): int
+SmallList[T, N].IsSpilled(&self): bool
+SmallList[T, N].AsSlice(&self): []T from self
+SmallList[T, N].AsMutSlice(mut self): mut []T from self
+SmallList[T, N].Iter(&self): SmallListIter[T] from self
+SmallList[T, N].IterMut(mut self): SliceIterMut[T] from self
+SmallList[T, N].Clear(mut self)
+HeapSmallList[T, N].New(a: &Alloc): HeapSmallList[T, N]
+HeapSmallList[T, N].Push(mut self, a: &Alloc, x: T into self): OutOfMemory!void
+HeapSmallList[T, N].Pop(mut self): ?T
+HeapSmallList[T, N].Get(&self, i: int): ?&T
+HeapSmallList[T, N].GetMut(mut self, i: int): ?mut T
+HeapSmallList[T, N].Set(mut self, i: int, x: T into self)
+HeapSmallList[T, N].Replace(mut self, i: int, x: T into self): T
+HeapSmallList[T, N].Insert(mut self, a: &Alloc, i: int, x: T into self): OutOfMemory!void
+HeapSmallList[T, N].Remove(mut self, i: int): T
+HeapSmallList[T, N].Extend(mut self, a: &Alloc, xs: []T): OutOfMemory!void *xs into self
+HeapSmallList[T, N].Len(&self): int
+HeapSmallList[T, N].Cap(&self): int
+HeapSmallList[T, N].IsSpilled(&self): bool
+HeapSmallList[T, N].AsSlice(&self): []T from self
+HeapSmallList[T, N].AsMutSlice(mut self): mut []T from self
+HeapSmallList[T, N].Iter(&self): SmallListIter[T] from self
+HeapSmallList[T, N].IterMut(mut self): SliceIterMut[T] from self
+HeapSmallList[T, N].Clear(mut self)
+HeapSmallList[T, N].Free(self, a: &Alloc)
+HeapSmallList[T, N].FreeEmpty(self, a: &Alloc)
+HeapSmallList[T, N].FreeEach(self, a: &Alloc, const release: fn(T))
+SmallListIter[T].Next(mut self): ?&T from self.xs
 Deque[T].New(a: &Arena): Deque[T]
 Deque[T].Push(mut self, x: T into self): OutOfMemory!void
 Deque[T].PushFront(mut self, x: T into self): OutOfMemory!void
@@ -13035,21 +13102,42 @@ Deque[T].PopFront(mut self): ?T
 Deque[T].Get(&self, i: int): ?&T
 Deque[T].GetMut(mut self, i: int): ?mut T
 Deque[T].Len(&self): int
+Deque[T].Iter(&self): DequeIter[T] from self
+Deque[T].IterMut(mut self): DequeIterMut[T] from self
+Deque[T].AsSlices(&self): (front: []T, back: []T) from self
+Deque[T].Clear(mut self)
 HeapDeque[T].New(a: &Alloc): HeapDeque[T]
 HeapDeque[T].Push(mut self, a: &Alloc, x: T into self): OutOfMemory!void
 HeapDeque[T].PushFront(mut self, a: &Alloc, x: T into self): OutOfMemory!void
 HeapDeque[T].Pop(mut self): ?T
 HeapDeque[T].PopFront(mut self): ?T
 HeapDeque[T].Get(&self, i: int): ?&T
+HeapDeque[T].GetMut(mut self, i: int): ?mut T
 HeapDeque[T].Len(&self): int
+HeapDeque[T].Iter(&self): DequeIter[T] from self
+HeapDeque[T].IterMut(mut self): DequeIterMut[T] from self
+HeapDeque[T].AsSlices(&self): (front: []T, back: []T) from self
+HeapDeque[T].Clear(mut self)
 HeapDeque[T].Free(self, a: &Alloc)
 HeapDeque[T].FreeEmpty(self, a: &Alloc)
 HeapDeque[T].FreeEach(self, a: &Alloc, const release: fn(T))
+DequeIter[T].Next(mut self): ?&T from self.ring
+DequeIterMut[T].Next(mut self): ?mut T from self.ptr
 PriorityQueue[T].New(a: &Arena): PriorityQueue[T]
 PriorityQueue[T].Push(mut self, x: T into self): OutOfMemory!void
 PriorityQueue[T].Pop(mut self): ?T
 PriorityQueue[T].Peek(&self): ?&T
 PriorityQueue[T].Len(&self): int
+PriorityQueue[T].Clear(mut self)
+HeapPriorityQueue[T].New(a: &Alloc): HeapPriorityQueue[T]
+HeapPriorityQueue[T].Push(mut self, a: &Alloc, x: T into self): OutOfMemory!void
+HeapPriorityQueue[T].Pop(mut self): ?T
+HeapPriorityQueue[T].Peek(&self): ?&T
+HeapPriorityQueue[T].Len(&self): int
+HeapPriorityQueue[T].Clear(mut self)
+HeapPriorityQueue[T].Free(self, a: &Alloc)
+HeapPriorityQueue[T].FreeEmpty(self, a: &Alloc)
+HeapPriorityQueue[T].FreeEach(self, a: &Alloc, const release: fn(T))
 BTree[K, V].New(a: &Arena): BTree[K, V]
 BTree[K, V].Get(&self, k: &K): ?&V
 BTree[K, V].GetMut(mut self, k: &K): ?mut V
@@ -13059,8 +13147,11 @@ BTree[K, V].Has(&self, k: &K): bool
 BTree[K, V].Remove(mut self, k: &K): ?V
 BTree[K, V].Len(&self): int
 BTree[K, V].Iter(&self): BTreeIter[K, V]
+BTree[K, V].IterMut(mut self): BTreeIterMut[K, V] from self
 BTree[K, V].Range(&self, lo: &K, hi: &K): BTreeIter[K, V] from self
+BTree[K, V].RangeMut(mut self, lo: &K, hi: &K): BTreeIterMut[K, V] from self
 BTreeIter[K, V].Next(mut self): ?(key: &K, value: &V) from self.tree
+BTreeIterMut[K, V].Next(mut self): ?(key: &K, value: mut V) from self.tree
 HeapBTree[K, V].New(a: &Alloc): HeapBTree[K, V]
 HeapBTree[K, V].Get(&self, k: &K): ?&V
 HeapBTree[K, V].GetMut(mut self, k: &K): ?mut V
@@ -13070,7 +13161,9 @@ HeapBTree[K, V].Has(&self, k: &K): bool
 HeapBTree[K, V].Remove(mut self, k: &K): ?V
 HeapBTree[K, V].Len(&self): int
 HeapBTree[K, V].Iter(&self): BTreeIter[K, V]
+HeapBTree[K, V].IterMut(mut self): BTreeIterMut[K, V] from self
 HeapBTree[K, V].Range(&self, lo: &K, hi: &K): BTreeIter[K, V] from self
+HeapBTree[K, V].RangeMut(mut self, lo: &K, hi: &K): BTreeIterMut[K, V] from self
 HeapBTree[K, V].Free(self, a: &Alloc)
 HeapBTree[K, V].FreeEmpty(self, a: &Alloc)
 HeapBTree[K, V].FreeEach(self, a: &Alloc, const release: fn(K, V))
@@ -13080,6 +13173,21 @@ Bitset.Remove(mut self, i: int)
 Bitset.Has(&self, i: int): bool
 Bitset.Count(&self): int
 Bitset.Len(&self): int
+Bitset.ClearAll(mut self)
+Bitset.IterOnes(&self): BitsetIterOnes from self
+HeapBitset.New(a: &Alloc): HeapBitset
+HeapBitset.Resize(mut self, a: &Alloc, bits: int): OutOfMemory!void
+HeapBitset.Set(mut self, a: &Alloc, i: int): OutOfMemory!void
+HeapBitset.Remove(mut self, i: int)
+HeapBitset.Has(&self, i: int): bool
+HeapBitset.Count(&self): int
+HeapBitset.Len(&self): int
+HeapBitset.ClearAll(mut self)
+HeapBitset.Union(mut self, a: &Alloc, other: &HeapBitset): OutOfMemory!void
+HeapBitset.Intersect(mut self, other: &HeapBitset)
+HeapBitset.IterOnes(&self): BitsetIterOnes from self
+HeapBitset.Free(self, a: &Alloc)
+BitsetIterOnes.Next(mut self): ?int
 
 // std.text. Category, Script and Property below are text's, generated from the UCD
 // Script and Property may gain members

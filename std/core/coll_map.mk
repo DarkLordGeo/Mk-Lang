@@ -30,6 +30,15 @@ export view struct MapIter[K, V] {
     i: int
 }
 
+/// A mutable iterator over a Map's or HeapMap's entries, in the map's
+/// iteration order, yielding each key as `&K` and each value once as `mut V`.
+export view struct MapIterMut[K, V] {
+    map: *Table[K, V]
+    i: int
+    mk: [0]&K
+    mv: [0]mut V
+}
+
 /// A hash set in an arena: a Map with no values.
 export view struct Set[T: Hash + Eq] {
     t: Table[T, [0]u8]
@@ -178,6 +187,13 @@ export Map[K, V].Iter(&self): MapIter[K, V] {
     return MapIter[K, V](map: &self.t, i: 0)
 }
 
+/// A mutable iterator over the entries, in the map's unspecified order,
+/// yielding `(key: &K, value: mut V)` for each live entry once. O(1); a full
+/// walk is O(capacity).
+export Map[K, V].IterMut(mut self): MapIterMut[K, V] from self {
+    return MapIterMut[K, V](map: raw.OfMut(mut self.t), i: 0, mk: [], mv: [])
+}
+
 /// The next entry, or none after the last; allocates nothing. A full walk is
 /// O(capacity): one 8-byte group read per 8 slots. A table never shrinks,
 /// since removal only marks slots, so one call on a map that removals left
@@ -190,6 +206,20 @@ export MapIter[K, V].Next(mut self): ?(key: &K, value: &V) from self.map {
     }
     self.i = i + 1
     return some((key: SlotRef(KeyAt(self.map.slots, i), 0), value: SlotRef(ValueAt(self.map.slots, i), 0)))
+}
+
+/// The next entry with a shared key and mutable value, or none after the
+/// last; allocates nothing. A full walk is O(capacity): one 8-byte group read
+/// per 8 slots. A table never shrinks, since removal only marks slots, so one
+/// call on a map that removals left sparse may read up to capacity / 8 groups.
+export MapIterMut[K, V].Next(mut self): ?(key: &K, value: mut V) from self.map {
+    r := TableNextPtr(self.map, self.i)
+    if r.idx < 0 {
+        self.i = r.cap
+        return none
+    }
+    self.i = r.idx + 1
+    return some((key: SlotRef(KeyAt(r.slots, r.idx), 0), value: SlotMut(ValueAt(r.slots, r.idx), 0)))
 }
 
 /// An empty set in a. It hashes with a fixed function, so its order is the

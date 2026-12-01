@@ -7,6 +7,6 @@ Put(g: mut Guard[Res], r: Res) {
     g.Store(r) // <- E0701
 }
 
-Drop(p: mut mem.Pool[Res], h: mem.Handle): bool {
+Drop(p: mut mem.Pool[Res], h: mem.Handle[Res]): bool {
     return p.Free(h) // <- E0701
 }

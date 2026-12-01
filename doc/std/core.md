@@ -18,7 +18,7 @@ Read the [library guide](README.md) first. The language rules are in the [refere
 - [Io, scopes and cancellation](#io-scopes-and-cancellation)
 - [Channels and locks](#channels-and-locks)
 - [Targets and generators](#targets-and-generators)
-- [Examples](#examples): [parse settings](#parse-settings), [sort and search a list](#sort-and-search-a-list), [group words in a map](#group-words-in-a-map), [heap containers](#heap-containers), [format a table](#format-a-table), [read and write bytes](#read-and-write-bytes), [tasks and a channel](#tasks-and-a-channel), [an arena per turn](#an-arena-per-turn)
+- [Examples](#examples): [parse settings](#parse-settings), [sort and search a list](#sort-and-search-a-list), [group words in a map](#group-words-in-a-map), [heap containers](#heap-containers), [format a table](#format-a-table), [read and write bytes](#read-and-write-bytes), [tasks and a channel](#tasks-and-a-channel), [an arena per turn](#an-arena-per-turn), [mutate elements in place](#mutate-elements-in-place)
 - [API](#api)
 
 ## The main pieces
@@ -26,8 +26,8 @@ Read the [library guide](README.md) first. The language rules are in the [refere
 | Area | Names |
 |---|---|
 | Strings and text | `str` and its methods, `Text`, `HeapText`, `Path`; the iterators `Lines`, `Split`, `Words`, `Scalars` |
-| Sequences | `Slice[T]` (the methods of `[]T`, `[N]T`, `List`, `HeapList`), `List[T]`, `HeapList[T]`, `Chunks`, `ChunksMut`, `Swap`, `Replace` |
-| Maps and sets | `Map[K, V]`, `Set[T]`, `HeapMap[K, V]`, `TextMap[V]`, `MapIter`, `TextMapIter`, `HashKey`, `Hasher` |
+| Sequences | `Slice[T]` (the methods of `[]T`, `[N]T`, `List`, `HeapList`), `List[T]`, `HeapList[T]`, `SliceIterMut`, `Chunks`, `ChunksMut`, `Swap`, `Replace` |
+| Maps and sets | `Map[K, V]`, `Set[T]`, `HeapMap[K, V]`, `TextMap[V]`, `MapIter`, `MapIterMut`, `TextMapIter`, `TextMapIterMut`, `HashKey`, `Hasher` |
 | Interfaces | `Eq`, `Ord`, `Hash`, `Format`, `Free` |
 | Errors | `OutOfMemory`, `Canceled`, `Closed`, `ReadError`, `WriteError`, `ParseError`, `Utf8Error` |
 | Memory | `Arena`, `Heap`, `Alloc`, `Box[T]`, `Cell[T]` |
@@ -184,7 +184,7 @@ On Linux a drive letter and `\` are ordinary bytes: `C:`, `C:\` and `C:a` are ea
 
 | Task | Use |
 |---|---|
-| Read and write elements | `Len`, `Get`, `GetMut`, `Swap`, `Reverse`, `Fill`, `CopyFrom` |
+| Read and write elements | `Len`, `Get`, `GetMut`, `IterMut`, `Swap`, `Reverse`, `Fill`, `CopyFrom` |
 | Look for a value | `Has`, `Index` |
 | Sort and search | `Sort`, `SortStable`, `SortStableInPlace`, `Search` |
 | Cut into views | `SplitAt`, `GetPair`, `Chunks`, `ChunksMut` |
@@ -255,8 +255,9 @@ First(): int {
 - `SplitAt(i)` gives the two halves, both `mut`, and panics (code 2) unless `0 <= i <= Len()`.
 - `Chunks(n)` and `ChunksMut(n)` give pieces of `n` elements, the last one shorter, and panic (code 8) unless `n` is above 0.
 - `GetPair(i, j)` gives two elements `mut`, and returns `none` when the two indices are equal or out of range, never a panic.
+- `IterMut()` returns a `SliceIterMut[T]` yielding each element in order as `mut T` while holding an exclusive borrow on the sequence.
 
-`SplitAt`, `ChunksMut` and `GetPair` hand out disjoint exclusive views that the loan rules cannot prove disjoint. Each holds the loan its receiver held, and the library answers for the disjointness ([views](../memory.md#r18-view-and-ends)). So each piece of `ChunksMut` can go to its own task: `for c in xs.ChunksMut(n) { s.go Work(c) }` ([Process a slice in parallel](../cookbook.md#process-a-slice-in-parallel)).
+`SplitAt`, `ChunksMut`, `GetPair` and `IterMut` hand out disjoint exclusive views that the loan rules cannot prove disjoint. Each holds the loan its receiver held, and the library answers for the disjointness ([views](../memory.md#r18-view-and-ends)). So each piece of `ChunksMut` can go to its own task: `for c in xs.ChunksMut(n) { s.go Work(c) }` ([Process a slice in parallel](../cookbook.md#process-a-slice-in-parallel)).
 
 ### List and HeapList
 
@@ -305,7 +306,7 @@ A `for` loop takes an iterator by value, never through `&` or `mut` (E0301; [ite
 | Store | `Set(k, v)`, `Replace(k, v)`, `Ensure(k, v)`; `Set.Add(x)` |
 | Look up | `Get`, `GetMut`, `Has`, `Len` |
 | Delete | `Remove` |
-| Walk | `for (key, value) in m.Iter()`: `key` is `&K` and `value` is `&V` |
+| Walk | `for (key, value) in m.Iter()`: `key` is `&K` and `value` is `&V`; `m.IterMut()` yields `(key: &K, value: mut V)` (`key: str` on `TextMap`) |
 
 - `Get`, `GetMut`, `Has`, `Set`, `Replace`, `Ensure` and `Remove` are expected O(1). `Get` returns `?&V`.
 - `Set` on a present key replaces the value. It keeps the stored key and drops the given key and the old value.
@@ -314,7 +315,7 @@ A `for` loop takes an iterator by value, never through `&` or `mut` (E0301; [ite
 - `Set.Add(x)` returns `false` when `x` was already a member.
 - `Remove` drops the stored key. In an arena map its memory stays in the arena, and a grown table leaves the old one there.
 - On a `HeapMap` or `TextMap`, `Set`, `Ensure` and `Replace` take the allocator and free what they displace with it ([releasing](#releasing-what-a-container-holds)). `TextMap.Remove(a, k)` frees its copy of the key, if it made one. A `TextMap`'s operations are O(1 + `k.Len()`).
-- `Iter` is O(1) and a full walk O(capacity). A table never shrinks, so one `Next` on a sparse table may read up to capacity / 8 groups.
+- `Iter` and `IterMut` are O(1) to start and a full walk O(capacity). A table never shrinks, so one `Next` on a sparse table may read up to capacity / 8 groups.
 
 **Which types compare and hash.** A reference `&T` has `Eq`, `Ord` and `Hash` when `T` has them, and they look at the value it points to, never the address. So `Map[&K, V]` works when `K: Hash + Eq`. The primitive types implement:
 
@@ -340,7 +341,7 @@ A map made with `New` hashes with one fixed fast function and no key. Its order 
 
 An arena container (`List`, `Map`, `Set`, `Text`) needs no release: the arena frees it, and what it holds with it, unconsumed. So an arena container holds no linear value: every call that would store one is E0701 (below), and a container of linear values is a heap container. A heap container (`HeapList`, `HeapMap`, `TextMap`, `HeapText`) and a `Box` are linear, so the compiler rejects a path that drops one. Each remembers the allocator it was made with, and a call that allocates or frees with another one panics (code 12).
 
-**`Free`.** `HeapList`, `HeapMap`, `TextMap`, `HeapText`, `Box` and `Chan` implement `Free` when each element type is not linear or is itself `Free`; so do [`coll`](coll.md#freeing-a-heap-container)'s `HeapDeque` and `HeapBTree`. Their `Free(a)` frees every element, then the storage, so it never panics. It is O(1) when the elements have nothing to release, since nothing is walked; otherwise it walks the elements and calls their own `Free`.
+**`Free`.** `HeapList`, `HeapMap`, `TextMap`, `HeapText`, `Box` and `Chan` implement `Free` when each element type is not linear or is itself `Free`; so do [`coll`](coll.md#freeing-a-heap-container)'s `HeapSmallList`, `HeapDeque`, `HeapPriorityQueue`, `HeapBTree` and `HeapBitset`, and [`mem`](mem.md#pools-and-handles)'s `HeapPool`. Their `Free(a)` frees every element, then the storage, so it never panics. It is O(1) when the elements have nothing to release, since nothing is walked; otherwise it walks the elements and calls their own `Free`.
 
 ```mk
 // verdict: ok
@@ -1294,6 +1295,41 @@ $ mk run frames.mk
 
 - Every call's frame is freed before its caller's. Once the shared arena's chunks hold the deepest call's frames, after the first turn here, each `Sum` leaves it where it found it, and the loop makes no heap call.
 - A frame is an `Arena`: a function that takes `&Arena` takes `&frame`.
+
+### Mutate elements in place
+
+```mk
+// verdict: ok
+export Main(sys: &System): OutOfMemory|WriteError!void {
+    var xs := List[int].New(sys.arena)
+    try xs.Extend([1, 2, 3][..])
+    for x in xs.IterMut() {
+        *x *= 10
+    }
+    try sys.Print("list: {xs}\n", (xs: &xs))
+
+    a := sys.heap.Alloc()
+    var counts := TextMap[int].New(a)
+    defer counts.Free(a)
+    try counts.Set(a, "apples", 2)
+    try counts.Set(a, "pears", 4)
+    for (key: k, value: v) in counts.IterMut() {
+        if k == "apples" {
+            *v += 5
+        }
+    }
+    try sys.Print("apples={n}\n", (n: *counts.Get("apples").Must()))
+}
+```
+
+```text
+$ mk run mut.mk
+list: [10, 20, 30]
+apples=7
+```
+
+- `Slice.IterMut` (`SliceIterMut[T]`) works on `mut []T`, `var [N]T`, `List[T]` and `HeapList[T]` (plus `std.coll.SmallList` and `std.coll.HeapSmallList`), yielding each element as `mut T`.
+- `Map.IterMut`, `HeapMap.IterMut` and `TextMap.IterMut` yield each entry with a key (`&K` on `Map` and `HeapMap`, `str` on `TextMap`) and a mutable value reference `mut V`.
 
 ## API
 
@@ -2481,6 +2517,18 @@ export HeapMap[K, V].Iter(&self): MapIter[K, V]
 An iterator over the entries, in the map's unspecified order. O(1); a full
 walk is O(capacity).
 
+### `HeapMap.IterMut`
+
+```
+export HeapMap[K, V].IterMut(mut self): MapIterMut[K, V] from self
+```
+
+- Flows: The result borrows from self.
+
+A mutable iterator over the entries, in the map's unspecified order,
+yielding `(key: &K, value: mut V)` for each live entry once. O(1); a full
+walk is O(capacity).
+
 ### `HeapMap.Len`
 
 ```
@@ -2992,6 +3040,18 @@ export Map[K, V].Iter(&self): MapIter[K, V]
 An iterator over the entries, in the map's unspecified order. O(1); a full
 walk is O(capacity).
 
+### `Map.IterMut`
+
+```
+export Map[K, V].IterMut(mut self): MapIterMut[K, V] from self
+```
+
+- Flows: The result borrows from self.
+
+A mutable iterator over the entries, in the map's unspecified order,
+yielding `(key: &K, value: mut V)` for each live entry once. O(1); a full
+walk is O(capacity).
+
 ### `Map.Len`
 
 ```
@@ -3088,6 +3148,28 @@ The next entry, or none after the last; allocates nothing. A full walk is
 O(capacity): one 8-byte group read per 8 slots. A table never shrinks,
 since removal only marks slots, so one call on a map that removals left
 sparse may read up to capacity / 8 groups.
+
+### `MapIterMut`
+
+```
+export view struct MapIterMut[K, V]
+```
+
+A mutable iterator over a Map's or HeapMap's entries, in the map's
+iteration order, yielding each key as `&K` and each value once as `mut V`.
+
+### `MapIterMut.Next`
+
+```
+export MapIterMut[K, V].Next(mut self): ?(key: &K, value: mut V) from self.map
+```
+
+- Flows: The result borrows what self.map refers to; self is free after the call.
+
+The next entry with a shared key and mutable value, or none after the
+last; allocates nothing. A full walk is O(capacity): one 8-byte group read
+per 8 slots. A table never shrinks, since removal only marks slots, so one
+call on a map that removals left sparse may read up to capacity / 8 groups.
 
 ### `Method`
 
@@ -3847,6 +3929,17 @@ the call). O(Len()) calls of Eq; allocates nothing. A u8 slice is
 searched a word at a time, with vectors past the first 32 bytes, except
 on x86_64-freestanding.
 
+### `Slice.IterMut`
+
+```
+export Slice[T].IterMut(mut self): SliceIterMut[T] from self
+```
+
+- Flows: The result borrows from self.
+
+An exclusive iterator yielding each element of `self` once as `mut T`.
+Holds a mut loan on the slice while live; yields nothing when empty. O(1).
+
 ### `Slice.Len`
 
 ```
@@ -3946,6 +4039,26 @@ export Slice[T].Swap(mut self, i: int, j: int)
 
 Exchanges elements i and j; i == j changes nothing. Panics (code 2)
 unless both are in 0..Len(). O(1).
+
+### `SliceIterMut`
+
+```
+export view struct SliceIterMut[T]
+```
+
+An exclusive iterator yielding each element of a slice or list once as
+`mut T`; made by Slice.IterMut. Hands out nonoverlapping mut references
+under the slice's mut loan.
+
+### `SliceIterMut.Next`
+
+```
+export SliceIterMut[T].Next(mut self): ?mut T from self.ptr
+```
+
+- Flows: The result borrows what self.ptr refers to; self is free after the call.
+
+The next element as `mut T`, or none after the last. O(1); allocates nothing.
 
 ### `Split`
 
@@ -4339,6 +4452,18 @@ export TextMap[V].Iter(&self): TextMapIter[V]
 An iterator over the entries, in the map's unspecified order. O(1); a full
 walk is O(capacity).
 
+### `TextMap.IterMut`
+
+```
+export TextMap[V].IterMut(mut self): TextMapIterMut[V] from self
+```
+
+- Flows: The result borrows from self.
+
+A mutable iterator over the entries, in the map's unspecified order,
+yielding `(key: str, value: mut V)` for each live entry once. O(1); a full
+walk is O(capacity).
+
 ### `TextMap.Len`
 
 ```
@@ -4434,6 +4559,28 @@ The next entry, or none after the last; allocates nothing. A full walk is
 O(capacity): one 8-byte group read per 8 slots. A table never shrinks,
 since removal only marks slots, so one call on a map that removals left
 sparse may read up to capacity / 8 groups.
+
+### `TextMapIterMut`
+
+```
+export view struct TextMapIterMut[V]
+```
+
+A mutable iterator over a TextMap's entries, in the map's iteration order,
+yielding each key as `str` and each value once as `mut V`.
+
+### `TextMapIterMut.Next`
+
+```
+export TextMapIterMut[V].Next(mut self): ?(key: str, value: mut V) from self.map
+```
+
+- Flows: The result borrows what self.map refers to; self is free after the call.
+
+The next entry with key and mutable value, or none after the last;
+allocates nothing. A full walk is O(capacity): one 8-byte group read per
+8 slots. A table never shrinks, since removal only marks slots, so one call
+on a map that removals left sparse may read up to capacity / 8 groups.
 
 ### `Type`
 

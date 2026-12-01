@@ -14,18 +14,8 @@ import src.code
 
 // A workaround: a list would hold its own `List[Value]`, but a list made after the
 // heap and stored in it cannot be reached from Main; so the items are a run of one space.
-/// A heap object. Strings and lists are runs of the string space and the item space.
-export enum Obj {
-    Str(start: int, len: int)
-    Fun(index: int, name: str)
-    Native(index: int)
-    Array(start: int, len: int, cap: int)
-}
-
-struct Object {
-    mark: u32
-    obj: Obj
-}
+/// A heap object, kept as an alias of code.Obj for callers.
+export type Obj = code.Obj
 
 /// What one collection did.
 export struct Collection {
@@ -35,7 +25,7 @@ export struct Collection {
 
 /// The objects of one VM, its string space and its item space.
 export view struct Heap {
-    pool: mem.Pool[Object]
+    pool: mem.Pool[code.Object]
     strings: Text
     spare: Text
     items: List[code.Value]
@@ -55,7 +45,7 @@ const FirstCollection: int = 256
 
 /// An empty heap in `a`. `limit` caps the live objects after a collection, 0 for none.
 export Heap.New(a: &Arena, limit: int, stress: bool): Heap from a {
-    return Heap(pool: mem.Pool[Object].New(a), strings: Text.New(a), spare: Text.New(a), items: List[code.Value].New(a), moved: List[code.Value].New(a), epoch: 0, next: FirstCollection, limit: limit, stress: stress, collections: 0, freed: 0, requested: false)
+    return Heap(pool: mem.Pool[code.Object].New(a), strings: Text.New(a), spare: Text.New(a), items: List[code.Value].New(a), moved: List[code.Value].New(a), epoch: 0, next: FirstCollection, limit: limit, stress: stress, collections: 0, freed: 0, requested: false)
 }
 
 /// The number of objects, live or not yet collected.
@@ -69,7 +59,7 @@ export Heap.Due(&self): bool {
 }
 
 Heap.Add(mut self, o: Obj into self): OutOfMemory!code.Value {
-    h := try self.pool.Add(Object(mark: self.epoch, obj: o))
+    h := try self.pool.Add(code.Object(mark: self.epoch, obj: o))
     return code.Value.Obj(h: h)
 }
 
@@ -278,7 +268,7 @@ export Heap.Extend(mut self, dst: code.Value, src: code.Value): OutOfMemory!bool
 }
 
 /// The handle of an object value.
-Handle(v: code.Value): ?mem.Handle {
+Handle(v: code.Value): ?mem.Handle[code.Object] {
     match v {
         .Obj(h) { return some(h) }
         _ { return none }
@@ -288,7 +278,7 @@ Handle(v: code.Value): ?mem.Handle {
 /// Writes `v` as `print` shows it: numbers in shortest round-trip form, strings as their
 /// text, lists as `[a, b]`. A list met again inside itself prints as `[...]`; `seen` holds
 /// the lists being written and is left as it was given.
-export Heap.Write(&self, w: mut Writer, v: code.Value, seen: mut Set[mem.Handle]): WriteError|OutOfMemory!void {
+export Heap.Write(&self, w: mut Writer, v: code.Value, seen: mut Set[mem.Handle[code.Object]]): WriteError|OutOfMemory!void {
     match v {
         .Nil { try w.Str("nil") }
         .Bool(b) { try w.Str(if b { "true" } else { "false" }) }
@@ -328,7 +318,7 @@ export Heap.Write(&self, w: mut Writer, v: code.Value, seen: mut Set[mem.Handle]
 export Heap.Collect(mut self, scratch: &Arena, roots: []code.Value): OutOfMemory!Collection {
     self.epoch +%= 1
     self.requested = false
-    var gray := List[mem.Handle].New(scratch)
+    var gray := List[mem.Handle[code.Object]].New(scratch)
     for r in roots {
         if h := Handle(r) {
             try gray.Push(h)
@@ -352,7 +342,7 @@ export Heap.Collect(mut self, scratch: &Arena, roots: []code.Value): OutOfMemory
         }
     }
     epoch := self.epoch
-    freed := self.pool.Sweep(fn(h: mem.Handle, o: &Object): bool { return o.mark == epoch })
+    freed := self.pool.Sweep(fn(h: mem.Handle[code.Object], o: &code.Object): bool { return o.mark == epoch })
     try self.Compact(scratch)
     live := self.pool.Len()
     self.next = if live * 2 > FirstCollection { live * 2 } else { FirstCollection }
@@ -364,7 +354,7 @@ export Heap.Collect(mut self, scratch: &Arena, roots: []code.Value): OutOfMemory
 /// Moves the bytes of every live string and the items of every live list to the front of
 /// fresh spaces, in slot order, and makes them the spaces.
 Heap.Compact(mut self, scratch: &Arena): OutOfMemory!void {
-    var live := List[mem.Handle].New(scratch)
+    var live := List[mem.Handle[code.Object]].New(scratch)
     for (handle, value) in self.pool.Iter() {
         match value.obj {
             .Str | .Array { try live.Push(handle) }

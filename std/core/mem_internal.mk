@@ -76,3 +76,27 @@ AtomicWord(a: &raw.Atomic[u32]): *u32 {
         return raw.PtrCast[raw.Atomic[u32], u32](raw.Of(a))
     }
 }
+
+/// Shared slice of n initialized elements at p; for std modules that keep
+/// unsafe helpers inside std.core.
+export MemSlice[T](p: *T, n: int): []T {
+    unsafe "the caller guarantees n initialized elements at p for the return loan" {
+        return raw.Slice(p, n)
+    }
+}
+
+/// Exclusive slice of n initialized elements at p; for std modules that keep
+/// unsafe helpers inside std.core.
+export MemSliceMut[T](p: *T, n: int): mut []T {
+    unsafe "the caller guarantees n initialized elements at p under an exclusive loan" {
+        return raw.SliceMut(p, n)
+    }
+}
+
+/// Offset pointer p by bytes and cast to *U; for std modules that keep unsafe
+/// helpers inside std.core.
+export MemByteOffset[T, U](p: *T, bytes: int): *U {
+    unsafe "the caller guarantees bytes stays within the allocation or object at p" {
+        return raw.PtrCast[u8, U](raw.Offset(raw.PtrCast[T, u8](p), bytes))
+    }
+}

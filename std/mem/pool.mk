@@ -68,15 +68,15 @@ struct PoolIdWord {
 
 var PoolIds: PoolIdWord = PoolIdWord(next: raw.Atomic[u64].New(1))
 
-/// The name of a value in a Pool: 8 bytes, plain, Eq and Hash, with no
-/// public fields. It holds a slot index and that slot's 32-bit generation.
-/// To keep two kinds of handle apart, wrap each in a one-field struct.
-export struct Handle {
+/// The name of a value in a Pool or HeapPool of T: 8 bytes, plain, Eq and
+/// Hash, with no public fields. It holds a slot index, that slot's 32-bit
+/// generation, and the element type T as a phantom type parameter.
+export struct Handle[T] {
     idx: u32
     ver: u32
 }
 
-impl Eq for Handle {
+impl[T] Eq for Handle[T] {
     Eq(&self, other: &Self): bool {
         return self.idx == other.idx && self.ver == other.ver
     }
@@ -88,7 +88,7 @@ impl Eq for Handle {
 // differ between runs. Consistent with Eq, since equal handles have equal
 // indices; the cost is that the handles of one slot's generations collide,
 // which only a map keeping stale handles of a reused slot sees.
-impl Hash for Handle {
+impl[T] Hash for Handle[T] {
     Hash(&self, h: mut Hasher) {
         h.U64(u64(self.idx))
     }
@@ -203,12 +203,12 @@ export Pool[T].New(a: &Arena): Pool[T] {
 /// doubles the buffer in the arena, which keeps the old one. T may not be
 /// linear (E0701 at the call; in a generic function the bounds must say so,
 /// as T: Plain does): the arena frees the pool's values unconsumed.
-export Pool[T].Add(mut self, x: T into self): OutOfMemory!Handle {
+export Pool[T].Add(mut self, x: T into self): OutOfMemory!Handle[T] {
     if i := self.vacant.Pop() {
         s := PoolSlot(self.slots, int(i))
         PoolSet(mut s.val, some(x)) // a vacant slot holds none
         self.live += 1
-        return Handle(idx: i, ver: s.ver)
+        return Handle[T](idx: i, ver: s.ver)
     }
     if self.n == self.cap && !PoolGrow(mut *self) {
         fail OutOfMemory
@@ -218,13 +218,13 @@ export Pool[T].Add(mut self, x: T into self): OutOfMemory!Handle {
     s := PoolSlot(self.slots, i) // written (0, none) by PoolGrow
     PoolSet(mut s.val, some(x))
     self.live += 1
-    return Handle(idx: Trunc[u32](i), ver: s.ver)
+    return Handle[T](idx: Trunc[u32](i), ver: s.ver)
 }
 
 // PoolMatch is true when h names one of p's slots and carries that slot's
 // generation. The slot may still be vacant: a retired one (P2) keeps its
 // last generation, so the callers also check the value is there (P1).
-PoolMatch[T](p: &Pool[T], h: Handle): bool {
+PoolMatch[T](p: &Pool[T], h: Handle[T]): bool {
     if int(h.idx) >= p.n {
         return false
     }
@@ -233,7 +233,7 @@ PoolMatch[T](p: &Pool[T], h: Handle): bool {
 
 /// The value h names; none for a stale, foreign or out-of-range handle,
 /// never a panic. O(1).
-export Pool[T].Get(&self, h: Handle): ?&T {
+export Pool[T].Get(&self, h: Handle[T]): ?&T {
     if !PoolMatch(self, h) {
         return none
     }
@@ -245,7 +245,7 @@ export Pool[T].Get(&self, h: Handle): ?&T {
 }
 
 /// The value h names, to update in place; none as Get. O(1).
-export Pool[T].GetMut(mut self, h: Handle): ?mut T {
+export Pool[T].GetMut(mut self, h: Handle[T]): ?mut T {
     if !PoolMatch(&*self, h) {
         return none
     }
@@ -263,7 +263,7 @@ export Pool[T].GetMut(mut self, h: Handle): ?mut T {
 /// its generation is spent after 2^32 - 1 reuses: then it is retired, so
 /// a stale handle never matches again. When the arena cannot record the
 /// free slot, the slot is retired too, so Free never fails. O(1).
-export Pool[T].Free(mut self, h: Handle): bool {
+export Pool[T].Free(mut self, h: Handle[T]): bool {
     if !PoolMatch(&*self, h) {
         return false
     }
@@ -305,20 +305,52 @@ export view struct PoolIter[T] {
     i: int
 }
 
+/// A mutable iterator over the live values of a pool with their handles, in
+/// slot order; made by Pool.IterMut. Hands out each live value once as `mut T`.
+export view struct PoolIterMut[T] {
+    pool: *Pool[T]
+    i: int
+    marker: [0]mut T
+}
+
 /// Iterates the live values in slot order. O(1); a whole pass is O(n), n
 /// the slots ever used. It allocates nothing.
 export Pool[T].Iter(&self): PoolIter[T] from self {
     return PoolIter[T](pool: self, i: 0)
 }
 
+/// Iterates the live values in slot order with mutable references. O(1); a
+/// whole pass is O(n), n the slots ever used. Allocates nothing.
+export Pool[T].IterMut(mut self): PoolIterMut[T] from self {
+    return PoolIterMut[T](pool: raw.OfMut(self), i: 0, marker: [])
+}
+
 /// The next live value and its handle, or none after the last.
-export PoolIter[T].Next(mut self): ?(handle: Handle, value: &T) from self.pool {
+export PoolIter[T].Next(mut self): ?(handle: Handle[T], value: &T) from self.pool {
     for self.i < self.pool.n {
         i := self.i
         self.i = i + 1
         s := PoolSlotRef(self.pool.slots, i)
         if v := &s.val {
-            return some((handle: Handle(idx: Trunc[u32](i), ver: s.ver), value: v))
+            return some((handle: Handle[T](idx: Trunc[u32](i), ver: s.ver), value: v))
+        }
+    }
+    return none
+}
+
+/// The next live value as `mut T` and its handle, or none after the last.
+export PoolIterMut[T].Next(mut self): ?(handle: Handle[T], value: mut T) from self.pool {
+    unsafe "self.pool points to a live Pool under this iterator's mut loan; each slot i is visited at most once so yielded values do not overlap" {
+        n := (*self.pool).n
+        slots := (*self.pool).slots
+        for self.i < n {
+            i := self.i
+            self.i = i + 1
+            s := mut *raw.Offset(slots, i)
+            ver := s.ver
+            if v := mut s.val {
+                return some((handle: Handle[T](idx: Trunc[u32](i), ver: ver), value: v))
+            }
         }
     }
     return none
@@ -328,13 +360,13 @@ export PoolIter[T].Next(mut self): ?(handle: Handle, value: &T) from self.pool {
 /// handles go stale, and returns how many it dropped: the sweep of a
 /// mark-and-sweep collector. keep may capture locals. T may not be linear
 /// (E0701 at the call). n calls of keep, n the slots ever used.
-export Pool[T].Sweep(mut self, const keep: fn(Handle, &T): bool): int {
+export Pool[T].Sweep(mut self, const keep: fn(Handle[T], &T): bool): int {
     var dropped := 0
     for i in 0..self.n {
         s := PoolSlotRef(self.slots, i)
         var drop := false
         if v := &s.val {
-            drop = !keep(Handle(idx: Trunc[u32](i), ver: s.ver), v)
+            drop = !keep(Handle[T](idx: Trunc[u32](i), ver: s.ver), v)
         }
         if !drop {
             continue
@@ -350,7 +382,7 @@ export Pool[T].Sweep(mut self, const keep: fn(Handle, &T): bool): int {
 
 /// The values of h and k, both writable; none when h and k name the same
 /// slot or either names no live value of this pool, never a panic. O(1).
-export Pool[T].GetPair(mut self, h: Handle, k: Handle): ?(a: mut T, b: mut T) from self {
+export Pool[T].GetPair(mut self, h: Handle[T], k: Handle[T]): ?(a: mut T, b: mut T) from self {
     if h.idx == k.idx || !PoolMatch(&*self, h) || !PoolMatch(&*self, k) {
         return none
     }

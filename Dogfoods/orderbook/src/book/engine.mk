@@ -15,7 +15,7 @@ import std.mem
 struct StopEntry {
     key: i64
     seq: int
-    handle: mem.Handle
+    handle: mem.Handle[Order]
 }
 
 impl Ord for StopEntry {
@@ -53,7 +53,7 @@ export view linear struct Engine {
     work: coll.Deque[Command]
     /// The stops one trade fired, kept between commands so its storage is
     /// reused; empty except inside Triggers.
-    fired: HeapList[mem.Handle]
+    fired: HeapList[mem.Handle[Order]]
     halted: Set[u32]
     rejects: [7]int
     snapshot: Box[Snapshot]
@@ -79,7 +79,7 @@ export Engine.New(a: &Alloc, arena: &Arena, capacity: int, every: int): OutOfMem
         buy_stops: coll.PriorityQueue[StopEntry].New(arena),
         sell_stops: coll.PriorityQueue[StopEntry].New(arena),
         work: coll.Deque[Command].New(arena),
-        fired: HeapList[mem.Handle].New(a),
+        fired: HeapList[mem.Handle[Order]].New(a),
         halted: Set[u32].NewKeyed(arena, HashKey.Of(0, 0)),
         rejects: [0; 7],
         snapshot: snapshot,
@@ -222,7 +222,7 @@ Engine.Add(mut self, a: &Alloc into self, o: Order): OutOfMemory!void {
 
 /// Queues the stop order `h` for its trigger, or fires it at once when the
 /// last trade has already reached its stop price.
-Engine.Arm(mut self, a: &Alloc into self, h: mem.Handle): OutOfMemory!void {
+Engine.Arm(mut self, a: &Alloc into self, h: mem.Handle[Order]): OutOfMemory!void {
     o := *(self.orders.Live(h) else {
         return
     })
@@ -241,7 +241,7 @@ Engine.Arm(mut self, a: &Alloc into self, h: mem.Handle): OutOfMemory!void {
 }
 
 /// Turns the triggered stop `h` into a market or limit order and runs it.
-Engine.Fire(mut self, a: &Alloc into self, h: mem.Handle): OutOfMemory!void {
+Engine.Fire(mut self, a: &Alloc into self, h: mem.Handle[Order]): OutOfMemory!void {
     if self.orders.Live(h).IsNone() {
         return
     }
@@ -255,7 +255,7 @@ Engine.Fire(mut self, a: &Alloc into self, h: mem.Handle): OutOfMemory!void {
 /// Matches the live order `h` against the other side, then rests what is
 /// left of a limit order and retires the rest; then fires the stops the
 /// trades reached.
-Engine.Execute(mut self, a: &Alloc into self, h: mem.Handle): OutOfMemory!void {
+Engine.Execute(mut self, a: &Alloc into self, h: mem.Handle[Order]): OutOfMemory!void {
     before := self.log.Count()
     side := (self.orders.Live(h) else {
         return
@@ -341,7 +341,7 @@ Engine.Cancel(mut self, a: &Alloc into self, id: ClientId): OutOfMemory!void {
 
 /// Takes the live order `h` out of the book: out of its ladder when it
 /// rests, and out of the store. A waiting stop leaves its queue lazily.
-Engine.Withdraw(mut self, a: &Alloc into self, h: mem.Handle): OutOfMemory!void {
+Engine.Withdraw(mut self, a: &Alloc into self, h: mem.Handle[Order]): OutOfMemory!void {
     o := *(self.orders.Live(h) else {
         return
     })

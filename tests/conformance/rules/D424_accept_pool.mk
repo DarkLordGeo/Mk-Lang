@@ -4,7 +4,7 @@
 import std.mem
 
 struct NodeId {
-    h: mem.Handle
+    h: mem.Handle[int]
 }
 
 Collect(a: &Arena): OutOfMemory!int {
@@ -21,9 +21,9 @@ Collect(a: &Arena): OutOfMemory!int {
     if q := p.GetPair(h, k) {
         *q.a += *q.b
     }
-    dropped := p.Sweep(fn(x: mem.Handle, v: &int): bool {
+    dropped := p.Sweep(fn(x: mem.Handle[int], v: &int): bool {
         _ = x
         return *v > 1
     })
-    return total + dropped + SizeOf[mem.Handle]()
+    return total + dropped + SizeOf[mem.Handle[int]]()
 }
