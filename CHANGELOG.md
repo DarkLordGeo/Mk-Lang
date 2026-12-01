@@ -9,6 +9,9 @@ Every user-visible change to Mk, newest first. The format follows [Keep a Change
 - Extended AST and type/interface representations for multi-target/pathed `into` flows, multi-scrutinee and guarded `match` arms, the built-in `Freeze` bound, explicit integer tags on payload enums, and private algebraic lifetime summaries (`BoundarySummary`).
 - Added static cold branch weights (`!prof !{"branch_weights", i32 2000, i32 1}`) on fallible call and `try` error splits when PGO data is absent so hot fallthrough blocks stay compact and error paths move to the cold tail.
 - Extended the internal calling convention (`LowerInternal` / `internalABI`) on x86-64 and AArch64 to return 17–24 byte GP-only aggregates (`E![]T`, `E!mut []T`, `E!str`, and 3-scalar `{int/ptr, int/ptr, int/ptr}` records) directly in three GP registers instead of `sret`, while unpacking Direct fallible returns directly from registers without stack temporaries or `memcpy`.
+- Added a division-shrink loop bound rule in MIR range analysis so non-negative loops dividing or right-shifting an induction variable by a constant >= 2 bound their trip counts logarithmically and eliminate bounds and overflow traps cleanly.
+- Enabled explicit integer tag types (`u8`–`u64`, `i8`–`i64`, `int`, `uint`) on payload enums (for example `enum Op: u8 { Imm(v: i32), Add }`), with range and duplicate checks at check time and exact tag-width layout, eval, ABI, and native codegen support; payload enums remain non-convertible to/from integers (`E0302`).
+- Extended non-null niche packing to `?str`, `?[]T`, and `?mut []T` (16 bytes, `ptr == null` for `none`) and to 2-variant enums without an explicit tag type having one empty variant and one single `&T`, `mut T`, `fn`, `str`, `[]T`, or `mut []T` carrier (zero tag bytes, 8B or 16B) across layout, `eval`, `abi`, `mono`, and `codegen`.
 
 ## 0.8.0 (2026-11-30)
 
