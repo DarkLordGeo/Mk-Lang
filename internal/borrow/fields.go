@@ -371,7 +371,7 @@ func (c *checker) setSplit(st *state, r rootID, S setID, fv fvID) {
 // struct operand gives its union: depth one); and `some` or `ok` of one
 // split operand keeps its vector. A view literal's rest is the union of
 // its operands. 0 for any other aggregate.
-func (c *checker) aggregateFV(rv *mir.Rvalue, sets []setID, fvs []fvID, dst types.TypeID) fvID {
+func (c *checker) aggregateFV(rv *mir.Rvalue, sets []setID, fvs []fvID, dst types.TypeID, restSeed setID) fvID {
 	switch rv.Agg {
 	case mir.AggStruct, mir.AggRecord:
 		fs, rest, ok := c.shapeOf(dst)
@@ -380,7 +380,7 @@ func (c *checker) aggregateFV(rv *mir.Rvalue, sets []setID, fvs []fvID, dst type
 			// the whole set a whole literal holds, since a raw pointer operand
 			// carries none of what it reaches and the rest must cover it as
 			// the whole value does.
-			u := emptySet
+			u := restSeed
 			for _, s := range sets {
 				u = c.sets.unite(u, s)
 			}

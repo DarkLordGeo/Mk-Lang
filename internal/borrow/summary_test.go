@@ -230,3 +230,82 @@ func TestBoundaryCoversFnType(t *testing.T) {
 		t.Fatal("BoundaryCoversFnType accepted WriteGlobal into fn value")
 	}
 }
+
+func TestSummaryRawViewGlobalAndSelfReachInference(t *testing.T) {
+	k := newKit(t)
+	ri := refI32(k)
+	mtxOpt := k.tab.Named(k.known.Mutex, []types.GenericArg{types.TypeArg(k.tab.Optional(ri))})
+	k.mutViewStruct(k.main, "V", 0, false, field("p", k.tab.RawPtr(mtxOpt)))
+	vT := k.named("V")
+
+	// Constructing a mut view holding raw storage in an unannotated private
+	// function with no raw parameter conservatively projects OriginIDGlobalWritable.
+	mkVSig := k.fn("MakeV", nil, vT, types.EmptyErrors)
+	vm := k.body(mkVSig)
+	vm.set(0, vm.agg(mir.AggStruct, k.item("V"), vT, imm(k.tab.RawPtr(mtxOpt), 0)))
+	vm.ret(mir.ExitNormal)
+	vEnv := k.env(mkVSig)
+	vEnv.InferBoundary = true
+	vRes := Check(vm.b, vEnv)
+	if len(vRes.Diags) != 0 {
+		t.Fatalf("unexpected MakeV diags: %v", vRes.Diags)
+	}
+	if !boundaryHasGlobalWritable(vRes.Boundary) {
+		t.Fatalf("MakeV Boundary = %+v, want OriginIDGlobalWritable", vRes.Boundary)
+	}
+
+	// Returning a safe parameter carrier (&Cell[&i32]) does not trigger resultGlobal.
+	cellRef := k.tab.Ref(k.tab.Named(k.known.Cell, []types.GenericArg{types.TypeArg(ri)}))
+	pickSig := k.fn("PickCell", []types.Param{k.param("c", cellRef)}, cellRef, types.EmptyErrors)
+	pm := k.body(pickSig)
+	pm.set(0, use(cp(pm.local(1))))
+	pm.ret(mir.ExitNormal)
+	pRes := InferSummary(pm.b, k.env(pickSig))
+	pickSig.Boundary = pRes.Boundary
+	if boundaryHasGlobalWritable(pickSig.Boundary) {
+		t.Fatalf("PickCell Boundary = %+v, unexpected OriginIDGlobalWritable", pickSig.Boundary)
+	}
+	usePickSig := k.fn("UsePickCell", []types.Param{k.param("c", cellRef)}, cellRef, types.EmptyErrors)
+	callerCell := k.body(usePickSig)
+	dst := callerCell.user("dst", cellRef, false)
+	next := callerCell.block()
+	callerCell.call(k.item("PickCell"), nil, []mir.Arg{argCopy(callerCell.local(1))}, callerCell.local(dst), next)
+	callerCell.at(next)
+	cc := newChecker(callerCell.b, k.env(usePickSig))
+	cc.setup()
+	for bi := range callerCell.b.Blocks {
+		if tTerm := &callerCell.b.Blocks[bi].Term; isCall(tTerm) {
+			if cc.resultGlobal(tTerm, cc.peekFlows(tTerm)) {
+				t.Fatal("resultGlobal(PickCell) = true, want false")
+			}
+		}
+	}
+
+	// Self-reach (csrConst) during InferBoundary records into inferSum without E0604.
+	mi := k.tab.Mut(ri)
+	k.structItem(k.main, "Pair", 0, false, false, field("a", mi), field("b", ri))
+	pairT := k.named("Pair")
+	optPair := k.tab.Optional(pairT)
+	sinkSig := k.fn("HoldPair", []types.Param{k.param("h", k.tab.Mut(optPair)), k.param("x", pairT)}, types.Void, types.EmptyErrors)
+	sinkSig.Params[1].Into = 1
+	wrapSig := k.fn("WrapPair", []types.Param{k.param("a", mi), k.param("b", ri)}, types.Void, types.EmptyErrors)
+	wm := k.body(wrapSig)
+	cellLocal := wm.user("c", optPair, true)
+	cellRefArg := wm.temp(k.tab.Mut(optPair))
+	wm.set(cellLocal, wm.agg(mir.AggNone, types.NoItem, optPair))
+	wm.set(cellRefArg, mutRef(wm.local(cellLocal)))
+	tmp := wm.user("s", pairT, false)
+	wm.set(tmp, wm.agg(mir.AggStruct, k.item("Pair"), pairT, mv(wm.local(1)), cp(wm.local(2))))
+	wm.callv("HoldPair", nil, argMove(wm.local(cellRefArg)), argMove(wm.local(tmp)))
+	wm.end(cellRefArg, cellLocal)
+	wm.ret(mir.ExitNormal)
+	wEnv := k.env(wrapSig)
+	wEnv.InferBoundary = true
+	wRes := Check(wm.b, wEnv)
+	if len(wRes.Diags) != 0 {
+		t.Fatalf("WrapPair unexpected diags under InferBoundary: %v", wRes.Diags)
+	}
+	if wRes.Boundary == nil || len(wRes.Boundary.Writes) == 0 || !wRes.Boundary.Writes[0].Shared.Has(wRes.Boundary.HeldOrigin(2)) {
+		t.Fatalf("WrapPair Boundary = %+v, want inferred self-reach write H(2) -> 1", wRes.Boundary)
+	}
+}

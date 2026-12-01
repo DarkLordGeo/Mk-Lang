@@ -113,11 +113,12 @@ type loan struct {
 	tag      []uint32
 	base     loanID
 	// Loop loans: a for loop's holder and element loans.
-	loop    mir.LoopID
-	holder  bool
-	element bool
-	static  bool
-	slot    bool
+	loop      mir.LoopID
+	holder    bool
+	element   bool
+	static    bool
+	rawOrigin bool
+	slot      bool
 }
 
 // paramInfo is a carrier parameter's abstract part. nA is p#A, the
@@ -481,8 +482,7 @@ func (c *checker) resultGlobal(t *mir.Terminator, fv *flowView) bool {
 		return false
 	}
 	if fv.boundary != nil {
-		dt := c.body.PlaceType(t.Dest)
-		return boundaryHasGlobalWritable(fv.boundary) || (c.w.carrier(dt) && c.w.storesFirst(dt))
+		return boundaryHasGlobalWritable(fv.boundary)
 	}
 	direct := t.Callee.Kind == mir.CallDirect
 	if direct && (len(fv.sources) > 0 || len(fv.fields) > 0 || c.w.rawParam(fv.paramTypes)) {

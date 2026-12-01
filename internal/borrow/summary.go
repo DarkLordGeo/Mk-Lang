@@ -217,6 +217,14 @@ func (c *checker) readPrivateFlow(item types.ItemID, bs *types.BoundarySummary) 
 	c.res.Reads.Add(types.Read{Kind: types.ReadPrivateFlow, Key: c.tab.Items().Get(item).Key})
 }
 
+func (c *checker) rawOriginLoan() loanID {
+	if c.rawLoan != noLoan {
+		return c.rawLoan
+	}
+	c.rawLoan = c.addLoan(loan{place: noPath, target: noRoot, rawOrigin: true, base: noLoan, loop: mir.NoLoop})
+	return c.rawLoan
+}
+
 func boundaryHasGlobalWritable(bs *types.BoundarySummary) bool {
 	if bs == nil {
 		return false
@@ -226,6 +234,11 @@ func boundaryHasGlobalWritable(bs *types.BoundarySummary) bool {
 	}
 	for _, r := range bs.Returns {
 		if r.Shared.Has(types.OriginIDGlobalWritable) || r.Exclusive.Has(types.OriginIDGlobalWritable) {
+			return true
+		}
+	}
+	for _, w := range bs.Writes {
+		if w.Shared.Has(types.OriginIDGlobalWritable) || w.Exclusive.Has(types.OriginIDGlobalWritable) {
 			return true
 		}
 	}
@@ -372,6 +385,8 @@ func (c *checker) projectLoanToPair(st *state, l loanID, out *types.OriginPair, 
 		} else {
 			addBit(types.OriginIDStaticRO)
 		}
+	case lo.rawOrigin:
+		addBit(types.OriginIDGlobalWritable)
 	case lo.holder || lo.element:
 		if seen != nil {
 			if *seen == nil {

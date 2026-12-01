@@ -504,7 +504,7 @@ func p2Report(t *testing.T, res *p2Result) {
 
 // p2Universe are names the language gives (the universe
 // names and contextual words), which no declaration spells.
-var p2Universe = setOf("true false some none ok err fields Assert Panic Cast Trunc SizeOf AlignOf Target Plain Send Share Fields EvalArena self Self result fuel packed naked open cpu section align _")
+var p2Universe = setOf("true false some none ok err fields Assert Panic Cast Trunc SizeOf AlignOf Target Plain Send Share Freeze Fields EvalArena self Self result fuel packed naked open cpu section align _")
 
 // p2Lands reports whether a definition's range spells name, or is a
 // module's start (an import binding's definition).

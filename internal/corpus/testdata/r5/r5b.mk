@@ -18,13 +18,13 @@ CollectF[T: Plain, I](it: mut I, next: fn(c: mut I): ?T from c, out: mut List[T]
     }
 }
 
-struct Peek[T: Plain, I] {
-    inner: I
-    next: fn(c: mut I): ?T from c
-    head: ?T
+export struct Peek[T: Plain, I] {
+    export inner: I
+    export next: fn(c: mut I): ?T from c
+    export head: ?T
 }
 
-Peek[T, I].Fill(mut self) {
+export Peek[T, I].Fill(mut self) {
     g := self.next
     self.head = g(mut self.inner) // <- E0604
 }

@@ -155,10 +155,13 @@ func (w *walker) closureTakes(t types.TypeID, gen genMode) bool {
 		ty := w.tab.Get(x)
 		switch ty.Kind {
 		case types.KParam:
+			if written {
+				return false
+			}
 			if w.factsOf(x).MeetsFreeze() {
 				return false
 			}
-			return !written && (gen != genNone || w.writableByType(x))
+			return gen != genNone || w.writableByType(x)
 		case types.KSelf:
 			return written || gen != genNone
 		case types.KNamed:

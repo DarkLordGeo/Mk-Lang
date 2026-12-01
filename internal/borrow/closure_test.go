@@ -68,3 +68,25 @@ func TestClosureTakesFromHeads(t *testing.T) {
 		t.Error("storesFirst(GH[int]) = false, want true (H's &Mutex)")
 	}
 }
+
+func TestClosureTakesConcreteSkipsForeignParamFacts(t *testing.T) {
+	k := newKit(t)
+	p0 := k.tab.Param(0)
+	g := k.structItem(k.main, "GRec", 1, false, false)
+	next := k.tab.Optional(k.tab.Ref(k.tab.Named(g, []types.GenericArg{types.TypeArg(k.tab.Optional(p0))})))
+	k.items.Get(g).Decl.(*types.StructDecl).Fields = []types.FieldDecl{
+		{Name: k.in.Intern("v"), Type: p0},
+		{Name: k.in.Intern("next"), Type: next},
+	}
+	env := k.env(k.fn("Concrete", nil, types.Void, types.EmptyErrors))
+	env.Facts = func(id types.TypeID) types.Facts {
+		if k.tab.Get(id).Kind == types.KParam {
+			t.Fatalf("Facts queried foreign parameter %s on 0-generic unit", k.tab.TypeString(id, nil))
+		}
+		return k.facts(id)
+	}
+	w := newWalker(env, nil)
+	if w.storesFirst(k.named("GRec", types.Int)) {
+		t.Error("storesFirst(GRec[int]) = true, want false")
+	}
+}

@@ -93,17 +93,17 @@ State reached through a field of the `Ctx` is part of what the `Ctx` refers to. 
 
 ```mk
 // verdict: reject E0604
-struct Shared {
-    m: Mutex[TextMap[HeapText]]
+export struct Shared {
+    export m: Mutex[TextMap[HeapText]]
 }
 
-struct Ctx {
-    st: &Shared
-    a: &Alloc
-    io: Io
+export struct Ctx {
+    export st: &Shared
+    export a: &Alloc
+    export io: Io
 }
 
-Put(c: &Ctx, key: str, value: str): Canceled|OutOfMemory!void {
+export Put(c: &Ctx, key: str, value: str): Canceled|OutOfMemory!void {
     var g := try c.st.m.Lock(c.io)
     defer g.Unlock()
     var v := HeapText.New(c.a)

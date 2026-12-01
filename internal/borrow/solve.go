@@ -41,6 +41,7 @@ type checker struct {
 	// setup makes it.
 	global   staticNode
 	staticRO staticNode
+	rawLoan  loanID
 	tags     map[tagKey]loanID
 
 	rpo     []mir.BlockID
@@ -228,6 +229,7 @@ func newChecker(body *mir.Body, env *Env) *checker {
 		statics:        make(map[types.ItemID]staticNode),
 		global:         staticNode{root: noRoot, loan: noLoan},
 		staticRO:       staticNode{root: noRoot, loan: noLoan},
+		rawLoan:        noLoan,
 		tags:           make(map[tagKey]loanID),
 		partly:         make(map[rootID]bool),
 		lastDiscr:      make(map[mir.LocalID]mir.Place),

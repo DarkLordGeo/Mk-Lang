@@ -23,7 +23,7 @@ type renameParams struct {
 
 // universeNames may not be declared (E0102): renaming to one
 // would change meaning.
-var universeNames = setOf("true false some none fields Assert Panic Cast Trunc SizeOf AlignOf Target Plain Send Share Fields EvalArena " +
+var universeNames = setOf("true false some none fields Assert Panic Cast Trunc SizeOf AlignOf Target Plain Send Share Freeze Fields EvalArena " +
 	"int uint i8 i16 i32 i64 u8 u16 u32 u64 f32 f64 bool char str void never Self self result")
 
 // renameTarget is what a rename at a position would change.

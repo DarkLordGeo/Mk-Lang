@@ -71,9 +71,9 @@ func keywordHover(term string) (string, bool) {
 // universeWords are the language's universe names; universeLine
 // is the sentence that defines them, universeDocs each one's own rule,
 // quoted from the reference (TestUniverseDocsQuoteTheReference).
-var universeWords = setOf("true false some none ok err fields Assert Panic Cast Trunc SizeOf AlignOf Target Plain Send Share Fields EvalArena")
+var universeWords = setOf("true false some none ok err fields Assert Panic Cast Trunc SizeOf AlignOf Target Plain Send Share Freeze Fields EvalArena")
 
-var universeLine = keywordDoc{Section: "reference: Lexical rules", Text: "Universe names: `true false some none ok err fields Assert Panic Cast Trunc SizeOf AlignOf Target Plain Send Share Fields EvalArena`. `ok` and `err` are pattern heads only, so they may be declared. Declaring any other universe name, or a primitive type name such as `int` or `str`, as an item, local, parameter or field is E0102."}
+var universeLine = keywordDoc{Section: "reference: Lexical rules", Text: "Universe names: `true false some none ok err fields Assert Panic Cast Trunc SizeOf AlignOf Target Plain Send Share Freeze Fields EvalArena`. `ok` and `err` are pattern heads only, so they may be declared. Declaring any other universe name, or a primitive type name such as `int` or `str`, as an item, local, parameter or field is E0102."}
 
 var universeDocs = map[string]keywordDoc{
 	"true":      {Section: "reference: Types and kinds", Text: "`bool` is `true` or `false`. `!` negates it, and `&&` and `||` evaluate their right side only when needed."},
@@ -82,11 +82,12 @@ var universeDocs = map[string]keywordDoc{
 	"Trunc":     {Section: "reference: Types and kinds", Text: "Mk converts between types only when you say so. | Write `Cast[i32](a)` to check the value at run time, or `Trunc[i32](a)` to keep its low bits."},
 	"Panic":     {Section: "reference: Errors", Text: "the text of `msg`: `Panic(msg)`, a function that returns `never` | A panic is not an error. It reports a bug: a state the program should never reach. It prints a report to standard error and ends the process with status 101. Nothing unwinds: no `defer` or `onerr` runs, and no caller can catch it."},
 	"Assert":    {Section: "reference: Errors", Text: "`assert`: `Assert(c)` with `c` false | A panic is not an error. It reports a bug: a state the program should never reach. It prints a report to standard error and ends the process with status 101. Nothing unwinds: no `defer` or `onerr` runs, and no caller can catch it."},
-	"Plain":     {Section: "reference: Generics and interfaces", Text: "Four bounds are not interfaces: the compiler computes them from a type's fields. `impl Plain` and `impl Fields[B]` are E0704. | `Plain`: `T` is copied on use, so the body may copy and drop it"},
-	"Send":      {Section: "reference: Generics and interfaces", Text: "Four bounds are not interfaces: the compiler computes them from a type's fields. `impl Plain` and `impl Fields[B]` are E0704. | `Send`: A value of `T` may move to another task"},
-	"Share":     {Section: "reference: Generics and interfaces", Text: "Four bounds are not interfaces: the compiler computes them from a type's fields. `impl Plain` and `impl Fields[B]` are E0704. | `Share`: A `&T` may be shared with another task"},
-	"Fields":    {Section: "reference: Generics and interfaces", Text: "Four bounds are not interfaces: the compiler computes them from a type's fields. `impl Plain` and `impl Fields[B]` are E0704. | `Fields[B]`: Every exported field of `T` meets `B`, so `fields(&x)` can visit them"},
-	"fields":    {Section: "reference: Compile time", Text: "`for name, value in fields(&x)` runs its body once for each field of `x`, in declaration order for a struct, and in name order for a record | `name` is the field's name as a `str`, and `value` a reference to the field. A generic function uses it under a `Fields[B]` bound, which requires every field to implement `B`."},
+	"Plain":     {Section: "reference: Generics and interfaces", Text: "Five bounds are not interfaces: the compiler computes them from a type's fields. `impl Plain`, `impl Freeze`, and `impl Fields[B]` are E0704. | `Plain`: `T` is copied on use, so the body may copy and drop it"},
+	"Send":      {Section: "reference: Generics and interfaces", Text: "Five bounds are not interfaces: the compiler computes them from a type's fields. `impl Plain`, `impl Freeze`, and `impl Fields[B]` are E0704. | `Send`: A value of `T` may move to another task"},
+	"Share":     {Section: "reference: Generics and interfaces", Text: "Five bounds are not interfaces: the compiler computes them from a type's fields. `impl Plain`, `impl Freeze`, and `impl Fields[B]` are E0704. | `Share`: A `&T` may be shared with another task"},
+	"Freeze":    {Section: "reference: Generics and interfaces", Text: "Five bounds are not interfaces: the compiler computes them from a type's fields. `impl Plain`, `impl Freeze`, and `impl Fields[B]` are E0704. | `Freeze`: `T` has no interior mutability (`Cell`, `Mutex`, `Chan`, `Arena`, `Scope`, `mut view`, or references/slices reaching them)"},
+	"Fields":    {Section: "reference: Generics and interfaces", Text: "Five bounds are not interfaces: the compiler computes them from a type's fields. `impl Plain`, `impl Freeze`, and `impl Fields[B]` are E0704. | `Fields[B]`: Every exported field of `T` meets `B`, so `fields(&x)` / `fields(mut x)` can visit them"},
+	"fields":    {Section: "reference: Compile time", Text: "`for name, value in fields(&x)` runs its body once for each field of `x`, in declaration order for a struct, and in name order for a record | `name` is the field's name as a `str`, and `value` is `&F` for `fields(&x)` or `mut F` for `fields(mut x)`. A generic function uses it under a `Fields[B]` bound, which requires every exported field to implement `B`."},
 	"EvalArena": {Section: "reference: Compile time", Text: "`EvalArena()` gives an evaluation an arena that lasts as long as the evaluation. Pass it to a function that takes `a: &Arena`. Nothing frees it: `str`s and slices in the result become static data in the executable."},
 	"SizeOf":    {Section: "reference: Types and kinds", Text: "`SizeOf[T]()` and `AlignOf[T]()` give a type's size and alignment in bytes, as an `int`."},
 	"AlignOf":   {Section: "reference: Types and kinds", Text: "`SizeOf[T]()` and `AlignOf[T]()` give a type's size and alignment in bytes, as an `int`."},
@@ -97,7 +98,7 @@ var universeDocs = map[string]keywordDoc{
 
 // ruleWords are names that are not keywords but whose hover is a rule:
 // the receiver, the optional's two forms, and the declaration modifiers.
-var ruleWords = setOf("self some none fields naked packed plain align open cpu section true false Assert Panic Cast Trunc SizeOf AlignOf Target Plain Send Share Fields EvalArena Self i8 i16 i32 i64 u8 u16 u32 u64 int uint f32 f64 bool char void never str")
+var ruleWords = setOf("self some none fields naked packed plain align open cpu section true false Assert Panic Cast Trunc SizeOf AlignOf Target Plain Send Share Freeze Fields EvalArena Self i8 i16 i32 i64 u8 u16 u32 u64 int uint f32 f64 bool char void never str")
 
 // operatorHover answers a hover on an operator outside strings and
 // comments with its rule, or nil.

@@ -31,10 +31,15 @@ func (c *checker) borrow(st *state, ctx *stmtCtx, s *mir.Statement, p pathID, ex
 		col = colMut
 	}
 	c.useCheck(st, ctx, root, false)
-	// Any raw deref holds nothing; no access past the raw step.
+	// Any raw deref holds nothing locally; in an inferred private function
+	// without raw parameters, project its result/stored value conservatively as
+	// global-writable at the boundary so untracked raw pointers cannot leak.
 	for i, sp := range pi.steps {
 		if sp.kind == stDeref && sp.mode == dmRaw {
 			c.access(st, ctx, c.paths.prefix(p, i), colRead, nil)
+			if c.env.InferBoundary && c.env.Sig != nil && c.sigRawParam() == types.NoParam && c.w.carrier(c.body.PlaceType(s.Place)) {
+				return c.sets.of(uint32(c.rawOriginLoan()))
+			}
 			return emptySet
 		}
 	}

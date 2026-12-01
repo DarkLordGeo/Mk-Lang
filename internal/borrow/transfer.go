@@ -918,7 +918,14 @@ func (c *checker) rvalueFV(st *state, ctx *stmtCtx, s *mir.Statement) (setID, fv
 		if !c.w.carrier(dt) {
 			return emptySet, 0
 		}
-		return out, c.aggregateFV(rv, sets, fvs, dt)
+		rawSeed := emptySet
+		if out == emptySet && rv.Agg == mir.AggStruct && c.env.InferBoundary && c.env.Sig != nil && c.sigRawParam() == types.NoParam {
+			if f := c.w.factsOf(dt); f.View && c.w.storesFirst(dt) && c.w.holdsRaw(dt, map[types.TypeID]bool{}) {
+				rawSeed = c.sets.of(uint32(c.rawOriginLoan()))
+				out = rawSeed
+			}
+		}
+		return out, c.aggregateFV(rv, sets, fvs, dt, rawSeed)
 	}
 	return c.rvalueOne(st, ctx, s), 0
 }

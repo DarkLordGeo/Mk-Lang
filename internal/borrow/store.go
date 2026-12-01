@@ -498,7 +498,7 @@ func (c *checker) storeAbstract(ctx *stmtCtx, t rootID, l loanID) {
 				c.paramName(p)+"`; a capture is no parameter, so no clause can name it")
 			return
 		}
-		if c.env.InferBoundary && !c.csrConst && c.inferSum != nil {
+		if c.env.InferBoundary && c.inferSum != nil {
 			c.recordAbstractWrite(t, p, l)
 			return
 		}
