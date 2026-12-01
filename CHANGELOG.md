@@ -66,6 +66,9 @@ Every user-visible change to Mk, newest first. The format follows [Keep a Change
 - `std.coll`: added `HeapPriorityQueue[T]`, `HeapBitset` (dynamic growth, `Resize`, `Union`, `Intersect`, `ClearAll`, `IterOnes`), `Bitset.ClearAll` / `Bitset.IterOnes`, `PriorityQueue.Clear`, `HeapDeque.GetMut`, and `Iter` / `IterMut` / `AsSlices` / `Clear` on `Deque` and `HeapDeque`.
 - `std.mem`: parameterized `Handle[T]` by element type across `Pool[T]` and added `HeapPool[T]` with immediate outgrown-buffer freeing, intrusive freelist, and linear-element operations (`Take`, `Replace`, `FreeWith`, `SweepWith`, `FreeEach`, `FreeEmpty`, `Free`).
 - `std.core`, `std.coll`, `std.mem`: added safe `IterMut` mutable element iteration (`Slice.IterMut` / `SliceIterMut`, `Map.IterMut` / `HeapMap.IterMut` / `MapIterMut`, `TextMap.IterMut` / `TextMapIterMut`, `BTree` / `HeapBTree` `IterMut` and `RangeMut`, `Deque` / `HeapDeque` `IterMut`, `Pool` / `HeapPool` `IterMut`).
+- Added typed `const` arguments on `gen` declarations, evaluating imported constants in Stage 4, passing their runtime values to generators, and recording `ReadValue` dependencies for accurate incremental cache invalidation (while rejecting same-module `const` arguments with `E0908`).
+- Added bounded 2-stage acyclic `gen` chaining (`Stage 4a` -> `Stage 4b`) via `ArgDeferred` and `Opaque` type deferrals, merging deterministic virtual output and reporting `E0906` for cycles or chains deeper than two passes.
+- Extended field reflection loops with `fields(mut x)` for mutable field places and lockstep multi-argument `fields(&a, &b)` (supporting symmetric `&` and `mut` modes per argument) across parsing, checking, borrowing, lowering, and monomorphization.
 
 ## 0.8.0 (2026-11-30)
 
