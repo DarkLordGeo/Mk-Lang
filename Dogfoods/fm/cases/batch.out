@@ -28,11 +28,8 @@ copied docs/a.txt: 1 files, 0 directories, 0 bytes
 copied docs: 3 files, 2 directories, 0 bytes
 > mv copy/c.txt copy/moved.txt
 moved copy/c.txt to copy/moved.txt
-> link a.txt docs/a-link
-linked docs/a-link -> a.txt
 > ls --depth 1 docs
 .
-  a-link@ -> a.txt
   a.txt  0
   c.txt  0
   old/
@@ -42,20 +39,19 @@ linked docs/a-link -> a.txt
   moved.txt  0
   old/
 > du docs copy
-0 bytes  4 files  2 dirs  docs
+0 bytes  3 files  2 dirs  docs
 0 bytes  3 files  2 dirs  copy
 > rm copy
 remove directory copy? [y/N] 
 removed copy
-> rm docs/a-link
-remove file docs/a-link? [y/N] 
+> rm docs/c.txt
+remove file docs/c.txt? [y/N] 
 kept
-> rm --yes docs/a-link
-removed docs/a-link
+> rm --yes docs/c.txt
+removed docs/c.txt
 > ls .
 .
   docs/
     a.txt  0
-    c.txt  0
     old/
       b.txt  0

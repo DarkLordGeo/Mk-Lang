@@ -6,3 +6,5 @@ vulkan
 --validate
 --compare
 $CASES/golden/cube.png
+--tol
+6

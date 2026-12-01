@@ -161,18 +161,25 @@ func (c *Case) resolve(target, profile string) (*Spec, error) {
 		// target, and names its profile, or names no profile.
 		ts := strings.Fields(string(b))
 		var tg, pr []string
+		needSymlink := false
 		for _, t := range ts {
 			switch {
 			case contains(allTargets, t):
 				tg = append(tg, t)
 			case contains(profiles, t):
 				pr = append(pr, t)
+			case t == "symlink":
+				needSymlink = true
 			default:
 				return nil, fmt.Errorf("%s: %q is not a target or a profile", p, t)
 			}
 		}
 		if (len(tg) > 0 && !contains(tg, target)) || (len(pr) > 0 && !contains(pr, profile)) {
 			s.Skip = "the case's .targets file names " + strings.Join(ts, " ")
+			return s, nil
+		}
+		if needSymlink && target == targetWindows && !probeSymlink() {
+			s.Skip = "host lacks symbolic link privilege (Developer Mode off)"
 			return s, nil
 		}
 	}

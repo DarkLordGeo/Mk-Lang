@@ -1,0 +1,12 @@
+# a link made, listed, copied in a tree and removed
+mkdir docs
+touch 2026-01-02T03:04:05Z docs/a.txt
+link a.txt docs/a-link
+ls --depth 1 docs
+cp docs copy
+ls --depth 1 copy
+du docs copy
+rm docs/a-link
+n
+rm --yes docs/a-link
+rm --yes copy

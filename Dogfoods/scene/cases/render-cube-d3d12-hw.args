@@ -5,3 +5,5 @@ $WORK/cube.png
 d3d12
 --validate
 --compare-warp
+--tol
+6

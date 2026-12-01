@@ -396,7 +396,7 @@ func (h *harness) runHosted(d *Dogfood, c *Case, s *Spec, rr *RunReport, cr *Cas
 		}
 		x := Subst{Cases: c.Dir, Work: work, Seed: seed}
 		if s.UsesTmp {
-			if x.Tmp, err = hostTmp(work); err != nil {
+			if x.Tmp, err = hostTmp(); err != nil {
 				cr.Status, cr.Reason = "fail", err.Error()
 				return
 			}

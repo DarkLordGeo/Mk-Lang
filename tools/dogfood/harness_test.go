@@ -157,8 +157,9 @@ func mkprof(recs ...Record) []byte {
 	return b.Bytes()
 }
 
-// TestReadProfile: the reader takes the version-1 .mkprof format
-// and refuses a bad magic and a truncated file.
+// TestReadProfile: the reader takes the version-1 .mkprof format (with or
+// without the optional trailing MKVP value-profile section) and refuses a bad
+// magic, a truncated file, and malformed or trailing VP bytes.
 func TestReadProfile(t *testing.T) {
 	in := []Record{{"mk.std.hash.Crc32", 4}, {"mk.std.core.str:Trim", 0}}
 	b := mkprof(in...)
@@ -171,6 +172,38 @@ func TestReadProfile(t *testing.T) {
 	}
 	if _, err := readProfile(append([]byte("MKPROF\x00\x02"), b[8:]...)); err == nil {
 		t.Error("a version-2 magic reads")
+	}
+	if _, err := readProfile(append(slices.Clone(b), 1, 2, 3)); err == nil {
+		t.Error("arbitrary trailing bytes read")
+	}
+
+	var vp bytes.Buffer
+	vp.WriteString(vpMagic)
+	binary.Write(&vp, binary.LittleEndian, uint32(1))    // vpRecCount
+	binary.Write(&vp, binary.LittleEndian, uint32(1))    // recIdx
+	binary.Write(&vp, binary.LittleEndian, uint32(1))    // numSites
+	binary.Write(&vp, binary.LittleEndian, uint32(0))    // siteID
+	binary.Write(&vp, binary.LittleEndian, uint64(12))   // total
+	binary.Write(&vp, binary.LittleEndian, uint32(2))    // numTgts
+	binary.Write(&vp, binary.LittleEndian, uint64(0x11)) // guid 0
+	binary.Write(&vp, binary.LittleEndian, uint64(7))    // count 0
+	binary.Write(&vp, binary.LittleEndian, uint64(0x22)) // guid 1
+	binary.Write(&vp, binary.LittleEndian, uint64(5))    // count 1
+
+	withVP := append(slices.Clone(b), vp.Bytes()...)
+	got, err = readProfile(withVP)
+	if err != nil || !slices.Equal(got, in) {
+		t.Fatalf("readProfile with MKVP: %v %v", got, err)
+	}
+	if _, err := readProfile(withVP[:len(withVP)-4]); err == nil {
+		t.Error("a truncated MKVP trailer reads")
+	}
+	if _, err := readProfile(append(slices.Clone(withVP), 0)); err == nil {
+		t.Error("trailing bytes after MKVP read")
+	}
+	badVPMagic := append(slices.Clone(b), []byte("MKVP\x00\x00\x00\x02")...)
+	if _, err := readProfile(badVPMagic); err == nil {
+		t.Error("a bad MKVP magic reads")
 	}
 }
 
@@ -485,10 +518,16 @@ func TestStaticRefsReachEveryKind(t *testing.T) {
 }
 
 // TestTargetsFileAndsKinds: a .targets file naming a target and a
-// profile runs the case on that target in that profile only.
+// profile runs the case on that target in that profile only, and symlink
+// gates Windows runs on host symbolic link privilege.
 func TestTargetsFileAndsKinds(t *testing.T) {
 	dir := t.TempDir()
-	write(t, dir, map[string]string{"c.targets": "x86_64-linux release\n", "c.out": ""})
+	write(t, dir, map[string]string{
+		"c.targets": "x86_64-linux release\n",
+		"c.out":     "",
+		"s.targets": "x86_64-windows x86_64-linux symlink\n",
+		"s.out":     "",
+	})
 	cases, err := loadCases(dir)
 	if err != nil {
 		t.Fatal(err)
@@ -501,6 +540,19 @@ func TestTargetsFileAndsKinds(t *testing.T) {
 		if err != nil || (s.Skip == "") != tc.runs {
 			t.Errorf("%s %s: skip %q, want runs %v (%v)", tc.target, tc.profile, s.Skip, tc.runs, err)
 		}
+	}
+	orig := probeSymlink
+	defer func() { probeSymlink = orig }()
+	probeSymlink = func() bool { return false }
+	if s, err := cases[1].resolve(targetWindows, "dev"); err != nil || s.Skip == "" {
+		t.Errorf("symlink case on Windows without privilege: skip=%q err=%v", s.Skip, err)
+	}
+	if s, err := cases[1].resolve(targetLinux, "dev"); err != nil || s.Skip != "" {
+		t.Errorf("symlink case on Linux: skip=%q err=%v", s.Skip, err)
+	}
+	probeSymlink = func() bool { return true }
+	if s, err := cases[1].resolve(targetWindows, "dev"); err != nil || s.Skip != "" {
+		t.Errorf("symlink case on Windows with privilege: skip=%q err=%v", s.Skip, err)
 	}
 }
 

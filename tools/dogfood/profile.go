@@ -20,8 +20,14 @@ import (
 	"strings"
 )
 
-// profMagic opens every version-1 profile.
-const profMagic = "MKPROF\x00\x01"
+const (
+	// profMagic opens every version-1 profile.
+	profMagic = "MKPROF\x00\x01"
+	// vpMagic opens the optional trailing indirect-call value-profile section.
+	vpMagic = "MKVP\x00\x00\x00\x01"
+	// maxProfCount bounds count-like fields of the format (2^24 each).
+	maxProfCount = 1 << 24
+)
 
 // Record is the part of a profile record cover needs.
 type Record struct {
@@ -29,14 +35,15 @@ type Record struct {
 	Entry uint64 // Counts[0]
 }
 
-// readProfile reads a .mkprof file's records.
+// readProfile reads a .mkprof file's records, validating any optional trailing
+// indirect-call value-profile section (MKVP).
 func readProfile(b []byte) ([]Record, error) {
 	if len(b) < 16 || string(b[:8]) != profMagic {
 		return nil, errors.New("not a version-1 .mkprof (bad magic)")
 	}
 	n := binary.LittleEndian.Uint64(b[8:])
 	b = b[16:]
-	if n > 1<<24 {
+	if n > maxProfCount {
 		return nil, fmt.Errorf("record count %d over 2^24", n)
 	}
 	out := make([]Record, 0, n)
@@ -52,7 +59,7 @@ func readProfile(b []byte) ([]Record, error) {
 		b = b[4+kl+16:]
 		c := int(binary.LittleEndian.Uint32(b))
 		b = b[4:]
-		if c > 1<<24 || len(b) < 8*c {
+		if c > maxProfCount || c > len(b)/8 {
 			return nil, fmt.Errorf("record %d (%s): counts truncated", i, key)
 		}
 		var entry uint64
@@ -63,9 +70,79 @@ func readProfile(b []byte) ([]Record, error) {
 		out = append(out, Record{Key: key, Entry: entry})
 	}
 	if len(b) != 0 {
-		return nil, fmt.Errorf("%d bytes after the last record", len(b))
+		if err := skipVP(b, n); err != nil {
+			return nil, err
+		}
 	}
 	return out, nil
+}
+
+// skipVP validates and consumes the optional trailing indirect-call value-profile
+// section written by std/rt after the counter records.
+func skipVP(b []byte, n uint64) error {
+	if b[0] != vpMagic[0] {
+		return fmt.Errorf("%d bytes after the last record", len(b))
+	}
+	if len(b) < len(vpMagic) {
+		return errors.New("truncated value-profile magic")
+	}
+	if string(b[:len(vpMagic)]) != vpMagic {
+		return errors.New("bad value-profile magic")
+	}
+	b = b[len(vpMagic):]
+	if len(b) < 4 {
+		return errors.New("truncated value-profile record count")
+	}
+	vpRecCount := binary.LittleEndian.Uint32(b)
+	b = b[4:]
+	if vpRecCount == 0 || uint64(vpRecCount) > n {
+		return fmt.Errorf("value-profile record count %d out of 1..%d", vpRecCount, n)
+	}
+	var prevRec uint32
+	for vi := uint32(0); vi < vpRecCount; vi++ {
+		if len(b) < 8 {
+			return fmt.Errorf("value-profile record %d truncated", vi)
+		}
+		recIdx := binary.LittleEndian.Uint32(b)
+		numSites := binary.LittleEndian.Uint32(b[4:])
+		b = b[8:]
+		if uint64(recIdx) >= n || (vi > 0 && recIdx <= prevRec) {
+			return fmt.Errorf("value-profile record index %d out of range or order", recIdx)
+		}
+		prevRec = recIdx
+		if numSites == 0 || numSites > maxProfCount {
+			return fmt.Errorf("record %d: value-profile site count %d out of 1..%d", recIdx, numSites, maxProfCount)
+		}
+		var prevSite uint32
+		for si := uint32(0); si < numSites; si++ {
+			if len(b) < 16 {
+				return fmt.Errorf("record %d: value-profile site %d truncated", recIdx, si)
+			}
+			siteID := binary.LittleEndian.Uint32(b)
+			numTgts := binary.LittleEndian.Uint32(b[12:])
+			b = b[16:]
+			if si > 0 && siteID <= prevSite {
+				return fmt.Errorf("record %d: value-profile site %d out of order or duplicated", recIdx, siteID)
+			}
+			prevSite = siteID
+			if numTgts > maxProfCount || int(numTgts) > len(b)/16 {
+				return fmt.Errorf("record %d: value-profile targets truncated or over %d", recIdx, maxProfCount)
+			}
+			var prevGUID uint64
+			for ti := uint32(0); ti < numTgts; ti++ {
+				guid := binary.LittleEndian.Uint64(b)
+				b = b[16:]
+				if ti > 0 && guid <= prevGUID {
+					return fmt.Errorf("record %d: value-profile target GUID %d out of order or duplicated", recIdx, guid)
+				}
+				prevGUID = guid
+			}
+		}
+	}
+	if len(b) != 0 {
+		return fmt.Errorf("%d bytes after value-profile section", len(b))
+	}
+	return nil
 }
 
 // FuncID names a std function as the library surface does: its module, its

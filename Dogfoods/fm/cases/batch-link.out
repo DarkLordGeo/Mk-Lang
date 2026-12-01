@@ -1,0 +1,26 @@
+> mkdir docs
+made docs
+> touch 2026-01-02T03:04:05Z docs/a.txt
+touched docs/a.txt at 2026-01-02 04:04:05 +01:00
+> link a.txt docs/a-link
+linked docs/a-link -> a.txt
+> ls --depth 1 docs
+.
+  a-link@ -> a.txt
+  a.txt  0
+> cp docs copy
+copied docs: 2 files, 1 directories, 0 bytes
+> ls --depth 1 copy
+.
+  a-link@ -> a.txt
+  a.txt  0
+> du docs copy
+0 bytes  2 files  1 dirs  docs
+0 bytes  2 files  1 dirs  copy
+> rm docs/a-link
+remove file docs/a-link? [y/N] 
+kept
+> rm --yes docs/a-link
+removed docs/a-link
+> rm --yes copy
+removed copy

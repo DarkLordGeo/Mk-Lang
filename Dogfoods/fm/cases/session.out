@@ -30,22 +30,22 @@ key d | confirm delete "docs"
 secret: type docs
 key y | ./archive:notes.txt#1/1  *.:archive/#1/1 -- deleted docs
 key tab | *./archive:notes.txt#1/1  .:archive/#1/1
-key l | confirm link "notes.txt"
-key y | *./archive:notes.txt#1/1  .:archive/#1/2 -- linked notes.txt
+key c | confirm copy "notes.txt"
+key y | *./archive:notes.txt#1/1  .:archive/#1/2 -- copied notes.txt: 1 files, 739 bytes
 key tab | ./archive:notes.txt#1/1  *.:archive/#1/2
-key end | ./archive:notes.txt#1/1  *.:notes.txt@#2/2
+key end | ./archive:notes.txt#1/1  *.:notes.txt#2/2
 key enter | pager "notes.txt" 1-19/31 "Notes for the file manager. This first paragraph is one long"
-key q | ./archive:notes.txt#1/1  *.:notes.txt@#2/2
+key q | ./archive:notes.txt#1/1  *.:notes.txt#2/2
 key ! | prompt shell ""
 paste 16 bytes | prompt shell "echo fm-shell-ok"
 shell started: echo fm-shell-ok
 shell ended: exit 0; press a key
 key enter | output "$ echo fm-shell-ok  (exit 0)" "fm-shell-ok"
-key q | ./archive:notes.txt#1/1  *.:notes.txt@#2/2 -- exit 0: fm-shell-ok
+key q | ./archive:notes.txt#1/1  *.:notes.txt#2/2 -- exit 0: fm-shell-ok
 key t | ./archive:notes.txt#1/1  *.:archive/#1/2 -- temporary directory
-mouse 0 at 3,34 | ./archive:notes.txt#1/1  *.:notes.txt@#2/2 -- temporary directory
+mouse 0 at 3,34 | ./archive:notes.txt#1/1  *.:notes.txt#2/2 -- temporary directory
 mouse 64 at 3,34 | ./archive:notes.txt#1/1  *.:archive/#1/2 -- temporary directory
 focus out | ./archive:notes.txt#1/1  *.:archive/#1/2 -- temporary directory
 focus in | ./archive:notes.txt#1/1  *.:archive/#1/2 -- temporary directory
-key s | ./archive:notes.txt#1/1  *.:archive/#1/2 -- sizes: left 1 files, 739 bytes; right 2 files, 739 bytes
+key s | ./archive:notes.txt#1/1  *.:archive/#1/2 -- sizes: left 1 files, 739 bytes; right 2 files, 1478 bytes
 key q | ./archive:notes.txt#1/1  *.:archive/#1/2

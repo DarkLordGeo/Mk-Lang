@@ -1,8 +1,8 @@
 # A scripted session: the pager and a resize; copy, a refused copy and a
 # copied tree; a directory made by a paste into the prompt; the same
 # directory in both panes; a move; a tree deleted with its name typed
-# again; a link made and opened; a shell command on a pseudo-terminal; the
-# temporary directory; the mouse and focus; sizes; quit.
+# again; a shell command on a pseudo-terminal; the temporary directory;
+# the mouse and focus; sizes; quit.
 # A paste waits 200 ms after the line before it: DEFECT DF-fm-02.
 size 80 24
 expect 1
@@ -67,7 +67,7 @@ keys docs\r
 expect 31
 key tab
 expect 32
-keys l
+keys c
 expect 33
 keys y
 expect 34

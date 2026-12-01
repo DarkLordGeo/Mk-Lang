@@ -1,0 +1,8 @@
+start | *.:docs/#1/3  .:-#0/0
+key down | *.:notes.txt#2/3  .:-#0/0
+key l | confirm link "notes.txt"
+key y | *.:notes.txt#2/3  .:notes.txt@#1/1 -- linked notes.txt
+key tab | .:notes.txt#2/3  *.:notes.txt@#1/1
+key enter | pager "notes.txt" 1-23/29 "Notes for the file manager. This first paragraph is one long line, so the pager"
+key q | .:notes.txt#2/3  *.:notes.txt@#1/1
+key q | .:notes.txt#2/3  *.:notes.txt@#1/1

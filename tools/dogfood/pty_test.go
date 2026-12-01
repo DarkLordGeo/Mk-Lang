@@ -293,7 +293,7 @@ func TestPtyEndToEnd(t *testing.T) {
 		t.Errorf("raw (keys, a paste and a resize in raw mode): %+v", c)
 	}
 	// The failed run keeps its scratch; the case's working directory
-	// is there, and its {tmp} directory beside it is gone.
+	// is there, and no .tmp directory is left beside it.
 	runs, _ := filepath.Glob(filepath.Join(work, "dogfood", "runs", "run-*"))
 	if len(runs) != 1 {
 		t.Fatalf("the failed run's scratch: %q, want one", runs)
@@ -304,6 +304,14 @@ func TestPtyEndToEnd(t *testing.T) {
 	}
 	if _, err := os.Stat(caseDir + ".tmp"); !os.IsNotExist(err) {
 		t.Errorf("the scratch case's {tmp} directory is still there (%v)", err)
+	}
+	tmpDir, err := hostTmp()
+	if err != nil {
+		t.Fatalf("hostTmp: %v", err)
+	}
+	defer os.RemoveAll(tmpDir)
+	if len(tmpDir) >= 80 {
+		t.Errorf("hostTmp path %q (%d bytes) is too long for Unix sockets", tmpDir, len(tmpDir))
 	}
 	// ptyrun alone, with a program that never exits after the
 	// script: killed when --limit passes.

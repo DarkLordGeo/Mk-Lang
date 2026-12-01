@@ -10,9 +10,9 @@
 // on proc.Pty and proc.Spawn), which types the script into a
 // pseudo-terminal and prints one status line; the case is judged on the
 // exit code and on $WORK/transcript, never on the terminal's bytes. {tmp}
-// is a fresh directory beside the working one on Windows, and under the
-// distribution's /tmp on Linux (the exec-jobs child makes it, sets
-// MK_LINUX_TMP and removes it).
+// is a fresh short directory under the host's temp directory on Windows (so
+// Unix sockets fit sun_path), and under the distribution's /tmp on Linux
+// (the exec-jobs child makes it, sets MK_LINUX_TMP and removes it).
 
 package main
 
@@ -26,6 +26,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -146,13 +147,30 @@ func ptyResult(r result, work string) result {
 var signalNumbers = map[string]int{"Hangup": 1, "Interrupt": 2, "Terminate": 15}
 
 // hostTmp makes the empty scratch directory of one run of a case on the
-// host: <work>.tmp, beside the working directory (the case's {tmp}).
-func hostTmp(work string) (string, error) {
-	d := work + ".tmp"
-	if err := os.RemoveAll(d); err != nil {
-		return "", err
-	}
-	return d, os.MkdirAll(d, 0o755)
+// host under os.TempDir() so Unix-domain socket paths stay under sun_path's
+// 108-byte limit even when $MK_WORK is nested in a worktree.
+func hostTmp() (string, error) {
+	return os.MkdirTemp("", "mkd-*")
+}
+
+var (
+	symlinkOnce  sync.Once
+	symlinkOK    bool
+	probeSymlink = hostCanSymlink
+)
+
+// hostCanSymlink reports whether this process can create symbolic links in the
+// host temp directory (Windows requires Developer Mode or elevation).
+func hostCanSymlink() bool {
+	symlinkOnce.Do(func() {
+		d, err := os.MkdirTemp("", "mk-sym-*")
+		if err != nil {
+			return
+		}
+		defer os.RemoveAll(d)
+		symlinkOK = os.Symlink("target", filepath.Join(d, "link")) == nil
+	})
+	return symlinkOK
 }
 
 // linuxTmpRoot is the directory under the distribution's /tmp that holds

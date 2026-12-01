@@ -1,0 +1,16 @@
+# Link a file in the other pane and open the link in the pager.
+size 80 24
+expect 1
+key down
+expect 2
+keys l
+expect 3
+keys y
+expect 4
+key tab
+expect 5
+key enter
+expect 6
+keys q
+expect 7
+keys q
