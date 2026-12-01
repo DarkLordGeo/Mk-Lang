@@ -11171,6 +11171,18 @@ body m.Longest generics=0 params=2 {
   let _0: str // return
   let _1: str // param 1 a
   let _2: str // param 2 b
+  let _3: str // temp
+  bb0:
+    _3 = call m.PrivLongest(copy _1, copy _2) -> bb1
+  bb1:
+    _0 = copy _3
+    scope_end _3
+    return normal
+}
+body m.PrivLongest generics=0 params=2 {
+  let _0: str // return
+  let _1: str // param 1 a
+  let _2: str // param 2 b
   let _3: int // temp
   let _4: int // temp
   let _5: bool // temp
