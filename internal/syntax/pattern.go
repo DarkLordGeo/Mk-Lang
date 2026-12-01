@@ -7,9 +7,9 @@
 // patterns lo..hi (half-open, an end may be open) with the "..=" habit
 // E1220, and the destructure conversions recordPatOf and patternOf.
 //
-// How: an alternative may not bind, so checkAltBinds rejects a bare field
-// name anywhere inside one. A destructure's cover value is turned into a
-// pattern node by node, keeping its NodeIDs.
+// How: or-patterns parse into AltPattern nodes whose bindings are checked
+// for cross-alternative agreement later. A destructure's cover value is
+// turned into a pattern node by node, keeping its NodeIDs.
 
 package syntax
 
@@ -38,49 +38,7 @@ func (p *parser) parsePattern() ast.Pattern {
 		n.Alts = append(n.Alts, p.parseAlt())
 	}
 	p.finish(n, &n.Base)
-	for _, a := range n.Alts {
-		if p.checkAltBinds(a) {
-			break
-		}
-	}
 	return n
-}
-
-// checkAltBinds reports a field written as a bare name anywhere inside an
-// alternative: it would bind. The search goes through field
-// sub-patterns, some/ok/err and nested alternatives, so `.A(x: .C(y)) | .B`
-// is caught as well as `.A(x) | .B(x)`. It reports once and returns true
-// when it did.
-func (p *parser) checkAltBinds(a ast.Pattern) bool {
-	var fields []*ast.PatField
-	switch x := a.(type) {
-	case *ast.VariantPattern:
-		fields = x.Fields
-	case *ast.PathPattern:
-		fields = x.Fields
-	case *ast.SomePattern:
-		return x.Pat != nil && p.checkAltBinds(x.Pat)
-	case *ast.OkPattern:
-		return x.Pat != nil && p.checkAltBinds(x.Pat)
-	case *ast.ErrPattern:
-		return x.Pat != nil && p.checkAltBinds(x.Pat)
-	case *ast.AltPattern:
-		for _, b := range x.Alts {
-			if p.checkAltBinds(b) {
-				return true
-			}
-		}
-	}
-	for _, f := range fields {
-		if f.Pat == nil {
-			p.syntaxErr(f.Sp, "alternatives bind nothing")
-			return true
-		}
-		if p.checkAltBinds(f.Pat) {
-			return true
-		}
-	}
-	return false
 }
 
 // parseAlt reads one Alt.
@@ -571,7 +529,6 @@ func (p *parser) patternOf(x ast.Expr, owner ast.NodeID) ast.Pattern {
 			}
 			n.Alts = append(n.Alts, p.patternOf(y.Y, 0))
 			p.adopt(n, &n.Base, y.Sp)
-			p.checkAltBinds(n) // as parsePattern does
 			return n
 		}
 	}

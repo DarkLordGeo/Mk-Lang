@@ -546,6 +546,22 @@ func TestFormatMutViewStruct(t *testing.T) {
 	}
 }
 
+func TestFormatMultiMatchOrBindsAndGuards(t *testing.T) {
+	in := "F(a: E, b: E, var c: E): int {\n    match a , b {\n        .Move(dx)|.Jump(dx),.Int(y)  if  dx+y>0&&!false {\n            return dx\n        }\n        _ , _ if  -1 < 0 {\n            return 0\n        }\n        _,_ {\n            return 1\n        }\n    }\n    match a,\n    b {\n        .Move(dx),\n        .Wait if dx > 0 {\n            return dx\n        }\n        _, _ {\n            return 0\n        }\n    }\n}\n"
+	want := "F(a: E, b: E, var c: E): int {\n    match a, b {\n        .Move(dx) | .Jump(dx), .Int(y) if dx + y > 0 && !false {\n            return dx\n        }\n        _, _ if -1 < 0 {\n            return 0\n        }\n        _, _ {\n            return 1\n        }\n    }\n    match a,\n        b {\n        .Move(dx),\n            .Wait if dx > 0 {\n            return dx\n        }\n        _, _ {\n            return 0\n        }\n    }\n}\n"
+	got, err := Source("t.mk", []byte(in))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != want {
+		t.Fatalf("got:\n%s\nwant:\n%s", got, want)
+	}
+	again, err := Source("t.mk", got)
+	if err != nil || string(again) != string(got) {
+		t.Fatalf("not idempotent: %v\n%s", err, again)
+	}
+}
+
 // docFiles lists the Markdown files under dir, doc/std's pages included, as
 // paths relative to dir with '/', in byte order: "reference.md",
 // "std/fs.md".

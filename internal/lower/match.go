@@ -23,13 +23,51 @@ import (
 )
 
 func (bl *builder) matchStmt(s *ast.MatchStmt) {
-	if call, c, ok := bl.fallibleCall(s.X); ok {
-		bl.matchCall(s, call, c)
+	scruts := s.AllScrutinees()
+	if len(scruts) == 1 {
+		if call, c, ok := bl.fallibleCall(scruts[0]); ok {
+			bl.matchCall(s, call, c)
+			return
+		}
+	}
+	places := make([]mir.Place, len(scruts))
+	modes := make([]BindMode, len(scruts))
+	for i, sx := range scruts {
+		places[i], modes[i] = bl.scrutineePlace(sx)
+	}
+	if len(places) == 1 && bl.tab.Kind(bl.b.PlaceType(places[0])) == types.KErrorUnion {
+		bl.matchUnion(s, places[0], modes[0])
 		return
+	}
+	join := bl.newBlock()
+	reached := bl.arms(s.Arms, places, modes, join, func(a *ast.Arm) []ast.Pattern { return a.AllPats() })
+	bl.continueAt(join, reached)
+}
+
+func (bl *builder) scrutineePlace(sx ast.Expr) (mir.Place, BindMode) {
+	if call, c, ok := bl.fallibleCall(sx); ok {
+		ut := bl.typeOf(sx)
+		res := bl.newTemp(ut, sx.Span())
+		e := bl.newTemp(bl.tab.ErrorSetType(c.Errors), sx.Span())
+		eb, join := bl.newBlock(), bl.newBlock()
+		dest := bl.emitCall(call, c, &errEdge{kind: mir.EdgeMatch, block: eb, err: e}, mir.NoLocal)
+		if bl.open() {
+			ops := bl.b.AddOperands()
+			if bl.tab.Get(ut).Elem != types.Void {
+				ops = bl.b.AddOperands(bl.valueOf(dest, true, sx.Span()))
+			}
+			bl.assign(bl.b.Place(res), mir.Rvalue{Kind: mir.RvAggregate, Agg: mir.AggOk, Ops: ops, Type: ut}, sx.Span())
+			bl.gotoBlock(join, sx.Span())
+		}
+		bl.cur = eb
+		bl.assign(bl.b.Place(res), mir.Rvalue{Kind: mir.RvAggregate, Agg: mir.AggErr, Ops: bl.b.AddOperands(bl.valueOfTemp(e, sx.Span())), Type: ut}, sx.Span())
+		bl.gotoBlock(join, sx.Span())
+		bl.cur = join
+		return bl.b.Place(res), ByValue
 	}
 	var p mir.Place
 	mode := ByValue
-	x := unparen(s.X)
+	x := unparen(sx)
 	if u, ok := x.(*ast.UnaryExpr); ok && (u.Op == ast.TokAmp || u.Op == ast.TokMut) {
 		mode = ByShared
 		if u.Op == ast.TokMut {
@@ -66,20 +104,14 @@ func (bl *builder) matchStmt(s *ast.MatchStmt) {
 	} else {
 		p = bl.tempOf(x)
 	}
-	if bl.tab.Kind(bl.b.PlaceType(p)) == types.KErrorUnion {
-		bl.matchUnion(s, p, mode)
-		return
-	}
-	join := bl.newBlock()
-	reached := bl.arms(s.Arms, p, mode, join, func(a *ast.Arm) ast.Pattern { return a.Pat })
-	bl.continueAt(join, reached)
+	return p, mode
 }
 
 // matchUnion is match e { ok(v) { } err(x) { } } on an E!T place (a
 // parameter or local holding one, which check accepts): the discriminant
 // (0 for ok) picks the ok arms, on the SelOk payload, or the err arms, on
 // the SelErr error-set value; any other arm is in both groups, as matchCall
-// does for a call. It was an ICE ("pattern *ast.OkPattern in a match").
+// does for a call.
 func (bl *builder) matchUnion(s *ast.MatchStmt, p mir.Place, mode BindMode) {
 	at := s.Span()
 	oks, okPat := bl.unionArms(s.Arms, POk)
@@ -89,13 +121,13 @@ func (bl *builder) matchUnion(s *ast.MatchStmt, p mir.Place, mode BindMode) {
 	reached := false
 	bl.cur = okB
 	if len(oks) > 0 {
-		reached = bl.arms(oks, bl.okPayload(p), mode, join, okPat) || reached
+		reached = bl.arms(oks, []mir.Place{bl.okPayload(p)}, []BindMode{mode}, join, func(a *ast.Arm) []ast.Pattern { return []ast.Pattern{okPat(a)} }) || reached
 	} else {
 		bl.term(mir.Terminator{Kind: mir.TermUnreachable}, at)
 	}
 	bl.cur = errB
 	if len(errs) > 0 {
-		reached = bl.arms(errs, bl.errPayload(p), mode, join, errPat) || reached
+		reached = bl.arms(errs, []mir.Place{bl.errPayload(p)}, []BindMode{mode}, join, func(a *ast.Arm) []ast.Pattern { return []ast.Pattern{errPat(a)} }) || reached
 	} else {
 		bl.term(mir.Terminator{Kind: mir.TermUnreachable}, at)
 	}
@@ -122,20 +154,96 @@ func (bl *builder) errPayload(p mir.Place) mir.Place {
 	return bl.extend(p, mir.Projection{Kind: mir.ProjDowncast, Sel: mir.SelErr, Type: bl.tab.ErrorSetType(bl.tab.Get(bl.b.PlaceType(p)).Errors)})
 }
 
-// arms compiles the arms from the current block: a decision tree whose
-// leaves jump to one entry block per arm, which declares the arm's bindings
-// from their static places; past the size guard, each arm tested in order,
-// the last failure unreachable (check proved exhaustiveness, E0306).
-func (bl *builder) arms(arms []*ast.Arm, p mir.Place, mode BindMode, join mir.BlockID, pat func(*ast.Arm) ast.Pattern) bool {
+type armLocalSlot struct {
+	locals []mir.LocalID
+	canon  map[ast.NodeID]mir.LocalID
+}
+
+// preallocArmLocals allocates one shared MIR user local per distinct canonical
+// pattern binding node across pats so AltPattern alternatives and arm body
+// resolve to the exact same LocalID.
+func (bl *builder) preallocArmLocals(pats []ast.Pattern) armLocalSlot {
+	var out armLocalSlot
+	for _, q := range pats {
+		ast.Inspect(q, func(n ast.Node) bool {
+			var id *ast.Ident
+			switch n := n.(type) {
+			case *ast.NamePattern:
+				if bl.in.Pattern(n.ID()).Kind == PBind {
+					id = bindingIdent(bl, n)
+				}
+			case *ast.PatField:
+				if n.Pat == nil {
+					id = n.Name
+				}
+			}
+			if id == nil {
+				return n != nil
+			}
+			bd := bl.in.Binding(id.ID())
+			if !bd.OK {
+				return true
+			}
+			key := bd.Node
+			if key == ast.NoNode {
+				key = id.ID()
+			}
+			if _, ok := out.canon[key]; ok {
+				bl.bindLocal(id, out.canon[key])
+				return true
+			}
+			if out.canon == nil {
+				out.canon = map[ast.NodeID]mir.LocalID{}
+			}
+			l := bl.b.AddLocal(mir.Local{Type: bd.Type, Kind: mir.LocalUser, Name: id.Name, Var: bd.Var, Loop: mir.NoLoop, Span: bl.span(id.Span())})
+			out.canon[key] = l
+			out.locals = append(out.locals, l)
+			if int(key)-int(bl.nodeBase) >= 0 && int(key)-int(bl.nodeBase) < len(bl.locals) {
+				bl.locals[int(key)-int(bl.nodeBase)] = l
+			}
+			bl.bindLocal(id, l)
+			return true
+		})
+	}
+	return out
+}
+
+func (bl *builder) openArmScope(slot armLocalSlot) {
+	bl.openScope(scopePlain)
+	if len(slot.locals) > 0 {
+		s := &bl.scopes[len(bl.scopes)-1]
+		s.locals = append(s.locals, slot.locals...)
+		s.userEpoch += uint32(len(slot.locals))
+	}
+}
+
+// arms compiles the arms from the current block: a multi-column decision
+// tree whose leaves jump to one entry block per arm (binding alt patterns on
+// the leaf edge when present); past the size guard or unsupported heads, each
+// arm is tested in source order with optional guard backtracking.
+func (bl *builder) arms(arms []*ast.Arm, places []mir.Place, modes []BindMode, join mir.BlockID, patsFn func(*ast.Arm) []ast.Pattern) bool {
 	reached := false
-	if entries, ok := bl.decisionTree(arms, p, pat); ok {
+	slots := make([]armLocalSlot, len(arms))
+	haveSlot := make([]bool, len(arms))
+	armAt := func(i int) map[ast.NodeID]mir.LocalID {
+		if !haveSlot[i] {
+			slots[i] = bl.preallocArmLocals(patsFn(arms[i]))
+			haveSlot[i] = true
+		}
+		return slots[i].canon
+	}
+	if entries, armHasAlt, ok := bl.decisionTree(arms, places, modes, patsFn, armAt); ok {
 		for i, a := range arms {
 			if entries[i] == mir.NoBlock {
 				continue
 			}
 			bl.cur = entries[i]
-			bl.openScope(scopePlain)
-			bl.bindPat(pat(a), p, mode)
+			if armHasAlt[i] {
+				bl.openArmScope(slots[i])
+			} else {
+				bl.openScope(scopePlain)
+				bl.bindPatList(patsFn(a), places, modes)
+			}
 			bl.armStmts(a.Body)
 			bl.closeScope(closeBrace(a.Body))
 			reached = bl.joinTo(join, a.Span()) || reached
@@ -147,26 +255,223 @@ func (bl *builder) arms(arms []*ast.Arm, p mir.Place, mode BindMode, join mir.Bl
 			break
 		}
 		next := bl.newBlock()
-		q := pat(a)
-		if alts := bl.flatAlts(q); alts != nil && mode == ByValue {
-			// The arm has matched where one of its alternatives has: each
-			// takes p apart there, as it would alone, before they join.
-			bl.altTests(alts, p, next, q.Span(), func(x ast.Pattern) { bl.takeAlts([]ast.Pattern{x}, p) })
-			bl.openScope(scopePlain)
-		} else {
-			bl.test(q, p, next)
-			bl.openScope(scopePlain)
-			bl.bindPat(q, p, mode)
+		pats := patsFn(a)
+		altPicks := bl.collectAltPicks(pats, modes)
+		failTarget := next
+		var pickTemps []mir.LocalID
+		if len(altPicks.order) > 0 {
+			bl.pushFrame(a.Span())
+			for _, ap := range altPicks.order {
+				pLoc := bl.newTemp(types.U64, ap.Span())
+				bl.assign(bl.b.Place(pLoc), use(mir.Imm(types.U64, 0)), ap.Span())
+				altPicks.m[ap.ID()] = pLoc
+			}
+			bl.altPicks = altPicks.m
+			failTarget = bl.newBlock()
 		}
-		bl.armStmts(a.Body)
-		bl.closeScope(closeBrace(a.Body))
-		reached = bl.joinTo(join, a.Span()) || reached
+		for j, q := range pats {
+			if q != nil && j < len(places) {
+				bl.test(q, places[j], failTarget)
+			}
+		}
+		if bl.open() && a.Guard != nil {
+			passBlk := bl.newBlock()
+			bl.evalGuard(a.Guard, pats, places, modes, nil, passBlk, failTarget)
+			bl.cur = passBlk
+		}
+		if len(altPicks.order) > 0 {
+			pickTemps = bl.dropFrame()
+		}
+		if bl.open() {
+			slot := bl.preallocArmLocals(pats)
+			bl.armCanonLocals = slot.canon
+			bl.bindPatList(pats, places, modes)
+			bl.armCanonLocals = nil
+			for k := len(pickTemps) - 1; k >= 0; k-- {
+				bl.scopeEnd(pickTemps[k], a.Span())
+			}
+			bl.altPicks = nil
+			bl.openArmScope(slot)
+			bl.armStmts(a.Body)
+			bl.closeScope(closeBrace(a.Body))
+			reached = bl.joinTo(join, a.Span()) || reached
+		}
+		bl.altPicks = nil
+		if len(altPicks.order) > 0 {
+			bl.cur = failTarget
+			for k := len(pickTemps) - 1; k >= 0; k-- {
+				bl.scopeEnd(pickTemps[k], a.Span())
+			}
+			bl.gotoBlock(next, a.Span())
+		}
 		bl.cur = next
 	}
 	if bl.open() {
 		bl.term(mir.Terminator{Kind: mir.TermUnreachable}, arms[len(arms)-1].Span())
 	}
 	return reached
+}
+
+type altPickSet struct {
+	order []*ast.AltPattern
+	m     map[ast.NodeID]mir.LocalID
+}
+
+func (bl *builder) collectAltPicks(pats []ast.Pattern, modes []BindMode) altPickSet {
+	var out altPickSet
+	for j, q := range pats {
+		if q == nil {
+			continue
+		}
+		byVal := j < len(modes) && modes[j] == ByValue
+		ast.Inspect(q, func(n ast.Node) bool {
+			ap, ok := n.(*ast.AltPattern)
+			if !ok || bl.in.Pattern(ap.ID()).Kind != PAlt {
+				return n != nil
+			}
+			if _, seen := out.m[ap.ID()]; !seen && bl.altNeedsPick(ap, byVal) {
+				if out.m == nil {
+					out.m = map[ast.NodeID]mir.LocalID{}
+				}
+				out.m[ap.ID()] = mir.NoLocal
+				out.order = append(out.order, ap)
+			}
+			return true
+		})
+	}
+	return out
+}
+
+func (bl *builder) altNeedsPick(ap *ast.AltPattern, byVal bool) bool {
+	need := false
+	ast.Inspect(ap, func(n ast.Node) bool {
+		if need {
+			return false
+		}
+		switch x := n.(type) {
+		case *ast.NamePattern:
+			if bl.in.Pattern(x.ID()).Kind == PBind {
+				need = true
+				return false
+			}
+		case *ast.PatField:
+			if x.Pat == nil {
+				need = true
+				return false
+			}
+		default:
+			if byVal {
+				if p, ok := n.(ast.Pattern); ok && bl.in.Pattern(p.ID()).Kind == PStruct {
+					need = true
+					return false
+				}
+			}
+		}
+		return n != nil
+	})
+	return need
+}
+
+func (bl *builder) bindPatList(pats []ast.Pattern, places []mir.Place, modes []BindMode) {
+	for i, q := range pats {
+		if q != nil && i < len(places) {
+			bl.bindPat(q, places[i], modes[i])
+		}
+	}
+}
+
+func (bl *builder) bindGuardTo(id *ast.Ident, p mir.Place, _ BindMode, at source.Span) {
+	bd := bl.in.Binding(id.ID())
+	if !bd.OK {
+		return
+	}
+	key := bd.Node
+	if key == ast.NoNode {
+		key = id.ID()
+	}
+	g, ok := bl.guardTemps[key]
+	if !ok {
+		return
+	}
+	bl.assign(bl.b.Place(g), mir.Rvalue{Kind: mir.RvRef, Borrow: mir.Shared, Place: p, Type: bl.b.Locals[g].Type}, at)
+}
+
+func (bl *builder) evalGuard(guard ast.Expr, pats []ast.Pattern, places []mir.Place, modes []BindMode, altChoice map[ast.NodeID]int, pass, fail mir.BlockID) {
+	at := guard.Span()
+	condTmp := bl.newTemp(types.Bool, at)
+	bl.pushFrame(at)
+	guardTemps := map[ast.NodeID]mir.LocalID{}
+	guardPlaces := map[ast.NodeID]mir.Place{}
+	for j, q := range pats {
+		if q == nil || j >= len(modes) {
+			continue
+		}
+		mode := modes[j]
+		ast.Inspect(q, func(n ast.Node) bool {
+			var id *ast.Ident
+			switch n := n.(type) {
+			case *ast.NamePattern:
+				if bl.in.Pattern(n.ID()).Kind == PBind {
+					id = bindingIdent(bl, n)
+				}
+			case *ast.PatField:
+				if n.Pat == nil {
+					id = n.Name
+				}
+			}
+			if id == nil {
+				return n != nil
+			}
+			bd := bl.in.Binding(id.ID())
+			if !bd.OK {
+				return true
+			}
+			key := bd.Node
+			if key == ast.NoNode {
+				key = id.ID()
+			}
+			if _, seen := guardTemps[key]; seen {
+				return true
+			}
+			var refT types.TypeID
+			switch mode {
+			case ByValue:
+				refT = bl.tab.Ref(bd.Type)
+			case ByShared:
+				refT = bd.Type
+			case ByMut:
+				refT = bl.tab.Ref(bl.tab.Get(bd.Type).Elem)
+			}
+			g := bl.newTemp(refT, id.Span())
+			guardTemps[key] = g
+			if mode == ByValue {
+				guardPlaces[key] = bl.deref(bl.b.Place(g), id.Span())
+			} else {
+				guardPlaces[key] = bl.b.Place(g)
+			}
+			return true
+		})
+	}
+	savedAltChoice := bl.altChoice
+	bl.guardBindMode = true
+	bl.guardTemps = guardTemps
+	bl.altChoice = altChoice
+	bl.bindPatList(pats, places, modes)
+	bl.altChoice = savedAltChoice
+	bl.guardTemps = nil
+	bl.guardBindMode = false
+
+	savedGuardPlaces := bl.guardPlaces
+	bl.guardPlaces = guardPlaces
+	condOp := bl.operand(guard)
+	bl.guardPlaces = savedGuardPlaces
+	if bl.open() {
+		bl.assign(bl.b.Place(condTmp), use(condOp), at)
+	}
+	bl.popFrame()
+	if bl.open() {
+		bl.boolSwitch(mir.Copy(bl.b.Place(condTmp)), pass, fail, at)
+	}
 }
 
 // test emits the tests of pattern q against place p: control continues in
@@ -234,7 +539,12 @@ func (bl *builder) test(q ast.Pattern, p mir.Place, fail mir.BlockID) {
 			}
 		}
 	case PAlt:
-		bl.altTests(q.(*ast.AltPattern).Alts, p, fail, at, nil)
+		ap := q.(*ast.AltPattern)
+		pick := mir.NoLocal
+		if bl.altPicks != nil {
+			pick = bl.altPicks[ap.ID()]
+		}
+		bl.altTests(ap.Alts, p, fail, at, pick)
 	default:
 		source.ICEf(at, "lower: pattern %T (kind %d) in a match", q, pk.Kind)
 	}
@@ -242,9 +552,8 @@ func (bl *builder) test(q ast.Pattern, p mir.Place, fail mir.BlockID) {
 
 // altTests tests the alternatives alts against p in order: control
 // continues in the current block when one matches, and goes to fail when
-// none does. on, when set, runs on each alternative's own success edge,
-// before the edges join.
-func (bl *builder) altTests(alts []ast.Pattern, p mir.Place, fail mir.BlockID, at source.Span, on func(ast.Pattern)) {
+// none does. pick, when valid, records which alternative matched.
+func (bl *builder) altTests(alts []ast.Pattern, p mir.Place, fail mir.BlockID, at source.Span, pick mir.LocalID) {
 	ok := bl.newBlock()
 	for i, a := range alts {
 		nf := fail
@@ -252,8 +561,8 @@ func (bl *builder) altTests(alts []ast.Pattern, p mir.Place, fail mir.BlockID, a
 			nf = bl.newBlock()
 		}
 		bl.test(a, p, nf)
-		if on != nil {
-			on(a)
+		if pick != mir.NoLocal {
+			bl.assign(bl.b.Place(pick), use(mir.Imm(types.U64, uint64(i))), at)
 		}
 		bl.gotoBlock(ok, at)
 		bl.cur = nf
@@ -532,14 +841,43 @@ func (bl *builder) bindPat(q ast.Pattern, p mir.Place, mode BindMode) {
 			}
 			bl.bindPat(f.Pat, fp, mode)
 		}
-		if mode == ByValue {
+		if mode == ByValue && !bl.guardBindMode {
 			bl.takeWhole(p, q.Span())
 		}
 	case PAlt:
-		if mode == ByValue {
-			bl.takeAlts(q.(*ast.AltPattern).Alts, p)
+		ap := q.(*ast.AltPattern)
+		if pick, ok := bl.altChoice[ap.ID()]; ok {
+			bl.bindPat(ap.Alts[pick], p, mode)
+		} else if pickLoc, ok := bl.altPicks[ap.ID()]; ok {
+			bl.switchBindPat(pickLoc, ap.Alts, p, mode)
+		} else if mode == ByValue && !bl.guardBindMode {
+			bl.takeAlts(ap.Alts, p)
 		}
 	}
+}
+
+func (bl *builder) switchBindPat(pick mir.LocalID, alts []ast.Pattern, p mir.Place, mode BindMode) {
+	if len(alts) == 1 {
+		bl.bindPat(alts[0], p, mode)
+		return
+	}
+	join := bl.newBlock()
+	blocks := make([]mir.BlockID, len(alts))
+	cases := make([]mir.SwitchCase, len(alts)-1)
+	at := alts[0].Span()
+	for i := range alts {
+		blocks[i] = bl.newBlock()
+		if i < len(alts)-1 {
+			cases[i] = mir.SwitchCase{Value: uint64(i), Target: blocks[i]}
+		}
+	}
+	bl.switchOn(mir.Copy(bl.b.Place(pick)), cases, blocks[len(alts)-1], at)
+	for i, alt := range alts {
+		bl.cur = blocks[i]
+		bl.bindPat(alt, p, mode)
+		bl.gotoBlock(join, at)
+	}
+	bl.cur = join
 }
 
 // takeAlts takes p apart as each alternative would alone, when every
@@ -704,13 +1042,13 @@ func (bl *builder) matchCall(s *ast.MatchStmt, call *ast.CallExpr, c Call) {
 	join := bl.newBlock()
 	reached := false
 	if bl.open() && len(oks) > 0 {
-		reached = bl.arms(oks, dest, ByValue, join, okPat) || reached
+		reached = bl.arms(oks, []mir.Place{dest}, []BindMode{ByValue}, join, func(a *ast.Arm) []ast.Pattern { return []ast.Pattern{okPat(a)} }) || reached
 	} else if bl.open() {
 		bl.term(mir.Terminator{Kind: mir.TermUnreachable}, s.Span())
 	}
 	bl.cur = eb
 	if len(errs) > 0 {
-		reached = bl.arms(errs, bl.b.Place(e), ByValue, join, errPat) || reached
+		reached = bl.arms(errs, []mir.Place{bl.b.Place(e)}, []BindMode{ByValue}, join, func(a *ast.Arm) []ast.Pattern { return []ast.Pattern{errPat(a)} }) || reached
 	} else {
 		bl.term(mir.Terminator{Kind: mir.TermUnreachable}, s.Span())
 	}

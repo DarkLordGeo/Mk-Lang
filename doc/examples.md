@@ -683,7 +683,7 @@ Sign(x: i8): int {
 }
 ```
 
-Ranges may overlap: an arm takes only the values the arms before it did not, and an arm that gets none is not an error. Patterns take no guards, so a condition is an `if` inside the arm.
+Ranges may overlap: an arm takes only the values the arms before it did not, and an arm that gets none is not an error.
 
 ```mk
 // verdict: ok

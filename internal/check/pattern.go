@@ -29,34 +29,48 @@ import (
 // arm does (an inexhaustive one is E0306).
 func (u *unit) matchStmt(s *ast.MatchStmt) bool { return u.matchStmtV(s, nil) }
 
+type patBind struct {
+	id   *ast.Ident
+	lid  LocalID
+	typ  types.TypeID
+	mode ast.RefMode
+}
+
 // matchStmtV checks a match as a statement (v nil) or as a value construct
 // whose arms go through valueArm.
 func (u *unit) matchStmtV(s *ast.MatchStmt, v *valueCtx) bool {
-	mode := ast.ByCopy
-	x := s.X
-	if un, ok := x.(*ast.UnaryExpr); ok && (un.Op == ast.TokAmp || un.Op == ast.TokMut) {
-		mode = ast.ByRef
-		if un.Op == ast.TokMut {
-			mode = ast.ByMutRef
-		}
-		x = un.X
-	}
-	t := u.expr(x, types.NoType)
-	if t != types.Poison && mode == ast.ByMutRef {
-		u.constMutation(x, "borrowed mut")
-	}
-	if x != s.X {
-		u.setType(s.X, types.Poison)
-	}
-	if v, n := u.deref(t); n > 0 {
-		if mode == ast.ByCopy {
+	scruts := s.AllScrutinees()
+	ts := make([]types.TypeID, len(scruts))
+	modes := make([]ast.RefMode, len(scruts))
+	for i, sx := range scruts {
+		mode := ast.ByCopy
+		x := sx
+		if un, ok := x.(*ast.UnaryExpr); ok && (un.Op == ast.TokAmp || un.Op == ast.TokMut) {
 			mode = ast.ByRef
-			if u.tab.Kind(t) == types.KMut {
+			if un.Op == ast.TokMut {
 				mode = ast.ByMutRef
 			}
+			x = un.X
 		}
-		*u.b.adjust(x.ID()) = Adjust{Kind: AdjDeref, Deref: uint8(n)}
-		t = v
+		t := u.expr(x, types.NoType)
+		if t != types.Poison && mode == ast.ByMutRef {
+			u.constMutation(x, "borrowed mut")
+		}
+		if x != sx {
+			u.setType(sx, types.Poison)
+		}
+		if val, n := u.deref(t); n > 0 {
+			if mode == ast.ByCopy {
+				mode = ast.ByRef
+				if u.tab.Kind(t) == types.KMut {
+					mode = ast.ByMutRef
+				}
+			}
+			*u.b.adjust(x.ID()) = Adjust{Kind: AdjDeref, Deref: uint8(n)}
+			t = val
+		}
+		ts[i] = t
+		modes[i] = mode
 	}
 	all := len(s.Arms) > 0
 	for _, a := range s.Arms {
@@ -64,17 +78,85 @@ func (u *unit) matchStmtV(s *ast.MatchStmt, v *valueCtx) bool {
 			all = false
 			continue
 		}
-		if a.Pat != nil {
-			u.pat(a.Pat, t, mode)
+		pats := a.AllPats()
+		var armBinds []patBind
+		if len(pats) > 0 {
+			prevBinds := u.patBinds
+			u.patBinds = &armBinds
+			for i, p := range pats {
+				if p == nil {
+					continue
+				}
+				if i < len(ts) {
+					u.pat(p, ts[i], modes[i])
+				} else {
+					u.poisonPattern(p)
+				}
+			}
+			u.patBinds = prevBinds
+		}
+		if a.Guard != nil {
+			saved := u.guardBorrowBegin(armBinds)
+			before := len(u.b.Diags)
+			u.expr(a.Guard, types.Bool)
+			u.maskCond(a.Guard, before)
+			u.guardBorrowEnd(saved)
 		}
 		if !u.armBlock(a.Body, v) {
 			all = false
 		}
 	}
-	if t != types.Poison {
-		u.exhaustive(s, t)
+	valid := len(ts) > 0
+	for _, t := range ts {
+		if t == types.Poison {
+			valid = false
+			break
+		}
+	}
+	if valid {
+		u.exhaustive(s, ts)
 	}
 	return all
+}
+
+func (u *unit) recordPatBind(name *ast.Ident, t types.TypeID, mode ast.RefMode) {
+	id := u.bindName(name, t)
+	if u.patBinds != nil && id != 0 {
+		*u.patBinds = append(*u.patBinds, patBind{id: name, lid: id, typ: t, mode: mode})
+	}
+}
+
+type guardSavedLocal struct {
+	id  LocalID
+	typ types.TypeID
+}
+
+// guardBorrowBegin demotes mut-reference bindings to shared `&T` during
+// guard checking so guards cannot mutate through exclusive pattern bindings.
+func (u *unit) guardBorrowBegin(binds []patBind) []guardSavedLocal {
+	if len(binds) == 0 {
+		return nil
+	}
+	seen := make(map[LocalID]bool, len(binds))
+	var saved []guardSavedLocal
+	for _, b := range binds {
+		if b.lid == 0 || seen[b.lid] {
+			continue
+		}
+		seen[b.lid] = true
+		lt := u.b.Locals[b.lid].Type
+		if u.tab.Kind(lt) == types.KMut {
+			saved = append(saved, guardSavedLocal{id: b.lid, typ: lt})
+			u.b.Locals[b.lid].Type = u.tab.Ref(u.tab.Get(lt).Elem)
+		}
+	}
+	return saved
+}
+
+func (u *unit) guardBorrowEnd(saved []guardSavedLocal) {
+	for _, s := range saved {
+		u.b.Locals[s.id].Type = s.typ
+	}
 }
 
 // bindAs is a binding's type under the match's mode.
@@ -138,11 +220,7 @@ func (u *unit) pat(p ast.Pattern, t types.TypeID, mode ast.RefMode) {
 			}
 		}
 	case *ast.AltPattern:
-		for _, a := range p.Alts {
-			if a != nil {
-				u.pat(a, t, mode)
-			}
-		}
+		u.altPat(p, t, mode)
 	case *ast.VariantPattern:
 		if p.Name == nil {
 			return
@@ -186,7 +264,56 @@ func (u *unit) namePat(p *ast.NamePattern, t types.TypeID, mode ast.RefMode) {
 		u.bindName(p.Name, types.Poison)
 		return
 	}
-	u.bindName(p.Name, u.bindAs(t, mode))
+	u.recordPatBind(p.Name, u.bindAs(t, mode), mode)
+}
+
+// altPat types each alternative of p and checks that shared bindings agree in
+// type, mutability and borrow mode across alternatives.
+func (u *unit) altPat(p *ast.AltPattern, t types.TypeID, mode ast.RefMode) {
+	if len(p.Alts) == 0 {
+		return
+	}
+	outer := u.patBinds
+	perAlt := make([][]patBind, len(p.Alts))
+	for i, a := range p.Alts {
+		if a == nil {
+			continue
+		}
+		var binds []patBind
+		u.patBinds = &binds
+		u.pat(a, t, mode)
+		perAlt[i] = binds
+	}
+	u.patBinds = outer
+	firstByLocal := make(map[LocalID]patBind)
+	for _, b := range perAlt[0] {
+		if _, exists := firstByLocal[b.lid]; !exists {
+			firstByLocal[b.lid] = b
+		}
+	}
+	for i := 1; i < len(perAlt); i++ {
+		for _, b := range perAlt[i] {
+			first, ok := firstByLocal[b.lid]
+			if !ok {
+				firstByLocal[b.lid] = b
+				continue
+			}
+			if first.typ == types.Poison || b.typ == types.Poison {
+				continue
+			}
+			if first.typ != b.typ || first.mode != b.mode {
+				name := u.c.cfg.Interner.Str(b.id.Name)
+				u.err(diag.E0301, b.id.Span(),
+					"alternative binds `"+name+"` with type `"+u.str(b.typ)+"`, previous alternative bound `"+u.str(first.typ)+"`").
+					Text("expected", u.str(first.typ)).Text("found", u.str(b.typ))
+			}
+		}
+	}
+	if outer != nil {
+		for _, b := range perAlt[0] {
+			*outer = append(*outer, b)
+		}
+	}
 }
 
 // literalPat adapts a literal to the scrutinee: integers (negative
@@ -339,7 +466,7 @@ func (u *unit) patFields(p ast.Pattern, fields []*ast.PatField, fs []types.Field
 		}
 		*u.b.use(f.ID()) = Use{Kind: UseField, Index: uint32(k)}
 		if f.Pat == nil {
-			u.bindName(f.Name, u.bindAs(fs[k].Type, mode))
+			u.recordPatBind(f.Name, u.bindAs(fs[k].Type, mode), mode)
 			continue
 		}
 		u.pat(f.Pat, fs[k].Type, mode)

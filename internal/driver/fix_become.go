@@ -301,7 +301,7 @@ func namesBothSizes(m *ast.MatchStmt, str func(source.Symbol) string) bool {
 		return true
 	}
 	for _, a := range m.Arms {
-		if a == nil || a.Pat == nil || !walk(a.Pat) {
+		if a == nil || a.Pat == nil || a.Guard != nil || !walk(a.Pat) {
 			return false
 		}
 	}

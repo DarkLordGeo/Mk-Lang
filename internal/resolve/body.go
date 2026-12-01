@@ -57,13 +57,18 @@ func (w *walker) stmt(s ast.Stmt) {
 	case *ast.ForStmt:
 		w.forStmt(s)
 	case *ast.MatchStmt:
-		w.expr(s.X)
+		for _, scr := range s.AllScrutinees() {
+			w.expr(scr)
+		}
 		for _, arm := range s.Arms {
 			if arm == nil {
 				continue
 			}
 			mark := w.mark()
-			w.pattern(arm.Pat, false)
+			for _, pat := range arm.AllPats() {
+				w.pattern(pat, false)
+			}
+			w.expr(arm.Guard)
 			w.block(arm.Body)
 			w.release(mark)
 		}
@@ -282,21 +287,151 @@ type destrCtx struct {
 	kind  LocalKind
 }
 
+type altBind struct {
+	sym  source.Symbol
+	fold string
+	name string
+	id   *ast.Ident
+	lid  LocalID
+}
+
+type altState struct {
+	shared  map[source.Symbol]LocalID
+	sharedI map[source.Symbol]altBind
+	cur     []altBind
+	inCur   map[source.Symbol]bool
+}
+
 // declarePattern declares a binding of a pattern: LocalPattern in a match,
 // the destructure's kind inside a destructure statement or a loop head. A
 // destructure cannot fail, so its bindings take a local's case rule; a
 // refutable pattern's name is namePattern's to judge (patternCase), and a
-// field written alone is check's (E0309).
+// field written alone is check's (E0309). Inside an AltPattern, subsequent
+// alternatives reuse the shared local slot created by the first alternative
+// that bound the same symbol.
 func (w *walker) declarePattern(id *ast.Ident) {
-	if w.destr != nil {
-		w.declareLocal(id, w.destr.kind, w.destr.isVar, w.destr.stmt, false)
-		return
+	if w.alt != nil && id != nil && declarable(id.Name) && len(w.bodies) > 0 {
+		if !w.alt.inCur[id.Name] {
+			if lid, ok := w.alt.shared[id.Name]; ok {
+				name := w.m.str(id.Name)
+				w.locals = append(w.locals, scoped{
+					sym:   id.Name,
+					fold:  Fold(name),
+					local: lid,
+					body:  len(w.bodies) - 1,
+					at:    id.Span(),
+				})
+				w.fs.setRef(id.ID(), w.localRef(lid))
+				b := altBind{sym: id.Name, fold: Fold(name), name: name, id: id, lid: lid}
+				w.alt.inCur[id.Name] = true
+				w.alt.cur = append(w.alt.cur, b)
+				return
+			}
+		}
 	}
-	w.declareLocal(id, LocalPattern, false, nil, true)
+	var lid LocalID
+	if w.destr != nil {
+		lid = w.declareLocal(id, w.destr.kind, w.destr.isVar, w.destr.stmt, false)
+	} else {
+		lid = w.declareLocal(id, LocalPattern, false, nil, true)
+	}
+	if w.alt != nil && id != nil && declarable(id.Name) && len(w.bodies) > 0 && !w.alt.inCur[id.Name] {
+		name := w.m.str(id.Name)
+		b := altBind{sym: id.Name, fold: Fold(name), name: name, id: id, lid: lid}
+		w.alt.inCur[id.Name] = true
+		w.alt.cur = append(w.alt.cur, b)
+		if _, ok := w.alt.shared[id.Name]; !ok {
+			w.alt.shared[id.Name] = lid
+			w.alt.sharedI[id.Name] = b
+		}
+	}
 }
 
-// pattern walks a match pattern; inAlt marks an alternative of an
-// AltPattern, where a bare name is never a binding.
+// altPattern walks the alternatives of an AltPattern in independent copies of
+// the enclosing local scope, unifies same-named bindings onto shared arm
+// locals, and reports E0101 on any alternative missing a binding bound by
+// another alternative.
+func (w *walker) altPattern(ap *ast.AltPattern) {
+	if len(ap.Alts) == 0 {
+		return
+	}
+	prevAlt := w.alt
+	base := len(w.locals)
+	st := &altState{
+		shared:  make(map[source.Symbol]LocalID),
+		sharedI: make(map[source.Symbol]altBind),
+	}
+	if prevAlt != nil {
+		for sym, b := range prevAlt.sharedI {
+			if !prevAlt.inCur[sym] {
+				st.shared[sym] = b.lid
+				st.sharedI[sym] = b
+			}
+		}
+	}
+	perAlt := make([][]altBind, len(ap.Alts))
+	for i, a := range ap.Alts {
+		w.locals = w.locals[:base]
+		st.cur = nil
+		st.inCur = make(map[source.Symbol]bool)
+		w.alt = st
+		w.pattern(a, true)
+		w.alt = prevAlt
+		perAlt[i] = st.cur
+	}
+	w.locals = w.locals[:base]
+
+	var all []altBind
+	seen := make(map[source.Symbol]bool)
+	for _, list := range perAlt {
+		for _, b := range list {
+			if !seen[b.sym] {
+				seen[b.sym] = true
+				all = append(all, b)
+			}
+		}
+	}
+	if len(all) > 0 && len(ap.Alts) > 1 {
+		present := make([]map[source.Symbol]bool, len(perAlt))
+		for i, list := range perAlt {
+			m := make(map[source.Symbol]bool, len(list))
+			for _, b := range list {
+				m[b.sym] = true
+			}
+			present[i] = m
+		}
+		for i, m := range present {
+			for _, b := range all {
+				if !m[b.sym] {
+					d := diag.New(diag.E0101, ap.Alts[i].Span(), "alternative does not bind `"+b.name+"`").
+						In(diag.PhaseNames).Text("binding", b.name)
+					w.t.diags = append(w.t.diags, d)
+					w.markUsed(w.localRef(b.lid))
+				}
+			}
+		}
+	}
+	for _, b := range all {
+		w.locals = append(w.locals, scoped{
+			sym:   b.sym,
+			fold:  b.fold,
+			local: b.lid,
+			body:  len(w.bodies) - 1,
+			at:    b.id.Span(),
+		})
+		if prevAlt != nil && !prevAlt.inCur[b.sym] {
+			prevAlt.inCur[b.sym] = true
+			prevAlt.cur = append(prevAlt.cur, b)
+			if _, ok := prevAlt.shared[b.sym]; !ok {
+				prevAlt.shared[b.sym] = b.lid
+				prevAlt.sharedI[b.sym] = b
+			}
+		}
+	}
+}
+
+// pattern walks a match pattern; inAlt marks an alternative directly under an
+// AltPattern, where a non-snake bare name is looked up rather than bound.
 func (w *walker) pattern(p ast.Pattern, inAlt bool) {
 	switch p := p.(type) {
 	case *ast.NamePattern:
@@ -307,9 +442,7 @@ func (w *walker) pattern(p ast.Pattern, inAlt bool) {
 	case *ast.VariantPattern:
 		w.patFields(p.Fields)
 	case *ast.AltPattern:
-		for _, a := range p.Alts {
-			w.pattern(a, true)
-		}
+		w.altPattern(p)
 	case *ast.SomePattern:
 		w.pattern(p.Pat, inAlt)
 	case *ast.OkPattern:
@@ -372,7 +505,7 @@ func (w *walker) namePattern(p *ast.NamePattern, inAlt bool) {
 				return
 			}
 		}
-		if inAlt {
+		if inAlt && !IsSnake(w.m.str(id.Name)) {
 			r := h.ref
 			if h.step == 1 {
 				r = w.useLocal(id, h)
@@ -382,7 +515,7 @@ func (w *walker) namePattern(p *ast.NamePattern, inAlt bool) {
 			return
 		}
 	}
-	if inAlt {
+	if inAlt && !IsSnake(w.m.str(id.Name)) {
 		r := w.miss(id, posPattern, p.ID())
 		w.fs.setRef(id.ID(), r)
 		w.fs.setRef(p.ID(), r)

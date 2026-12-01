@@ -84,11 +84,14 @@ func (bl *builder) indexLocal(ie ast.Expr) mir.LocalID {
 	}
 	if id, ok := unparen(ie).(*ast.Ident); ok && bl.in.Adjust(id.ID()).Deref == 0 && bl.in.Convert(id.ID()).Kind == ConvNone {
 		l := mir.NoLocal
-		switch u := bl.in.Use(id.ID()); u.Kind {
-		case UseLocal:
-			l = bl.remapped(bl.localOf(u.Binding, id.Span()))
-		case UseParam:
-			l = bl.remapped(mir.LocalID(u.Param))
+		u := bl.in.Use(id.ID())
+		if _, guarded := bl.guardPlace(u.Binding); !guarded {
+			switch u.Kind {
+			case UseLocal:
+				l = bl.remapped(bl.localOf(u.Binding, id.Span()))
+			case UseParam:
+				l = bl.remapped(mir.LocalID(u.Param))
+			}
 		}
 		if l != mir.NoLocal {
 			if !bl.b.Locals[l].Var || bl.laterPlaceInert() {

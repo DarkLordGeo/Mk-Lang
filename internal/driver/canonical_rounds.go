@@ -492,7 +492,7 @@ func (s *Session) errorFormatCall(b *checker.Body, m *ast.MatchStmt, text string
 		if np, isName := a.Pat.(*ast.NamePattern); isName && np.Name != nil {
 			pp, ok = &ast.PathPattern{Base: np.Base, Path: &ast.Path{Names: []*ast.Ident{np.Name}}}, true
 		}
-		if !ok || pp.Path == nil || len(pp.Path.Names) == 0 || a.Body == nil || len(a.Body.Stmts) != 1 {
+		if !ok || pp.Path == nil || len(pp.Path.Names) == 0 || a.Guard != nil || a.Body == nil || len(a.Body.Stmts) != 1 {
 			return "", false
 		}
 		i := int(pp.ID()) - int(b.Base)

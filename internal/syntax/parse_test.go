@@ -525,8 +525,26 @@ func TestLiteralPatterns(t *testing.T) {
 	runCases(t, []pcase{{name: "neg float", src: "F(x: f64) {\n    match x {\n        -1.5 { }\n    }\n}\n", codes: "E0101", msg: "a float literal is not a pattern"}})
 }
 
-func TestAlternativesBindNothing(t *testing.T) {
-	runCases(t, []pcase{{name: "binds", src: "F(x: E) {\n    match x {\n        .A(v) | .B(v) { }\n    }\n}\n", codes: "E0101", msg: "alternatives bind nothing"}})
+func TestAlternativesBind(t *testing.T) {
+	runCases(t, []pcase{
+		{name: "variant binds", src: "F(x: E) {\n    match x {\n        .Move(dx) | .Jump(dx) { }\n    }\n}\n", tree: []string{"AltPattern", "Ident Move", "Ident Jump"}},
+		{name: "some ok binds", src: "F(x: ?int, y: E) {\n    match x, y {\n        some(v), .Move(w) | .Jump(w) { }\n    }\n}\n", tree: []string{"SomePattern", "AltPattern", "Ident Move", "Ident Jump"}},
+	})
+}
+
+func TestMultiScrutineeAndGuardMatch(t *testing.T) {
+	runCases(t, []pcase{
+		{name: "two scrutinees", src: "F(a: E, b: E) {\n    match a, b {\n        .Int(x), .Int(y) { }\n        _, _ { }\n    }\n}\n", tree: []string{"MatchStmt", "VariantPattern fields", "Ident Int", "WildcardPattern"}},
+		{name: "multiline scrutinee", src: "F(a: int, b: int) {\n    match a,\n        b {\n        1,\n            2 { }\n        _, _ { }\n    }\n}\n"},
+		{name: "guard", src: "F(a: E) {\n    match a {\n        .Int(x) if x > 0 { }\n        _ { }\n    }\n}\n"},
+		{name: "multi guard", src: "F(a: E, b: E) {\n    match a, b {\n        .Int(x), .Int(y) if x > 0 &&\n            y > 0 { }\n        _, _ { }\n    }\n}\n"},
+		{name: "guard alt binds", src: "F(a: E) {\n    match a {\n        .Move(dx) | .Jump(dx) if dx > 0 { }\n        _ { }\n    }\n}\n"},
+		{name: "arity mismatch too few", src: "F(a: int, b: int) {\n    match a, b {\n        1 { }\n        _, _ { }\n    }\n}\n", codes: "E0101", msg: "match arm pattern count"},
+		{name: "arity mismatch too many", src: "F(a: int) {\n    match a {\n        1, 2 { }\n        _ { }\n    }\n}\n", codes: "E0101", msg: "match arm pattern count"},
+		{name: "guard missing expr", src: "F(a: int) {\n    match a {\n        x if { }\n    }\n}\n", codes: "E0101"},
+		{name: "trailing scrutinee comma", src: "F(a: int) {\n    match a, {\n        _ { }\n    }\n}\n", codes: "E0101"},
+		{name: "trailing pattern comma", src: "F(a: int, b: int) {\n    match a, b {\n        1, { }\n    }\n}\n", codes: "E0101"},
+	})
 }
 
 func TestLayoutsAccepted(t *testing.T) {

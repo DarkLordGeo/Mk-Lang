@@ -55,6 +55,8 @@ type walker struct {
 	causes      map[causeKey]source.Span
 	// destr is set while a destructure's labeled sub-patterns are walked.
 	destr *destrCtx
+	// alt tracks the active AltPattern so alternatives share bindings.
+	alt *altState
 	// origin is the NameOrigin of the token being resolved in generated
 	// code; zero elsewhere.
 	origin NameOrigin

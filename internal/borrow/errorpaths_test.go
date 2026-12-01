@@ -358,3 +358,53 @@ func TestR8_StillHolds(t *testing.T) {
 		}
 	}
 }
+
+// TestRecursiveErrorStrPayloads: error payloads holding [2]str or a Plain
+// struct containing str hold non-static stores and mut borrows to E0605,
+// while reads out of them carry no loan.
+func TestRecursiveErrorStrPayloads(t *testing.T) {
+	k := newKit(t)
+	pos := k.structItem(k.main, "Pos", 0, false, false, field("name", types.Str))
+	pt := k.tab.Named(pos, nil)
+	arrStr := k.tab.Array(k.lenArg(2), types.Str)
+	esPosID := k.errorItem("ErrPos")
+	ePos := k.item("ErrPos")
+	k.items.Get(ePos).Decl.(*types.ErrorDecl).Fields = []types.FieldDecl{{Name: k.in.Intern("pos"), Type: pt, Exported: true}}
+	esArrID := k.errorItem("ErrArr")
+	eArr := k.item("ErrArr")
+	k.items.Get(eArr).Decl.(*types.ErrorDecl).Fields = []types.FieldDecl{{Name: k.in.Intern("arr"), Type: arrStr, Exported: true}}
+	esPos := k.tab.ErrorSetType(esPosID)
+	esArr := k.tab.ErrorSetType(esArrID)
+
+	// Constructing ErrPos(Pos(name: s)) with non-static param s is E0605.
+	{
+		m := k.body(k.sig("MakeBadPos", []types.Param{k.param("s", types.Str)}, esPos, types.EmptyErrors))
+		p := m.temp(pt)
+		m.set(p, m.agg(mir.AggStruct, pos, pt, cp(m.local(1))))
+		bad := m.set(0, m.agg(mir.AggError, ePos, esPos, cp(m.local(p))))
+		m.end(p)
+		m.ret(mir.ExitNormal)
+		m.expect(t, m.check(t), diag.E0605, bad)
+	}
+
+	// Mutating e.arr[0] = s or taking mut e.arr[0] is E0605; reading through &e is clean.
+	{
+		ep := k.param("e", esArr)
+		ep.Var = true
+		m := k.body(k.sig("MutBadArr", []types.Param{ep, k.param("s", types.Str)}, types.Str, types.EmptyErrors))
+		idx := m.temp(types.Int)
+		m.set(idx, use(mir.Imm(types.Int, 0)))
+		ap := m.pl(1, down(mir.SelCase, uint32(eArr), esArr), fld(0, arrStr), index(idx, types.Str))
+		badW := m.assign(ap, use(cp(m.local(2))))
+		mt := m.temp(k.tab.Mut(types.Str))
+		badM := m.set(mt, mutRef(ap))
+		m.end(mt)
+		re := m.temp(k.tab.Ref(esArr))
+		m.set(re, ref(m.local(1)))
+		rp := m.pl(re, deref(esArr), down(mir.SelCase, uint32(eArr), esArr), fld(0, arrStr), index(idx, types.Str))
+		m.set(0, use(cp(rp)))
+		m.end(re, idx)
+		m.ret(mir.ExitNormal)
+		m.expect(t, m.check(t), diag.E0605, badW, diag.E0605, badM)
+	}
+}

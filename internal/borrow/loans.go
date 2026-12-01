@@ -262,7 +262,7 @@ func (c *checker) destination(st *state, ctx *stmtCtx, dst mir.Place, S setID) {
 func (c *checker) destinationFV(st *state, ctx *stmtCtx, dst mir.Place, S setID, fv fvID) {
 	p := c.paths.ofPlace(c.body, c.tab, dst)
 	pi := c.paths.get(p)
-	if c.report && c.errorStr(pi) {
+	if c.report && c.errorStrPayload(pi) {
 		c.staticPayload(ctx, S)
 	}
 	root := pi.root

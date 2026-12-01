@@ -349,12 +349,14 @@ climb:
 	case *ast.DestructureStmt:
 		return // borrow's backstop judges non-plain field moves
 	case *ast.MatchStmt:
-		if x.X == p {
-			if u.tab.Kind(t) == types.KMut {
-				crossedMut = true
-				recordMut("mut-borrow")
+		for _, scr := range x.AllScrutinees() {
+			if scr == p {
+				if u.tab.Kind(t) == types.KMut {
+					crossedMut = true
+					recordMut("mut-borrow")
+				}
+				return // bindings decide moves in borrow's backstop
 			}
-			return // bindings decide moves in borrow's backstop
 		}
 	case *ast.UnaryExpr:
 		switch x.Op {

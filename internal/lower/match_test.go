@@ -323,6 +323,202 @@ F(x: T): int {
 	}
 }
 
+func walkArgs(t *testing.T, b *mir.Body, args ...mval) uint64 {
+	t.Helper()
+	locals := map[mir.LocalID]mval{}
+	for i, a := range args {
+		locals[mir.LocalID(i+1)] = a
+	}
+	read := func(p mir.Place) mval {
+		v := locals[p.Local]
+		for _, s := range b.Proj(p) {
+			switch s.Kind {
+			case mir.ProjField:
+				if int(s.A) >= len(v.fields) {
+					t.Fatalf("walkArgs: field %d of value with %d fields", s.A, len(v.fields))
+				}
+				v = v.fields[s.A]
+			case mir.ProjDowncast, mir.ProjDeref:
+			default:
+				t.Fatalf("walkArgs: projection %v", s.Kind)
+			}
+		}
+		return v
+	}
+	op := func(o mir.Operand) mval {
+		switch o.Kind {
+		case mir.OpImm:
+			return mval{bits: o.Bits}
+		case mir.OpCopy, mir.OpMove:
+			return read(o.Place)
+		}
+		t.Fatalf("walkArgs: operand kind %v", o.Kind)
+		return mval{}
+	}
+	bb := mir.BlockID(0)
+	for steps := 0; steps < 10000; steps++ {
+		blk := b.Blocks[bb]
+		for _, st := range blk.Stmts {
+			if st.Kind != mir.StAssign {
+				continue
+			}
+			rv := st.Rvalue
+			var v mval
+			switch rv.Kind {
+			case mir.RvUse:
+				v = op(rv.A)
+			case mir.RvRef:
+				v = read(rv.Place)
+			case mir.RvDiscriminant:
+				v = mval{bits: read(rv.Place).bits}
+			case mir.RvBinary:
+				a, c := int64(op(rv.A).bits), int64(op(rv.B).bits)
+				switch rv.Bin {
+				case mir.Eq:
+					if a == c {
+						v.bits = 1
+					}
+				case mir.Ne:
+					if a != c {
+						v.bits = 1
+					}
+				case mir.Lt:
+					if a < c {
+						v.bits = 1
+					}
+				case mir.Le:
+					if a <= c {
+						v.bits = 1
+					}
+				case mir.Gt:
+					if a > c {
+						v.bits = 1
+					}
+				case mir.Ge:
+					if a >= c {
+						v.bits = 1
+					}
+				case mir.Add:
+					v.bits = uint64(a + c)
+				case mir.Sub:
+					v.bits = uint64(a - c)
+				default:
+					t.Fatalf("walkArgs: binary %v", rv.Bin)
+				}
+			default:
+				t.Fatalf("walkArgs: rvalue %v", rv.Kind)
+			}
+			if st.Place.Proj.Len == 0 {
+				locals[st.Place.Local] = v
+			}
+		}
+		switch tm := blk.Term; tm.Kind {
+		case mir.TermGoto:
+			bb = tm.Target
+		case mir.TermSwitch:
+			on := op(tm.On).bits
+			next := tm.Default
+			for _, c := range b.Cases[tm.Cases.Start : tm.Cases.Start+tm.Cases.Len] {
+				if c.Value == on {
+					next = c.Target
+				}
+			}
+			if next == mir.NoBlock {
+				t.Fatalf("walkArgs: switch on %d with no case and no default", on)
+			}
+			bb = next
+		case mir.TermReturn:
+			return locals[0].bits
+		default:
+			t.Fatalf("walkArgs: terminator %v in bb%d", tm.Kind, bb)
+		}
+	}
+	t.Fatal("walkArgs: no return")
+	return 0
+}
+
+func TestMatch_MultiScrutineeOrBindsAndGuards(t *testing.T) {
+	const src = `enum Cmd {
+	Move(dx: int)
+	Jump(dx: int)
+	Wait
+}
+struct Box {
+	cmd: Cmd
+	flag: int
+}
+Pick(a: Cmd, b: Cmd, k: int): int {
+	match a, b, k {
+		.Move(dx) | .Jump(dx), .Move(dx: dy) | .Jump(dx: dy), n if dx + dy > n {
+			return dx + dy + 100
+		}
+		.Move(dx) | .Jump(dx), .Wait, _ if dx > 10 {
+			return dx + 200
+		}
+		.Move(dx) | .Jump(dx), _, _ {
+			return dx + 300
+		}
+		.Wait, .Move(dx: y) | .Jump(dx: y), _ {
+			return y + 400
+		}
+		_, _, _ {
+			return 999
+		}
+	}
+}
+StructOr(s: Box): int {
+	match s {
+		Box(cmd: .Move(dx) | .Jump(dx), flag: f) if dx > f {
+			return dx - f
+		}
+		Box(cmd: .Move(dx) | .Jump(dx), flag: _) {
+			return dx + 50
+		}
+		_ {
+			return 0
+		}
+	}
+}
+`
+	tree := lowerSrc(t, src)
+	fb := lowerWith(t, src, func(c *Config) { c.matchLeaves = -1 })
+	for _, c := range []struct {
+		a, b mval
+		k    uint64
+		want uint64
+	}{
+		{variant(0, 7), variant(1, 8), 10, 115}, // guard true (15 > 10)
+		{variant(0, 2), variant(1, 3), 10, 302}, // guard false -> falls through to arm 2
+		{variant(1, 20), variant(2), 0, 220},    // arm 1 guard true (20 > 0 && > 10)
+		{variant(1, 5), variant(2), 0, 305},     // arm 1 guard false -> arm 2
+		{variant(2), variant(0, 9), 0, 409},     // Wait + Move
+		{variant(2), variant(1, 11), 0, 411},    // Wait + Jump
+		{variant(2), variant(2), 0, 999},        // Wait + Wait
+	} {
+		if got := walkArgs(t, tree.body("Pick"), c.a, c.b, mval{bits: c.k}); got != c.want {
+			t.Errorf("tree Pick(%+v, %+v, %d) = %d, want %d", c.a, c.b, c.k, got, c.want)
+		}
+		if got := walkArgs(t, fb.body("Pick"), c.a, c.b, mval{bits: c.k}); got != c.want {
+			t.Errorf("fallback Pick(%+v, %+v, %d) = %d, want %d", c.a, c.b, c.k, got, c.want)
+		}
+	}
+	for _, c := range []struct {
+		in   mval
+		want uint64
+	}{
+		{mval{fields: []mval{variant(0, 12), {bits: 5}}}, 7},
+		{mval{fields: []mval{variant(1, 3), {bits: 5}}}, 53},
+		{mval{fields: []mval{variant(2), {bits: 5}}}, 0},
+	} {
+		if got := walkArgs(t, tree.body("StructOr"), c.in); got != c.want {
+			t.Errorf("tree StructOr(%+v) = %d, want %d", c.in, got, c.want)
+		}
+		if got := walkArgs(t, fb.body("StructOr"), c.in); got != c.want {
+			t.Errorf("fallback StructOr(%+v) = %d, want %d", c.in, got, c.want)
+		}
+	}
+}
+
 func TestMatch_BindingModes(t *testing.T) {
 	l := lowerSrc(t, `enum E {
 	A(n: int)

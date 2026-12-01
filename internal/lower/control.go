@@ -118,9 +118,24 @@ func (bl *builder) condSource(v ast.Expr) bindSrc {
 	return bindSrc{bl.tempOf(v), ByValue}
 }
 
-// bindTo declares id from place p by mode.
+// bindTo declares id from place p by mode, or aliases it as a shared guard
+// borrow when lowering a match arm guard.
 func (bl *builder) bindTo(id *ast.Ident, p mir.Place, mode BindMode, at source.Span) {
-	l := bl.declare(id)
+	if bl.guardBindMode {
+		bl.bindGuardTo(id, p, mode, at)
+		return
+	}
+	bd := bl.in.Binding(id.ID())
+	l := mir.NoLocal
+	if bl.armCanonLocals != nil && bd.Node != ast.NoNode {
+		if existing, ok := bl.armCanonLocals[bd.Node]; ok {
+			l = existing
+			bl.bindLocal(id, l)
+		}
+	}
+	if l == mir.NoLocal {
+		l = bl.declare(id)
+	}
 	switch mode {
 	case ByValue:
 		bl.assign(bl.b.Place(l), use(bl.valueOf(p, true, at)), at)

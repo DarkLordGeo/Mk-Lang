@@ -104,6 +104,9 @@ func (bl *builder) placeProper(e ast.Expr) mir.Place {
 		u := bl.in.Use(x.ID())
 		switch u.Kind {
 		case UseLocal:
+			if gp, ok := bl.guardPlace(u.Binding); ok {
+				return gp
+			}
 			return bl.b.Place(bl.remapped(bl.localOf(u.Binding, x.Span())))
 		case UseParam:
 			return bl.b.Place(bl.remapped(mir.LocalID(u.Param)))
@@ -740,6 +743,9 @@ func (bl *builder) rootLocal(e ast.Expr) (mir.LocalID, bool) {
 		u := bl.in.Use(x.ID())
 		switch u.Kind {
 		case UseLocal:
+			if gp, ok := bl.guardPlace(u.Binding); ok {
+				return gp.Local, true
+			}
 			if i := int(u.Binding) - int(bl.nodeBase); i >= 0 && i < len(bl.locals) && bl.locals[i] != mir.NoLocal {
 				return bl.remapped(bl.locals[i]), true
 			}

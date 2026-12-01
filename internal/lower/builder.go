@@ -156,6 +156,24 @@ type builder struct {
 	// env is a capturing literal's hidden environment parameter,
 	// NoLocal in every other body.
 	env mir.LocalID
+	// Match arm lowering state: armCanonLocals maps canonical binding nodes
+	// to pre-allocated shared arm locals; altChoice and altPicks select the
+	// matching branch of an AltPattern; guardPlaces redirects pattern bindings
+	// to immutable borrow aliases during guard evaluation.
+	armCanonLocals map[ast.NodeID]mir.LocalID
+	altChoice      map[ast.NodeID]int
+	altPicks       map[ast.NodeID]mir.LocalID
+	guardTemps     map[ast.NodeID]mir.LocalID
+	guardPlaces    map[ast.NodeID]mir.Place
+	guardBindMode  bool
+}
+
+func (bl *builder) guardPlace(binding ast.NodeID) (mir.Place, bool) {
+	if bl.guardPlaces == nil {
+		return mir.Place{}, false
+	}
+	p, ok := bl.guardPlaces[binding]
+	return p, ok
 }
 
 func newBuilder(cfg *Config, in Input) *builder {

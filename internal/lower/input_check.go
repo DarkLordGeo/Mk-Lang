@@ -698,7 +698,7 @@ func (in *checkInput) Binding(id ast.NodeID) Binding {
 		return Binding{}
 	}
 	loc := in.b.Locals[l]
-	return Binding{Name: loc.Name, Type: loc.Type, Var: loc.Var, OK: loc.Type != types.NoType}
+	return Binding{Name: loc.Name, Type: loc.Type, Var: loc.Var, OK: loc.Type != types.NoType, Node: loc.Node}
 }
 
 func (in *checkInput) Diverges(id ast.NodeID) bool {
@@ -785,7 +785,9 @@ func (in *checkInput) OnerrConsumes(id ast.NodeID) Consumed {
 				consider(n.Value)
 			}
 		case *ast.MatchStmt:
-			consider(n.X)
+			for _, scr := range n.AllScrutinees() {
+				consider(scr)
+			}
 		case *ast.BindCond:
 			consider(n.Value)
 		case *ast.ElseExpr:

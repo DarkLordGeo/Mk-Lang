@@ -166,26 +166,53 @@ func (x *exhaust) ctorsOf(t types.TypeID) []ctorInfo {
 // matched and only that member is not, E0306 says so with `reason: open`
 // and a proven fix, a `_` arm that panics, since it runs only for a member
 // a later release adds.
-func (u *unit) exhaustive(s *ast.MatchStmt, t types.TypeID) {
+func (u *unit) exhaustive(s *ast.MatchStmt, ts []types.TypeID) {
+	if len(ts) == 0 {
+		return
+	}
 	x := &exhaust{u: u}
 	var rows [][]*spat
 	for _, a := range s.Arms {
-		if a == nil || a.Pat == nil {
+		if a == nil || a.Guard != nil {
 			continue
 		}
-		if x.irrefutable(a.Pat, t) {
+		pats := a.AllPats()
+		if len(pats) != len(ts) {
+			return // arity mismatch already reported
+		}
+		allIrref := true
+		for i, p := range pats {
+			if p == nil || !x.irrefutable(p, ts[i]) {
+				allIrref = false
+				break
+			}
+		}
+		if allIrref {
 			return // an irrefutable arm matches every value, no search
 		}
-		rows = append(rows, []*spat{x.lower(a.Pat, t)})
+		row := make([]*spat, len(ts))
+		for i, p := range pats {
+			row[i] = x.lower(p, ts[i])
+		}
+		rows = append(rows, row)
 	}
-	ws := x.witnesses(rows, []types.TypeID{t})
+	ws := x.witnesses(rows, ts)
 	at := keywordSpan(u.fx, s.Span().Start, ast.TokMatch)
 	var now [][]*spat
 	open := types.NoItem
 	for _, w := range ws {
-		if id := x.futureOf(w[0], t); id != types.NoItem {
+		wOpen := types.NoItem
+		for j, wt := range w {
+			if j < len(ts) {
+				if id := x.futureOf(wt, ts[j]); id != types.NoItem {
+					wOpen = id
+					break
+				}
+			}
+		}
+		if wOpen != types.NoItem {
 			if open == types.NoItem {
-				open = id
+				open = wOpen
 			}
 			continue
 		}
@@ -198,7 +225,7 @@ func (u *unit) exhaustive(s *ast.MatchStmt, t types.TypeID) {
 		// unmatched too: only the search without future constructors
 		// decides, and the proven arm is offered only when it finds none.
 		c := &exhaust{u: u, closed: true}
-		for _, w := range c.witnesses(rows, []types.TypeID{t}) {
+		for _, w := range c.witnesses(rows, ts) {
 			now = append(now, w)
 		}
 		capped = c.capped
@@ -212,7 +239,15 @@ func (u *unit) exhaustive(s *ast.MatchStmt, t types.TypeID) {
 		missing := make([]string, len(now))
 		var stub strings.Builder
 		for i, w := range now {
-			missing[i] = x.show(w[0], t)
+			parts := make([]string, len(ts))
+			for j := range ts {
+				if j < len(w) {
+					parts[j] = x.show(w[j], ts[j])
+				} else {
+					parts[j] = "_"
+				}
+			}
+			missing[i] = strings.Join(parts, ", ")
 			stub.WriteString(missing[i] + " {\n}\n")
 		}
 		end := s.Span()
@@ -220,7 +255,11 @@ func (u *unit) exhaustive(s *ast.MatchStmt, t types.TypeID) {
 		d := u.err(diag.E0306, at, "the match does not cover "+missing[0]).Fact("missing", diag.TextList(missing...)).
 			Fix(diag.Fix{Class: diag.Compiles, Edits: []diag.Edit{{Span: ins, Text: stub.String()}}, Why: "an arm for each missing value"})
 		if open == types.NoItem {
-			open = x.openIn(t)
+			for _, t := range ts {
+				if open = x.openIn(t); open != types.NoItem {
+					break
+				}
+			}
 		}
 		if open != types.NoItem {
 			// The arm a later release needs is a `_` one; its body is the
@@ -232,7 +271,7 @@ func (u *unit) exhaustive(s *ast.MatchStmt, t types.TypeID) {
 		d := u.err(diag.E0306, at, "the match does not cover the members a later release may add to "+name).
 			Text("reason", "open").Text("open", name).
 			Text("note", "an open set may gain members: outside its package a match covers them with a `_` arm or a binding")
-		if ed, ok := u.futureArm(s, name); ok {
+		if ed, ok := u.futureArm(s, name, len(ts)); ok {
 			d.Fix(diag.Fix{Class: diag.Proven, Edits: []diag.Edit{ed}, Why: "a `_` arm for the members " + name + " may gain; every member of this release has its arm, so it never runs today"})
 		}
 	case capped:
@@ -291,7 +330,7 @@ func (x *exhaust) openIn(t types.TypeID) types.ItemID {
 // the match starts on. When the closing brace shares the last arm's line
 // (`.Other { n = 4 } }`, which mk fmt keeps), the brace moves to a line of
 // its own after the arm: Mk takes one arm per line.
-func (u *unit) futureArm(s *ast.MatchStmt, name string) (diag.Edit, bool) {
+func (u *unit) futureArm(s *ast.MatchStmt, name string, ncols int) (diag.Edit, bool) {
 	end := s.Span()
 	toks := u.fx.file.Tokens
 	// The brace, past the zero-width terminator the newline rule emits
@@ -320,7 +359,11 @@ func (u *unit) futureArm(s *ast.MatchStmt, name string) (diag.Edit, bool) {
 	}
 	pad := strings.Repeat(" ", indent)
 	call := "Panic(\"" + name + " gained a member this match does not handle\")"
-	arm := pad + "    _ {\n" + pad + "        " + call + "\n" + pad + "    }\n"
+	wild := "_"
+	if ncols > 1 {
+		wild = strings.Repeat("_, ", ncols-1) + "_"
+	}
+	arm := pad + "    " + wild + " {\n" + pad + "        " + call + "\n" + pad + "    }\n"
 	at := source.Span{File: end.File, Start: end.End - 1, End: end.End - 1}
 	p := prev(i)
 	switch {

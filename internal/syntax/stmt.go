@@ -17,6 +17,7 @@ import (
 	"bytes"
 
 	"mk/internal/ast"
+	"mk/internal/source"
 )
 
 // parseBlock reads "{" { Stmt Term } "}".
@@ -510,14 +511,27 @@ func (p *parser) parseInHead() *ast.InHead {
 	return n
 }
 
-// parseMatch reads "match" Expr "{" { Arm Term } "}".
+// parseMatch reads "match" Expr { "," Expr } "{" { Arm Term } "}".
 func (p *parser) parseMatch() ast.Stmt {
 	n := &ast.MatchStmt{}
 	p.begin(&n.Base)
 	p.next()
 	done := p.head()
-	n.X = p.parseExpr()
+	first := p.parseExpr()
+	if p.at(ast.TokComma) {
+		n.Scrutinees = []ast.Expr{first}
+		for p.accept(ast.TokComma) {
+			n.Scrutinees = append(n.Scrutinees, p.parseExpr())
+		}
+	} else {
+		n.X = first
+	}
 	done()
+	arity := 0
+	scruts := n.AllScrutinees()
+	if !exprsContainBad(scruts) {
+		arity = len(scruts)
+	}
 	if p.expect(ast.TokLBrace) {
 		p.region()
 		for !p.at(ast.TokRBrace) && !p.at(ast.TokEOF) && !p.tooDeep {
@@ -526,7 +540,16 @@ func (p *parser) parseMatch() ast.Stmt {
 				continue
 			}
 			before := p.p
-			n.Arms = append(n.Arms, p.parseArm())
+			arm := p.parseArm()
+			n.Arms = append(n.Arms, arm)
+			if arity > 0 && arm != nil {
+				pats := arm.AllPats()
+				if len(pats) != arity && !patsContainBad(pats) {
+					sp := armPatsSpan(pats, arm.Span())
+					d := p.syntaxErr(sp, "match arm pattern count does not match scrutinee count")
+					d.Int("expected", int64(arity)).Int("found", int64(len(pats)))
+				}
+			}
 			p.endElem("one arm per line")
 			if p.p == before && !p.at(ast.TokRBrace) && !p.at(ast.TokEOF) {
 				p.next()
@@ -540,11 +563,54 @@ func (p *parser) parseMatch() ast.Stmt {
 	return n
 }
 
-// parseArm reads Pattern Block; => is E1214.
+func exprsContainBad(exprs []ast.Expr) bool {
+	for _, e := range exprs {
+		if _, ok := e.(*ast.BadExpr); ok {
+			return true
+		}
+	}
+	return false
+}
+
+func patsContainBad(pats []ast.Pattern) bool {
+	for _, pat := range pats {
+		if _, ok := pat.(*ast.BadPattern); ok {
+			return true
+		}
+	}
+	return false
+}
+
+func armPatsSpan(pats []ast.Pattern, fallback source.Span) source.Span {
+	if len(pats) == 0 {
+		return fallback
+	}
+	sp := pats[0].Span()
+	last := pats[len(pats)-1].Span()
+	if last.End > sp.End {
+		sp.End = last.End
+	}
+	return sp
+}
+
+// parseArm reads Pattern { "," Pattern } [ "if" Expr ] Block; => is E1214.
 func (p *parser) parseArm() *ast.Arm {
 	n := &ast.Arm{}
 	p.begin(&n.Base)
-	n.Pat = p.parsePattern()
+	first := p.parsePattern()
+	if p.at(ast.TokComma) {
+		n.Pats = []ast.Pattern{first}
+		for p.accept(ast.TokComma) {
+			n.Pats = append(n.Pats, p.parsePattern())
+		}
+	} else {
+		n.Pat = first
+	}
+	if p.accept(ast.TokIf) {
+		done := p.head()
+		n.Guard = p.parseExpr()
+		done()
+	}
 	switch {
 	case p.at(ast.TokLBrace):
 		n.Body = p.parseBlock()

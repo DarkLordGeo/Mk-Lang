@@ -255,8 +255,7 @@ func TestE0102_MemberNamesExempt(t *testing.T) {
 	}
 }
 
-// A bare-name field at any depth of an alternative binds, so it
-// is E0101: an alternative binds nothing.
+// Bindings inside alternatives parse cleanly at any depth.
 func TestNestedBindingInAlternative(t *testing.T) {
 	t.Parallel()
 	for _, src := range []string{
@@ -265,13 +264,6 @@ func TestNestedBindingInAlternative(t *testing.T) {
 		"F(s: S) { (x: .A(v: .C(y)) | .B) := s }\n",
 		"F(s: S) { (x: P(y) | Q) := s }\n",
 		"F(s: S) { match s { .A(x: .B(y: .C | .D(z))) | .E { } } }\n",
-	} {
-		r := parse(t, src, Options{})
-		if r.codeList() != "E0101" || countMsg(r, "alternatives bind nothing") != 1 {
-			t.Errorf("%q: %v", src, r.codes())
-		}
-	}
-	for _, src := range []string{
 		"F(s: S) { match s { .A(x: .C(y: _)) | .B(x: _) { } } }\n",
 		"F(s: S) { match s { some(.C) | none { } } }\n",
 		"F(s: S) { match s { .A(x) { } } }\n",

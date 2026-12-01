@@ -28,25 +28,27 @@ const matchLeafFactor = 4
 type dkind uint8
 
 const (
-	dLeaf   dkind = iota // goto the arm's entry
+	dLeaf   dkind = iota // goto the arm's entry (after leaf binding when needed)
 	dFail                // unreachable: check proved exhaustiveness (E0306)
 	dSwitch              // switch on a column's discriminant or value
 	dStr                 // a str literal: Eq feeding a bool switch
+	dGuard               // arm guard check with fallback to remaining matrix
 )
 
 // dnode is one node of the abstract decision tree.
 type dnode struct {
-	kind  dkind
-	arm   int
-	col   int  // path index of the tested column
-	disc  bool // the switch is on RvDiscriminant, else on the value
-	errs  bool // an error-case switch: completeness is decided at emission
-	cases []dcase
-	def   *dnode // nil when the cases cover the type's whole domain
-	lit   Lit    // dStr: the str constant
-	yes   *dnode
-	no    *dnode
-	at    source.Span
+	kind    dkind
+	arm     int
+	altPick map[ast.NodeID]int
+	col     int  // path index of the tested column
+	disc    bool // the switch is on RvDiscriminant, else on the value
+	errs    bool // an error-case switch: completeness is decided at emission
+	cases   []dcase
+	def     *dnode // nil when the cases cover the type's whole domain
+	lit     Lit    // dStr: the str constant
+	yes     *dnode
+	no      *dnode
+	at      source.Span
 }
 
 type dcase struct {
@@ -74,18 +76,23 @@ type dpath struct {
 
 // mrow is one row of the pattern matrix: nil is a wildcard.
 type mrow struct {
-	pats []ast.Pattern
-	arm  int
+	pats    []ast.Pattern
+	arm     int
+	altPick map[ast.NodeID]int
 }
 
 type mcomp struct {
-	bl     *builder
-	paths  []dpath
-	places []mir.Place
-	have   []bool
-	leaves int
-	limit  int
-	abort  bool
+	bl        *builder
+	arms      []*ast.Arm
+	armPats   [][]ast.Pattern
+	modes     []BindMode
+	armHasAlt []bool
+	paths     []dpath
+	places    []mir.Place
+	have      []bool
+	leaves    int
+	limit     int
+	abort     bool
 }
 
 // headKind is how a column's pattern tests.
@@ -169,8 +176,17 @@ func withoutCol(cols []int, c int, sub []int) []int {
 	return append(out, cols[c+1:]...)
 }
 
+func cloneAltPick(m map[ast.NodeID]int) map[ast.NodeID]int {
+	out := make(map[ast.NodeID]int, len(m)+1)
+	for k, v := range m {
+		out[k] = v
+	}
+	return out
+}
+
 // expandAlts replaces each row whose column c is an alternative by one row
-// per alternative, in order, leading to the same arm.
+// per alternative, in order, leading to the same arm and recording the chosen
+// branch for AltPattern bindings.
 func (m *mcomp) expandAlts(rows []mrow, c int) []mrow {
 	var out []mrow
 	for _, r := range rows {
@@ -178,20 +194,23 @@ func (m *mcomp) expandAlts(rows []mrow, c int) []mrow {
 			out = append(out, r)
 			continue
 		}
+		ap := r.pats[c].(*ast.AltPattern)
 		var alts []mrow
-		for _, a := range r.pats[c].(*ast.AltPattern).Alts {
+		for j, a := range ap.Alts {
 			p := append([]ast.Pattern(nil), r.pats...)
 			p[c] = a
-			alts = append(alts, mrow{pats: p, arm: r.arm})
+			pick := cloneAltPick(r.altPick)
+			pick[ap.ID()] = j
+			alts = append(alts, mrow{pats: p, arm: r.arm, altPick: pick})
 		}
 		out = append(out, m.expandAlts(alts, c)...)
 	}
 	return out
 }
 
-// build is the column-wise construction: a leaf when the first row matches
-// unconditionally, else one test on the leftmost column the first row
-// tests, specializing the matrix per constructor.
+// build is the column-wise construction: a leaf (or dGuard when the matching
+// arm has a guard) when the first row matches every column, else one test on
+// the leftmost column the first row tests, specializing per constructor.
 func (m *mcomp) build(rows []mrow, cols []int) *dnode {
 	if m.abort {
 		return nil
@@ -207,7 +226,15 @@ func (m *mcomp) build(rows []mrow, cols []int) *dnode {
 		}
 	}
 	if c < 0 {
-		return m.leaf(&dnode{kind: dLeaf, arm: rows[0].arm})
+		leaf := m.leaf(&dnode{kind: dLeaf, arm: rows[0].arm, altPick: rows[0].altPick})
+		if m.arms[rows[0].arm].Guard == nil {
+			return leaf
+		}
+		fail := m.build(rows[1:], cols)
+		if m.abort || fail == nil {
+			return nil
+		}
+		return &dnode{kind: dGuard, arm: rows[0].arm, altPick: rows[0].altPick, yes: leaf, no: fail, at: m.arms[rows[0].arm].Guard.Span()}
 	}
 	if k, _ := m.head(rows[0].pats[c]); k == hAlt {
 		return m.build(m.expandAlts(rows, c), cols)
@@ -228,7 +255,7 @@ func (m *mcomp) build(rows []mrow, cols []int) *dnode {
 	for _, r := range rows {
 		k, v := m.head(r.pats[c])
 		if k == hWild {
-			defRows = append(defRows, mrow{pats: without(r.pats, c, nil), arm: r.arm})
+			defRows = append(defRows, mrow{pats: without(r.pats, c, nil), arm: r.arm, altPick: r.altPick})
 			continue
 		}
 		if _, ok := reps[v]; !ok {
@@ -243,9 +270,9 @@ func (m *mcomp) build(rows []mrow, cols []int) *dnode {
 			k, v := m.head(r.pats[c])
 			switch {
 			case k == hWild:
-				spec = append(spec, mrow{pats: without(r.pats, c, make([]ast.Pattern, len(subCols))), arm: r.arm})
+				spec = append(spec, mrow{pats: without(r.pats, c, make([]ast.Pattern, len(subCols))), arm: r.arm, altPick: r.altPick})
 			case v == key:
-				spec = append(spec, mrow{pats: without(r.pats, c, m.subPats(r.pats[c], fields)), arm: r.arm})
+				spec = append(spec, mrow{pats: without(r.pats, c, m.subPats(r.pats[c], fields)), arm: r.arm, altPick: r.altPick})
 			}
 		}
 		child := m.build(spec, withoutCol(cols, c, subCols))
@@ -271,10 +298,10 @@ func (m *mcomp) buildStr(rows []mrow, cols []int, c int) *dnode {
 		k, _ := m.head(r.pats[c])
 		switch {
 		case k == hWild:
-			yes = append(yes, mrow{pats: without(r.pats, c, nil), arm: r.arm})
+			yes = append(yes, mrow{pats: without(r.pats, c, nil), arm: r.arm, altPick: r.altPick})
 			no = append(no, r)
 		case m.bl.patLit(r.pats[c]).Const == lit.Const:
-			yes = append(yes, mrow{pats: without(r.pats, c, nil), arm: r.arm})
+			yes = append(yes, mrow{pats: without(r.pats, c, nil), arm: r.arm, altPick: r.altPick})
 		default:
 			no = append(no, r)
 		}
@@ -427,14 +454,14 @@ func (m *mcomp) place(i int) mir.Place {
 }
 
 // emit lowers a tree node from the current block.
-func (m *mcomp) emit(n *dnode, entry func(arm int) mir.BlockID, failAt source.Span) {
+func (m *mcomp) emit(n *dnode, entry func(arm int) mir.BlockID, bindLeaf func(arm int, altPick map[ast.NodeID]int), rootPlaces []mir.Place, failAt source.Span) {
 	bl := m.bl
-	// target is the block an edge to child takes: a leaf's arm entry
-	// itself, else a fresh block the child is emitted into after.
+	// target is the block an edge to child takes: a leaf's arm entry directly
+	// when the arm has no AltPattern, else a fresh block for leaf binding / branching.
 	var pending []*dnode
 	var blocks []mir.BlockID
 	target := func(child *dnode) mir.BlockID {
-		if child.kind == dLeaf {
+		if child.kind == dLeaf && !m.armHasAlt[child.arm] {
 			return entry(child.arm)
 		}
 		b := bl.newBlock()
@@ -443,7 +470,14 @@ func (m *mcomp) emit(n *dnode, entry func(arm int) mir.BlockID, failAt source.Sp
 	}
 	switch n.kind {
 	case dLeaf:
+		if m.armHasAlt[n.arm] {
+			bindLeaf(n.arm, n.altPick)
+		}
 		bl.gotoBlock(entry(n.arm), failAt)
+	case dGuard:
+		yes := target(n.yes)
+		no := target(n.no)
+		bl.evalGuard(m.arms[n.arm].Guard, m.armPats[n.arm], rootPlaces, m.modes, n.altPick, yes, no)
 	case dFail:
 		bl.term(mir.Terminator{Kind: mir.TermUnreachable}, failAt)
 	case dStr:
@@ -471,7 +505,7 @@ func (m *mcomp) emit(n *dnode, entry func(arm int) mir.BlockID, failAt source.Sp
 	}
 	for i, c := range pending {
 		bl.cur = blocks[i]
-		m.emit(c, entry, failAt)
+		m.emit(c, entry, bindLeaf, rootPlaces, failAt)
 	}
 }
 
@@ -501,38 +535,84 @@ func (bl *builder) errorsCovered(t types.TypeID, cases []dcase) bool {
 	return true
 }
 
-// patternNodes counts the pattern nodes of the arms (the size guard's
-// unit).
-func patternNodes(arms []*ast.Arm, pat func(*ast.Arm) ast.Pattern) int {
+// patternNodes counts the pattern nodes of the arms (the size guard's unit).
+func patternNodes(arms []*ast.Arm, patsFn func(*ast.Arm) []ast.Pattern) int {
 	n := 0
 	for _, a := range arms {
-		ast.Inspect(pat(a), func(x ast.Node) bool {
-			if _, ok := x.(ast.Pattern); ok {
-				n++
-			}
-			return x != nil
-		})
+		for _, q := range patsFn(a) {
+			ast.Inspect(q, func(x ast.Node) bool {
+				if _, ok := x.(ast.Pattern); ok {
+					n++
+				}
+				return x != nil
+			})
+		}
 	}
 	return n
 }
 
-// decisionTree compiles the arms over p into a tree from the current block
-// and returns the arm entry blocks (NoBlock for an arm no leaf reaches), or
-// ok false when the size guard falls back (nothing emitted then).
-func (bl *builder) decisionTree(arms []*ast.Arm, p mir.Place, pat func(*ast.Arm) ast.Pattern) ([]mir.BlockID, bool) {
+func (bl *builder) patsNeedLeafBind(pats []ast.Pattern, modes []BindMode) bool {
+	need := false
+	for j, q := range pats {
+		if q == nil {
+			continue
+		}
+		byVal := j < len(modes) && modes[j] == ByValue
+		ast.Inspect(q, func(n ast.Node) bool {
+			if need {
+				return false
+			}
+			if ap, ok := n.(*ast.AltPattern); ok && bl.in.Pattern(ap.ID()).Kind == PAlt {
+				if bl.altNeedsPick(ap, byVal) {
+					need = true
+					return false
+				}
+			}
+			return n != nil
+		})
+	}
+	return need
+}
+
+// decisionTree compiles the arms over places into a multi-column tree from
+// the current block and returns the arm body entry blocks (NoBlock for an arm
+// no leaf reaches), per-arm alt flags, or ok false when falling back.
+func (bl *builder) decisionTree(arms []*ast.Arm, places []mir.Place, modes []BindMode, patsFn func(*ast.Arm) []ast.Pattern, armAt func(arm int) map[ast.NodeID]mir.LocalID) ([]mir.BlockID, []bool, bool) {
 	factor := matchLeafFactor
 	if f := bl.cfg.matchLeaves; f != 0 {
 		factor = max(f, 0)
 	}
-	m := &mcomp{bl: bl, paths: []dpath{{parent: -1}}, limit: factor * patternNodes(arms, pat)}
-	m.places, m.have = []mir.Place{p}, []bool{true}
+	paths := make([]dpath, len(places))
+	have := make([]bool, len(places))
+	cols := make([]int, len(places))
+	for i := range places {
+		paths[i] = dpath{parent: -1}
+		have[i] = true
+		cols[i] = i
+	}
+	armPats := make([][]ast.Pattern, len(arms))
+	armHasAlt := make([]bool, len(arms))
 	rows := make([]mrow, len(arms))
 	for i, a := range arms {
-		rows[i] = mrow{pats: []ast.Pattern{pat(a)}, arm: i}
+		ps := patsFn(a)
+		armPats[i] = ps
+		armHasAlt[i] = bl.patsNeedLeafBind(ps, modes)
+		rows[i] = mrow{pats: ps, arm: i}
 	}
-	tree := m.build(rows, []int{0})
+	m := &mcomp{
+		bl:        bl,
+		arms:      arms,
+		armPats:   armPats,
+		modes:     modes,
+		armHasAlt: armHasAlt,
+		paths:     paths,
+		places:    append([]mir.Place(nil), places...),
+		have:      have,
+		limit:     factor * patternNodes(arms, patsFn),
+	}
+	tree := m.build(rows, cols)
 	if m.abort || tree == nil {
-		return nil, false
+		return nil, nil, false
 	}
 	entries := make([]mir.BlockID, len(arms))
 	for i := range entries {
@@ -540,10 +620,20 @@ func (bl *builder) decisionTree(arms []*ast.Arm, p mir.Place, pat func(*ast.Arm)
 	}
 	entry := func(arm int) mir.BlockID {
 		if entries[arm] == mir.NoBlock {
+			if armHasAlt[arm] {
+				armAt(arm)
+			}
 			entries[arm] = bl.newBlock()
 		}
 		return entries[arm]
 	}
-	m.emit(tree, entry, arms[len(arms)-1].Span())
-	return entries, true
+	bindLeaf := func(arm int, altPick map[ast.NodeID]int) {
+		bl.armCanonLocals = armAt(arm)
+		bl.altChoice = altPick
+		bl.bindPatList(armPats[arm], places, modes)
+		bl.altChoice = nil
+		bl.armCanonLocals = nil
+	}
+	m.emit(tree, entry, bindLeaf, places, arms[len(arms)-1].Span())
+	return entries, armHasAlt, true
 }

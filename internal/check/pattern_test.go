@@ -267,3 +267,20 @@ func TestConstPatterns(t *testing.T) {
 		{"with fields", consts + "F(n: int): int {\n\tmatch n {\n\t\tLimit(x) {\n\t\t\treturn x\n\t\t}\n\t\t_ {\n\t\t\treturn 0\n\t\t}\n\t}\n}\n", "E0301@10:3"},
 	})
 }
+
+func TestMultiScrutineeAndGuardCheck(t *testing.T) {
+	const enums = "enum E {\n\tInt(x: int)\n\tText(x: str)\n\tNone\n}\n\n"
+	runBodyCases(t, []bodyCase{
+		{"multi exhaustive", enums + "F(a: E, b: bool): int {\n\tmatch a, b {\n\t\t.Int(x), true {\n\t\t\treturn x\n\t\t}\n\t\t.Int(x), false {\n\t\t\treturn x + 1\n\t\t}\n\t\t.Text(x: _), _ {\n\t\t\treturn 2\n\t\t}\n\t\t.None, _ {\n\t\t\treturn 0\n\t\t}\n\t}\n}\n", ""},
+		{"multi missing witness", enums + "F(a: bool, b: bool): int {\n\tmatch a, b {\n\t\ttrue, true {\n\t\t\treturn 1\n\t\t}\n\t\ttrue, false {\n\t\t\treturn 2\n\t\t}\n\t\tfalse, true {\n\t\t\treturn 3\n\t\t}\n\t}\n\treturn 0\n}\n", "E0306@8:2"},
+		{"guard bool ok", enums + "F(a: E): int {\n\tmatch a {\n\t\t.Int(x) if x > 0 {\n\t\t\treturn x\n\t\t}\n\t\t_ {\n\t\t\treturn 0\n\t\t}\n\t}\n}\n", ""},
+		{"guard non bool", enums + "F(a: E): int {\n\tmatch a {\n\t\t.Int(x) if x {\n\t\t\treturn x\n\t\t}\n\t\t_ {\n\t\t\treturn 0\n\t\t}\n\t}\n}\n", "E0301@9:14"},
+		{"guard non exhaustive", "F(a: bool): int {\n\tmatch a {\n\t\ttrue if true {\n\t\t\treturn 1\n\t\t}\n\t\tfalse {\n\t\t\treturn 0\n\t\t}\n\t}\n\treturn 2\n}\n", "E0306@2:2"},
+		{"guard wild non exhaustive", "F(a: int): int {\n\tmatch a {\n\t\tx if x > 0 {\n\t\t\treturn x\n\t\t}\n\t}\n\treturn 0\n}\n", "E0306@2:2"},
+		{"guard mut read only ok", enums + "F(var a: E) {\n\tmatch mut a {\n\t\t.Int(x) if *x > 0 {\n\t\t\t*x = 0\n\t\t}\n\t\t_ {\n\t\t}\n\t}\n}\n", ""},
+		{"guard mut cannot write", enums + "MutInt(p: mut int): bool {\n\t*p = 1\n\treturn true\n}\n\nF(var a: E) {\n\tmatch mut a {\n\t\t.Int(x) if MutInt(x) {\n\t\t\t*x = 0\n\t\t}\n\t\t_ {\n\t\t}\n\t}\n}\n", "E0301@14:21"},
+		{"or alt same type ok", enums + "enum Cmd {\n\tMove(dx: int)\n\tJump(dx: int)\n}\n\nF(c: Cmd): int {\n\tmatch c {\n\t\t.Move(dx) | .Jump(dx) {\n\t\t\treturn dx\n\t\t}\n\t}\n}\n", ""},
+		{"or alt type mismatch", enums + "F(e: E): int {\n\tmatch e {\n\t\t.Int(x) | .Text(x) {\n\t\t\treturn 1\n\t\t}\n\t\t.None {\n\t\t\treturn 0\n\t\t}\n\t}\n}\n", "E0301@9:19"},
+		{"or alt ref vs mut mismatch", "enum Refs {\n\tR(x: &int)\n\tM(x: mut int)\n}\n\nF(r: Refs): int {\n\tmatch r {\n\t\t.R(x) | .M(x) {\n\t\t\treturn *x\n\t\t}\n\t}\n}\n", "E0301@8:14"},
+	})
+}

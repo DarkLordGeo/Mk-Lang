@@ -3419,7 +3419,7 @@ Scan(xs: []int): int {
 
 ### `match`
 
-`match` compares a value against patterns, top to bottom, and runs the block of the first arm that matches. [Section 6](#6-patterns) lists every pattern.
+`match` compares one or more values against patterns, top to bottom, and runs the block of the first arm whose patterns match and whose optional `if` guard evaluates to `true`. Multiple scrutinees and arm patterns are separated by `,`. [Section 6](#6-patterns) lists every pattern.
 
 ```mk
 // verdict: ok
@@ -3451,9 +3451,27 @@ rect 3 by 4
 12
 ```
 
-- The arms cover every value of the type (E0306). See [exhaustiveness](#exhaustiveness).
-- Each arm is a pattern and a block, one arm per line. There is no fall-through between arms and no guard: test a condition inside the arm.
+- The arms cover every value of the scrutinee types (E0306). See [exhaustiveness](#exhaustiveness).
+- Each arm has as many comma-separated patterns as `match` has scrutinees (E0101), an optional `if cond` guard, and a block, one arm per line. There is no fall-through between arms.
+- A guard `if cond` has type `bool` (E0301). Pattern bindings are borrowed immutably while `cond` runs, before any arm moves happen; if `cond` evaluates to `false`, subsequent arms are tried.
 - `match e` moves a value that is not plain, and `match &e` and `match mut e` do not. See [what a binding holds](#what-a-binding-holds).
+
+```mk
+// verdict: ok
+Classify(a: int, b: int): str {
+    match a, b {
+        x, y if x > 0 && y > 0 {
+            return "both positive"
+        }
+        x, _ if x > 0 {
+            return "first positive"
+        }
+        _, _ {
+            return "other"
+        }
+    }
+}
+```
 - On a linear value, each arm of `match e` consumes all of it: every linear part is bound, taken apart by a struct pattern (`some(Res(id))`, or `some(Token())` for a struct with no fields), or tested to a variant that holds nothing linear; in an arm of [alternatives](#alternatives), by the side that matched. `_`, also inside a constructor (`some(_)`, `ok(_)`), consumes nothing, so an arm that leaves a linear part is E0402 ([R2](memory.md#r2-linear-values-are-consumed-exactly-once-on-every-path)).
 - A `match` on a result or an error set is in [section 9](#match-on-a-result).
 
@@ -4132,20 +4150,41 @@ Bucket(n: int): int {
 
 `A | B` matches when either pattern does. Alternatives may appear at any depth: `some(1 | 2)`.
 
-- Alternatives bind no names (E0101). To share code between variants that carry data, call a function from each arm.
-- In a by-value `match` on a linear value, an arm whose pattern is an alternative consumes the value as the side that matched would alone: `some(Ticket(id: 1)) | none` takes the `Ticket` apart on the `some` side. An alternative inside a field or payload is taken apart only when its sides have the same shape (`S(a: some(Ticket(id: 1)) | some(Ticket(id: 2)), n: 5)`), since a later test of the arm can still fail after a side matched. One whose sides differ, `S(a: some(Ticket(id: 1)) | none, n: 5)`, is E0402: write the alternatives at the top of the arm, `S(a: some(Ticket(id: 1)), n: 5) | S(a: none, n: 5)`.
+- Alternatives may bind names, such as `.Move(dx) | .Jump(dx)`. Every alternative in an `|` pattern must bind the exact same set of names (E0101) with identical types, mutability, and borrow modes (E0301).
+- In a by-value `match` on a linear value, an arm whose pattern is an alternative consumes the value as the side that matched would alone: `some(Ticket(id: 1)) | none` takes the `Ticket` apart on the `some` side, and `.OwnA(r) | .OwnB(r)` binds `r` once on whichever variant matched. A non-binding alternative inside a field or payload whose sides differ (`S(a: some(Ticket(id: 1)) | none, n: 5)`) is E0402: write those alternatives at the top of the arm, `S(a: some(Ticket(id: 1)), n: 5) | S(a: none, n: 5)`.
 
 ```mk
-// verdict: reject E0101
+// verdict: ok
 enum Cmd {
     Move(dx: int, dy: int)
     Jump(dx: int, dy: int)
+    Quit
 }
 
 Dx(c: Cmd): int {
     match c {
-        .Move(dx) | .Jump(dx) { // <- E0101
+        .Move(dx, dy: _) | .Jump(dx, dy: _) {
             return dx
+        }
+        .Quit {
+            return 0
+        }
+    }
+}
+```
+
+```mk
+// verdict: reject E0301
+enum Val {
+    Int(v: int)
+    Str(v: str)
+}
+
+Read(x: Val): int {
+    match x {
+        .Int(v) | .Str(v) { // <- E0301
+            _ = v
+            return 1
         }
     }
 }
@@ -4405,6 +4444,8 @@ The arms of a `match` must cover every value of the scrutinee's type (E0306). Th
 | `str` | Always needs `_` or a binding |
 
 - Arms are tried from top to bottom ([`match`](#match)), so put specific patterns before general ones. An arm that an earlier arm already covers is not reported. It never runs.
+- An arm with an `if` guard can fail at run time, so it does not count toward exhaustiveness.
+- A multi-scrutinee `match` checks combinations of patterns across all columns together.
 - An `open enum` or open error set from another package needs `_` or a binding as well, for the members a later release may add. See [open sets](codebase.md#open-sets).
 - A destructuring binding needs a pattern that cannot fail (below).
 
@@ -5482,10 +5523,10 @@ BadByte(offset: 2, value: 200) at offset 2
 line 4
 ```
 
-- A payload is plain data: integers, floats, `bool`, `char`, and arrays, records, structs and enums of plain data. A field may also be a `str`.
-- A payload holds no other reference, so no slice, `&T`, `?str`, `[N]str` or struct holding a `str` (E0408).
-- A `str` field holds only a static string: a literal, a `const`, a global, or a `str` a function returns that comes from none of its parameters. Building the error with any other `str`, such as a parameter or a view of a local buffer, is E0605, and so are assigning such a `str` to the field and a `mut` borrow of the field. An error never borrows from the function that failed, so it can always travel up the stack and into another task. To carry text made at run time, use a fixed array and a length, `error BadName(name: [16]u8, len: int)`, or a position or an id from which the caller formats the message.
-- Since an error's `str` is static, reading it gives a `str` that borrows nothing, even through a reference: for `e: &Bad`, `e.msg` outlives `e`. A `match` on a `mut` of the error would bind the field as a `mut str`, which is E0605: bind the error, as `err(e)`, and read `e.msg`.
+- A payload is plain data: integers, floats, `bool`, `char`, `fn` values, and plain records, arrays, structs, and enums whose carrier fields are only static `str` (such as `str`, `?str`, `[N]str`, and plain structs containing `str`).
+- A payload holds no other reference, so no slice, `&T`, `mut T`, or view struct (E0408).
+- Any `str` anywhere inside an error payload holds only a static string: a literal, a `const`, a global, or a `str` a function returns that comes from none of its parameters. Building or mutating an error with any other `str` (including inside `?str`, `[N]str`, or a plain struct), or taking a `mut` borrow of a `str`-containing payload part, is E0605. An error never borrows from the function that failed, so it can always travel up the stack and into another task. To carry text made at run time, use a fixed array and a length, `error BadName(name: [16]u8, len: int)`, or a position or an id from which the caller formats the message.
+- Since an error's `str` payload is static, reading a `str` field or compound containing only static `str` gives a value that borrows nothing, even through a reference: for `e: &Bad`, `e.msg` (or `e.pos.name`) outlives `e`. A `match mut` on a `str`-bearing field binds mutably (`E0605`): bind the error, as `err(e)`, and read it.
 - Construction names every field, `BadByte(offset: 3, value: 200)`, as for a struct (E0305).
 - An error has no type parameters: a type `Bad[int]` and a method's prefix `Bad[T].M` are E0304.
 - An error takes methods and `Type.Name` functions, declared in its module as for a struct ([methods](#methods)). Its `Format` is the compiler's impl method, so a method named `Format` is E0206. An error set of more than one error has no methods but `Format`.

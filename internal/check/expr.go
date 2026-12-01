@@ -96,6 +96,9 @@ type unit struct {
 	// scopeInit is the initializer of the scope statement being checked,
 	// the one place a call may produce a Scope value.
 	scopeInit ast.Expr
+	// patBinds, when non-nil, collects bindings recorded by pat during the
+	// active match arm or alternative.
+	patBinds *[]patBind
 	// remap maps resolve's locals to their fresh copies inside a concrete
 	// fields-loop copy; copyAt is that copy's index in Body.Unrolled (-1
 	// outside one); unrolled counts the nodes checked in copies.

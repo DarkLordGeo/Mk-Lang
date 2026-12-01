@@ -731,9 +731,9 @@ func space(prev, cur *item) bool {
 		return c != ast.TokRBrace
 	case c == ast.TokRParen || c == ast.TokRBracket || c == ast.TokComma || c == ast.TokSemi:
 		return false
-	case p == ast.TokComma && c == ast.TokDotDot: // a pattern's `, ..`
+	case p == ast.TokComma && (c == ast.TokDot || c == ast.TokDotDot || c == ast.TokEllipsis): // `, .A`, `, ..`, `, ...`
 		return true
-	case p == ast.TokComma && c == ast.TokEllipsis: // an extern's variadic `, ...`
+	case p == ast.TokColon && c == ast.TokDot: // `field: .Variant`
 		return true
 	case p == ast.TokLParen || p == ast.TokLBracket:
 		return false
@@ -741,10 +741,9 @@ func space(prev, cur *item) bool {
 		// An or-pattern of variants, `.A | .B`, is spaced on both sides as
 		// any binary | is.
 		return true
-	case p == ast.TokDotDot && c == ast.TokLBrace, p == ast.TokPipe && c == ast.TokDotDot, p == ast.TokColon && c == ast.TokDotDot:
-		// An open range pattern before its arm's block, `200.. {`, one
-		// after an or-pattern's bar, `1 | ..0`, and one after a field's
-		// colon, `P(b: ..0)`.
+	case p == ast.TokDotDot && (c == ast.TokLBrace || c == ast.TokIf), p == ast.TokPipe && c == ast.TokDotDot, p == ast.TokColon && c == ast.TokDotDot:
+		// An open range pattern before its arm's block or guard, `200.. {`,
+		// `1.. if cond`, one after `|`, `1 | ..0`, and one after `:`, `P(b: ..0)`.
 		return true
 	case c == ast.TokDot || p == ast.TokDot || c == ast.TokDotDot || p == ast.TokDotDot || c == ast.TokEllipsis || p == ast.TokEllipsis:
 		return false

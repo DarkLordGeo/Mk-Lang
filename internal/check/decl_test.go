@@ -830,9 +830,12 @@ func TestE0408_ErrorPayload(t *testing.T) {
 		{"str alias field", "type Text = str\n\nerror E(msg: Text)\n", ""},
 		{"slice", "error E(key: []u8)\n", "E0408@1:14"},
 		{"ref", "error E(at: &int)\n", "E0408@1:13"},
-		{"optional str", "error E(msg: ?str)\n", "E0408@1:14"},
-		{"array of str", "error E(msgs: [2]str)\n", "E0408@1:15"},
-		{"struct holding str", "struct Pos {\n\tname: str\n}\n\nerror E(at: Pos)\n", "E0408@5:13"},
+		{"optional str", "error E(msg: ?str)\n", ""},
+		{"array of str", "error E(msgs: [2]str)\n", ""},
+		{"struct holding str", "struct Pos {\n\tname: str\n}\n\nerror E(at: Pos)\n", ""},
+		{"plain view struct", "plain view struct Span {\n\tn: int\n}\n\nerror E(at: Span)\n", "E0408@5:13"},
+		{"struct holding ref", "struct Holder {\n\tp: &int\n}\n\nerror E(at: Holder)\n", "E0408@5:13"},
+		{"generic struct with str", "struct Pair[T] {\n\ta: T\n\tb: int\n}\n\nerror E(at: Pair[str])\nerror F(at: Pair[&int])\n", "E0408@7:13"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

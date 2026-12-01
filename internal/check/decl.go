@@ -702,19 +702,76 @@ func (m *Module) declError(it *types.Item, x *tctx, n *ast.ErrorDecl) {
 	}
 }
 
-// errorPayload is E0408 for a payload field that is not Plain or is a
-// carrier; fn values are allowed, and so is a str, which the loan checker
-// holds to static loans wherever it is stored (E0605).
+// errorPayload is E0408 for a payload field that is not Plain or carries
+// references other than static `str` (`str`, `?str`, `[N]str`, and Plain
+// structs/records containing them); fn values are allowed, and the loan
+// checker holds every recursive str inside an error to static loans (E0605).
 func (m *Module) errorPayload(x *tctx, fd types.FieldDecl, at source.Span) {
-	if fd.Type == types.Poison || fd.Type == types.Str {
-		return
-	}
-	f := m.c.FactsIn(m.c.NewEnv(nil), fd.Type)
-	if f.Kind == types.Plain && !f.Carrier {
+	if fd.Type == types.Poison || m.validErrorPayload(fd.Type, nil) {
 		return
 	}
 	x.errorf(diag.E0408, at, "an error payload must be plain data with no references but a `str`").
 		Text("type", x.str(fd.Type)).Text("reason", "error-payload")
+}
+
+func (m *Module) validErrorPayload(t types.TypeID, seen map[types.TypeID]bool) bool {
+	if t == types.Poison || t == types.Str {
+		return true
+	}
+	f := m.c.FactsIn(m.c.NewEnv(nil), t)
+	if f.Kind != types.Plain || f.View || f.Allocator || f.Interior {
+		return false
+	}
+	if !f.Carrier {
+		return true
+	}
+	ty := m.c.cfg.Types.Get(t)
+	switch ty.Kind {
+	case types.KStr:
+		return true
+	case types.KOptional, types.KArray:
+		return m.validErrorPayload(ty.Elem, seen)
+	case types.KRecord:
+		for _, rf := range ty.Fields {
+			if !m.validErrorPayload(rf.Type, seen) {
+				return false
+			}
+		}
+		return true
+	case types.KNamed:
+		if seen == nil {
+			seen = make(map[types.TypeID]bool)
+		}
+		if seen[t] {
+			return true
+		}
+		seen[t] = true
+		it := m.c.cfg.Items.Get(ty.Item)
+		switch d := m.c.declOfItem(it).(type) {
+		case *types.StructDecl:
+			if d.View {
+				return false
+			}
+			for _, sf := range d.Fields {
+				ft := m.c.subst(sf.Type, ty.Args, types.NoType)
+				if !m.validErrorPayload(ft, seen) {
+					return false
+				}
+			}
+			return true
+		case *types.EnumDecl:
+			for _, v := range d.Variants {
+				for _, vf := range v.Fields {
+					ft := m.c.subst(vf.Type, ty.Args, types.NoType)
+					if !m.validErrorPayload(ft, seen) {
+						return false
+					}
+				}
+			}
+			return true
+		}
+	}
+	return false
 }
 
 // declInterface is an interface: method signatures over Self.

@@ -4,7 +4,7 @@
 // What: held and behind (H and B), setHeld and the holders indexes, kill
 // and purge, statement, asm, valueH, operand and the operand table, e0409,
 // lenRead, rvalueFV and rvalueOne (the rvalue table), slice, and
-// staticPayload and errorStr (E0605 for an error's str payload).
+// staticPayload, errorStrPayload and hasStr (E0605 for recursive str payloads).
 //
 // How: each statement reads its operands (checking init and conflicts),
 // computes the set its rvalue holds, and writes it to the destination.
@@ -467,10 +467,10 @@ func (c *checker) asm(st *state, ctx *stmtCtx, a *mir.Asm) {
 
 // valueH is the set a read of place p yields: H(root) with no deref,
 // else tag(B(H(root)), p); empty for a non-carrier type and for an error's
-// str, which is static wherever it is read (errorStr).
+// str payload, which is static wherever it is read (errorStrPayload).
 func (c *checker) valueH(st *state, p pathID) setID {
 	pi := c.paths.get(p)
-	if !c.w.carrier(pi.typ()) || c.errorStr(pi) {
+	if !c.w.carrier(pi.typ()) || c.errorStrPayload(pi) {
 		return emptySet
 	}
 	if s, _, ok := c.splitRead(st, p); ok {
@@ -910,7 +910,7 @@ func (c *checker) rvalueFV(st *state, ctx *stmtCtx, s *mir.Statement) (setID, fv
 		for i, o := range ops {
 			sets[i], fvs[i] = c.operandFV(st, ctx, o)
 			out = c.sets.unite(out, sets[i])
-			if rv.Agg == mir.AggError && c.body.OperandType(o) == types.Str {
+			if rv.Agg == mir.AggError && c.hasStr(c.body.OperandType(o)) {
 				c.staticPayload(ctx, sets[i])
 			}
 		}
@@ -933,7 +933,7 @@ func (c *checker) rvalueOne(st *state, ctx *stmtCtx, s *mir.Statement) setID {
 	case mir.RvRef:
 		c.collapseFor(st, rv.Place, rv.Borrow == mir.Exclusive)
 		p := c.paths.ofPlace(c.body, c.tab, rv.Place)
-		if rv.Borrow == mir.Exclusive && c.report && c.errorStr(c.paths.get(p)) {
+		if rv.Borrow == mir.Exclusive && c.report && c.errorStrPayload(c.paths.get(p)) {
 			c.errAt(diag.E0605, ctx.span, "an error's str payload takes no `mut` borrow: a store through it could hold a loan that is not static")
 		}
 		return c.borrow(st, ctx, s, p, rv.Borrow == mir.Exclusive)
@@ -1039,16 +1039,58 @@ func (c *checker) staticPayload(ctx *stmtCtx, S setID) {
 	}
 }
 
-// errorStr reports whether path pi is a str field of an error's payload,
-// the one payload field that may hold a loan, and only a static one.
-func (c *checker) errorStr(pi *pathInfo) bool {
+// hasStr reports whether t is or recursively contains a str (through
+// optionals, fixed arrays, records, or non-view structs and enums).
+func (c *checker) hasStr(t types.TypeID) bool {
+	return c.hasStrSeen(t, nil)
+}
+
+func (c *checker) hasStrSeen(t types.TypeID, seen map[types.TypeID]bool) bool {
+	k := c.tab.Kind(t)
+	if t == types.Str || k == types.KStr {
+		return true
+	}
+	if t == types.NoType || t == types.Poison || k == types.KErrorUnion || !c.w.carrier(t) {
+		return false
+	}
+	f := c.w.factsOf(t)
+	if f.View || f.Kind != types.Plain {
+		return false
+	}
+	if seen == nil {
+		seen = make(map[types.TypeID]bool)
+	}
+	if seen[t] {
+		return false
+	}
+	seen[t] = true
+	for _, ft := range c.w.inlineFields(t) {
+		if c.hasStrSeen(ft, seen) {
+			return true
+		}
+	}
+	return false
+}
+
+// errorStrPayload reports whether path pi reaches a str (or compound
+// holding str) inside an error payload: storing into it holds only static
+// loans (E0605), taking a mut borrow through it is E0605, and reading a
+// str value out of it returns emptySet.
+func (c *checker) errorStrPayload(pi *pathInfo) bool {
+	if !c.hasStr(pi.typ()) {
+		return false
+	}
 	n := len(pi.steps)
-	if n == 0 || pi.steps[n-1].kind != stField || pi.types[n-1] != types.Str {
+	if n == 0 {
 		return false
 	}
 	base := pi.rootType
-	if n > 1 {
-		base = pi.types[n-2]
+	for i := 0; i < n; i++ {
+		st := pi.steps[i]
+		if c.tab.Kind(base) == types.KErrorSet && (st.kind == stField || st.kind == stVariant) {
+			return true
+		}
+		base = pi.types[i]
 	}
-	return c.tab.Kind(base) == types.KErrorSet
+	return false
 }

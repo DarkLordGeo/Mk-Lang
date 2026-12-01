@@ -696,18 +696,29 @@ func (u *unit) notSequence(x ast.Expr, t types.TypeID) {
 }
 
 // bindName gives the local declared by name its type and records the
-// binding node.
-func (u *unit) bindName(name *ast.Ident, t types.TypeID) {
+// binding node. Inside an AltPattern, secondary alternatives resolve to the
+// first alternative's local through u.rb.Locals and record their own Bind slot.
+func (u *unit) bindName(name *ast.Ident, t types.TypeID) LocalID {
 	if name == nil {
-		return
+		return 0
 	}
 	id := u.declLocal[name.ID()]
-	if id == 0 || int(id) >= len(u.b.Locals) {
-		return
+	if id == 0 && u.rb != nil {
+		if r := u.ref(name); r.Kind == resolve.RefLocal && int(r.A) < len(u.rb.Locals) {
+			id = u.declLocal[u.rb.Locals[r.A].Decl]
+		}
 	}
-	u.b.Locals[id].Type = t
-	u.b.Locals[id].Span = name.Span()
+	if id == 0 || int(id) >= len(u.b.Locals) {
+		return 0
+	}
+	if u.b.Locals[id].Type == types.NoType || u.b.Locals[id].Type == types.Poison {
+		u.b.Locals[id].Type = t
+	}
+	if u.b.Locals[id].Span == (source.Span{}) {
+		u.b.Locals[id].Span = name.Span()
+	}
 	u.b.Bind[u.b.slot(name.ID())] = id
+	return id
 }
 
 // foldCond: an if condition that is a constant with no call (bool

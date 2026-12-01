@@ -332,10 +332,12 @@ type Lit struct {
 	Const types.ConstID
 }
 
-// Binding is the local a binding Ident declares.
+// Binding is the local a binding Ident declares; Node is the canonical
+// declaring Ident when multiple or-pattern alternatives share one local.
 type Binding struct {
 	Name source.Symbol
 	Type types.TypeID
 	Var  bool
 	OK   bool
+	Node ast.NodeID
 }

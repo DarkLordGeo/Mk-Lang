@@ -406,6 +406,69 @@ func TestAltNameMustResolve(t *testing.T) {
 	b.want(t, "E0201@4:20")
 }
 
+func TestAltPatternSharedBindings(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, false)
+	b := w.add("main", opt{}, `enum Move {
+    Walk(dx: int)
+    Jump(dx: int)
+    Pair(a: int, b: int)
+    Rest
+}
+F(m: Move): int {
+    match m {
+        .Walk(dx) | .Jump(dx) if dx > 0 { return dx }
+        _ { return 0 }
+    }
+}
+`)
+	b.want(t)
+	r0 := b.ref("dx", 2)
+	r1 := b.ref("dx", 3)
+	ru := b.ref("dx", 4)
+	rb := b.ref("dx", 5)
+	if r0.Kind != RefLocal || r0 != r1 || r0 != ru || r0 != rb {
+		t.Errorf("alt refs differ: %+v %+v %+v %+v", r0, r1, ru, rb)
+	}
+}
+
+func TestAltPatternBindingErrors(t *testing.T) {
+	t.Parallel()
+	// Missing binding in second alternative.
+	w := newWorld(t, false)
+	w.add("main", opt{}, "enum M {\n    A(dx: int)\n    B\n}\nF(m: M) {\n    match m {\n        .A(dx) | .B { }\n    }\n}\n").want(t, "E0101@7:18")
+
+	// Different binding names across alternatives.
+	w2 := newWorld(t, false)
+	w2.add("main", opt{}, "enum M {\n    A(dx: int)\n    B(dy: int)\n}\nF(m: M) {\n    match m {\n        .A(dx) | .B(dy) { }\n    }\n}\n").want(t, "E0101@7:9", "E0101@7:18")
+
+	// Duplicate binding within one alternative still reports E0206.
+	w3 := newWorld(t, false)
+	w3.add("main", opt{}, "enum M {\n    P(a: int, b: int)\n    Q(a: int)\n}\nF(m: M) {\n    match m {\n        .P(a: x, b: x) | .Q(a: x) { _ = x }\n    }\n}\n").want(t, "E0206@7:21", "E0208@7:21")
+
+	// Shadowing outer local still reports E0206 once.
+	w4 := newWorld(t, false)
+	w4.add("main", opt{}, "enum M {\n    A(dx: int)\n    B(dx: int)\n}\nF(m: M) {\n    dx := 1\n    _ = dx\n    match m {\n        .A(dx) | .B(dx) { _ = dx }\n    }\n}\n").want(t, "E0206@9:12")
+
+	// Unused shared binding reports E0208 once.
+	w5 := newWorld(t, false)
+	w5.add("main", opt{}, "enum M {\n    A(dx: int)\n    B(dx: int)\n}\nF(m: M) {\n    match m {\n        .A(dx) | .B(dx) { }\n    }\n}\n").want(t, "E0208@7:12")
+}
+
+func TestMultiScrutineeAndGuardScope(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, false)
+	w.add("main", opt{}, "enum E {\n    Int(x: int)\n    None\n}\nF(a: E, b: E): int {\n    match a, b {\n        .Int(x), .Int(y) if x > y { return x }\n        _, _ { return 0 }\n    }\n}\n").want(t)
+
+	// Guard marks binding as used even if body doesn't mention it.
+	w2 := newWorld(t, false)
+	w2.add("main", opt{}, "F(a: int, b: int): int {\n    match a, b {\n        x, y if x > y { return 1 }\n        _, _ { return 0 }\n    }\n}\n").want(t)
+
+	// Same binding name in two columns of one arm is E0206.
+	w3 := newWorld(t, false)
+	w3.add("main", opt{}, "F(a: int, b: int) {\n    match a, b {\n        x, x { _ = x }\n    }\n}\n").want(t, "E0208@3:9", "E0206@3:12")
+}
+
 func TestTrueFalsePatterns(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t, false)
