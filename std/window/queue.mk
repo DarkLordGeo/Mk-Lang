@@ -40,6 +40,7 @@ const DirtyFullscreen: u32 = 4
 const DirtyCursor: u32 = 8
 const DirtyCursorMode: u32 = 16
 const DirtyVisible: u32 = 32
+const DirtyImeRect: u32 = 64
 
 // SetterData holds the newest coalesced window property updates.
 struct SetterData {
@@ -52,6 +53,10 @@ struct SetterData {
     cursor: Cursor
     cursor_mode: CursorMode
     visible: bool
+    ime_x: i32
+    ime_y: i32
+    ime_w: i32
+    ime_h: i32
 }
 
 SetterDataNew(): SetterData {
@@ -65,6 +70,10 @@ SetterDataNew(): SetterData {
         cursor: Cursor.Arrow,
         cursor_mode: CursorMode.Normal,
         visible: true,
+        ime_x: 0,
+        ime_y: 0,
+        ime_w: 0,
+        ime_h: 0,
     )
 }
 
@@ -142,6 +151,30 @@ SetterState.SetVisible(&self, visible: bool) {
     d := g.Mut()
     d.visible = visible
     d.dirty = d.dirty | DirtyVisible
+    g.Unlock()
+}
+
+ClampI32(v: int): i32 {
+    if v < -2147483648 {
+        return -2147483648
+    }
+    if v > 2147483647 {
+        return 2147483647
+    }
+    return Trunc[i32](v)
+}
+
+// SetImeRect stores the newest client-pixel IME rectangle and sets DirtyImeRect.
+SetterState.SetImeRect(&self, x: int, y: int, width: int, height: int) {
+    w := if width < 0 { 0 } else { width }
+    h := if height < 0 { 0 } else { height }
+    var g := self.lock.Lock()
+    d := g.Mut()
+    d.ime_x = ClampI32(x)
+    d.ime_y = ClampI32(y)
+    d.ime_w = ClampI32(w)
+    d.ime_h = ClampI32(h)
+    d.dirty = d.dirty | DirtyImeRect
     g.Unlock()
 }
 

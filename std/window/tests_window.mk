@@ -234,3 +234,35 @@ WindowReceiverTask(io: Io, ch: &Chan[Window], done: &atomic.Atomic[u32]) {
     w.Close()
     done.Store(1, atomic.Release)
 }
+
+test "MonitorInfo reports DPI, scale, refresh Hz and resolution, and clipboard round-trips UTF-8" (sys: &System) {
+    if Target.os != core.Os.Windows {
+        return
+    }
+    w := try Open(sys.heap, sys.io, WindowOptions(
+        title: "mk-w2-clip-mon",
+        width: 240,
+        height: 180,
+        resizable: true,
+        fullscreen: Fullscreen.Windowed,
+        visible: false,
+        events: 64,
+        sealed: 0,
+    ))
+    defer WaitWindowsFreed(sys.io)
+    defer w.Close()
+
+    try w.SetImeRect(16, 32, 8, 18)
+
+    mi := try w.MonitorInfo(sys.io)
+    Assert(mi.dpi >= 96 && mi.scale >= 1.0 && mi.refresh_hz > 0 && mi.width > 0 && mi.height > 0)
+
+    sample := "Mk clipboard 日本語 😀 123"
+    try w.SetClipboard(sys.io, sample)
+    got := try w.GetClipboard(sys.arena.Alloc(), sys.io)
+    Assert(got == sample)
+
+    try w.SetClipboard(sys.io, "")
+    empty_got := try w.GetClipboard(sys.arena.Alloc(), sys.io)
+    Assert(empty_got == "")
+}

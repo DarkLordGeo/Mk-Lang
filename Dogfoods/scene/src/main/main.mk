@@ -503,14 +503,14 @@ CmdView(sys: &System, args: []str): int {
                         running = false
                     }
                 }
-                .Button(button, down, x, y, mods: _) {
+                .Button(button, down, x, y, mods: _, id: _) {
                     if button == window.Button.Left {
                         dragging = down
                         last_x = x
                         last_y = y
                     }
                 }
-                .Pointer(x, y) {
+                .Pointer(x, y, id: _) {
                     if dragging {
                         dx := x - last_x
                         dy := y - last_y

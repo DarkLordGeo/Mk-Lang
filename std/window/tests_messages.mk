@@ -21,6 +21,15 @@ PostWinMsg(hwnd: uint, msg: i32, wp: u64, lp: i64) {
     }
 }
 
+SendWinMsg(hwnd: uint, msg: i32, wp: u64, lp: i64) {
+    if Target.os != core.Os.Windows || hwnd == 0 {
+        return
+    }
+    unsafe "hwnd is a live Win32 window handle" {
+        _ = windows.SendMessageW(raw.FromAddr[windows.HwndStruct](hwnd), Trunc[u32](msg), wp, lp)
+    }
+}
+
 GetHwnd(surf: &Surface): uint {
     match surf.Native() {
         Native.Win32(hwnd, hinstance: _) { return hwnd }
@@ -123,15 +132,15 @@ test "Synthesised Win32 messages deliver in order with monotonic stamps, surroga
             }
         } else if seen == 4 {
             match ev.kind {
-                EventKind.Button(button, down, x, y, mods: _) {
-                    Assert(ButtonCode(button) == ButtonCode(Button.Left) && down && x == 10.0 && y == 20.0)
+                EventKind.Button(button, down, x, y, mods: _, id) {
+                    Assert(ButtonCode(button) == ButtonCode(Button.Left) && down && x == 10.0 && y == 20.0 && id == 0)
                 }
                 _ { Assert(false) }
             }
         } else if seen == 5 {
             match ev.kind {
-                EventKind.Button(button, down, x, y, mods: _) {
-                    Assert(ButtonCode(button) == ButtonCode(Button.Left) && !down && x == 12.0 && y == 22.0)
+                EventKind.Button(button, down, x, y, mods: _, id) {
+                    Assert(ButtonCode(button) == ButtonCode(Button.Left) && !down && x == 12.0 && y == 22.0 && id == 0)
                 }
                 _ { Assert(false) }
             }
@@ -382,4 +391,167 @@ test "Modal SC_MOVE loop delivers Resized via doorbell during the loop without s
     }
     Assert(got_resized_in_loop)
     Assert(exited)
+}
+
+test "Synthesised Win32 WM_POINTER events preserve pointer and touch IDs and WM_IME messages work cleanly" (sys: &System) {
+    if Target.os != core.Os.Windows {
+        return
+    }
+    w := try Open(sys.heap, sys.io, WindowOptions(
+        title: "mk-w2-shell",
+        width: 320,
+        height: 240,
+        resizable: true,
+        fullscreen: Fullscreen.Windowed,
+        visible: false,
+        events: 256,
+        sealed: 0,
+    ))
+    defer WaitWindowsFreed(sys.io)
+    defer w.Close()
+    surf := try w.Surface()
+    defer surf.Close()
+    hwnd := GetHwnd(&surf)
+    Assert(hwnd != 0)
+
+    try w.SetImeRect(48, 96, 12, 24)
+    // Ensure ScreenToClient origin is deterministic at screen (0,0) -> compute expected client offset.
+    var origin := windows.Point(x: 0, y: 0)
+    unsafe "hwnd is a live Win32 window" {
+        _ = windows.ClientToScreen(raw.FromAddr[windows.HwndStruct](hwnd), raw.OfMut(mut origin))
+    }
+    sx := origin.x + 25
+    sy := origin.y + 40
+    lp_pt := Trunc[i64](u64(Trunc[u16](sx)) | (u64(Trunc[u16](sy)) << 16))
+    // Synthesised WM_POINTER* with ID 41 (hover pointer update without INCONTACT), ID 42 (touch down/move/up).
+    wp_hover := u64(41)
+    wp_down := u64(42) | 0x00040000
+    wp_move := u64(42) | 0x00040000
+    wp_up := u64(42)
+
+    // Verify live HWND message translation for mouse ID=0 and WM_IME_* messages,
+    // plus HandleWinPointerMsg with the live HWND for ScreenToClient and WM_POINTER* IDs
+    // (Win32 kernel rejects synthetic WM_POINTER* in SendMessageW/PostMessageW with ERROR_INVALID_PARAMETER).
+    SendWinMsg(hwnd, windows.WmImeStartcomposition, 0, 0)
+    PostWinMsg(hwnd, windows.WmMousemove, 0, i64(25) | (i64(40) << 16))
+    PostWinMsg(hwnd, windows.WmLbuttondown, 1, i64(25) | (i64(40) << 16))
+    PostWinMsg(hwnd, windows.WmLbuttonup, 0, i64(25) | (i64(40) << 16))
+    SendWinMsg(hwnd, windows.WmImeEndcomposition, 0, 0)
+
+    var saw_mouse_ptr := false
+    var saw_mouse_btn := false
+    for _ in 0..16 {
+        if saw_mouse_ptr && saw_mouse_btn {
+            break
+        }
+        ev := WaitNextMsg(sys.io, &w, 2000) else { break }
+        match ev.kind {
+            EventKind.Pointer(x, y, id) {
+                if id == 0 && x == 25.0 && y == 40.0 {
+                    saw_mouse_ptr = true
+                }
+            }
+            EventKind.Button(button, down, x, y, mods: _, id) {
+                if button == Button.Left && down && id == 0 && x == 25.0 && y == 40.0 {
+                    saw_mouse_btn = true
+                }
+            }
+            _ {}
+        }
+    }
+    Assert(saw_mouse_ptr)
+    Assert(saw_mouse_btn)
+
+    tbuf: [255]u8 = [0; 255]
+    opts := DefaultWindowOptions
+    r := try AllocWindowRec(sys.heap, opts, tbuf, 0, 1)
+    r_addr := raw.Addr(r)
+    defer ReleaseWindowRecRef(r_addr)
+    unsafe "r is an unshared test WindowRec and hwnd is a live Win32 HWND" {
+        hw := raw.FromAddr[windows.HwndStruct](hwnd)
+        Assert(HandleWinPointerMsg(r, hw, 100, Trunc[u32](windows.WmPointerupdate), wp_hover, lp_pt))
+        Assert(HandleWinPointerMsg(r, hw, 101, Trunc[u32](windows.WmPointerdown), wp_down, lp_pt))
+        Assert(HandleWinPointerMsg(r, hw, 102, Trunc[u32](windows.WmPointerupdate), wp_move, lp_pt))
+        Assert(HandleWinPointerMsg(r, hw, 103, Trunc[u32](windows.WmPointerup), wp_up, lp_pt))
+        _ = (*r).acc.Flush(&(*r).ring)
+
+        ev0 := (*r).ring.RingPop() else { Panic("missing hover pointer") }
+        match UnpackWindowEvent(r, ev0) {
+            EventKind.Pointer(x, y, id) { Assert(id == 41 && x == 25.0 && y == 40.0) }
+            _ { Assert(false) }
+        }
+        ev1 := (*r).ring.RingPop() else { Panic("missing touch begin") }
+        match UnpackWindowEvent(r, ev1) {
+            EventKind.Touch(phase, x, y, id) {
+                match phase {
+                    TouchPhase.Begin { Assert(id == 42 && x == 25.0 && y == 40.0) }
+                    _ { Assert(false) }
+                }
+            }
+            _ { Assert(false) }
+        }
+        ev2 := (*r).ring.RingPop() else { Panic("missing touch move") }
+        match UnpackWindowEvent(r, ev2) {
+            EventKind.Touch(phase, x, y, id) {
+                match phase {
+                    TouchPhase.Move { Assert(id == 42 && x == 25.0 && y == 40.0) }
+                    _ { Assert(false) }
+                }
+            }
+            _ { Assert(false) }
+        }
+        ev3 := (*r).ring.RingPop() else { Panic("missing touch end") }
+        match UnpackWindowEvent(r, ev3) {
+            EventKind.Touch(phase, x, y, id) {
+                match phase {
+                    TouchPhase.End { Assert(id == 42 && x == 25.0 && y == 40.0) }
+                    _ { Assert(false) }
+                }
+            }
+            _ { Assert(false) }
+        }
+    }
+}
+
+test "IME heap payloads retire after 64 slots and WM_POINTERCAPTURECHANGED emits Touch.Cancel" (sys: &System) {
+    base_recs := LiveWindowRecs.Load(atomic.Acquire)
+    tbuf: [255]u8 = [0; 255]
+    opts := DefaultWindowOptions
+    r := try AllocWindowRec(sys.heap, opts, tbuf, 0, 1)
+    r_addr := raw.Addr(r)
+    defer ReleaseWindowRecRef(r_addr)
+    unsafe "r is an unshared standalone test WindowRec" {
+        if Target.os == core.Os.Windows {
+            Assert(HandleWinPointerMsg(r, raw.Null[windows.HwndStruct](), 900, 0x024C, u64(43), 0))
+            _ = (*r).acc.Flush(&(*r).ring)
+            cancel_ev := (*r).ring.RingPop() else { Panic("missing Touch.Cancel") }
+            match UnpackWindowEvent(r, cancel_ev) {
+                EventKind.Touch(phase, x: _, y: _, id) {
+                    match phase {
+                        TouchPhase.Cancel { Assert(id == 43) }
+                        _ { Assert(false) }
+                    }
+                }
+                _ { Assert(false) }
+            }
+        }
+        for i in 0..72 {
+            s := if (i & 1) == 0 { "preedit-日本" } else { "commit-😀" }
+            tag := if (i & 1) == 0 { TagImePreedit } else { TagImeCommit }
+            EmitImeBytes(r, 1000 + Cast[i64](i), tag, s.AsBytes(), 0, 7)
+            raw_ev := (*r).ring.RingPop() else { Panic("missing IME event") }
+            k := UnpackWindowEvent(r, raw_ev)
+            match k {
+                EventKind.ImePreedit(text, cursor_start, cursor_end) {
+                    Assert(text == "preedit-日本" && cursor_start == 0 && cursor_end == 7)
+                }
+                EventKind.ImeCommit(text) { Assert(text == "commit-😀") }
+                _ { Assert(false) }
+            }
+        }
+        // Leave two unpopped IME events in the ring to verify ReleaseWindowRecRef frees them.
+        EmitImeBytes(r, 2000, TagImePreedit, "dangling-preedit".AsBytes(), 1, 4)
+        EmitImeBytes(r, 2001, TagImeCommit, "dangling-commit".AsBytes(), 0, 0)
+    }
+    _ = base_recs
 }

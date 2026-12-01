@@ -11774,7 +11774,7 @@ This table lists the importable modules and the names each one exports. The [lib
 | Import | Names |
 |---|---|
 | `std.fs` | `File Dir Entry Info ReadText ReadBytes WriteAll Create Open Rename Remove MakeDir Stat Error OpenWith OpenPath Options DefaultOptions ReadOnly ReadWrite CreateNew Append Whence LockMode Kind Permissions Map Mapping Walk Walker WalkEntry MakeDirAll RemoveAll Copy CreateTemp TempDir Symlink ReadLink StatLink StatPath SetModified SetPermissions Cwd Absolute` |
-| `std.net` | `Listen Dial Listener Stream Bind Datagram SharedDatagram Addr ParseAddr Resolve Error ListenWith ListenOptions DefaultListenOptions ListenUnix DialUnix Shutdown Conn NewConn Transport ReserveConn ConnSlot Secure SecureFailure Pass Passed Mux MuxStream MuxReady MuxLimits MuxListener MuxDialer MuxServer MuxEngine MuxListening` |
+| `std.net` | `Listen Dial Listener Stream Bind Datagram SharedDatagram Addr ParseAddr Resolve Error ListenWith ListenOptions DefaultListenOptions ListenUnix DialUnix Shutdown Conn NewConn Transport ReserveConn ConnSlot Secure SecureFailure Pass Passed Mux MuxStream MuxReady MuxLimits MuxListener MuxDialer MuxServer MuxEngine MuxListening ListenWinPipe DialWinPipe WinPipeListener WinPipe WinCurrentPid DuplicateHandle` |
 | `std.time` | `Instant Duration Now Seconds Millis Minutes Hours Micros Nanos ParseDuration Time Wall FromUnix Date FromDate Zone Database LocalName ParseRfc3339 ParseHttpDate FormatHttpDate TimedOut Error` |
 | `std.time.tzdata` | `Database`, the embedded zones, linked only into a binary that names it |
 | `std.proc` | `Run Output Supervise WaitSignal Signal Exit Error Pipe PipeReader PipeWriter Spawn Command DefaultCommand Env Stdio Child Status Pty Pass Inherited` |
@@ -11814,11 +11814,11 @@ This table lists the importable modules and the names each one exports. The [lib
 | `std.csv` | `Records Record Options DefaultOptions WriteRecord Codec Error` |
 | `std.dl` | `Open Present Library Search Error`, Provisional |
 | `std.runtime` | `Processors Carriers StackBounds StackRemaining Blocking Waker PanicInfo AddFaultFilter RemoveFaultFilter FaultContext FaultAction FaultKind FilterId RegCount ForeignIo Foreign ForeignContext IoTable IoResult SysErr IoStat IoAddr IoChild IoCallArgs IoWords InertTable Dedicated Thread Joined TaskIo Cycles Likely Unlikely Cold WriteDump Unsupported OsError Error`; `AddFaultFilter`, `RemoveFaultFilter`, `ForeignIo` and `ForeignContext` only inside an unsafe block, and `ForeignIo` and the `Io` table Provisional |
-| `std.vm` | `PageSize Reserve Region CodeRegion CodeWriter Prot Misaligned Unsupported Os Error`, every call inside an unsafe block |
-| `std.linux` | `Syscall`, every call inside an unsafe block, on x86_64-linux only |
+| `std.vm` | `PageSize Reserve Region CodeRegion CodeWriter SharedRegion VolatileSlice Prot Misaligned Unsupported Os Error`, every call inside an unsafe block |
+| `std.linux` | `Syscall`, `Syscall0`..`Syscall5`, `Nr`, `NrX64`, `NrA64`, `Nrs`, unsafe blocks only, on `x86_64-linux` and `aarch64-linux` only |
 | `std.testing` | `Fuzz FuzzSys Bench BenchSys ExpectPanic` |
 | `std.image` | `Compare DecodeLimits DecodePng DefaultDecodeLimits Difference EncodePng Error Image Invalid Pixels TooLarge Unsupported Why`, Provisional |
-| `std.window` | `Button Cursor CursorMode DefaultWindowOptions Error Event EventKind Fullscreen InputState Key Mods Native Open Os Surface Unsupported Window WindowOptions`, Experimental |
+| `std.window` | `Button Cursor CursorMode DefaultWindowOptions Error Event EventKind Fullscreen InputState Key Mods MonitorInfo Native Open Os Surface TouchPhase Unsupported Window WindowOptions`, Experimental |
 | `std.gpu` | `Acquired AdapterId AdapterInfo AdapterKind Adapters Address Aspect Backend BindEntry BindGroup BindGroupLayout BindingKind Blend BlendComponent BlendFactor BlendOp BlendOver Bound Buffer BufferUsage Call CheckShader ColorAttachment ColorOf ColorTarget ColorWrites Compare ComputePass ComputePipeline Cull DataLayout DebugMode DefaultDeviceOptions DefaultRenderPipeline DefaultSamplerDesc DefaultSwapchainOptions DefaultTextureDesc DefaultViewDesc DepthAttachment DepthBias DepthOf DepthStencil Device DeviceLimits DeviceLost DeviceOptions Driver Encoder Error Extent Feature Features Filter FormatCaps FrontFace IndexFormat Invalid LayoutEntry Leaks Load LoadDepth LoadStencil LossReason Mapped MappedMut Message Missing Misuse NoAdapter NoBufferUsage NoFeatures NoTextureUsage Open OutOfDeviceMemory PassDesc PipelineLayout Power Presented PresentMode RenderPass RenderPipeline RenderPipelineDesc Sampler SamplerDesc SampleType Severity Shader ShaderCode Stage Stencil StencilFace StencilOp StepMode Store SurfaceLost SurfaceTexture Swapchain SwapchainInfo SwapchainOptions Texture TextureDesc TextureFormat TextureRegion TextureUsage TextureView Topology Unsupported VertexAttribute VertexFormat VertexLayout ViewDesc ViewDimension Visibility WriteAll`, Experimental |
 | `std.build` | `File Profile ProfileKind`, read at compile time only |
 
@@ -11858,6 +11858,7 @@ The listing leaves out these constants, since their values are std's:
 | `std.compress` | `GzipContent`, `DeflateContent`, `ZstdContent`, of `compress.Content` |
 | `std.time.tzdata` | `Database`, of `time.Database` |
 | `std.runtime` | `InertTable`, of `runtime.IoTable` |
+| `std.linux` | `NrX64`, `NrA64`, `Nrs`, of `linux.Nr` |
 
 ### 18.2 Module pages
 
@@ -12372,6 +12373,18 @@ Stream.RecvHandles(&self, a: &Alloc, io: Io, buf: mut []u8, into: mut HeapList[P
 Passed.Close(self)
 // Passed.Adopt takes an rt.Passed, which no program can build: std.net's RecvHandles and proc.Inherited call it
 Passed.Adopt(p: rt.Passed): Passed
+net.WinCurrentPid(): net.Error!u32
+net.DuplicateHandle(handle: uint, target_pid: u32): net.Error!uint
+net.ListenWinPipe(io: Io, name: str): net.Error!WinPipeListener
+WinPipeListener.Accept(mut self, io: Io): net.Error!WinPipe
+WinPipeListener.Close(self)
+net.DialWinPipe(io: Io, name: str): net.Error!WinPipe
+WinPipe.PeerPid(&self): u32
+WinPipe.Read(mut self, io: Io, buf: mut []u8): net.Error!int
+WinPipe.WriteAll(&self, io: Io, data: []u8): net.Error!void
+WinPipe.SendHandles(&self, io: Io, data: []u8, handles: []uint): net.Error!void
+WinPipe.RecvHandles(mut self, a: &Alloc, io: Io, buf: mut []u8, into: mut HeapList[uint]): net.Error!int
+WinPipe.Close(self)
 Conn.Read(&self, io: Io, buf: mut []u8): net.Error!int
 Conn.WriteAll(&self, io: Io, data: []u8): net.Error!void
 Conn.Shutdown(&self, io: Io, how: Shutdown): net.Error!void
@@ -14160,7 +14173,7 @@ struct PanicInfo {
     export column: int
 }
 
-// std.vm, unsafe only. Region, CodeRegion, CodeWriter, Prot and Error below are vm's
+// std.vm, unsafe only. Region, CodeRegion, CodeWriter, SharedRegion, VolatileSlice, Prot and Error below are vm's
 error Misaligned
 error Unsupported
 error Os(code: i64)
@@ -14186,6 +14199,18 @@ CodeRegion.Release(self)
 CodeWriter.Bytes(mut self): mut []u8 from self
 CodeWriter.Flush(&self, offset: int, len: int)
 CodeWriter.Done(self)
+VolatileSlice.Len(&self): int
+VolatileSlice.Slice(&self, offset: int, len: int): VolatileSlice from self
+VolatileSlice.CopyIn(&self, offset: int, dst: mut []u8)
+VolatileSlice.CopyOut(&self, offset: int, src: []u8)
+SharedRegion.New(size: int): vm.Error!SharedRegion
+SharedRegion.FromHandle(handle: uint): vm.Error!SharedRegion
+SharedRegion.FromFile(f: &fs.File): vm.Error!SharedRegion
+SharedRegion.AsFile(&self): vm.Error!fs.File
+SharedRegion.Handle(&self): uint
+SharedRegion.Size(&self): int
+SharedRegion.View(&self): VolatileSlice from self
+SharedRegion.Release(self)
 
 enum Prot {
     None
@@ -14193,8 +14218,14 @@ enum Prot {
     ReadWrite
 }
 
-// std.linux, on x86_64-linux only, unsafe only
+// std.linux, on x86_64-linux and aarch64-linux only, unsafe only
 linux.Syscall(nr: uint, a0: uint, a1: uint, a2: uint, a3: uint, a4: uint, a5: uint): (r: uint, errno: int)
+linux.Syscall0(nr: uint): (r: uint, errno: int)
+linux.Syscall1(nr: uint, a0: uint): (r: uint, errno: int)
+linux.Syscall2(nr: uint, a0: uint, a1: uint): (r: uint, errno: int)
+linux.Syscall3(nr: uint, a0: uint, a1: uint, a2: uint): (r: uint, errno: int)
+linux.Syscall4(nr: uint, a0: uint, a1: uint, a2: uint, a3: uint): (r: uint, errno: int)
+linux.Syscall5(nr: uint, a0: uint, a1: uint, a2: uint, a3: uint, a4: uint): (r: uint, errno: int)
 
 // std.testing
 testing.Fuzz(f: fn([]u8))
@@ -14278,19 +14309,38 @@ TextureView.Close(self, dev: mut Device)
 // Button, Cursor, CursorMode, Fullscreen, Key and Native may gain members
 window.Open(heap: &Heap, io: Io, o: WindowOptions): Error!Window from heap
 Window.Close(self)
-Window.Poll(&self): ?Event
+Window.Poll(&self): ?Event from self
 Window.SetFullscreen(&self, f: Fullscreen): Error!void
 Window.Size(&self): (width: int, height: int)
 Window.Wait(&self, io: Io): Error!void
-Window.Next(&self, io: Io): Error!Event
+Window.Next(&self, io: Io): Error!Event from self
 Window.Held(&self): InputState
 Window.SetTitle(&self, title: str): Error!void
 Window.SetCursor(&self, c: Cursor): Error!void
 Window.SetCursorMode(&self, m: CursorMode): Error!void
+Window.SetImeRect(&self, x: int, y: int, width: int, height: int): Error!void
+Window.GetClipboard(&self, a: &Alloc, io: Io): Error!str from a
+Window.SetClipboard(&self, io: Io, text: str): Error!void
+Window.MonitorInfo(&self, io: Io): Error!MonitorInfo
 Window.Surface(&self): Error!Surface
 Surface.Native(&self): Native
 Surface.Close(self)
 InputState.IsButtonDown(&self, b: Button): bool
+
+enum TouchPhase {
+    Begin
+    Move
+    End
+    Cancel
+}
+
+struct MonitorInfo {
+    export dpi: int
+    export scale: f32
+    export refresh_hz: int
+    export width: int
+    export height: int
+}
 
 // std.image
 // Pixels and Why may gain members

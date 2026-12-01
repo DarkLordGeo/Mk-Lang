@@ -14,10 +14,11 @@ import std.vm
 - [The main pieces](#the-main-pieces)
 - [Regions](#regions)
 - [Code regions](#code-regions)
+- [Shared memory](#shared-memory)
 - [Tasks](#tasks)
 - [Errors](#errors)
 - [Memory and cost](#memory-and-cost)
-- [Examples](#examples): [reserve and commit](#reserve-and-commit), [generate and run code](#generate-and-run-code), [grow a code space](#grow-a-code-space)
+- [Examples](#examples): [reserve and commit](#reserve-and-commit), [generate and run code](#generate-and-run-code), [grow a code space](#grow-a-code-space), [share memory across processes](#share-memory-across-processes)
 - [API](#api)
 
 ## The main pieces
@@ -32,6 +33,8 @@ import std.vm
 | Memory for generated code | `CodeRegion.New` (committed) or `CodeRegion.Reserve` (committed by the page) |
 | Write code, then run it | `CodeRegion.Edit`, `CodeRegion.EditRange` -> `CodeWriter` (`Bytes`, `Flush`, `Done`), then `CodeRegion.Entry` |
 | Register JIT unwind data | `CodeRegion.RegisterUnwind`, `CodeRegion.UnregisterUnwind` |
+| Shared memory across processes | `SharedRegion.New`, `SharedRegion.FromHandle`, `SharedRegion.FromFile`, `SharedRegion.AsFile`, `SharedRegion.Handle`, `SharedRegion.Size`, `SharedRegion.View`, `SharedRegion.Release` |
+| Tear-safe peer byte transfer | `VolatileSlice` (`Len`, `Slice`, `CopyIn`, `CopyOut` over `raw.AtomicCopy`) |
 
 ## Regions
 
@@ -64,13 +67,23 @@ A `CodeRegion` is memory for code that the program generates, enforcing W^X on e
 - `Entry` panics with code 2 for an offset outside `[0, Size())`.
 - On Windows a code region is a pagefile-backed section mapped twice (the writable view read-write and never executable, the executable view read-execute and never writable throughout, so `Edit`, `EditRange` and `Done` perform zero `VirtualProtect` system calls); on Linux a memfd mapped twice the same way (`Edit`, `EditRange` and `Done` perform zero `mprotect` system calls); on arm64 macOS a `MAP_JIT` mapping whose write-vs-execute mode switches per thread through `pthread_jit_write_protect_np` when the host supports it (other threads stay in execute mode while one thread edits), falling back to a private anonymous mapping toggled between read-write during `Edit` and read-execute outside it via `mprotect` (as on x86_64 macOS) when per-thread JIT write protection is unavailable or `MAP_JIT` is refused by policy.
 
+## Shared memory
+
+A `SharedRegion` maps page-aligned shared memory that survives handle duplication into another process and never forms `&[u8]` or `mut []u8` slices over untrusted peer pages:
+
+- **Backing object:** On Linux, `memfd_create` with `F_ADD_SEALS(F_SEAL_SHRINK)` so a peer cannot truncate a mapped region underneath `SIGBUS`; on Windows, a pagefile section via `CreateFileMappingW` + `MapViewOfFile` (passing or adopting handles via [`std.net`](net.md) `WinPipe` / `DuplicateHandle`, verified via `VirtualQuery`); on macOS, `shm_open` + immediate `shm_unlink` + `ftruncate` + `MAP_SHARED`. On Linux and macOS, `AsFile` and `FromFile` bridge descriptors to `net.Stream.SendHandles` / `RecvHandles` and `proc.Command.handles` / `proc.Inherited`.
+- **Tear-safe access:** `SharedRegion.View()` returns a `VolatileSlice` borrowing `&self`. `VolatileSlice.CopyIn(offset, dst)` and `VolatileSlice.CopyOut(offset, src)` move bytes exclusively with relaxed atomic word/byte loops (`raw.AtomicCopy`) so concurrent peer writes cannot produce slice aliasing UB, and `Slice(offset, len)` narrows the bounds while still borrowing `&VolatileSlice`.
+- **Ownership:** `SharedRegion` is linear (`Release`), `Send` and `Share`. `VolatileSlice` is `view` (neither `Send` nor `Share`) and cannot outlive its `SharedRegion`.
+
 ## Tasks
 
-A reservation or a code mapping belongs to the process, not to a thread, on every target, so the owners cross tasks ([R17](../memory.md#r17-tasks)):
+A reservation, shared region or code mapping belongs to the process, not to a thread, on every target, so the owners cross tasks ([R17](../memory.md#r17-tasks)):
 
 | Type | `Send` | `Share` | Why |
 |---|---|---|---|
 | `Region` | yes | yes | Derived: it keeps its addresses as `uint`, and its commit bitmap is atomic. Tasks that change overlapping ranges at once exclude each other themselves |
+| `SharedRegion` | yes | yes | Asserted: the backing mapping stays open until linear `Release`, and concurrent peer-safe `CopyIn` / `CopyOut` run through `VolatileSlice` |
+| `VolatileSlice` | no | no | `view` slice over untrusted peer pages borrowing `&SharedRegion`, preventing it from outliving `Release` |
 | `CodeRegion` | yes | yes | Asserted, since it holds the views as raw pointers. Every change takes `mut self` or `self`, and `Size` and `Entry`, its `&self` methods, only read. So a code space can sit behind a `Mutex` or `atomic.Spin` that compile tasks share, and many tasks can run its code through a `&` |
 | `CodeWriter` | no | no | arm64 macOS's JIT write mode belongs to the thread that opened the window, so a writer stays on its task: it holds a raw pointer to its region and asserts nothing (E1001, E1002) |
 | `Prot`, `Error` | yes | yes | Plain values |
@@ -250,6 +263,27 @@ page 2: f() = 8
 
 - `CodeRegion.Reserve` commits nothing, so reserving 1,024 pages costs no memory. Each `Commit` adds pages that read as zero.
 - A call into a page that is not committed faults, as a fault in a code region.
+
+### Share memory across processes
+
+```mk
+// verdict: ok
+import std.vm
+
+export Main(sys: &System): vm.Error|WriteError!void {
+    unsafe "shared region is owned cleanly until Release and accessed only via VolatileSlice" {
+        var r := try vm.SharedRegion.New(vm.PageSize())
+        defer r.Release()
+        v := r.View()
+        msg := "tear-safe ipc".AsBytes()
+        v.CopyOut(64, msg)
+        sub := v.Slice(64, msg.Len())
+        var out: [13]u8 = [0; 13]
+        sub.CopyIn(0, mut out[..])
+        try sys.Print("len={n}\n", (n: sub.Len()))
+    }
+}
+```
 
 ## API
 
@@ -689,6 +723,111 @@ Fails with Misaligned for a size or align of the wrong form, and
 OutOfMemory when the OS has no such range. O(1) system calls (three);
 allocates nothing on the heap.
 
+### `SharedRegion`
+
+```
+export linear struct SharedRegion
+```
+
+A cross-process shared-memory mapping whose backing object stays open until
+`Release`. Linear: every path must end in `Release`. Peer memory is exposed
+exclusively through `View()` as a tear-safe `VolatileSlice`.
+
+### `SharedRegion.AsFile`
+
+```
+export SharedRegion.AsFile(&self): Error!fs.File
+```
+
+- Errors: Error (OutOfMemory, Misaligned, Os(code: i64), Unsupported)
+
+Duplicates this region's descriptor into an `fs.File` suitable for
+`net.Stream.SendHandles` or `proc.Command.handles` on Linux and macOS.
+Fails with `Unsupported` on Windows and Nutshell. Callable only in `unsafe`
+(E1101).
+
+### `SharedRegion.FromFile`
+
+```
+export SharedRegion.FromFile(f: &fs.File): Error!SharedRegion
+```
+
+- Errors: Error (OutOfMemory, Misaligned, Os(code: i64), Unsupported)
+
+Maps the shared-memory descriptor behind a borrowed `fs.File` (such as one
+received from `Stream.RecvHandles` or `proc.Inherited` on Linux or macOS),
+duplicating the descriptor cleanly so the caller still owns and closes `f`.
+Fails with `Unsupported` on Windows and Nutshell. Callable only in `unsafe`
+(E1101).
+
+### `SharedRegion.FromHandle`
+
+```
+export SharedRegion.FromHandle(handle: uint): Error!SharedRegion
+```
+
+- Errors: Error (OutOfMemory, Misaligned, Os(code: i64), Unsupported)
+
+Adopts an OS shared-memory handle (`memfd` or `shm` descriptor on Unix,
+section `HANDLE` on Windows) into a `SharedRegion`, verifying shrink seals on
+Linux before mapping. On success `SharedRegion` owns `handle` and closes it
+on `Release`; on failure `handle` remains with the caller. Callable only in
+`unsafe` (E1101).
+
+### `SharedRegion.Handle`
+
+```
+export SharedRegion.Handle(&self): uint
+```
+
+Returns the underlying OS handle (`memfd` / `shm` descriptor on Unix, section
+`HANDLE` on Windows) while `SharedRegion` retains ownership until `Release`.
+Callable only in `unsafe` (E1101).
+
+### `SharedRegion.New`
+
+```
+export SharedRegion.New(size: int): Error!SharedRegion
+```
+
+- Errors: Error (OutOfMemory, Misaligned, Os(code: i64), Unsupported)
+
+Creates a new shared-memory region of `size` bytes (a positive multiple of
+`PageSize()`): sealed against shrinking (`F_SEAL_SHRINK`) via `memfd_create`
+on Linux, a pagefile section via `CreateFileMappingW` on Windows, or an
+immediately unlinked POSIX `shm_open` region on macOS.
+Fails with `Misaligned`, `OutOfMemory`, `Unsupported`, or `Os`. Callable only
+in `unsafe` (E1101).
+
+### `SharedRegion.Release`
+
+```
+export SharedRegion.Release(self)
+```
+
+Unmaps the shared memory view and closes its OS handle. O(1) system calls;
+allocates nothing. Callable only in `unsafe` (E1101).
+
+### `SharedRegion.Size`
+
+```
+export SharedRegion.Size(&self): int
+```
+
+Returns the mapped byte size of the region. Callable only in `unsafe` (E1101).
+
+### `SharedRegion.View`
+
+```
+export SharedRegion.View(&self): VolatileSlice from self
+```
+
+- Flows: The result borrows from self.
+
+Returns a `VolatileSlice` borrowing `self` over the entire shared region.
+Peer memory is never materialized as an Mk slice. Callable only in `unsafe`
+(E1101).
+
 ### `Unsupported`
 
 ```
@@ -696,5 +835,58 @@ export error Unsupported
 ```
 
 This target cannot do it.
+
+### `VolatileSlice`
+
+```
+export plain view struct VolatileSlice
+```
+
+A bounded, tear-safe view over untrusted shared memory pages.
+
+Peer memory is never exposed as a normal `&[u8]` or `mut []u8` slice;
+transfers go only through `CopyIn` and `CopyOut` over `raw.AtomicCopy`.
+
+### `VolatileSlice.CopyIn`
+
+```
+export VolatileSlice.CopyIn(&self, offset: int, dst: mut []u8)
+```
+
+Copies `dst.Len()` bytes from `self` starting at `offset` into `dst` using
+tear-safe relaxed atomic accesses (`raw.AtomicCopy`). Panics with bounds code
+2 if `[offset, offset + dst.Len())` falls outside `self`. Callable only in
+`unsafe` (E1101).
+
+### `VolatileSlice.CopyOut`
+
+```
+export VolatileSlice.CopyOut(&self, offset: int, src: []u8)
+```
+
+Copies `src.Len()` bytes from `src` into `self` starting at `offset` using
+tear-safe relaxed atomic accesses (`raw.AtomicCopy`). Panics with bounds code
+2 if `[offset, offset + src.Len())` falls outside `self`. Callable only in
+`unsafe` (E1101).
+
+### `VolatileSlice.Len`
+
+```
+export VolatileSlice.Len(&self): int
+```
+
+Returns the byte length of this volatile view. O(1); allocates nothing.
+
+### `VolatileSlice.Slice`
+
+```
+export VolatileSlice.Slice(&self, offset: int, len: int): VolatileSlice from self
+```
+
+- Flows: The result borrows from self.
+
+Returns a bounded subview covering `[offset, offset + len)`, borrowing
+from `self`. Panics with bounds code 2 if the range falls outside `self`.
+Callable only in `unsafe` (E1101).
 
 <!-- api:end -->

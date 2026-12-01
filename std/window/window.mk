@@ -2,12 +2,14 @@
 // drawing while the user drags or resizes them.
 // What: Window and its methods (Open, Close, Poll, Next, Wait, Size, Scale,
 // CloseRequested, Held, SetTitle, SetSize, SetFullscreen, SetCursor,
-// SetCursorMode, Show).
+// SetCursorMode, Show, SetImeRect, GetClipboard, SetClipboard, MonitorInfo).
 // How: Cell[uint] holds the WindowRec address so Window stays Send and not
 // Share; native operations delegate to the platform window thread on supported targets.
 
 import std.atomic
+import std.core
 import std.raw
+import std.time
 
 /// A window. Linear: end it with Close. Send, not Share: one task reads its
 /// events.
@@ -22,7 +24,7 @@ export linear view struct Window {
 /// Suspends until the thread answers. Allocates the event ring
 /// (events × 32 bytes) and the shared record from heap.
 export Open(heap: &Heap, io: Io, o: WindowOptions): Error!Window from heap {
-    if !WindowSupported() {
+    if !WindowSupported() || !core.IsNative(io) {
         fail Unsupported
     }
     return try OpenWindow(heap, io, o)
@@ -53,7 +55,7 @@ export Window.Close(self) {
 }
 
 /// The next queued event, or none. O(1); allocates nothing.
-export Window.Poll(&self): ?Event {
+export Window.Poll(&self): ?Event from self {
     addr := self.rec.Load()
     if addr == 0 || !WindowSupported() {
         return none
@@ -64,7 +66,7 @@ export Window.Poll(&self): ?Event {
             if ev.tag == TagCloseRequested {
                 (*r).close_requested.Store(0, atomic.Release)
             }
-            return some(Event(at: InstantFromNanos(ev.at_nanos), kind: UnpackEventKind(ev)))
+            return some(Event(at: InstantFromNanos(ev.at_nanos), kind: UnpackWindowEvent(r, ev)))
         }
     }
     return none
@@ -72,7 +74,7 @@ export Window.Poll(&self): ?Event {
 
 /// Waits for the next event. Errors: Closed, Canceled (repeatable: nothing
 /// taken). Suspends on a Waker.
-export Window.Next(&self, io: Io): Error!Event {
+export Window.Next(&self, io: Io): Error!Event from self {
     if !WindowSupported() {
         fail Unsupported
     }
@@ -254,4 +256,96 @@ export Window.Show(&self, visible: bool): Error!void {
         (*raw.FromAddr[WindowRec](addr)).setters.SetVisible(visible)
     }
     EnqueueReq(addr, ReqBitSetters)
+}
+
+/// Sets the IME cursor/candidate rectangle in client physical pixels. Errors:
+/// Unsupported, Closed. Never waits; coalesced on the window thread.
+export Window.SetImeRect(&self, x: int, y: int, width: int, height: int): Error!void {
+    if !WindowSupported() {
+        fail Unsupported
+    }
+    addr := self.rec.Load()
+    if addr == 0 {
+        fail Closed
+    }
+    unsafe "addr points to a live WindowRec pinned by Window's ref" {
+        (*raw.FromAddr[WindowRec](addr)).setters.SetImeRect(x, y, width, height)
+    }
+    EnqueueReq(addr, ReqBitSetters)
+}
+
+/// Reads UTF-8 text from the OS clipboard into a, returning "" when empty or
+/// non-text. Errors: Unsupported, Closed, OutOfMemory, Canceled, Os(code).
+export Window.GetClipboard(&self, a: &Alloc, io: Io): Error!str from a {
+    if !WindowSupported() || !core.IsNative(io) {
+        fail Unsupported
+    }
+    try io.Sleep(time.Millis(0))
+    addr := self.rec.Load()
+    if addr == 0 {
+        fail Closed
+    }
+    pkt_addr := try NewRpcPacket(self.heap, addr, RpcGetClipboard, "")
+    try WaitRpcPacket(pkt_addr, io)
+    defer ReleaseRpcPacket(pkt_addr)
+    unsafe "pkt_addr holds completed clipboard UTF-8 buffer owned until ReleaseRpcPacket" {
+        p := raw.FromAddr[RpcPacket](pkt_addr)
+        try MapRpcError((*p).err_kind, (*p).os_code)
+        n := (*p).out_len
+        if n <= 0 || raw.IsNull((*p).out_ptr) {
+            return ""
+        }
+        out_p := a.Bytes(n, 1)
+        if raw.IsNull(out_p) {
+            fail OutOfMemory
+        }
+        src := raw.Slice((*p).out_ptr, n)
+        dst := raw.SliceMut(out_p, n)
+        for i in 0..n {
+            dst[i] = src[i]
+        }
+        return raw.Str(out_p, n)
+    }
+}
+
+/// Writes UTF-8 text to the OS clipboard. Errors: Unsupported, Closed,
+/// OutOfMemory, Canceled, Os(code).
+export Window.SetClipboard(&self, io: Io, text: str): Error!void {
+    if !WindowSupported() || !core.IsNative(io) {
+        fail Unsupported
+    }
+    try io.Sleep(time.Millis(0))
+    addr := self.rec.Load()
+    if addr == 0 {
+        fail Closed
+    }
+    pkt_addr := try NewRpcPacket(self.heap, addr, RpcSetClipboard, text)
+    try WaitRpcPacket(pkt_addr, io)
+    defer ReleaseRpcPacket(pkt_addr)
+    unsafe "pkt_addr is completed until ReleaseRpcPacket" {
+        p := raw.FromAddr[RpcPacket](pkt_addr)
+        try MapRpcError((*p).err_kind, (*p).os_code)
+    }
+}
+
+/// Queries the DPI, scale factor, refresh rate (Hz) and physical pixel mode of
+/// the monitor hosting the window. Errors: Unsupported, Closed, OutOfMemory,
+/// Canceled, Os(code).
+export Window.MonitorInfo(&self, io: Io): Error!MonitorInfo {
+    if !WindowSupported() || !core.IsNative(io) {
+        fail Unsupported
+    }
+    try io.Sleep(time.Millis(0))
+    addr := self.rec.Load()
+    if addr == 0 {
+        fail Closed
+    }
+    pkt_addr := try NewRpcPacket(self.heap, addr, RpcMonitorInfo, "")
+    try WaitRpcPacket(pkt_addr, io)
+    defer ReleaseRpcPacket(pkt_addr)
+    unsafe "pkt_addr holds completed MonitorInfo until ReleaseRpcPacket" {
+        p := raw.FromAddr[RpcPacket](pkt_addr)
+        try MapRpcError((*p).err_kind, (*p).os_code)
+        return (*p).mon
+    }
 }

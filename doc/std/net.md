@@ -37,7 +37,8 @@ import std.net
 | Send and receive UDP | `Bind`, then `Datagram.Send` and `Datagram.Recv` |
 | Parse, print and look up addresses | `ParseAddr`, `{a}` for an `Addr`, `Resolve` |
 | Unix-domain sockets | `ListenUnix`, `DialUnix` |
-| Pass handles to another process | `Stream.SendHandles`, `Stream.RecvHandles`, `Passed` |
+| Pass handles to another process (Linux) | `Stream.SendHandles`, `Stream.RecvHandles`, `Passed` |
+| Windows named pipes and handle duplication | `ListenWinPipe`, `DialWinPipe`, `WinPipeListener`, `WinPipe`, `WinCurrentPid`, `DuplicateHandle` |
 | One type for any connection | `Stream.Conn`, `NewConn`, `Conn` |
 
 Every call that touches the network takes an `io: Io` ([`Io`](README.md#4-io-and-the-system-handle)).
@@ -123,6 +124,8 @@ A received handle is a `Passed`, typed by what the OS says it is:
 - anything else, a pipe end included, is an `fs.File`, which reads and writes from position 0, or at the stream position when the handle has none.
 
 A socket passed on is shared: closing either process's copy releases only that copy, with no shutdown, so the peer sees the end when the last copy closes. A child process inherits handles through [`proc.Command`](proc.md)'s `handles` field and reads them with [`proc.Inherited`](proc.md).
+
+On Windows, `ListenWinPipe(io, name)` and `DialWinPipe(io, name)` open IOCP-backed named pipes at `\\.\pipe\<name>`. `WinPipeListener.Accept` returns a `WinPipe` carrying the kernel-authenticated `PeerPid()`. `WinPipe.SendHandles(io, data, handles)` duplicates raw OS handles (`1..64` `uint` values) into `PeerPid()` via `DuplicateHandle(handle, target_pid)` and frames them ahead of `data`, while `WinPipe.RecvHandles(a, io, buf, into)` receives the duplicated local handle values onto `into` and reads `data` into `buf` (followed by `Read` if any payload bytes remain). Off Windows or under a simulated `Io`, these return `Unsupported`. `WinCurrentPid()` returns the current process's Windows PID.
 
 ## Conn: one connection type
 
@@ -791,6 +794,32 @@ path (or, on Linux, nothing exists there); Unsupported as ListenUnix;
 Canceled; Os for any other refusal. O(1) system calls per try;
 allocates nothing.
 
+### `DialWinPipe`
+
+```
+export DialWinPipe(io: Io, name: str): Error!WinPipe
+```
+
+- Errors: Error (Canceled, Closed, OutOfMemory, AddrInUse, InvalidAddress, MuxClosed(code: u64, app: bool, peer: bool), Os(code: i64), Refused, Reset, SecureFailed(why: SecureFailure), StreamReset(code: u64), Unreachable, Unsupported, time.TimedOut)
+
+Connects to an existing Windows named pipe at `name` (`\\.\pipe\<name>`),
+retrying `ERROR_PIPE_BUSY` until connected or canceled. Fails with
+`Unsupported` off Windows or under a simulated `Io`, `Refused` if nothing is
+listening, or `Canceled`.
+
+### `DuplicateHandle`
+
+```
+export DuplicateHandle(handle: uint, target_pid: u32): Error!uint
+```
+
+- Errors: Error (Canceled, Closed, OutOfMemory, AddrInUse, InvalidAddress, MuxClosed(code: u64, app: bool, peer: bool), Os(code: i64), Refused, Reset, SecureFailed(why: SecureFailure), StreamReset(code: u64), Unreachable, Unsupported, time.TimedOut)
+
+Duplicates `handle` from the current process into process `target_pid` with
+`DUPLICATE_SAME_ACCESS`, returning the raw handle value valid inside
+`target_pid`. Fails with `Unsupported` outside Windows. O(1) system calls;
+allocates nothing.
+
 ### `Error`
 
 ```
@@ -879,6 +908,19 @@ file exists at path; Unsupported where the target or its file system
 has no Unix sockets; Canceled in a cancelled scope, checked first; Os
 for any other refusal of the bind. O(1) system calls; allocates
 nothing.
+
+### `ListenWinPipe`
+
+```
+export ListenWinPipe(io: Io, name: str): Error!WinPipeListener
+```
+
+- Errors: Error (Canceled, Closed, OutOfMemory, AddrInUse, InvalidAddress, MuxClosed(code: u64, app: bool, peer: bool), Os(code: i64), Refused, Reset, SecureFailed(why: SecureFailure), StreamReset(code: u64), Unreachable, Unsupported, time.TimedOut)
+
+Opens a Windows named-pipe server listening on `name` (`\\.\pipe\<name>`).
+Fails with `Unsupported` off Windows or under a simulated `Io`,
+`InvalidAddress` for a malformed pipe path, `AddrInUse` if another server
+already holds that name, or `Canceled`.
 
 ### `ListenWith`
 
@@ -1915,5 +1957,117 @@ export error Unsupported
 What this target, this kind of socket or this Io cannot do: a Unix
 socket before Windows 10 1803, NoDelay on a Unix stream, a socket
 option under std.sim.
+
+### `WinCurrentPid`
+
+```
+export WinCurrentPid(): Error!u32
+```
+
+- Errors: Error (Canceled, Closed, OutOfMemory, AddrInUse, InvalidAddress, MuxClosed(code: u64, app: bool, peer: bool), Os(code: i64), Refused, Reset, SecureFailed(why: SecureFailure), StreamReset(code: u64), Unreachable, Unsupported, time.TimedOut)
+
+Returns the current process's Windows process ID, or `Unsupported` outside
+Windows. O(1); allocates nothing.
+
+### `WinPipe`
+
+```
+export linear struct WinPipe
+```
+
+A connected Windows named-pipe IPC channel supporting IOCP-backed async byte
+I/O, kernel-authenticated peer PID queries, and brokered `DuplicateHandle`
+transfer (`SendHandles` / `RecvHandles`). Linear: `Close` releases it.
+
+### `WinPipe.Close`
+
+```
+export WinPipe.Close(self)
+```
+
+Closes the pipe handle. Never fails.
+
+### `WinPipe.PeerPid`
+
+```
+export WinPipe.PeerPid(&self): u32
+```
+
+Returns the kernel-authenticated process ID of the connected peer. O(1).
+
+### `WinPipe.Read`
+
+```
+export WinPipe.Read(mut self, io: Io, buf: mut []u8): Error!int
+```
+
+- Errors: Error (Canceled, Closed, OutOfMemory, AddrInUse, InvalidAddress, MuxClosed(code: u64, app: bool, peer: bool), Os(code: i64), Refused, Reset, SecureFailed(why: SecureFailure), StreamReset(code: u64), Unreachable, Unsupported, time.TimedOut)
+
+Reads up to `buf.Len()` bytes from the pipe. Returns 0 on EOF.
+
+### `WinPipe.RecvHandles`
+
+```
+export WinPipe.RecvHandles(mut self, a: &Alloc, io: Io, buf: mut []u8, into: mut HeapList[uint]): Error!int
+```
+
+- Errors: Error (Canceled, Closed, OutOfMemory, AddrInUse, InvalidAddress, MuxClosed(code: u64, app: bool, peer: bool), Os(code: i64), Refused, Reset, SecureFailed(why: SecureFailure), StreamReset(code: u64), Unreachable, Unsupported, time.TimedOut)
+
+Receives a handle frame sent by `SendHandles`, pushing the duplicated local
+handle values onto `into` and reading up to `buf.Len()` payload bytes into
+`buf`. Returns 0 on EOF. Any unread payload bytes remain available to
+subsequent `Read` or `RecvHandles` calls.
+
+### `WinPipe.SendHandles`
+
+```
+export WinPipe.SendHandles(&self, io: Io, data: []u8, handles: []uint): Error!void
+```
+
+- Errors: Error (Canceled, Closed, OutOfMemory, AddrInUse, InvalidAddress, MuxClosed(code: u64, app: bool, peer: bool), Os(code: i64), Refused, Reset, SecureFailed(why: SecureFailure), StreamReset(code: u64), Unreachable, Unsupported, time.TimedOut)
+
+Duplicates `handles` (1 to 64 OS handles) into the peer process via
+`DuplicateHandle` and sends them along with `data` in one framed message.
+On duplication failure before sending, any handles already duplicated into
+the peer are closed cleanly.
+
+### `WinPipe.WriteAll`
+
+```
+export WinPipe.WriteAll(&self, io: Io, data: []u8): Error!void
+```
+
+- Errors: Error (Canceled, Closed, OutOfMemory, AddrInUse, InvalidAddress, MuxClosed(code: u64, app: bool, peer: bool), Os(code: i64), Refused, Reset, SecureFailed(why: SecureFailure), StreamReset(code: u64), Unreachable, Unsupported, time.TimedOut)
+
+Writes every byte of `data` to the pipe.
+
+### `WinPipeListener`
+
+```
+export linear struct WinPipeListener
+```
+
+A Windows named-pipe server listening at `\\.\pipe\<name>`. Linear: `Close`
+releases it. `Send` but not `Share` so one task accepts connections at a time.
+
+### `WinPipeListener.Accept`
+
+```
+export WinPipeListener.Accept(mut self, io: Io): Error!WinPipe
+```
+
+- Errors: Error (Canceled, Closed, OutOfMemory, AddrInUse, InvalidAddress, MuxClosed(code: u64, app: bool, peer: bool), Os(code: i64), Refused, Reset, SecureFailed(why: SecureFailure), StreamReset(code: u64), Unreachable, Unsupported, time.TimedOut)
+
+Waits for and accepts one client connection on `self`, returning a connected
+`WinPipe` with its kernel-verified `PeerPid`. Fails with `Canceled`,
+`Unsupported`, or `Os`.
+
+### `WinPipeListener.Close`
+
+```
+export WinPipeListener.Close(self)
+```
+
+Closes the listening pipe and any standby instance. Never fails.
 
 <!-- api:end -->

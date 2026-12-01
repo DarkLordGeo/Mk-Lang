@@ -307,7 +307,7 @@ Each name links the module's page. Run `mk doc --std std.<module>` for one modul
 | [`std.image`](image.md) | PNG encoding and decoding, and image comparison with a tolerance. Provisional |
 | [`std.json`](json.md) | Parsing into a `Value`, and `gen json.Codec(T)` for typed reading and writing |
 | [`std.libc`](libc.md) | C functions, written in Mk, that a package's own C sources link against. No Mk names |
-| [`std.linux`](linux.md) | The raw system call, on x86_64-linux only. Unsafe only |
+| [`std.linux`](linux.md) | The raw system call, on `x86_64-linux` and `aarch64-linux` only. Unsafe only |
 | [`std.log`](log.md) | A leveled logger, passed as a value |
 | [`std.math`](math.md) | Math functions, checked and wrapping integer helpers, bit operations, a seeded random generator, float-to-digits |
 | [`std.mem`](mem.md) | The `Fixed`, `FixedHeap`, `Fallback`, `Counting`, `Limit`, `Failing` and `Null` allocators, and `Pool` |

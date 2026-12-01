@@ -74,18 +74,17 @@ var stdLayout = struct {
 	Manifest:    "pkg.mk",
 }
 
-// stdTargetOnly are the std modules that exist for one target only, by
-// import path, with that target's name: std/pkg.mk's targets select
+// stdTargetOnly are the std modules that exist only for listed targets, by
+// import path, with their allowed target names: std/pkg.mk's targets select
 // std/linux/linux as std.linux for os "linux" and the empty std/linux/other
 // elsewhere (a selection maps the same names on every target), and on any
-// other target, aarch64-linux
-// included, its import is E0202 reason target-selected at the import, with a
-// message naming the target.
-var stdTargetOnly = map[string]string{"std.linux": "x86_64-linux"}
+// other target its import is E0202 reason target-selected at the import, with
+// a message naming the targets.
+var stdTargetOnly = map[string][]string{"std.linux": {"x86_64-linux", "aarch64-linux"}}
 
 // stdTargetRefused reports whether path is a target-only std module that
 // target, by name, does not have.
 func stdTargetRefused(path, target string) bool {
 	want, ok := stdTargetOnly[path]
-	return ok && want != target
+	return ok && !slices.Contains(want, target)
 }

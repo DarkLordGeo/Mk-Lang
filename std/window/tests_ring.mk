@@ -21,8 +21,14 @@ test "RawEvent is 32 bytes and round-trips every EventKind" (sys: &System) {
         EventKind.Focus(on: false),
         EventKind.Key(key: Key.KeyW, layout: Key.KeyZ, scancode: 0x11, down: true, repeat: true, mods: mods),
         EventKind.Text(ch: ch),
-        EventKind.Pointer(x: 12.5, y: 34.25),
-        EventKind.Button(button: Button.Right, down: true, x: 5.0, y: 6.0, mods: mods),
+        EventKind.Pointer(x: 12.5, y: 34.25, id: 7),
+        EventKind.Button(button: Button.Right, down: true, x: 5.0, y: 6.0, mods: mods, id: 42),
+        EventKind.Touch(phase: TouchPhase.Begin, x: 15.25, y: 25.5, id: 9),
+        EventKind.Touch(phase: TouchPhase.Move, x: 18.5, y: 29.75, id: 9),
+        EventKind.Touch(phase: TouchPhase.End, x: 19.0, y: 30.0, id: 9),
+        EventKind.Touch(phase: TouchPhase.Cancel, x: 1.0, y: 2.0, id: 11),
+        EventKind.ImePreedit(text: "日本", cursor_start: 3, cursor_end: 6),
+        EventKind.ImeCommit(text: "日本語😀"),
         EventKind.Wheel(dx: 0.5, dy: -1.5),
         EventKind.Hover(inside: true),
         EventKind.Dropped(count: 42),
@@ -40,6 +46,22 @@ test "RawEvent is 32 bytes and round-trips every EventKind" (sys: &System) {
                 Assert(scancode == 0x11 && down && repeat && m.shift && !m.ctrl && m.alt && !m.meta)
             }
             EventKind.Text(ch: got_ch) { Assert(got_ch == ch) }
+            EventKind.Pointer(x, y, id) { Assert(x == 12.5 && y == 34.25 && id == 7) }
+            EventKind.Button(button, down, x, y, mods: _, id) {
+                Assert(ButtonCode(button) == ButtonCode(Button.Right) && down && x == 5.0 && y == 6.0 && id == 42)
+            }
+            EventKind.Touch(phase, x, y, id) {
+                match phase {
+                    TouchPhase.Begin { Assert(x == 15.25 && y == 25.5 && id == 9) }
+                    TouchPhase.Move { Assert(x == 18.5 && y == 29.75 && id == 9) }
+                    TouchPhase.End { Assert(x == 19.0 && y == 30.0 && id == 9) }
+                    TouchPhase.Cancel { Assert(x == 1.0 && y == 2.0 && id == 11) }
+                }
+            }
+            EventKind.ImePreedit(text, cursor_start, cursor_end) {
+                Assert(text == "日本" && cursor_start == 3 && cursor_end == 6)
+            }
+            EventKind.ImeCommit(text) { Assert(text == "日本語😀") }
             EventKind.Dropped(count) { Assert(count == 42) }
             _ {}
         }
@@ -52,9 +74,9 @@ test "Accumulator coalesces Pointer and Wheel and respects 75 percent reserve" (
     var acc := AccumulatorNew()
 
     // Coalesce 3 pointers -> 1 pointer; 2 wheels -> 1 summed wheel.
-    _ = acc.Record(&ring, PackEventKind(1, EventKind.Pointer(x: 1.0, y: 2.0)))
-    _ = acc.Record(&ring, PackEventKind(2, EventKind.Pointer(x: 3.0, y: 4.0)))
-    _ = acc.Record(&ring, PackEventKind(3, EventKind.Pointer(x: 5.0, y: 6.0)))
+    _ = acc.Record(&ring, PackEventKind(1, EventKind.Pointer(x: 1.0, y: 2.0, id: 0)))
+    _ = acc.Record(&ring, PackEventKind(2, EventKind.Pointer(x: 3.0, y: 4.0, id: 0)))
+    _ = acc.Record(&ring, PackEventKind(3, EventKind.Pointer(x: 5.0, y: 6.0, id: 0)))
     _ = acc.Record(&ring, PackEventKind(4, EventKind.Wheel(dx: 1.0, dy: 2.0)))
     _ = acc.Record(&ring, PackEventKind(5, EventKind.Wheel(dx: 0.5, dy: -0.5)))
     _ = acc.Flush(&ring)
@@ -62,7 +84,7 @@ test "Accumulator coalesces Pointer and Wheel and respects 75 percent reserve" (
     e0 := UnpackEventKind(ring.RingPop() else { Panic("missing 0") })
     e1 := UnpackEventKind(ring.RingPop() else { Panic("missing 1") })
     match e0 {
-        EventKind.Pointer(x, y) { Assert(x == 5.0 && y == 6.0) }
+        EventKind.Pointer(x, y, id) { Assert(x == 5.0 && y == 6.0 && id == 0) }
         _ { Assert(false) }
     }
     match e1 {
@@ -70,15 +92,29 @@ test "Accumulator coalesces Pointer and Wheel and respects 75 percent reserve" (
         _ { Assert(false) }
     }
 
-    // Fill 48/64 (75%) with pointer events; 49th pointer cannot enter reserve.
-    for i in 0..48 {
-        Assert(ring.RingPush(PackEventKind(Cast[i64](i), EventKind.Pointer(x: Cast[f32](i), y: 0.0))))
+    // Distinct pointer and touch IDs never coalesce across IDs; Touch(Begin/End) enter reserve.
+    _ = acc.Record(&ring, PackEventKind(10, EventKind.Pointer(x: 1.0, y: 1.0, id: 1)))
+    _ = acc.Record(&ring, PackEventKind(11, EventKind.Pointer(x: 2.0, y: 2.0, id: 2)))
+    _ = acc.Record(&ring, PackEventKind(12, EventKind.Touch(phase: TouchPhase.Move, x: 3.0, y: 3.0, id: 10)))
+    _ = acc.Record(&ring, PackEventKind(13, EventKind.Touch(phase: TouchPhase.Move, x: 4.0, y: 4.0, id: 10)))
+    _ = acc.Record(&ring, PackEventKind(14, EventKind.Touch(phase: TouchPhase.Move, x: 5.0, y: 5.0, id: 11)))
+    _ = acc.Flush(&ring)
+    Assert(ring.RingLen() == 4)
+    for _ in 0..4 {
+        _ = ring.RingPop() else { Panic("missing pointer/touch") }
     }
-    Assert(!ring.RingPush(PackEventKind(48, EventKind.Pointer(x: 48.0, y: 0.0))))
 
-    // High-priority Key events CAN enter the remaining 16 slots (up to 64).
+    // Fill 48/64 (75%) with pointer events; 49th pointer/TouchMove cannot enter reserve.
+    for i in 0..48 {
+        Assert(ring.RingPush(PackEventKind(Cast[i64](i), EventKind.Pointer(x: Cast[f32](i), y: 0.0, id: 0))))
+    }
+    Assert(!ring.RingPush(PackEventKind(48, EventKind.Pointer(x: 48.0, y: 0.0, id: 0))))
+    Assert(!ring.RingPush(PackEventKind(48, EventKind.Touch(phase: TouchPhase.Move, x: 48.0, y: 0.0, id: 5))))
+
+    // High-priority Key and Touch(Begin) events CAN enter the remaining 16 slots (up to 64).
     mods := Mods(shift: false, ctrl: false, alt: false, meta: false)
-    for i in 0..16 {
+    Assert(ring.RingPush(PackEventKind(99, EventKind.Touch(phase: TouchPhase.Begin, x: 1.0, y: 2.0, id: 5))))
+    for i in 0..15 {
         Assert(ring.RingPush(PackEventKind(Cast[i64](100 + i), EventKind.Key(key: Key.KeyA, layout: Key.KeyA, scancode: 0, down: true, repeat: false, mods: mods))))
     }
     Assert(ring.RingLen() == 64)

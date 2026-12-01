@@ -87,6 +87,7 @@ UnixOpen(addr: uint) {
             return
         }
         ThreadLinkWindow(addr)
+        UnixInitWindowImeTouch(r, w)
         if (*r).init_visible {
             (*g).show_window(w)
         }
@@ -100,6 +101,7 @@ UnixDestroy(addr: uint) {
         r := raw.FromAddr[WindowRec](addr)
         w := (*r).native_handle.Swap(0, atomic.AcqRel)
         if w != 0 {
+            UnixCleanupWindowImeTouch(r)
             g := Glfw()
             (*g).destroy_window(w)
             if (*r).unix_cursor != 0 {
@@ -191,6 +193,13 @@ UnixSetters(r: *WindowRec, w: uint) {
             } else {
                 (*g).hide_window(w)
             }
+        }
+        if (snap.dirty & DirtyImeRect) != 0 {
+            (*r).ime_x = snap.ime_x
+            (*r).ime_y = snap.ime_y
+            (*r).ime_w = snap.ime_w
+            (*r).ime_h = snap.ime_h
+            ApplyUnixImeRect(r, w)
         }
     }
 }

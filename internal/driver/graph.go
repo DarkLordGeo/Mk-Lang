@@ -74,7 +74,7 @@ func (b *build) lookupImport(m *modNode, p string) (dep *modNode, reason string,
 		return nil, "std-internal", nil
 	case strings.HasPrefix(p, "std."):
 		if stdTargetRefused(p, b.w.cfg.Target.Name) {
-			return nil, "target-selected", nil // std.linux off x86_64-linux
+			return nil, "target-selected", nil // std.linux off x86_64-linux and aarch64-linux
 		}
 		std := b
 		if !b.isStd {
@@ -244,8 +244,8 @@ func (b *build) unknownMessage(p, reason string) string {
 	case "freestanding":
 		return fmt.Sprintf("module %s is not available on x86_64-freestanding, which has std's layers 0 and 1, std.free, derive and dyn only", p)
 	case "target-selected":
-		if t, ok := stdTargetOnly[p]; ok {
-			return fmt.Sprintf("module %s exists only on %s, not on %s: import it only in a module that pkg.mk's targets select for that target", p, t, b.w.cfg.Target.Name)
+		if ts, ok := stdTargetOnly[p]; ok {
+			return fmt.Sprintf("module %s exists only on %s, not on %s: import it only in a module that pkg.mk's targets select for that target", p, strings.Join(ts, " and "), b.w.cfg.Target.Name)
 		}
 		return fmt.Sprintf("module %s is a target-selected directory; import it by its selection name", p)
 	}

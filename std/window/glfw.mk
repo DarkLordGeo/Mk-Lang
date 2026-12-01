@@ -44,7 +44,9 @@ struct GlfwDispatch {
     get_window_pos: fn(uint, *i32, *i32)
     get_monitors: fn(*i32): *uint
     get_primary_monitor: fn(): uint
+    get_window_monitor: fn(uint): uint
     get_monitor_pos: fn(uint, *i32, *i32)
+    get_monitor_content_scale: uint
     get_video_mode: fn(uint): *GlfwVideoMode
     set_window_monitor: fn(uint, uint, i32, i32, i32, i32, i32)
     set_window_title: fn(uint, *u8)
@@ -57,8 +59,16 @@ struct GlfwDispatch {
     set_input_mode: fn(uint, i32, i32)
     get_cursor_pos: fn(uint, *f64, *f64)
     get_key_name: fn(i32, i32): *u8
+    get_clipboard_string: fn(uint): *u8
+    set_clipboard_string: fn(uint, *u8)
     get_instance_proc_address: uint
     create_window_surface: uint
+    get_x11_display: uint
+    get_x11_window: uint
+    get_wayland_display: uint
+    get_wayland_surface: uint
+    get_cocoa_window: uint
+    get_cocoa_monitor: uint
     set_window_close_callback: fn(uint, GlfwClose): GlfwClose
     set_framebuffer_size_callback: fn(uint, GlfwPairI): GlfwPairI
     set_window_pos_callback: fn(uint, GlfwPairI): GlfwPairI
@@ -131,7 +141,9 @@ BindGlfw(lib: uint): Unsupported!GlfwDispatch {
             get_window_pos: raw.FnFromAddr[fn(uint, *i32, *i32)](try GlfwSymbol(lib, "glfwGetWindowPos")),
             get_monitors: raw.FnFromAddr[fn(*i32): *uint](try GlfwSymbol(lib, "glfwGetMonitors")),
             get_primary_monitor: raw.FnFromAddr[fn(): uint](try GlfwSymbol(lib, "glfwGetPrimaryMonitor")),
+            get_window_monitor: raw.FnFromAddr[fn(uint): uint](try GlfwSymbol(lib, "glfwGetWindowMonitor")),
             get_monitor_pos: raw.FnFromAddr[fn(uint, *i32, *i32)](try GlfwSymbol(lib, "glfwGetMonitorPos")),
+            get_monitor_content_scale: GlfwSymbol(lib, "glfwGetMonitorContentScale") else { 0 },
             get_video_mode: raw.FnFromAddr[fn(uint): *GlfwVideoMode](try GlfwSymbol(lib, "glfwGetVideoMode")),
             set_window_monitor: raw.FnFromAddr[fn(uint, uint, i32, i32, i32, i32, i32)](try GlfwSymbol(lib, "glfwSetWindowMonitor")),
             set_window_title: raw.FnFromAddr[fn(uint, *u8)](try GlfwSymbol(lib, "glfwSetWindowTitle")),
@@ -144,8 +156,16 @@ BindGlfw(lib: uint): Unsupported!GlfwDispatch {
             set_input_mode: raw.FnFromAddr[fn(uint, i32, i32)](try GlfwSymbol(lib, "glfwSetInputMode")),
             get_cursor_pos: raw.FnFromAddr[fn(uint, *f64, *f64)](try GlfwSymbol(lib, "glfwGetCursorPos")),
             get_key_name: raw.FnFromAddr[fn(i32, i32): *u8](try GlfwSymbol(lib, "glfwGetKeyName")),
+            get_clipboard_string: raw.FnFromAddr[fn(uint): *u8](try GlfwSymbol(lib, "glfwGetClipboardString")),
+            set_clipboard_string: raw.FnFromAddr[fn(uint, *u8)](try GlfwSymbol(lib, "glfwSetClipboardString")),
             get_instance_proc_address: GlfwSymbol(lib, "glfwGetInstanceProcAddress") else { 0 },
             create_window_surface: GlfwSymbol(lib, "glfwCreateWindowSurface") else { 0 },
+            get_x11_display: GlfwSymbol(lib, "glfwGetX11Display") else { 0 },
+            get_x11_window: GlfwSymbol(lib, "glfwGetX11Window") else { 0 },
+            get_wayland_display: GlfwSymbol(lib, "glfwGetWaylandDisplay") else { 0 },
+            get_wayland_surface: GlfwSymbol(lib, "glfwGetWaylandSurface") else { 0 },
+            get_cocoa_window: GlfwSymbol(lib, "glfwGetCocoaWindow") else { 0 },
+            get_cocoa_monitor: GlfwSymbol(lib, "glfwGetCocoaMonitor") else { 0 },
             set_window_close_callback: raw.FnFromAddr[fn(uint, GlfwClose): GlfwClose](try GlfwSymbol(lib, "glfwSetWindowCloseCallback")),
             set_framebuffer_size_callback: raw.FnFromAddr[fn(uint, GlfwPairI): GlfwPairI](try GlfwSymbol(lib, "glfwSetFramebufferSizeCallback")),
             set_window_pos_callback: raw.FnFromAddr[fn(uint, GlfwPairI): GlfwPairI](try GlfwSymbol(lib, "glfwSetWindowPosCallback")),

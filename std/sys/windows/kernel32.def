@@ -2,6 +2,7 @@ AddVectoredExceptionHandler
 CancelIoEx
 CancelSynchronousIo
 CloseHandle
+ConnectNamedPipe
 CopyFileExW
 CreateDirectoryW
 CreateEventW
@@ -50,7 +51,9 @@ GetHandleInformation
 GetLastError
 GetModuleFileNameW
 GetModuleHandleW
+GetNamedPipeClientProcessId
 GetNamedPipeInfo
+GetNamedPipeServerProcessId
 GetNumberOfConsoleInputEvents
 GetOverlappedResult
 GetProcAddress
@@ -66,6 +69,7 @@ LoadLibraryExW
 LockFileEx
 MapViewOfFile
 MoveFileExW
+OpenProcess
 PostQueuedCompletionStatus
 QueryPerformanceCounter
 QueryPerformanceFrequency
@@ -105,7 +109,9 @@ UpdateProcThreadAttribute
 VirtualAlloc
 VirtualFree
 VirtualProtect
+VirtualQuery
 WaitForSingleObject
 WaitForSingleObjectEx
+WaitNamedPipeW
 WriteConsoleW
 WriteFile

@@ -9,6 +9,7 @@
 // slot words, then releases head.
 
 import std.atomic
+import std.raw
 
 // Event tag constants for the 32-byte RawEvent wire layout.
 const TagCloseRequested: u8 = 0
@@ -25,6 +26,9 @@ const TagButton: u8 = 10
 const TagWheel: u8 = 11
 const TagHover: u8 = 12
 const TagDropped: u8 = 13
+const TagTouch: u8 = 15
+const TagImePreedit: u8 = 16
+const TagImeCommit: u8 = 17
 
 // RawEvent is one 32-byte ring entry (8 + 8 + 8 + 8 bytes).
 struct RawEvent {
@@ -122,11 +126,27 @@ PackEventKind(at_nanos: i64, k: EventKind): RawEvent {
         EventKind.Text(ch) {
             return RawEvent(at_nanos: at_nanos, tag: TagText, b0: 0, b1: 0, b2: 0, u32_0: Cast[u32](ch), p0: 0, p1: 0)
         }
-        EventKind.Pointer(x, y) {
-            return RawEvent(at_nanos: at_nanos, tag: TagPointer, b0: 0, b1: 0, b2: 0, u32_0: x.Bits(), p0: u64(y.Bits()), p1: 0)
+        EventKind.Pointer(x, y, id) {
+            return RawEvent(at_nanos: at_nanos, tag: TagPointer, b0: 0, b1: 0, b2: 0, u32_0: id, p0: u64(x.Bits()) | (u64(y.Bits()) << 32), p1: 0)
         }
-        EventKind.Button(button, down, x, y, mods) {
-            return RawEvent(at_nanos: at_nanos, tag: TagButton, b0: Trunc[u8](ButtonCode(button)), b1: PackMods(mods, down, false), b2: 0, u32_0: x.Bits(), p0: u64(y.Bits()), p1: 0)
+        EventKind.Button(button, down, x, y, mods, id) {
+            return RawEvent(at_nanos: at_nanos, tag: TagButton, b0: Trunc[u8](ButtonCode(button)), b1: PackMods(mods, down, false), b2: 0, u32_0: id, p0: u64(x.Bits()) | (u64(y.Bits()) << 32), p1: 0)
+        }
+        EventKind.Touch(phase, x, y, id) {
+            return RawEvent(at_nanos: at_nanos, tag: TagTouch, b0: TouchPhaseCode(phase), b1: 0, b2: 0, u32_0: id, p0: u64(x.Bits()) | (u64(y.Bits()) << 32), p1: 0)
+        }
+        EventKind.ImePreedit(text, cursor_start, cursor_end) {
+            b := text.AsBytes()
+            unsafe "text UTF-8 bytes outlive unit-test raw roundtrip or are replaced by heap buffer" {
+                p1 := u64(Trunc[u32](ClampI32(cursor_start))) | (u64(Trunc[u32](ClampI32(cursor_end))) << 32)
+                return RawEvent(at_nanos: at_nanos, tag: TagImePreedit, b0: 0, b1: 0, b2: 0, u32_0: Trunc[u32](b.Len()), p0: Trunc[u64](raw.Addr(raw.Data(b))), p1: p1)
+            }
+        }
+        EventKind.ImeCommit(text) {
+            b := text.AsBytes()
+            unsafe "text UTF-8 bytes outlive unit-test raw roundtrip or are replaced by heap buffer" {
+                return RawEvent(at_nanos: at_nanos, tag: TagImeCommit, b0: 0, b1: 0, b2: 0, u32_0: Trunc[u32](b.Len()), p0: Trunc[u64](raw.Addr(raw.Data(b))), p1: 0)
+            }
         }
         EventKind.Wheel(dx, dy) {
             return RawEvent(at_nanos: at_nanos, tag: TagWheel, b0: 0, b1: 0, b2: 0, u32_0: dx.Bits(), p0: u64(dy.Bits()), p1: 0)
@@ -137,6 +157,17 @@ PackEventKind(at_nanos: i64, k: EventKind): RawEvent {
         EventKind.Dropped(count) {
             return RawEvent(at_nanos: at_nanos, tag: TagDropped, b0: 0, b1: 0, b2: 0, u32_0: 0, p0: Trunc[u64](Cast[i64](count)), p1: 0)
         }
+    }
+}
+
+// UnpackImeStr reconstructs a validated UTF-8 str from r.p0 and r.u32_0.
+UnpackImeStr(p0: uint, len_u32: u32): str {
+    n := int(len_u32)
+    if p0 == 0 || n <= 0 {
+        return ""
+    }
+    unsafe "p0 holds n UTF-8 bytes owned by the window or test caller" {
+        return str.From(raw.Slice(raw.FromAddr[u8](p0), n)) else { "" }
     }
 }
 
@@ -164,16 +195,39 @@ UnpackEventKind(r: RawEvent): EventKind {
         return EventKind.Text(ch: Cast[char](cp))
     }
     if r.tag == TagPointer {
-        return EventKind.Pointer(x: f32.FromBits(r.u32_0), y: f32.FromBits(Trunc[u32](r.p0)))
+        x := f32.FromBits(Trunc[u32](r.p0 & 0xFFFFFFFF))
+        y := f32.FromBits(Trunc[u32](r.p0 >> 32))
+        return EventKind.Pointer(x: x, y: y, id: r.u32_0)
     }
     if r.tag == TagButton {
+        x := f32.FromBits(Trunc[u32](r.p0 & 0xFFFFFFFF))
+        y := f32.FromBits(Trunc[u32](r.p0 >> 32))
         return EventKind.Button(
             button: ButtonFromCode(int(r.b0)),
             down: (r.b1 & 1) != 0,
-            x: f32.FromBits(r.u32_0),
-            y: f32.FromBits(Trunc[u32](r.p0)),
+            x: x,
+            y: y,
             mods: UnpackMods(r.b1),
+            id: r.u32_0,
         )
+    }
+    if r.tag == TagTouch {
+        x := f32.FromBits(Trunc[u32](r.p0 & 0xFFFFFFFF))
+        y := f32.FromBits(Trunc[u32](r.p0 >> 32))
+        return EventKind.Touch(
+            phase: TouchPhaseFromCode(r.b0),
+            x: x,
+            y: y,
+            id: r.u32_0,
+        )
+    }
+    if r.tag == TagImePreedit {
+        cs := int(Trunc[i32](Trunc[u32](r.p1 & 0xFFFFFFFF)))
+        ce := int(Trunc[i32](Trunc[u32](r.p1 >> 32)))
+        return EventKind.ImePreedit(text: UnpackImeStr(Trunc[uint](r.p0), r.u32_0), cursor_start: cs, cursor_end: ce)
+    }
+    if r.tag == TagImeCommit {
+        return EventKind.ImeCommit(text: UnpackImeStr(Trunc[uint](r.p0), r.u32_0))
     }
     if r.tag == TagWheel {
         return EventKind.Wheel(dx: f32.FromBits(r.u32_0), dy: f32.FromBits(Trunc[u32](r.p0)))
@@ -184,12 +238,52 @@ UnpackEventKind(r: RawEvent): EventKind {
 
 // IsHighPriority reports whether tag may enter the upper 25% reserve.
 IsHighPriority(tag: u8): bool {
-    return tag == TagKey || tag == TagButton || tag == TagText || tag == TagFocus || tag == TagCloseRequested || tag == TagDropped
+    return tag == TagKey || tag == TagButton || tag == TagText || tag == TagFocus || tag == TagCloseRequested || tag == TagDropped || tag == TagImePreedit || tag == TagImeCommit
+}
+
+// IsHighPriorityRaw reports whether ev may enter the upper 25% reserve
+// (touch Begin/End/Cancel are preserved like buttons; Move respects 75%).
+IsHighPriorityRaw(ev: RawEvent): bool {
+    if ev.tag == TagTouch {
+        return ev.b0 != 1
+    }
+    return IsHighPriority(ev.tag)
 }
 
 // IsCoalescable reports whether tag coalesces in the accumulator.
 IsCoalescable(tag: u8): bool {
     return tag == TagPointer || tag == TagWheel || tag == TagResized || tag == TagMoved || tag == TagScaleChanged || tag == TagHover
+}
+
+// IsCoalescableRaw reports whether ev can coalesce in the accumulator.
+IsCoalescableRaw(ev: RawEvent): bool {
+    if ev.tag == TagTouch {
+        return ev.b0 == 1
+    }
+    return IsCoalescable(ev.tag)
+}
+
+// CanCoalesce reports whether prev and next may fold into one queued entry.
+CanCoalesce(prev: RawEvent, next: RawEvent): bool {
+    if prev.tag != next.tag {
+        return false
+    }
+    if prev.tag == TagPointer {
+        return prev.u32_0 == next.u32_0
+    }
+    if prev.tag == TagTouch {
+        return prev.b0 == 1 && next.b0 == 1 && prev.u32_0 == next.u32_0
+    }
+    return true
+}
+
+// FreeImePayload frees any heap-owned UTF-8 buffer carried by an IME RawEvent.
+FreeImePayload(h: &Heap, ev: RawEvent) {
+    if (ev.tag == TagImePreedit || ev.tag == TagImeCommit) && ev.p0 != 0 && ev.u32_0 > 0 {
+        unsafe "ev.p0 holds an owned UTF-8 buffer of ev.u32_0 bytes from h" {
+            h.Alloc().FreeBytes(raw.FromAddr[u8](Trunc[uint](ev.p0)), int(ev.u32_0), 1)
+        }
+    }
 }
 
 // ValidRingCapacity rounds or checks cap is a power of two in 64..65536.
@@ -248,7 +342,7 @@ Ring.RingPush(&self, ev: RawEvent): bool {
     if used >= self.cap {
         return false
     }
-    if !IsHighPriority(ev.tag) && used >= self.reserve_at {
+    if !IsHighPriorityRaw(ev) && used >= self.reserve_at {
         return false
     }
     idx := Trunc[int](t & self.mask)
@@ -337,8 +431,15 @@ Accumulator.Flush(mut self, r: &Ring): bool {
 // Record records ev, coalescing consecutive compatible events and flushing
 // before non-coalescing or different-kind events to preserve order.
 Accumulator.Record(mut self, r: &Ring, ev: RawEvent): bool {
-    if IsCoalescable(ev.tag) {
-        if self.has_pending && self.pending.tag == ev.tag {
+    res := self.RecordOwned(r, ev)
+    return res.wrote
+}
+
+// RecordOwned records ev like Record and also reports whether ev itself
+// entered the ring (rather than being dropped or coalesced).
+Accumulator.RecordOwned(mut self, r: &Ring, ev: RawEvent): (pushed: bool, wrote: bool) {
+    if IsCoalescableRaw(ev) {
+        if self.has_pending && CanCoalesce(self.pending, ev) {
             if ev.tag == TagWheel {
                 dx := f32.FromBits(self.pending.u32_0) + f32.FromBits(ev.u32_0)
                 dy := f32.FromBits(Trunc[u32](self.pending.p0)) + f32.FromBits(Trunc[u32](ev.p0))
@@ -348,7 +449,7 @@ Accumulator.Record(mut self, r: &Ring, ev: RawEvent): bool {
             } else {
                 self.pending = ev
             }
-            return false
+            return (pushed: true, wrote: false)
         }
         var wrote := false
         if self.has_pending {
@@ -360,7 +461,7 @@ Accumulator.Record(mut self, r: &Ring, ev: RawEvent): bool {
         }
         self.pending = ev
         self.has_pending = true
-        return wrote
+        return (pushed: true, wrote: wrote)
     }
     // Non-coalescable (or immediate) event: flush pending first so order holds.
     var wrote := false
@@ -377,12 +478,12 @@ Accumulator.Record(mut self, r: &Ring, ev: RawEvent): bool {
             wrote = true
         } else {
             self.dropped += 1
-            return wrote
+            return (pushed: false, wrote: wrote)
         }
     }
     if r.RingPush(ev) {
-        return true
+        return (pushed: true, wrote: true)
     }
     self.dropped += 1
-    return wrote
+    return (pushed: false, wrote: wrote)
 }

@@ -8,6 +8,7 @@
 
 import std.core
 import std.raw
+import std.sys
 
 test "VM reserve 32 GiB, commit 32 KiB at each end, write and read them" {
     size := 32 << 30
@@ -837,4 +838,127 @@ test "VM CodeRegion.RegisterUnwind allows Win64 stack unwind through JIT frame o
         f := raw.FnFromAddr[fn(fn())](c.Entry(0))
         f(WinPanicCb)
     }
+}
+
+test "VM SharedRegion and VolatileSlice copy atomically across handles and bounds" (sy: &System) {
+    if Target.os == core.Os.Nutshell {
+        var unsup := false
+        sr := SharedRegion.New(PageSize()) else e {
+            unsup = match e {
+                Unsupported { true }
+                _ { false }
+            }
+            Assert(unsup)
+            return
+        }
+        sr.Release()
+        Assert(false)
+        return
+    }
+    var bad0 := false
+    s0 := SharedRegion.New(0) else e {
+        bad0 = match e {
+            Misaligned { true }
+            _ { false }
+        }
+        Assert(bad0)
+        return
+    }
+    s0.Release()
+    Assert(false)
+}
+
+test "VM SharedRegion rejects non-page-multiple size and transfers tear-safely across handles" (sy: &System) {
+    if Target.os == core.Os.Nutshell {
+        return
+    }
+    var bad1 := false
+    s1 := SharedRegion.New(PageSize() + 1) else e {
+        bad1 = match e {
+            Misaligned { true }
+            _ { false }
+        }
+        if bad1 {
+            s := SharedRegion.New(PageSize()) else {
+                Assert(false)
+                return
+            }
+            defer s.Release()
+            Assert(s.Size() == PageSize())
+            Assert(s.Handle() != 0)
+
+            v := s.View()
+            Assert(v.Len() == PageSize())
+            sub := v.Slice(3, 61)
+            Assert(sub.Len() == 61)
+            msg := "tear-safe-shared-memory-ipc-payload-0123456789ABCDEF"
+            sub.CopyOut(5, msg.AsBytes())
+
+            var out: [64]u8 = [0; 64]
+            sub.CopyIn(5, mut out[0..msg.Len()])
+            Assert(str.From(out[0..msg.Len()]).Must() == msg)
+
+            if Target.os == core.Os.Windows {
+                pid := sys.WinCurrentPid()
+                Assert(pid.err == core.SysErr.None)
+                dup := sys.WinDuplicateHandle(s.Handle(), Trunc[u32](pid.value))
+                Assert(dup.err == core.SysErr.None)
+                var s2 := SharedRegion.FromHandle(Trunc[uint](dup.value)) else {
+                    Assert(false)
+                    return
+                }
+                defer s2.Release()
+                Assert(s2.Size() >= PageSize())
+                var got: [64]u8 = [0; 64]
+                s2.View().CopyIn(8, mut got[0..msg.Len()])
+                Assert(str.From(got[0..msg.Len()]).Must() == msg)
+                s2.View().CopyOut(100, "peer-reply".AsBytes())
+                var reply: [10]u8 = [0; 10]
+                v.CopyIn(100, mut reply[..])
+                Assert(str.From(reply[..]).Must() == "peer-reply")
+            } else {
+                var f := s.AsFile() else {
+                    Assert(false)
+                    return
+                }
+                defer f.Abandon()
+                var s2 := SharedRegion.FromFile(&f) else {
+                    Assert(false)
+                    return
+                }
+                defer s2.Release()
+                Assert(s2.Size() == PageSize())
+                var got: [64]u8 = [0; 64]
+                s2.View().CopyIn(8, mut got[0..msg.Len()])
+                Assert(str.From(got[0..msg.Len()]).Must() == msg)
+                s2.View().CopyOut(100, "peer-reply".AsBytes())
+                var reply: [10]u8 = [0; 10]
+                v.CopyIn(100, mut reply[..])
+                Assert(str.From(reply[..]).Must() == "peer-reply")
+            }
+            return
+        }
+        Assert(false)
+        return
+    }
+    s1.Release()
+    Assert(false)
+}
+
+test "VM VolatileSlice empty copy at end offset succeeds" {
+    if Target.os == core.Os.Nutshell {
+        return
+    }
+    var s := SharedRegion.New(PageSize()) else {
+        Assert(false)
+        return
+    }
+    defer s.Release()
+    v := s.View()
+    empty: [0]u8 = []
+    var empty_mut: [0]u8 = []
+    v.CopyOut(s.Size(), empty[..])
+    v.CopyIn(s.Size(), mut empty_mut[..])
+    tail := v.Slice(s.Size(), 0)
+    Assert(tail.Len() == 0)
 }

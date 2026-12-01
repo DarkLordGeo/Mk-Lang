@@ -105,6 +105,8 @@ sendto
 setrlimit
 setsockopt
 shutdown
+shm_open
+shm_unlink
 sigaction
 sigaltstack
 socket

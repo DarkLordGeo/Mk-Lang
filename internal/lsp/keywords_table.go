@@ -185,7 +185,7 @@ var keywordDocs = map[string][]keywordDoc{
 		{Section: "reference: Errors", Text: "`fail e`: Return the error `e`"},
 	},
 	"fields": {
-		{Section: "reference: Statements", Text: "`for name, value in fields(&x) { }`: For each field, at compile time"},
+		{Section: "reference: Compile time", Text: "`fields` also supports lockstep iteration over multiple values of the same struct or record type `T`, binding one field name and one reference per argument: `for name, a_f, b_f in fields(&a, &b)`. Each argument takes `&` or `mut` independently, so all symmetric combinations — `fields(&a, &b)`, `fields(mut a, &b)`, `fields(&a, mut b)`, and `fields(mut a, mut b)` (and matching 3+ arguments) — are supported under Mk's normal borrow and `var` mutability rules."},
 	},
 	"fn": {
 		{Section: "reference: Types and kinds", Text: "`fn(T): U`: Function value, with no captures | Plain"},

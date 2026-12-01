@@ -1,6 +1,6 @@
 # std.window
 
-`std.window` opens native windows and delivers their input as timestamped events: size, position, scale, focus, keys by position and by layout, text, pointer, buttons and wheel. One OS thread owns every window and answers the OS, and any task may own a window. A `Window` is what [`std.gpu`](gpu.md) presents into. The module is Experimental: its API may change before it is stabilised.
+`std.window` opens native windows and delivers their input as timestamped events: size, position, scale, focus, keys by position and by layout, text, IME composition/commit, pointer and multi-touch IDs, buttons and wheel, plus clipboard and monitor queries. One OS thread owns every window and answers the OS, and any task may own a window. A `Window` is what [`std.gpu`](gpu.md) presents into. The module is Experimental: its API may change before it is stabilised.
 
 Read the [library guide](README.md) first.
 
@@ -14,11 +14,11 @@ import std.window
 - [The main pieces](#the-main-pieces)
 - [Requirements](#requirements)
 - [Events](#events)
-- [Sizes and scale](#sizes-and-scale)
+- [Sizes, scale, monitor and clipboard](#sizes-scale-monitor-and-clipboard)
 - [Changing a window](#changing-a-window)
 - [Surfaces](#surfaces)
 - [Errors](#errors)
-- [Examples](#examples): [an event loop](#an-event-loop), [held keys after a drop](#held-keys-after-a-drop)
+- [Examples](#examples): [an event loop](#an-event-loop), [held keys after a drop](#held-keys-after-a-drop), [IME, touch and clipboard](#ime-touch-and-clipboard)
 - [API](#api)
 
 ## The main pieces
@@ -26,19 +26,20 @@ import std.window
 | Task | Use |
 |---|---|
 | Open and close a window | `Open` with `WindowOptions` (`DefaultWindowOptions`), `Window.Close` |
-| Read input | `Window.Poll` (never waits), `Window.Next` (waits for one), `Window.Wait` (waits, takes none) |
+| Read input | `Window.Poll` (never waits, borrows `self`), `Window.Next` (waits for one, borrows `self`), `Window.Wait` (waits, takes none) |
 | Know what is held | `Window.Held` returning `InputState` (`IsDown`, `IsButtonDown`) |
-| Read the window's state | `Window.Size`, `Window.Scale`, `Window.CloseRequested` |
-| Change the window | `SetTitle`, `SetSize`, `SetFullscreen`, `SetCursor`, `SetCursorMode`, `Show` |
+| Read the window and monitor state | `Window.Size`, `Window.Scale`, `Window.MonitorInfo` (`MonitorInfo`), `Window.CloseRequested` |
+| Change the window and IME anchor | `SetTitle`, `SetSize`, `SetFullscreen`, `SetCursor`, `SetCursorMode`, `SetImeRect`, `Show` |
+| Read and write the clipboard | `Window.GetClipboard`, `Window.SetClipboard` |
 | Hand the native window to a renderer | `Window.Surface`, `Surface.Native`, `Surface.Close` |
 
 ## Requirements
 
-- **Windows.** The first `Open` starts a dedicated Win32 message thread. The native handle is an HWND. Moving to a monitor of another DPI preserves the logical size.
-- **Linux.** Build in [system-libc mode](libc.md#system-libc-mode-on-linux) and make GLFW 3.3 or newer (`libglfw.so.3`) available to the dynamic loader. The first `Open` starts a dedicated event thread. The installed GLFW build determines whether the window uses X11 or Wayland.
-- **macOS.** Run a standalone Mk executable with GLFW 3.3 or newer (`libglfw.3.dylib`) next to the executable, on dyld's search path, or installed in either standard Homebrew prefix. The runtime pumps events on the process's initial OS thread between tasks.
-- **DPI.** Sizes are framebuffer pixels. `Window.Scale` reports the monitor's content scale, with 1.0 the default. The window reports `ScaleChanged` when its content scale changes.
-- **Ownership.** `Window` is `Send` with one event reader at a time. Other targets return `Unsupported` from `Open`.
+- **Windows.** The first `Open` starts a dedicated Win32 message thread. The native handle is an HWND. Moving to a monitor of another DPI preserves the logical size. IME uses IMM32 (`WM_IME_*`), pointer/touch IDs use `WM_POINTER*` / `WM_TOUCH`, clipboard uses `CF_UNICODETEXT`, and monitor queries use DPI + `EnumDisplaySettingsW`.
+- **Linux.** Build in [system-libc mode](libc.md#system-libc-mode-on-linux) and make GLFW 3.3 or newer (`libglfw.so.3`) available to the dynamic loader. The first `Open` starts a dedicated event thread. The installed GLFW build determines whether the window uses X11 (XIM preedit/commit loaded via `libX11.so.6`) or Wayland (`wl_touch` and `zwp_text_input_v3` protocols).
+- **macOS.** Run a standalone Mk executable with GLFW 3.3 or newer (`libglfw.3.dylib`) next to the executable, on dyld's search path, or installed in either standard Homebrew prefix. The runtime pumps events on the process's initial OS thread between tasks. IME (`NSTextInputClient`), touch (`NSEvent`), and `NSScreen` DPI/refresh queries attach via `libobjc.A.dylib`.
+- **DPI.** Sizes are framebuffer pixels. `Window.Scale` reports the monitor's content scale, with 1.0 the default. `Window.MonitorInfo` queries the window's current monitor (`dpi`, `scale`, `refresh_hz`, `width`, `height`). The window reports `ScaleChanged` when its content scale changes.
+- **Ownership.** `Window` is `Send` with one event reader at a time. Other targets return `Unsupported` from `Open` and from simulated-`Io` clipboard/monitor queries.
 
 ## Events
 
@@ -52,16 +53,24 @@ Each `Event` holds `at`, the monotonic time the window thread received it, and i
 | `Focus(on)` | Keyboard focus gained or lost; on a loss, every held key and button is released |
 | `Key(key, layout, scancode, down, repeat, mods)` | `key` names the key by position (the US-layout key at that place), `layout` by what the current layout puts there; `repeat` marks auto-repeat |
 | `Text(ch)` | One character of text input, after the layout and dead keys; never a control character |
-| `Pointer(x, y)`, `Button(button, down, x, y, mods)`, `Wheel(dx, dy)`, `Hover(inside)` | Pointer position in client pixels, button changes (Win32 captures the pointer while a button is held), wheel notches (fractional on precise touchpads), entering and leaving the client area |
+| `ImePreedit(text, cursor_start, cursor_end)` | Active IME composition text in UTF-8 with UTF-8 byte cursor offsets (`cursor_start`, `cursor_end`) |
+| `ImeCommit(text)` | Finalized IME composition text in UTF-8 |
+| `Pointer(x, y, id)`, `Button(button, down, x, y, mods, id)` | Pointer position in client pixels and pointer/mouse `id` (`0` for standard mouse, OS pointer ID otherwise), button changes (Win32 captures the pointer while a button is held) |
+| `Touch(phase, x, y, id)` | Multi-touch contact (`TouchPhase`: `Begin`, `Move`, `End`, `Cancel`) in client pixels with OS touch/pointer `id` |
+| `Wheel(dx, dy)`, `Hover(inside)` | Wheel notches (fractional on precise touchpads), entering and leaving the client area |
 | `Dropped(count)` | `count` events were lost because the ring was full |
 
-Events queue in a ring of `WindowOptions.events` entries (4,096 by default). On the window thread, a run of `Pointer`, `Wheel`, `Hover`, `Resized`, `Moved` or `ScaleChanged` events of one kind is merged into one before it reaches the ring, so motion never floods it; keys, buttons and text are never merged. When the ring fills, motion, wheel and hover events are dropped first; key and button events only once a reserve kept for them is full too. A `Dropped` event then says how many were lost, and `Window.Held` gives the true state of every key and button to resynchronise from.
+Events queue in a ring of `WindowOptions.events` entries (4,096 by default). On the window thread, consecutive `Pointer` events of the same `id`, `Touch.Move` events of the same `id`, `Wheel`, `Hover`, `Resized`, `Moved` or `ScaleChanged` events of one kind merge before entering the ring, so motion never floods it; keys, buttons, touch `Begin`/`End`/`Cancel`, `Text` and IME events are never merged. When the ring fills, motion, wheel, `Touch.Move` and hover events are dropped first; key, button, touch `Begin`/`End`/`Cancel` and IME events only once a reserve kept for them is full too. A `Dropped` event then says how many were lost, and `Window.Held` gives the true state of every key and button to resynchronise from.
 
-A key press usually produces both a `Key` event and a `Text` event; a text field uses `Text`, a game uses `Key`.
+Because `ImePreedit` and `ImeCommit` carry borrowed `str` payloads owned by the window's retirement ring, `Window.Poll` (`?Event from self`) and `Window.Next` (`Error!Event from self`) tie the returned `Event`'s loan to `&self`: finish reading `ev` before polling or closing `win`.
 
-## Sizes and scale
+A key press usually produces both a `Key` event and a `Text` event; a text field uses `Text` plus `ImePreedit`/`ImeCommit`, a game uses `Key`.
+
+## Sizes, scale, monitor and clipboard
 
 `Window.Size()` returns the client area's size as the window thread last saw it; it is 0 by 0 when minimisation is reported by the window system. A swapchain sizes itself from it: after a `Resized` event, or when `Device.Acquire` reports `Outdated`, call `Device.Resize` with the new size. While the user drags the window's edge the thread keeps reporting `Resized`, so a program that draws on each one redraws during the drag.
+
+`Window.MonitorInfo(io)` queries the window thread for the monitor currently holding the window, returning `MonitorInfo(dpi, scale, refresh_hz, width, height)`. `Window.GetClipboard(a, io)` and `Window.SetClipboard(io, text)` read and write UTF-8 clipboard text across tasks via the window thread (`Unsupported` under simulated `Io`).
 
 `WindowOptions.width` and `height` are physical pixels; 0 opens at 1280 by 720 times the scale of the monitor the window opens on.
 
@@ -71,7 +80,7 @@ On Wayland the compositor controls window positions and GLFW may not report move
 
 GLFW 3.3.10 and 3.4 can crash during `Open` if the Wayland compositor does not advertise an input seat, as with Weston's headless backend. For headless testing, run Weston nested in Xvfb or use a GLFW build with the [upstream no-seat fix](https://github.com/glfw/glfw/commit/3573c5a).
 
-The setters (`SetTitle`, `SetSize`, `SetFullscreen`, `SetCursor`, `SetCursorMode`, `Show`) never wait: each records the newest value and wakes the window thread, which applies it soon after. Their effects arrive as events like any other change: a `SetSize` or a switch to `Fullscreen.Borderless` (a borderless window covering its monitor) reports `Resized` once applied. `SetCursorMode(CursorMode.Hidden)` hides the cursor over the client area only.
+The setters (`SetTitle`, `SetSize`, `SetFullscreen`, `SetCursor`, `SetCursorMode`, `SetImeRect`, `Show`) never wait: each records the newest value and wakes the window thread, which applies it soon after. Their effects arrive as events like any other change: a `SetSize` or a switch to `Fullscreen.Borderless` (a borderless window covering its monitor) reports `Resized` once applied. `SetCursorMode(CursorMode.Hidden)` hides the cursor over the client area only, and `SetImeRect(x, y, width, height)` places the OS composition/candidate popup at client coordinates.
 
 ## Surfaces
 
@@ -146,6 +155,42 @@ Step(win: &window.Window): int {
 ```
 
 The dogfood [sketch](../../Dogfoods/sketch) drives a window by script: it posts real messages to the window and waits for each event, and checks the program does the same as when the events are made up.
+
+### IME, touch and clipboard
+
+Position the IME popup, handle `Touch` and `ImePreedit`/`ImeCommit` events, and query monitor DPI/refresh or the UTF-8 clipboard:
+
+```mk
+// verdict: ok
+import std.window
+
+HandleShell(sys: &System, win: &window.Window): window.Error!void {
+    try win.SetImeRect(120, 80, 12, 24)
+    mon := try win.MonitorInfo(sys.io)
+    _ = mon.dpi
+    _ = mon.refresh_hz
+    clip := try win.GetClipboard(sys.arena.Alloc(), sys.io)
+    _ = clip.Len()
+    try win.SetClipboard(sys.io, "hello")
+    for {
+        ev := win.Poll() else { break }
+        match ev.kind {
+            .Touch(phase, x, y, id) {
+                _ = phase
+                _ = x
+                _ = y
+                _ = id
+            }
+            .ImePreedit(text, cursor_start, cursor_end) {
+                _ = text.Len()
+                _ = cursor_start + cursor_end
+            }
+            .ImeCommit(text) { _ = text.Len() }
+            _ {}
+        }
+    }
+}
+```
 
 ## API
 
@@ -235,7 +280,7 @@ Every error std.window returns.
 ### `Event`
 
 ```
-export struct Event
+export view struct Event
 ```
 
 One event, stamped when the window thread received it.
@@ -265,8 +310,11 @@ Variants:
 - `Key(key: Key, layout: Key, scancode: u32, down: bool, repeat: bool, mods: Mods)`: key: by position (the US-layout key at the scancode); layout: the key
   the current layout puts there.
 - `Text(ch: char)`: One character of text input; never a control character.
-- `Pointer(x: f32, y: f32)`
-- `Button(button: Button, down: bool, x: f32, y: f32, mods: Mods)`
+- `Pointer(x: f32, y: f32, id: u32)`: Pointer motion in client physical pixels; id is 0 for the core mouse.
+- `Button(button: Button, down: bool, x: f32, y: f32, mods: Mods, id: u32)`: Button press or release in client physical pixels; id is 0 for the core mouse.
+- `Touch(phase: TouchPhase, x: f32, y: f32, id: u32)`: Touch contact lifecycle update in client physical pixels.
+- `ImePreedit(text: str, cursor_start: int, cursor_end: int)`: Active IME preedit text with UTF-8 byte cursor/selection offsets.
+- `ImeCommit(text: str)`: Committed IME text.
 - `Wheel(dx: f32, dy: f32)`: Wheel notches; fractional from precise touchpads.
 - `Hover(inside: bool)`
 - `Dropped(count: int)`: count events were lost because the ring was full: motion, wheel and
@@ -459,6 +507,22 @@ Fields:
 - `alt: bool`
 - `meta: bool`
 
+### `MonitorInfo`
+
+```
+export struct MonitorInfo
+```
+
+Display metrics for the monitor containing a window.
+
+Fields:
+
+- `dpi: int`
+- `scale: f32`
+- `refresh_hz: int`
+- `width: int`
+- `height: int`
+
 ### `Native`
 
 ```
@@ -531,6 +595,21 @@ export Surface.Size(&self): (width: int, height: int)
 
 The client size the window thread last saw. O(1).
 
+### `TouchPhase`
+
+```
+export enum TouchPhase
+```
+
+Phase of a touch contact lifecycle.
+
+Variants:
+
+- `Begin`
+- `Move`
+- `End`
+- `Cancel`
+
 ### `Unsupported`
 
 ```
@@ -566,6 +645,18 @@ export Window.CloseRequested(&self): bool
 
 Whether a close was requested and not yet seen as an event. O(1).
 
+### `Window.GetClipboard`
+
+```
+export Window.GetClipboard(&self, a: &Alloc, io: Io): Error!str from a
+```
+
+- Flows: The result borrows from a.
+- Errors: Error (Canceled, Closed, OutOfMemory, Os(code: i64), Unsupported)
+
+Reads UTF-8 text from the OS clipboard into a, returning "" when empty or
+non-text. Errors: Unsupported, Closed, OutOfMemory, Canceled, Os(code).
+
 ### `Window.Held`
 
 ```
@@ -575,12 +666,25 @@ export Window.Held(&self): InputState
 The keys and buttons held now, from the bitmap the window thread keeps:
 the state to resynchronise from after Dropped. O(1): nine atomic loads.
 
+### `Window.MonitorInfo`
+
+```
+export Window.MonitorInfo(&self, io: Io): Error!MonitorInfo
+```
+
+- Errors: Error (Canceled, Closed, OutOfMemory, Os(code: i64), Unsupported)
+
+Queries the DPI, scale factor, refresh rate (Hz) and physical pixel mode of
+the monitor hosting the window. Errors: Unsupported, Closed, OutOfMemory,
+Canceled, Os(code).
+
 ### `Window.Next`
 
 ```
-export Window.Next(&self, io: Io): Error!Event
+export Window.Next(&self, io: Io): Error!Event from self
 ```
 
+- Flows: The result borrows from self.
 - Errors: Error (Canceled, Closed, OutOfMemory, Os(code: i64), Unsupported)
 
 Waits for the next event. Errors: Closed, Canceled (repeatable: nothing
@@ -589,8 +693,10 @@ taken). Suspends on a Waker.
 ### `Window.Poll`
 
 ```
-export Window.Poll(&self): ?Event
+export Window.Poll(&self): ?Event from self
 ```
+
+- Flows: The result borrows from self.
 
 The next queued event, or none. O(1); allocates nothing.
 
@@ -601,6 +707,17 @@ export Window.Scale(&self): f32
 ```
 
 Physical pixels per logical pixel: 1.0 at 96 dpi. O(1).
+
+### `Window.SetClipboard`
+
+```
+export Window.SetClipboard(&self, io: Io, text: str): Error!void
+```
+
+- Errors: Error (Canceled, Closed, OutOfMemory, Os(code: i64), Unsupported)
+
+Writes UTF-8 text to the OS clipboard. Errors: Unsupported, Closed,
+OutOfMemory, Canceled, Os(code).
 
 ### `Window.SetCursor`
 
@@ -631,6 +748,17 @@ export Window.SetFullscreen(&self, f: Fullscreen): Error!void
 - Errors: Error (Canceled, Closed, OutOfMemory, Os(code: i64), Unsupported)
 
 Enters or leaves borderless fullscreen. Errors: Closed. Never waits.
+
+### `Window.SetImeRect`
+
+```
+export Window.SetImeRect(&self, x: int, y: int, width: int, height: int): Error!void
+```
+
+- Errors: Error (Canceled, Closed, OutOfMemory, Os(code: i64), Unsupported)
+
+Sets the IME cursor/candidate rectangle in client physical pixels. Errors:
+Unsupported, Closed. Never waits; coalesced on the window thread.
 
 ### `Window.SetSize`
 

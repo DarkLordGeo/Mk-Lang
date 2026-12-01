@@ -181,7 +181,7 @@ HandleMouseButton(r: *WindowRec, hwnd: windows.Hwnd, at_nanos: i64, b: Button, d
         }
     }
     SetHeldButton(r, b, down)
-    EmitEvent(r, at_nanos, EventKind.Button(button: b, down: down, x: x, y: y, mods: ReadMods()), true)
+    EmitEvent(r, at_nanos, EventKind.Button(button: b, down: down, x: x, y: y, mods: ReadMods(), id: 0), true)
 }
 
 // AppWndProc handles all Win32 messages for windows owned by std.window.
@@ -290,7 +290,38 @@ AppWndProc(hwnd: windows.Hwnd, msg: u32, wp: windows.Wparam, lp: windows.Lparam)
             HandleCharMessage(r, at_nanos, wp)
             return 0
         }
+        if msg == Trunc[u32](windows.WmImeStartcomposition) {
+            HandleWinImeStart(r, hwnd)
+            return windows.DefWindowProcW(hwnd, msg, wp, lp)
+        }
+        if msg == Trunc[u32](windows.WmImeComposition) {
+            HandleWinImeComposition(r, hwnd, at_nanos, lp)
+            return windows.DefWindowProcW(hwnd, msg, wp, lp)
+        }
+        if msg == Trunc[u32](windows.WmImeEndcomposition) {
+            HandleWinImeEnd(r, at_nanos)
+            return windows.DefWindowProcW(hwnd, msg, wp, lp)
+        }
+        if msg == Trunc[u32](windows.WmImeChar) {
+            // Committed IME text arrives cleanly via ImeCommit, so drop duplicate WM_IME_CHAR -> WM_CHAR.
+            return 0
+        }
+        if msg == Trunc[u32](windows.WmPointerdown) || msg == Trunc[u32](windows.WmPointerup) || msg == Trunc[u32](windows.WmPointerupdate) || msg == Trunc[u32](windows.WmPointerenter) || msg == Trunc[u32](windows.WmPointerleave) || msg == 0x024C {
+            if HandleWinPointerMsg(r, hwnd, at_nanos, msg, wp, lp) {
+                return 0
+            }
+            return windows.DefWindowProcW(hwnd, msg, wp, lp)
+        }
+        if msg == Trunc[u32](windows.WmTouch) {
+            if HandleWinTouchMsg(r, hwnd, at_nanos, wp, lp) {
+                return 0
+            }
+            return windows.DefWindowProcW(hwnd, msg, wp, lp)
+        }
         if msg == Trunc[u32](windows.WmMousemove) {
+            if IsTouchPromotedMouse() {
+                return 0
+            }
             if !(*r).hovering {
                 (*r).hovering = true
                 var tme := mem.Zeroed[windows.TagTrackmouseevent]()
@@ -302,7 +333,7 @@ AppWndProc(hwnd: windows.Hwnd, msg: u32, wp: windows.Wparam, lp: windows.Lparam)
             }
             x := Cast[f32](int(Trunc[i16](lp & 0xFFFF)))
             y := Cast[f32](int(Trunc[i16]((lp >> 16) & 0xFFFF)))
-            EmitEvent(r, at_nanos, EventKind.Pointer(x: x, y: y), false)
+            EmitEvent(r, at_nanos, EventKind.Pointer(x: x, y: y, id: 0), false)
             return 0
         }
         if msg == Trunc[u32](windows.WmMouseleave) {
@@ -311,36 +342,60 @@ AppWndProc(hwnd: windows.Hwnd, msg: u32, wp: windows.Wparam, lp: windows.Lparam)
             return 0
         }
         if msg == Trunc[u32](windows.WmLbuttondown) {
+            if IsTouchPromotedMouse() {
+                return 0
+            }
             HandleMouseButton(r, hwnd, at_nanos, Button.Left, true, lp)
             return 0
         }
         if msg == Trunc[u32](windows.WmLbuttonup) {
+            if IsTouchPromotedMouse() {
+                return 0
+            }
             HandleMouseButton(r, hwnd, at_nanos, Button.Left, false, lp)
             return 0
         }
         if msg == Trunc[u32](windows.WmRbuttondown) {
+            if IsTouchPromotedMouse() {
+                return 0
+            }
             HandleMouseButton(r, hwnd, at_nanos, Button.Right, true, lp)
             return 0
         }
         if msg == Trunc[u32](windows.WmRbuttonup) {
+            if IsTouchPromotedMouse() {
+                return 0
+            }
             HandleMouseButton(r, hwnd, at_nanos, Button.Right, false, lp)
             return 0
         }
         if msg == Trunc[u32](windows.WmMbuttondown) {
+            if IsTouchPromotedMouse() {
+                return 0
+            }
             HandleMouseButton(r, hwnd, at_nanos, Button.Middle, true, lp)
             return 0
         }
         if msg == Trunc[u32](windows.WmMbuttonup) {
+            if IsTouchPromotedMouse() {
+                return 0
+            }
             HandleMouseButton(r, hwnd, at_nanos, Button.Middle, false, lp)
             return 0
         }
         if msg == Trunc[u32](windows.WmXbuttondown) {
+            if IsTouchPromotedMouse() {
+                return 0
+            }
             xbtn := Trunc[int]((wp >> 16) & 0xFFFF)
             b := if xbtn == int(windows.Xbutton1) { Button.Back } else { Button.Forward }
             HandleMouseButton(r, hwnd, at_nanos, b, true, lp)
             return 1
         }
         if msg == Trunc[u32](windows.WmXbuttonup) {
+            if IsTouchPromotedMouse() {
+                return 0
+            }
             xbtn := Trunc[int]((wp >> 16) & 0xFFFF)
             b := if xbtn == int(windows.Xbutton1) { Button.Back } else { Button.Forward }
             HandleMouseButton(r, hwnd, at_nanos, b, false, lp)

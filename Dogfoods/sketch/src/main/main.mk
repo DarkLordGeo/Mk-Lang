@@ -208,14 +208,14 @@ Synth(sys: &System into ap, ap: mut app.App, px: mut []u8, st: &script.Step, las
         .Move(x, y) {
             c := ap.ToClient(doc.Point(x: x, y: y))
             *last = c
-            try Feed(sys, ap, px, window.EventKind.Pointer(x: Cast[f32](c.x), y: Cast[f32](c.y)))
+            try Feed(sys, ap, px, window.EventKind.Pointer(x: Cast[f32](c.x), y: Cast[f32](c.y), id: 0))
         }
         .Down | .Up {
             down := match st.kind {
                 .Down { true }
                 _ { false }
             }
-            try Feed(sys, ap, px, window.EventKind.Button(button: window.Button.Left, down: down, x: Cast[f32](last.x), y: Cast[f32](last.y), mods: NoMods))
+            try Feed(sys, ap, px, window.EventKind.Button(button: window.Button.Left, down: down, x: Cast[f32](last.x), y: Cast[f32](last.y), mods: NoMods, id: 0))
         }
         .Key(name) {
             key := KeyOf(name)

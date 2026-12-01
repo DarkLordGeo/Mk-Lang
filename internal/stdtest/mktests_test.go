@@ -65,8 +65,8 @@ func stdRoot(t testing.TB) string {
 // exists for one target only is in targetOnlyModules.
 var targetModuleDirs = map[string]string{"linux/linux": "std.linux"}
 
-// targetOnlyModules are the std modules whose blocks run on one target only.
-var targetOnlyModules = map[string]string{"std.linux": "x86_64-linux"}
+// targetOnlyModules are the std modules whose blocks run only on listed targets.
+var targetOnlyModules = map[string][]string{"std.linux": {"x86_64-linux", "aarch64-linux"}}
 
 // stdTestModules are the std modules that hold test blocks (a tests_*.mk
 // file), by import path, sorted; the runtime's modules and the
@@ -229,7 +229,7 @@ func TestStdMkTests(t *testing.T) {
 				t.Run(name, func(t *testing.T) {
 					cache := stdTestCacheDir(t)
 					for _, mod := range mods {
-						if only, ok := targetOnlyModules[mod]; ok && only != target.Name {
+						if only, ok := targetOnlyModules[mod]; ok && !slices.Contains(only, target.Name) {
 							continue
 						}
 						t.Run(mod, func(t *testing.T) {

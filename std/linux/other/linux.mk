@@ -3,6 +3,6 @@
 //
 // What: an empty placeholder for std.linux on every target but os "linux".
 //
-// How: nothing can reach it: an import of std.linux off x86_64-linux is
-// E0202 reason target-selected at the import (internal/driver's
-// stdTargetOnly). The real module is std/linux/linux.
+// How: nothing can reach it: an import of std.linux outside Linux
+// (`x86_64-linux` and `aarch64-linux`) is E0202 reason target-selected at the
+// import (internal/driver's stdTargetOnly). The real module is std/linux/linux.

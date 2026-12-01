@@ -32,8 +32,8 @@ test "InputState tracks keys, buttons and clears on Focus(false)" (sys: &System)
     Assert(st.IsDown(Key.MetaRight))
 
     // Buttons.
-    b1 := Event(at: now, kind: EventKind.Button(button: Button.Left, down: true, x: 10.0, y: 20.0, mods: mods))
-    b2 := Event(at: now, kind: EventKind.Button(button: Button.Forward, down: true, x: 10.0, y: 20.0, mods: mods))
+    b1 := Event(at: now, kind: EventKind.Button(button: Button.Left, down: true, x: 10.0, y: 20.0, mods: mods, id: 0))
+    b2 := Event(at: now, kind: EventKind.Button(button: Button.Forward, down: true, x: 10.0, y: 20.0, mods: mods, id: 2))
     st.Apply(&b1)
     st.Apply(&b2)
     Assert(st.IsButtonDown(Button.Left) && st.IsButtonDown(Button.Forward))

@@ -48,7 +48,7 @@ export InputState.Apply(mut self, e: &Event) {
         EventKind.Key(key, layout: _, scancode: _, down, repeat: _, mods: _) {
             SetKeyBit(mut self.keys, KeyCode(key), down)
         }
-        EventKind.Button(button, down, x: _, y: _, mods: _) {
+        EventKind.Button(button, down, x: _, y: _, mods: _, id: _) {
             self.buttons = SetButtonBit(self.buttons, ButtonCode(button), down)
         }
         EventKind.Focus(on) {

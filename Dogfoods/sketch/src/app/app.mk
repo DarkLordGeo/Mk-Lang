@@ -108,7 +108,7 @@ export App.Apply(mut self, a: &Arena into self, k: window.EventKind): OutOfMemor
                 self.dirty = Dirty.Full
             }
         }
-        .Button(button, down, x, y, mods: _) {
+        .Button(button, down, x, y, mods: _, id: _) {
             if button == window.Button.Left {
                 self.held_left = down
                 if down {
@@ -121,7 +121,7 @@ export App.Apply(mut self, a: &Arena into self, k: window.EventKind): OutOfMemor
                 }
             }
         }
-        .Pointer(x, y) {
+        .Pointer(x, y, id: _) {
             if self.held_left {
                 try self.doc.Extend(self.ToCanvas(x, y))
                 self.MarkTail()

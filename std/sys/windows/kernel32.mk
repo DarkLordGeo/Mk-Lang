@@ -11,6 +11,7 @@ extern AddVectoredExceptionHandler(first: u32, handler: fn(*u8): i32): *u8
 extern CancelIoEx(h: uint, overlapped: *u8): i32
 extern CancelSynchronousIo(thread: uint): i32
 extern CloseHandle(h: uint): i32
+extern ConnectNamedPipe(h: uint, overlapped: *u8): i32
 extern CopyFileExW(src: *u16, dst: *u16, progress: *u8, data: *u8, cancel: *i32, flags: u32): i32
 extern CreateDirectoryW(name: *u16, sa: *u8): i32
 extern CreateEventW(sa: *u8, manual: i32, initial: i32, name: *u16): uint
@@ -60,7 +61,9 @@ extern GetHandleInformation(h: uint, flags: *u32): i32
 extern GetLastError(): u32
 extern GetModuleFileNameW(module: uint, buf: *u16, size: u32): u32
 extern GetModuleHandleW(name: *u16): uint
+extern GetNamedPipeClientProcessId(pipe: uint, pid: *u32): i32
 extern GetNamedPipeInfo(h: uint, flags: *u32, out_size: *u32, in_size: *u32, max: *u32): i32
+extern GetNamedPipeServerProcessId(pipe: uint, pid: *u32): i32
 extern GetNumberOfConsoleInputEvents(h: uint, n: *u32): i32
 extern GetOverlappedResult(h: uint, overlapped: *u8, done: *u32, wait: i32): i32
 extern GetProcAddress(module: uint, name: *u8): *u8
@@ -76,6 +79,7 @@ extern LoadLibraryExW(name: *u16, file: uint, flags: u32): uint
 extern LockFileEx(h: uint, flags: u32, reserved: u32, low: u32, high: u32, overlapped: *u8): i32
 extern MapViewOfFile(m: uint, access: u32, high: u32, low: u32, size: uint): *u8
 extern MoveFileExW(src: *u16, dst: *u16, flags: u32): i32
+extern OpenProcess(access: u32, inherit: i32, pid: u32): uint
 extern PostQueuedCompletionStatus(port: uint, bytes: u32, key: uint, overlapped: *u8): i32
 extern QueryPerformanceCounter(count: *i64): i32
 extern QueryPerformanceFrequency(freq: *i64): i32
@@ -116,7 +120,9 @@ extern UpdateProcThreadAttribute(list: *u8, flags: u32, attr: uint, value: *u8, 
 extern VirtualAlloc(addr: *u8, size: uint, kind: u32, protect: u32): *u8
 extern VirtualFree(addr: *u8, size: uint, kind: u32): i32
 extern VirtualProtect(addr: *u8, size: uint, protect: u32, old: *u32): i32
+extern VirtualQuery(addr: *u8, info: *u8, len: uint): uint
 extern WaitForSingleObject(h: uint, ms: u32): u32
 extern WaitForSingleObjectEx(h: uint, ms: u32, alertable: i32): u32
+extern WaitNamedPipeW(name: *u16, timeout: u32): i32
 extern WriteConsoleW(h: uint, buf: *u16, size: u32, done: *u32, reserved: *u8): i32
 extern WriteFile(h: uint, buf: *u8, size: u32, done: *u32, overlapped: *u8): i32

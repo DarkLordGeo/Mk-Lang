@@ -1,13 +1,31 @@
 // Why: input arrives as timestamped events in order, with motion coalesced
-// and key and button events never dropped.
-// What: Event, EventKind, Mods, Button and compact button code helpers.
-// How: plain value types matching the public API, with small integer mapping
-// helpers for the 32-byte ring representation.
+// and key, button, touch-edge and IME events preserved.
+// What: Event, EventKind, TouchPhase, MonitorInfo, Mods, Button and compact
+// ring encoding helpers.
+// How: plain/view value types matching the public API, with small integer
+// mapping helpers for the 32-byte ring representation.
 
 import std.time
 
+/// Phase of a touch contact lifecycle.
+export enum TouchPhase {
+    Begin
+    Move
+    End
+    Cancel
+}
+
+/// Display metrics for the monitor containing a window.
+export struct MonitorInfo {
+    export dpi: int
+    export scale: f32
+    export refresh_hz: int
+    export width: int
+    export height: int
+}
+
 /// One event, stamped when the window thread received it.
-export struct Event {
+export view struct Event {
     /// The monotonic clock time.Now reads under the native Io.
     export at: time.Instant
     export kind: EventKind
@@ -27,8 +45,16 @@ export enum EventKind {
     Key(key: Key, layout: Key, scancode: u32, down: bool, repeat: bool, mods: Mods)
     /// One character of text input; never a control character.
     Text(ch: char)
-    Pointer(x: f32, y: f32)
-    Button(button: Button, down: bool, x: f32, y: f32, mods: Mods)
+    /// Pointer motion in client physical pixels; id is 0 for the core mouse.
+    Pointer(x: f32, y: f32, id: u32)
+    /// Button press or release in client physical pixels; id is 0 for the core mouse.
+    Button(button: Button, down: bool, x: f32, y: f32, mods: Mods, id: u32)
+    /// Touch contact lifecycle update in client physical pixels.
+    Touch(phase: TouchPhase, x: f32, y: f32, id: u32)
+    /// Active IME preedit text with UTF-8 byte cursor/selection offsets.
+    ImePreedit(text: str, cursor_start: int, cursor_end: int)
+    /// Committed IME text.
+    ImeCommit(text: str)
     /// Wheel notches; fractional from precise touchpads.
     Wheel(dx: f32, dy: f32)
     Hover(inside: bool)
@@ -53,6 +79,24 @@ export open enum Button {
     Middle
     Back
     Forward
+}
+
+// TouchPhaseCode maps p to 0..3.
+TouchPhaseCode(p: TouchPhase): u8 {
+    match p {
+        TouchPhase.Begin { return 0 }
+        TouchPhase.Move { return 1 }
+        TouchPhase.End { return 2 }
+        TouchPhase.Cancel { return 3 }
+    }
+}
+
+// TouchPhaseFromCode maps 0..3 back to TouchPhase (defaults to Cancel on out-of-range).
+TouchPhaseFromCode(c: u8): TouchPhase {
+    if c == 0 { return TouchPhase.Begin }
+    if c == 1 { return TouchPhase.Move }
+    if c == 2 { return TouchPhase.End }
+    return TouchPhase.Cancel
 }
 
 // ButtonCode maps b to 0..4, or 255 for an unknown variant.

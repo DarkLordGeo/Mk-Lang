@@ -43,13 +43,13 @@ Matches(w: &Want, k: &window.EventKind): bool {
         .Nothing { true }
         .Pointer(x, y) {
             match *k {
-                .Pointer(x: ex, y: ey) { int(Cast[i64](ex)) == x && int(Cast[i64](ey)) == y }
+                .Pointer(x: ex, y: ey, id: _) { int(Cast[i64](ex)) == x && int(Cast[i64](ey)) == y }
                 _ { false }
             }
         }
         .Button(down) {
             match *k {
-                .Button(button, down: ed, x: _, y: _, mods: _) { button == window.Button.Left && ed == down }
+                .Button(button, down: ed, x: _, y: _, mods: _, id: _) { button == window.Button.Left && ed == down }
                 _ { false }
             }
         }

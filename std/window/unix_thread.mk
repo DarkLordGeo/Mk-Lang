@@ -190,4 +190,5 @@ DrainUnixRequests() {
         ReleaseWindowRecRef(req.addr)
     }
     RunUnixVulkanRequest()
+    DrainRpcRequests()
 }

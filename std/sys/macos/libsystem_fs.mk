@@ -15,5 +15,7 @@ extern flock(fd: i32, op: i32): i32
 extern fstatat(fd: i32, path: *u8, st: *u8, flags: i32): i32
 extern fstatat64(fd: i32, path: *u8, st: *u8, flags: i32): i32
 extern openat(fd: i32, path: *u8, flags: i32, ...): i32
+extern shm_open(name: *u8, flags: i32, ...): i32
+extern shm_unlink(name: *u8): i32
 extern unlinkat(fd: i32, path: *u8, flags: i32): i32
 extern utimensat(fd: i32, path: *u8, times: *i64, flags: i32): i32

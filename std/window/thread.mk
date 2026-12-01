@@ -72,6 +72,12 @@ var ThreadWinHead: atomic.Atomic[uint] = atomic.Atomic[uint].New(0)
 // Count of allocated WindowRec blocks not yet freed (for test cleanup sync).
 var LiveWindowRecs: atomic.Atomic[u32] = atomic.Atomic[u32].New(0)
 
+// Retired IME payload slot freed after advancing around the 64-entry ring or at close.
+struct ImeSlot {
+    ptr: uint
+    len: int
+}
+
 // Shared per-window record allocated in Heap and freed when refs hits zero.
 struct WindowRec {
     heap: &Heap
@@ -92,6 +98,8 @@ struct WindowRec {
     in_sizemove_flag: atomic.Atomic[u8]
     ring: Ring
     setters: SetterState
+    ime_retired: [64]ImeSlot
+    ime_ret_idx: int
     req_next: uint
     req_pending: u32
     req_queued: bool
@@ -117,11 +125,22 @@ struct WindowRec {
     cursor_shape: Cursor
     cursor_mode: CursorMode
     hcursor: windows.Hcursor
+    ime_x: i32
+    ime_y: i32
+    ime_w: i32
+    ime_h: i32
+    ime_composing: bool
+    ime_has_preedit: bool
+    active_touch_points: int
     unix_visible: bool
     unix_fullscreen: bool
     unix_cursor: uint
     unix_saved: [4]i32
     unix_pixel_scale: [2]f64
+    unix_ime_ctx: uint
+    unix_ime_aux: uint
+    unix_touch_aux: uint
+    unix_marked: bool
     is_fullscreen: bool
     saved_style: i64
     saved_ex_style: i64
@@ -136,6 +155,23 @@ InstantFromNanos(nanos: i64): time.Instant {
     }
 }
 
+// UnpackWindowEvent decodes ev and retires any heap-owned IME buffer onto r.
+UnpackWindowEvent(r: *WindowRec, ev: RawEvent): EventKind {
+    if (ev.tag == TagImePreedit || ev.tag == TagImeCommit) && ev.p0 != 0 && ev.u32_0 > 0 {
+        unsafe "r is pinned by caller Window; ime_retired is owned by the consumer task" {
+            idx := (*r).ime_ret_idx & 63
+            old := (*r).ime_retired[idx]
+            if old.ptr != 0 && old.len > 0 {
+                h := (*r).heap
+                h.Alloc().FreeBytes(raw.FromAddr[u8](old.ptr), old.len, 1)
+            }
+            (*r).ime_retired[idx] = ImeSlot(ptr: Trunc[uint](ev.p0), len: int(ev.u32_0))
+            (*r).ime_ret_idx = (idx + 1) & 63
+        }
+    }
+    return UnpackEventKind(ev)
+}
+
 // ReleaseWindowRecRef drops one reference on WindowRec and frees it at zero.
 ReleaseWindowRecRef(addr: uint) {
     if addr == 0 {
@@ -146,10 +182,39 @@ ReleaseWindowRecRef(addr: uint) {
         prev := (*r).refs.FetchSub(1, atomic.AcqRel)
         if prev == 1 {
             h := (*r).heap
+            for i in 0..64 {
+                s := (*r).ime_retired[i]
+                if s.ptr != 0 && s.len > 0 {
+                    h.Alloc().FreeBytes(raw.FromAddr[u8](s.ptr), s.len, 1)
+                }
+            }
             ring := raw.Read[Ring](raw.Of(&(*r).ring))
+            for {
+                if ev := ring.RingPop() {
+                    FreeImePayload(h, ev)
+                } else {
+                    break
+                }
+            }
             ring.RingClose(h)
             h.Alloc().FreeBytes(raw.PtrCast[WindowRec, u8](r), SizeOf[WindowRec](), AlignOf[WindowRec]())
             _ = LiveWindowRecs.FetchSub(1, atomic.AcqRel)
+        }
+    }
+}
+
+// WakeWindowThread notifies the platform window thread of pending work.
+WakeWindowThread() {
+    if Target.os == core.Os.Linux || Target.os == core.Os.Macos {
+        UnixWake()
+        return
+    }
+    if Target.os == core.Os.Windows && WinThread.bell.Ring() {
+        mh := WinThread.msg_hwnd.Load(atomic.Acquire)
+        if mh != 0 {
+            unsafe "mh is the live HWND_MESSAGE doorbell window" {
+                _ = windows.PostMessageW(raw.FromAddr[windows.HwndStruct](mh), Trunc[u32](windows.WmApp), 0, 0)
+            }
         }
     }
 }
@@ -254,13 +319,8 @@ EnsureWindowThread(io: Io): Error!void {
     }
 }
 
-// OpenWindow allocates a WindowRec, sends ReqBitOpen and waits for creation.
-OpenWindow(heap: &Heap, io: Io, o: WindowOptions): Error!Window from heap {
-    if Target.os == core.Os.Linux || Target.os == core.Os.Macos {
-        try EnsureUnixWindowThread(io)
-    } else {
-        try EnsureWindowThread(io)
-    }
+// AllocWindowRec allocates and initializes a WindowRec with refs = 2 on heap.
+AllocWindowRec(heap: &Heap, o: WindowOptions, tbuf: [255]u8, tlen: int, refs_init: u32): OutOfMemory!*WindowRec {
     ring := try RingNew(heap, o.events)
     var ptr: *u8 = raw.Null[u8]()
     unsafe "allocates one WindowRec block from heap" {
@@ -270,31 +330,12 @@ OpenWindow(heap: &Heap, io: Io, o: WindowOptions): Error!Window from heap {
         ring.RingClose(heap)
         fail OutOfMemory
     }
-    var rec_ptr: *WindowRec = raw.Null[WindowRec]()
-    unsafe "ptr is non-null and aligned for WindowRec" {
-        rec_ptr = raw.PtrCast[u8, WindowRec](ptr)
-    }
-    rec_addr := raw.Addr(rec_ptr)
-
-    // Copy up to 255 UTF-8 title bytes safely.
-    src := o.title.AsBytes()
-    var tlen := src.Len()
-    if tlen > 255 {
-        tlen = 255
-        for tlen > 0 && (src[tlen] & 0xC0) == 0x80 {
-            tlen -= 1
-        }
-    }
-    var tbuf: [255]u8 = [0; 255]
-    for i in 0..tlen {
-        tbuf[i] = src[i]
-    }
-
-    unsafe "rec_ptr is freshly allocated and unshared until EnqueueReq" {
+    unsafe "ptr is non-null, aligned, and unshared until published" {
+        rec_ptr := raw.PtrCast[u8, WindowRec](ptr)
         _ = LiveWindowRecs.FetchAdd(1, atomic.AcqRel)
         raw.Write(rec_ptr, WindowRec(
             heap: heap,
-            refs: atomic.Atomic[u32].New(2),
+            refs: atomic.Atomic[u32].New(refs_init),
             alive_claims: atomic.Atomic[u32].New(1),
             open_state: atomic.Atomic[u32].New(OpenPending),
             open_err: atomic.Atomic[i64].New(0),
@@ -316,6 +357,8 @@ OpenWindow(heap: &Heap, io: Io, o: WindowOptions): Error!Window from heap {
             in_sizemove_flag: atomic.Atomic[u8].New(0),
             ring: ring,
             setters: SetterStateNew(),
+            ime_retired: [ImeSlot(ptr: 0, len: 0); 64],
+            ime_ret_idx: 0,
             req_next: 0,
             req_pending: 0,
             req_queued: false,
@@ -340,17 +383,53 @@ OpenWindow(heap: &Heap, io: Io, o: WindowOptions): Error!Window from heap {
             cursor_shape: Cursor.Arrow,
             cursor_mode: CursorMode.Normal,
             hcursor: raw.Null[windows.HiconStruct](),
+            ime_x: 0,
+            ime_y: 0,
+            ime_w: 0,
+            ime_h: 0,
+            ime_composing: false,
+            ime_has_preedit: false,
+            active_touch_points: 0,
             unix_visible: false,
             unix_fullscreen: false,
             unix_cursor: 0,
             unix_saved: [0; 4],
             unix_pixel_scale: [1.0; 2],
+            unix_ime_ctx: 0,
+            unix_ime_aux: 0,
+            unix_touch_aux: 0,
+            unix_marked: false,
             is_fullscreen: false,
             saved_style: 0,
             saved_ex_style: 0,
             saved_placement: mem.Zeroed[windows.Windowplacement](),
         ))
+        return rec_ptr
     }
+}
+
+// OpenWindow allocates a WindowRec, sends ReqBitOpen and waits for creation.
+OpenWindow(heap: &Heap, io: Io, o: WindowOptions): Error!Window from heap {
+    if Target.os == core.Os.Linux || Target.os == core.Os.Macos {
+        try EnsureUnixWindowThread(io)
+    } else {
+        try EnsureWindowThread(io)
+    }
+    // Copy up to 255 UTF-8 title bytes safely.
+    src := o.title.AsBytes()
+    var tlen := src.Len()
+    if tlen > 255 {
+        tlen = 255
+        for tlen > 0 && (src[tlen] & 0xC0) == 0x80 {
+            tlen -= 1
+        }
+    }
+    var tbuf: [255]u8 = [0; 255]
+    for i in 0..tlen {
+        tbuf[i] = src[i]
+    }
+    rec_ptr := try AllocWindowRec(heap, o, tbuf, tlen, 2)
+    rec_addr := raw.Addr(rec_ptr)
 
     EnqueueReq(rec_addr, ReqBitOpen)
 
@@ -530,6 +609,7 @@ DrainRequests() {
         ProcessReq(popped.addr, popped.bits)
         ReleaseWindowRecRef(popped.addr)
     }
+    DrainRpcRequests()
 }
 
 // ProcessReq executes pending Open, Setters, Hide and Destroy bits for rec.
@@ -848,6 +928,13 @@ ProcessReqSetters(addr: uint) {
         }
         if (snap.dirty & DirtyVisible) != 0 {
             _ = windows.ShowWindow(hwnd, if snap.visible { windows.SwShow } else { windows.SwHide })
+        }
+        if (snap.dirty & DirtyImeRect) != 0 {
+            (*r).ime_x = snap.ime_x
+            (*r).ime_y = snap.ime_y
+            (*r).ime_w = snap.ime_w
+            (*r).ime_h = snap.ime_h
+            ApplyWinImeRect(r, hwnd)
         }
     }
 }

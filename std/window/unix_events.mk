@@ -77,6 +77,7 @@ UnixOnFocus(w: uint, focused: i32) {
     if focused == 0 {
         ClearHeld(r)
     }
+    UnixImeFocus(r, focused != 0)
     EmitEvent(r, sys.Now(), EventKind.Focus(on: focused != 0), true)
 }
 
@@ -139,7 +140,7 @@ UnixOnButton(w: uint, button: i32, action: i32, mods: i32) {
         y *= (*r).unix_pixel_scale[1]
     }
     SetHeldButton(r, b, down)
-    EmitEvent(r, sys.Now(), EventKind.Button(button: b, down: down, x: Cast[f32](x), y: Cast[f32](y), mods: UnixMods(mods)), true)
+    EmitEvent(r, sys.Now(), EventKind.Button(button: b, down: down, x: Cast[f32](x), y: Cast[f32](y), mods: UnixMods(mods), id: 0), true)
 }
 
 UnixOnPointer(w: uint, x: f64, y: f64) {
@@ -148,6 +149,7 @@ UnixOnPointer(w: uint, x: f64, y: f64) {
         EmitEvent(r, sys.Now(), EventKind.Pointer(
             x: Cast[f32](x * (*r).unix_pixel_scale[0]),
             y: Cast[f32](y * (*r).unix_pixel_scale[1]),
+            id: 0,
         ), false)
     }
 }
