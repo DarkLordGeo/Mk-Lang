@@ -23,6 +23,7 @@ import (
 	"sync"
 	"testing"
 
+	"mk/internal/toolchain"
 	"mk/internal/types"
 )
 
@@ -51,11 +52,16 @@ func runCrucibleBinary(t *testing.T, target types.Target, exe, profDir string) (
 	if profDir == "" {
 		return runExe(t, target, exe, "")
 	}
-	cmdArgs := append(runner(t, target), exe)
+	prefix := runner(t, target)
+	cmdArgs := append(append([]string(nil), prefix...), toolchain.HostPathFor(prefix, exe))
 	cmd := exec.Command(cmdArgs[0], cmdArgs[1:]...)
-	env := append(os.Environ(), "MK_PROFILE_DIR="+profDir)
+	env := append(os.Environ(), "MK_PROFILE_DIR="+toolchain.HostPathFor(prefix, profDir))
 	if runtime.GOOS == "windows" && target.OS == types.OSLinux {
-		env = append(env, "WSLENV=MK_PROFILE_DIR/p")
+		wslenv := "MK_PROFILE_DIR"
+		if old := os.Getenv("WSLENV"); old != "" {
+			wslenv = old + ":" + wslenv
+		}
+		env = append(env, "WSLENV="+wslenv)
 	}
 	cmd.Env = env
 	var outBuf, errBuf strings.Builder
@@ -109,8 +115,27 @@ func runAllFiveProfiles(
 	verifyThinLTOIR func(t *testing.T, lls map[string]string),
 ) {
 	t.Helper()
+	targets := []types.Target{HostTarget()}
+	if HostTarget() != types.X86_64Linux {
+		targets = append(targets, types.X86_64Linux)
+	}
+	for _, target := range targets {
+		t.Run(target.Name, func(t *testing.T) {
+			runAllFiveProfilesOn(t, target, name, programRel, verifyThinLTOIR)
+		})
+	}
+}
+
+func runAllFiveProfilesOn(
+	t *testing.T,
+	target types.Target,
+	name string,
+	programRel string,
+	verifyThinLTOIR func(t *testing.T, lls map[string]string),
+) {
+	t.Helper()
 	tools := needTools(t)
-	target := HostTarget()
+	_ = runner(t, target)
 	if target.Arch != types.ArchX64 && name == "crucible_jsvm" {
 		t.Skip("crucible_jsvm JIT emits x86-64 machine code")
 	}
