@@ -1,14 +1,17 @@
-// Why: every Mk call follows the C ABI, so an argument's IR form depends on
-// how internal/abi classifies its type, and a fallible call's result needs
-// a branch on its error code; this file turns a TermCall into that IR.
+// Why: every Mk call follows its lowered ABI (C ABI or internal ABI), so
+// an argument's IR form depends on how internal/abi classifies its type,
+// and a fallible call's result needs a cold-weighted branch on its error code;
+// this file turns a TermCall into that IR.
 //
-// What: callTerm (a TermCall), callLowered (the call itself under an lsig),
-// calleeArgs, checkArgs, finishCall (the ok and error edges) and copyErr.
+// What: callTerm (a TermCall), callLowered, calleeArgs, checkArgs,
+// finishCall (direct register unpacking and error/ok edges) and copyErr.
 //
 // How: a Direct argument's parts are loaded from it; an Indirect argument
 // is a fresh copy per call, never the caller's own storage; byval passes an
-// address; sret writes into the destination. A fallible call returns E!T
-// into a temporary and branches on the code to Target or Err.Block.
+// address; sret writes into the destination. A fallible call with a Direct
+// return inspects the tag and payload directly from returned registers
+// without a stack temporary or memcpy when error offsets match; sret
+// falls back to a temporary.
 
 package codegen
 
@@ -24,9 +27,26 @@ import (
 // with Mk argument values, storing the result into dest (nil discards it).
 func (fg *fnGen) callLowered(callee llvm.Value, fnTy llvm.Type, ls *lsig, args []value, dest *addr, fnAttrs llvm.Attrs) {
 	g := fg.g
+	res := fg.callRaw(callee, fnTy, ls, args, dest, fnAttrs)
+	if ls.s.Ret.Kind != abi.Direct || dest == nil {
+		return
+	}
+	parts := fg.extractParts(res, ls, false)
+	r := g.reprOf(ls.result)
+	if pb := partBytes(ls.s.Ret); pb > r.size && r.kind != rScalar {
+		tmp := fg.tempBytes(pb, r.align)
+		fg.storeParts(tmp, ls.result, ls.s.Ret, ls.retArray, parts)
+		fg.memcpy(*dest, tmp, r.size)
+		return
+	}
+	fg.storeParts(*dest, ls.result, ls.s.Ret, ls.retArray, parts)
+}
+
+func (fg *fnGen) callRaw(callee llvm.Value, fnTy llvm.Type, ls *lsig, args []value, dest *addr, fnAttrs llvm.Attrs) llvm.Value {
+	g := fg.g
 	var largs []llvm.Value
-	var sretDst addr
 	if ls.sret {
+		var sretDst addr
 		if dest != nil {
 			sretDst = *dest
 		} else {
@@ -78,28 +98,29 @@ func (fg *fnGen) callLowered(callee llvm.Value, fnTy llvm.Type, ls *lsig, args [
 			largs = append(largs, fg.loadParts(a, ls.params[i], sl, ls.array[i], false)...)
 		}
 	}
-	res := fg.cur.Call(fnTy, callee, largs, ls.lattrs, ls.rattrs, fnAttrs)
-	if ls.s.Ret.Kind != abi.Direct || dest == nil {
-		return
-	}
-	var parts []llvm.Value
-	n := len(g.partTypes(ls.result, ls.s.Ret, true))
-	switch {
-	case ls.retArray || n == 1:
-		parts = []llvm.Value{res}
-	default:
-		for k := 0; k < n; k++ {
-			parts = append(parts, fg.cur.ExtractValue(res, k))
+	return fg.cur.Call(fnTy, callee, largs, ls.lattrs, ls.rattrs, fnAttrs)
+}
+
+func (fg *fnGen) extractParts(res llvm.Value, ls *lsig, flattenArray bool) []llvm.Value {
+	n := len(fg.g.partTypes(ls.result, ls.s.Ret, true))
+	if !ls.retArray {
+		if n == 1 {
+			return []llvm.Value{res}
 		}
+		parts := make([]llvm.Value, n)
+		for k := range parts {
+			parts[k] = fg.cur.ExtractValue(res, k)
+		}
+		return parts
 	}
-	r := g.reprOf(ls.result)
-	if pb := partBytes(ls.s.Ret); pb > r.size && r.kind != rScalar {
-		tmp := fg.tempBytes(pb, r.align)
-		fg.storeParts(tmp, ls.result, ls.s.Ret, ls.retArray, parts)
-		fg.memcpy(*dest, tmp, r.size)
-		return
+	if !flattenArray {
+		return []llvm.Value{res}
 	}
-	fg.storeParts(*dest, ls.result, ls.s.Ret, ls.retArray, parts)
+	parts := make([]llvm.Value, n)
+	for k := range parts {
+		parts[k] = fg.cur.ExtractValue(res, k)
+	}
+	return parts
 }
 
 // addrOf is the address of a value, spilling a scalar to a temporary.
@@ -273,10 +294,11 @@ func (fg *fnGen) coldCallAttrs(attrs llvm.Attrs) llvm.Attrs {
 }
 
 // finishCall makes the call and continues at the target. A fallible call
-// returns E!T into a temporary and branches on the code: ok copies the
-// payload into Dest and goes to Target, an error copies the code and the
-// error payload into Err.Error and goes to Err.Block. A never call
-// is followed by unreachable.
+// checks the returned error code (preferring the ok branch statically when
+// PGO data is absent): Direct returns read the tag and payload directly from
+// returned registers without a stack temporary or memcpy when error offsets
+// match, while sret falls back to a temporary. A never call is followed by
+// unreachable.
 func (fg *fnGen) finishCall(t *mir.Terminator, callee llvm.Value, fnTy llvm.Type, ls *lsig, args []value, destT types.TypeID, attrs llvm.Attrs) {
 	g, m := fg.g, fg.g.m
 	if ls.result == types.Never {
@@ -294,30 +316,219 @@ func (fg *fnGen) finishCall(t *mir.Terminator, callee llvm.Value, fnTy llvm.Type
 		fg.cur.Br(fg.blocks[t.Target])
 		return
 	}
-	tmp := fg.temp(ls.result)
-	fg.callLowered(callee, fnTy, ls, args, &tmp, attrs)
 	l := g.layout(ls.result)
-	code := fg.cur.Load(m.I(32), fg.gep(tmp.v, l.Tag.Offset), alignAt(tmp.align, l.Tag.Offset), m.Metadata().NoUndef())
-	okB, errB := fg.newBlock(), fg.newBlock()
+	directRet := ls.s.Ret.Kind == abi.Direct && !ls.sret && l.HasTag && l.Tag.Offset == 0 && l.Tag.Size == 4
+	var rawRes llvm.Value
+	var parts []llvm.Value
+	var tmp addr
+	var code llvm.Value
+	if directRet {
+		rawRes = fg.callRaw(callee, fnTy, ls, args, nil, attrs)
+		parts = fg.extractParts(rawRes, ls, true)
+		if len(parts) > 0 && parts[0].Ty != m.Float() && parts[0].Ty != m.Double() && parts[0].Ty != m.Ptr() && parts[0].Ty.Bits() >= 32 {
+			code = parts[0]
+			if code.Ty.Bits() > 32 {
+				code = fg.cur.Cast(llvm.Trunc, code, m.I(32))
+			}
+		} else {
+			directRet = false
+			tmp = fg.spillParts(ls.result, ls.s.Ret, ls.retArray, rawRes, parts)
+			code = fg.cur.Load(m.I(32), fg.gep(tmp.v, l.Tag.Offset), alignAt(tmp.align, l.Tag.Offset), m.Metadata().NoUndef())
+		}
+	} else {
+		tmp = fg.temp(ls.result)
+		fg.callLowered(callee, fnTy, ls, args, &tmp, attrs)
+		code = fg.cur.Load(m.I(32), fg.gep(tmp.v, l.Tag.Offset), alignAt(tmp.align, l.Tag.Offset), m.Metadata().NoUndef())
+	}
+	counts := fg.edgeCounts(2)
+	if counts == nil {
+		counts = []uint64{2000, 1}
+	}
+	hasOk := g.reprOf(destT).kind != rZero
+	okB := fg.edge(0, fg.blocks[t.Target])
+	if hasOk {
+		okB = fg.newBlock()
+	}
+	errB := fg.newBlock()
 	// The error split's successors are Target (ok), then Err.Block.
-	fg.cur.CondBr(fg.cur.ICmp(llvm.IEQ, code, m.ConstInt(m.I(32), 0)), okB, errB, fg.weights(fg.edgeCounts(2))...)
-	fg.cur = okB
-	fg.bumpEdge(0)
-	if g.reprOf(destT).kind != rZero {
+	fg.cur.CondBr(fg.cur.ICmp(llvm.IEQ, code, m.ConstInt(m.I(32), 0)), okB, errB, fg.weights(counts)...)
+	if hasOk {
+		fg.cur = okB
+		fg.bumpEdge(0)
 		d, _ := fg.placeAddr(t.Dest)
 		ok := g.variant(ls.result, 0)
 		if len(ok.Fields) == 1 {
 			off := ok.Fields[0].Offset
-			fg.store(d, fg.loadAt(addr{v: fg.gep(tmp.v, off), align: alignAt(tmp.align, off)}, destT))
+			if directRet {
+				fg.storeOkFromParts(d, destT, off, ls.s.Ret, parts)
+			} else {
+				fg.store(d, fg.loadAt(addr{v: fg.gep(tmp.v, off), align: alignAt(tmp.align, off)}, destT))
+			}
 		}
+		fg.cur.Br(fg.blocks[t.Target])
 	}
-	fg.cur.Br(fg.blocks[t.Target])
 	fg.cur = errB
 	fg.bumpEdge(1)
 	ea := fg.locals[t.Err.Error]
 	et := fg.b.Locals[t.Err.Error].Type
-	fg.copyErr(ea, et, tmp, ls.result)
+	if directRet {
+		fg.copyErrFromParts(ea, et, ls.result, ls.s.Ret, ls.retArray, rawRes, parts)
+	} else {
+		fg.copyErr(ea, et, tmp, ls.result)
+	}
 	fg.cur.Br(fg.blocks[t.Err.Block])
+}
+
+func partBitBytes(m *llvm.Module, ty llvm.Type) uint64 {
+	switch ty {
+	case m.Ptr(), m.Double():
+		return 8
+	case m.Float():
+		return 4
+	}
+	return uint64(ty.Bits()) / 8
+}
+
+func (fg *fnGen) toIntPart(v llvm.Value) llvm.Value {
+	m := fg.g.m
+	switch v.Ty {
+	case m.Ptr():
+		return fg.cur.Cast(llvm.PtrToInt, v, m.I(64))
+	case m.Float():
+		return fg.cur.Cast(llvm.BitCast, v, m.I(32))
+	case m.Double():
+		return fg.cur.Cast(llvm.BitCast, v, m.I(64))
+	}
+	return v
+}
+
+func (fg *fnGen) spillParts(t types.TypeID, sl abi.Slot, retArray bool, res llvm.Value, parts []llvm.Value) addr {
+	r := fg.g.reprOf(t)
+	tmp := fg.tempBytes(max(r.size, partBytes(sl)), r.align)
+	if retArray {
+		fg.storeParts(tmp, t, sl, true, []llvm.Value{res})
+	} else {
+		fg.storeParts(tmp, t, sl, false, parts)
+	}
+	return tmp
+}
+
+func (fg *fnGen) storeOkFromParts(d addr, destT types.TypeID, off uint64, sl abi.Slot, parts []llvm.Value) {
+	g, m := fg.g, fg.g.m
+	stride := partStride(sl)
+	r := g.reprOf(destT)
+	if r.kind == rScalar {
+		fg.storeScalar(d, r, fg.loadScalarFromParts(r, off, stride, parts))
+		return
+	}
+	if g.tt.Get(destT).IsSliceLike() && off == stride && len(parts) >= 3 {
+		md := fg.aliasMD(d)
+		p := parts[1]
+		if p.Ty != m.Ptr() {
+			p = fg.cur.Cast(llvm.IntToPtr, fg.intTo(fg.toIntPart(p), false, m.I(64)), m.Ptr())
+		}
+		n := fg.intTo(fg.toIntPart(parts[2]), false, m.I(64))
+		fg.cur.Store(p, d.v, alignAt(d.align, 0), md...)
+		fg.cur.Store(n, fg.gep(d.v, 8), alignAt(d.align, 8), md...)
+		return
+	}
+	fg.storeSliceOfParts(d, r.size, off, stride, parts)
+}
+
+func (fg *fnGen) loadScalarFromParts(r *repr, off, stride uint64, parts []llvm.Value) llvm.Value {
+	m := fg.g.m
+	k := 0
+	remOff := off
+	if stride > 0 {
+		k = int(off / stride)
+		remOff = off % stride
+	}
+	p := parts[k]
+	if remOff == 0 && p.Ty == r.ssa {
+		return p
+	}
+	iv := fg.toIntPart(p)
+	if remOff != 0 {
+		iv = fg.cur.Bin(llvm.LShr, iv, m.ConstInt(iv.Ty, 8*remOff), 0)
+	}
+	switch r.ssa {
+	case m.Ptr():
+		return fg.cur.Cast(llvm.IntToPtr, fg.intTo(iv, false, m.I(64)), m.Ptr())
+	case m.Float():
+		return fg.cur.Cast(llvm.BitCast, fg.intTo(iv, false, m.I(32)), m.Float())
+	case m.Double():
+		return fg.cur.Cast(llvm.BitCast, fg.intTo(iv, false, m.I(64)), m.Double())
+	}
+	if r.ssa.Bits() == 0 {
+		return fg.cur.Cast(llvm.BitCast, fg.intTo(iv, false, m.I(8*int(r.size))), r.ssa)
+	}
+	return fg.intTo(iv, false, r.ssa)
+}
+
+func (fg *fnGen) storeSliceOfParts(d addr, dstSize, off, stride uint64, parts []llvm.Value) {
+	m := fg.g.m
+	md := fg.aliasMD(d)
+	for k, p := range parts {
+		pBytes := partBitBytes(m, p.Ty)
+		pStart := stride * uint64(k)
+		lo := max(pStart, off)
+		hi := min(pStart+pBytes, off+dstSize)
+		if lo >= hi {
+			continue
+		}
+		chunkBytes := hi - lo
+		dstOff := lo - off
+		dstPtr := fg.gep(d.v, dstOff)
+		dstAlign := alignAt(d.align, dstOff)
+		if lo == pStart && chunkBytes == pBytes {
+			fg.cur.Store(p, dstPtr, dstAlign, md...)
+			continue
+		}
+		iv := fg.toIntPart(p)
+		if lo > pStart {
+			iv = fg.cur.Bin(llvm.LShr, iv, m.ConstInt(iv.Ty, 8*(lo-pStart)), 0)
+		}
+		if chunkBytes < pBytes {
+			iv = fg.cur.Cast(llvm.Trunc, iv, m.I(8*int(chunkBytes)))
+		}
+		fg.cur.Store(iv, dstPtr, dstAlign, md...)
+	}
+}
+
+func (fg *fnGen) copyErrFromParts(ea addr, et, u types.TypeID, sl abi.Slot, retArray bool, rawRes llvm.Value, parts []llvm.Value) {
+	if fg.g.sameErrOffsets(u, et) {
+		es, _ := fg.g.sizeAlign(et)
+		fg.storeSliceOfParts(ea, es, 0, partStride(sl), parts)
+		return
+	}
+	tmp := fg.spillParts(u, sl, retArray, rawRes, parts)
+	fg.copyErr(ea, et, tmp, u)
+}
+
+func (g *packGen) sameErrOffsets(src, dst types.TypeID) bool {
+	ls, ld := g.layout(src), g.layout(dst)
+	if ls.Tag.Offset != ld.Tag.Offset || ls.Tag.Size != ld.Tag.Size {
+		return false
+	}
+	for _, v := range ls.Variants {
+		if v.Discr == 0 && g.tt.Kind(src) == types.KErrorUnion {
+			continue
+		}
+		found := false
+		for _, w := range ld.Variants {
+			if w.Discr == v.Discr && len(w.Fields) == len(v.Fields) {
+				found = true
+				for i := range v.Fields {
+					found = found && w.Fields[i].Offset == v.Fields[i].Offset
+				}
+				break
+			}
+		}
+		if !found {
+			return false
+		}
+	}
+	return true
 }
 
 // loadAt reads a value of type t at a.

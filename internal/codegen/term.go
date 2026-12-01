@@ -69,6 +69,10 @@ func (fg *fnGen) switchTerm(t *mir.Terminator) {
 		nsucc++
 	}
 	counts := fg.edgeCounts(nsucc)
+	var errBlock map[mir.BlockID]bool
+	if counts == nil && !fg.g.ctModule(fg.fi) {
+		errBlock = findErrBlocks(fg.b)
+	}
 	if def != nil {
 		def = fg.edge(len(cases), def)
 	}
@@ -113,6 +117,12 @@ func (fg *fnGen) switchTerm(t *mir.Terminator) {
 				} else if fMir == cold && tMir != cold {
 					w = []llvm.Attach{fg.trapWeights(false)}
 				}
+			} else if errBlock != nil {
+				if errBlock[tMir] && !errBlock[fMir] {
+					w = fg.weights([]uint64{1, 2000})
+				} else if errBlock[fMir] && !errBlock[tMir] {
+					w = fg.weights([]uint64{2000, 1})
+				}
 			}
 		}
 		fg.cur.CondBr(on.v, tb, fb, w...)
@@ -124,7 +134,8 @@ func (fg *fnGen) switchTerm(t *mir.Terminator) {
 		def.Unreachable()
 	} else if counts != nil {
 		dc = counts[len(cases)]
-	} else if !fg.hasMixedColdSwitch(cases, t.Default) && fg.tryBitmaskSwitch(on.v, cases, t.Default, def) {
+	} else if !mixedSwitch(fg.coldBlock, cases, t.Default) && !mixedSwitch(errBlock, cases, t.Default) &&
+		fg.tryBitmaskSwitch(on.v, cases, t.Default, def) {
 		return
 	}
 	var lc []llvm.Case
@@ -141,8 +152,10 @@ func (fg *fnGen) switchTerm(t *mir.Terminator) {
 	var w []llvm.Attach
 	if counts != nil {
 		w = fg.weights(append([]uint64{dc}, counts[:len(cases)]...)) // switch: default, then the cases
-	} else if fg.hasMixedColdSwitch(cases, t.Default) {
-		w = fg.coldSwitchWeights(cases, t.Default)
+	} else if mixedSwitch(fg.coldBlock, cases, t.Default) {
+		w = fg.mapSwitchWeights(fg.coldBlock, cases, t.Default, 1048575, 1)
+	} else if mixedSwitch(errBlock, cases, t.Default) {
+		w = fg.mapSwitchWeights(errBlock, cases, t.Default, 2000, 1)
 	}
 	fg.cur.Switch(on.v, def, lc, w...)
 }
@@ -455,19 +468,41 @@ func mirDominators(nb int, succ, preds [][]int) (idom, pos []int32) {
 // findColdBlocks returns every MIR block that exclusively lies on or
 // unconditionally leads into a call to `std.runtime.Cold()`.
 func findColdBlocks(b *mir.Body, items *types.Items) map[mir.BlockID]bool {
-	if b == nil || items == nil || len(b.Blocks) == 0 {
+	if items == nil {
+		return nil
+	}
+	return findTailBlocks(b, func(body *mir.Body, i int) bool {
+		t := &body.Blocks[i].Term
+		if t.Kind == mir.TermCall && t.Callee.Kind == mir.CallDirect && t.Spawn == mir.NoLocal {
+			if it := items.Get(t.Callee.Fn.Item); it != nil && it.Key.String() == "std.runtime.Cold" {
+				return true
+			}
+		}
+		return false
+	})
+}
+
+// findErrBlocks returns every MIR block that exclusively lies on or
+// unconditionally leads into an error-propagation or failure return
+// (ExitTry or ExitFail).
+func findErrBlocks(b *mir.Body) map[mir.BlockID]bool {
+	return findTailBlocks(b, func(body *mir.Body, i int) bool {
+		t := &body.Blocks[i].Term
+		return t.Kind == mir.TermReturn && (t.Exit == mir.ExitTry || t.Exit == mir.ExitFail)
+	})
+}
+
+func findTailBlocks(b *mir.Body, isSeedFn func(*mir.Body, int) bool) map[mir.BlockID]bool {
+	if b == nil || len(b.Blocks) == 0 {
 		return nil
 	}
 	nb := len(b.Blocks)
 	isSeed := make([]bool, nb)
 	anySeed := false
 	for i := range nb {
-		t := &b.Blocks[i].Term
-		if t.Kind == mir.TermCall && t.Callee.Kind == mir.CallDirect && t.Spawn == mir.NoLocal {
-			if it := items.Get(t.Callee.Fn.Item); it != nil && it.Key.String() == "std.runtime.Cold" {
-				isSeed[i] = true
-				anySeed = true
-			}
+		if isSeedFn(b, i) {
+			isSeed[i] = true
+			anySeed = true
 		}
 	}
 	if !anySeed {
@@ -541,8 +576,8 @@ func findColdBlocks(b *mir.Body, items *types.Items) map[mir.BlockID]bool {
 	return out
 }
 
-func (fg *fnGen) hasMixedColdSwitch(cases []mir.SwitchCase, def mir.BlockID) bool {
-	if len(fg.coldBlock) == 0 {
+func mixedSwitch(cold map[mir.BlockID]bool, cases []mir.SwitchCase, def mir.BlockID) bool {
+	if len(cold) == 0 {
 		return false
 	}
 	hasCold, hasHot := false, false
@@ -550,7 +585,7 @@ func (fg *fnGen) hasMixedColdSwitch(cases []mir.SwitchCase, def mir.BlockID) boo
 		if b == mir.NoBlock {
 			return
 		}
-		if fg.coldBlock[b] {
+		if cold[b] {
 			hasCold = true
 		} else {
 			hasHot = true
@@ -563,16 +598,16 @@ func (fg *fnGen) hasMixedColdSwitch(cases []mir.SwitchCase, def mir.BlockID) boo
 	return hasCold && hasHot
 }
 
-func (fg *fnGen) coldSwitchWeights(cases []mir.SwitchCase, def mir.BlockID) []llvm.Attach {
+func (fg *fnGen) mapSwitchWeights(cold map[mir.BlockID]bool, cases []mir.SwitchCase, def mir.BlockID, hotW, coldW uint64) []llvm.Attach {
 	ws := make([]uint64, 1+len(cases))
 	wOf := func(b mir.BlockID) uint64 {
 		if b == mir.NoBlock {
 			return 0
 		}
-		if fg.coldBlock[b] {
-			return 1
+		if cold[b] {
+			return coldW
 		}
-		return 1048575
+		return hotW
 	}
 	ws[0] = wOf(def)
 	for j, c := range cases {

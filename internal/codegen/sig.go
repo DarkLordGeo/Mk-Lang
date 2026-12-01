@@ -21,6 +21,7 @@ package codegen
 import (
 	"mk/internal/abi"
 	"mk/internal/llvm"
+	"mk/internal/mir"
 	"mk/internal/types"
 )
 
@@ -95,7 +96,7 @@ func (g *packGen) lowerFrom(key string, s abi.Sig, params []types.TypeID, result
 		case g.cfg.Target.Arch == types.ArchX64:
 			ls.ret = m.Struct(false, parts...)
 		default:
-			ls.ret = m.Array(uint64(len(parts)), parts[0])
+			ls.ret = uniformArrayType(m, parts)
 			ls.retArray = true
 		}
 		ls.rattrs = g.retFacts(result, s.Ret)
@@ -125,17 +126,11 @@ func (g *packGen) lowerFrom(key string, s abi.Sig, params []types.TypeID, result
 			arr := g.cfg.Target.Arch == types.ArchArm64 && r.kind != rScalar &&
 				(len(parts) > 1 || sl.Parts[0].Class == types.RegFloat)
 			if arr {
-				elem := parts[0]
-				for _, p := range parts {
-					if p != elem {
-						elem = m.I(64)
-					}
-				}
 				a := llvm.Attrs{}
 				if sl.AlignStack != 0 {
 					a = a.Int("alignstack", uint64(sl.AlignStack))
 				}
-				ls.ltypes = append(ls.ltypes, m.Array(uint64(len(parts)), elem))
+				ls.ltypes = append(ls.ltypes, uniformArrayType(m, parts))
 				ls.lattrs = append(ls.lattrs, a)
 				ls.array[i] = true
 				continue
@@ -146,6 +141,16 @@ func (g *packGen) lowerFrom(key string, s abi.Sig, params []types.TypeID, result
 	}
 	g.sigs[key] = ls
 	return ls
+}
+
+func uniformArrayType(m *llvm.Module, parts []llvm.Type) llvm.Type {
+	elem := parts[0]
+	for _, p := range parts {
+		if p != elem {
+			elem = m.I(64)
+		}
+	}
+	return m.Array(uint64(len(parts)), elem)
 }
 
 func sigKey(params []types.TypeID, fixed int, variadic bool, result types.TypeID) string {
@@ -349,33 +354,72 @@ func (g *packGen) funcSig(ls *lsig, linkage llvm.Linkage, vis llvm.Visibility, d
 }
 
 // internalABI reports whether Funcs[fi] is declared, defined and called
-// under abi.LowerInternal: on x86_64 Windows without --debug (cdb and
-// WinDbg read a parameter of more than 8 bytes as a pointer, as MSVC
-// passes it, so they would show a register pair wrongly), a Mk function with a body that
-// only Mk direct calls reach, each of which lowers it by funcSigOf as its
-// definition does. Never an extern or export extern (C names), a function
-// whose address is taken (a fn value, asm sym operand, const or export
-// root: C may call it), a spawned one (its thunk), a naked or section
-// function, one on a `become` edge (a musttail call needs the caller's
-// lowering, which a fn value's may not be), Main (the support pack calls
-// it by its C ABI), std.task.Start (the entry stub's) or one codegen calls
-// by its key (codegenCalled, std.task's FromC pair), and none whose address
-// some pack's IR takes (valueFns), whatever AddrTaken says. Every input is
-// in the unit digest or, for tailItems and valueFns, in PackFacts per
-// member and per direct call.
+// under abi.LowerInternal: when not under --debug, on x86_64 and AArch64, a
+// Mk function with a body that only Mk direct calls reach, each of which
+// lowers it by funcSigOf as its definition does. Never an extern or export
+// extern (C names), a function whose address is taken (a fn value, asm sym
+// operand, const or export root: C may call it), a spawned one (its thunk),
+// a naked or section function, one on a `become` edge (a musttail call
+// needs the caller's lowering, which a fn value's may not be), Main (the
+// support pack calls it by its C ABI), std.task.Start (the entry stub's)
+// or one codegen calls by its key (codegenCalled, std.task's FromC pair),
+// and none whose address some pack's IR takes (valueFns), whatever
+// AddrTaken says. Every input is in the unit digest or, for tailItems and
+// valueFns, in PackFacts per member and per direct call.
 func (g *packGen) internalABI(fi int) bool {
 	tg := g.cfg.Target
-	if tg.Arch != types.ArchX64 || tg.OS != types.OSWindows || g.cfg.Debug {
+	if (tg.Arch != types.ArchX64 && tg.Arch != types.ArchArm64) || g.cfg.Debug {
 		return false
 	}
 	f := &g.u.Funcs[fi]
 	if f.Body == nil || f.AddrTaken || f.Spawned || g.isExtern(f) || g.nakedFn(f) || g.funcSection(f.Item) != "" ||
-		f.Symbol == symTaskStartHook || g.codegenCalled(fi) || g.u.tailItems()[f.Item] || g.valueFns()[fi] {
+		f.Symbol == symTaskStartHook || g.codegenCalled(fi) {
 		return false
 	}
 	switch k := g.items.Get(f.Item).Key; {
 	case k == keyFromCNeeded || k == keyRunFromC, k == types.ItemKey(g.cfg.RootModule, "Main"), !g.cfg.Main.IsZero() && k == g.cfg.Main:
 		return false
+	}
+	if !g.internalDiffers(f) || g.u.tailItems()[f.Item] || g.valueFns()[fi] {
+		return false
+	}
+	return true
+}
+
+func (g *packGen) internalDiffers(f *Func) bool {
+	b := f.Body
+	params := make([]types.TypeID, b.ParamCount)
+	for i := range params {
+		params[i] = b.Locals[i+1].Type
+	}
+	res := b.Locals[mir.ReturnLocal].Type
+	c := abi.Lower(g.tt, g.env.Layout, g.cfg.Target, params, len(params), false, res)
+	in := abi.LowerInternal(g.tt, g.env.Layout, g.cfg.Target, params, res)
+	return !abiSigEqual(c, in)
+}
+
+func abiSigEqual(a, b abi.Sig) bool {
+	if !abiSlotEqual(a.Ret, b.Ret) || len(a.Params) != len(b.Params) || a.Fixed != b.Fixed || a.Variadic != b.Variadic {
+		return false
+	}
+	for i := range a.Params {
+		if !abiSlotEqual(a.Params[i], b.Params[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func abiSlotEqual(a, b abi.Slot) bool {
+	if a.Kind != b.Kind || a.Byval != b.Byval || a.Ext != b.Ext ||
+		a.Size != b.Size || a.Align != b.Align || a.AlignStack != b.AlignStack ||
+		len(a.Parts) != len(b.Parts) {
+		return false
+	}
+	for i := range a.Parts {
+		if a.Parts[i] != b.Parts[i] {
+			return false
+		}
 	}
 	return true
 }

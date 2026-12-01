@@ -1,18 +1,17 @@
 // Why: Win64 passes every aggregate that is not 1, 2, 4 or 8 bytes by
-// reference and returns it through sret, so a slice, a str or a ?int
-// crosses each call through memory: the caller's two 8-byte stores and the
-// callee's 16-byte load of them miss store-to-load forwarding. A Mk
-// function no C code can reach needs no C convention for them.
+// reference and returns it through sret, and every target's C ABI returns
+// 17 to 24-byte non-HFA aggregates (such as E!str, E![]T, and 3-scalar
+// records) through sret. A Mk function no C code can reach needs no C
+// convention for them.
 //
 // What: LowerInternal, the lowering of a function only Mk direct calls
 // reach.
 //
 // How: Lower, except that on x86_64 Windows a parameter or result of 9 to
 // 16 bytes whose two eightbytes System V would classify INTEGER travels as
-// System V passes it: Direct, in two integer registers (LLVM's Win64
-// lowering takes the parts in argument order and returns two in RAX and
-// RDX). Every other target already passes such a value so; there it is
-// Lower.
+// System V passes it (Direct, two GP registers), and on x86_64 and AArch64
+// a GP-only aggregate result of 17 to 24 bytes returns Direct in three GP
+// registers (RAX/RDX/RCX on x86_64, x0/x1/x2 on AArch64).
 
 package abi
 
@@ -22,22 +21,47 @@ import "mk/internal/types"
 // direct calls reach: never an extern, an export, a fn value, a callback or
 // a function another language or the support code calls by symbol. On
 // x86_64 Windows a two-eightbyte INTEGER aggregate of 9 to 16 bytes is
-// Direct (internalPair); elsewhere it is Lower.
+// Direct (internalPair); on x86_64 and AArch64 a GP-only aggregate result
+// of 17 to 24 bytes returns Direct in three GP registers (internalRet3).
+// Elsewhere it is Lower.
 func LowerInternal(tt *types.Table, layout LayoutOf, target types.Target, params []types.TypeID, result types.TypeID) Sig {
 	sig := Lower(tt, layout, target, params, len(params), false, result)
-	if target.Arch != types.ArchX64 || target.OS != types.OSWindows {
+	if target.Arch != types.ArchX64 && target.Arch != types.ArchArm64 {
 		return sig
 	}
 	v := newView(tt, layout, target)
-	if sl, ok := internalPair(v, result, sig.Ret); ok {
-		sig.Ret = sl
-	}
-	for i, p := range params {
-		if sl, ok := internalPair(v, p, sig.Params[i]); ok {
-			sig.Params[i] = sl
+	if target.Arch == types.ArchX64 && target.OS == types.OSWindows {
+		if sl, ok := internalPair(v, result, sig.Ret); ok {
+			sig.Ret = sl
+		}
+		for i, p := range params {
+			if sl, ok := internalPair(v, p, sig.Params[i]); ok {
+				sig.Params[i] = sl
+			}
 		}
 	}
+	if sl, ok := internalRet3(v, result, sig.Ret); ok {
+		sig.Ret = sl
+	}
 	return sig
+}
+
+// flatIntAgg flattens non-scalar aggregate t if all leaves are aligned
+// integers or pointers of at most 8 bytes.
+func (v *view) flatIntAgg(t types.TypeID) (flat, bool) {
+	if _, ok := v.scalarOf(t); ok {
+		return flat{}, false
+	}
+	fl := v.flatten(t)
+	if fl.unaligned || len(fl.leaves) == 0 {
+		return flat{}, false
+	}
+	for _, l := range fl.leaves {
+		if l.class == leafFloat || l.size > 8 {
+			return flat{}, false
+		}
+	}
+	return fl, true
 }
 
 // internalPair is the Direct slot of an Indirect Win64 slot sl of type t
@@ -48,21 +72,36 @@ func internalPair(v *view, t types.TypeID, sl Slot) (Slot, bool) {
 	if sl.Kind != Indirect || sl.Size <= 8 || sl.Size > 16 || sl.Align > 8 {
 		return Slot{}, false
 	}
-	if _, ok := v.scalarOf(t); ok {
+	if _, ok := v.flatIntAgg(t); !ok {
 		return Slot{}, false
-	}
-	fl := v.flatten(t)
-	if fl.unaligned {
-		return Slot{}, false
-	}
-	for _, l := range fl.leaves {
-		if l.class == leafFloat || l.size > 8 {
-			return Slot{}, false
-		}
 	}
 	c := sysvClassify(v, t)
 	if c.memory || c.needSSE != 0 || len(c.slot.Parts) != 2 {
 		return Slot{}, false
 	}
 	return c.slot, true
+}
+
+// internalRet3 is the Direct 3-GP-register return slot of an Indirect
+// result slot sl of type t when t is an aggregate of 17 to 24 bytes,
+// aligned to at most 8, whose leaves are integers and pointers of at most 8
+// bytes at aligned offsets.
+func internalRet3(v *view, t types.TypeID, sl Slot) (Slot, bool) {
+	if sl.Kind != Indirect || sl.Size <= 16 || sl.Size > 24 || sl.Align > 8 {
+		return Slot{}, false
+	}
+	fl, ok := v.flatIntAgg(t)
+	if !ok {
+		return Slot{}, false
+	}
+	if v.target.Arch == types.ArchArm64 {
+		return direct(sl.Size, sl.Align, intPart(8), intPart(8), intPart(8)), true
+	}
+	w0 := intWidth(fl, 0, 8)
+	w1 := intWidth(fl, 8, 8)
+	w2 := intWidth(fl, 16, sl.Size-16)
+	if max(w0, max(w1, w2)) < 8 {
+		w1 = 8
+	}
+	return direct(sl.Size, sl.Align, intPart(w0), intPart(w1), intPart(w2)), true
 }
