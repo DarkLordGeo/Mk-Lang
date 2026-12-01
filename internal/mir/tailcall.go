@@ -1,18 +1,24 @@
 // Why: `become f(args)` lowers to TermTailCall, a call that replaces the
 // frame; the validator must check it as strictly as TermCall and also
-// check what the tail call adds.
+// check what the tail call adds, including target tail-ABI argument rules.
 //
-// What: callArgs, directCallee, genericCount, argTypes and reborrows (the
-// checks a call and a tail call share, invariants M5 and M10), and
-// tailCall.
+// What: callArgs, directCallee, genericCount, argTypes, reborrows (the
+// checks a call and a tail call share, invariants M5 and M10), tailCall,
+// TailParamKind, CheckTailABI, and ValidateTailABI.
 //
 // How: a tail call has no destination, target, error edge or spawn; with
-// Env.Sig its callee's result and error set must equal the body's own,
-// since the callee's return is the body's.
+// Env.Sig its callee's result and error set must equal the body's own, since
+// the callee's return is the body's, CallValue checks argument types against
+// the fn type, and CheckTailABI/ValidateTailABI enforce indirect-argument
+// forwarding against a caller-supplied classifier (such as abi.LowerTail).
 
 package mir
 
-import "mk/internal/types"
+import (
+	"fmt"
+
+	"mk/internal/types"
+)
 
 // callArgs checks a call's argument range, operands and modes (M5, M10) and
 // returns the arguments: a reborrow is a copy of a mut T or mut []T, and with
@@ -156,8 +162,94 @@ func (v *validator) tailCall(t *Terminator) {
 		}
 		v.envArgs(t, args[len(fn.Params):], len(fn.Params))
 		v.reborrows(args, len(fn.Params), func(i int) types.TypeID { return fn.Params[i].Type })
+		for i, p := range fn.Params {
+			if at := v.argOperand(args[i].Operand); !v.fits(at, p.Type) {
+				v.fail("M5", "argument %d is %s, fn value parameter is %s", i, v.ts(at), v.ts(p.Type))
+			}
+		}
 		same(fn.Result, fn.Errors, "a fn value")
 	default:
 		v.fail("M5", "tail call of callee kind %d: only a direct call or a fn value", t.Callee.Kind)
 	}
+}
+
+// TailParamKind describes how a tail-call parameter travels under a target's
+// tail ABI (such as abi.LowerTail).
+type TailParamKind uint8
+
+const (
+	// TailParamDirect passes in registers (including unpacked 9-16 byte
+	// GP-only two-scalar aggregates on Win64 under abi.LowerTail), so any
+	// well-typed argument expression is valid in a tail call.
+	TailParamDirect TailParamKind = iota
+	// TailParamIndirect passes a pointer to caller-owned memory; a tail call
+	// must forward the caller's own unchanged, non-var parameter at the same
+	// position so callee execution never reads expired stack frame memory.
+	TailParamIndirect
+	// TailParamByval passes by value as a stack copy (System V MEMORY class);
+	// a fn-value tail call cannot preserve that memory across the call.
+	TailParamByval
+)
+
+// TailParamClassifier classifies parameter i of concrete signature
+// (params, result) under a target tail ABI.
+type TailParamClassifier func(params []types.TypeID, result types.TypeID, i int) TailParamKind
+
+// ValidateTailABI runs Body.Validate(env) and then checks every concrete
+// TermTailCall against classify via CheckTailABI.
+func (b *Body) ValidateTailABI(env *Env, classify TailParamClassifier) error {
+	if err := b.Validate(env); err != nil {
+		return err
+	}
+	return b.CheckTailABI(classify)
+}
+
+// CheckTailABI verifies that every TermTailCall in concrete body b satisfies
+// the argument forwarding constraints of classify (typically backed by
+// abi.LowerTail). Generic bodies (GenericCount != 0) or nil classify are
+// skipped.
+func (b *Body) CheckTailABI(classify TailParamClassifier) error {
+	if classify == nil || b.GenericCount != 0 {
+		return nil
+	}
+	n := int(b.ParamCount)
+	if n+1 > len(b.Locals) {
+		return fmt.Errorf("mir.Validate: M1: body has %d params but %d locals", n, len(b.Locals))
+	}
+	params := make([]types.TypeID, n)
+	for i := range params {
+		params[i] = b.Locals[i+1].Type
+	}
+	result := b.Locals[ReturnLocal].Type
+	kinds := make([]TailParamKind, n)
+	for i := range kinds {
+		kinds[i] = classify(params, result, i)
+	}
+	for bi := range b.Blocks {
+		t := &b.Blocks[bi].Term
+		if t.Kind != TermTailCall {
+			continue
+		}
+		if int(t.Args.Start) < 0 || int(t.Args.Start)+int(t.Args.Len) > len(b.Args) {
+			return fmt.Errorf("mir.Validate: M5: bb%d: tail call argument range out of bounds", bi)
+		}
+		args := b.Args[t.Args.Start:t.Args.End()]
+		for i := 0; i < n && i < len(args); i++ {
+			switch kinds[i] {
+			case TailParamDirect:
+				continue
+			case TailParamByval:
+				if t.Callee.Kind == CallValue {
+					return fmt.Errorf("mir.Validate: M5: bb%d: tail call through fn value passes parameter %d byval in memory", bi, i+1)
+				}
+				fallthrough
+			case TailParamIndirect:
+				o := args[i].Operand
+				if (o.Kind != OpCopy && o.Kind != OpMove) || o.Place.Proj.Len != 0 || int(o.Place.Local) != i+1 || b.Locals[i+1].Var {
+					return fmt.Errorf("mir.Validate: M5: bb%d: tail call argument %d travels in memory and is not unchanged parameter %d", bi, i+1, i+1)
+				}
+			}
+		}
+	}
+	return nil
 }

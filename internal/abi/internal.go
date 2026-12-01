@@ -4,14 +4,15 @@
 // records) through sret. A Mk function no C code can reach needs no C
 // convention for them.
 //
-// What: LowerInternal, the lowering of a function only Mk direct calls
-// reach.
+// What: LowerInternal (direct-only Mk functions) and LowerTail (preserve_none
+// tail-dispatch clones and become verification), sharing Win64 2-register
+// aggregate unpacking.
 //
 // How: Lower, except that on x86_64 Windows a parameter or result of 9 to
 // 16 bytes whose two eightbytes System V would classify INTEGER travels as
-// System V passes it (Direct, two GP registers), and on x86_64 and AArch64
-// a GP-only aggregate result of 17 to 24 bytes returns Direct in three GP
-// registers (RAX/RDX/RCX on x86_64, x0/x1/x2 on AArch64).
+// System V passes it (Direct, two GP registers); LowerInternal additionally
+// unpacks a GP-only aggregate result of 17 to 24 bytes into three GP registers
+// on x86_64 and AArch64 (LowerTail keeps 17+ byte results Indirect/sret).
 
 package abi
 
@@ -31,17 +32,36 @@ func LowerInternal(tt *types.Table, layout LayoutOf, target types.Target, params
 	}
 	v := newView(tt, layout, target)
 	if target.Arch == types.ArchX64 && target.OS == types.OSWindows {
-		if sl, ok := internalPair(v, result, sig.Ret); ok {
-			sig.Ret = sl
-		}
-		for i, p := range params {
-			if sl, ok := internalPair(v, p, sig.Params[i]); ok {
-				sig.Params[i] = sl
-			}
-		}
+		sig = lowerWin64Pairs(sig, v, params, result)
 	}
 	if sl, ok := internalRet3(v, result, sig.Ret); ok {
 		sig.Ret = sl
+	}
+	return sig
+}
+
+// LowerTail lowers a non-variadic signature for preserve_nonecc tail-dispatch
+// clones and `become` tail-call verification. It matches Lower everywhere except
+// on x86_64 Windows, where 9 to 16-byte GP-only two-eightbyte aggregates ([]T,
+// mut []T, str, ?int, 2-word structs) unpack into two Direct GP register parts
+// via internalPair for both parameters and return, eliminating Win64 stack
+// indirection while leaving >16-byte aggregates (sret) unchanged.
+func LowerTail(tt *types.Table, layout LayoutOf, target types.Target, params []types.TypeID, result types.TypeID) Sig {
+	sig := Lower(tt, layout, target, params, len(params), false, result)
+	if target.Arch != types.ArchX64 || target.OS != types.OSWindows {
+		return sig
+	}
+	return lowerWin64Pairs(sig, newView(tt, layout, target), params, result)
+}
+
+func lowerWin64Pairs(sig Sig, v *view, params []types.TypeID, result types.TypeID) Sig {
+	if sl, ok := internalPair(v, result, sig.Ret); ok {
+		sig.Ret = sl
+	}
+	for i, p := range params {
+		if sl, ok := internalPair(v, p, sig.Params[i]); ok {
+			sig.Params[i] = sl
+		}
 	}
 	return sig
 }

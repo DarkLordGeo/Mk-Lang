@@ -1,8 +1,8 @@
 // Why: LowerInternal may differ from the C ABI only where it means to: a
 // Win64 two-INTEGER aggregate of 9 to 16 bytes, or an internal 17 to
 // 24-byte GP-only aggregate result on x86-64 and AArch64.
-// What: TestLowerInternal over the suite and TestLowerInternalRet3 for
-// E![]T, E!mut []T, E!str, 3-scalar records, and negative bounds.
+// What: TestLowerInternal, TestLowerInternalRet3, and TestLowerTail over the
+// suite and 9..16-byte / 17..24-byte aggregate boundary cases.
 // How: each target's LowerInternal is compared with its Lower slot by slot,
 // verifying C ABI Lower stays untouched and only intended internal slots
 // become Direct.
@@ -146,6 +146,104 @@ fn no_big32() Big32
 				}
 			} else if !reflect.DeepEqual(in.Ret, c.Ret) {
 				t.Errorf("%s %s: internal Ret = %+v, want same as C %+v", target.Name, r.name, in.Ret, c.Ret)
+			}
+		}
+	}
+}
+
+func TestLowerTail(t *testing.T) {
+	w := loadSuite(t)
+	winPairs := 0
+	for _, target := range types.Targets() {
+		for _, r := range w.rows {
+			if r.variadic {
+				continue
+			}
+			c := Lower(w.tt, w.layout, target, r.params, r.fixed, false, r.result)
+			tl := LowerTail(w.tt, w.layout, target, r.params, r.result)
+			if target != types.X86_64Windows {
+				if !reflect.DeepEqual(tl, c) {
+					t.Errorf("%s %s: LowerTail %+v != Lower %+v", target.Name, r.name, tl, c)
+				}
+				continue
+			}
+			cslots := append([]Slot{c.Ret}, c.Params...)
+			tslots := append([]Slot{tl.Ret}, tl.Params...)
+			types_ := append([]types.TypeID{r.result}, r.params...)
+			for i := range cslots {
+				if reflect.DeepEqual(cslots[i], tslots[i]) {
+					continue
+				}
+				sv := sysvClassify(newView(w.tt, w.layout, types.X86_64Linux), types_[i])
+				ok := cslots[i].Kind == Indirect && cslots[i].Size > 8 && cslots[i].Size <= 16 &&
+					tslots[i].Kind == Direct && len(tslots[i].Parts) == 2 && !sv.memory && sv.needSSE == 0 &&
+					reflect.DeepEqual(tslots[i], sv.slot)
+				if !ok {
+					t.Errorf("Win64 %s slot %d: LowerTail %+v vs Lower %+v vs SysV %+v", r.name, i, tslots[i], cslots[i], sv.slot)
+				}
+				winPairs++
+			}
+		}
+	}
+	if winPairs == 0 {
+		t.Fatal("expected Win64 9..16B pair rows in suite")
+	}
+
+	// Explicit slice, mut slice, str, ?int, 2-word structs, float exclusions, and sret bounds.
+	w2 := newWorld()
+	err := w2.parse(`
+error Er1
+struct Pair2 { a: i64, b: i64 }
+struct PtrLen { p: *u8, n: i64 }
+struct Mixed12 { a: i64, b: i32 }
+struct Odd9 { a: i64, b: u8 }
+struct FloatInt { a: f64, b: i64 }
+struct Big24 { a: i64, b: i64, c: i64 }
+
+fn tail_slice([]u8, mut []i32, str, ?int, Pair2, PtrLen, Mixed12, Odd9) Pair2
+fn tail_slice_ret([]u8) []u8
+fn tail_mut_ret(mut []i32) mut []i32
+fn tail_str_ret(str) str
+fn tail_opt_ret(?int) ?int
+fn keep_float_int(FloatInt) FloatInt
+fn keep_sret_24(Big24) Big24
+fn keep_sret_err() Er1!str
+`)
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	for _, r := range w2.rows {
+		for _, target := range []types.Target{types.X86_64Windows, types.X86_64Linux, types.Aarch64Linux, types.Aarch64Macos} {
+			c := Lower(w2.tt, w2.layout, target, r.params, len(r.params), false, r.result)
+			tl := LowerTail(w2.tt, w2.layout, target, r.params, r.result)
+			if target != types.X86_64Windows {
+				if !reflect.DeepEqual(tl, c) {
+					t.Errorf("%s %s: LowerTail %+v != Lower %+v", target.Name, r.name, tl, c)
+				}
+				continue
+			}
+			switch r.name {
+			case "tail_slice", "tail_slice_ret", "tail_mut_ret", "tail_str_ret", "tail_opt_ret":
+				if tl.Ret.Kind != Direct || len(tl.Ret.Parts) != 2 {
+					t.Errorf("Win64 %s Ret = %+v, want Direct 2-part", r.name, tl.Ret)
+				}
+				for pi, p := range tl.Params {
+					if p.Kind != Direct || len(p.Parts) != 2 {
+						t.Errorf("Win64 %s param %d = %+v, want Direct 2-part", r.name, pi, p)
+					}
+					for _, part := range p.Parts {
+						if part.Class == types.RegFloat {
+							t.Errorf("Win64 %s param %d unexpectedly has float part %+v", r.name, pi, part)
+						}
+					}
+				}
+			default:
+				if tl.Ret.Kind != Indirect {
+					t.Errorf("Win64 %s Ret = %+v, want Indirect", r.name, tl.Ret)
+				}
+				if r.name != "keep_sret_err" && tl.Params[0].Kind != Indirect {
+					t.Errorf("Win64 %s Param 0 = %+v, want Indirect", r.name, tl.Params[0])
+				}
 			}
 		}
 	}

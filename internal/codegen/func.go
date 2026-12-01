@@ -58,6 +58,7 @@ type packGen struct {
 	tailDefs    map[int]*llvm.Function
 	tailsigs    map[int]*lsig
 	pnoneDefs   map[int]*llvm.Function
+	pnonesigs   map[int]*lsig
 	pnoneTables map[types.ItemID]llvm.Value
 	// soleFx memoizes soleEffectOf by Funcs index (solecall.go); a packGen
 	// is used by one goroutine, so it needs no lock.
@@ -277,7 +278,8 @@ func (g *packGen) defineHeaders() {
 		} else if g.pnoneBody(fi) {
 			// pnone.go: fn is the C ABI wrapper, the body is $pnone's.
 			plk, pvis, pdso := g.tailLinkage(f)
-			psig := g.funcSig(ls, plk, pvis, pdso, g.pgoAttrs(fi, attrs.Without("alwaysinline")))
+			pattrs := g.pnoneBodyAttrs(fi, g.pgoAttrs(fi, attrs.Without("alwaysinline")))
+			psig := g.funcSig(g.pnoneSigOf(fi), plk, pvis, pdso, pattrs)
 			psig.CC = llvm.PreserveNoneCC
 			body := g.m.AddFunction(f.Symbol+pnoneSuffix, psig)
 			if g.pnoneDefs == nil {
@@ -375,10 +377,11 @@ func (g *packGen) emitFunc(fi int) {
 		g.emitTailEntry(fi) // tailbody.go
 		fg.fn, fg.sig = body, g.tailSigOf(fi)
 	} else if body, ok := g.pnoneDefs[fi]; ok {
-		g.emitPnoneEntry(fi) // pnone.go
-		fg.fn = body
+		g.emitPnoneEntry(fi) // pnone.go / pnone_tailabi.go
+		fg.fn, fg.sig = body, g.pnoneSigOf(fi)
 		fg.pnone = true
 		fg.pnoneLocals = g.pnoneBodyLocals(fi)
+		fg.pnoneVerifyTailABI()
 	}
 	if g.cfg.Debug {
 		fg.fullSubprogram() // debug_full.go

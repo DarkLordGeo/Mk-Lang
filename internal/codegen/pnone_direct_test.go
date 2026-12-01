@@ -220,7 +220,7 @@ func TestPnoneDirectPackFacts(t *testing.T) {
 }
 
 func TestPnoneDirectCycleSysVGPCap(t *testing.T) {
-	run := func(nParams int) string {
+	run := func(nParams int, bigFrame bool) string {
 		e := newTestEnv()
 		params := make([]types.TypeID, nParams)
 		for i := range params {
@@ -229,6 +229,10 @@ func TestPnoneDirectCycleSysVGPCap(t *testing.T) {
 		fnItem := e.fn("Loop", params, types.U64, 0)
 		f := e.body(fnItem)
 		sp := f.at(10, 3)
+		if bigFrame {
+			bigArr := e.tt.Array(types.ConstArg{Kind: types.CAValue, Value: e.intConst(types.Int, 512), Type: types.Int}, types.U64)
+			f.local(bigArr)
+		}
 		cond := f.local(types.Bool)
 		f.assign(place(cond), mir.Rvalue{Kind: mir.RvBinary, Bin: mir.Eq, A: mir.Copy(place(1)), B: mir.Imm(types.U64, 0), Type: types.Bool}, sp)
 		doneB, loopB := f.newBlock(), f.newBlock()
@@ -251,10 +255,16 @@ func TestPnoneDirectCycleSysVGPCap(t *testing.T) {
 		u := unitOf(e, []*mir.Body{f.b})
 		return emit(t, e, u, types.X86_64Linux, types.Release)
 	}
-	if ll10 := run(10); !strings.Contains(ll10, `preserve_nonecc noundef i64 @mk.main.Loop$pnone(`) {
+	if ll10 := run(10, false); !strings.Contains(ll10, `preserve_nonecc noundef i64 @mk.main.Loop$pnone(`) {
 		t.Errorf("10-GP-arg SysV direct cycle did not promote to preserve_nonecc:\n%s", ll10)
 	}
-	if ll11 := run(11); strings.Contains(ll11, `$pnone`) {
-		t.Errorf("11-GP-arg SysV direct cycle exceeded 10-GP-arg cap and promoted to preserve_nonecc:\n%s", ll11)
+	if ll11 := run(11, false); !strings.Contains(ll11, `preserve_nonecc noundef i64 @mk.main.Loop$pnone(`) {
+		t.Errorf("11-GP-arg small-frame SysV direct cycle did not promote to preserve_nonecc:\n%s", ll11)
+	}
+	if ll11Big := run(11, true); strings.Contains(ll11Big, `$pnone`) {
+		t.Errorf("11-GP-arg >=4096B-frame SysV direct cycle promoted despite probe-stack:\n%s", ll11Big)
+	}
+	if ll12 := run(12, false); strings.Contains(ll12, `$pnone`) {
+		t.Errorf("12-GP-arg SysV direct cycle exceeded 11-GP-arg cap and promoted to preserve_nonecc:\n%s", ll12)
 	}
 }

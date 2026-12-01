@@ -372,13 +372,15 @@ func TestPnoneTailTableRejections(t *testing.T) {
 		build  func(e *testEnv) *Unit
 	}{
 		{
-			name:   "exported-table",
+			name:   "exported-section-table",
 			target: types.X86_64Windows,
 			build: func(e *testEnv) *Unit {
 				u := pnone8Unit(e)
-				// Mark Ops exported.
+				// Exported section-pinned Ops must stay non-$pnone.
 				id, _ := e.items.ByKey(types.ItemKey("main", "Ops"))
-				e.items.Get(id).Exported = true
+				it := e.items.Get(id)
+				it.Exported = true
+				it.Decl.(*types.ConstDecl).Section = ".rodata"
 				return u
 			},
 		},
@@ -583,9 +585,15 @@ func TestPnoneTailTableRejections(t *testing.T) {
 			},
 		},
 		{
-			name:   "sysv-x64-11-gp-args",
+			name:   "sysv-x64-11-gp-args-large-frame",
 			target: types.X86_64Linux,
-			build:  func(e *testEnv) *Unit { return pnoneNIntUnit(e, 11, types.Int) },
+			build: func(e *testEnv) *Unit {
+				u := pnoneNIntUnit(e, 11, types.Int)
+				bigBuf := e.tt.Array(types.ConstArg{Kind: types.CAValue, Value: e.intConst(types.Int, 512), Type: types.Int}, types.Int)
+				b := u.Funcs[0].Body
+				b.AddLocal(mir.Local{Type: bigBuf, Kind: mir.LocalTemp, Loop: mir.NoLoop, Span: 0})
+				return u
+			},
 		},
 		{
 			name:   "sysv-x64-12-gp-args",
@@ -593,11 +601,11 @@ func TestPnoneTailTableRejections(t *testing.T) {
 			build:  func(e *testEnv) *Unit { return pnoneNIntUnit(e, 12, types.Int) },
 		},
 		{
-			name:   "sysv-x64-sret-10-gp-args",
+			name:   "sysv-x64-sret-11-gp-args",
 			target: types.X86_64Linux,
 			build: func(e *testEnv) *Unit {
 				big := e.structT("Big", types.Int, types.Int, types.Int)
-				return pnoneNIntUnit(e, 10, big)
+				return pnoneNIntUnit(e, 11, big)
 			},
 		},
 	}
@@ -685,24 +693,33 @@ func pnoneNIntUnit(e *testEnv, n int, retT types.TypeID) *Unit {
 	return u
 }
 
-// TestPnoneAdversarialEdgeCases verifies boundary parameter counts (10 GP args
-// on System V x86_64, 12 GP args on Win64 and AArch64), --frame-pointers=on,
-// general-regs-only freestanding builds, and noreturn (never) handler tables.
+// TestPnoneAdversarialEdgeCases verifies boundary parameter counts (11 GP args
+// on System V x86_64 with small static frames, 12 GP args on Win64 and AArch64),
+// --frame-pointers=on, general-regs-only freestanding builds, and noreturn
+// (never) handler tables.
 func TestPnoneAdversarialEdgeCases(t *testing.T) {
 	t.Run("boundary-gp-counts", func(t *testing.T) {
+		big := func(e *testEnv) types.TypeID { return e.structT("Big", types.Int, types.Int, types.Int) }
 		for _, tc := range []struct {
 			name   string
 			target types.Target
 			n      int
+			ret    func(*testEnv) types.TypeID
 		}{
-			{"linux-10", types.X86_64Linux, 10},
-			{"win64-12", types.X86_64Windows, 12},
-			{"arm64-linux-12", types.Aarch64Linux, 12},
-			{"arm64-macos-12", types.Aarch64Macos, 12},
+			{"linux-10", types.X86_64Linux, 10, nil},
+			{"linux-11", types.X86_64Linux, 11, nil},
+			{"linux-sret-10", types.X86_64Linux, 10, big},
+			{"win64-12", types.X86_64Windows, 12, nil},
+			{"arm64-linux-12", types.Aarch64Linux, 12, nil},
+			{"arm64-macos-12", types.Aarch64Macos, 12, nil},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				e := newTestEnv()
-				u := pnoneNIntUnit(e, tc.n, types.Int)
+				retT := types.Int
+				if tc.ret != nil {
+					retT = tc.ret(e)
+				}
+				u := pnoneNIntUnit(e, tc.n, retT)
 				ll := emit(t, e, u, tc.target, types.Release)
 				if !strings.Contains(ll, "preserve_nonecc") || !strings.Contains(ll, "@mk.main.Ops$pnone") {
 					t.Fatalf("%s: expected preserve_nonecc IR:\n%s", tc.name, ll)

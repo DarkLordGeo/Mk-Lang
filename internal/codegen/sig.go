@@ -65,6 +65,16 @@ func (g *packGen) lowerSigInternal(params []types.TypeID, result types.TypeID) *
 	return g.lowerFrom(key, abi.LowerInternal(g.tt, g.env.Layout, g.cfg.Target, params, result), params, result)
 }
 
+// lowerSigTail lowers a signature for preserve_nonecc tail-dispatch clones and
+// indirect TermTailCall verification under abi.LowerTail; memoized under "p".
+func (g *packGen) lowerSigTail(params []types.TypeID, result types.TypeID) *lsig {
+	key := "p" + sigKey(params, len(params), false, result)
+	if s, ok := g.sigs[key]; ok {
+		return s
+	}
+	return g.lowerFrom(key, abi.LowerTail(g.tt, g.env.Layout, g.cfg.Target, params, result), params, result)
+}
+
 // lowerFrom builds and memoizes under key the lsig of abi signature s.
 func (g *packGen) lowerFrom(key string, s abi.Sig, params []types.TypeID, result types.TypeID) *lsig {
 	ls := &lsig{s: s, params: params, result: result, variadic: s.Variadic}

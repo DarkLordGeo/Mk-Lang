@@ -64,7 +64,7 @@ func (fg *fnGen) tailCallTerm(t *mir.Terminator) {
 			if !g.pnoneBody(fi) {
 				source.ICEf(fg.spanOf(t.Span), "codegen: preserve_nonecc tail call to non-preserve_nonecc %s", f.Symbol)
 			}
-			fn = g.pnoneDecl(fi)
+			fn, ls = g.pnoneDecl(fi), g.pnoneSigOf(fi)
 		} else if g.tailBody(fi) {
 			// A byval parameter: body to body (tailbody.go).
 			fn, ls = g.tailDecl(fi), g.tailSigOf(fi)
@@ -80,7 +80,12 @@ func (fg *fnGen) tailCallTerm(t *mir.Terminator) {
 		for _, p := range ft.Fn.Params {
 			params = append(params, p.Type)
 		}
-		ls = g.lowerSig(params, len(params), false, g.tt.ReturnType(ft.Fn.Result, ft.Fn.Errors))
+		resT := g.tt.ReturnType(ft.Fn.Result, ft.Fn.Errors)
+		if fg.pnone {
+			ls = g.lowerSigTail(params, resT)
+		} else {
+			ls = g.lowerSig(params, len(params), false, resT)
+		}
 		callee, fnTy = fv.v, g.m.FuncType(ls.ret, ls.ltypes, false)
 		for i, sl := range ls.s.Params {
 			if sl.Kind == abi.Indirect && sl.Byval {

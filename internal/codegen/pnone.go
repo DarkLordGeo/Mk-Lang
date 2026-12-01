@@ -1,30 +1,32 @@
 // Why: a threaded bytecode interpreter dispatches from handler to handler
-// through a module-private const table of fn values (`become handlers[op](...)`),
-// carrying 8 to 12 state values (vm, ip, sp, registers) as parameters. Under
-// the platform C ABI (4 integer registers on Win64, 6 on System V, 8 on
-// AArch64), arguments past the register count spill through the stack on every
-// dispatch and every handler preserves callee-saved registers it touches.
-// LLVM's preserve_nonecc calling convention keeps 8 to 12 arguments in
+// through a module-private or exported const table of fn values (`become
+// handlers[op](...)`), carrying 8 to 12 state values (vm, ip, sp, registers)
+// as parameters. Under the platform C ABI (4 integer registers on Win64, 6 on
+// System V, 8 on AArch64), arguments past the register count spill through the
+// stack on every dispatch and every handler preserves callee-saved registers it
+// touches. LLVM's preserve_nonecc calling convention keeps 8 to 12 arguments in
 // registers with no callee-saved spills across musttail hops.
 //
 // What: pnoneEnabled, pnoneSetOf (unit-wide fixed-point analysis of eligible
 // const dispatch tables and handler functions), pnoneBody, pnoneBodyLocals,
 // pnoneTableLocal, pnoneDecl, pnoneTableGlobal, emitPnoneEntry and
-// pnonePackFacts.
+// pnonePackFacts (paired with pnone_xmod.go and pnone_tailabi.go).
 //
 // How: in optimized, non-debug, non-size builds on x86_64 and aarch64,
-// pnoneSetOf scans the unit for non-exported, non-section const arrays or
-// slices of concrete non-extern, non-naked, non-variadic, non-byval Mk
-// functions that never escape (only indexed as call/tail-call callees or read
-// for length). A greatest fixed point keeps tables with at least one
-// tail-dispatch inside the handler set and functions whose every TermTailCall
-// stays inside the set (either direct to another member or a pure-tail load
-// from an eligible table). Each member gets a preserve_nonecc body
-// <sym>$pnone while its original symbol <sym> stays a C ABI wrapper that calls
-// <sym>$pnone once, so ordinary calls and entry dispatches through the C ABI
-// table work unchanged while every inner `become` dispatches through a private
-// companion table <table_sym>$pnone via `musttail call preserve_nonecc`.
-// PackFacts hashes each pack member's pnone bit and pure-tail local bindings.
+// pnoneSetOf scans the closed-world unit for non-section, non-global-pinned
+// const arrays or slices (including module-exported tables) of concrete
+// non-extern, non-naked, non-variadic, non-byval Mk functions that never escape
+// (only indexed as call/tail-call callees or read for length). A greatest
+// fixed point keeps tables with at least one tail-dispatch inside the handler
+// set and functions whose every TermTailCall stays inside the set (either
+// direct to another member or a pure-tail load from an eligible table). Each
+// member gets a preserve_nonecc body <sym>$pnone lowered under abi.LowerTail
+// (with probe-stack stripped on small static frames) while its original symbol
+// <sym> stays a C ABI wrapper that calls <sym>$pnone once, so ordinary calls
+// and entry dispatches through the C ABI table work unchanged while every inner
+// `become` dispatches through a private companion table <table_sym>$pnone via
+// `musttail call preserve_nonecc`. PackFacts hashes each pack member's pnone
+// bit, pure-tail local bindings, and scoped metadata for referenced tables.
 
 package codegen
 
@@ -136,7 +138,7 @@ func (g *packGen) pnoneDecl(fi int) *llvm.Function {
 	if f.Local && f.Body != nil {
 		source.ICEf(source.Span{}, "codegen: %s is Local to pack %d but referenced from pack %d", f.Symbol, f.Pack, g.p)
 	}
-	ls := g.funcSigOf(fi)
+	ls := g.pnoneSigOf(fi)
 	lk, vis, dso := g.tailLinkage(f)
 	attrs := llvm.Attrs{}.Flag("nounwind")
 	if ls.result == types.Never {
@@ -189,45 +191,22 @@ func (g *packGen) pnoneTableGlobal(item types.ItemID) llvm.Value {
 	return v
 }
 
-// emitPnoneEntry fills the C ABI wrapper of split Funcs[fi]: a regular
-// (non-musttail) preserve_nonecc call to <sym>$pnone forwarding all lowered
-// parameters and returning its result, so callee-saved registers are saved
-// once at the outer C ABI boundary.
+// emitPnoneEntry delegates C-ABI wrapper <-> preserve_nonecc body entry
+// generation (including Win64 9-16B pair unpacking/sret packing) to
+// pnone_tailabi.go.
 func (g *packGen) emitPnoneEntry(fi int) {
-	w, body := g.defs[fi], g.pnoneDefs[fi]
-	b := w.NewBlock("entry")
-	args := make([]llvm.Value, len(w.Sig().Params))
-	for i := range args {
-		args[i] = w.Param(i)
-	}
-	sig := body.Sig()
-	var argAttrs []llvm.Attrs
-	if len(sig.ParamAttrs) != 0 {
-		argAttrs = sig.ParamAttrs
-	}
-	attrs := llvm.Attrs{}.Flag("nounwind")
-	if g.funcSigOf(fi).result == types.Never {
-		attrs = attrs.Flag("noreturn")
-	}
-	r := b.CallCC(llvm.PreserveNoneCC, body.Type(), body.Ref(), args, argAttrs, sig.RetAttrs, attrs)
-	switch {
-	case g.funcSigOf(fi).result == types.Never:
-		b.Unreachable()
-	case sig.Ret == g.m.Void():
-		b.Ret(nil)
-	default:
-		b.Ret(&r)
-	}
+	g.pnoneEmitEntry(fi)
 }
 
 // pnonePackFacts hashes pack p's preserve_nonecc tail-table decisions into h
 // so incremental cache keys move whenever another pack enables, disables or
-// changes a member's preserve_nonecc split or table bindings.
+// changes a member's preserve_nonecc split or table bindings, plus scoped
+// metadata for tables pack p references.
 func pnonePackFacts(ag *packGen, p int, h *source.Hasher) {
 	if !pnoneEnabled(ag.cfg) {
 		return
 	}
-	h.String("pnone.v2")
+	h.String("pnone.v3")
 	s := ag.pnoneSetOf()
 	for _, fi := range ag.u.Packs[p] {
 		on := s != nil && s.funcs[fi]
@@ -251,14 +230,15 @@ func pnonePackFacts(ag *packGen, p int, h *source.Hasher) {
 			}
 		}
 	}
+	pnoneTablePackFacts(ag, p, s, h)
 }
 
 // pnoneFuncEligible reports whether Funcs[fi] may be given a preserve_nonecc
 // body: a concrete, non-extern, non-naked, non-variadic, non-section,
-// non-runtime-hook, non-constant-time Mk function whose lowered signature on
-// this target has no byval parameter (byval functions belong to tailbody.go)
-// and, on non-Windows x86_64, uses at most 10 general-purpose argument
-// register slots.
+// non-runtime-hook, non-constant-time Mk function whose lowered tail signature
+// (abi.LowerTail) on this target has no byval parameter (byval functions belong
+// to tailbody.go) and, on non-Windows x86_64, uses at most 11 GP argument
+// register slots when stack probes are stripped (else 10).
 func (g *packGen) pnoneFuncEligible(fi int) bool {
 	if fi < 0 || fi >= len(g.u.Funcs) {
 		return false
@@ -280,27 +260,20 @@ func (g *packGen) pnoneFuncEligible(fi int) bool {
 	if fd, ok := it.Decl.(*types.FuncDecl); ok && fd.Sig.Variadic {
 		return false
 	}
-	b := f.Body
-	params := make([]types.TypeID, int(b.ParamCount))
-	for i := range params {
-		params[i] = b.Locals[i+1].Type
-	}
-	result := b.Locals[mir.ReturnLocal].Type
-	as := abi.Lower(g.tt, g.env.Layout, g.cfg.Target, params, len(params), false, result)
+	params, result := g.fnSignatureTypes(f)
+	as := abi.LowerTail(g.tt, g.env.Layout, g.cfg.Target, params, result)
 	for _, sl := range as.Params {
 		if sl.Kind == abi.Indirect && sl.Byval {
 			return false
 		}
 	}
 	// On non-Windows x86_64, preserve_nonecc assigns up to 12 GP argument
-	// registers (r12..r15, rdi, rsi, rdx, rcx, r8, r9, r11, rax). Leaving r11
-	// and rax free (at most 10 GP slots) avoids two LLVM 21 x86_64 System V
-	// defects: inline-asm stack probing hardcodes r11 as its scratch limit
-	// register without saving it (silently corrupting an 11th GP parameter on
-	// >16 KiB frames or >4 KiB stack realignments), and occupying all 8
-	// registers of GR64_TC (at >=12 GP slots) exhausts registers and crashes
-	// the register allocator on musttail dispatches.
-	if g.cfg.Target.Arch == types.ArchX64 && g.cfg.Target.OS != types.OSWindows && pnoneX64SysVGPRegs(as) > 10 {
+	// registers (r12..r15, rdi, rsi, rdx, rcx, r8, r9, r11, rax). Inline-asm
+	// stack probing hardcodes r11 without saving it, so clones keeping
+	// probe-stack cap at 10 GP slots; small static-frame clones (< 4096 bytes)
+	// strip probe-stack and unlock r11 (11 GP slots), while keeping rax free
+	// (< 12 GP slots) avoids LLVM 21 GR64_TC register-allocator exhaustion.
+	if g.cfg.Target.Arch == types.ArchX64 && g.cfg.Target.OS != types.OSWindows && pnoneX64SysVGPRegs(as) > g.pnoneX64SysVMaxGPRegs(fi) {
 		return false
 	}
 	return true
@@ -329,15 +302,15 @@ func pnoneX64SysVGPRegs(as abi.Sig) int {
 	return n
 }
 
-// candidateTable checks whether item is a module-private, non-section const
-// array or slice of eligible concrete Mk functions.
+// candidateTable checks whether item is an eligible non-section, non-global
+// const array or slice of eligible concrete Mk functions.
 func (g *packGen) candidateTable(item types.ItemID) *pnoneTable {
 	it := g.items.Get(item)
-	if it == nil || it.Kind != types.KindConst || it.Exported {
+	if it == nil || it.Kind != types.KindConst {
 		return nil
 	}
 	cd, ok := it.Decl.(*types.ConstDecl)
-	if !ok || !cd.HasValue || cd.Section != "" {
+	if !ok || !g.pnoneTableVisible(it, cd) {
 		return nil
 	}
 	cv := g.env.Consts().Get(cd.Value)
