@@ -82,6 +82,8 @@ Every user-visible change to Mk, newest first. The format follows [Keep a Change
 - Parallelized per-level MIR substitution in `internal/mono` across bounded `source.Guard`-wrapped worker goroutines with `.mki` edge prefetching while keeping literal canonicalization, requests, and pack ordering deterministic.
 - Added safe non-debug polymorphization (`internal/mono/poly.go`) sharing codegen bodies for generic instances differing only in phantom type parameters or identical-ABI non-carrier `&T` types where `TypeKey` and `if T is` are unused (`--debug` preserves distinct bodies).
 - Verified cross-workspace `std.*` pack object reuse in `MK_CACHE` for matching `(buildID, target, cpu, profile, flags)` and added `--lto=off` (`--lto=on|off`) on `mk build`, `mk run`, and `mk test` for single-pass `-O3` native release iteration without ThinLTO `thinLink`.
+- **Lock-free cross-thread heap reclaim (`std/rt`)**: Added per-page `xthread_free` atomic CAS freelists with 2-bit delay tags and global delayed-page reclamation so remote frees and magazine spills never acquire `HeapState.lock`, plus carrier idle/exit drain hooks (`std/task`) and multi-carrier stress tests.
+- **Sans-runtime C-ABI libraries (`runtime: "none"`)**: Added `pkg.Bin.runtime` supporting `"none"` for `"dynamic"` and `"static"` libraries—omitting `_mk_start`/`_mk_stop` and task runtime linkage, rejecting task/scheduler constructs (`E0202`), lazily initializing `RtState` + `Heap` for freestanding heap callers, and preserving `prekey`, `StdObj` reuse, and `--lto=off` compatibility.
 
 ## 0.8.0 (2026-11-30)
 
