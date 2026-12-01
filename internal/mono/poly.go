@@ -343,6 +343,9 @@ func (c *collector) buildPolyPlan(id types.ItemID) *itemPolyPlan {
 		blk := &gb.Blocks[bi]
 		for si := range blk.Stmts {
 			rv := &blk.Stmts[si].Rvalue
+			if rv.Kind == mir.RvRepeat || rv.Kind == mir.RvConstArg {
+				checkConst(rv.Len)
+			}
 			if rv.Kind == mir.RvFnRef {
 				for gi := rv.Fn.Args.Start; gi < rv.Fn.Args.End(); gi++ {
 					ga := gb.GenericArgs[gi]
@@ -627,6 +630,11 @@ func (c *collector) structBodyHash(b *mir.Body, refMap map[types.TypeID]string, 
 				h.Uvarint(uint64(rv.Item))
 				if rv.Kind == mir.RvFnRef {
 					hashFn(rv.Fn.Item, b.GenericArgs[rv.Fn.Args.Start:rv.Fn.Args.End()])
+				} else if rv.Kind == mir.RvRepeat || rv.Kind == mir.RvConstArg {
+					h.Uvarint(uint64(rv.Len.Kind))
+					h.Uvarint(uint64(rv.Len.Param))
+					h.Uvarint(uint64(rv.Len.Value))
+					h.Uvarint(uint64(rv.Len.Type))
 				}
 			case mir.StScopeEnd, mir.StJoin:
 				h.Uvarint(uint64(st.Local))

@@ -123,6 +123,7 @@ func PackFacts(u *Unit, p int, env Env, cfg Config, h *source.Hasher) bool {
 		h.Bool(f.Local)
 		h.Bool(u.tailItems()[f.Item]) // split by tailbody.go: another pack's become reaches it
 		h.Bool(ag.internalABI(fi))    // its own lowering, which other packs' consts and fn values move
+		ag.hashSharedPtrFacts(fi, h)  // pointee bounds intersected across Alias siblings (sig.go)
 		h.Bool(ag.wrappedMain(f))     // whether RootModule.Main is wrapped by Config.Main
 		h.Bool(sc != nil && sc.outside[f.Item])
 		h.Bool(sg != nil && sg.smallFn(fi))
@@ -158,6 +159,7 @@ func PackFacts(u *Unit, p int, env Env, cfg Config, h *source.Hasher) bool {
 					// which reads its tailItems bit: a `become` in
 					// another pack's body changes it.
 					h.Bool(dg.g.internalABI(j))
+					dg.g.hashSharedPtrFacts(j, h)
 				}
 			}
 			if sc != nil && isCall(t) && t.Callee.Kind == mir.CallDirect {
@@ -201,6 +203,7 @@ func PackFacts(u *Unit, p int, env Env, cfg Config, h *source.Hasher) bool {
 			h.Bool(cf.Spawned)
 			h.Bool(cf.Local)
 			h.Bool(ag.internalABI(fi))
+			ag.hashSharedPtrFacts(fi, h)
 			h.Uvarint(tailForwards(cf.Body))
 		} else {
 			h.Bool(false)

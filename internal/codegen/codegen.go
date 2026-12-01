@@ -227,6 +227,10 @@ type Unit struct {
 	// valueFns), memoized under idxMu; valsN is len(Funcs)+1 once set.
 	vals  map[int]bool
 	valsN int
+	// aliases maps each canonical shared Funcs index to sibling indices with
+	// Alias == fi+1 (sig.go), memoized under idxMu; aliasesN is len(Funcs)+1.
+	aliases  [][]int
+	aliasesN int
 }
 
 // index is u's shared exact index: built on the first call,

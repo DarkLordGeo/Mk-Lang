@@ -334,7 +334,9 @@ func (fe *fnEmit) emitAggregate(dst mir.Place, dt types.TypeID, dr *repr, rv *mi
 		}
 	case mir.AggSome:
 		l := g.layout(dt)
-		setTag(1)
+		if !l.Tag.Niche {
+			setTag(1)
+		}
 		putFields(l.Variants[1].Fields)
 	case mir.AggNone:
 		fe.zeroBytes(RBP, -bufOff, dr.size)
