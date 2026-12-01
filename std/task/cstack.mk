@@ -40,9 +40,12 @@ export SystemStack(): *SysStack {
         }
         h := HeaderOf(t)
         (*h).in_c = 1
+        // Edge: published before entering the C extern so MonitorMain sees c is blocked.
+        (*c).in_extern.Store(1)
         // A plain add on the carrier's own record (the task runs on c's
         // thread): no atomic on the C-call path.
         (*c).extern_calls += 1
+        MonitorEnsure()
         return raw.Of(&(*c).sys_stack)
     }
 }
@@ -57,9 +60,13 @@ export SystemStackDone() {
     if !raw.IsNull(h) {
         unsafe "the running task's header, and its carrier's record, which only this thread writes" {
             (*h).in_c = 0
-            if Target.os == Os.Windows {
-                c := (*TaskOf(h)).carrier
-                (*c).sys_ctx[2] = (*c).sys_stack.tib[1]
+            c := (*TaskOf(h)).carrier
+            if !raw.IsNull(c) {
+                // Edge: Release (order 2) pairs with SystemStack's Store and MonitorMain's Load.
+                (*c).in_extern.StoreOrd(0, 2)
+                if Target.os == Os.Windows {
+                    (*c).sys_ctx[2] = (*c).sys_stack.tib[1]
+                }
             }
         }
     }

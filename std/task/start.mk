@@ -125,7 +125,7 @@ TaskInit(boot: *Boot) {
         }
         // MK_TEST_POOL only outside release builds.
         test_pool := if rt.DevBuild() { EnvInt(sp, "MK_TEST_POOL") } else { -1 }
-        if !PoolInit(st, test_pool) {
+        if !PoolInit(st, test_pool) || !sys.SemInit(mut (*st).mon_sem) {
             rt.Fatal("cannot start the event loop")
         }
         c := raw.Offset((*st).carriers, 0)

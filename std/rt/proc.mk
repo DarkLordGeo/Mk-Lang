@@ -718,6 +718,25 @@ export TermWait(io: Io, h: uint): core.IoResult {
     return Run(io, mut a)
 }
 
+/// ReadyHandle waits on the task poller until runtime handle h becomes ready
+/// for events (core.IoReadyRead / core.IoReadyWrite), without consuming data.
+/// O(1) besides the wait; allocates nothing.
+export ReadyHandle(io: Io, h: uint, events: u32): core.IoResult {
+    var a := CallOf(core.IoOpReady, core.IoRouteReady, h, ReadyJob)
+    a.w.a = i64(events)
+    return Run(io, mut a)
+}
+
+/// ReadyFd waits on the task poller until raw OS file descriptor fd becomes
+/// ready for events (core.IoReadyRead / core.IoReadyWrite) on Linux/macOS,
+/// without consuming data. O(1) besides the wait; allocates nothing.
+export ReadyFd(io: Io, fd: uint, events: u32): core.IoResult {
+    var a := CallOf(core.IoOpReady, core.IoRouteReady, 0, ReadyJob)
+    a.os = fd
+    a.w.a = i64(events)
+    return Run(io, mut a)
+}
+
 TermReadJob(a: *core.IoCallArgs) {
     unsafe "a is the call's live record; os is its live handle's" {
         Set(a, sys.TermRecords((*a).os, Out(a)))

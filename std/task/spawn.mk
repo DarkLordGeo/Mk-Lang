@@ -332,7 +332,7 @@ Start1(t: *Task, h: *rt.SlotHeader, top: uint, entry: fn(*u8)) {
             _ = PinReadyOf(c, t)
             return
         }
-        if !raw.IsNull(cur) && !raw.IsNull((*cur).pin) {
+        if !raw.IsNull(cur) && (!raw.IsNull((*cur).pin) || OnStandIn((*cur).carrier)) {
             ReadyOn(raw.Null[Carrier](), t)
             return
         }

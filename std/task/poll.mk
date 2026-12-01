@@ -86,7 +86,8 @@ AwaitIn(t: *Task, op: *sys.Op, cancellable: bool): core.SysErr {
         // Edge: raised before the submission, so a PollNow that could reap this
         // completion sees npending > 0; the count orders nothing else.
         _ = (*TS()).npending.Add(1)
-        if sys.PollSubmit(op) {
+        var submitted := sys.PollSubmit(op)
+        if submitted {
             // The completion may be reaped on another carrier before
             // this task has switched out; ParkUntil's handshake readies it
             // exactly once either way.
@@ -121,6 +122,10 @@ AwaitIn(t: *Task, op: *sys.Op, cancellable: bool): core.SysErr {
         (*t).op = raw.Null[sys.Op]()
         if (*op).res.err == core.SysErr.Canceled {
             return core.SysErr.Canceled
+        }
+        if !submitted && CoopPollHit(t) {
+            MarkParked(t)
+            SwitchOut(t, AfterYield, raw.Null[raw.Atomic[u32]]())
         }
     }
     return core.SysErr.None

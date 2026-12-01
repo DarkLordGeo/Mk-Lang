@@ -8,6 +8,7 @@
 
 import std.raw
 import std.rt
+import std.sys
 
 /// CarriersInUse is the number of carriers this process runs (MK_CARRIERS,
 /// or the processor count); 1 before std.task starts, and in a
@@ -64,4 +65,43 @@ export YieldTask(n: int): bool {
         _ = SleepFor(10_000 << Trunc[i64](shift), false)
     }
     return true
+}
+
+/// YieldIfNeeded checks whether the calling task's carrier has a pending
+/// cooperative yield request, waiting runnable tasks, a due timer, or pending
+/// poller I/O with no idle carrier. When true is returned, the caller should
+/// yield cleanly; when false, the carrier's cooperative op budget is refreshed.
+/// O(1) besides any timer/runq check; allocates nothing.
+export YieldIfNeeded(): bool {
+    t := Current()
+    if raw.IsNull(t) {
+        return false
+    }
+    unsafe "the running task and its carrier" {
+        c := (*t).carrier
+        if raw.IsNull(c) {
+            return false
+        }
+        return CoopCheck(c)
+    }
+}
+
+/// OpCancelWord returns the address of op's atomic cancel word. Internal to
+/// std (runtime.BlockingStop). O(1); allocates nothing.
+export OpCancelWord(op: *sys.Op): uint {
+    unsafe "op lives until its Blocking job returns" {
+        return raw.Addr(raw.Of(&(*op).cancel))
+    }
+}
+
+/// StopFired reports whether the cancel word at word is non-zero; false when
+/// word is 0. Internal to std (runtime.Stop.Stopped). O(1); allocates nothing.
+export StopFired(word: uint): bool {
+    if word == 0 {
+        return false
+    }
+    unsafe "word is the address of a live BlockingStop op's atomic cancel word" {
+        // Edge: pairs with CancelJob's store of 1 into op.cancel.
+        return (*raw.FromAddr[raw.Atomic[u32]](word)).Load() != 0
+    }
 }

@@ -619,10 +619,10 @@ IsExecutable(c: *u8, n: int): bool {
 }
 
 /// PollRelease releases what a submission of op keeps past its completion:
-/// nothing on macOS (a kqueue registration is one-shot and gone by the
-/// completion). Windows releases a registered wait and its event here.
+/// removes any temporary kqueue registration made for an external OpReady fd.
 /// O(1); allocates nothing.
 export PollRelease(op: *Op) {
+    KqRelease(op)
 }
 
 /// ProcKill sends SIGKILL to the child whose pid is h (kill(2)). A child

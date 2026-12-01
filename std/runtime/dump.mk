@@ -9,7 +9,8 @@
 
 import std.sys
 
-/// This target cannot write a dump: only Windows can.
+/// The target or Io does not support the operation (WriteDump outside Windows,
+/// or Ready outside Linux/macOS native I/O).
 export error Unsupported
 /// The OS refused, with its code (GetLastError on Windows).
 export error OsError(code: i64)

@@ -14,13 +14,14 @@ import std.runtime
 - [The main pieces](#the-main-pieces)
 - [Carriers, tasks and stacks](#carriers-tasks-and-stacks)
 - [Blocking foreign calls](#blocking-foreign-calls)
+- [Poller readiness](#poller-readiness)
 - [Wakers](#wakers)
 - [Threads of their own](#threads-of-their-own)
 - [Calls from C](#calls-from-c)
 - [Fault filters](#fault-filters)
 - [Panics](#panics)
 - [A foreign Io](#a-foreign-io)
-- [Examples](#examples): [runtime facts](#runtime-facts), [run a blocking call](#run-a-blocking-call), [a thread of its own](#a-thread-of-its-own), [resume from a fault](#resume-from-a-fault), [write a crash dump](#write-a-crash-dump)
+- [Examples](#examples): [runtime facts](#runtime-facts), [run a blocking call](#run-a-blocking-call), [cooperative yields and stoppable blocking calls](#cooperative-yields-and-stoppable-blocking-calls), [a thread of its own](#a-thread-of-its-own), [resume from a fault](#resume-from-a-fault), [write a crash dump](#write-a-crash-dump)
 - [API](#api)
 
 ## The main pieces
@@ -29,9 +30,11 @@ import std.runtime
 |---|---|
 | Count processors and carrier threads | `Processors`, `Carriers` |
 | Check the stack before recursing deeper | `StackBounds`, `StackRemaining` |
+| Yield cooperatively when sibling work or timers wait | `YieldIfNeeded` |
 | Read the CPU's cycle counter | `Cycles` |
 | Hint branch prediction and cold paths | `Likely`, `Unlikely`, `Cold` |
-| Run a C call that blocks its thread | `Blocking` |
+| Run a C call that blocks its thread | `Blocking`, or `BlockingStop` with `Stop.Stopped` |
+| Wait on a raw fd's poller readiness (Linux/macOS) | `Ready`, `ReadyRead`, `ReadyWrite` |
 | Wake a task from any thread | `Waker`: `New`, `Wait`, `Wake` |
 | Run code on one OS thread | `Dedicated`, or `Thread` and `Joined.Join` |
 | Get the current task's `Io` from C-called code | `TaskIo` |
@@ -46,7 +49,9 @@ Everything here is safe except `AddFaultFilter`, `ForeignIo` and `ForeignContext
 
 Mk code runs as tasks on a pool of carrier threads. `Carriers` is the number of carriers: the `MK_CARRIERS` environment variable when set, a library's start option, or else `Processors`, the processor count the OS reports for this process.
 
-`MK_CARRIERS` is from 1 to 256, and a larger value counts as 256. Unset or below 1, there is one carrier per logical processor. A carrier runs one task until that task waits, and never preempts it. So with one carrier, a task that spins waiting for another never lets it run.
+`MK_CARRIERS` is from 1 to 256, and a larger value counts as 256. Unset or below 1, there is one carrier per logical processor. A carrier runs one task until that task waits or yields, and never preempts it mid-instruction. Non-parking operations that run on `Io` — non-blocking channel sends and receives (`Chan.Send`, `Chan.Recv`), immediately ready socket or poller I/O, and `YieldIfNeeded(io)` — draw from a per-carrier cooperative budget (32 operations) and check whether a cooperative yield was flagged, a runnable sibling task sits on a local or global queue, a timer is due, or poller completions wait with no idle carrier (including under `MK_CARRIERS=1` and `Dedicated`), switching out cleanly when sibling work is ready. Tight compute loops can call `YieldIfNeeded(io)` directly without adding idle switches when nothing is waiting.
+
+A lightweight stuck-carrier monitor starts lazily when user tasks make synchronous C `extern` calls on a carrier's system stack. While carriers or timers are active, it checks whether a carrier stays stalled inside one task slice past a short threshold while runnable work, due timers, or pending I/O wait: it flags cooperative yield on long non-extern slices and wakes an idle carrier, starts an unstarted carrier, or spawns a temporary stand-in carrier if every started shared carrier is blocked inside C `extern` code.
 
 Tasks move between carriers, so there is no thread-local storage: the runtime finds the current task from the stack pointer. Pass a program's context to the code that needs it, as `sys` is passed.
 
@@ -54,12 +59,17 @@ Tasks move between carriers, so there is no thread-local storage: the runtime fi
 
 ## Blocking foreign calls
 
-A carrier that sits in a blocking C call cannot run other tasks. `Blocking(io, state, f)` runs `f(state)` on the runtime's blocking pool instead, off the carriers, and returns its result.
+A carrier that sits in a blocking C call cannot run other tasks. `Blocking(io, state, f)` runs `f(state)` on the runtime's blocking pool instead, off the carriers, and returns its result. For a cooperative C or foreign loop that can check for cancellation, `BlockingStop(io, f)` passes `&Stop` instead of taking `state` by value.
 
-- A cancel that reaches the job while it waits in the pool's queue takes it out unrun. `Blocking` then fails with `Canceled` and the caller still owns `state`, as a failed `Chan.Send` leaves the value with the sender.
-- Once `f` has started, it runs to its end and its result is returned, cancelled or not. A blocking foreign call cannot be stopped from outside, so this is the one wait in Mk that a deadline cannot cut.
-- Off a task, or with an `Io` that is not the runtime's own (a `Sim`'s), `f` runs on the calling thread.
-- The pool is shared with std's own blocking work, such as file system calls: 64 threads, plus threads for long waits, at most 1,024 in all.
+- A cancel that reaches the job while it waits in the pool's queue takes it out unrun. Both `Blocking` and `BlockingStop` then fail with `Canceled` (with `Blocking`, the caller still owns `state`, as a failed `Chan.Send` leaves the value with the sender).
+- Once `f` has started in `Blocking`, it runs to its end uncancellably and its result is returned, cancelled or not.
+- Once `f(&stop)` has started in `BlockingStop`, a cancel or deadline expiry sets `stop.Stopped()` to `true` and interrupts the pool thread, so cooperative foreign code can wind down and return its result cleanly.
+- Off a task, or with an `Io` that is not the runtime's own (a `Sim`'s), `f` runs on the calling thread (`stop.Stopped()` stays `false` in `BlockingStop`).
+- The pool is shared with std's own blocking work, such as file system calls: 64 threads, plus threads for long waits, at most 1,024 in all, each running on an 8 MiB stack.
+
+## Poller readiness
+
+`Ready(io, fd, events)` waits on the task poller (`io_uring` / `epoll` on Linux, `kqueue` on macOS) until the raw file descriptor `fd` is ready for any bit in `events` (`ReadyRead`, `ReadyWrite`, or `ReadyRead | ReadyWrite`), returning the ready bitmask, `Canceled` if `io`'s scope is cancelled, or `OsError` if the kernel refuses `fd`. External descriptors not permanently attached to the poller are registered temporarily for the wait and removed when it ends. On Windows and under non-native `Io` (`Sim`, `ForeignIo`), `Ready` fails with `Unsupported`.
 
 ## Wakers
 
@@ -253,6 +263,61 @@ lookup 2 cancelled: true
 ```
 
 - `f` is a plain function of the state: pass everything it needs in `state`, and get everything back in its result.
+
+### Cooperative yields and stoppable blocking calls
+
+```mk
+// verdict: ok
+import std.atomic
+import std.runtime
+import std.time
+
+// LoopStop runs on the blocking pool until stop.Stopped() turns true.
+LoopStop(stop: &runtime.Stop): int {
+    var ticks := 0
+    for !stop.Stopped() {
+        ticks += 1
+    }
+    return ticks
+}
+
+// ComputeYield yields only when sibling work or a timer is due.
+ComputeYield(io: Io, done: &atomic.Atomic[u32]) {
+    for done.Load(atomic.SeqCst) == 0 {
+        runtime.YieldIfNeeded(io) else {
+            return
+        }
+    }
+}
+
+SignalDone(io: Io, done: &atomic.Atomic[u32]) {
+    io.Sleep(time.Millis(10)) else {}
+    done.Store(1, atomic.SeqCst)
+}
+
+export Main(sys: &System): Canceled|WriteError!void {
+    done := atomic.Atomic[u32].New(0)
+    d := runtime.Dedicated(sys.io)
+    scope sc := d.Scope() {
+        sc.go ComputeYield(d, &done)
+        sc.go SignalDone(d, &done)
+    }
+    var ticks := 0
+    scope sd := sys.io.Scope() {
+        sd.CancelAfter(time.Millis(15))
+        ticks = runtime.BlockingStop(sys.io, LoopStop) else {
+            0
+        }
+    }
+    _ = runtime.Ready(sys.io, 0, runtime.ReadyRead) else {}
+    try sys.Print("yielded and stopped: {ok}\n", (ok: done.Load(atomic.SeqCst) == 1 && ticks >= 0))
+}
+```
+
+```text
+$ mk run coop.mk
+yielded and stopped: true
+```
 
 ### A thread of its own
 
@@ -456,7 +521,27 @@ a deadline cannot cut.
 
 Off a task, or on an Io that is not the runtime's own (a Sim's), f runs
 on the calling thread. The pool is shared with std's own blocking work:
-64 threads plus the wait jobs, 1,024 threads in all. O(1) besides f:
+64 threads plus the wait jobs, 1,024 threads in all, each on an 8 MiB
+stack. O(1) besides f: one queue append and one park; allocates nothing on
+the heap.
+
+### `BlockingStop`
+
+```
+export BlockingStop[T: Send](io: Io, f: fn(&Stop): T): Canceled!T from io
+```
+
+- Errors: Canceled
+
+Runs f(&stop) on the blocking pool, off the carriers, and returns its
+result. Unlike Blocking, while f runs on the pool, stop.Stopped() turns true
+and the pool thread is interrupted if io's scope is cancelled or expires,
+letting cooperative foreign code finish early and return.
+
+Fails with Canceled when io's scope is cancelled before f runs (at entry or
+while queued). Once f starts, it runs to completion and returns its result.
+Off a task or on a non-native Io, f runs on the calling thread with a Stop
+whose Stopped() is false. The pool threads use 8 MiB stacks. O(1) besides f:
 one queue append and one park; allocates nothing on the heap.
 
 ### `Carriers`
@@ -988,6 +1073,39 @@ export Processors(): int
 The number of processors the OS reports this process may run on. O(1)
 after the first call's system call; allocates nothing.
 
+### `Ready`
+
+```
+export Ready(io: Io, fd: uint, events: u32): Canceled|Error!u32
+```
+
+- Errors: Canceled|Error (Canceled, OsError(code: i64), Unsupported)
+
+Waits on the task poller (Linux io_uring/epoll, macOS kqueue) until the OS
+file descriptor fd is ready for any event in events (ReadyRead, ReadyWrite,
+or ReadyRead | ReadyWrite), consuming no data. Returns the ready event bits.
+
+Fails with Canceled when io's scope is cancelled before or during the wait,
+Unsupported on Windows/Nutshell, on a non-native Io, or for an unsupported
+event mask or descriptor, and OsError on OS failure. Off a task stack,
+waiting is panic 16. O(1) system calls besides the wait; allocates nothing.
+
+### `ReadyRead`
+
+```
+export const ReadyRead: u32
+```
+
+Event bit for runtime.Ready: fd is readable (or at end of stream / error).
+
+### `ReadyWrite`
+
+```
+export const ReadyWrite: u32
+```
+
+Event bit for runtime.Ready: fd is writable (or in error).
+
 ### `RegCount`
 
 ```
@@ -1025,6 +1143,25 @@ stack pointer less StackBounds' lo, or 0 when the stack is at or past
 it or has no known bounds. It is a handful of instructions on a task,
 so an interpreter may call it on every call and fail with its own error
 before the guard page. O(1); allocates nothing.
+
+### `Stop`
+
+```
+export struct Stop
+```
+
+A stop token passed to BlockingStop's callback f so a long-running
+foreign or blocking loop can observe cancellation or deadline expiry.
+
+### `Stop.Stopped`
+
+```
+export Stop.Stopped(&self): bool
+```
+
+Reports whether the enclosing BlockingStop call's scope was cancelled or
+expired. Safe to call from the pool thread running f. O(1): one atomic
+load; allocates nothing.
 
 ### `SysErr`
 
@@ -1100,7 +1237,8 @@ inline to `llvm.expect.i1`; no-op at compile time. O(1); allocates nothing.
 export error Unsupported
 ```
 
-This target cannot write a dump: only Windows can.
+The target or Io does not support the operation (WriteDump outside Windows,
+or Ready outside Linux/macOS native I/O).
 
 ### `Waker`
 
@@ -1163,5 +1301,20 @@ Fails with Unsupported on every target but Windows, and on Windows
 when dbghelp.dll cannot be loaded; with OsError and the OS's code when
 the file cannot be written. O(the process's threads and modules);
 allocates nothing of its own.
+
+### `YieldIfNeeded`
+
+```
+export YieldIfNeeded(io: Io): Canceled!void
+```
+
+- Errors: Canceled
+
+Yields the calling task to the scheduler if its carrier's cooperative-yield
+flag is set, runnable sibling tasks are waiting, a timer is due, or poller
+work waits with no idle carrier. Fails with Canceled when io's scope is
+cancelled. Off a task stack or on a non-native Io it checks cancellation
+and returns without switching. O(1) when no yield is needed; allocates
+nothing.
 
 <!-- api:end -->

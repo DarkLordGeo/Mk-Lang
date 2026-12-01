@@ -827,3 +827,245 @@ test "Runtime a NoCancel copy of a Thread's Io spawns on the Thread's carrier" (
     Assert(ThrBad.Load(atomic.SeqCst) == 0)
     Assert(ThrSum.Load(atomic.SeqCst) == 28)
 }
+
+// CoopTicker flips done after sleeping 10 ms so a yielding loop stops.
+CoopTicker(io: Io, done: &atomic.Atomic[u32]) {
+    io.Sleep(core.DurationOf(10_000_000)) else {}
+    done.Store(1, atomic.SeqCst)
+}
+
+// YieldSpinTask loops calling YieldIfNeeded until done becomes 1.
+YieldSpinTask(io: Io, done: &atomic.Atomic[u32], yields: &atomic.Atomic[i64]) {
+    for done.Load(atomic.SeqCst) == 0 {
+        YieldIfNeeded(io) else {
+            return
+        }
+        _ = yields.FetchAdd(1, atomic.Relaxed)
+    }
+}
+
+test "Runtime YieldIfNeeded yields to sibling tasks and due timers on shared and Dedicated carriers" (sys: &System) {
+    // Shared (covers MK_CARRIERS=1 too).
+    done := atomic.Atomic[u32].New(0)
+    yields := atomic.Atomic[i64].New(0)
+    scope s := sys.io.Scope() {
+        s.go CoopTicker(sys.io, &done)
+        s.go YieldSpinTask(sys.io, &done, &yields)
+    }
+    Assert(done.Load(atomic.SeqCst) == 1)
+    // Dedicated (always a single carrier).
+    done.Store(0, atomic.SeqCst)
+    d := Dedicated(sys.io)
+    scope ds := d.Scope() {
+        ds.go CoopTicker(d, &done)
+        ds.go YieldSpinTask(d, &done, &yields)
+    }
+    Assert(done.Load(atomic.SeqCst) == 1)
+    // Cancelled scope fails Canceled.
+    var canceled := false
+    scope sc := sys.io.Scope() {
+        sc.Cancel()
+        YieldIfNeeded(sys.io) else {
+            canceled = true
+        }
+    }
+    Assert(canceled)
+}
+
+// ChanHog continuously performs non-parking buffered Send + Recv until stop == 1.
+ChanHog(io: Io, h: &Heap, stop: &atomic.Atomic[u32], iters: &atomic.Atomic[i64]) {
+    a := h.Alloc()
+    ch := core.Chan[int].New(a, 8) else {
+        Assert(false)
+        return
+    }
+    for stop.Load(atomic.SeqCst) == 0 {
+        ch.Send(io, 1) else {
+            break
+        }
+        _ = ch.Recv(io) else {
+            break
+        }
+        _ = iters.FetchAdd(1, atomic.Relaxed)
+    }
+    ch.Close()
+    ch.Free(a)
+}
+
+test "Runtime cooperative yield budget prevents buffered Chan starvation of sibling timers on Dedicated and shared carriers" (sys: &System) {
+    // Dedicated guarantees one carrier even when MK_CARRIERS > 1.
+    d := Dedicated(sys.io)
+    stop := atomic.Atomic[u32].New(0)
+    iters := atomic.Atomic[i64].New(0)
+    scope ds := d.Scope() {
+        ds.go ChanHog(d, sys.heap, &stop, &iters)
+        ds.go CoopTicker(d, &stop)
+    }
+    Assert(stop.Load(atomic.SeqCst) == 1)
+    Assert(iters.Load(atomic.SeqCst) > 0)
+    // Shared carriers as well.
+    stop.Store(0, atomic.SeqCst)
+    iters.Store(0, atomic.SeqCst)
+    scope ss := sys.io.Scope() {
+        ss.go ChanHog(sys.io, sys.heap, &stop, &iters)
+        ss.go CoopTicker(sys.io, &stop)
+    }
+    Assert(stop.Load(atomic.SeqCst) == 1)
+    Assert(iters.Load(atomic.SeqCst) > 0)
+}
+
+// PoolDeep2M recurses > 2 MiB on the pool stack (> old 1 MiB limit, < 8 MiB).
+PoolDeep2M(n: int): int {
+    if n <= 0 {
+        return 1
+    }
+    var frame: [16 << 10]u8 = [0; 16 << 10]
+    frame[n % (16 << 10)] = Trunc[u8](n)
+    return PoolDeep2M(n - 1) + int(frame[n % (16 << 10)]) - (n & 255)
+}
+
+PoolDeepBlocking(x: int): int {
+    return PoolDeep2M(160) + x
+}
+
+PoolDeepStop(stop: &Stop): int {
+    _ = stop.Stopped()
+    return PoolDeep2M(160)
+}
+
+PoolDeepTask(io: Io, ok: &atomic.Atomic[u32]) {
+    b := Blocking(io, 7, PoolDeepBlocking) else {
+        return
+    }
+    s := BlockingStop(io, PoolDeepStop) else {
+        return
+    }
+    if b == 8 && s == 1 {
+        ok.Store(1, atomic.SeqCst)
+    }
+}
+
+test "Runtime Blocking and BlockingStop run on 8 MiB blocking pool stacks" (sys: &System) {
+    // Run inside a spawned 1 MiB task so a >2.5 MiB frame would fault on the task stack.
+    ok := atomic.Atomic[u32].New(0)
+    scope s := sys.io.Scope() {
+        s.go PoolDeepTask(sys.io, &ok)
+    }
+    Assert(ok.Load(atomic.SeqCst) == 1)
+}
+
+var StopStarted: atomic.Atomic[u32] = atomic.Atomic[u32].New(0)
+var StopSawStopped: atomic.Atomic[u32] = atomic.Atomic[u32].New(0)
+var StopRan: atomic.Atomic[u32] = atomic.Atomic[u32].New(0)
+
+StopWaitBody(stop: &Stop): int {
+    _ = StopRan.FetchAdd(1, atomic.SeqCst)
+    StopStarted.Store(1, atomic.SeqCst)
+    for !stop.Stopped() {
+        sys.SleepNanos(1_000_000)
+    }
+    StopSawStopped.Store(1, atomic.SeqCst)
+    return 77
+}
+
+test "Runtime BlockingStop observes scope cancel and deadline expiry via Stop.Stopped, and cancelled entry fails Canceled" (sys: &System) {
+    // 1. Pre-cancelled scope: Canceled before callback runs.
+    StopRan.Store(0, atomic.SeqCst)
+    var canceled := false
+    scope sc := sys.io.Scope() {
+        sc.Cancel()
+        _ = BlockingStop(sys.io, StopWaitBody) else {
+            canceled = true
+        }
+    }
+    Assert(canceled && StopRan.Load(atomic.SeqCst) == 0)
+    // 2. Scope deadline expiry flips Stop.Stopped() true while f runs.
+    StopStarted.Store(0, atomic.SeqCst)
+    StopSawStopped.Store(0, atomic.SeqCst)
+    if core.IsNative(sys.io) {
+        var got := 0
+        scope sd := sys.io.Scope() {
+            sd.CancelAfter(core.DurationOf(20_000_000))
+            got = BlockingStop(sys.io, StopWaitBody) else {
+                0
+            }
+        }
+        Assert(got == 77 && StopSawStopped.Load(atomic.SeqCst) == 1)
+    }
+}
+
+PipeWriteLater(io: Io, wh: uint) {
+    io.Sleep(core.DurationOf(15_000_000)) else {}
+    var b: [1]u8 = [0x41]
+    _ = core.IoWrite(io, wh, b[..], -1)
+}
+
+PipeMake(): sys.OsResult {
+    return sys.Pipe()
+}
+
+test "Runtime Ready waits on readiness on Linux/macOS and fails Unsupported on Windows or non-native Io" (env: &System) {
+    if !core.IsNative(env.io) || Target.os == core.Os.Windows {
+        var unsup := false
+        _ = Ready(env.io, 0, ReadyRead) else e {
+            match e {
+                Unsupported { unsup = true }
+                Canceled {}
+                OsError(code: _) {}
+            }
+        }
+        Assert(unsup)
+        return
+    }
+    if Target.os != core.Os.Linux && Target.os != core.Os.Macos {
+        return
+    }
+    p := PipeMake()
+    Assert(p.err == core.SysErr.None)
+    rfd := Trunc[uint](p.value)
+    wfd := Trunc[uint](p.os)
+    // Unattached pipe write end is immediately writable.
+    ev_w := Ready(env.io, wfd, ReadyWrite) else {
+        Assert(false)
+        0
+    }
+    Assert((ev_w & ReadyWrite) != 0)
+    // Empty pipe read end times out with Canceled.
+    var canceled := false
+    scope sc := env.io.Scope() {
+        sc.CancelAfter(core.DurationOf(25_000_000))
+        _ = Ready(env.io, rfd, ReadyRead) else e {
+            match e {
+                Canceled { canceled = true }
+                Unsupported {}
+                OsError(code: _) {}
+            }
+        }
+    }
+    Assert(canceled)
+    // Wrap write end with a runtime handle so a sibling task writes a byte.
+    wh := rt.NewHandle(wfd, false)
+    rh := rt.NewHandle(rfd, false)
+    scope s := env.io.Scope() {
+        s.go PipeWriteLater(env.io, wh)
+        ev_r := Ready(env.io, rfd, ReadyRead | ReadyWrite) else {
+            Assert(false)
+            0
+        }
+        Assert((ev_r & ReadyRead) != 0)
+    }
+    var buf: [1]u8 = [0]
+    _ = core.IoRead(env.io, rh, mut buf[..], -1)
+    rt.Abandon(rh)
+    rt.Abandon(wh)
+    // Bad fd fails with OsError.
+    var oserr := false
+    _ = Ready(env.io, 999_999, ReadyRead) else e {
+        match e {
+            OsError(code: _) { oserr = true }
+            Canceled {}
+            Unsupported {}
+        }
+    }
+    Assert(oserr)
+}

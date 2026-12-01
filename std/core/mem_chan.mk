@@ -485,3 +485,30 @@ SelCellPut(c: *SelCell, x: SelCell) {
         raw.Write(c, x)
     }
 }
+
+// ChanCoopHit updates the current carrier's cooperative op budget and returns
+// true when the budget expired or its cooperative-yield flag is set.
+ChanCoopHit(): bool {
+    var here: u64 = 0
+    t := CoopTaskAddr(u64(raw.Addr(raw.Of(&here))))
+    if t == 0 {
+        return false
+    }
+    unsafe "t is a valid Task on this stack slot; CoopInit published carrier, budget and yield offsets" {
+        c := raw.Read(raw.FromAddr[u64](Trunc[uint](t + CoopCarrierOff())))
+        if c == 0 {
+            return false
+        }
+        if (*raw.FromAddr[raw.Atomic[u32]](Trunc[uint](c + CoopYieldOff()))).Load() != 0 {
+            return true
+        }
+        bp := raw.FromAddr[u32](Trunc[uint](c + CoopBudgetOff()))
+        b := raw.Read(bp)
+        if b <= 1 {
+            raw.Write(bp, 0)
+            return true
+        }
+        raw.Write(bp, b - 1)
+        return false
+    }
+}

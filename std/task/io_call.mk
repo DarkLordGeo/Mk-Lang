@@ -41,6 +41,10 @@ CallJob(op: *sys.Op) {
 /// not 0, is a live runtime handle, whose OS handle the job finds in a.os.
 /// O(1) besides the job; allocates nothing.
 NativeCall(io: Io, a: *core.IoCallArgs): core.IoResult {
+    if raw.IsNull(a) {
+        CoopCheckFromTask()
+        return NoErr(0)
+    }
     unsafe "a is the caller's record, live until this returns; a.h is a live runtime handle" {
         if (*a).h != 0 {
             (*a).os = (*rt.Rec((*a).h)).os
@@ -82,7 +86,11 @@ NativeCall(io: Io, a: *core.IoCallArgs): core.IoResult {
             }
             // A readiness wait on the poller (sys.OpReady): it holds no
             // thread, and a cancel ends it through PollCancel.
+            if (*a).w.a != 0 && Target.os != Os.Linux && Target.os != Os.Macos {
+                return ErrOf(core.SysErr.Unsupported)
+            }
             var w := sys.NewOp(sys.OpReady, (*a).os)
+            w.len = Trunc[int]((*a).w.a)
             r := OnPoller(io, mut w)
             sys.PollRelease(raw.OfMut(mut w))
             return r

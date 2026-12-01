@@ -154,6 +154,18 @@ struct TaskState {
     nexited: raw.Atomic[u32]
     pexited: raw.Atomic[u32]
     cthr: [256]u64
+    // Lightweight stuck-carrier monitor and stand-in carriers (monitor.mk).
+    mon_sem: sys.Sem
+    mon_started: raw.Atomic[u32]
+    mon_sleep: raw.Atomic[u32]
+    mon_stop: raw.Atomic[u32]
+    mon_exited: raw.Atomic[u32]
+    mon_thr: raw.Atomic[i64]
+    stand_in_lock: raw.Atomic[u32]
+    stand_in_live: raw.Atomic[u32]
+    stand_in_slot: [16]u32
+    stand_in_thr: [16]i64
+    stand_in_done: [16]raw.Atomic[u32]
 }
 
 struct TaskWords {
@@ -240,10 +252,18 @@ ReadySched(c: *Carrier, t: *Task) {
 // global queue, as off any carrier: a pinned carrier never holds a shared
 // task.
 Shared(c: *Carrier): *Carrier {
-    if OnPinned(c) {
+    if OnPinned(c) || OnStandIn(c) {
         return raw.Null[Carrier]()
     }
     return c
+}
+
+// OnStandIn reports whether c is a temporary stand-in carrier started by the
+// stuck-carrier monitor.
+OnStandIn(c: *Carrier): bool {
+    unsafe "c is this thread's carrier or null" {
+        return !raw.IsNull(c) && (*c).stand_in != 0
+    }
 }
 
 // OnPinned is whether c is a pinned carrier (its home set). Plain read:
@@ -278,6 +298,10 @@ ReadyPut(c: *Carrier, t: *Task): bool {
         }
         if raw.IsNull(c) {
             GlobalPush(t)
+            // Edge: single-carrier mode flag and cooperative yield hint.
+            if (*TS()).want.Load() == 1 {
+                (*C0()).coop_yield.Store(1)
+            }
             return true
         }
         // Edge: the swap publishes t to thieves (StealNext) and takes the
@@ -285,6 +309,10 @@ ReadyPut(c: *Carrier, t: *Task): bool {
         old := (*c).runnext.Swap(AddrOf(t))
         if old != 0 {
             PushLocal(c, TaskAt(old))
+            // Edge: none needed; single-carrier cooperative yield hint.
+            if (*TS()).want.Load() == 1 {
+                (*c).coop_yield.Store(1)
+            }
             return true
         }
     }
@@ -381,6 +409,10 @@ Found(c: *Carrier) {
         (*c).linger_from = 0
         (*c).pool_wait = false
         st := TS()
+        // Edge: monitor's half of the sleep pair; Cas claims the wake post.
+        if (*st).mon_sleep.Load() != 0 && (*st).mon_sleep.Cas(1, 0) {
+            sys.SemPost(&(*st).mon_sem, 1)
+        }
         // The owed timer's hand-off (OweArm, test "RT-MN-TimerOwner"): this carrier is about to
         // run a task, so a timer owed an armed idle carrier gets one now.
         // Edge: need_arm is stored before this carrier's search ends
@@ -558,10 +590,10 @@ const StealNextWait: i64 = 3_000
 // victim, so a search costs at most StealNextWait more at any carrier count.
 StealRounds(c: *Carrier): *Task {
     n := int(ScanCarriers())
-    if n <= 1 {
-        return raw.Null[Task]()
-    }
     unsafe "carrier records of started carriers" {
+        if n <= 0 || (n <= 1 && (*c).stand_in == 0) {
+            return raw.Null[Task]()
+        }
         me := int((*c).index)
         for _ in 0..4 {
             start := Trunc[int](NextRand(c) % Trunc[u64](n))
@@ -731,6 +763,8 @@ FindRunnable(c: *Carrier): *Task {
     for {
         var due := false
         unsafe "c's own fields, on its system stack" {
+            // Edge: none needed; cooperative yield flag consumed by this thread.
+            (*c).coop_yield.Store(0)
             (*c).tick += 1
             if (*c).tick >= TimerTick {
                 (*c).tick = 0
@@ -832,6 +866,9 @@ NextWaits(c: *Carrier) {
     unsafe "c is the calling thread's carrier" {
         // Edge: none needed; a task left there was published by ReadyPut's Swap.
         if (*c).runnext.Load() != 0 {
+            if (*TS()).want.Load() == 1 {
+                (*c).coop_yield.Store(1)
+            }
             WakeOne()
         }
     }
@@ -848,6 +885,9 @@ Run(c: *Carrier) {
         unsafe "t is runnable, its context saved, and now owned by c" {
             h := HeaderOf(t)
             (*c).current = t
+            (*c).coop_budget = CoopBudget
+            // Edge: none; progress counter read by MonitorMain to detect stuck slices.
+            _ = (*c).sched_seq.Add(1)
             (*t).carrier = c
             // Invariant (one resume): only a runnable task is resumed;
             // a task resumed twice (two carriers holding it) stops here.
@@ -857,10 +897,113 @@ Run(c: *Carrier) {
             }
             (*h).carrier = Trunc[u16]((*c).index)
             Switch(raw.Of(&(*c).sys_ctx), raw.Of(&(*t).ctx))
+            // Edge: none; progress counter back to even on task exit/switch.
+            _ = (*c).sched_seq.Add(1)
             cur := (*c).current
             (*HeaderOf(cur)).carrier = rt.NoCarrier
             (*c).current = raw.Null[Task]()
         }
         RunAfter(c)
+    }
+}
+
+// CoopHasWork reports whether c's own run queue, inbox, or global queue holds
+// another runnable task.
+CoopHasWork(c: *Carrier): bool {
+    unsafe "c is a committed carrier record" {
+        // Edge: none; scheduler readiness hints after task/queue pushes.
+        if (*c).runnext.Load() != 0 || Size(c) != 0 {
+            return true
+        }
+        if !raw.IsNull((*c).home) {
+            // Edge: pairs with PinSplice's n.Add under PinRec.
+            return (*PinOf(c)).n.Load() != 0
+        }
+        // Edge: pairs with GlobalPush's glen.Add.
+        return (*TS()).glen.Load() != 0
+    }
+}
+
+// CoopTimerDue reports whether a timer on c's heap (or any shared heap for a
+// shared carrier) is due now.
+CoopTimerDue(c: *Carrier): bool {
+    due := NextOf(c)
+    if due != MaxDeadline {
+        return sys.Now() >= due
+    }
+    unsafe "c is the running carrier" {
+        if !raw.IsNull((*c).home) {
+            return false
+        }
+    }
+    ed := Earliest()
+    return ed != MaxDeadline && sys.Now() >= ed
+}
+
+// CoopNeedTick reports whether yielding c should also force a timer/poller tick.
+CoopNeedTick(c: *Carrier, check_poll: bool): bool {
+    if CoopTimerDue(c) {
+        return true
+    }
+    if check_poll {
+        unsafe "c is the calling task's carrier" {
+            if raw.IsNull((*c).home) {
+                st := TS()
+                // Edge: none; pending-I/O and idle-carrier hint for polling yield.
+                return (*st).npending.Load() != 0 && (*st).nidle.Load() == 0
+            }
+        }
+    }
+    return false
+}
+
+// CoopCheck checks whether the task running on c should yield because
+// coop_yield was flagged, runnable sibling work exists, a timer is due, or
+// poller completions wait with no idle carrier. When true, it clears
+// coop_yield, resets coop_budget, and arms a timer/poller tick if needed;
+// when false, it refreshes coop_budget.
+CoopCheck(c: *Carrier): bool {
+    unsafe "c is the calling task's carrier" {
+        // Edge: cooperative yield hint consumed by this carrier.
+        need := (*c).coop_yield.Load() != 0 || CoopHasWork(c)
+        tick := CoopNeedTick(c, true)
+        if need || tick {
+            // Edge: none needed; clear hint after observing yield trigger.
+            (*c).coop_yield.Store(0)
+            (*c).coop_budget = CoopBudget
+            if tick {
+                (*c).tick = TimerTick
+            }
+            return true
+        }
+        (*c).coop_budget = CoopBudget
+        return false
+    }
+}
+
+// CoopPollHit checks the cooperative yield budget after a non-parking poller
+// op on task t and returns true when AwaitIn should switch t out via AfterYield.
+CoopPollHit(t: *Task): bool {
+    unsafe "t is the running task on its carrier" {
+        c := (*t).carrier
+        if raw.IsNull(c) {
+            return false
+        }
+        // Edge: cooperative yield hint consumed by CoopCheck if flagged.
+        if (*c).coop_yield.Load() == 0 {
+            if (*c).coop_budget > 1 {
+                (*c).coop_budget -= 1
+                return false
+            }
+            (*c).coop_budget = 0
+        }
+        return CoopCheck(c)
+    }
+}
+
+// CoopCheckFromTask yields the running task if YieldIfNeeded says a yield is due.
+CoopCheckFromTask() {
+    if YieldIfNeeded() {
+        YieldNow()
     }
 }

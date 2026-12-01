@@ -359,12 +359,21 @@ Prep(op: *Op, q: *u8): bool {
             raw.Write(q, OpcFsync)
             Put32(q, 4, fd)
         } else if k == OpProcWait || k == OpReady {
-            // A one-shot POLL_ADD for POLLIN on the pidfd (it completes
-            // when the child ends; UringFinish reaps it), or on the
-            // descriptor OpReady waits for.
+            // A one-shot POLL_ADD for POLLIN on the pidfd, or for the
+            // requested readiness events (OpReady: op.len; 0 means read).
             raw.Write(q, OpcPollAdd)
             Put32(q, 4, fd)
-            Put32(q, 28, 1)
+            var mask: u32 = 1
+            if k == OpReady && (*op).len != 0 {
+                mask = 0
+                if ((*op).len & 1) != 0 {
+                    mask |= 1
+                }
+                if ((*op).len & 2) != 0 {
+                    mask |= 4
+                }
+            }
+            Put32(q, 28, mask)
         } else if k == OpRecvFrom || k == OpSendTo {
             // RECVMSG and SENDMSG over a msghdr, an iovec and the sockaddr,
             // all in the os area, which lives until the CQE.
@@ -714,7 +723,27 @@ UringFinish(op: *Op, res: i32): bool {
                 return true
             }
             if k == OpReady {
-                (*op).res = Ok(0)
+                if (*op).len == 0 {
+                    (*op).res = Ok(0)
+                    return true
+                }
+                ev := Trunc[u32](res)
+                if (ev & 0x20) != 0 {
+                    (*op).res = Fail(9)
+                    return true
+                }
+                want := Trunc[u32]((*op).len)
+                var ready: i64 = 0
+                if (ev & 1) != 0 && (want & 1) != 0 {
+                    ready |= 1
+                }
+                if (ev & 4) != 0 && (want & 2) != 0 {
+                    ready |= 2
+                }
+                if (ev & (8 | 16 | 0x2000)) != 0 {
+                    ready |= i64(want & 3)
+                }
+                (*op).res = Ok(ready)
                 return true
             }
             if k == OpProcWait {

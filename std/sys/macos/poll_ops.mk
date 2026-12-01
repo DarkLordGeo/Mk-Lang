@@ -20,12 +20,33 @@ IsWriteDir(kind: u32): bool {
     return kind == OpConnect || kind == OpSend || kind == OpWrite || kind == OpSendTo
 }
 
-SeqOff(kind: u32): int {
-    return if IsWriteDir(kind) { DSeqWrite } else { DSeqRead }
+IsBothOp(op: *Op): bool {
+    unsafe "op is owned by this thread or under DescLock" {
+        return (*op).kind == OpReady && ((*op).len & 3) == 3
+    }
 }
 
-HeadOff(kind: u32): int {
-    return if IsWriteDir(kind) { DHeadWrite } else { DHeadRead }
+IsWriteOp(op: *Op): bool {
+    unsafe "op is owned by this thread or under DescLock" {
+        if (*op).kind == OpReady {
+            return ((*op).len & 3) == 2
+        }
+        return IsWriteDir((*op).kind)
+    }
+}
+
+OpSeq(d: *u8, op: *Op): u32 {
+    if IsBothOp(op) {
+        return (Get32(d, DSeqRead) & 0xFFFF) | ((Get32(d, DSeqWrite) & 0xFFFF) << 16)
+    }
+    return Get32(d, if IsWriteOp(op) { DSeqWrite } else { DSeqRead })
+}
+
+OpHeadOff(op: *Op): int {
+    if IsBothOp(op) {
+        return DHeadBoth
+    }
+    return if IsWriteOp(op) { DHeadWrite } else { DHeadRead }
 }
 
 // Append puts op at the tail of a list (head at off, tail at off + 8); the
@@ -241,17 +262,27 @@ ConnectCheck(op: *Op): bool {
     }
 }
 
-// ReadyTry is OpReady's try: poll for POLLIN with a zero timeout. true with
-// res 0 when h is readable (or hung up, or in error: the read that follows
-// says which); false to wait for kqueue's next read edge. POLLNVAL (a
-// descriptor poll does not serve) ends the op with EBADF, never a wait
-// that no edge would end; poll's own error ends the op with it.
+// ReadyTry is OpReady's try: poll for requested events (PollIn / PollOut)
+// with a zero timeout. true when ready (res set to 0 for legacy len 0, else
+// ready bits; POLLNVAL on a non-device fails with EBADF); false to wait
+// for kqueue's next edge.
 ReadyTry(op: *Op): bool {
     var pfd: [1]u64 = [0]
     unsafe "pfd is a struct pollfd (fd, events, revents)" {
+        want := Trunc[u32]((*op).len)
+        var ev: u16 = PollIn
+        if want != 0 {
+            ev = 0
+            if (want & 1) != 0 {
+                ev = ev | PollIn
+            }
+            if (want & 2) != 0 {
+                ev = ev | PollOut
+            }
+        }
         q := raw.PtrCast[u64, u8](raw.DataMut(mut pfd[..]))
         Put32(q, 0, Trunc[u32]((*op).h))
-        Put16(q, 4, PollIn)
+        Put16(q, 4, ev)
         for {
             r := lc.PollFds(q, 1, 0)
             if r == -1 {
@@ -265,17 +296,40 @@ ReadyTry(op: *Op): bool {
             if r == 0 {
                 return false
             }
-            if (Get16(q, 6) & PollNval) != 0 {
+            rev := Get16(q, 6)
+            if (rev & PollNval) != 0 {
                 // Darwin's poll serves no device: a terminal's readiness is
                 // TermReadyNow's (child.mk), a zero-timeout kqueue read.
+                if want == 2 {
+                    (*op).res = FailWith(core.SysErr.Unsupported)
+                    return true
+                }
                 t := TermReadyNow((*op).h)
                 if t == 0 {
                     return false
                 }
-                (*op).res = if t > 0 { Ok(0) } else { Fail(-t) }
+                if t > 0 {
+                    (*op).res = Ok(if want == 0 { 0 } else { 1 })
+                } else {
+                    (*op).res = Fail(-t)
+                }
                 return true
             }
-            (*op).res = Ok(0)
+            if want == 0 {
+                (*op).res = Ok(0)
+                return true
+            }
+            var out: i64 = 0
+            if (rev & PollIn) != 0 && (want & 1) != 0 {
+                out |= 1
+            }
+            if (rev & PollOut) != 0 && (want & 2) != 0 {
+                out |= 2
+            }
+            if (rev & (PollErr | PollHup)) != 0 {
+                out |= i64(want & 3)
+            }
+            (*op).res = Ok(out)
             return true
         }
     }
@@ -288,9 +342,8 @@ ReadyTry(op: *Op): bool {
 Record(op: *Op, seq: u32): u32 {
     unsafe "op is owned by this thread" {
         d := Desc((*op).h)
-        k := (*op).kind
         SpinLock(DescLock(d))
-        if Get32(d, SeqOff(k)) != seq {
+        if OpSeq(d, op) != seq {
             SpinUnlock(DescLock(d))
             return 1
         }
@@ -302,7 +355,7 @@ Record(op: *Op, seq: u32): u32 {
             (*op).res = FailWith(core.SysErr.Canceled)
             return 2
         }
-        Append(d, HeadOff(k), op)
+        Append(d, OpHeadOff(op), op)
         SpinUnlock(DescLock(d))
         return 0
     }
@@ -321,7 +374,7 @@ InjectEdge(op: *Op) {
             return
         }
         d := Desc((*op).h)
-        off := SeqOff((*op).kind)
+        off := if IsWriteOp(op) { DSeqWrite } else { DSeqRead }
         before := Get32(d, off)
         f := (*pp).test_cb
         f((*pp).test_arg)
@@ -346,22 +399,126 @@ ReadSeq(op: *Op): u32 {
     unsafe "op's descriptor record" {
         d := Desc((*op).h)
         SpinLock(DescLock(d))
-        s := Get32(d, SeqOff((*op).kind))
+        s := OpSeq(d, op)
         SpinUnlock(DescLock(d))
         return s
     }
 }
 
-// Attached reports whether op's descriptor is registered for the filter
-// op waits on (read, or write for IsWriteDir).
+ReadyNeed(op: *Op): u32 {
+    unsafe "op is owned by this thread" {
+        if (*op).kind == OpReady {
+            w := Trunc[u32]((*op).len) & 3
+            return if w == 0 { 1 } else { w }
+        }
+        return if IsWriteDir((*op).kind) { 2 } else { 1 }
+    }
+}
+
+// Attached reports whether op's descriptor is registered for the filters
+// op waits on.
 Attached(op: *Op): bool {
     unsafe "op's descriptor record" {
         d := Desc((*op).h)
-        need: u32 = if IsWriteDir((*op).kind) { 2 } else { 1 }
+        need := ReadyNeed(op)
         SpinLock(DescLock(d))
         bits := Get32(d, DAttach)
         SpinUnlock(DescLock(d))
-        return (bits & need) != 0
+        return (bits & need) == need
+    }
+}
+
+// KqTempAdd registers an external OpReady fd on kqueue temporarily under
+// DescLock if not already registered, and marks OsStage 1 so KqRelease
+// removes it when no temporary wait remains.
+KqTempAdd(op: *Op): bool {
+    unsafe "op is the caller's OpReady" {
+        fd := (*op).h
+        d := Desc(fd)
+        need := ReadyNeed(op)
+        SpinLock(DescLock(d))
+        att := Get32(d, DAttach)
+        if (att & DPerm) == 0 && (att & 4) == 0 {
+            var bits := att & 0xFFFF
+            if (att >> 16) == 0 {
+                var ch: [8]u64 = [0; 8]
+                var rc: [8]u64 = [0; 8]
+                cp := raw.PtrCast[u64, u8](raw.DataMut(mut ch[..]))
+                rp := raw.PtrCast[u64, u8](raw.DataMut(mut rc[..]))
+                SetEv(cp, 0, u64(fd), FiltRead, EvAdd | EvClear | EvReceipt, 0)
+                SetEv(cp, 1, u64(fd), FiltWrite, EvAdd | EvClear | EvReceipt, 0)
+                n := KqApply(Kq(), cp, 2, rp)
+                if n < 0 {
+                    SpinUnlock(DescLock(d))
+                    (*op).res = FailWith(core.SysErr.Unsupported)
+                    return false
+                }
+                for i in 0..n {
+                    e := raw.Offset(rp, i * KevBytes)
+                    if Get64(e, 16) == 0 {
+                        f := Get16(e, 8)
+                        if f == FiltRead {
+                            bits = bits | 1
+                        } else if f == FiltWrite {
+                            bits = bits | 2
+                        }
+                    }
+                }
+                if (bits & need) != need {
+                    if bits != 0 {
+                        SetEv(cp, 0, u64(fd), FiltRead, EvDelete | EvReceipt, 0)
+                        SetEv(cp, 1, u64(fd), FiltWrite, EvDelete | EvReceipt, 0)
+                        _ = KqApply(Kq(), cp, 2, rp)
+                    }
+                    SpinUnlock(DescLock(d))
+                    (*op).res = FailWith(core.SysErr.Unsupported)
+                    return false
+                }
+                for off in [DHeadRead, DHeadRead + 8, DHeadWrite, DHeadWrite + 8, DHeadBoth, DHeadBoth + 8] {
+                    Put64(d, off, 0)
+                }
+            }
+            Put32(d, DAttach, (((att >> 16) + 1) << 16) | bits)
+            Put32(OsArea(op), OsStage, 1)
+        }
+        SpinUnlock(DescLock(d))
+        return true
+    }
+}
+
+// KqRelease removes temporary kqueue registration once its last OpReady finishes.
+KqRelease(op: *Op) {
+    unsafe "op is finished OpReady" {
+        if (*op).kind != OpReady || Get32(OsArea(op), OsStage) == 0 {
+            return
+        }
+        Put32(OsArea(op), OsStage, 0)
+        fd := (*op).h
+        if fd >= Trunc[uint](MaxFds) {
+            return
+        }
+        d := Desc(fd)
+        SpinLock(DescLock(d))
+        att := Get32(d, DAttach)
+        if (att >> 16) > 0 {
+            next_att := att - (1 << 16)
+            if (next_att >> 16) == 0 && (next_att & DPerm) == 0 {
+                for off in [DHeadRead, DHeadRead + 8, DHeadWrite, DHeadWrite + 8, DHeadBoth, DHeadBoth + 8] {
+                    Put64(d, off, 0)
+                }
+                Put32(d, DAttach, 0)
+                var ch: [8]u64 = [0; 8]
+                var rc: [8]u64 = [0; 8]
+                cp := raw.PtrCast[u64, u8](raw.DataMut(mut ch[..]))
+                rp := raw.PtrCast[u64, u8](raw.DataMut(mut rc[..]))
+                SetEv(cp, 0, u64(fd), FiltRead, EvDelete | EvReceipt, 0)
+                SetEv(cp, 1, u64(fd), FiltWrite, EvDelete | EvReceipt, 0)
+                _ = KqApply(Kq(), cp, 2, rp)
+            } else {
+                Put32(d, DAttach, next_att)
+            }
+        }
+        SpinUnlock(DescLock(d))
     }
 }
 
@@ -430,6 +587,14 @@ KqSubmit(op: *Op): bool {
                 }
             }
         }
+        if (*op).kind == OpReady {
+            if ReadyTry(op) {
+                return false
+            }
+            if !KqTempAdd(op) {
+                return false
+            }
+        }
         if !Attached(op) {
             if !Unwatched(op) {
                 (*op).res = FailWith(core.SysErr.Other)
@@ -494,7 +659,7 @@ KqCancel(op: *Op) {
             return
         }
         d := Desc(fd)
-        off := HeadOff((*op).kind)
+        off := OpHeadOff(op)
         var found := false
         SpinLock(DescLock(d))
         var prev: u64 = 0

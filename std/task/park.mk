@@ -39,6 +39,8 @@ SwitchOut(t: *Task, kind: u32, word: *raw.Atomic[u32]) {
                 next_addr := (*c).runnext.Swap(0)
                 if next_addr != 0 {
                     (*c).tick = tick
+                    (*c).coop_budget = CoopBudget
+                    _ = (*c).sched_seq.Add(2)
                     next := TaskAt(next_addr)
                     // Edge: atomic Swap enforces one-resume even under double-dequeue bugs.
                     if (*next).state.Swap(TaskRunning) != TaskRunnable {

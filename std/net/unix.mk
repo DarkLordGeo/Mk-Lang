@@ -132,8 +132,8 @@ impl core.IoHandle for Stream {
 /// sent: call again), or while the rest is written (the handles and a
 /// prefix of data sent: close the stream); Closed or Reset for a peer gone;
 /// Os for any other failure. O(1) system calls per try, plus WriteAll's
-/// for the rest; while the buffer is full it sleeps between tries (1 ms
-/// doubling to 50 ms); allocates nothing.
+/// for the rest; while the buffer is full it waits for writability on the
+/// poller (no sleep polling); allocates nothing.
 export Stream.SendHandles(&self, io: Io, data: []u8, handles: []Pass): Error!void {
     if data.Len() == 0 || handles.Len() == 0 || handles.Len() > 64 {
         fail Os(code: 0)

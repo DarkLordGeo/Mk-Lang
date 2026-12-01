@@ -565,9 +565,91 @@ export InertCall(io: Io, a: *IoCallArgs): IoResult {
 align(64) struct NativeState {
     tab: raw.Atomic[u64]
     live: raw.Atomic[i64]
+    coop: raw.Atomic[u32]
 }
 
-var Native: NativeState = NativeState(tab: raw.Atomic[u64].New(0), live: raw.Atomic[i64].New(0))
+var Native: NativeState = NativeState(tab: raw.Atomic[u64].New(0), live: raw.Atomic[i64].New(0),
+    coop: raw.Atomic[u32].New(0))
+
+// Cooperative yield layout words published once by std.task at start-up so
+// buffered Chan ops reach the running task's carrier without importing std.task.
+align(64) struct CoopWords {
+    base0: raw.Atomic[u64]
+    size0: raw.Atomic[u64]
+    shift0: raw.Atomic[u64]
+    base1: raw.Atomic[u64]
+    size1: raw.Atomic[u64]
+    shift1: raw.Atomic[u64]
+    task: raw.Atomic[u64]
+    carrier: raw.Atomic[u64]
+    budget: raw.Atomic[u64]
+    yield_off: raw.Atomic[u64]
+}
+
+var Coop: CoopWords = CoopWords(base0: raw.Atomic[u64].New(0), size0: raw.Atomic[u64].New(0),
+    shift0: raw.Atomic[u64].New(0), base1: raw.Atomic[u64].New(0), size1: raw.Atomic[u64].New(0),
+    shift1: raw.Atomic[u64].New(0), task: raw.Atomic[u64].New(0), carrier: raw.Atomic[u64].New(0),
+    budget: raw.Atomic[u64].New(0), yield_off: raw.Atomic[u64].New(0))
+
+/// Registers the task-stack regions and carrier field offsets needed by
+/// cooperative channel yield checks. Called once by std.task before any task runs.
+/// O(1); allocates nothing.
+export CoopInit(b0: u64, s0: u64, sh0: u64, b1: u64, s1: u64, sh1: u64, task: u64, carrier: u64, budget: u64, yield_off: u64) {
+    Coop.task.Store(task)
+    Coop.carrier.Store(carrier)
+    Coop.budget.Store(budget)
+    Coop.yield_off.Store(yield_off)
+    Coop.size0.Store(s0)
+    Coop.shift0.Store(sh0)
+    Coop.size1.Store(s1)
+    Coop.shift1.Store(sh1)
+    Coop.base1.Store(b1)
+    Coop.base0.Store(b0)
+}
+
+/// Maps frame_addr on a task stack slot to that slot's Task address, or 0
+/// off a task stack or before CoopInit. O(1); allocates nothing.
+export CoopTaskAddr(frame_addr: u64): u64 {
+    b0 := Coop.base0.Load()
+    o0 := frame_addr -% b0
+    var top: u64 = 0
+    if b0 != 0 && o0 < Coop.size0.Load() {
+        top = b0 + (((o0 >> Coop.shift0.Load()) + 1) << Coop.shift0.Load())
+    } else {
+        b1 := Coop.base1.Load()
+        o1 := frame_addr -% b1
+        if b1 == 0 || o1 >= Coop.size1.Load() {
+            return 0
+        }
+        top = b1 + (((o1 >> Coop.shift1.Load()) + 1) << Coop.shift1.Load())
+    }
+    return top - Coop.task.Load()
+}
+
+/// Byte offset of Task.carrier published by CoopInit. O(1); allocates nothing.
+export CoopCarrierOff(): u64 {
+    return Coop.carrier.Load()
+}
+
+/// Byte offset of Carrier.coop_budget published by CoopInit. O(1); allocates nothing.
+export CoopBudgetOff(): u64 {
+    return Coop.budget.Load()
+}
+
+/// Byte offset of Carrier.coop_yield published by CoopInit. O(1); allocates nothing.
+export CoopYieldOff(): u64 {
+    return Coop.yield_off.Load()
+}
+
+/// Reads the process-wide native cooperative-yield hint word. O(1); allocates nothing.
+export NativeCoopGet(): u32 {
+    return Native.coop.Load()
+}
+
+/// Updates the process-wide native cooperative-yield hint word. O(1); allocates nothing.
+export NativeCoopSet(v: u32) {
+    Native.coop.Store(v)
+}
 
 /// Registers io's table as the native one. std.task calls it once, with its
 /// native Io, before its first task runs. O(1); it allocates nothing.

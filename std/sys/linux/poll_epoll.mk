@@ -41,13 +41,16 @@ const MaxWaitMs: i64 = 0x7FFF_FFFF
 // by PollAttach, so it goes to the pool, which serves it correctly).
 const MaxFds: int = 1_048_576
 const DescBytes: int = 64
-// A record: lock at 0, read seq at 4, write seq at 8, then the read list
-// (head 16, tail 24) and the write list (head 32, tail 40).
+// A record: lock at 0, read seq at 4, write seq at 8, attach bits/ref at 12
+// (bit 0 permanent, bits 16..31 temp refcount), read list (16, 24), write list
+// (32, 40), and both-direction OpReady list (48, 56).
 const DLock: int = 0
 const DSeqRead: int = 4
 const DSeqWrite: int = 8
+const DAttach: int = 12
 const DHeadRead: int = 16
 const DHeadWrite: int = 32
+const DHeadBoth: int = 48
 
 // EvBytes and EvData: struct epoll_event is packed on x86_64 (12 bytes,
 // data at 4) and naturally aligned on aarch64 (16 bytes, data at 8).
@@ -127,20 +130,24 @@ EpollAdd(fd: uint): bool {
     if fd >= Trunc[uint](MaxFds) {
         return false
     }
-    d := Desc(fd)
-    SpinLock(DescLock(d))
-    for off in [DHeadRead, DHeadRead + 8, DHeadWrite, DHeadWrite + 8] {
-        Put64(d, off, 0)
-    }
-    SpinUnlock(DescLock(d))
     var e: [2]u64 = [0; 2]
     unsafe "system call; e is an epoll_event" {
         ep8 := raw.PtrCast[u64, u8](raw.Data(e[..]))
         Put32(ep8, 0, EpollIn | EpollOut | EpollRdHup | EpollEt)
         Put64(ep8, EvData(), u64(fd))
         r := Syscall(Nrs().epoll_ctl, (*PP()).epfd, EpollCtlAdd, fd, raw.Addr(ep8), 0, 0)
-        return !IsErr(r) || r == -17
+        if IsErr(r) && r != -17 {
+            return false
+        }
     }
+    d := Desc(fd)
+    SpinLock(DescLock(d))
+    for off in [DHeadRead, DHeadRead + 8, DHeadWrite, DHeadWrite + 8, DHeadBoth, DHeadBoth + 8] {
+        Put64(d, off, 0)
+    }
+    Put32(d, DAttach, Get32(d, DAttach) | 1)
+    SpinUnlock(DescLock(d))
+    return true
 }
 
 // EpollDel removes fd from the set and clears its record (no op may be
@@ -155,9 +162,10 @@ EpollDel(fd: uint) {
     }
     d := Desc(fd)
     SpinLock(DescLock(d))
-    for off in [DHeadRead, DHeadRead + 8, DHeadWrite, DHeadWrite + 8] {
+    for off in [DHeadRead, DHeadRead + 8, DHeadWrite, DHeadWrite + 8, DHeadBoth, DHeadBoth + 8] {
         Put64(d, off, 0)
     }
+    Put32(d, DAttach, 0)
     SpinUnlock(DescLock(d))
 }
 
@@ -166,12 +174,33 @@ IsWriteDir(kind: u32): bool {
     return kind == OpConnect || kind == OpSend || kind == OpWrite || kind == OpSendTo
 }
 
-SeqOff(kind: u32): int {
-    return if IsWriteDir(kind) { DSeqWrite } else { DSeqRead }
+IsBothOp(op: *Op): bool {
+    unsafe "op is owned by this thread or under DescLock" {
+        return (*op).kind == OpReady && ((*op).len & 3) == 3
+    }
 }
 
-HeadOff(kind: u32): int {
-    return if IsWriteDir(kind) { DHeadWrite } else { DHeadRead }
+IsWriteOp(op: *Op): bool {
+    unsafe "op is owned by this thread or under DescLock" {
+        if (*op).kind == OpReady {
+            return ((*op).len & 3) == 2
+        }
+        return IsWriteDir((*op).kind)
+    }
+}
+
+OpSeq(d: *u8, op: *Op): u32 {
+    if IsBothOp(op) {
+        return (Get32(d, DSeqRead) & 0xFFFF) | ((Get32(d, DSeqWrite) & 0xFFFF) << 16)
+    }
+    return Get32(d, if IsWriteOp(op) { DSeqWrite } else { DSeqRead })
+}
+
+OpHeadOff(op: *Op): int {
+    if IsBothOp(op) {
+        return DHeadBoth
+    }
+    return if IsWriteOp(op) { DHeadWrite } else { DHeadRead }
 }
 
 // Append puts op at the tail of a list (head at off, tail at off + 8); the
@@ -332,9 +361,8 @@ ConnectCheck(op: *Op): bool {
 Record(op: *Op, seq: u32): u32 {
     unsafe "op is owned by this thread" {
         d := Desc((*op).h)
-        k := (*op).kind
         SpinLock(DescLock(d))
-        if Get32(d, SeqOff(k)) != seq {
+        if OpSeq(d, op) != seq {
             SpinUnlock(DescLock(d))
             return 1
         }
@@ -346,7 +374,7 @@ Record(op: *Op, seq: u32): u32 {
             (*op).res = FailWith(core.SysErr.Canceled)
             return 2
         }
-        Append(d, HeadOff(k), op)
+        Append(d, OpHeadOff(op), op)
         SpinUnlock(DescLock(d))
         return 0
     }
@@ -365,7 +393,7 @@ InjectEdge(op: *Op) {
             return
         }
         d := Desc((*op).h)
-        off := SeqOff((*op).kind)
+        off := if IsWriteOp(op) { DSeqWrite } else { DSeqRead }
         before := Get32(d, off)
         f := (*pp).test_cb
         f((*pp).test_arg)
@@ -390,9 +418,68 @@ ReadSeq(op: *Op): u32 {
     unsafe "op's descriptor record" {
         d := Desc((*op).h)
         SpinLock(DescLock(d))
-        s := Get32(d, SeqOff((*op).kind))
+        s := OpSeq(d, op)
         SpinUnlock(DescLock(d))
         return s
+    }
+}
+
+// EpollTempAdd registers an external OpReady fd on epoll temporarily under
+// DescLock if not already registered, and marks OsStage 1 so EpollRelease
+// removes it when no temporary wait remains.
+EpollTempAdd(op: *Op): bool {
+    unsafe "op is the caller's OpReady" {
+        fd := (*op).h
+        d := Desc(fd)
+        SpinLock(DescLock(d))
+        att := Get32(d, DAttach)
+        if (att & 1) == 0 {
+            if (att >> 16) == 0 {
+                var e: [2]u64 = [0; 2]
+                ep8 := raw.PtrCast[u64, u8](raw.Data(e[..]))
+                Put32(ep8, 0, EpollIn | EpollOut | EpollRdHup | EpollEt)
+                Put64(ep8, EvData(), u64(fd))
+                r := Syscall(Nrs().epoll_ctl, (*PP()).epfd, EpollCtlAdd, fd, raw.Addr(ep8), 0, 0)
+                if IsErr(r) && r != -17 {
+                    SpinUnlock(DescLock(d))
+                    (*op).res = if r == -1 { FailWith(core.SysErr.Unsupported) } else { Result(r) }
+                    return false
+                }
+            }
+            Put32(d, DAttach, att + (1 << 16))
+            Put32(OsArea(op), OsStage, 1)
+        }
+        SpinUnlock(DescLock(d))
+        return true
+    }
+}
+
+// EpollRelease removes temporary epoll registration once its last OpReady finishes.
+EpollRelease(op: *Op) {
+    unsafe "op is finished OpReady" {
+        if (*op).kind != OpReady || Get32(OsArea(op), OsStage) == 0 {
+            return
+        }
+        Put32(OsArea(op), OsStage, 0)
+        fd := (*op).h
+        if fd >= Trunc[uint](MaxFds) {
+            return
+        }
+        d := Desc(fd)
+        SpinLock(DescLock(d))
+        att := Get32(d, DAttach)
+        if (att >> 16) > 0 {
+            next_att := att - (1 << 16)
+            Put32(d, DAttach, next_att)
+            if next_att == 0 {
+                for off in [DHeadRead, DHeadRead + 8, DHeadWrite, DHeadWrite + 8, DHeadBoth, DHeadBoth + 8] {
+                    Put64(d, off, 0)
+                }
+                var e: [2]u64 = [0; 2]
+                _ = Syscall(Nrs().epoll_ctl, (*PP()).epfd, EpollCtlDel, fd, raw.Addr(raw.Data(e[..])), 0, 0)
+            }
+        }
+        SpinUnlock(DescLock(d))
     }
 }
 
@@ -439,6 +526,14 @@ EpollSubmit(op: *Op): bool {
                 }
             }
         }
+        if (*op).kind == OpReady {
+            if ReadyTry(op) {
+                return false
+            }
+            if !EpollTempAdd(op) {
+                return false
+            }
+        }
         var first := true
         for {
             s := ReadSeq(op)
@@ -471,7 +566,7 @@ EpollCancel(op: *Op) {
             return
         }
         d := Desc(fd)
-        off := HeadOff((*op).kind)
+        off := OpHeadOff(op)
         var found := false
         SpinLock(DescLock(d))
         var prev: u64 = 0
@@ -620,26 +715,42 @@ EpollReap(timeout_ns: i64, out: mut []*Op, k: int): int {
             d := Desc(Trunc[uint](fd))
             if (mask & (EpollIn | EpollRdHup | EpollHup | EpollErr)) != 0 {
                 n = Ready(d, DSeqRead, DHeadRead, out, n)
+                if Get64(d, DHeadBoth) != 0 {
+                    n = Ready(d, DSeqRead, DHeadBoth, out, n)
+                }
             }
             if (mask & (EpollOut | EpollHup | EpollErr)) != 0 {
                 n = Ready(d, DSeqWrite, DHeadWrite, out, n)
+                if Get64(d, DHeadBoth) != 0 {
+                    n = Ready(d, DSeqWrite, DHeadBoth, out, n)
+                }
             }
         }
     }
     return n
 }
 
-// ReadyTry is OpReady's try: ppoll for POLLIN with a zero timeout. true
-// with res 0 when h is readable (or hung up, or in error: the read that
-// follows says which); false to wait for epoll's next edge. ppoll's own
-// error ends the op with it.
+// ReadyTry is OpReady's try: ppoll for requested events (POLLIN / POLLOUT)
+// with a zero timeout. true when ready (res set to 0 for legacy len 0, else
+// ready bits; POLLNVAL fails with EBADF); false to wait for epoll's next edge.
 ReadyTry(op: *Op): bool {
     var pfd: [1]u64 = [0]
     var ts: [2]u64 = [0, 0]
     unsafe "system call; pfd is a struct pollfd (fd, events, revents), ts a zero timespec" {
+        want := Trunc[u32]((*op).len)
+        var ev: u16 = 1
+        if want != 0 {
+            ev = 0
+            if (want & 1) != 0 {
+                ev = ev | 1
+            }
+            if (want & 2) != 0 {
+                ev = ev | 4
+            }
+        }
         q := raw.PtrCast[u64, u8](raw.DataMut(mut pfd[..]))
         Put32(q, 0, Trunc[u32]((*op).h))
-        Put16(q, 4, 1)
+        Put16(q, 4, ev)
         for {
             r := Syscall(Nrs().ppoll, raw.Addr(q), 1, raw.Addr(raw.Data(ts[..])), 0, 8, 0)
             if r == -4 {
@@ -652,7 +763,26 @@ ReadyTry(op: *Op): bool {
             if r == 0 {
                 return false
             }
-            (*op).res = Ok(0)
+            rev := u32(Get16(q, 6))
+            if (rev & 0x20) != 0 {
+                (*op).res = Fail(9)
+                return true
+            }
+            if want == 0 {
+                (*op).res = Ok(0)
+                return true
+            }
+            var out: i64 = 0
+            if (rev & 1) != 0 && (want & 1) != 0 {
+                out |= 1
+            }
+            if (rev & 4) != 0 && (want & 2) != 0 {
+                out |= 2
+            }
+            if (rev & (8 | 16 | 0x2000)) != 0 {
+                out |= i64(want & 3)
+            }
+            (*op).res = Ok(out)
             return true
         }
     }

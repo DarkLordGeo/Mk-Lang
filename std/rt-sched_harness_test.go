@@ -136,10 +136,10 @@ func rtsRewrite(t *testing.T, plant string) (map[string]string, []rtsBlock) {
 		fmt.Fprintf(&p, "    if i == %d {\n        %s.%s(sys)\n        return true\n    }\n", b.index, b.module, b.fn)
 	}
 	p.WriteString("    return false\n}\n")
-	// RT-F21 and RT-Extern-SystemStack: Main registers ext.Cmp and ext.Deep,
-	// wrappers of externs declared outside std, through this module (Main
-	// cannot import std.task).
-	p.WriteString("\nexport SetExtern(f: fn(uint, uint, uint): i64, d: fn(i64): i64) {\n    task.SetExternProbe(f, d)\n}\n")
+	// RT-F21, RT-Extern-SystemStack, and RT-Extern-MonitorStandIn: Main
+	// registers ext.Cmp, ext.Deep, ext.Block, and deep.BlockSet through
+	// this module (Main cannot import std.task).
+	p.WriteString("\nexport SetExtern(f: fn(uint, uint, uint): i64, d: fn(i64): i64, b: fn(i64): i64, s: fn(i64)) {\n    task.SetExternProbe(f, d, b, s)\n}\n")
 	fixtures["rtprobe/probe.mk"] = p.String()
 	return fixtures, blocks
 }
@@ -163,7 +163,7 @@ export Main(sys: &System): int {
     if !deep.Linked() {
         return 2
     }
-    rtprobe.SetExtern(ext.Cmp, ext.Deep)
+    rtprobe.SetExtern(ext.Cmp, ext.Deep, ext.Block, deep.BlockSet)
     if !rtprobe.Run(sys, n) {
         return 2
     }
@@ -204,19 +204,34 @@ export Deep(kib: i64): i64 {
         return ZzRtsDeep(kib)
     }
 }
+
+extern ZzRtsBlock(v: i64): i64
+
+export Block(v: i64): i64 {
+    unsafe "ZzRtsBlock is module deep's; it blocks until BlockSet(v)" {
+        return ZzRtsBlock(v)
+    }
+}
 `
 
-// rtsDeep defines ZzRtsDeep with an Mk body (an `export extern`), so the
-// build needs no foreign object: the call site in ext
-// sees only the bodiless declaration, which codegen routes through
-// SystemStack. The frame is 7 MiB; Off (0 at run time, unknown to the
-// optimizer) makes the reads depend on every write, so the frame and its
-// page probes stay. A direct call from a task faults the slot's guard
-// ("stack limit"), so a call that returns ran on a system stack. The value
-// is tests/bench/ccall's RefStack's: 8128 for 512, 228480 for 7,168.
+// rtsDeep defines ZzRtsDeep and ZzRtsBlock with Mk bodies (`export extern`),
+// so the build needs no foreign object: the call site in ext sees only the
+// bodiless declarations, which codegen routes through SystemStack.
 const rtsDeep = `import std.atomic
 
 var Off: atomic.AtomicInt = atomic.AtomicInt.New(0)
+var BlockGate: atomic.AtomicInt = atomic.AtomicInt.New(0)
+
+export BlockSet(v: i64) {
+    BlockGate.Store(v)
+}
+
+export extern ZzRtsBlock(v: i64): i64 {
+    for BlockGate.Load() != v {
+        atomic.Pause()
+    }
+    return v
+}
 
 export extern ZzRtsDeep(kib: i64): i64 {
     var buf: [7340032]u8 = [0; 7340032]

@@ -601,10 +601,12 @@ ProcTry(op: *Op): bool {
 }
 
 /// PollRelease releases what a submission of op keeps past its completion:
-/// nothing on Linux (the POLL_ADD or the epoll wait list held op until its
-/// completion). Windows releases a registered wait and its event here.
+/// removes any temporary epoll registration made for an external OpReady fd.
 /// O(1); allocates nothing.
 export PollRelease(op: *Op) {
+    if !IsUring() {
+        EpollRelease(op)
+    }
 }
 
 /// ProcKill sends SIGKILL to the child of the pidfd h. A child that already

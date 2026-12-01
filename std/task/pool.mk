@@ -13,7 +13,7 @@
 // it with Complete from a foreign thread (the ready goes to the global
 // queue). Pool threads are started on demand, at most MaxPoolThreads (64)
 // or MK_TEST_POOL besides one per wait job queued or in its call
-// (BlockingWait), and at most PoolSlots in all, each on a 1 MiB
+// (BlockingWait), and at most PoolSlots in all, each on an 8 MiB
 // stack, and never joined. They never exit either, so the pool keeps as
 // many threads as it ever ran at once (a burst of n waiting reads leaves
 // about n, up to PoolSlots), and an idle thread takes whatever job comes
@@ -73,7 +73,7 @@ export const MaxPoolThreads: u32 = 64
 /// up to PoolSlots.
 export const PoolSlots: u32 = 1024
 const PoolSlotWords: int = 16
-const PoolStack: int = 1048576
+const PoolStack: int = 8 << 20
 
 // Phases of a job, under plock.
 const JobNew: u32 = 0
@@ -200,7 +200,7 @@ PoolInit(st: *TaskState, test_pool: int): bool {
 /// first thread runs the job on the calling carrier.
 /// O(1) besides the job: one queue append under the pool lock, and a park;
 /// allocates nothing on the heap (the PoolJob is in this frame), though it
-/// starts a pool thread with a 1 MiB stack when every started one is busy and
+/// starts a pool thread with an 8 MiB stack when every started one is busy and
 /// fewer than MaxPoolThreads (pmax) plus the wait jobs queued or in their
 /// call exist, and fewer than PoolSlots in all.
 export Blocking(job: fn(*sys.Op), op: *sys.Op, cancellable: bool): core.SysErr {

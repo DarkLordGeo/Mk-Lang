@@ -145,6 +145,9 @@ const WNoHang: i32 = 0x1
 const WExited: i32 = 0x4
 const WNoWait: i32 = 0x20
 const PollIn: u16 = 0x1
+const PollOut: u16 = 0x4
+const PollErr: u16 = 0x8
+const PollHup: u16 = 0x10
 const PollNval: u16 = 0x20
 
 // MaxFds bounds the descriptors the poller serves (a larger fd is refused
@@ -153,14 +156,16 @@ const MaxFds: int = 1_048_576
 const DescBytes: int = 64
 // A record: lock at 0, read seq at 4, write seq at 8, the registered
 // filters at 12 (1 read, 2 write, 4 an unwatched character device, 8 its
-// tick timer armed), then the read list (head 16, tail 24) and the write
-// list (head 32, tail 40).
+// tick timer armed, 0x100 permanent PollAttach, bits 16..31 temp refcount),
+// then read (16, 24), write (32, 40) and both-direction OpReady (48, 56).
 const DLock: int = 0
 const DSeqRead: int = 4
 const DSeqWrite: int = 8
 const DAttach: int = 12
 const DHeadRead: int = 16
 const DHeadWrite: int = 32
+const DHeadBoth: int = 48
+const DPerm: u32 = 0x100
 
 Get16(p: *u8, off: int): u16 {
     unsafe "the caller's structure holds off + 2 bytes" {
@@ -579,7 +584,7 @@ DescLock(d: *u8): *raw.Atomic[u32] {
 // ClearDesc empties d's wait lists and sets its registered filters.
 ClearDesc(d: *u8, bits: u32) {
     SpinLock(DescLock(d))
-    for off in [DHeadRead, DHeadRead + 8, DHeadWrite, DHeadWrite + 8] {
+    for off in [DHeadRead, DHeadRead + 8, DHeadWrite, DHeadWrite + 8, DHeadBoth, DHeadBoth + 8] {
         Put64(d, off, 0)
     }
     Put32(d, DAttach, bits)
@@ -636,7 +641,7 @@ KqAdd(fd: uint): bool {
     }
     if (bits & 1) == 0 {
         if t == 0o020000 {
-            ClearDesc(d, bits | 4)
+            ClearDesc(d, bits | 4 | DPerm)
             return true
         }
         if bits != 0 {
@@ -644,7 +649,7 @@ KqAdd(fd: uint): bool {
         }
         return false
     }
-    ClearDesc(d, bits)
+    ClearDesc(d, bits | DPerm)
     return true
 }
 
@@ -1090,11 +1095,20 @@ KqReap(timeout_ns: i64, out: mut []*Op, k: int): int {
             }
             if filter == FiltRead {
                 n = Ready(d, DSeqRead, DHeadRead, out, n)
+                if Get64(d, DHeadBoth) != 0 {
+                    n = Ready(d, DSeqRead, DHeadBoth, out, n)
+                }
                 if (flags & EvEof) != 0 {
                     n = Ready(d, DSeqWrite, DHeadWrite, out, n)
+                    if Get64(d, DHeadBoth) != 0 {
+                        n = Ready(d, DSeqWrite, DHeadBoth, out, n)
+                    }
                 }
             } else if filter == FiltWrite {
                 n = Ready(d, DSeqWrite, DHeadWrite, out, n)
+                if Get64(d, DHeadBoth) != 0 {
+                    n = Ready(d, DSeqWrite, DHeadBoth, out, n)
+                }
             }
         }
     }

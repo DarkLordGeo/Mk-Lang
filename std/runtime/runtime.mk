@@ -108,28 +108,132 @@ BlockingJob[T](op: *sys.Op) {
 ///
 /// Off a task, or on an Io that is not the runtime's own (a Sim's), f runs
 /// on the calling thread. The pool is shared with std's own blocking work:
-/// 64 threads plus the wait jobs, 1,024 threads in all. O(1) besides f:
-/// one queue append and one park; allocates nothing on the heap.
+/// 64 threads plus the wait jobs, 1,024 threads in all, each on an 8 MiB
+/// stack. O(1) besides f: one queue append and one park; allocates nothing on
+/// the heap.
 export Blocking[T: Send](io: Io, state: T, f: fn(T): T): Canceled!T {
     try io.Sleep(core.DurationOf(0))
     if !core.IsNative(io) || raw.IsNull(rt.CurrentSlot()) {
         return f(state)
     }
     var op := sys.NewOp(0, 0)
-    var e := core.SysErr.None
     var rec := BlockingRec[T](state: raw.Null[T](), f: f)
-    unsafe "rec and state outlive the job: BlockingWhole parks this task until the job has returned, or takes it out of the queue unrun" {
+    unsafe "rec and state outlive the job: BlockingWhole parks this task until the job has returned, or takes it out of the queue unrun; when not canceled state holds f's moved result and state's original parameter bits are forgotten" {
         rec.state = raw.Of(&state)
         op.buf = raw.PtrCast[BlockingRec[T], u8](raw.OfMut(mut rec))
-        e = task.BlockingWhole(BlockingJob[T], raw.OfMut(mut op), task.Cancellable(io))
+        e := task.BlockingWhole(BlockingJob[T], raw.OfMut(mut op), task.Cancellable(io))
+        if e != core.SysErr.Canceled {
+            out := raw.Read(rec.state)
+            raw.Forget(state)
+            return out
+        }
     }
-    if e == core.SysErr.Canceled {
+    fail Canceled
+}
+
+/// A stop token passed to BlockingStop's callback f so a long-running
+/// foreign or blocking loop can observe cancellation or deadline expiry.
+export struct Stop {
+    word: uint
+}
+
+/// Reports whether the enclosing BlockingStop call's scope was cancelled or
+/// expired. Safe to call from the pool thread running f. O(1): one atomic
+/// load; allocates nothing.
+export Stop.Stopped(&self): bool {
+    return task.StopFired(self.word)
+}
+
+// StopRec holds BlockingStop's return slot and callback on the caller's stack.
+struct StopRec[T] {
+    out: *?T
+    f: fn(&Stop): T
+}
+
+// StopJob runs on a pool thread for BlockingStop.
+StopJob[T](op: *sys.Op) {
+    unsafe "op.buf is the live StopRec in BlockingStop's frame, and op.cancel outlives the call" {
+        rec := raw.PtrCast[u8, StopRec[T]]((*op).buf)
+        var stop := Stop(word: task.OpCancelWord(op))
+        f := (*rec).f
+        raw.Write((*rec).out, some(f(&stop)))
+    }
+}
+
+/// Runs f(&stop) on the blocking pool, off the carriers, and returns its
+/// result. Unlike Blocking, while f runs on the pool, stop.Stopped() turns true
+/// and the pool thread is interrupted if io's scope is cancelled or expires,
+/// letting cooperative foreign code finish early and return.
+///
+/// Fails with Canceled when io's scope is cancelled before f runs (at entry or
+/// while queued). Once f starts, it runs to completion and returns its result.
+/// Off a task or on a non-native Io, f runs on the calling thread with a Stop
+/// whose Stopped() is false. The pool threads use 8 MiB stacks. O(1) besides f:
+/// one queue append and one park; allocates nothing on the heap.
+export BlockingStop[T: Send](io: Io, f: fn(&Stop): T): Canceled!T from io {
+    try io.Sleep(core.DurationOf(0))
+    if !core.IsNative(io) || raw.IsNull(rt.CurrentSlot()) {
+        var stop := Stop(word: 0)
+        return f(&stop)
+    }
+    var op := sys.NewOp(0, 0)
+    var out: ?T = none
+    var rec := StopRec[T](out: raw.Null[?T](), f: f)
+    unsafe "rec and out outlive the job: task.Blocking parks this task until the job returns or takes it out unrun" {
+        rec.out = raw.OfMut(mut out)
+        op.buf = raw.PtrCast[StopRec[T], u8](raw.OfMut(mut rec))
+        // Task.Blocking returns Canceled only when StopJob never ran, leaving out == none.
+        _ = task.Blocking(StopJob[T], raw.OfMut(mut op), task.Cancellable(io))
+    }
+    res := out else {
         fail Canceled
     }
-    unsafe "the job ran: state's slot holds f's result, moved there by BlockingJob; the original bits were moved out, so the parameter is forgotten" {
-        out := raw.Read(rec.state)
-        raw.Forget(state)
-        return out
+    return res
+}
+
+/// Yields the calling task to the scheduler if its carrier's cooperative-yield
+/// flag is set, runnable sibling tasks are waiting, a timer is due, or poller
+/// work waits with no idle carrier. Fails with Canceled when io's scope is
+/// cancelled. Off a task stack or on a non-native Io it checks cancellation
+/// and returns without switching. O(1) when no yield is needed; allocates
+/// nothing.
+export YieldIfNeeded(io: Io): Canceled!void {
+    try io.Sleep(core.DurationOf(0))
+    if !core.IsNative(io) || raw.IsNull(rt.CurrentSlot()) {
+        return
+    }
+    if task.YieldIfNeeded() {
+        try io.Yield()
+    }
+}
+
+/// Event bit for runtime.Ready: fd is readable (or at end of stream / error).
+export const ReadyRead: u32 = core.IoReadyRead
+/// Event bit for runtime.Ready: fd is writable (or in error).
+export const ReadyWrite: u32 = core.IoReadyWrite
+
+/// Waits on the task poller (Linux io_uring/epoll, macOS kqueue) until the OS
+/// file descriptor fd is ready for any event in events (ReadyRead, ReadyWrite,
+/// or ReadyRead | ReadyWrite), consuming no data. Returns the ready event bits.
+///
+/// Fails with Canceled when io's scope is cancelled before or during the wait,
+/// Unsupported on Windows/Nutshell, on a non-native Io, or for an unsupported
+/// event mask or descriptor, and OsError on OS failure. Off a task stack,
+/// waiting is panic 16. O(1) system calls besides the wait; allocates nothing.
+export Ready(io: Io, fd: uint, events: u32): Canceled|Error!u32 {
+    try io.Sleep(core.DurationOf(0))
+    if (Target.os != Os.Linux && Target.os != Os.Macos) || !core.IsNative(io) {
+        fail Unsupported
+    }
+    if events == 0 || (events & ~(ReadyRead | ReadyWrite)) != 0 {
+        fail Unsupported
+    }
+    r := rt.ReadyFd(io, fd, events)
+    match r.err {
+        .None { return Trunc[u32](r.value) }
+        .Canceled { fail Canceled }
+        .Unsupported { fail Unsupported }
+        _ { fail OsError(code: r.os) }
     }
 }
 
@@ -240,14 +344,7 @@ export Thread(io: Io, f: fn(Io)): Joined {
 export Joined.Join(self, io: Io): Canceled!void {
     if self.i >= 0 {
         w := task.PinDone(self.i)
-        for {
-            unsafe "w is the done word of the Thread's record, which lives until PinJoin frees it below" {
-                // Edge: seq_cst; the carrier's store of 1 comes before its
-                // wake, and its thread is past its loop then.
-                if (*raw.FromAddr[raw.Atomic[u32]](w)).Load() != 0 {
-                    break
-                }
-            }
+        for !task.PinIsDone(self.i) {
             z: u32 = 0
             if core.IoWaitWord(io, w, raw.Addr(raw.Of(&z))) {
                 fail Canceled

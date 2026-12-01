@@ -30,23 +30,24 @@ import std.raw
 import std.rt
 
 // ExternSlot holds the registered extern wrappers: f calls memcmp, deep
-// calls ZzRtsDeep.
+// calls ZzRtsDeep, block and block_set drive ZzRtsBlock.
 struct ExternSlot {
     f: fn(uint, uint, uint): i64
     deep: fn(i64): i64
+    block: fn(i64): i64
+    block_set: fn(i64)
 }
 
 // The address of the ExternSlot SetExternProbe made, 0 when none.
 var ExternHook: raw.Atomic[u64] = raw.Atomic[u64].New(0)
 
-/// SetExternProbe registers f and deep, wrappers of externs declared outside
-/// std (harness only; the slot lives for the process). Called once by Main
-/// before any block runs.
-export SetExternProbe(f: fn(uint, uint, uint): i64, deep: fn(i64): i64) {
+/// SetExternProbe registers extern wrappers declared outside std (harness only;
+/// the slot lives for the process). Called once by Main before any block runs.
+export SetExternProbe(f: fn(uint, uint, uint): i64, deep: fn(i64): i64, block: fn(i64): i64, block_set: fn(i64)) {
     p := rt.HeapAlloc(SizeOf[ExternSlot](), 8)
     Assert(!raw.IsNull(p))
     unsafe "p is a fresh block of one ExternSlot that is never freed" {
-        raw.Write(raw.PtrCast[u8, ExternSlot](p), ExternSlot(f: f, deep: deep))
+        raw.Write(raw.PtrCast[u8, ExternSlot](p), ExternSlot(f: f, deep: deep, block: block, block_set: block_set))
         // Edge: the slot's write precedes this store in S; ExternOf's load
         // that reads the address follows it, so it sees the slot.
         ExternHook.Store(Trunc[u64](raw.Addr(p)))
@@ -315,4 +316,49 @@ test "RT-F21-SystemStackEveryCarrier 64 tasks call a 512 KiB extern on min(carri
     FNote("f21-deep-carriers", i64(raw.Popcount64(s512.Load())))
     FNote("f21-deep7-carriers", i64(raw.Popcount64(s7.Load())))
     FNote("f21-deep-rounds", i64(rounds))
+}
+
+StandInUnblocker(io: Io, ran: &raw.Atomic[u32]) {
+    slot := ExternOf()
+    _ = SleepFor(5_000_000, false)
+    ran.Store(1)
+    unsafe "slot outlives the test block" {
+        (*slot).block_set(1)
+    }
+}
+
+test "RT-Extern-MonitorStandIn stuck synchronous extern on all carriers triggers a stand-in to run a waiting task and timer" (sys: &System) {
+    slot := ExternOf()
+    if raw.IsNull(slot) {
+        return
+    }
+    ran := raw.Atomic[u32].New(0)
+    unsafe "slot outlives the test block" {
+        (*slot).block_set(0)
+    }
+    var want: u32 = 1
+    unsafe "the TaskState page Start mapped" {
+        want = (*TS()).want.Load()
+    }
+    n := int(want)
+    done := raw.Atomic[u32].New(0)
+    scope s := sys.io.Scope() {
+        // Hold every shared carrier in synchronous extern waits while a sibling
+        // timer waits for release.
+        s.go StandInUnblocker(sys.io, &ran)
+        for _ in 0..n {
+            s.go StandInHog(&done)
+        }
+    }
+    Assert(ran.Load() == 1)
+    Assert(done.Load() == Trunc[u32](n))
+}
+
+StandInHog(done: &raw.Atomic[u32]) {
+    slot := ExternOf()
+    unsafe "slot outlives the test block" {
+        r := (*slot).block(1)
+        Assert(r == 1)
+    }
+    _ = done.Add(1)
 }

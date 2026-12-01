@@ -10,8 +10,10 @@
 // socket afterwards. Run by mk test --std=std.net and
 // std/std-net_connblocks_test.go.
 
+import std.atomic
 import std.core
 import std.fs
+import std.runtime
 import std.time
 
 // UxDir is the directory for socket files.
@@ -613,4 +615,51 @@ test "a Unix Stream.Write cut by its deadline is prefix: the peer reads the coun
     }
     defer s.Close()
     WriteCut(sys, c, &s)
+}
+
+UxTimerFlag(io: Io, stop: &atomic.Atomic[u32]) {
+    io.Sleep(time.Millis(10)) else {}
+    stop.Store(1, atomic.SeqCst)
+}
+
+UxReadySocketLoop(io: Io, a: Stream, b: Stream, stop: &atomic.Atomic[u32], count: &atomic.Atomic[i64]) {
+    defer a.Close()
+    defer b.Close()
+    var msg: [4]u8 = [1, 2, 3, 4]
+    var buf: [4]u8 = [0; 4]
+    for stop.Load(atomic.SeqCst) == 0 {
+        a.WriteAll(io, msg[..]) else {
+            break
+        }
+        try_n := b.Read(io, mut buf[..]) else {
+            break
+        }
+        if try_n == 0 {
+            break
+        }
+        _ = count.FetchAdd(1, atomic.Relaxed)
+    }
+}
+
+test "Unix stream ready read/write loop yields cleanly under cooperative budget on Dedicated and shared carriers" (sys: &System) {
+    if !core.IsNative(sys.io) {
+        return
+    }
+    var pb: [256]u8 = [0; 256]
+    path := UxPath(sys, mut pb)
+    l := ListenUnix(sys.io, path) else e {
+        Assert(ErrorName(e) == "Unsupported" && Target.os == core.Os.Windows)
+        return
+    }
+    defer RemoveSock(sys.io, path)
+    defer l.Close()
+    (tx: a, rx: b) := UxPair(sys.io, &l, path)
+    d := runtime.Dedicated(sys.io)
+    stop := atomic.Atomic[u32].New(0)
+    count := atomic.Atomic[i64].New(0)
+    scope sc := d.Scope() {
+        sc.go UxReadySocketLoop(d, a, b, &stop, &count)
+        sc.go UxTimerFlag(d, &stop)
+    }
+    Assert(stop.Load(atomic.SeqCst) == 1 && count.Load(atomic.SeqCst) > 0)
 }

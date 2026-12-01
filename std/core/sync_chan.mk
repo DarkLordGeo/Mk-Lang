@@ -280,6 +280,9 @@ export Chan[T].Send(&self, io: Io, x: T into self): Canceled|Closed!void {
         k := Hand(r, 1)
         ChanUnlock(st, io)
         WakeCell(k)
+        if IsNative(io) && ChanCoopHit() {
+            IoCoopYield(io)
+        }
         return
     }
     if m.used < m.cap {
@@ -300,6 +303,9 @@ export Chan[T].Send(&self, io: Io, x: T into self): Canceled|Closed!void {
             SelFireOne(st) // a value is buffered: one watching Select may now Recv
         }
         ChanUnlock(st, io)
+        if IsNative(io) && ChanCoopHit() {
+            IoCoopYield(io)
+        }
         return
     }
     var cell := ChanWaiter[T](next: raw.Null[ChanWaiter[T]](), prev: raw.Null[ChanWaiter[T]](),
@@ -396,6 +402,9 @@ export Chan[T].Recv(&self, io: Io): Canceled|Closed!T {
             k := Hand(s, 1)
             ChanUnlock(st, io)
             WakeCell(k)
+            if IsNative(io) && ChanCoopHit() {
+                IoCoopYield(io)
+            }
             return x
         }
         at := m.head // the ring is full (C1): its tail slot is the head's
@@ -409,6 +418,9 @@ export Chan[T].Recv(&self, io: Io): Canceled|Closed!T {
         k := Hand(s, 1)
         ChanUnlock(st, io)
         WakeCell(k)
+        if IsNative(io) && ChanCoopHit() {
+            IoCoopYield(io)
+        }
         return x
     }
     if m.used > 0 {
@@ -421,6 +433,9 @@ export Chan[T].Recv(&self, io: Io): Canceled|Closed!T {
         ChanMetaPut(st, m)
         x := RingTake(m.buf, at)
         ChanUnlock(st, io)
+        if IsNative(io) && ChanCoopHit() {
+            IoCoopYield(io)
+        }
         return x
     }
     if m.closed {

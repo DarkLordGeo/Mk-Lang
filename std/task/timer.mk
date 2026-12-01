@@ -127,7 +127,7 @@ LockHeapOf(tr: *TimerRec): *Carrier {
 HeapHere(): *Carrier {
     c := Here()
     unsafe "the running task's carrier record" {
-        return if raw.IsNull(c) || !raw.IsNull((*c).home) { C0() } else { c }
+        return if raw.IsNull(c) || !raw.IsNull((*c).home) || (*c).stand_in != 0 { C0() } else { c }
     }
 }
 
@@ -582,7 +582,10 @@ SleepForIn(t: *Task, nanos: i64, cancellable: bool): core.SysErr {
         sc = locked.sc
     }
     unsafe "the running task and its carrier's timer heap" {
-        h := (*t).carrier
+        var h := (*t).carrier
+        if (*h).stand_in != 0 {
+            h = C0()
+        }
         (*t).timer.deadline = d
         // Edge: before the insert under h's tlock; CancelTimer and FireHeap
         // read it under that lock.

@@ -163,9 +163,18 @@ ChainRegister() {
     unsafe "field addresses of a record at a made-up address; nothing is read or written there" {
         t := raw.FromAddr[Task](4096)
         s := raw.FromAddr[ScopeRec](4096)
+        c := raw.FromAddr[Carrier](4096)
         inner := u64(raw.Addr(raw.Of(&(*t).inner))) - 4096
         flag := u64(raw.Addr(raw.Of(&(*s).cancelled))) - 4096
-        core.ChainInit(rt.RegionWordsOf(0), rt.RegionWordsOf(1), u64(rt.HeaderBytes + TaskOffset), inner, flag)
+        r0 := rt.RegionWordsOf(0)
+        r1 := rt.RegionWordsOf(1)
+        task_off := u64(rt.HeaderBytes + TaskOffset)
+        core.ChainInit(r0, r1, task_off, inner, flag)
+        carrier_off := u64(raw.Addr(raw.Of(&(*t).carrier))) - 4096
+        budget_off := u64(raw.Addr(raw.Of(&(*c).coop_budget))) - 4096
+        yield_off := u64(raw.Addr(raw.Of(&(*c).coop_yield))) - 4096
+        core.CoopInit(r0.base, r0.size, r0.shift, r1.base, r1.size, r1.shift, task_off, carrier_off, budget_off,
+            yield_off)
     }
 }
 

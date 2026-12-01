@@ -274,6 +274,7 @@ StopLibrary() {
             sys.ThreadYield()
         }
     }
+    MonitorStop()
     sys.FaultUnhook()
 }
 

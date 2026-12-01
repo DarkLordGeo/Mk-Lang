@@ -11,10 +11,10 @@
 // How: native only: a simulated Io's handles are no OS handles, so every
 // call here answers Unsupported under one. The sends and receives run
 // inline on the calling task (each system call is MSG_DONTWAIT): a receive
-// waits for input on the poller (IoOpReady, as TermWait does), a send whose
-// socket buffer is full sleeps between tries (UnixDial's 1 ms doubling to
-// 50 ms), so a cancel or a deadline ends either wait with Canceled and
-// nothing sent or taken.
+// waits for input on the poller (IoOpReady, as TermWait does), and a send
+// whose socket buffer is full waits for writability on the poller
+// (IoOpReady with IoReadyWrite), so a cancel or a deadline ends either wait
+// with Canceled and nothing sent or taken.
 
 import std.core
 import std.raw
@@ -122,7 +122,8 @@ export PassOn(h: uint) {
 /// than sys.PassMax, or a handle among hs that is not native; Canceled
 /// when the scope is cancelled, at entry or while the buffer is full
 /// (nothing sent); else the OS's (EPIPE, ECONNRESET for a peer gone).
-/// O(1) system calls per try; allocates nothing.
+/// O(1) system calls per try; waits on the poller for writability when the
+/// socket buffer is full; allocates nothing.
 export SendFds(io: Io, h: uint, data: []u8, hs: []uint): core.IoResult {
     if !core.IsNative(io) || !PassNative(h) || !IsUnix(h) {
         return Fail(core.SysErr.Unsupported)
@@ -146,7 +147,6 @@ export SendFds(io: Io, h: uint, data: []u8, hs: []uint): core.IoResult {
     unsafe "h is the caller's live handle" {
         os = (*Rec(h)).os
     }
-    var wait := LockFirstWait
     for {
         r := sys.UnixSendFds(os, data, fds[0..hs.Len()])
         if r.err != core.SysErr.None {
@@ -158,10 +158,10 @@ export SendFds(io: Io, h: uint, data: []u8, hs: []uint): core.IoResult {
             }
             return IoOf(r)
         }
-        io.Sleep(core.DurationOf(wait)) else {
-            return Fail(core.SysErr.Canceled)
+        w := ReadyHandle(io, h, core.IoReadyWrite)
+        if w.err != core.SysErr.None {
+            return w
         }
-        wait = if wait >= LockMaxWait / 2 { LockMaxWait } else { wait * 2 }
     }
 }
 

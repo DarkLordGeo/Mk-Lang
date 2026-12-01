@@ -367,9 +367,14 @@ export const IoOpTermOpen: u32 = 31
 /// the saved mode to set back for IoTermSaved; out <- the mode in force
 /// before, value its length (IoTermModeBytes at most).
 export const IoOpTermMode: u32 = 32
-/// IoOpReady: h <- value 0 once h has input to read; nothing is consumed.
-/// A cancel ends the wait with Canceled.
+/// IoOpReady: h <- value ready bits once h is ready for w.a events
+/// (IoReadyRead/IoReadyWrite; w.a 0 waits for read and returns 0); nothing is
+/// consumed. A cancel ends the wait with Canceled.
 export const IoOpReady: u32 = 33
+/// IoReadyRead waits for descriptor readability in IoOpReady / runtime.Ready.
+export const IoReadyRead: u32 = 1
+/// IoReadyWrite waits for descriptor writability in IoOpReady / runtime.Ready.
+export const IoReadyWrite: u32 = 2
 /// IoOpTermRead: h the terminal's input; out <- value the bytes of input
 /// it holds now, without waiting (Linux the bytes, Windows whole
 /// INPUT_RECORDs of 20 bytes), 0 when none.
@@ -698,6 +703,16 @@ IoRandom(io: Io, buf: mut []u8): IoResult {
 IoYield(io: Io): IoResult {
     f := IoTab(io).yield
     return f(io)
+}
+
+/// Yields the calling native task cooperatively when its carrier has runnable
+/// work, a due timer, or its cooperative-yield flag set. No-op on a non-native
+/// Io; never fails. O(1); allocates nothing.
+export IoCoopYield(io: Io) {
+    if !IsNative(io) {
+        return
+    }
+    _ = IoCall(io, raw.Null[IoCallArgs]())
 }
 
 // IoWait returns when *addr != expected, on a wake, spuriously, or with

@@ -48,6 +48,7 @@ export struct SysStack {
 export const MaxCarriers: int = 256
 // SystemStackSize is every carrier's system stack.
 const SystemStackSize: int = 8 << 20
+const CoopBudget: u32 = 32
 
 /// One carrier. The fields above pad0 are the owner's (its thread alone
 /// reads and writes them, except index and the system-stack words, written
@@ -93,9 +94,17 @@ export struct Carrier {
     slot_free: *rt.SlotHeader
     slot_count: u32
     slot_pad: u32
+
     // The main-thread service deadline, read and written only by carrier 0.
     main_service_due: i64
-    pad0: [4]u64
+    // Cooperative yield flag/budget & stuck-carrier monitor words (32 bytes, replacing pad0).
+    coop_yield: raw.Atomic[u32]
+    coop_budget: u32
+    in_extern: raw.Atomic[u32]
+    sched_seq: raw.Atomic[u32]
+    extern_since: raw.Atomic[i64]
+    stand_in: u32
+    pad0_tail: u32
     runnext: raw.Atomic[u64]
     pad1: [7]u64
     top: raw.Atomic[i64]
@@ -166,6 +175,7 @@ CarriersInit(st: *TaskState, want: int): bool {
             // a carrier counted before its thread starts.
             // Edge: before any carrier thread starts, as want's store.
             (*c).tnext.Store(Trunc[u64](MaxDeadline))
+            (*c).coop_budget = CoopBudget
         }
     }
     return true
@@ -216,6 +226,12 @@ export KeptHandles(): int {
             if c > 0 {
                 n += int(c) - 1
             }
+            // Edge: none; leak-test handle counts read after start/exit.
+            if (*st).mon_started.Load() != 0 {
+                n += 1
+            }
+            // Edge: none; stand-in thread count for leak tests.
+            n += int((*st).stand_in_live.Load())
         }
     }
     return n
@@ -520,6 +536,12 @@ PinClaim(kind: u32): *Carrier {
         (*c).spinning = false
         (*c).current = raw.Null[Task]()
         (*c).tick = 0
+        (*c).coop_budget = CoopBudget
+        // Edge: before the thread starts (sys.ThreadStart orders these stores
+        // before the new thread reads them).
+        (*c).coop_yield.Store(0)
+        (*c).in_extern.Store(0)
+        (*c).stand_in = 0
         (*c).rng = (Trunc[u64](i) + 1) *% 0x9E37_79B9_7F4A_7C15 | 1
         // Edge: before the thread starts and before any Io naming the
         // record exists, as the stores below.
@@ -647,6 +669,8 @@ PinPut(p: *Carrier, t: *Task) {
     PinSplice(p, t, t, 1)
     d := PinOf(p)
     unsafe "p's PinRec" {
+        // Edge: cooperative yield hint; PinFind/YieldIfNeeded polls it.
+        (*p).coop_yield.Store(1)
         // Edge: the putter's half of the sleep pair (header): the count's
         // Add (in PinSplice) precedes this load in S.
         if (*d).sleeping.Load() == 1 && (*d).sleeping.Cas(1, 0) {
@@ -716,6 +740,8 @@ PinFind(c: *Carrier, d: *PinRec): *Task {
     for {
         var due := false
         unsafe "c's own fields, on its system stack" {
+            // Edge: none needed; cooperative yield flag consumed by this thread.
+            (*c).coop_yield.Store(0)
             (*c).tick += 1
             if (*c).tick >= TimerTick {
                 (*c).tick = 0
@@ -726,10 +752,22 @@ PinFind(c: *Carrier, d: *PinRec): *Task {
             _ = FireTimersOn(c)
             g := PinTake(c, d)
             if !raw.IsNull(g) {
+                unsafe "c's own runnext" {
+                    // Edge: none needed; runnext check for cooperative yield hint.
+                    if (*c).runnext.Load() != 0 {
+                        (*c).coop_yield.Store(1)
+                    }
+                }
                 return g
             }
             o := StealOne(c)
             if !raw.IsNull(o) {
+                unsafe "c's own runnext" {
+                    // Edge: none needed; runnext check for cooperative yield hint.
+                    if (*c).runnext.Load() != 0 {
+                        (*c).coop_yield.Store(1)
+                    }
+                }
                 return o
             }
         }
@@ -828,6 +866,9 @@ PinRun(c: *Carrier) {
         unsafe "t is runnable, its context saved, and now owned by c" {
             h := HeaderOf(t)
             (*c).current = t
+            (*c).coop_budget = CoopBudget
+            // Edge: none; progress counter read by MonitorMain to detect stuck slices.
+            _ = (*c).sched_seq.Add(1)
             (*t).carrier = c
             // Invariant: one resume per park, as in Run.
             // Edge: as Run's.
@@ -836,6 +877,7 @@ PinRun(c: *Carrier) {
             }
             (*h).carrier = Trunc[u16]((*c).index)
             Switch(raw.Of(&(*c).sys_ctx), raw.Of(&(*t).ctx))
+            _ = (*c).sched_seq.Add(1)
             (*h).carrier = rt.NoCarrier
             (*c).current = raw.Null[Task]()
         }
@@ -962,6 +1004,14 @@ export PinThread(f: fn(Io)): int {
 export PinDone(i: int): uint {
     unsafe "i is a Thread's record, not yet joined" {
         return raw.Addr(raw.Of(&(*PinOf(CarrierAt(i))).done))
+    }
+}
+
+/// PinIsDone reports whether Thread carrier i's done word is non-zero. O(1).
+export PinIsDone(i: int): bool {
+    unsafe "i is a Thread's record, not yet joined" {
+        // Edge: pairs with PinMain's done.Store(1) at thread exit.
+        return (*PinOf(CarrierAt(i))).done.Load() != 0
     }
 }
 
