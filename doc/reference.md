@@ -11813,7 +11813,7 @@ This table lists the importable modules and the names each one exports. The [lib
 | `std.quic` | `Version1 Config DefaultConfig Connector Acceptor`, Experimental |
 | `std.csv` | `Records Record Options DefaultOptions WriteRecord Codec Error` |
 | `std.dl` | `Open Present Library Search Error`, Provisional |
-| `std.runtime` | `Processors Carriers StackBounds StackRemaining Blocking Waker PanicInfo AddFaultFilter RemoveFaultFilter FaultContext FaultAction FaultKind FilterId RegCount ForeignIo Foreign ForeignContext IoTable IoResult SysErr IoStat IoAddr IoChild IoCallArgs IoWords InertTable Dedicated Thread Joined TaskIo Cycles Likely Unlikely Cold WriteDump Unsupported OsError Error`; `AddFaultFilter`, `RemoveFaultFilter`, `ForeignIo` and `ForeignContext` only inside an unsafe block, and `ForeignIo` and the `Io` table Provisional |
+| `std.runtime` | `Processors Carriers StackBounds StackRemaining ExternalStack EnterExternalStack WithExternalStack RootScope Root Blocking Stop BlockingStop YieldIfNeeded ReadyRead ReadyWrite Ready Waker PanicInfo AddFaultFilter RemoveFaultFilter FaultContext FaultAction FaultKind FilterId RegCount ForeignIo Foreign ForeignContext IoTable IoResult SysErr IoStat IoAddr IoChild IoCallArgs IoWords InertTable Dedicated Thread Joined TaskIo Cycles Likely Unlikely Cold WriteDump Unsupported OsError Error`; `AddFaultFilter`, `RemoveFaultFilter`, `ForeignIo` and `ForeignContext` only inside an unsafe block, and `ForeignIo` and the `Io` table Provisional |
 | `std.vm` | `PageSize Reserve Region CodeRegion CodeWriter SharedRegion VolatileSlice Prot Misaligned Unsupported Os Error`, every call inside an unsafe block |
 | `std.linux` | `Syscall`, `Syscall0`..`Syscall5`, `Nr`, `NrX64`, `NrA64`, `Nrs`, unsafe blocks only, on `x86_64-linux` and `aarch64-linux` only |
 | `std.testing` | `Fuzz FuzzSys Bench BenchSys ExpectPanic` |
@@ -11857,7 +11857,7 @@ The listing leaves out these constants, since their values are std's:
 | `std.encoding.cjk` | `Gb18030`, `Gbk`, `Big5`, `EucJp`, `Iso2022Jp`, `ShiftJis`, `EucKr`, of `encoding.Encoding` |
 | `std.compress` | `GzipContent`, `DeflateContent`, `ZstdContent`, of `compress.Content` |
 | `std.time.tzdata` | `Database`, of `time.Database` |
-| `std.runtime` | `InertTable`, of `runtime.IoTable` |
+| `std.runtime` | `InertTable`, of `runtime.IoTable`; `ReadyRead`, `ReadyWrite`, of `u32` |
 | `std.linux` | `NrX64`, `NrA64`, `Nrs`, of `linux.Nr` |
 
 ### 18.2 Module pages
@@ -14117,12 +14117,28 @@ enum Search {
     Path
 }
 
-// std.runtime. FaultContext, FaultAction, FaultKind, FilterId, Waker, PanicInfo, Foreign, Joined, IoTable, Error, Unsupported and OsError below are runtime's; IoTable is std.core's Io table, made public, Provisional
+// std.runtime. FaultContext, FaultAction, FaultKind, FilterId, Waker, PanicInfo, Foreign, Joined, IoTable, Stop, RootScope, Root, ExternalStack, Error, Unsupported and OsError below are runtime's; IoTable is std.core's Io table, made public, Provisional
 runtime.Processors(): int
 runtime.Carriers(): int
 runtime.StackBounds(): (lo: uint, hi: uint)
 runtime.StackRemaining(): uint
+runtime.EnterExternalStack(lo: uint, hi: uint): ExternalStack
+ExternalStack.Leave(self)
+runtime.WithExternalStack(lo: uint, hi: uint, const body: fn())
+RootScope.New(): RootScope
+RootScope.NewWithSlab(slab_slots: int): RootScope
+RootScope.Len(&self): int
+RootScope.Slabs(&self): int
+RootScope.Push[T: Plain](&self, v: T): Root[T] from self
+RootScope.Visit(&self, const visitor: fn(mut u64))
+RootScope.Free(self)
+Root[T].Get(&self): T
+Root[T].Set(&self, v: T)
+Root[T].Pop(self)
 runtime.Blocking[T: Send](io: Io, state: T, f: fn(T): T): Canceled!T
+Stop.Stopped(&self): bool
+runtime.BlockingStop[T: Send](io: Io, f: fn(&Stop): T): Canceled!T from io
+runtime.YieldIfNeeded(io: Io): Canceled!void
 Waker.New(): Waker
 Waker.Wait(&self, io: Io): Canceled!void
 Waker.Wake(&self)
@@ -14153,6 +14169,7 @@ error Unsupported
 error OsError(code: i64)
 type Error = Unsupported | OsError
 runtime.WriteDump(path: str): runtime.Error!void
+runtime.Ready(io: Io, fd: uint, events: u32): Canceled|runtime.Error!u32
 
 enum FaultKind {
     Stack

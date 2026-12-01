@@ -201,15 +201,8 @@ CountingAt(ea: &Arena, al: int): int {
     return s.Len()
 }
 
-Leak(ea: &Arena, al: int): []u8 from ea {
-    a := Arena.NewIn(ea.Alloc()) else {
-        return "".AsBytes()
-    }
-    pa := ea.Put(a) else {
-        a.Free()
-        return "".AsBytes()
-    }
-    s := pa.SliceAligned[u8](64, al) else {
+DirectSlice(ea: &Arena, al: int): []u8 from ea {
+    s := ea.SliceAligned[u8](64, al) else {
         return "".AsBytes()
     }
     return s[..]
@@ -217,10 +210,10 @@ Leak(ea: &Arena, al: int): []u8 from ea {
 
 const A = NewInAt(EvalArena(), 64)
 const B = CountingAt(EvalArena(), 64)
-const C = Leak(EvalArena(), 64)
+const C = DirectSlice(EvalArena(), 64)
 const D = NewInAt(EvalArena(), 1)
 const E = CountingAt(EvalArena(), 1)
-const F = Leak(EvalArena(), 1)
+const F = DirectSlice(EvalArena(), 1)
 
 export Main(sys: &System) {
     Assert(A + B + C.Len() + D + E + F.Len() > 0)
@@ -229,17 +222,16 @@ export Main(sys: &System) {
 
 // TestCore_SliceAlignedEvalPanicsAnySource: SliceAligned asks whether an
 // evaluation runs, not which arena it serves, so an align over the type's
-// is E0901 at compile
-// time whatever the arena's chunk source: an Arena.NewIn over the
-// evaluation arena's Alloc, one over a mem.Counting kept in the evaluation
-// arena, and one moved into the evaluation arena with Put whose slice is
-// the const itself (each of these once checked clean and printed a slice
+// is E0901 at compile time whatever the arena's chunk source: an Arena.NewIn
+// over the evaluation arena's Alloc, one over a mem.Counting kept in the
+// evaluation arena, and one directly from the evaluation arena whose slice
+// is the const itself (each of these once checked clean and printed a slice
 // off its alignment when the check asked IsEvalArena).
 // The same three at align 1 evaluate.
 func TestCore_SliceAlignedEvalPanicsAnySource(t *testing.T) {
 	t.Parallel()
 	out, _ := checkProgram(t, nil, core11SliceAlignedEvalSources)
-	want := []string{"42 E0901", "43 E0901", "44 E0901"}
+	want := []string{"35 E0901", "36 E0901", "37 E0901"}
 	if got := diagCodes(out); strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Errorf("want %q, got %q\n%s", want, got, out)
 	}

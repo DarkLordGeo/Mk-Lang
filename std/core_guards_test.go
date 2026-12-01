@@ -60,7 +60,7 @@ TbySplit(t: str): int {
     return n
 }
 
-// Forty 9-byte fields. The reference needs 16,229 steps and this std 16,447;
+// Forty 9-byte fields. The reference needs 15,977 steps and this std 16,195;
 // IndexByteIn calling std.simd whenever 16 bytes are left (an earlier
 // form) needs 29,272 on the 0.5% grid. The fuel is 1.3
 // times the reference's.
@@ -76,12 +76,12 @@ TbySplitHosted(t: str, want: int): int {
 }
 
 // Forty 19-byte fields, each comma 19 bytes past from, in the third word of
-// IndexByteIn's prefix. The reference needs 29,805 and this std 22,123, on
-// x86_64-freestanding 29,805; a word prefix of 16 bytes (the i16 mutant)
+// IndexByteIn's prefix. The reference needs 29,553 and this std 21,871, on
+// x86_64-freestanding 29,553; a word prefix of 16 bytes (the i16 mutant)
 // needs 32,228. One fuel cannot hold both, so there are two guards.
 // TbySplit20 runs on every target at 1.3 times the reference's need, which on
 // x86_64-freestanding is this std's need. TbySplit20Hosted, the same split
-// behind TbySplitHosted (the reference 29,821, this std 22,139, i16 32,244),
+// behind TbySplitHosted (the reference 29,569, this std 21,887, i16 32,244),
 // holds a hosted target at the reference's fuel, so the 16-byte prefix still
 // fails it.
 const TbySplit20AtCompileTime: int = TbySplit("k001=vx01yyyyyyyyyy,k002=vx02yyyyyyyyyy,k003=vx03yyyyyyyyyy,k004=vx04yyyyyyyyyy,k005=vx05yyyyyyyyyy,k006=vx06yyyyyyyyyy,k007=vx07yyyyyyyyyy,k008=vx08yyyyyyyyyy,k009=vx09yyyyyyyyyy,k010=vx10yyyyyyyyyy,k011=vx11yyyyyyyyyy,k012=vx12yyyyyyyyyy,k013=vx13yyyyyyyyyy,k014=vx14yyyyyyyyyy,k015=vx15yyyyyyyyyy,k016=vx16yyyyyyyyyy,k017=vx17yyyyyyyyyy,k018=vx18yyyyyyyyyy,k019=vx19yyyyyyyyyy,k020=vx20yyyyyyyyyy,k021=vx21yyyyyyyyyy,k022=vx22yyyyyyyyyy,k023=vx23yyyyyyyyyy,k024=vx24yyyyyyyyyy,k025=vx25yyyyyyyyyy,k026=vx26yyyyyyyyyy,k027=vx27yyyyyyyyyy,k028=vx28yyyyyyyyyy,k029=vx29yyyyyyyyyy,k030=vx30yyyyyyyyyy,k031=vx31yyyyyyyyyy,k032=vx32yyyyyyyyyy,k033=vx33yyyyyyyyyy,k034=vx34yyyyyyyyyy,k035=vx35yyyyyyyyyy,k036=vx36yyyyyyyyyy,k037=vx37yyyyyyyyyy,k038=vx38yyyyyyyyyy,k039=vx39yyyyyyyyyy,k040=vx40yyyyyyyyyy,") fuel 38_700
@@ -229,8 +229,8 @@ const TbyStartsShortAtCompileTime: int = TbyStartsShort() fuel 14_200
 
 // Forty 32-byte and forty 48-byte fields: Split in the band past
 // IndexByteIn's 32-byte word prefix, where at 32 bytes this std needs more
-// steps than the reference, an accepted cost. 32 bytes: the reference 36,076,
-// this std 38,893 (1.08 times); 48 bytes: 41,076 and 41,010 (0.998 times); on
+// steps than the reference, an accepted cost. 32 bytes: the reference 35,824,
+// this std 38,641 (1.08 times); 48 bytes: 40,824 and 40,758 (0.998 times); on
 // x86_64-freestanding the reference's. Killed by IndexByteIn calling std.simd
 // whenever 16 bytes are left (idx), the fork removed on
 // x86_64-freestanding (fsi) and std-words. The fuels are 1.3 times
@@ -349,9 +349,9 @@ var core11GuardNeeds = []struct {
 	name                 string
 	hosted, freestanding int
 }{
-	{"TbySplitAtCompileTime", 16_447, 16_229},
-	{"TbySplit20AtCompileTime", 22_123, 29_805},
-	{"TbySplit20HostedAtCompileTime", 22_139, 29_821},
+	{"TbySplitAtCompileTime", 16_195, 15_977},
+	{"TbySplit20AtCompileTime", 21_871, 29_553},
+	{"TbySplit20HostedAtCompileTime", 21_887, 29_569},
 	{"TbySparseAtCompileTime", 47_849, 47_649},
 	{"TbyEdge255SparseAtCompileTime", 23_795, 23_745},
 	{"TbyEdge256SparseAtCompileTime", 25_275, 24_095},
@@ -361,8 +361,8 @@ var core11GuardNeeds = []struct {
 	{"TbyAbove256AtCompileTime", 27_573, 99_477},
 	{"TbyAbove300AtCompileTime", 32_295, 116_615},
 	{"TbyStartsShortAtCompileTime", 12_169, 10_929},
-	{"TbySplit32AtCompileTime", 38_893, 36_076},
-	{"TbySplit48AtCompileTime", 41_010, 41_076},
+	{"TbySplit32AtCompileTime", 38_641, 35_824},
+	{"TbySplit48AtCompileTime", 40_758, 40_824},
 	{"TbyFromLongAtCompileTime", 12_253, 34_931},
 	{"TbyFindLongAtCompileTime", 12_855, 36_200},
 	{"TbyEqLongAtCompileTime", 46_433, 150_833},

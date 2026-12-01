@@ -325,7 +325,15 @@ func TestHeapMapTextMapSendShare(t *testing.T) {
 		}
 		kept = append(kept, line)
 	}
-	out, _ = checkProgram(t, map[string]string{"core/coll_heap.mk": strings.Join(kept, "\n")}, sendShareProgram)
+	// `mk build` uses lazy std loading so unimported std modules (such as
+	// std.quic, which requires HeapMap: Send + Share) are not loaded, and stops
+	// in check with main.mk's diagnostics.
+	root := t.TempDir()
+	stdDir := copyStd(t, root, map[string]string{"core/coll_heap.mk": strings.Join(kept, "\n")})
+	if err := os.WriteFile(filepath.Join(root, "main.mk"), []byte(sendShareProgram), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, _ = mkCmd(t, root, stdDir, "build", "main.mk")
 	if got := strings.Join(diagCodes(out), ","); got != "26 E1001,27 E1001,28 E1002,29 E1002,30 E1002" {
 		t.Errorf("without the impls, want E1001 at 26, 27 and E1002 at 28 to 30, got %q\n%s", got, out)
 	}
