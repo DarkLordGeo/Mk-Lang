@@ -157,13 +157,76 @@ func (s *substituter) typ(t types.TypeID) types.TypeID {
 		fn := *ty.Fn
 		fn.Params = make([]types.FnParam, len(ty.Fn.Params))
 		for i, p := range ty.Fn.Params {
-			fn.Params[i] = types.FnParam{Type: s.typ(p.Type), Into: p.Into}
+			fn.Params[i] = types.FnParam{
+				Type:        s.typ(p.Type),
+				Into:        p.Into,
+				IntoTargets: s.intoTargets(p.IntoTargets),
+			}
 		}
+		fn.Sources = s.sources(ty.Fn.Sources)
+		fn.Fields = s.fieldSources(ty.Fn.Fields)
+		fn.Stores = s.stores(ty.Fn.Stores)
+		fn.Ends = append([]types.ParamIndex(nil), ty.Fn.Ends...)
 		fn.Result = s.typ(ty.Fn.Result)
 		fn.Errors = s.errors(ty.Fn.Errors)
 		return tab.Fn(fn)
 	}
 	return t
+}
+
+func (s *substituter) steps(path []types.FieldStep) []types.FieldStep {
+	if len(path) == 0 {
+		return nil
+	}
+	out := make([]types.FieldStep, len(path))
+	for i, st := range path {
+		out[i] = types.FieldStep{Field: st.Field, Type: s.typ(st.Type)}
+	}
+	return out
+}
+
+func (s *substituter) intoTargets(ts []types.IntoTarget) []types.IntoTarget {
+	if len(ts) == 0 {
+		return nil
+	}
+	out := make([]types.IntoTarget, len(ts))
+	for i, tgt := range ts {
+		out[i] = types.IntoTarget{Param: tgt.Param, Path: s.steps(tgt.Path)}
+	}
+	return out
+}
+
+func (s *substituter) sources(srcs []types.Source) []types.Source {
+	if len(srcs) == 0 {
+		return nil
+	}
+	out := make([]types.Source, len(srcs))
+	for i, src := range srcs {
+		out[i] = types.Source{Param: src.Param, Behind: src.Behind, Path: s.steps(src.Path)}
+	}
+	return out
+}
+
+func (s *substituter) fieldSources(fs []types.FieldSources) []types.FieldSources {
+	if len(fs) == 0 {
+		return nil
+	}
+	out := make([]types.FieldSources, len(fs))
+	for i, f := range fs {
+		out[i] = types.FieldSources{Field: f.Field, Sources: s.sources(f.Sources)}
+	}
+	return out
+}
+
+func (s *substituter) stores(ss []types.Store) []types.Store {
+	if len(ss) == 0 {
+		return nil
+	}
+	out := make([]types.Store, len(ss))
+	for i, st := range ss {
+		out[i] = types.Store{From: st.From, Into: st.Into, IntoPath: s.steps(st.IntoPath)}
+	}
+	return out
 }
 
 func (s *substituter) genericArg(a types.GenericArg) types.GenericArg {

@@ -35,9 +35,17 @@ type flowClauses struct {
 	// fields is a per-field clause `from (f: a, g: b)`, in written
 	// order; from is then empty.
 	fields []fieldSrcClause
+	into   [][]intoClause
 	stores []storeClause
 	ends   []types.ParamIndex
 	endsAt []source.Span
+}
+
+// intoClause is one written destination `p` or `p.f.g` of a parameter's `into`.
+type intoClause struct {
+	param types.ParamIndex
+	steps []stepRef
+	at    source.Span
 }
 
 // fieldSrcClause is one `f: a, b.c` of a per-field clause: the field's
@@ -55,15 +63,16 @@ type fromClause struct {
 	at    source.Span
 }
 
-// stepRef is one field name of a `from` path.
+// stepRef is one field name of a `from` or `into` path.
 type stepRef struct {
 	name source.Symbol
 	at   source.Span
 }
 
-// storeClause is `*from into into`.
+// storeClause is `*from into into[.f[.g]]`.
 type storeClause struct {
 	from, into types.ParamIndex
+	intoSteps  []stepRef
 	at, fromAt source.Span
 }
 
@@ -541,23 +550,40 @@ func (c *Checker) signatureFlows(fn flowFn, cl *flowClauses) (types.Flows, []*di
 		fl.Sources, ds = c.automaticSources(fn, p, r, ds)
 		fl.Ambiguous = len(ds) > 0
 	}
-	for _, pr := range sig.Params {
-		if pr.Into == types.NoParam || int(pr.Into) > len(sig.Params) {
+	for pi, pr := range sig.Params {
+		var clauses []intoClause
+		if pi < len(cl.into) {
+			clauses = cl.into[pi]
+		}
+		if len(pr.IntoTargets) > 0 && len(clauses) == len(pr.IntoTargets) {
+			for ti, tgt := range pr.IntoTargets {
+				ic := clauses[ti]
+				path, d := c.resolveTargetPath(fn, tgt.Param, ic.steps, ic.at, false)
+				if d != nil {
+					ds = append(ds, d)
+					fl.ClauseError = true
+					continue
+				}
+				sig.Params[pi].IntoTargets[ti].Path = path
+			}
 			continue
 		}
-		pt := sig.Param(pr.Into).Type
-		if c.holdsPlainView(pt) && !c.writableTarget(pt) {
-			name := c.cfg.Interner.Str(sig.Param(pr.Into).Name)
-			ds = append(ds, diag.New(diag.E0507, pr.Span, "`"+name+"` holds a `plain view struct` and cannot be written through, so nothing can be stored into it").
-				In(diag.PhaseTypes).Text("place", name).Text("reason", "store-target").Alt("make `"+name+"` a `mut` parameter"))
+		for _, tgt := range pr.AllIntoTargets() {
+			if _, d := c.resolveTargetPath(fn, tgt.Param, nil, pr.Span, false); d != nil {
+				ds = append(ds, d)
+			}
 		}
 	}
 	for _, st := range cl.stores {
-		if d := c.storeClauseCheck(fn, st); d != nil {
+		path, d := c.storeClauseCheck(fn, st)
+		if d != nil {
 			ds = append(ds, d)
+			if len(st.intoSteps) > 0 {
+				fl.ClauseError = true
+			}
 			continue
 		}
-		fl.Stores = appendStore(fl.Stores, types.Store{From: st.from, Into: st.into})
+		fl.Stores = appendStore(fl.Stores, types.Store{From: st.from, Into: st.into, IntoPath: path})
 	}
 	for i, e := range cl.ends {
 		pt := sig.Param(e).Type
@@ -715,87 +741,6 @@ func (c *Checker) privateFieldChanging(sig *types.Signature, p *preds, r types.T
 	return "", false
 }
 
-// fromSource checks one `from p.f.g` (E0607, E0203) and returns its
-// Source: `from p` is H(p), a path is B(p) through the named fields.
-func (c *Checker) fromSource(fn flowFn, fc fromClause) (types.Source, *diag.Diagnostic) {
-	tab := c.cfg.Types
-	sig := fn.sig
-	pt := sig.Param(fc.param).Type
-	if len(fc.steps) == 0 {
-		return types.Source{Param: fc.param}, nil
-	}
-	pname := c.cfg.Interner.Str(sig.Param(fc.param).Name)
-	e0607 := func(at source.Span, field, reason string) *diag.Diagnostic {
-		d := diag.New(diag.E0607, at, "this `from` path cannot be a source: "+reason).
-			Text("field", field).Text("reason", reason)
-		d.Fix(diag.Fix{Class: diag.Proven, Why: "write `from " + pname + "`",
-			Edits: []diag.Edit{{Span: fc.at, Text: pname}}})
-		return d
-	}
-	cur, isRef := c.referent(pt)
-	if !isRef || tab.Kind(pt) == types.KStr {
-		return types.Source{}, e0607(fc.at, c.cfg.Interner.Str(fc.steps[0].name), "by-value")
-	}
-	src := types.Source{Param: fc.param, Behind: true}
-	for si, st := range fc.steps {
-		for tab.Kind(cur) == types.KRef || tab.Kind(cur) == types.KMut {
-			cur = tab.Get(cur).Elem
-		}
-		fname := c.cfg.Interner.Str(st.name)
-		idx, ft, owner, ok := c.fieldOf(cur, st.name)
-		if !ok {
-			return types.Source{}, diag.New(diag.E0203, st.at, "no field `"+fname+"` in "+tab.TypeString(cur, nil)).
-				Text("type", tab.TypeString(cur, nil)).Fact("members", diag.TextList(c.fieldNames(cur)...))
-		}
-		last := si == len(fc.steps)-1
-		view := false
-		if d, ok := c.cfg.Items.Get(owner).Decl.(*types.StructDecl); ok {
-			view = d.View
-		}
-		if reason := c.sourceFieldReason(ft, view); last && reason != "" {
-			return types.Source{}, e0607(st.at, fname, reason)
-		} else if !last && c.passesReference(ft) {
-			// A reference or view before the last step can never cover
-			// anything.
-			return types.Source{}, e0607(st.at, fname, "not-a-reference")
-		}
-		src.Path = append(src.Path, types.FieldStep{Field: uint32(idx), Type: ft})
-		cur = ft
-	}
-	return src, nil
-}
-
-// fieldOf finds a field of a struct instance, any visibility.
-func (c *Checker) fieldOf(t types.TypeID, name source.Symbol) (int, types.TypeID, types.ItemID, bool) {
-	ty := c.cfg.Types.Get(t)
-	if ty.Kind != types.KNamed {
-		return 0, types.NoType, types.NoItem, false
-	}
-	d, ok := c.cfg.Items.Get(ty.Item).Decl.(*types.StructDecl)
-	if !ok {
-		return 0, types.NoType, types.NoItem, false
-	}
-	for i, f := range d.Fields {
-		if f.Name == name {
-			return i, c.subst(f.Type, ty.Args, types.NoType), ty.Item, true
-		}
-	}
-	return 0, types.NoType, types.NoItem, false
-}
-
-func (c *Checker) fieldNames(t types.TypeID) []string {
-	ty := c.cfg.Types.Get(t)
-	var out []string
-	if ty.Kind == types.KNamed {
-		if d, ok := c.cfg.Items.Get(ty.Item).Decl.(*types.StructDecl); ok {
-			for _, f := range d.Fields {
-				out = append(out, c.cfg.Interner.Str(f.Name))
-			}
-		}
-	}
-	return out
-}
-
 // sourceFieldReason is why the last field of a `from` path cannot be a
 // source, "" when it can: it must hold a shared reference or a view;
 // a raw-pointer field of a view is the one exception.
@@ -879,24 +824,22 @@ func (c *Checker) passesReference(ft types.TypeID) bool {
 	return (&preds{c: c}).isView(ft)
 }
 
-// storeClauseCheck checks one `*q into p`: the target needs a
-// writable path (E0507, phase types), the source a reference or slice
+// storeClauseCheck checks one `*q into p[.f[.g]]`: the target needs a
+// writable path (E0203, E0507, phase types), the source a reference or slice
 // (E0301). The first failure of the clause is its only diagnostic.
-func (c *Checker) storeClauseCheck(fn flowFn, st storeClause) *diag.Diagnostic {
+func (c *Checker) storeClauseCheck(fn flowFn, st storeClause) ([]types.FieldStep, *diag.Diagnostic) {
 	sig := fn.sig
 	tab := c.cfg.Types
-	into := sig.Param(st.into).Type
-	if !c.writableTarget(into) {
-		name := c.cfg.Interner.Str(sig.Param(st.into).Name)
-		return diag.New(diag.E0507, st.at, "`"+name+"` cannot be written through, so nothing can be stored into it").
-			In(diag.PhaseTypes).Text("place", name).Text("reason", "store-target").Alt("make `" + name + "` a `mut` parameter")
+	path, d := c.resolveTargetPath(fn, st.into, st.intoSteps, st.at, true)
+	if d != nil {
+		return nil, d
 	}
 	from := sig.Param(st.from).Type
 	switch tab.Kind(from) {
 	case types.KRef, types.KMut, types.KSlice, types.KMutSlice, types.KStr:
-		return nil
+		return path, nil
 	}
-	return diag.New(diag.E0301, st.fromAt, "the source of `*q into p` must be a reference or a slice").
+	return nil, diag.New(diag.E0301, st.fromAt, "the source of `*q into p` must be a reference or a slice").
 		Text("expected", "reference or slice").Text("found", tab.TypeString(from, sig.Generics))
 }
 
@@ -1008,6 +951,10 @@ func flowsCovered(value, target types.Flows, valueInto, targetInto []types.Param
 	return types.FlowsCovered(value, target, valueInto, targetInto)
 }
 
+func flowsCoveredTargets(value, target types.Flows, valueInto, targetInto [][]types.IntoTarget) bool {
+	return types.FlowsCoveredTargets(value, target, valueInto, targetInto)
+}
+
 // fnConvert is the E0608 check at a conversion inside a body (an argument, a typed
 // binding, a field, a return): a fn value met where a fn type equal to its
 // own but for flows is expected is accepted when the target's declared
@@ -1028,23 +975,37 @@ func (u *unit) fnFlowsCovered(e ast.Expr, want, got types.TypeID) {
 	if u.deferFnFlowsCovered(e, want) {
 		return
 	}
-	vf, vi := types.FnFlows(u.tab.Get(got).Fn)
-	tf, ti := types.FnFlows(u.tab.Get(want).Fn)
-	if flowsCovered(vf, tf, vi, ti) {
+	gf, wf := u.tab.Get(got).Fn, u.tab.Get(want).Fn
+	vf, vi := types.FnFlowTargets(gf)
+	tf, ti := types.FnFlowTargets(wf)
+	if flowsCoveredTargets(vf, tf, vi, ti) {
 		return
 	}
 	u.err(diag.E0608, e.Span(), "this function's flows are not covered by the `fn` type it is given as").
-		Text("expected", u.c.fnFlowsString(tf, ti, u.tab.Get(want).Fn.Result)).
-		Text("found", u.c.fnFlowsString(vf, vi, u.tab.Get(got).Fn.Result)).
+		Text("expected", u.c.fnFlowsString(tf, ti, wf.Params, wf.Result)).
+		Text("found", u.c.fnFlowsString(vf, vi, gf.Params, gf.Result)).
 		Alt("declare the flow in the `fn` type, e.g. `fn(x: &i32): T from x`")
 }
 
 // fnFlowsString spells a fn type's flows positionally: "B(#1)", "from #2",
-// "*#1 into #2", "ends #1"; "none" when it has none. A per-field clause is
-// spelled by field in place of its union, "from (r: #1, s: B(#2))", with
-// the field names of result, the fn type's result.
-func (c *Checker) fnFlowsString(f types.Flows, into []types.ParamIndex, result types.TypeID) string {
+// "*#1 into #2[.f]", "#1 into #2, #3", "ends #1"; "none" when it has none.
+func (c *Checker) fnFlowsString(f types.Flows, into [][]types.IntoTarget, params []types.FnParam, result types.TypeID) string {
 	name := func(p types.ParamIndex) string { return "#" + strconv.Itoa(int(p)) }
+	pathName := func(p types.ParamIndex, path []types.FieldStep) string {
+		s := name(p)
+		if p != types.NoParam && int(p) <= len(params) {
+			t := params[p-1].Type
+			for _, st := range path {
+				s += "." + c.stepName(t, st.Field)
+				t = st.Type
+			}
+		} else {
+			for _, st := range path {
+				s += "." + strconv.Itoa(int(st.Field))
+			}
+		}
+		return s
+	}
 	var out []string
 	if len(f.Fields) > 0 {
 		out = append(out, c.fieldClauseText(result, f.Fields, func(src types.Source) string {
@@ -1063,11 +1024,15 @@ func (c *Checker) fnFlowsString(f types.Flows, into []types.ParamIndex, result t
 		}
 	}
 	for _, st := range f.Stores {
-		out = append(out, "*"+name(st.From)+" into "+name(st.Into))
+		out = append(out, "*"+name(st.From)+" into "+pathName(st.Into, st.IntoPath))
 	}
-	for i, p := range into {
-		if p != types.NoParam {
-			out = append(out, name(types.ParamIndex(i+1))+" into "+name(p))
+	for i, targets := range into {
+		if len(targets) > 0 {
+			ts := make([]string, 0, len(targets))
+			for _, tgt := range targets {
+				ts = append(ts, pathName(tgt.Param, tgt.Path))
+			}
+			out = append(out, name(types.ParamIndex(i+1))+" into "+strings.Join(ts, ", "))
 		}
 	}
 	for _, e := range f.Ends {
@@ -1084,6 +1049,15 @@ func sigInto(sig *types.Signature) []types.ParamIndex {
 	out := make([]types.ParamIndex, len(sig.Params))
 	for i, p := range sig.Params {
 		out[i] = p.Into
+	}
+	return out
+}
+
+// sigIntoTargets is a signature's parameters' full into targets, positionally.
+func sigIntoTargets(sig *types.Signature) [][]types.IntoTarget {
+	out := make([][]types.IntoTarget, len(sig.Params))
+	for i, p := range sig.Params {
+		out[i] = p.AllIntoTargets()
 	}
 	return out
 }

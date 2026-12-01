@@ -622,6 +622,7 @@ func (x *tctx) fnType(n *ast.FnType) types.TypeID {
 	tab := x.tab()
 	sig := &types.Signature{Span: n.Span(), Generics: x.gens, Exported: x.item != nil && x.item.Exported}
 	bad := false
+	var into [][]intoClause
 	for _, fp := range n.Params {
 		if fp == nil {
 			bad = true
@@ -633,11 +634,9 @@ func (x *tctx) fnType(n *ast.FnType) types.TypeID {
 		if fp.Name != nil {
 			pr.Name = fp.Name.Name
 		}
-		if fp.Into != nil {
-			if r := x.ref(fp.Into); r.Kind == resolve.RefParam {
-				pr.Into = types.ParamIndex(r.A)
-			}
-		}
+		var ic []intoClause
+		pr.Into, pr.IntoTargets, ic = x.bindIntoTargets(fp.Into, fp.IntoTargets)
+		into = append(into, ic)
 		sig.Params = append(sig.Params, pr)
 	}
 	res, errs, ok := x.result(n.Result)
@@ -646,11 +645,12 @@ func (x *tctx) fnType(n *ast.FnType) types.TypeID {
 	}
 	sig.Result, sig.Errors = res, errs
 	cl := x.clauses(n.Flows, sig)
+	cl.into = into
 	fl, ds := x.m.c.signatureFlows(flowFn{sig: sig, mod: x.m.ID, env: x.m.c.NewEnv(x.gens), at: n.Span()}, cl)
 	x.emit(ds...)
 	ps := make([]types.FnParam, len(sig.Params))
 	for i, p := range sig.Params {
-		ps[i] = types.FnParam{Type: p.Type, Into: p.Into}
+		ps[i] = types.FnParam{Type: p.Type, Into: p.Into, IntoTargets: cloneIntoTargets(p.IntoTargets)}
 	}
 	return tab.Fn(types.FnType{Params: ps, Result: res, Errors: errs, Sources: fl.Sources, Fields: fl.Fields, Stores: fl.Stores, Ends: fl.Ends})
 }
@@ -730,7 +730,13 @@ func (x *tctx) clauses(flows []ast.Flow, sig *types.Signature) *flowClauses {
 			if from == types.NoParam || into == types.NoParam {
 				continue
 			}
-			cl.stores = append(cl.stores, storeClause{from: from, into: into, at: f.Span(), fromAt: f.From.Span()})
+			var steps []stepRef
+			for _, id := range f.IntoPath {
+				if id != nil {
+					steps = append(steps, stepRef{name: id.Name, at: id.Span()})
+				}
+			}
+			cl.stores = append(cl.stores, storeClause{from: from, into: into, intoSteps: steps, at: f.Span(), fromAt: f.From.Span()})
 		case *ast.EndsFlow:
 			if p := param(f.Name); p != types.NoParam {
 				cl.ends = append(cl.ends, p)

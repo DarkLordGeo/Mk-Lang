@@ -432,6 +432,10 @@ func (c *checker) recordAbstractWrite(t rootID, p types.ParamIndex, l loanID) {
 		return
 	}
 	path := c.writePathForRoot(t, p)
+	if len(c.storePath) > 0 {
+		limit := min(len(c.storePath), types.MaxBoundaryPathSteps)
+		path = c.storePath[:limit]
+	}
 	dst := c.inferSum.EnsureWrite(p, path)
 	var seen map[loanID]bool
 	c.projectLoanToPair(nil, l, dst, &seen)
@@ -548,17 +552,7 @@ func (c *checker) applyBoundaryWrites(st *state, ctx *stmtCtx, t *mir.Terminator
 			continue
 		}
 		p := int(ev.dst.Param) - 1
-		var targetOverride setID
-		if len(ev.dst.Path) > 0 {
-			base := own[p]
-			if round > 0 {
-				base = c.sets.unite(own[p], c.sets.minus(c.sets.minus(argH[p], own[p]), argSh[p]))
-			}
-			if narrowed := c.narrowTargetPath(st, base, ev.dst.Path); narrowed != emptySet && narrowed != base {
-				targetOverride = narrowed
-			}
-		}
-		if c.storeArgTarget(st, ctx, targetOverride, argH, argSh, own, round, p, ev.S, ev.sh, endsRoots, endsStored, ev.drop, ev.dropAt) {
+		if c.storeArgPath(st, ctx, ev.dst.Path, argH, argSh, own, round, p, ev.S, ev.sh, endsRoots, endsStored, ev.drop, ev.dropAt) {
 			grew = true
 		}
 	}
@@ -685,46 +679,6 @@ func (c *checker) fieldBehindPath(st *state, src setID, path []uint32) setID {
 	return cur
 }
 
-func (c *checker) narrowTargetPath(st *state, src setID, path []uint32) setID {
-	if src == emptySet || len(path) == 0 {
-		return emptySet
-	}
-	cur := src
-	for _, step := range path {
-		var next setID
-		for _, l := range c.sets.get(cur) {
-			lo := &c.loans[l]
-			t := lo.target
-			if t == noRoot {
-				return emptySet
-			}
-			ri := &c.roots[t]
-			if ri.nfields > 0 {
-				if fs := c.sets.fieldSets(st.get(t).fv); fs != nil && int(step) < len(fs) {
-					next = c.sets.unite(next, fs[step])
-					continue
-				}
-			}
-			if ri.kind == rkAbstract && ri.param != types.NoParam && int(ri.param) < len(c.params) {
-				pi := &c.params[ri.param]
-				if int(step) < len(pi.n2F) && pi.n2F[step] != noRoot {
-					// Point writable walk at the field-isolated loan when available.
-					if fl := pi.n2FLoan[step]; fl != noLoan {
-						next = c.sets.add(next, uint32(fl))
-						continue
-					}
-				}
-			}
-			return emptySet
-		}
-		if next == emptySet {
-			return emptySet
-		}
-		cur = next
-	}
-	return cur
-}
-
 func (c *checker) applyBoundaryResult(st *state, t *mir.Terminator, fv *flowView, argH []setID) (setID, fvID) {
 	bs := fv.boundary
 	var wholePair types.OriginPair
@@ -842,7 +796,7 @@ func BoundaryCoversFnType(tab *types.Table, facts func(types.TypeID) types.Facts
 		}
 		badStatic := false
 		forEachOriginBit(wd.OriginPair, func(id uint32) {
-			if id == types.OriginIDStaticRO || id == types.OriginIDGlobalWritable {
+			if id == types.OriginIDGlobalWritable {
 				badStatic = true
 			}
 		})
@@ -913,8 +867,11 @@ func BoundaryCoversFnType(tab *types.Table, facts func(types.TypeID) types.Facts
 			if !ok {
 				return
 			}
-			if id < types.NumFixedOrigins {
+			if id == types.OriginIDLocal || id == types.OriginIDGlobalWritable {
 				ok = false
+				return
+			}
+			if id == types.OriginIDStaticRO {
 				return
 			}
 			orig := bs.Origin(id)

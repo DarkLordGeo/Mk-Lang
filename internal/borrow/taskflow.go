@@ -90,7 +90,8 @@ type taskFlow struct {
 // argument's loans before steps 3 and 4 (entryH): what a later round chained
 // into q is no referent of q. It returns the flows it recorded or grew.
 func (c *checker) noteTaskFlows(st *state, ctx *stmtCtx, t *mir.Terminator, fv *flowView, entryH []setID) []int {
-	if fv == nil || len(fv.stores) == 0 && !slices.ContainsFunc(fv.into, func(p types.ParamIndex) bool { return p != types.NoParam }) {
+	hasInto := fv != nil && slices.ContainsFunc(fv.intoTargets, func(ts []types.IntoTarget) bool { return len(ts) > 0 })
+	if fv == nil || len(fv.stores) == 0 && !hasInto {
 		return nil
 	}
 	args := c.body.Args[t.Args.Start:t.Args.End()]
@@ -134,34 +135,40 @@ func (c *checker) noteTaskFlows(st *state, ctx *stmtCtx, t *mir.Terminator, fv *
 		}
 		touched = append(touched, j)
 	}
-	for x, p := range fv.into {
-		if p == types.NoParam || p == sp || x+1 > len(entryH) || int(p) > len(entryH) {
+	for x, ts := range fv.intoTargets {
+		if x+1 > len(entryH) {
 			continue
 		}
-		q, pl := entryH[x], entryH[p-1]
-		if q == emptySet || pl == emptySet {
-			continue
-		}
-		k := siteKey{ctx.b, 1<<20 + uint32(x)}
-		if c.taskFlowAt == nil {
-			c.taskFlowAt = map[siteKey]int{}
-		}
-		j, ok := c.taskFlowAt[k]
-		if !ok {
-			f := taskFlow{scope: scope, helper: helper, at: ctx.span, b: ctx.b, from: types.ParamIndex(x + 1), into: p, direct: true}
-			if t.Callee.Kind == mir.CallDirect && c.env.Callee != nil {
-				f.callee = c.env.Callee(t.Callee.Fn.Item)
+		for ti, tgt := range ts {
+			p := tgt.Param
+			if p == types.NoParam || p == sp || int(p) > len(entryH) {
+				continue
 			}
-			j = len(c.taskFlows)
-			c.taskFlowAt[k] = j
-			c.taskFlows = append(c.taskFlows, f)
+			q, pl := entryH[x], entryH[p-1]
+			if q == emptySet || pl == emptySet {
+				continue
+			}
+			k := siteKey{ctx.b, 1<<20 + uint32(x)<<8 + uint32(ti)}
+			if c.taskFlowAt == nil {
+				c.taskFlowAt = map[siteKey]int{}
+			}
+			j, ok := c.taskFlowAt[k]
+			if !ok {
+				f := taskFlow{scope: scope, helper: helper, at: ctx.span, b: ctx.b, from: types.ParamIndex(x + 1), into: p, direct: true}
+				if t.Callee.Kind == mir.CallDirect && c.env.Callee != nil {
+					f.callee = c.env.Callee(t.Callee.Fn.Item)
+				}
+				j = len(c.taskFlows)
+				c.taskFlowAt[k] = j
+				c.taskFlows = append(c.taskFlows, f)
+			}
+			f := &c.taskFlows[j]
+			if nq, np := c.sets.unite(f.q, q), c.sets.unite(f.p, pl); nq != f.q || np != f.p {
+				f.q, f.p = nq, np
+				c.taskFlowGrew = true
+			}
+			touched = append(touched, j)
 		}
-		f := &c.taskFlows[j]
-		if nq, np := c.sets.unite(f.q, q), c.sets.unite(f.p, pl); nq != f.q || np != f.p {
-			f.q, f.p = nq, np
-			c.taskFlowGrew = true
-		}
-		touched = append(touched, j)
 	}
 	return touched
 }
@@ -234,8 +241,8 @@ func (c *checker) closeFlows(st *state, ctx *stmtCtx, seed []int) {
 		return
 	}
 	c.flowDepth++
-	via, later, mem, csr, sh, fl := c.via, c.laterAlloc, c.allocMem, c.csrConst, c.shIn, c.flowVia
-	c.csrConst, c.shIn = false, emptySet
+	via, later, mem, csr, sh, fl, sp := c.via, c.laterAlloc, c.allocMem, c.csrConst, c.shIn, c.flowVia, c.storePath
+	c.csrConst, c.shIn, c.storePath = false, emptySet, nil
 	var work []int
 	push := func(j int) {
 		if f := &c.taskFlows[j]; !f.queued {
@@ -295,7 +302,7 @@ func (c *checker) closeFlows(st *state, ctx *stmtCtx, seed []int) {
 			}
 		}
 	}
-	c.via, c.laterAlloc, c.allocMem, c.csrConst, c.shIn, c.flowVia = via, later, mem, csr, sh, fl
+	c.via, c.laterAlloc, c.allocMem, c.csrConst, c.shIn, c.flowVia, c.storePath = via, later, mem, csr, sh, fl, sp
 	c.flowDepth--
 }
 

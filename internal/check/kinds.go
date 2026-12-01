@@ -516,7 +516,11 @@ func (w *factsWalk) assertionHolds(impl types.ItemID, args []types.GenericArg) (
 			case b.Kind == types.BoundPlain && x.Kind != types.Plain,
 				b.Kind == types.BoundSend && !x.Send,
 				b.Kind == types.BoundShare && !x.Share,
-				b.Kind == types.BoundFreeze && !x.MeetsFreeze():
+				b.Kind == types.BoundFreeze && !w.c.meetsFreezeWithFacts(arg, func(p types.TypeID) types.Facts {
+					pf, pl := w.facts(p)
+					low = min(low, pl)
+					return pf
+				}):
 				return false, low
 			}
 		}

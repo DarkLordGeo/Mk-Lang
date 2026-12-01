@@ -357,6 +357,8 @@ func (x *tctx) bound(n ast.Node) (types.Bound, bool) {
 			return types.Bound{Kind: types.BoundSend}, true
 		case source.SymShare:
 			return types.Bound{Kind: types.BoundShare}, true
+		case source.SymFreeze:
+			return types.Bound{Kind: types.BoundFreeze}, true
 		case source.SymFieldsBound:
 			if len(args) != 1 {
 				x.errorf(diag.E0304, n.Span(), "`Fields` takes one bound").Text("reason", "type-arguments").Int("expected", 1).Int("found", int64(len(args)))
@@ -366,11 +368,14 @@ func (x *tctx) bound(n ast.Node) (types.Bound, bool) {
 			if !ok {
 				return types.Bound{}, false
 			}
-			if inner.Kind != types.BoundInterface {
-				// Fields[Plain] and the like: no interface to name.
-				return types.Bound{Kind: types.BoundFields}, true
+			if inner.Kind == types.BoundFields {
+				x.errorf(diag.E0301, args[0].Span(), "`Fields` cannot take `Fields[...]`").Text("expected", "bound").Text("found", "bound")
+				return types.Bound{}, false
 			}
-			return types.Bound{Kind: types.BoundFields, Item: inner.Item, Args: inner.Args}, true
+			if inner.Kind != types.BoundInterface {
+				return types.Bound{Kind: types.BoundFields, Inner: inner.Kind}, true
+			}
+			return types.Bound{Kind: types.BoundFields, Inner: types.BoundInterface, Item: inner.Item, Args: inner.Args}, true
 		}
 	case resolve.RefItem:
 		it := x.m.c.cfg.Items.Get(types.ItemID(r.A))
@@ -383,7 +388,7 @@ func (x *tctx) bound(n ast.Node) (types.Bound, bool) {
 			return types.Bound{Kind: types.BoundInterface, Item: it.ID, Args: ga}, true
 		}
 	}
-	x.errorf(diag.E0301, n.Span(), "a bound must be an interface, Plain, Send, Share or Fields[I]").Text("expected", "bound").Text("found", "type")
+	x.errorf(diag.E0301, n.Span(), "a bound must be an interface, Plain, Send, Share, Freeze or Fields[I]").Text("expected", "bound").Text("found", "type")
 	return types.Bound{}, false
 }
 
@@ -728,7 +733,7 @@ func (m *Module) declInterface(it *types.Item, x *tctx, n *ast.InterfaceDecl) {
 		mx := *x
 		d.Methods = append(d.Methods, mx.signature(types.NoItem, s.Name.Name.Name, s, d.Generics, false, it.Exported))
 		sig := &d.Methods[len(d.Methods)-1] // cap is fixed above: the pointer stays valid
-		m.d.flows = append(m.d.flows, flowJob{it: it, sig: sig, x: &mx, cl: mx.clauses(s.Flows, sig)})
+		m.d.flows = append(m.d.flows, flowJob{it: it, sig: sig, x: &mx, cl: mx.sigClauses(s, sig)})
 	}
 }
 
@@ -914,12 +919,17 @@ func (c *Checker) boundString(b types.Bound, gens []types.GenericParam) string {
 	case types.BoundFreeze:
 		return "Freeze"
 	}
+	if b.Kind == types.BoundFields {
+		if b.Inner != types.BoundInterface {
+			return "Fields[" + c.boundString(types.Bound{Kind: b.Inner}, gens) + "]"
+		}
+		if b.Item == types.NoItem {
+			return "Fields[?]"
+		}
+		return "Fields[" + c.cfg.Interner.Str(c.cfg.Items.Get(b.Item).Name) + "]"
+	}
 	if b.Item == types.NoItem {
 		return "?"
 	}
-	s := c.cfg.Interner.Str(c.cfg.Items.Get(b.Item).Name)
-	if b.Kind == types.BoundFields {
-		return "Fields[" + s + "]"
-	}
-	return s
+	return c.cfg.Interner.Str(c.cfg.Items.Get(b.Item).Name)
 }

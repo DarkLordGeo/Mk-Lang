@@ -362,22 +362,44 @@ func (g *gctx) method(it *types.Item, s *ast.Signature, owner []types.GenericPar
 		t, _ := g.typ(p.Type)
 		sig.Params = append(sig.Params, types.Param{Name: p.Name.Name, Type: t, Const: p.Const, Var: p.Var, Span: p.Span()})
 	}
-	for i, p := range s.Params {
-		if p == nil || p.Into == nil || i >= len(sig.Params) {
-			continue
-		}
+	findParam := func(name source.Symbol) types.ParamIndex {
 		for k, q := range sig.Params {
-			if q.Name == p.Into.Name {
-				sig.Params[len(sig.Params)-len(s.Params)+i].Into = types.ParamIndex(k + 1)
+			if q.Name == name {
+				return types.ParamIndex(k + 1)
 			}
+		}
+		return types.NoParam
+	}
+	bindTargets := func(dst *types.Param, into *ast.Ident, targets []*ast.IntoTarget) {
+		if len(targets) > 0 {
+			for _, tgt := range targets {
+				if tgt == nil || tgt.Target == nil {
+					continue
+				}
+				if pi := findParam(tgt.Target.Name); pi != types.NoParam {
+					dst.IntoTargets = append(dst.IntoTargets, types.IntoTarget{Param: pi})
+				}
+			}
+			if len(dst.IntoTargets) > 0 {
+				dst.Into = dst.IntoTargets[0].Param
+			}
+			return
+		}
+		if into != nil {
+			dst.Into = findParam(into.Name)
 		}
 	}
-	if s.Self != nil && s.Self.Into != nil {
-		for k, q := range sig.Params {
-			if q.Name == s.Self.Into.Name {
-				sig.Params[0].Into = types.ParamIndex(k + 1)
-			}
+	for i, p := range s.Params {
+		if p == nil || i >= len(sig.Params) {
+			continue
 		}
+		idx := len(sig.Params) - len(s.Params) + i
+		if idx >= 0 && idx < len(sig.Params) {
+			bindTargets(&sig.Params[idx], p.Into, p.IntoTargets)
+		}
+	}
+	if s.Self != nil && len(sig.Params) > 0 {
+		bindTargets(&sig.Params[0], s.Self.Into, s.Self.IntoTargets)
 	}
 	sig.Variadic = s.Ellipsis.End > s.Ellipsis.Start
 	sig.Flows.Declared = len(s.Flows) > 0

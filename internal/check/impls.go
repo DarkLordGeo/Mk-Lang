@@ -18,6 +18,7 @@ package check
 import (
 	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -500,7 +501,7 @@ func sameBounds(a, b []types.Bound) bool {
 }
 
 func boundEq(x, y types.Bound) bool {
-	if x.Kind != y.Kind || x.Item != y.Item || len(x.Args) != len(y.Args) {
+	if x.Kind != y.Kind || x.Inner != y.Inner || x.Item != y.Item || len(x.Args) != len(y.Args) {
 		return false
 	}
 	for i := range x.Args {
@@ -529,7 +530,7 @@ func (m *Module) implFlowChecks() {
 		if j.impl.Flows.Ambiguous || j.impl.Flows.ClauseError || j.iface.Flows.Ambiguous || j.iface.Flows.ClauseError {
 			continue
 		}
-		if flowsCovered(j.impl.Flows, j.iface.Flows, sigInto(j.impl), sigInto(j.iface)) {
+		if flowsCoveredTargets(j.impl.Flows, j.iface.Flows, sigIntoTargets(j.impl), sigIntoTargets(j.iface)) {
 			continue
 		}
 		m.Diags = append(m.Diags, diag.New(diag.E0608, j.it.Span, "this method's flows are not covered by the interface method's").
@@ -651,11 +652,15 @@ func (c *Checker) flowsString(s *types.Signature) string {
 		}
 	}
 	for _, st := range s.Flows.Stores {
-		add("*" + name(st.From) + " into " + name(st.Into))
+		add("*" + name(st.From) + " into " + c.sigPathName(s, st.Into, st.IntoPath))
 	}
 	for i, p := range s.Params {
-		if p.Into != types.NoParam {
-			add(name(types.ParamIndex(i+1)) + " into " + name(p.Into))
+		if targets := p.AllIntoTargets(); len(targets) > 0 {
+			ts := make([]string, 0, len(targets))
+			for _, tgt := range targets {
+				ts = append(ts, c.sigPathName(s, tgt.Param, tgt.Path))
+			}
+			add(name(types.ParamIndex(i+1)) + " into " + strings.Join(ts, ", "))
 		}
 	}
 	for _, e := range s.Flows.Ends {

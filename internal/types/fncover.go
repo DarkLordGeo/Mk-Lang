@@ -158,6 +158,16 @@ func FnFlows(ft *FnType) (Flows, []ParamIndex) {
 	return Flows{Sources: ft.Sources, Fields: ft.Fields, Stores: ft.Stores, Ends: ft.Ends}, into
 }
 
+// FnFlowTargets is a fn type's flows as data, with all multi-target and
+// pathed IntoTargets positionally (for FlowsCoveredTargets).
+func FnFlowTargets(ft *FnType) (Flows, [][]IntoTarget) {
+	into := make([][]IntoTarget, len(ft.Params))
+	for i, p := range ft.Params {
+		into[i] = p.AllIntoTargets()
+	}
+	return Flows{Sources: ft.Sources, Fields: ft.Fields, Stores: ft.Stores, Ends: ft.Ends}, into
+}
+
 // FnCovers reports whether a fn value of type value may stand where a fn of
 // type target is expected (E0608): equal types, or two fn types of the
 // same shape (SameFnShape) whose target declares flows covering the value's.

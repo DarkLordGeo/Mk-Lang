@@ -102,6 +102,11 @@ func (c *checker) behindKeep(st *state, s setID, alloc bool) setID {
 		lo := &c.loans[l]
 		if t := lo.target; t != noRoot {
 			h := c.held(st, t)
+			if fi := c.fieldOfLoan(loanID(l), t); fi >= 0 {
+				if fs := c.sets.fieldSets(st.get(t).fv); fs != nil && fi < len(fs) {
+					h = fs[fi]
+				}
+			}
 			if ti := &c.roots[t]; alloc && ti.allocator && ti.kind != rkAbstract {
 				// What is read out of an allocator's memory is what was
 				// stored into it, never the loans the allocator holds by its
@@ -478,7 +483,46 @@ func (c *checker) valueH(st *state, p pathID) setID {
 	if pi.derefs == 0 {
 		return c.outerAlloc(h, p)
 	}
-	return c.tag(c.behind(st, h), p)
+	return c.tag(c.behindPath(st, h, p), p)
+}
+
+// behindPath is behind(st, h) narrowed to the field read directly after p's
+// first deref (past any ?/E! payload pairs) when a loan in h targets a whole
+// split local or payload without extra projection steps.
+func (c *checker) behindPath(st *state, h setID, p pathID) setID {
+	pi := c.paths.get(p)
+	first := pi.firstDeref()
+	if first < 0 {
+		return c.behind(st, h)
+	}
+	idx := first + 1
+	for idx+1 < len(pi.steps) {
+		v, z := pi.steps[idx], pi.steps[idx+1]
+		if v.kind != stVariant || v.sel != mir.SelSome && v.sel != mir.SelOk || z.kind != stField || z.any || z.a != 0 {
+			break
+		}
+		idx += 2
+	}
+	if idx >= len(pi.steps) || pi.steps[idx].kind != stField || pi.steps[idx].any {
+		return c.behind(st, h)
+	}
+	f := pi.steps[idx].a
+	out := emptySet
+	for _, l := range c.sets.get(h) {
+		lo := &c.loans[l]
+		if t := lo.target; t != noRoot && lo.place != noPath {
+			ri := &c.roots[t]
+			if fs := c.sets.fieldSets(st.get(t).fv); fs != nil && int(f) < len(fs) && (!ri.rest || int(f) < len(ri.fcar) && ri.fcar[f]) {
+				k, _, _ := fieldKey(c.paths.get(lo.place))
+				if k == keyPayload || k == keyWhole && len(c.paths.get(lo.place).steps) == 0 {
+					out = c.sets.unite(out, fs[f])
+					continue
+				}
+			}
+		}
+		out = c.sets.unite(out, c.behindKeep(st, c.sets.of(l), true))
+	}
+	return out
 }
 
 // outerAlloc replaces p.outer in s by p.outerA when path p reads, with no

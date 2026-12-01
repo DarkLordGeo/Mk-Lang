@@ -1145,10 +1145,87 @@ Fix: declare the store, `word: str into self`, as the accepted `Index.Add` does.
 | Form | Effect at the call |
 |---|---|
 | `x: T into p` | Every carrier root reachable from `p`'s argument that can be written also holds `H(x)` |
-| `&self into p`, `mut self into p`, `self into p` | The same, with `x` the receiver |
-| `*q into p`, written after the parameter list | What `q` points at is written into `p`: the same, with `B(q)`. `q` may be `p` |
+| `x: T into a, b` | Multiple comma-separated targets (`a` and `b`) each receive `H(x)` |
+| `x: T into c.field` | Scoped store path (1 or 2 struct field steps): only `c.field` receives `H(x)`, leaving sibling carrier fields untouched |
+| `&self into p`, `mut self into p`, `self into p` | The same (supporting multi-target and pathed destinations), with `x` the receiver |
+| `*q into p`, written after the parameter list | What `q` points at is written into `p` (or `p.field`): the same, with `B(q)`. `q` may be `p` |
 
-`*q into p` needs `p` to be `mut`, or to reach loan-interior mutability (a `mut view`, `Arena`, `Scope`, or a `Cell`, `Mutex`, `Chan` or `atomic.Spin` whose payload holds loans), and `q` must be a reference or a slice. One word, `into`, covers every store; `from` only ever says where a result comes from.
+`*q into p` needs `p` (or the targeted `p.field`) to be `mut`, or to reach loan-interior mutability (a `mut view`, `Arena`, `Scope`, or a `Cell`, `Mutex`, `Chan` or `atomic.Spin` whose payload holds loans), and `q` must be a reference or a slice. Reaching a `mut` field behind a shared parameter (`c: &Ctx` with `mst: mut State`) is not writable (`E0507`). One word, `into`, covers every store; `from` only ever says where a result comes from.
+
+**Multiple targets and field paths.** A parameter or receiver may name multiple targets (`into a, b`) or 1–2 field steps (`into c.st`, `into c.sub.st`, or `*q into c.st`). Callers isolate pathed stores strictly to the targeted field's carrier root, so replacing `c.st` drops its stored loan without tainting sibling fields:
+
+```mk
+// verdict: ok
+struct Slot {
+    r: &i32
+}
+
+struct Sub {
+    st: Slot
+}
+
+struct Holder2 {
+    st: Slot
+    other: Slot
+    sub: Sub
+}
+
+PutBoth(x: &i32 into a, b, a: mut Slot, b: mut Slot) {
+    a.r = x
+    b.r = x
+}
+
+PutField(x: &i32 into h.st, h: mut Holder2) {
+    h.st.r = x
+}
+
+PutNested(x: &i32 into h.sub.st, h: mut Holder2) {
+    h.sub.st.r = x
+}
+
+CopyIntoField(q: &Slot, h: mut Holder2) *q into h.st {
+    h.st.r = q.r
+}
+
+ClearTarget(cond: bool) {
+    long: i32 = 1
+    var h := Holder2(st: Slot(r: &long), other: Slot(r: &long), sub: Sub(st: Slot(r: &long)))
+    if cond {
+        short: i32 = 2
+        PutField(&short, mut h)
+        h.st = Slot(r: &long) // replaces h.st; sibling h.other stays untainted
+    }
+    _ = h.other.r
+}
+```
+
+```mk
+// verdict: reject E0604
+struct Slot {
+    r: &i32
+}
+
+struct Ctx {
+    st: Slot
+    other: Slot
+}
+
+BadPut(x: &i32 into c.st, c: mut Ctx) {
+    c.other.r = x // <- E0604
+}
+```
+
+```mk
+// verdict: reject E0507
+struct Ctx {
+    mst: mut &i32
+}
+
+BadMutPath(x: &i32 into c.mst, c: &Ctx) { // <- E0507
+    _ = x
+    _ = c
+}
+```
 
 A parameter that holds no loans (`H(x)` is empty, as for a by-value non-carrier) needs no clause. Passing a parameter to a function that stores it is a store too, so the clause is repeated up the call chain:
 
@@ -1316,7 +1393,7 @@ Shelf.PutShared(&self, x: &i32 into self) {
 
 - Inside a callee, `h.s = x` followed by `*h.s.a = x.b` is a store of `x` into `x`.
 - `x: S into x` declares such a store when `x` is stored nowhere else.
-- A parameter takes one `into`. Beside `x into h`, nothing can declare a store of `x` into `x`, so no body may store `x` into `h` and then write through it.
+- Besides `x into h`, writing back into `x` still requires declaring `x` too (`x: S into h, x` or `*h into x`), so no body may store `x` into `h` and write through it unannounced.
 - This binds `unsafe` and `extern` bodies too (R19).
 - That walk does not trust a holder's type: it follows every loan its roots hold, shallow ones too, and passes a store on through a local whatever its type, so it still rejects the caller of an `unsafe` or `extern` body that writes past its signature. A view that holds an arena's `List[u64]` beside another borrowed piece, passed with `*h into h`, makes the arena take that piece's loan.
 
@@ -1464,6 +1541,42 @@ Fix: use such values before the scratch arena ends. The same cost applies to a c
 - nothing writable, no `fn`, no type parameter and no `Self` is inline in it.
 
 `str`, `[]u8`, `&i32`, `?str`, `[N]str` and structs or records of them are shallow, and so is a type with no references. A `view` never is. When a call stores a value of shallow type, nothing can later be written through what it stored, so the compiler does not follow the stored loans any further when it decides what a later store reaches. For `*q into p`, the type judged is what `q` points at. Liveness, conflicts and results see every loan, shallow or not.
+
+**Untainting non-carrier and static-literal reads.** When reading through a container, slice, or view loan yields a `Plain` non-carrier value (such as `int`, `bool`, or bytes `u8` copied out of a scratch `List`) or a static-literal read whose source holds only static loans, the read drops the temporary scratch borrow so `defer scratch.Free()` stays accepted. Inside loops over container views (such as parsed `json.Value` items), duplicating each read string with `out.Dup(s)` replaces the loop's scratch borrow with `out`'s loan on the copied values:
+
+```mk
+// verdict: ok
+enum Item {
+    Text(s: str)
+    Num(n: int)
+}
+
+CopyPlainStrict(heap: &Heap): OutOfMemory!(n: int, tag: str) {
+    var scratch := try Arena.New(heap)
+    defer scratch.Free()
+    var xs := List[int].New(&scratch)
+    try xs.Push(7)
+    tag := "ok"
+    return (n: xs[0], tag)
+}
+
+DupLoop(out: &Arena, heap: &Heap): OutOfMemory!List[str] from out {
+    var scratch := try Arena.New(heap)
+    defer scratch.Free()
+    var items := List[Item].New(&scratch)
+    try items.Push(Item.Text(s: "alpha"))
+    var res := List[str].New(out)
+    for it in &items {
+        match it {
+            .Text(s) {
+                try res.Push(try out.Dup(*s))
+            }
+            _ {}
+        }
+    }
+    return res
+}
+```
 
 ### R12. Reborrowing
 
@@ -1758,9 +1871,57 @@ In a generic body, a result is also judged for its instances:
 
 - These results count when an instance could take stores: a `&T`, `?&T` or `T` from a `fn` value or from a callee with no source, and the bare `T` of an interface method that names no source.
 - A `Plain` bound exempts no type parameter, since `&T` is plain.
+- A `Freeze` bound excludes interior loan mutability (`!Shape.LoanInterior && Shape.Freeze`: no `Cell`, `Mutex`, `Chan`, `Arena`, `Scope`, or `mut view` anywhere in fields or behind `&` / `[]` / `mut` / `view` args). Higher-order generics such as `OrElse[T: Freeze](v: ?T, f: fn(): T): T from v` and `Apply[T, U: Freeze](x: &T, f: fn(&T): U): U from x` satisfy R16 and accept frozen reference or plain types while rejecting interior-mutable types (`Cell`, `&Mutex[?&i32]`, `Arena`) with `E0701`.
 - A `fn` type that names a source is trusted when one of its parameters holds the result's type. It may hold it directly, behind references, slices, optionals or arrays, or in the visible fields of a struct, record or enum that is not a `view`: `fn(T): T`, `fn(x: &T): &T`.
 - An interface method's bare `T`, `&U` or `[]U` is judged at the impl when the method names a source, as every method with a receiver does.
 - A concrete type is judged as written.
+
+```mk
+// verdict: ok
+Apply[T, U: Freeze](x: &T, f: fn(&T): U): U from x {
+    return f(x)
+}
+
+OrElse[T: Freeze](v: ?T, f: fn(): T): T from v {
+    return match v {
+        some(x) { x }
+        none { f() }
+    }
+}
+
+const FallbackNum: i32 = 10
+
+Fallback(): &i32 {
+    return &FallbackNum
+}
+
+UseFreeze(cond: bool): i32 {
+    a: i32 = 5
+    b := Apply[i32, i32](&a, fn(p: &i32): i32 { return *p + 1 })
+    opt: ?&i32 = if cond { some(&a) } else { none }
+    p := OrElse[&i32](opt, Fallback)
+    return b + *p
+}
+```
+
+```mk
+// verdict: reject E0701
+var GlobalCell: Mutex[?&i32] = Mutex.New(none)
+
+GetGlobalCell(x: &i32): &Mutex[?&i32] {
+    _ = x
+    return &GlobalCell
+}
+
+ApplyFreeze[T, U: Freeze](f: fn(&T): U, x: &T): U from x {
+    return f(x)
+}
+
+BadFreezeWitness() {
+    a: i32 = 1
+    _ = ApplyFreeze[i32, &Mutex[?&i32]](GetGlobalCell, &a) // <- E0701
+}
+```
 
 Which globals take stores:
 
@@ -1772,7 +1933,7 @@ These rules refuse some sound programs:
 
 - A copy of a same-module `const` returned under a source is E0602 when the `const`'s type could take stores, even where its value points nowhere, as in `const D: L = L(d: [], p: none)` with a field `p: ?&MutView`. Move the `const` to another module, or return a fresh value.
 - A `const` of another module whose value holds a reference to a `mut view` counts by the `mut view`'s type even when none of its methods writes.
-- A generic body that returns or stores a `fn` value's `T` under a source is E0602 or E0604: `OrElse[T](x: ?T, f: fn(): T): T`, a `Map` adapter, `Apply[T, U](f: fn(x: &T): U, x: &T): U`, or an out-parameter `Fill[T](out: mut ?&T, ...)`.
+- An unbounded generic body that returns or stores a `fn` value's `T` under a source without `: Freeze` is E0602 or E0604 (`OrElse[T](x: ?T, f: fn(): T): T`, a `Map` adapter, `Apply[T, U](f: fn(x: &T): U, x: &T): U`, or an out-parameter `Fill[T](out: mut ?&T, ...)`). Add `T: Freeze` (or `U: Freeze`) when interior mutability is not needed.
 
 A `view`'s raw pointer must reach only memory its signatures name, and a `view` whose `unsafe` code writes loans or hands out loan-interior-writable storage through `&self` must be declared `mut view struct` (R18, R19). An `unsafe` module that breaks either obligation breaks its `unsafe` blocks' duty, and no rule checks that.
 
@@ -2271,8 +2432,8 @@ The rule refuses some sound programs:
 |---|---|
 | 1 | Evaluate the arguments (R13) |
 | 2 | Bind each parameter to what its argument holds |
-| 3 | For each `x into p`: everything writable that `p`'s argument reaches also holds what `x`'s argument holds (R11) |
-| 4 | For each `*q into p`: the same, with what `q`'s argument points at. For a reference to an allocator, that leaves out the allocator's own loan. All clauses read their sets before any is written |
+| 3 | For each `x into p` (or `x into a, b`, `x into c.field`): every targeted carrier root (`c.field`, or what `p`'s argument reaches) also holds what `x`'s argument holds (R11) |
+| 4 | For each `*q into p` (or `*q into c.field`): the same, with what `q`'s argument points at. For a reference to an allocator, that leaves out the allocator's own loan. All clauses read their sets before any is written |
 | 5 | The result: `from p` adds what `p`'s argument holds, `from p.f` what it points at, and an automatic source what R10 says, read after steps 3 and 4. A per-field clause does this for each field (R9) |
 | 6 | For `ends p`: a loan on `p` whose every live holder is `p` itself does not conflict, and `p` then holds nothing |
 | 7 | Temporaries end at the end of the statement |
@@ -2297,9 +2458,9 @@ A signature is the whole contract between a function and its callers. These are 
 | `: T from p.f` | The result came through the reference in `p.f`; `p` stays free | R10 |
 | `: T from a, b` | The result may come from either | R9 |
 | `: S from (x: a, y: b)` | Each field of the result comes from its own sources | R9 |
-| `x: T into p` | The function may store `x` somewhere inside `p` | R11 |
-| `&self into p` | The method may store `self` somewhere inside `p` | R11 |
-| `*q into p`, after the parameters | The function may store what `q` points at somewhere inside `p` | R11 |
+| `x: T into p`, `x: T into a, b`, `x: T into c.field` | The function may store `x` into `p`, into multiple targets, or specifically into `c.field` (up to two steps) | R11 |
+| `&self into p`, `&self into a, b`, `&self into c.field` | The method may store `self` into one or more parameter targets or field paths | R11 |
+| `*q into p`, `*q into c.field`, after the parameters | The function may store what `q` points at somewhere inside `p` or `c.field` | R11 |
 | `ends self` | The call ends every loan on `self` | R18 |
 | `plain view struct` | The type is a `Plain`, `Freeze` carrier handle: copied on use, cannot hide loans behind raw pointers | R1, R18 |
 | `view struct` | The type borrows, though no field shows it; unique, read-only for loans through `&` | R18 |

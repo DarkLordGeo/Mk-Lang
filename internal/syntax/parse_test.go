@@ -758,3 +758,38 @@ func TestPerFieldClause(t *testing.T) {
 		{name: "a second from", src: "F(a: &A, b: &B): P from (x: a) from b {\n}\n", codes: "E0101"},
 	})
 }
+
+func TestMultiAndPathedInto(t *testing.T) {
+	runCases(t, []pcase{
+		{name: "multi into", src: "F(x: &T into a, b, a: mut A, b: mut B) {\n}\n"},
+		{name: "pathed into", src: "F(x: &T into c.st, c: mut C) {\n}\n"},
+		{name: "pathed two step", src: "F(x: &T into c.sub.st, c: mut C) {\n}\n"},
+		{name: "pathed store", src: "F(q: &Q, c: mut C) *q into c.st {\n}\n"},
+		{name: "self multi pathed into", src: "C.Store(&self into st.a, c.b, c: mut C) {\n}\n"},
+		{name: "fn type multi pathed into", src: "F(f: fn(a: mut C, x: &T into a.x, a.y) *x into a.z, n: int) {\n}\n", tree: []string{"Param\n        Ident n"}},
+		{name: "fn type unnamed into stops at comma", src: "F(f: fn(&T into bad, U)) {\n}\n"},
+	})
+	r := parse(t, "F(x: &T into a.x, b.y, a: mut A, b: mut B) *x into a.z {\n}\n", Options{})
+	if len(r.diags) != 0 {
+		t.Fatalf("unexpected diagnostics: %v", r.codes())
+	}
+	fn := r.file.Items[0].(*ast.FuncDecl)
+	if got := len(fn.Sig.Params[0].IntoTargets); got != 2 {
+		t.Fatalf("param Into count = %d, want 2", got)
+	}
+	if len(fn.Sig.Params[0].IntoTargets[0].Path) != 1 || len(fn.Sig.Params[0].IntoTargets[1].Path) != 1 {
+		t.Fatalf("expected 1-step paths on param Into targets: %#v", fn.Sig.Params[0].IntoTargets)
+	}
+	sf := fn.Sig.Flows[0].(*ast.StoreFlow)
+	if len(sf.IntoPath) != 1 {
+		t.Fatalf("expected 1-step path on StoreFlow: %#v", sf)
+	}
+	u := parse(t, "F(f: fn(&T into bad, U)) {\n}\n", Options{})
+	if len(u.diags) != 0 {
+		t.Fatalf("unnamed fn into failed: %v", u.codes())
+	}
+	ft := u.file.Items[0].(*ast.FuncDecl).Sig.Params[0].Type.(*ast.FnType)
+	if len(ft.Params) != 2 || ft.Params[0].Into == nil {
+		t.Fatalf("expected 2 fn params and non-nil into target, got %d params / Into=%v", len(ft.Params), ft.Params[0].Into)
+	}
+}

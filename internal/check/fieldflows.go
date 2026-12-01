@@ -187,3 +187,230 @@ func (c *Checker) fieldClauseText(result types.TypeID, fields []types.FieldSourc
 	}
 	return "from (" + strings.Join(parts, ", ") + ")"
 }
+
+// fromSource checks one `from p.f.g` (E0607, E0203) and returns its
+// Source: `from p` is H(p), a path is B(p) through the named fields.
+func (c *Checker) fromSource(fn flowFn, fc fromClause) (types.Source, *diag.Diagnostic) {
+	tab := c.cfg.Types
+	sig := fn.sig
+	pt := sig.Param(fc.param).Type
+	if len(fc.steps) == 0 {
+		return types.Source{Param: fc.param}, nil
+	}
+	pname := c.cfg.Interner.Str(sig.Param(fc.param).Name)
+	e0607 := func(at source.Span, field, reason string) *diag.Diagnostic {
+		d := diag.New(diag.E0607, at, "this `from` path cannot be a source: "+reason).
+			Text("field", field).Text("reason", reason)
+		d.Fix(diag.Fix{Class: diag.Proven, Why: "write `from " + pname + "`",
+			Edits: []diag.Edit{{Span: fc.at, Text: pname}}})
+		return d
+	}
+	cur, isRef := c.referent(pt)
+	if !isRef || tab.Kind(pt) == types.KStr {
+		return types.Source{}, e0607(fc.at, c.cfg.Interner.Str(fc.steps[0].name), "by-value")
+	}
+	src := types.Source{Param: fc.param, Behind: true}
+	for si, st := range fc.steps {
+		for tab.Kind(cur) == types.KRef || tab.Kind(cur) == types.KMut {
+			cur = tab.Get(cur).Elem
+		}
+		fname := c.cfg.Interner.Str(st.name)
+		idx, ft, owner, ok := c.fieldOf(cur, st.name)
+		if !ok {
+			return types.Source{}, diag.New(diag.E0203, st.at, "no field `"+fname+"` in "+tab.TypeString(cur, nil)).
+				Text("type", tab.TypeString(cur, nil)).Fact("members", diag.TextList(c.fieldNames(cur)...))
+		}
+		last := si == len(fc.steps)-1
+		view := false
+		if d, ok := c.cfg.Items.Get(owner).Decl.(*types.StructDecl); ok {
+			view = d.View
+		}
+		if reason := c.sourceFieldReason(ft, view); last && reason != "" {
+			return types.Source{}, e0607(st.at, fname, reason)
+		} else if !last && c.passesReference(ft) {
+			// A reference or view before the last step can never cover
+			// anything.
+			return types.Source{}, e0607(st.at, fname, "not-a-reference")
+		}
+		src.Path = append(src.Path, types.FieldStep{Field: uint32(idx), Type: ft})
+		cur = ft
+	}
+	return src, nil
+}
+
+// fieldOf finds a field of a struct instance, any visibility.
+func (c *Checker) fieldOf(t types.TypeID, name source.Symbol) (int, types.TypeID, types.ItemID, bool) {
+	ty := c.cfg.Types.Get(t)
+	if ty.Kind != types.KNamed {
+		return 0, types.NoType, types.NoItem, false
+	}
+	d, ok := c.cfg.Items.Get(ty.Item).Decl.(*types.StructDecl)
+	if !ok {
+		return 0, types.NoType, types.NoItem, false
+	}
+	for i, f := range d.Fields {
+		if f.Name == name {
+			return i, c.subst(f.Type, ty.Args, types.NoType), ty.Item, true
+		}
+	}
+	return 0, types.NoType, types.NoItem, false
+}
+
+func (c *Checker) fieldNames(t types.TypeID) []string {
+	ty := c.cfg.Types.Get(t)
+	var out []string
+	if ty.Kind == types.KNamed {
+		if d, ok := c.cfg.Items.Get(ty.Item).Decl.(*types.StructDecl); ok {
+			for _, f := range d.Fields {
+				out = append(out, c.cfg.Interner.Str(f.Name))
+			}
+		}
+	}
+	return out
+}
+
+func (c *Checker) resolveTargetPath(fn flowFn, target types.ParamIndex, steps []stepRef, at source.Span, isStore bool) ([]types.FieldStep, *diag.Diagnostic) {
+	sig := fn.sig
+	tab := c.cfg.Types
+	in := c.cfg.Interner
+	if target == types.NoParam || int(target) > len(sig.Params) {
+		return nil, nil
+	}
+	pt := sig.Param(target).Type
+	pname := c.sigParam(sig, target)
+	if len(steps) == 0 {
+		if isStore {
+			if !c.writableTarget(pt) {
+				return nil, diag.New(diag.E0507, at, "`"+pname+"` cannot be written through, so nothing can be stored into it").
+					In(diag.PhaseTypes).Text("place", pname).Text("reason", "store-target").Alt("make `" + pname + "` a `mut` parameter")
+			}
+			return nil, nil
+		}
+		if c.holdsPlainView(pt) && !c.writableTarget(pt) {
+			return nil, diag.New(diag.E0507, at, "`"+pname+"` holds a `plain view struct` and cannot be written through, so nothing can be stored into it").
+				In(diag.PhaseTypes).Text("place", pname).Text("reason", "store-target").Alt("make `" + pname + "` a `mut` parameter")
+		}
+		return nil, nil
+	}
+	if len(steps) > types.MaxBoundaryPathSteps {
+		return nil, diag.New(diag.E0507, steps[types.MaxBoundaryPathSteps].at, "a boundary destination path takes at most 2 field steps").
+			In(diag.PhaseTypes).Text("place", pname).Text("reason", "path-depth")
+	}
+	cur := pt
+	mutHere := tab.Kind(cur) == types.KMut || tab.Kind(cur) == types.KMutSlice
+	blockedPlainView := false
+	peel := func() {
+		for tab.Kind(cur) == types.KRef || tab.Kind(cur) == types.KMut || tab.Kind(cur) == types.KMutSlice {
+			if tab.Kind(cur) == types.KRef {
+				mutHere = false
+			}
+			if tab.Kind(cur) == types.KMutSlice {
+				break
+			}
+			cur = tab.Get(cur).Elem
+		}
+		if !mutHere && c.isPlainViewStruct(cur) {
+			blockedPlainView = true
+		}
+	}
+	peel()
+	path := make([]types.FieldStep, 0, len(steps))
+	pathText := pname
+	for si, st := range steps {
+		fname := in.Str(st.name)
+		pathText += "." + fname
+		idx, ft, members, ok := c.fieldVisibleOf(cur, st.name, fn.mod)
+		if !ok {
+			return nil, diag.New(diag.E0203, st.at, "no field `"+fname+"` in "+tab.TypeString(cur, sig.Generics)).
+				Text("type", tab.TypeString(cur, sig.Generics)).Fact("members", diag.TextList(members...))
+		}
+		path = append(path, types.FieldStep{Field: uint32(idx), Type: ft})
+		cur = ft
+		if si < len(steps)-1 {
+			peel()
+		}
+	}
+	endTy := cur
+	if !mutHere {
+		for tab.Kind(endTy) == types.KRef || tab.Kind(endTy) == types.KMut || tab.Kind(endTy) == types.KMutSlice {
+			if endKind := tab.Kind(endTy); endKind != types.KMutSlice && c.isPlainViewStruct(tab.Get(endTy).Elem) {
+				blockedPlainView = true
+			}
+			endTy = tab.Get(endTy).Elem
+		}
+		if c.isPlainViewStruct(endTy) {
+			blockedPlainView = true
+		}
+	}
+	if blockedPlainView || (!mutHere && !c.writableTarget(endTy)) {
+		return nil, diag.New(diag.E0507, at, "`"+pathText+"` cannot be written through, so nothing can be stored into it").
+			In(diag.PhaseTypes).Text("place", pathText).Text("reason", "store-target")
+	}
+	return path, nil
+}
+
+func (c *Checker) isPlainViewStruct(t types.TypeID) bool {
+	ty := c.cfg.Types.Get(t)
+	if ty.Kind != types.KNamed {
+		return false
+	}
+	d, ok := c.declOfItem(c.cfg.Items.Get(ty.Item)).(*types.StructDecl)
+	return ok && d.PlainView
+}
+
+func (c *Checker) fieldVisibleOf(t types.TypeID, name source.Symbol, mod types.ModuleID) (int, types.TypeID, []string, bool) {
+	tab := c.cfg.Types
+	in := c.cfg.Interner
+	ty := tab.Get(t)
+	switch ty.Kind {
+	case types.KNamed:
+		it := c.cfg.Items.Get(ty.Item)
+		d, ok := it.Decl.(*types.StructDecl)
+		if !ok {
+			return 0, types.NoType, nil, false
+		}
+		members := make([]string, 0, len(d.Fields))
+		found := -1
+		var ft types.TypeID
+		for i, f := range d.Fields {
+			if f.Exported || it.Module == mod {
+				members = append(members, in.Str(f.Name))
+				if f.Name == name {
+					found = i
+					ft = c.subst(f.Type, ty.Args, types.NoType)
+				}
+			}
+		}
+		if found >= 0 {
+			return found, ft, members, true
+		}
+		return 0, types.NoType, members, false
+	case types.KRecord:
+		members := make([]string, 0, len(ty.Fields))
+		found := -1
+		var ft types.TypeID
+		for i, f := range ty.Fields {
+			members = append(members, in.Str(f.Name))
+			if f.Name == name {
+				found = i
+				ft = f.Type
+			}
+		}
+		if found >= 0 {
+			return found, ft, members, true
+		}
+		return 0, types.NoType, members, false
+	}
+	return 0, types.NoType, nil, false
+}
+
+func cloneIntoTargets(ts []types.IntoTarget) []types.IntoTarget {
+	if len(ts) == 0 {
+		return nil
+	}
+	out := make([]types.IntoTarget, len(ts))
+	for i, tgt := range ts {
+		out[i] = types.IntoTarget{Param: tgt.Param, Path: append([]types.FieldStep(nil), tgt.Path...)}
+	}
+	return out
+}

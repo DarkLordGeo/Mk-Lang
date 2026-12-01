@@ -342,11 +342,24 @@ func TestE0604PrintsClause(t *testing.T) {
 }
 
 // TestWrapperInto: the wrapper Stash, whose callee Put stores v, gets
-// `v: &i32 into h`. The fix is proven for a private function, so mk fix
+// `v: &i32 into h`. With an explicit flow clause (`: &Holder from h`), the
+// missing store is diagnosed on a private function as proven, so mk fix
 // applies it.
 func TestWrapperInto(t *testing.T) {
 	t.Parallel()
-	src := t1Program[strings.Index(t1Program, "struct Holder"):strings.Index(t1Program, "struct Deep")]
+	const src = `struct Holder {
+    slot: &Cell[&i32]
+}
+
+Put(c: &Cell[&i32], v: &i32 into c) {
+    c.Store(v)
+}
+
+Stash(h: &Holder, v: &i32): &Holder from h {
+    Put(h.slot, v)
+    return h
+}
+`
 	r, file := verifiedCheck(t, src)
 	if len(r.Report.Diags) != 1 || len(r.Report.Diags[0].Diag.Fixes) != 1 {
 		t.Fatalf("want one E0604 with a fix:\n%s", diagLines(r))

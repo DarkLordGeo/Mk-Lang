@@ -53,14 +53,36 @@ func (c *checker) storeClause(l loanID, p types.ParamIndex) (text string, edit d
 		return text, diag.Edit{Span: at, Text: sep + text}, true
 	}
 	px := &s.Params[x-1]
-	if px.Into != types.NoParam {
-		return "", diag.Edit{}, false
-	}
+	head := ""
 	if recv(x) {
-		text = [...]string{"", "self", "&self", "mut self"}[min(int(s.Receiver), 3)] + " into " + sigParam(c, s, p)
+		head = [...]string{"", "self", "&self", "mut self"}[min(int(s.Receiver), 3)]
 	} else {
-		text = sigParam(c, s, x) + ": " + c.tab.TypeString(px.Type, s.Generics) + " into " + sigParam(c, s, p)
+		head = sigParam(c, s, x) + ": " + c.tab.TypeString(px.Type, s.Generics)
 	}
+	existing := px.AllIntoTargets()
+	if len(existing) > 0 {
+		dst := sigParam(c, s, p)
+		if len(c.storePath) > 0 {
+			limit := min(len(c.storePath), types.MaxBoundaryPathSteps)
+			dst += c.fieldPathText(s.Params[p-1].Type, c.storePath[:limit])
+		}
+		parts := make([]string, 0, len(existing)+1)
+		for _, tgt := range existing {
+			part := sigParam(c, s, tgt.Param)
+			if len(tgt.Path) > 0 && int(tgt.Param) <= len(s.Params) {
+				part += c.fieldPathText(s.Params[tgt.Param-1].Type, fieldStepNums(tgt.Path))
+			}
+			parts = append(parts, part)
+		}
+		parts = append(parts, dst)
+		text = head + " into " + strings.Join(parts, ", ")
+		if px.Span.File == source.NoFile || px.Span.End <= px.Span.Start {
+			return text, diag.Edit{}, true
+		}
+		end := source.Span{File: px.Span.File, Start: px.Span.End, End: px.Span.End}
+		return text, diag.Edit{Span: end, Text: ", " + dst}, true
+	}
+	text = head + " into " + sigParam(c, s, p)
 	if px.Span.File == source.NoFile || px.Span.End <= px.Span.Start {
 		return text, diag.Edit{}, true
 	}
@@ -156,7 +178,12 @@ func endsInFn(tab *types.Table, t types.TypeID) bool {
 
 // lastStoreInto is the target of s's last store clause, as written.
 func lastStoreInto(c *checker, s *types.Signature) string {
-	return sigParam(c, s, s.Flows.Stores[len(s.Flows.Stores)-1].Into)
+	st := s.Flows.Stores[len(s.Flows.Stores)-1]
+	out := sigParam(c, s, st.Into)
+	if len(st.IntoPath) > 0 && st.Into != types.NoParam && int(st.Into) <= len(s.Params) {
+		out += c.fieldPathText(s.Params[st.Into-1].Type, fieldStepNums(st.IntoPath))
+	}
+	return out
 }
 
 // storeFix finishes E0604 d: the message ends with the clause to write, the
@@ -210,24 +237,23 @@ func mergeStoreFix(k, d *diag.Diagnostic) {
 	}
 	ke, de := k.Fixes[0].Edits[0], d.Fixes[0].Edits[0]
 	edits := []diag.Edit{ke, de}
+	both := kc + ", " + dc
 	if ke.Span == de.Span {
 		if !strings.HasPrefix(kc, "*") || !strings.HasPrefix(dc, "*") {
-			// Two `x: T into p` on one parameter: no clause says both, so
-			// k offers none (a free function whose `out` holds both `arena`
-			// and `m`), as noClauseAlt does for a second `into`.
-			x, p1 := intoParts(kc)
-			_, p2 := intoParts(dc)
-			k.Message = strings.TrimSuffix(k.Message, "; write `"+kc+"`")
-			k.Facts = slices.DeleteFunc(k.Facts, func(f diag.Field) bool { return f.Key == "clause" || f.Key == "write_at" })
-			k.Fixes = nil
-			k.Alt("`" + x + "` is stored into both `" + p1 + "` and `" + p2 + "`, and a parameter takes one `into`: keep both in one struct and pass that, or copy what is stored (`Dup` it into an arena)")
-			return
+			_, p1 := intoParts(kc)
+			tail := strings.TrimPrefix(de.Text, " into ")
+			tail = strings.TrimPrefix(tail, ", ")
+			if tail == "" || slices.Contains(strings.Split(p1, ", "), tail) {
+				return
+			}
+			edits = []diag.Edit{{Span: ke.Span, Text: ke.Text + ", " + tail}}
+			both = kc + ", " + tail
+		} else {
+			edits = []diag.Edit{{Span: ke.Span, Text: ke.Text + ", " + dc}}
 		}
-		edits = []diag.Edit{{Span: ke.Span, Text: ke.Text + ", " + dc}}
 	} else if ke.Span.File == de.Span.File && ke.Span.Start < de.Span.End && de.Span.Start < ke.Span.End {
 		return
 	}
-	both := kc + ", " + dc
 	k.Message = strings.TrimSuffix(k.Message, "`"+kc+"`") + "`" + both + "`"
 	for i := range k.Facts {
 		if k.Facts[i].Key == "clause" {

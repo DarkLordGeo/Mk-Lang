@@ -61,3 +61,71 @@ func TestAPIDIFF_FN_FLOWS_INVISIBLE(t *testing.T) {
 		t.Errorf("same root without flows:\n%s", same.Text())
 	}
 }
+
+func TestAPIDIFF_FN_FLOWS_MULTI_AND_PATHED_INTO(t *testing.T) {
+	const v1 = `export struct State {
+    export r: &i32
+}
+
+export struct Ctx {
+    export st: State
+    export other: State
+}
+
+export RunMulti(f: fn(x: &i32 into a, a: mut State, b: mut State)) {
+    _ = f
+}
+
+export RunPathed(f: fn(x: &i32 into c.st, c: mut Ctx)) {
+    _ = f
+}
+
+export RunStorePath(f: fn(q: &State, c: mut Ctx) *q into c.st) {
+    _ = f
+}
+
+export Apply[T, U: Share](x: &T, f: fn(&T): U): U from x {
+    return f(x)
+}
+`
+	const v2 = `export struct State {
+    export r: &i32
+}
+
+export struct Ctx {
+    export st: State
+    export other: State
+}
+
+export RunMulti(f: fn(x: &i32 into a, b, a: mut State, b: mut State)) {
+    _ = f
+}
+
+export RunPathed(f: fn(x: &i32 into c.other, c: mut Ctx)) {
+    _ = f
+}
+
+export RunStorePath(f: fn(q: &State, c: mut Ctx) *q into c.other) {
+    _ = f
+}
+
+export Apply[T, U: Freeze](x: &T, f: fn(&T): U): U from x {
+    return f(x)
+}
+`
+	res := apiDiffFiles(t, v1, v2)
+	text := res.Text()
+	for _, want := range []string{
+		"breaking  main.RunMulti  fn flows: f: #1 into #2  ->  f: #1 into #2, #1 into #3\n",
+		"breaking  main.RunPathed  fn flows: f: #1 into #2.0  ->  f: #1 into #2.1\n",
+		"breaking  main.RunStorePath  fn flows: f: *#1 into #2.0  ->  f: *#1 into #2.1\n",
+		"breaking  main.Apply  signature:",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("lacks %q:\n%s", want, text)
+		}
+	}
+	if res.ExitStatus() != 1 {
+		t.Errorf("want breaking exit 1, got %d:\n%s", res.ExitStatus(), text)
+	}
+}

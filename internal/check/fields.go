@@ -116,8 +116,8 @@ func (u *unit) fieldsGeneric(s *ast.ForStmt, h *ast.InHead, a types.TypeID) {
 		for _, b := range u.env.gen[pi].Bounds {
 			if b.Kind == types.BoundFields {
 				found = true
-				if b.Item != types.NoItem {
-					inner = append(inner, types.Bound{Kind: types.BoundInterface, Item: b.Item, Args: b.Args})
+				if b.Inner != types.BoundInterface || b.Item != types.NoItem {
+					inner = append(inner, types.Bound{Kind: b.Inner, Item: b.Item, Args: b.Args})
 				}
 			}
 		}

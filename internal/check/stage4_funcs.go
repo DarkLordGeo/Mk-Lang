@@ -69,13 +69,37 @@ func (v *GenView) flowsAST(s *ast.Signature) []GenFlow {
 		}
 		return strings.Join(parts, ".")
 	}
+	astTarget := func(tgt *ast.IntoTarget) string {
+		if tgt == nil || tgt.Target == nil {
+			return ""
+		}
+		parts := make([]string, 0, 1+len(tgt.Path))
+		parts = append(parts, name(tgt.Target))
+		for _, id := range tgt.Path {
+			parts = append(parts, name(id))
+		}
+		return strings.Join(parts, ".")
+	}
 	var out []GenFlow
-	if s.Self != nil && s.Self.Into != nil {
-		out = append(out, GenFlow{Kind: FlowInto, Param: name(s.Self.Into), Path: "self"})
+	addASTInto := func(srcPath string, into *ast.Ident, targets []*ast.IntoTarget) {
+		if len(targets) > 0 {
+			for _, tgt := range targets {
+				if p := astTarget(tgt); p != "" {
+					out = append(out, GenFlow{Kind: FlowInto, Param: p, Path: srcPath})
+				}
+			}
+			return
+		}
+		if into != nil {
+			out = append(out, GenFlow{Kind: FlowInto, Param: name(into), Path: srcPath})
+		}
+	}
+	if s.Self != nil {
+		addASTInto("self", s.Self.Into, s.Self.IntoTargets)
 	}
 	for _, p := range s.Params {
-		if p != nil && p.Into != nil {
-			out = append(out, GenFlow{Kind: FlowInto, Param: name(p.Into), Path: name(p.Name)})
+		if p != nil {
+			addASTInto(name(p.Name), p.Into, p.IntoTargets)
 		}
 	}
 	for _, f := range s.Flows {
@@ -99,7 +123,12 @@ func (v *GenView) flowsAST(s *ast.Signature) []GenFlow {
 		case *ast.EndsFlow:
 			out = append(out, GenFlow{Kind: FlowEnds, Param: name(f.Name)})
 		case *ast.StoreFlow:
-			out = append(out, GenFlow{Kind: FlowStore, Param: name(f.Into), Path: name(f.From)})
+			parts := make([]string, 0, 1+len(f.IntoPath))
+			parts = append(parts, name(f.Into))
+			for _, id := range f.IntoPath {
+				parts = append(parts, name(id))
+			}
+			out = append(out, GenFlow{Kind: FlowStore, Param: strings.Join(parts, "."), Path: name(f.From)})
 		}
 	}
 	return sortFlows(out)
@@ -126,10 +155,22 @@ func (v *GenView) flowsSig(s *types.Signature) []GenFlow {
 		}
 		return strings.Join(parts, ".")
 	}
+	targetPath := func(param types.ParamIndex, path []types.FieldStep) string {
+		parts := []string{pname(param)}
+		owner := types.NoType
+		if param != types.NoParam && int(param) <= len(s.Params) {
+			owner = s.Params[param-1].Type
+		}
+		for _, st := range path {
+			parts = append(parts, v.fieldName(owner, st.Field))
+			owner = st.Type
+		}
+		return strings.Join(parts, ".")
+	}
 	var out []GenFlow
 	for i, p := range s.Params {
-		if p.Into != types.NoParam {
-			out = append(out, GenFlow{Kind: FlowInto, Param: pname(p.Into), Path: pname(types.ParamIndex(i + 1))})
+		for _, tgt := range p.AllIntoTargets() {
+			out = append(out, GenFlow{Kind: FlowInto, Param: targetPath(tgt.Param, tgt.Path), Path: pname(types.ParamIndex(i + 1))})
 		}
 	}
 	if s.Flows.Declared {
@@ -150,7 +191,7 @@ func (v *GenView) flowsSig(s *types.Signature) []GenFlow {
 		out = append(out, GenFlow{Kind: FlowEnds, Param: pname(e)})
 	}
 	for _, st := range s.Flows.Stores {
-		out = append(out, GenFlow{Kind: FlowStore, Param: pname(st.Into), Path: pname(st.From)})
+		out = append(out, GenFlow{Kind: FlowStore, Param: targetPath(st.Into, st.IntoPath), Path: pname(st.From)})
 	}
 	return sortFlows(out)
 }

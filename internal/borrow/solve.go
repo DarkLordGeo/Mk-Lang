@@ -126,6 +126,9 @@ type checker struct {
 	// of a shallow type. It is empty outside storeArg, so every other store
 	// is deep.
 	shIn setID
+	// storePath is the field path within the target root currently being
+	// written by a pathed `into` or direct write; nil outside those writes.
+	storePath []uint32
 	// absHolders indexes, per abstract node, the roots that held an
 	// abstract loan targeting it (indexAbsHolder); absTargets caches
 	// absTargeting while len(loans) is absTargetsAt.

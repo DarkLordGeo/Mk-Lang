@@ -19,9 +19,10 @@ import (
 // flowView is the positional flows of one callee, as written (a generic
 // callee is not substituted).
 type flowView struct {
-	paramTypes []types.TypeID
-	into       []types.ParamIndex
-	sources    []types.Source
+	paramTypes  []types.TypeID
+	into        []types.ParamIndex
+	intoTargets [][]types.IntoTarget
+	sources     []types.Source
 	// fields is the callee's per-field clause, read by step 5
 	// (fields.go resultFV); sources is then its union.
 	fields   []types.FieldSources
@@ -49,6 +50,7 @@ func sigFlows(s *types.Signature, bs *types.BoundarySummary) *flowView {
 	for _, p := range s.Params {
 		fv.paramTypes = append(fv.paramTypes, p.Type)
 		fv.into = append(fv.into, p.Into)
+		fv.intoTargets = append(fv.intoTargets, p.AllIntoTargets())
 	}
 	return fv
 }
@@ -58,6 +60,7 @@ func fnFlows(fn *types.FnType) *flowView {
 	for _, p := range fn.Params {
 		fv.paramTypes = append(fv.paramTypes, p.Type)
 		fv.into = append(fv.into, p.Into)
+		fv.intoTargets = append(fv.intoTargets, p.AllIntoTargets())
 	}
 	return fv
 }
@@ -152,7 +155,7 @@ func (c *checker) covered(l loanID) bool {
 func (c *checker) coveredBy(l loanID, srcs []types.Source) bool {
 	lo := &c.loans[l]
 	for _, s := range srcs {
-		if !s.Behind && s.Param != lo.param && s.Param != types.NoParam && c.declaredInto(s.Param, l) {
+		if !s.Behind && s.Param != lo.param && s.Param != types.NoParam && c.declaredIntoParam(s.Param, l) {
 			return true
 		}
 		if s.Param != lo.param {

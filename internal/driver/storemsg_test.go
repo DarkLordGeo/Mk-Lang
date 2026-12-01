@@ -184,49 +184,50 @@ func TestE0505NamesHolder(t *testing.T) {
 }
 
 // TestE0604SecondIntoReceiver: a receiver that already flows into d and is
-// stored into c gets no clause (it takes one `into`, as a parameter does),
-// and E0604 says to keep c and d in one struct that self flows into.
+// stored into c receives an E0604 autofix appending `, c` to `self into d`, and
+// applying that fix checks clean.
 func TestE0604SecondIntoReceiver(t *testing.T) {
 	t.Parallel()
-	r := checkText(t, "struct Ref {\n    p: &i32\n}\n\nRef.Put(self into d, c: &Cell[?&i32], d: &Cell[?&i32]) {\n    c.Store(some(self.p))\n    d.Store(some(self.p))\n}\n")
+	const src = "struct Ref {\n    p: &i32\n}\n\nRef.Put(self into d, c: &Cell[?&i32], d: &Cell[?&i32]) {\n    c.Store(some(self.p))\n    d.Store(some(self.p))\n}\n"
+	r := checkText(t, src)
 	if len(r.Report.Diags) != 1 {
 		t.Fatalf("want one E0604:\n%s", diagLines(r))
 	}
 	d := r.Report.Diags[0].Diag
-	const want = "`self` already flows into `d`, and the receiver takes one `into`: keep `c` and `d` in one struct and let `self` flow into it"
-	if d.Code.String() != "E0604" || len(d.Fixes) != 0 || len(d.Alternatives) != 1 || d.Alternatives[0] != want {
-		t.Errorf("got %v fixes %+v alternatives %q", d.Code, d.Fixes, d.Alternatives)
+	if d.Code.String() != "E0604" || len(d.Fixes) != 1 || len(d.Fixes[0].Edits) != 1 || d.Fixes[0].Edits[0].Text != ", c" {
+		t.Fatalf("got %v fixes %+v alternatives %q", d.Code, d.Fixes, d.Alternatives)
+	}
+	fixed := applyFixes(r, src)
+	if !strings.Contains(fixed, "self into d, c") {
+		t.Fatalf("fixed text lacks multi-target receiver into:\n%s", fixed)
+	}
+	if r2 := checkText(t, fixed); len(r2.Report.Diags) != 0 {
+		t.Errorf("after applying fix:\n%s", diagLines(r2))
 	}
 }
 
-// TestE0604SecondInto: a parameter that already flows into one
-// target cannot be declared into a second (one `into` per parameter), and
-// E0604 says so instead of offering nothing.
-//
-// A chain may close through a `*q into p` step: with `a into
-// self` and `*self into a`, a's loan stored into a is declared, so Twice's
-// own store needs no second `into`. Without `*self into a` the chain does
-// not close and the one-`into` E0604 stands.
+// TestE0604SecondInto: a parameter that already flows into one target suggests
+// appending the second target (e.g. `a: &Arena into self, a`), and declaring
+// either `into first, second` or a closed `*self into a` chain checks clean.
 func TestE0604SecondInto(t *testing.T) {
 	t.Parallel()
-	const head = "struct Inner {\n    names: List[str]\n}\n\nstruct Outer {\n    all: List[Inner]\n    first: List[str]\n}\n\n" +
-		"Outer.Grow(mut self, a: &Arena into self): OutOfMemory!void *self into self {\n    var inner := Inner(names: List[str].New(a))\n    if self.first.Len() > 0 {\n        try inner.names.Push(self.first[0])\n    }\n    try self.all.Push(inner)\n}\n\n"
-	oneInto := func(r Result) bool {
-		for _, e := range r.Report.Diags {
-			for _, alt := range e.Diag.Alternatives {
-				if strings.Contains(alt, "`a` already flows into `self`, and a parameter takes one `into`") {
-					return true
-				}
-			}
-		}
-		return false
+	const direct = "struct BoxRef {\n    p: &i32\n}\n\nPutTwo(x: &i32 into a, a: &Cell[?&i32], b: &Cell[?&i32]) {\n    a.Store(some(x))\n    b.Store(some(x))\n}\n"
+	dr := checkText(t, direct)
+	if !strings.Contains(diagLines(dr), "x: &i32 into a, b") {
+		t.Fatalf("expected E0604 multi-target fix `x: &i32 into a, b`:\n%s", diagLines(dr))
 	}
-	r := checkText(t, head+"Outer.Twice(mut self, a: &Arena into self): OutOfMemory!void *self into self, *a into a {\n    try self.Grow(a)\n}\n")
-	if !oneInto(r) {
-		t.Errorf("no E0604 names the one-`into` rule:\n%s", diagLines(r))
+	if drClean := checkText(t, applyFixes(dr, direct)); len(drClean.Report.Diags) != 0 {
+		t.Fatalf("after applying `into a, b` fix:\n%s", diagLines(drClean))
+	}
+
+	const head = "struct Inner {\n    names: List[str]\n}\n\nstruct Outer {\n    all: List[Inner]\n    first: List[str]\n}\n\n" +
+		"Outer.Grow(mut self, a: &Arena into self): OutOfMemory!void *self into self, *self into a {\n    var inner := Inner(names: List[str].New(a))\n    if self.first.Len() > 0 {\n        try inner.names.Push(self.first[0])\n    }\n    try self.all.Push(inner)\n}\n\n"
+	cleanMulti := checkText(t, head+"Outer.Twice(mut self, a: &Arena into self, a): OutOfMemory!void *self into self, *self into a, *a into a {\n    try self.Grow(a)\n}\n")
+	if len(cleanMulti.Report.Diags) != 0 {
+		t.Errorf("expected `into self, a` to check clean:\n%s", diagLines(cleanMulti))
 	}
 	closed := checkText(t, head+"Outer.Twice(mut self, a: &Arena into self): OutOfMemory!void *self into self, *a into a, *self into a {\n    try self.Grow(a)\n}\n")
-	if oneInto(closed) {
-		t.Errorf("`a into self` and `*self into a` declare a's loan into a, yet E0604 names the one-`into` rule:\n%s", diagLines(closed))
+	if len(closed.Report.Diags) != 0 {
+		t.Errorf("`a into self` and `*self into a` declare a's loan into a:\n%s", diagLines(closed))
 	}
 }

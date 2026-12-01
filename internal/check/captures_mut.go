@@ -510,7 +510,7 @@ func (u *unit) isCaptureReborrowArg(v capView, id *ast.Ident, p ast.Expr, t type
 			return false
 		}
 		pr := d.Sig.Params[pi]
-		return pr.Into == types.NoParam && u.tab.Kind(pr.Type) == k
+		return !pr.HasInto() && u.tab.Kind(pr.Type) == k
 	case UseIfaceMethod:
 		d, ok := u.c.cfg.Items.Get(cu.Item).Decl.(*types.InterfaceDecl)
 		if !ok || int(cu.Index) >= len(d.Methods) {
@@ -522,7 +522,7 @@ func (u *unit) isCaptureReborrowArg(v capView, id *ast.Ident, p ast.Expr, t type
 			return false
 		}
 		pr := sig.Params[pi]
-		return pr.Into == types.NoParam && u.tab.Kind(pr.Type) == k
+		return !pr.HasInto() && u.tab.Kind(pr.Type) == k
 	case UseFnValueCall:
 		return u.fnParamReborrows(v.typeOf(call.Fun.ID()), ai, k)
 	}
@@ -535,7 +535,7 @@ func (u *unit) fnParamReborrows(fnType types.TypeID, ai int, k types.TypeKind) b
 		return false
 	}
 	fp := ft.Fn.Params[ai]
-	return fp.Into == types.NoParam && u.tab.Kind(fp.Type) == k
+	return !fp.HasInto() && u.tab.Kind(fp.Type) == k
 }
 
 func isMethodCallFun(v capView, fun ast.Expr, callKind UseKind) bool {

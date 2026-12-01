@@ -69,8 +69,7 @@ func (c *Checker) satisfiesDepth(env *Env, t types.TypeID, b types.Bound, rec re
 		c.shapeReads(env, t, rec)
 		return c.FactsIn(env, t).Share
 	case types.BoundFreeze:
-		c.shapeReads(env, t, rec)
-		return c.FactsIn(env, t).MeetsFreeze()
+		return c.meetsFreezeBound(env, t, rec)
 	case types.BoundFields:
 		return c.fieldsSatisfy(env, t, b, rec, depth)
 	}
@@ -142,16 +141,16 @@ func isLane(ty *types.Type) bool {
 }
 
 // fieldsSatisfy is Fields[B]: every exported field of a
-// struct, every field of a record, meets B. Fields[Plain] and the other
-// built-in inner bounds are read without the inner bound (decl.go bound),
-// so they hold here; any other type has no fields to loop over.
+// struct, every field of a record, meets B (an interface or built-in bound);
+// any other type has no fields to loop over.
 func (c *Checker) fieldsSatisfy(env *Env, t types.TypeID, b types.Bound, rec recorder, depth int) bool {
 	tab := c.cfg.Types
-	inner := types.Bound{Kind: types.BoundInterface, Item: b.Item, Args: b.Args}
+	inner := types.Bound{Kind: b.Inner, Item: b.Item, Args: b.Args}
+	degenerate := b.Inner == types.BoundInterface && b.Item == types.NoItem
 	ty := tab.Get(t)
 	switch ty.Kind {
 	case types.KRecord:
-		if b.Item == types.NoItem {
+		if degenerate {
 			return true
 		}
 		for _, f := range ty.Fields {
@@ -166,7 +165,7 @@ func (c *Checker) fieldsSatisfy(env *Env, t types.TypeID, b types.Bound, rec rec
 			return false
 		}
 		rec.fields(c.cfg.Items.Get(ty.Item).Key, false)
-		if b.Item == types.NoItem {
+		if degenerate {
 			return true
 		}
 		for _, f := range d.Fields {
@@ -677,4 +676,85 @@ func (c *Checker) shapeReads(env *Env, t types.TypeID, rec recorder) {
 		}
 	}
 	walk(t, 0)
+}
+
+func (c *Checker) meetsFreezeBound(env *Env, t types.TypeID, rec recorder) bool {
+	c.shapeReads(env, t, rec)
+	return c.meetsFreezeWithFacts(t, func(p types.TypeID) types.Facts {
+		return c.FactsIn(env, p)
+	})
+}
+
+func (c *Checker) meetsFreezeWithFacts(t types.TypeID, facts func(types.TypeID) types.Facts) bool {
+	if !facts(t).MeetsFreeze() {
+		return false
+	}
+	tab := c.cfg.Types
+	type freezeKey struct {
+		t         types.TypeID
+		behindRef bool
+	}
+	seen := map[freezeKey]bool{}
+	r := newRecur(tab)
+	var bad func(x types.TypeID, behindRef bool) bool
+	bad = func(x types.TypeID, behindRef bool) bool {
+		if x == types.NoType || x == types.Poison || x == types.Void {
+			return false
+		}
+		k := freezeKey{x, behindRef}
+		if seen[k] {
+			return false
+		}
+		seen[k] = true
+		f := facts(x)
+		if behindRef && f.LoanInterior {
+			return true
+		}
+		ty := tab.Get(x)
+		switch ty.Kind {
+		case types.KParam, types.KSelf:
+			return behindRef && !f.MeetsFreeze()
+		case types.KRef, types.KMut, types.KSlice, types.KMutSlice:
+			return bad(ty.Elem, true)
+		case types.KArray, types.KOptional, types.KErrorUnion:
+			return bad(ty.Elem, behindRef)
+		case types.KRecord:
+			for _, fd := range ty.Fields {
+				if bad(fd.Type, behindRef) {
+					return true
+				}
+			}
+		case types.KNamed:
+			if stop, leave := r.enter(x); stop {
+				return true
+			} else if leave != nil {
+				defer leave()
+			}
+			switch d := c.declOfItem(c.cfg.Items.Get(ty.Item)).(type) {
+			case *types.StructDecl:
+				if d.View && !d.PlainView {
+					for _, a := range ty.Args {
+						if !a.IsConst && bad(a.Type, behindRef) {
+							return true
+						}
+					}
+				}
+				for _, fd := range d.Fields {
+					if bad(c.subst(fd.Type, ty.Args, types.NoType), behindRef) {
+						return true
+					}
+				}
+			case *types.EnumDecl:
+				for _, v := range d.Variants {
+					for _, fd := range v.Fields {
+						if bad(c.subst(fd.Type, ty.Args, types.NoType), behindRef) {
+							return true
+						}
+					}
+				}
+			}
+		}
+		return false
+	}
+	return !bad(t, false)
 }

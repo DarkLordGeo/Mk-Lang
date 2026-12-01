@@ -129,3 +129,227 @@ func TestE0608_PerFieldFacts(t *testing.T) {
 		})
 	}
 }
+
+func TestMultiAndPathedInto_Check(t *testing.T) {
+	const defs = `struct State {
+	r: &i32
+}
+
+struct Sub {
+	st: State
+}
+
+struct Ctx {
+	st: State
+	mst: mut State
+	sub: Sub
+	cell: Cell[&i32]
+}
+`
+	cases := []struct {
+		name string
+		body bool
+		want string
+		src  string
+	}{
+		{
+			name: "multi into valid",
+			src: defs + `F(x: &i32 into a, b, a: mut State, b: mut State) {
+	a.r = x
+	b.r = x
+}
+`,
+		},
+		{
+			name: "pathed into mut param",
+			src: defs + `F(x: &i32 into c.st, c: mut Ctx) {
+	c.st.r = x
+}
+`,
+		},
+		{
+			name: "two-step pathed into",
+			src: defs + `F(x: &i32 into c.sub.st, c: mut Ctx) {
+	c.sub.st.r = x
+}
+`,
+		},
+		{
+			name: "pathed into shared cell",
+			src: defs + `F(x: &i32 into c.cell, c: &Ctx) {
+}
+`,
+		},
+		{
+			name: "pathed store into mut field",
+			src: defs + `F(q: &State, c: mut Ctx) *q into c.st {
+}
+`,
+		},
+		{
+			name: "missing field path E0203",
+			want: "E0203@15:18",
+			src: defs + `F(x: &i32 into c.missing, c: mut Ctx) {
+}
+`,
+		},
+		{
+			name: "shared path into non-interior field E0507",
+			want: "E0507@15:16",
+			src: defs + `F(x: &i32 into c.st, c: &Ctx) {
+}
+`,
+		},
+		{
+			name: "shared path into mut field behind &Ctx E0507",
+			want: "E0507@15:16",
+			src: defs + `F(x: &i32 into c.mst, c: &Ctx) {
+}
+`,
+		},
+		{
+			name: "too deep pathed into E0507",
+			want: "E0507@15:25",
+			src: defs + `F(x: &i32 into c.sub.st.r, c: mut Ctx) {
+}
+`,
+		},
+		{
+			name: "fn E0608 undeclared extra target",
+			body: true,
+			want: "E0608@26:8",
+			src: defs + `Apply(f: fn(x: &i32 into a, a: mut State, b: mut State)) {
+	_ = f
+}
+
+G(x: &i32 into a, b, a: mut State, b: mut State) {
+	_ = x
+	_ = a
+	_ = b
+}
+
+Run() {
+	Apply(G)
+}
+`,
+		},
+		{
+			name: "fn subset targets covered",
+			body: true,
+			want: "",
+			src: defs + `Apply(f: fn(x: &i32 into a, b, a: mut State, b: mut State)) {
+	_ = f
+}
+
+G(x: &i32 into a, a: mut State, b: mut State) {
+	_ = x
+	_ = a
+	_ = b
+}
+
+Run() {
+	Apply(G)
+}
+`,
+		},
+		{
+			name: "fn E0608 pathed mismatch",
+			body: true,
+			want: "E0608@25:8",
+			src: defs + `Apply(f: fn(x: &i32 into c.st, c: mut Ctx)) {
+	_ = f
+}
+
+G(x: &i32 into c.sub.st, c: mut Ctx) {
+	_ = x
+	_ = c
+}
+
+Run() {
+	Apply(G)
+}
+`,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newWorld(t, true)
+			if tc.body {
+				checkBody(t, w, tc.want, tc.src)
+				return
+			}
+			checkCodes(t, w, "m", opt{}, tc.want, tc.src)
+		})
+	}
+}
+
+func TestFreezeBound_Check(t *testing.T) {
+	const defs = `struct PlainData {
+	export n: i32
+	export s: &i32
+}
+
+struct HasCell {
+	export c: Cell[&i32]
+}
+
+struct HasRefCellLoan {
+	export r: &Cell[&i32]
+}
+
+struct HasRefCellInt {
+	export r: &Cell[i32]
+}
+
+Apply[T, U: Freeze](x: T, f: fn(T): U): U {
+	return f(x)
+}
+
+Keep[T: Fields[Freeze]](x: T): T {
+	return x
+}
+
+Id[T](x: T): T {
+	return x
+}
+`
+	t.Run("accepts Freeze types and rejects Cell, &Cell[&], or Arena with E0701", func(t *testing.T) {
+		w := newWorld(t, true)
+		checkBody(t, w, "E0701@35:9 E0701@39:9 E0701@43:9 E0701@47:9", defs+`Ok(x: PlainData, ok_ref: HasRefCellInt): PlainData {
+	_ = Apply[HasRefCellInt, HasRefCellInt](ok_ref, Id[HasRefCellInt])
+	return Apply[PlainData, PlainData](x, Id[PlainData])
+}
+
+BadCell(x: HasCell): HasCell {
+	return Apply[HasCell, HasCell](x, Id[HasCell])
+}
+
+BadRefCellLoan(x: HasRefCellLoan): HasRefCellLoan {
+	return Apply[HasRefCellLoan, HasRefCellLoan](x, Id[HasRefCellLoan])
+}
+
+BadArena(a: Arena): Arena {
+	return Apply[Arena, Arena](a, Id[Arena])
+}
+
+BadFields(x: HasCell): HasCell {
+	return Keep[HasCell](x)
+}
+
+OkFields(x: PlainData): PlainData {
+	return Keep[PlainData](x)
+}
+`)
+	})
+
+	t.Run("impl Freeze rejected as E0704", func(t *testing.T) {
+		w := newWorld(t, true)
+		checkCodes(t, w, "m", opt{}, "E0704@5:1", `struct S {
+	n: i32
+}
+
+impl Freeze for S {
+}
+`)
+	})
+}

@@ -307,13 +307,18 @@ func (c *checker) call(st *state, ctx *stmtCtx, t *mir.Terminator) []out {
 				}
 				continue
 			}
-			// Step 3: x into p, in parameter order.
-			for x, p := range fv.into {
-				if p == types.NoParam || x >= len(args) || int(p) > len(args) {
+			// Step 3: x into p[.field], in parameter order.
+			for x, ts := range fv.intoTargets {
+				if x >= len(args) {
 					continue
 				}
-				if c.storeArg(st, ctx, argH, argSh, own, round, int(p)-1, argH[x], argSh[x], endsRoots, endsStored, emptySet, noRoot) {
-					grew = true
+				for _, tgt := range ts {
+					if tgt.Param == types.NoParam || int(tgt.Param) > len(args) {
+						continue
+					}
+					if c.storeArgPath(st, ctx, fieldStepNums(tgt.Path), argH, argSh, own, round, int(tgt.Param)-1, argH[x], argSh[x], endsRoots, endsStored, emptySet, noRoot) {
+						grew = true
+					}
 				}
 			}
 			// Step 4: *q into p; within a round, every set is read before
@@ -359,7 +364,7 @@ func (c *checker) call(st *state, ctx *stmtCtx, t *mir.Terminator) []out {
 				}
 			}
 			for i, s := range fv.stores {
-				if int(s.Into) <= len(args) && c.storeArg(st, ctx, argH, argSh, own, round, int(s.Into)-1, reads[i], readSh[i], endsRoots, endsStored, drops[i], dropAt[i]) {
+				if int(s.Into) <= len(args) && c.storeArgPath(st, ctx, fieldStepNums(s.IntoPath), argH, argSh, own, round, int(s.Into)-1, reads[i], readSh[i], endsRoots, endsStored, drops[i], dropAt[i]) {
 					grew = true
 				}
 			}
@@ -466,7 +471,8 @@ func (c *checker) call(st *state, ctx *stmtCtx, t *mir.Terminator) []out {
 // (env.go Check).
 func (c *checker) remnantReach(st *state, fv *flowView, argH []setID) bool {
 	for i, S := range argH {
-		if fv != nil && ((fv.boundary != nil && boundaryOriginMovesParam(fv.boundary, types.ParamIndex(i+1))) || (i < len(fv.into) && fv.into[i] != types.NoParam)) {
+		hasInto := fv != nil && ((i < len(fv.intoTargets) && len(fv.intoTargets[i]) > 0) || (i < len(fv.into) && fv.into[i] != types.NoParam))
+		if fv != nil && ((fv.boundary != nil && boundaryOriginMovesParam(fv.boundary, types.ParamIndex(i+1))) || hasInto) {
 			continue
 		}
 		seen := emptySet
@@ -501,11 +507,14 @@ func (c *checker) directCallArgs(t *mir.Terminator, fv *flowView) []types.Generi
 // that still mention a parameter, it is a carrier as written (a generic
 // callee is otherwise not substituted).
 func (c *checker) storesLoans(t *mir.Terminator, fv *flowView, q types.ParamIndex) bool {
-	args := c.directCallArgs(t, fv)
-	if args == nil || int(q) > len(fv.paramTypes) {
+	if fv == nil || q == types.NoParam || int(q) > len(fv.paramTypes) {
 		return true
 	}
-	ty := c.tab.Get(c.w.subst(fv.paramTypes[q-1], args))
+	pt := fv.paramTypes[q-1]
+	if args := c.directCallArgs(t, fv); args != nil {
+		pt = c.w.subst(pt, args)
+	}
+	ty := c.tab.Get(pt)
 	var elem types.TypeID
 	switch ty.Kind {
 	case types.KRef, types.KMut, types.KSlice, types.KMutSlice:
@@ -561,8 +570,158 @@ func (c *checker) mentionsParam(t types.TypeID) bool {
 // records S in full (memSelf). The self-reach rule: what the stored loans
 // themselves make writable (a mut reference among them) is reachable from p
 // once they are in it, so it receives S too, with the same self filter.
+type rootField struct {
+	root      rootID
+	fld       int
+	storePath []uint32
+}
+
+type writePlan struct {
+	direct   []rootField
+	walkSet  setID
+	walkPath []uint32
+}
+
+func fieldStepNums(steps []types.FieldStep) []uint32 {
+	if len(steps) == 0 {
+		return nil
+	}
+	out := make([]uint32, len(steps))
+	for i, s := range steps {
+		out[i] = s.Field
+	}
+	return out
+}
+
 func (c *checker) storeArg(st *state, ctx *stmtCtx, argH, argSh, own []setID, round, p int, S, sh setID, endsRoots []rootID, stored []setID, drop setID, dropAt rootID) bool {
 	return c.storeArgTarget(st, ctx, emptySet, argH, argSh, own, round, p, S, sh, endsRoots, stored, drop, dropAt)
+}
+
+func (c *checker) storeArgPath(st *state, ctx *stmtCtx, path []uint32, argH, argSh, own []setID, round, p int, S, sh setID, endsRoots []rootID, stored []setID, drop setID, dropAt rootID) bool {
+	if len(path) == 0 {
+		return c.storeArgTarget(st, ctx, emptySet, argH, argSh, own, round, p, S, sh, endsRoots, stored, drop, dropAt)
+	}
+	if S == emptySet {
+		return false
+	}
+	added := c.sets.minus(c.sets.minus(argH[p], own[p]), argSh[p])
+	base := own[p]
+	if round > 0 {
+		base = c.sets.unite(own[p], c.sets.minus(added, S))
+	}
+	plan := c.resolveWriteTargets(st, base, path)
+	var roots []rootID
+	var fld []int
+	var paths [][]uint32
+	if plan.walkSet != emptySet {
+		if round == 0 {
+			roots, fld, paths = c.writableSkipPaths(st, plan.walkSet, emptySet, noRoot)
+		} else {
+			roots, fld, paths = c.writableSkipPaths(st, plan.walkSet, S, c.argRoot(st, own[p]))
+		}
+	}
+	return c.applyStoreTargets(st, ctx, plan.direct, roots, fld, paths, plan.walkPath, argH, argSh, p, S, sh, endsRoots, stored, drop, dropAt)
+}
+
+func (c *checker) isOtherParamN2FLoan(p types.ParamIndex, l loanID, step int) bool {
+	if l == noLoan || p == types.NoParam || int(p) >= len(c.params) {
+		return false
+	}
+	for i, nl := range c.params[p].n2FLoan {
+		if i != step && nl == l {
+			return true
+		}
+	}
+	return false
+}
+
+func (c *checker) resolveWriteTargets(st *state, base setID, path []uint32) writePlan {
+	var plan writePlan
+	cur := base
+	for si, step := range path {
+		last := si == len(path)-1
+		var next setID
+		for _, l := range c.sets.get(cur) {
+			lo := &c.loans[l]
+			t := lo.target
+			if t == noRoot {
+				continue
+			}
+			ri := &c.roots[t]
+			if ri.nfields > 0 {
+				if f0 := c.fieldOfLoan(loanID(l), t); f0 >= 0 && f0 != int(step) {
+					continue
+				}
+				fs := c.sets.fieldSets(st.get(t).fv)
+				fldSet := emptySet
+				if fs != nil && int(step) < len(fs) {
+					fldSet = fs[step]
+				} else if fs == nil {
+					fldSet = c.held(st, t)
+				}
+				if !last && c.fieldIsRefLike(ri.typ, step) {
+					next = c.sets.unite(next, fldSet)
+					continue
+				}
+				if (lo.excl || ri.writable) && ri.carrier {
+					plan.direct = append(plan.direct, rootField{root: t, fld: int(step)})
+				}
+				if fldSet != emptySet {
+					plan.walkSet = c.sets.unite(plan.walkSet, fldSet)
+				}
+				continue
+			}
+			if ri.kind == rkAbstract && ri.param != types.NoParam && int(ri.param) < len(c.params) {
+				pi := &c.params[ri.param]
+				if int(step) < len(pi.n2F) && pi.n2F[step] != noRoot {
+					if fl := pi.n2FLoan[step]; fl != noLoan {
+						if last {
+							plan.walkSet = c.sets.add(plan.walkSet, uint32(fl))
+							if len(plan.walkPath) == 0 {
+								plan.walkPath = path[si:]
+							}
+						} else {
+							next = c.sets.add(next, uint32(fl))
+						}
+						continue
+					}
+				}
+				if int(ri.param) < len(c.roots) {
+					if ft, ok := c.fieldTypeAt(c.roots[ri.param].typ, step); ok && c.w.allocRefs(ft) && pi.nA != noRoot {
+						plan.direct = append(plan.direct, rootField{root: pi.nA, fld: -1, storePath: path[si:]})
+						continue
+					}
+				}
+				if (lo.excl || ri.writable) && ri.carrier {
+					plan.direct = append(plan.direct, rootField{root: t, fld: -1, storePath: path[si:]})
+				}
+				for _, m := range c.sets.get(c.held(st, t)) {
+					if c.isOtherParamN2FLoan(ri.param, loanID(m), int(step)) {
+						continue
+					}
+					if last {
+						plan.walkSet = c.sets.add(plan.walkSet, m)
+					} else {
+						next = c.sets.add(next, m)
+					}
+				}
+				if len(plan.walkPath) == 0 {
+					plan.walkPath = path[si:]
+				}
+				continue
+			}
+			if last {
+				plan.walkSet = c.sets.add(plan.walkSet, l)
+			} else {
+				next = c.sets.unite(next, c.held(st, t))
+			}
+		}
+		cur = next
+		if cur == emptySet {
+			break
+		}
+	}
+	return plan
 }
 
 func (c *checker) storeArgTarget(st *state, ctx *stmtCtx, targetOverride setID, argH, argSh, own []setID, round, p int, S, sh setID, endsRoots []rootID, stored []setID, drop setID, dropAt rootID) bool {
@@ -575,50 +734,63 @@ func (c *checker) storeArgTarget(st *state, ctx *stmtCtx, targetOverride setID, 
 	added := c.sets.minus(c.sets.minus(argH[p], own[p]), argSh[p])
 	var roots []rootID
 	var fld []int
+	var paths [][]uint32
 	if targetOverride != emptySet {
-		roots, fld = c.writableSkip(st, targetOverride, emptySet, noRoot)
+		roots, fld, paths = c.writableSkipPaths(st, targetOverride, emptySet, noRoot)
 	} else if round == 0 {
-		roots, fld = c.writableSkip(st, c.sets.unite(own[p], added), emptySet, noRoot)
+		roots, fld, paths = c.writableSkipPaths(st, c.sets.unite(own[p], added), emptySet, noRoot)
 	} else {
-		roots, fld = c.writableSkip(st, c.sets.unite(own[p], c.sets.minus(added, S)), S, c.argRoot(st, own[p]))
+		roots, fld, paths = c.writableSkipPaths(st, c.sets.unite(own[p], c.sets.minus(added, S)), S, c.argRoot(st, own[p]))
 	}
+	return c.applyStoreTargets(st, ctx, nil, roots, fld, paths, nil, argH, argSh, p, S, sh, endsRoots, stored, drop, dropAt)
+}
+
+func (c *checker) applyStoreTargets(st *state, ctx *stmtCtx, direct []rootField, roots []rootID, fld []int, paths [][]uint32, fallbackPath []uint32, argH, argSh []setID, p int, S, sh setID, endsRoots []rootID, stored []setID, drop setID, dropAt rootID) bool {
 	grew := false
 	c.taskGrew = false
 	later, mem := c.laterAlloc, c.allocMem
-	for i, r := range roots {
+	applyOne := func(r rootID, rfld int, sp []uint32, checkAlloc bool) {
 		before, beforeSh := c.held(st, r), st.get(r).sh
-		// The loans of S stored from a shallow value are marked
-		// shallow where they land (marks.go); every other store is deep.
 		c.shIn = sh
-		// A split frame root reached through a loan on one of its fields
-		// takes S in that field.
-		if later[r] || c.roots[r].allocator {
+		c.storePath = sp
+		if checkAlloc && (later[r] || c.roots[r].allocator) {
 			Sr := c.allocSelf(r, S)
 			if r == dropAt {
 				Sr = c.sets.minus(Sr, drop)
 			}
-			c.storeInto(st, ctx, r, Sr, fld[i])
-		} else if a, ok := mem[r]; ok {
-			// Judged without the allocator's own loans, recorded in
-			// full, so the state is the one the full store leaves. r is an
-			// abstract memory node, never a split frame root (fld -1).
-			c.storeInto(st, ctx, r, c.memSelf(a, S), fld[i])
+			c.storeInto(st, ctx, r, Sr, rfld)
+		} else if a, ok := mem[r]; ok && checkAlloc {
+			c.storeInto(st, ctx, r, c.memSelf(a, S), rfld)
 			c.addHeld(st, r, S)
 		} else {
-			c.storeInto(st, ctx, r, S, fld[i])
+			c.storeInto(st, ctx, r, S, rfld)
 		}
+		c.storePath = nil
 		c.shIn = emptySet
 		if after := c.held(st, r); after != before {
 			grew = true
 			c.noteCallStored(r, c.sets.minus(after, before))
 		} else if st.get(r).sh != beforeSh {
-			grew = true // a mark went deep: the walk may pass it now
+			grew = true
 		}
-		for i, e := range endsRoots {
+		for ei, e := range endsRoots {
 			if e == r {
-				stored[i] = c.sets.unite(stored[i], S)
+				stored[ei] = c.sets.unite(stored[ei], S)
 			}
 		}
+	}
+	for _, df := range direct {
+		applyOne(df.root, df.fld, df.storePath, true)
+	}
+	for i, r := range roots {
+		var sp []uint32
+		if i < len(paths) {
+			sp = paths[i]
+		}
+		if len(sp) == 0 && len(fallbackPath) > 0 && c.roots[r].kind == rkAbstract {
+			sp = fallbackPath
+		}
+		applyOne(r, fld[i], sp, true)
 	}
 	// Self-reach: a loan is never stored into its own target, nor a
 	// parameter's abstract loan into that parameter's own node. At a
@@ -640,7 +812,7 @@ func (c *checker) storeArgTarget(st *state, ctx *stmtCtx, targetOverride setID, 
 	// When the allocator dropAt was the only root written, what it took is
 	// S without drop, and the rule walks from that; its roots take S.
 	full := S
-	if drop != emptySet && len(roots) > 0 && !slices.ContainsFunc(roots, func(r rootID) bool { return r != dropAt }) {
+	if drop != emptySet && len(direct) == 0 && len(roots) > 0 && !slices.ContainsFunc(roots, func(r rootID) bool { return r != dropAt }) {
 		S = c.sets.minus(S, drop)
 	}
 	csr := c.writable(st, S)

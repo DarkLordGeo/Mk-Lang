@@ -500,7 +500,7 @@ Kind(): int {
 
 The universe names are built in and visible in every module, with no import.
 
-Universe names: `true false some none ok err fields Assert Panic Cast Trunc SizeOf AlignOf Target Plain Send Share Fields EvalArena`. `ok` and `err` are pattern heads only, so they may be declared. Declaring any other universe name, or a primitive type name such as `int` or `str`, as an item, local, parameter or field is E0102. A member in a type's namespace is exempt. The built-in bounds `Plain Send Share Fields` are universe names ([built-in bounds](#built-in-bounds)).
+Universe names: `true false some none ok err fields Assert Panic Cast Trunc SizeOf AlignOf Target Plain Send Share Freeze Fields EvalArena`. `ok` and `err` are pattern heads only, so they may be declared. Declaring any other universe name, or a primitive type name such as `int` or `str`, as an item, local, parameter or field is E0102. A member in a type's namespace is exempt. The built-in bounds `Plain Send Share Freeze Fields` are universe names ([built-in bounds](#built-in-bounds)).
 
 ```mk
 // verdict: ok
@@ -2657,7 +2657,7 @@ Parameters and results can carry more:
 | Form | See |
 |---|---|
 | `F[T: Bound](x: T)`, `F[const N: int]()` | [Generics](#10-generics-and-interfaces) |
-| `x: &T`, `x: mut T`, `x: T into self`, `: &T from a` | [Ownership and borrowing](#8-ownership-and-borrowing) |
+| `x: &T`, `x: mut T`, `x: T into self`, `x: T into a, b`, `x: T into c.field`, `: &T from a` | [Ownership and borrowing](#8-ownership-and-borrowing) |
 | `: E!T` | [Errors](#9-errors) |
 | `requires c`, `ensures c` | [Contracts](#15-contracts-and-tests) |
 | `extern`, `naked`, `cpu "..."`, `section "..."` | [Unsafe and C](#14-unsafe-and-c) |
@@ -5353,12 +5353,14 @@ export Main(sys: &System): OutOfMemory|WriteError!void {
 | `mut p` | An exclusive borrow: reads and writes, nothing else touches `p` meanwhile. A local `p` must be `var` (E0508) | [R5](memory.md#r5-the-conflict-table) |
 | `self`, `&self`, `mut self` | A method takes its receiver by value, by shared borrow or by exclusive borrow | [Functions and methods](#functions-and-methods) |
 | `for x in mut xs` | Borrows each element exclusively in turn | [R20](memory.md#r20-disjoint-elements) |
-| `from`, `into`, `ends`, `plain view struct`, `view struct`, `mut view struct`, `linear struct` | What signatures and type declarations promise about loans and consumption. A receiver takes `into` like a parameter: `Names.Keys(&self into arena, arena: &Arena)` | [Signatures at a glance](memory.md#5-signatures-at-a-glance) |
+| `from`, `into`, `ends`, `plain view struct`, `view struct`, `mut view struct`, `linear struct` | What signatures and type declarations promise about loans and consumption. A parameter or receiver takes one or more `into` targets and 1–2 step field paths (`into a, b`, `into c.field`, `*q into c.field`): `Names.Keys(&self into arena, arena: &Arena)` | [Signatures at a glance](memory.md#5-signatures-at-a-glance) |
 | `defer s`, `onerr s` | Run `s` at every exit, or at error exits only | [R21](memory.md#r21-onerr-and-exits), [`onerr`](#cleanup-on-the-error-path-onerr) |
 
 - A borrow lasts until the last use of anything that holds it, not until the end of the block.
 - Most signatures need no `from`: the types decide where a result comes from. Exported functions, interface methods, indirect `fn` types, and `extern` declarations require explicit `from` or `into` clauses when types alone do not settle them (`E0601`, `E0604`), and propose a fix.
+- `into` clauses accept multiple comma-separated targets (`x: T into a, b`) and 1–2 step struct field paths (`x: T into c.field`, `x: T into c.sub.field`, `*q into c.field`). Callers scope pathed stores to the targeted field rather than sibling carrier fields, while reaching a `mut` field behind a shared parameter is `E0507`.
 - Module-private functions that omit flow clauses infer their exact algebraic lifetime, store, and `ends` summaries across their module's call graph; callers still enforce all lifetimes, and any exported or explicit-clause wrapper checks its body against its declared contract.
+- Reading a `Plain` non-carrier value or static literal from a container or view drops temporary container/scratch borrows, and copying loop strings into a destination arena with `out.Dup(s)` keeps only `out`'s loan on the duplicated result.
 - A cross-module or indirect caller sees only signatures, never a body. Each function is checked against its contract.
 - Where a `[]T` is expected, pass a `mut []T` local `xs` as its shared view `xs[..]`. Passing `xs` itself is E0301.
 - `from p.f` on a `view` field, and clauses that name more sources than the body uses: [R10](memory.md#r10-where-a-result-comes-from). When locals end: [R14](memory.md#r14-temporaries). Containers made in an arena: [R11](memory.md#r11-into-and-q-into-p).
@@ -6605,7 +6607,7 @@ false true
 | `interface I { M(&self): int }` | An interface: methods a type can implement |
 | `impl I for T { ... }` | `T` implements `I` |
 | `impl[T: Eq] I for Box[T] { ... }` | Every `Box[T]` with `T: Eq` implements `I` |
-| `Plain`, `Send`, `Share`, `Fields[B]` | Built-in bounds the compiler computes from a type's fields |
+| `Plain`, `Send`, `Share`, `Freeze`, `Fields[B]` | Built-in bounds the compiler computes from a type's fields |
 | `if T is u8 { ... }` | A branch for one type argument |
 | `F[i32]`, `Queue[i32].Push` | One instance of a generic, as a `fn` value |
 
@@ -6977,14 +6979,43 @@ A body that meets its bounds compiles for every type argument that meets them. T
 
 ### Built-in bounds
 
-Four bounds are not interfaces: the compiler computes them from a type's fields. `impl Plain` and `impl Fields[B]` are E0704. `Send` and `Share` can be asserted only with `unsafe impl` in a module that `pkg.mk` lists in `unsafe_modules` ([section 14](#14-unsafe-and-c)); a plain `impl Send` is E1101.
+Five bounds are not interfaces: the compiler computes them from a type's fields. `impl Plain`, `impl Freeze`, and `impl Fields[B]` are E0704. `Send` and `Share` can be asserted only with `unsafe impl` in a module that `pkg.mk` lists in `unsafe_modules` ([section 14](#14-unsafe-and-c)); a plain `impl Send` is E1101.
 
 | Bound | `T` meets it when | See |
 |---|---|---|
 | `Plain` | `T` is copied on use, so the body may copy and drop it | [kinds](#kinds) |
 | `Send` | A value of `T` may move to another task | [section 12](#12-concurrency) |
 | `Share` | A `&T` may be shared with another task | [section 12](#12-concurrency) |
+| `Freeze` | `T` has no interior mutability (`Cell`, `Mutex`, `Chan`, `Arena`, `Scope`, `mut view`, or references/slices reaching them), allowing higher-order callbacks under [R16](memory.md#r16-globals) | [R16](memory.md#r16-globals) |
 | `Fields[B]` | Every exported field of `T` meets `B`, so `fields(&x)` can visit them | [`fields`](#fields) |
+
+```mk
+// verdict: ok
+Apply[T, U: Freeze](x: &T, f: fn(&T): U): U from x {
+    return f(x)
+}
+
+Inc(x: &i32): i32 {
+    return *x + 1
+}
+
+export Main(sys: &System): WriteError!void {
+    n: i32 = 41
+    out := Apply[i32, i32](&n, Inc)
+    try sys.Print("{out}\n", (out: out))
+}
+```
+
+```mk
+// verdict: reject E0701
+KeepFrozen[T: Freeze](x: T): T {
+    return x
+}
+
+BadCell(c: Cell[i32]): Cell[i32] {
+    return KeepFrozen[Cell[i32]](c) // <- E0701
+}
+```
 
 **Linear type parameters.** A parameter with no `Plain` bound may stand for a linear type. So the body must consume each value of it on every path: return it, store it or pass it on. Dropping one is E0402. With `T: Plain`, the body may copy a value or let it go.
 

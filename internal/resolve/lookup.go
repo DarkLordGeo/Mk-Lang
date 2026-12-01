@@ -619,7 +619,7 @@ func (w *walker) foldedCandidates(spell string, p pos, local []candidate) []cand
 			continue
 		}
 		if n := w.m.str(s); Fold(n) == f {
-			bound := s == source.SymPlain || s == source.SymSend || s == source.SymShare || s == source.SymFieldsBound
+			bound := s == source.SymPlain || s == source.SymSend || s == source.SymShare || s == source.SymFreeze || s == source.SymFieldsBound
 			add(candidate{name: n, ref: Ref{Kind: RefUniverse, Segs: 1, A: uint32(s)}, typ: bound})
 		}
 	}

@@ -20,14 +20,18 @@
 package borrow
 
 import (
+	"slices"
+
 	"mk/internal/diag"
 	"mk/internal/types"
 )
 
 type hop struct {
-	l     loanID
-	excl  bool
-	first bool
+	l       loanID
+	excl    bool
+	first   bool
+	path    [4]uint32
+	pathLen uint8
 	// fromAlloc: the allocator root that holds the loan (a sub-arena holds
 	// its parent's loan, an arena its heap's), noRoot when none does.
 	fromAlloc rootID
@@ -77,6 +81,11 @@ func (c *checker) writable(st *state, l0 setID) []rootID {
 // through arg. fld is, per root of out, the field of a split frame root
 // that every loan reaching it names (fieldOfLoan), else -1.
 func (c *checker) writableSkip(st *state, l0, skip setID, arg rootID) (out []rootID, fld []int) {
+	out, fld, _ = c.writableSkipPaths(st, l0, skip, arg)
+	return out, fld
+}
+
+func (c *checker) writableSkipPaths(st *state, l0, skip setID, arg rootID) (out []rootID, fld []int, paths [][]uint32) {
 	at := map[rootID]int{}
 	seenHop := make(map[hop]bool)
 	seenRoot := make(map[rootID]bool)
@@ -170,6 +179,7 @@ func (c *checker) writableSkip(st *state, l0, skip setID, arg rootID) (out []roo
 				at[t] = len(out)
 				out = append(out, t)
 				fld = append(fld, -1) // an allocator is never a split frame root
+				paths = append(paths, nil)
 				if c.laterAlloc == nil {
 					c.laterAlloc = map[rootID]bool{}
 				}
@@ -192,16 +202,21 @@ func (c *checker) writableSkip(st *state, l0, skip setID, arg rootID) (out []roo
 		}
 		if ti.carrier && (e || ti.writable) {
 			c.setCapField(t, cf)
+			lp := c.hopLoanPath(h, t)
 			if !seenRoot[t] {
 				seenRoot[t] = true
 				at[t] = len(out)
 				out = append(out, t)
 				fld = append(fld, c.fieldOfLoan(h.l, t))
+				paths = append(paths, lp)
 				if r, ok := heldBy[h.l]; ok && r != t {
 					c.via[t] = viaHop{holder: r, l: h.l}
 				}
-			} else if i, ok := at[t]; ok && fld[i] != c.fieldOfLoan(h.l, t) {
-				fld[i] = -1
+			} else if i, ok := at[t]; ok {
+				if fld[i] != c.fieldOfLoan(h.l, t) {
+					fld[i] = -1
+				}
+				paths[i] = commonPathPrefix(paths[i], lp)
 			}
 		}
 		// A hop onto p#2 through an inner loan that may reach an allocator
@@ -215,6 +230,7 @@ func (c *checker) writableSkip(st *state, l0, skip setID, arg rootID) (out []roo
 		if a := c.allocOf(t); !noAlloc && (h.first || lo.inner && (h.fromAlloc == noRoot || c.allocContent(h.fromAlloc, h.l))) && a != noRoot {
 			if ai := &c.roots[a]; ai.carrier && (e || ai.writable) {
 				c.setCapField(a, cf)
+				ap := c.hopLoanPath(h, a)
 				if !seenRoot[a] {
 					if other != nil {
 						other[a] = true
@@ -223,9 +239,12 @@ func (c *checker) writableSkip(st *state, l0, skip setID, arg rootID) (out []roo
 					at[a] = len(out)
 					out = append(out, a)
 					fld = append(fld, -1)
+					paths = append(paths, ap)
 					if r, ok := heldBy[h.l]; ok && r != a {
 						c.via[a] = viaHop{holder: r, l: h.l}
 					}
+				} else if i, ok := at[a]; ok {
+					paths[i] = commonPathPrefix(paths[i], ap)
 				}
 			}
 		}
@@ -240,6 +259,13 @@ func (c *checker) writableSkip(st *state, l0, skip setID, arg rootID) (out []roo
 			// a holder's type.
 			continue
 		}
+		var downPath [4]uint32
+		var downLen uint8
+		if ti.kind == rkUser {
+			comb := concatPaths(c.stepsAfterFirstDeref(h.l), h.path[:h.pathLen])
+			downLen = uint8(min(len(comb), len(downPath)))
+			copy(downPath[:], comb[:downLen])
+		}
 		for _, m := range c.sets.get(c.held(st, t)) {
 			if c.skipHop(skip, t, m) || c.shallowHop(st, t, m) {
 				continue // no hop through a shallow loan (marks.go)
@@ -253,10 +279,10 @@ func (c *checker) writableSkip(st *state, l0, skip setID, arg rootID) (out []roo
 			}
 			na := noAlloc && ti.kind == rkAbstract && ti.depth == 2 && (loanID(m) == c.params[ti.param].inner || c.isParamN2FieldLoan(ti.param, loanID(m)))
 			reach(t, loanID(m))
-			work = append(work, hop{l: loanID(m), excl: e || ti.writable, fromAlloc: fa, capFld: cf, noAlloc: na})
+			work = append(work, hop{l: loanID(m), excl: e || ti.writable, fromAlloc: fa, capFld: cf, noAlloc: na, path: downPath, pathLen: downLen})
 		}
 	}
-	return out, fld
+	return out, fld, paths
 }
 
 // skipHop reports whether the walk of a later fixpoint round skips loan m
@@ -476,7 +502,7 @@ func (c *checker) storeAbstract(ctx *stmtCtx, t rootID, l loanID) {
 			c.recordAbstractWrite(t, p, l)
 			return
 		}
-		if c.declaredInto(p, l) {
+		if c.declaredInto(p, t, c.storePath, l) {
 			return
 		}
 		d := c.errAt(diag.E0604, ctx.span, "this stores a loan of %s into %s, which the signature does not declare%s",
@@ -531,63 +557,187 @@ func (c *checker) byValueParamIndex(p types.ParamIndex) bool {
 	return false
 }
 
-// declaredInto reports whether loan l is a declared flow into parameter p of
-// the body's own signature: an abstract loan of a parameter x with `x into p`,
-// or an inner (or tagged inner) loan of q for `*q into p`.
-//
-// Both are read through chains (flowChain): with `name into a` and `a into
-// parent`, a loan of name stored into parent is declared, as the caller's
-// call rule puts H(name) into a's argument and a's loans into parent's, so
-// the caller's reach from parent meets name (the cookbook's AddChild).
-// After the first step a chain may take either form: with `*a into b, *b
-// into a`, a's contents reach b and b's contents, those included, reach a,
-// so a's own inner loan stored into a is declared (the narrower skip of the
-// call rule's later rounds walks that path).
-func (c *checker) declaredInto(p types.ParamIndex, l loanID) bool {
+func commonPathPrefix(a, b []uint32) []uint32 {
+	n := min(len(a), len(b))
+	i := 0
+	for i < n && a[i] == b[i] {
+		i++
+	}
+	if i == 0 {
+		return nil
+	}
+	return a[:i]
+}
+
+func isPathPrefix(prefix, full []uint32) bool {
+	if len(prefix) == 0 {
+		return true
+	}
+	if len(full) < len(prefix) {
+		return false
+	}
+	return slices.Equal(prefix, full[:len(prefix)])
+}
+
+func concatPaths(a, b []uint32) []uint32 {
+	if len(a) == 0 {
+		return b
+	}
+	if len(b) == 0 {
+		return a
+	}
+	out := make([]uint32, 0, len(a)+len(b))
+	out = append(out, a...)
+	out = append(out, b...)
+	return out
+}
+
+func (c *checker) stepsAfterFirstDeref(l loanID) []uint32 {
+	lo := &c.loans[l]
+	if lo.place == noPath {
+		return nil
+	}
+	pi := c.paths.get(lo.place)
+	seenDeref := false
+	var out []uint32
+	for _, sp := range pi.steps {
+		if !seenDeref {
+			if sp.kind == stDeref {
+				seenDeref = true
+			}
+			continue
+		}
+		if sp.kind != stField {
+			break
+		}
+		out = append(out, sp.a)
+	}
+	return out
+}
+
+func (c *checker) fieldPathOfLoan(l loanID, t rootID) []uint32 {
+	if t == noRoot {
+		return nil
+	}
+	ri := &c.roots[t]
+	if ri.kind == rkAbstract && ri.param != types.NoParam {
+		if idx := c.paramN2FieldIndex(ri.param, t); idx >= 0 {
+			return []uint32{uint32(idx)}
+		}
+	}
+	lo := &c.loans[l]
+	if len(lo.tag) > 0 {
+		return lo.tag
+	}
+	if lo.place != noPath && ri.kind == rkAbstract && ri.depth == 1 {
+		pi := c.paths.get(lo.place)
+		if pi.root < rootID(len(c.body.Locals)) && c.roots[pi.root].kind == rkParam && c.roots[pi.root].param == ri.param {
+			return c.stepsAfterFirstDeref(l)
+		}
+	}
+	return nil
+}
+
+func (c *checker) hopLoanPath(h hop, t rootID) []uint32 {
+	if t == noRoot || c.roots[t].kind != rkAbstract {
+		return nil
+	}
+	lp := c.fieldPathOfLoan(h.l, t)
+	if h.pathLen == 0 {
+		return lp
+	}
+	return concatPaths(lp, h.path[:h.pathLen])
+}
+
+func (c *checker) consecutiveFields(pi *pathInfo, derefAt int) []uint32 {
+	var out []uint32
+	for j := derefAt + 1; j < len(pi.steps); j++ {
+		if pi.steps[j].kind != stField {
+			break
+		}
+		out = append(out, pi.steps[j].a)
+	}
+	return out
+}
+
+type flowTargetKey struct {
+	param  types.ParamIndex
+	length uint8
+	p0, p1 uint32
+}
+
+func makeFlowTargetKey(p types.ParamIndex, path []uint32) flowTargetKey {
+	k := flowTargetKey{param: p, length: uint8(len(path))}
+	if len(path) > 0 {
+		k.p0 = path[0]
+	}
+	if len(path) > 1 {
+		k.p1 = path[1]
+	}
+	return k
+}
+
+func (c *checker) declaredIntoParam(p types.ParamIndex, l loanID) bool {
+	return c.declaredIntoTarget(p, nil, l, true)
+}
+
+// declaredInto reports whether loan l stored into abstract target t (at field
+// path written, or nil for whole parameter) is covered by a declared flow into
+// parameter p of the body's own signature.
+func (c *checker) declaredInto(p types.ParamIndex, t rootID, written []uint32, l loanID) bool {
+	w := written
+	if len(w) == 0 {
+		if idx := c.paramN2FieldIndex(p, t); idx >= 0 {
+			w = []uint32{uint32(idx)}
+		}
+	}
+	return c.declaredIntoTarget(p, w, l, false)
+}
+
+func (c *checker) declaredIntoTarget(p types.ParamIndex, w []uint32, l loanID, anyField bool) bool {
 	sig := c.env.Sig
 	lo := &c.loans[l]
 	if sig == nil || !lo.abstract {
 		return false
 	}
+	type flowNode struct {
+		param types.ParamIndex
+		path  []uint32
+	}
+	var work []flowNode
 	if x := lo.param; x != types.NoParam && int(x) <= len(sig.Params) {
-		if q := sig.Params[x-1].Into; q != types.NoParam && (q == p || c.flowChain(q, p)) {
-			return true
+		for _, tgt := range sig.Params[x-1].AllIntoTargets() {
+			work = append(work, flowNode{param: tgt.Param, path: fieldStepNums(tgt.Path)})
 		}
 	}
 	if lo.inner {
 		for _, s := range sig.Flows.Stores {
-			if s.From == lo.param && (s.Into == p || c.flowChain(s.Into, p)) {
-				return true
+			if s.From == lo.param {
+				work = append(work, flowNode{param: s.Into, path: fieldStepNums(s.IntoPath)})
 			}
 		}
 	}
-	return false
-}
-
-// flowChain reports whether what parameter x holds flows into p through one
-// or more clauses of the body's own signature, each `q: T into r` or
-// `*q into r`.
-func (c *checker) flowChain(x, p types.ParamIndex) bool {
-	sig := c.env.Sig
-	if sig == nil || p == types.NoParam {
-		return false
-	}
-	seen := make([]bool, len(sig.Params)+1)
-	work := []types.ParamIndex{x}
+	seen := make(map[flowTargetKey]bool)
 	for len(work) > 0 {
-		q := work[len(work)-1]
+		cur := work[len(work)-1]
 		work = work[:len(work)-1]
-		if q == types.NoParam || int(q) > len(sig.Params) || seen[q] {
+		if cur.param == types.NoParam || int(cur.param) > len(sig.Params) {
 			continue
 		}
-		if q == p {
+		if cur.param == p && (anyField || isPathPrefix(cur.path, w)) {
 			return true
 		}
-		seen[q] = true
-		work = append(work, sig.Params[q-1].Into)
+		key := makeFlowTargetKey(cur.param, cur.path)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		for _, tgt := range sig.Params[cur.param-1].AllIntoTargets() {
+			work = append(work, flowNode{param: tgt.Param, path: fieldStepNums(tgt.Path)})
+		}
 		for _, s := range sig.Flows.Stores {
-			if s.From == q {
-				work = append(work, s.Into)
+			if s.From == cur.param {
+				work = append(work, flowNode{param: s.Into, path: fieldStepNums(s.IntoPath)})
 			}
 		}
 	}
@@ -637,9 +787,11 @@ func (c *checker) directWrite(st *state, ctx *stmtCtx, p pathID, S setID) {
 	// fld is, per final root, the field it is reached at: a split frame
 	// root through loans whose place names that field, else -1.
 	var fld map[rootID]int
+	var wp map[rootID][]uint32
 	// allocs are the allocators the last deref's walk on from a view met
 	// (case (2) above).
 	var allocs []rootID
+	var allocWP map[rootID][]uint32
 	derefs := 0
 	for si, sp := range pi.steps {
 		if sp.kind != stDeref {
@@ -647,18 +799,23 @@ func (c *checker) directWrite(st *state, ctx *stmtCtx, p pathID, S setID) {
 		}
 		derefs++
 		allocs = allocs[:0]
+		allocWP = make(map[rootID][]uint32)
+		after := c.consecutiveFields(pi, si)
 		var next []rootID
 		seen := make(map[rootID]bool)
 		fld = make(map[rootID]int)
-		add := func(t rootID, f int) {
+		wp = make(map[rootID][]uint32)
+		add := func(t rootID, f int, pth []uint32) {
 			if seen[t] {
 				if fld[t] != f {
 					fld[t] = -1
 				}
+				wp[t] = commonPathPrefix(wp[t], pth)
 				return
 			}
 			seen[t] = true
 			fld[t] = f
+			wp[t] = pth
 			next = append(next, t)
 		}
 		for _, r := range roots {
@@ -668,14 +825,19 @@ func (c *checker) directWrite(st *state, ctx *stmtCtx, p pathID, S setID) {
 			}
 			for _, l := range c.sets.get(h) {
 				if t := c.loans[l].target; t != noRoot {
-					add(t, c.fieldOfLoan(loanID(l), t))
+					var pth []uint32
+					if c.roots[t].kind == rkAbstract {
+						pth = concatPaths(c.fieldPathOfLoan(loanID(l), t), after)
+					}
+					add(t, c.fieldOfLoan(loanID(l), t), pth)
 					if directCap < 0 {
 						c.noteCapField(t, loanID(l))
 					}
 					// A deref onto p#2 also lands on p#A, reached
 					// directly, as on one merged node.
 					if a := c.allocOf(t); a != noRoot && !c.loans[l].noAlloc {
-						add(a, -1)
+						ap := concatPaths(c.fieldPathOfLoan(loanID(l), t), after)
+						add(a, -1, ap)
 						if directCap < 0 {
 							c.noteCapField(a, loanID(l))
 						}
@@ -698,13 +860,25 @@ func (c *checker) directWrite(st *state, ctx *stmtCtx, p pathID, S setID) {
 					// the view lives in is written.
 					if src.view {
 						allocs = append(allocs, t)
+						if c.roots[t].kind == rkAbstract {
+							ap := concatPaths(c.fieldPathOfLoan(loanID(l), t), after)
+							if prev, exists := allocWP[t]; exists {
+								allocWP[t] = commonPathPrefix(prev, ap)
+							} else {
+								allocWP[t] = ap
+							}
+						}
 						if directCap < 0 {
 							c.noteCapField(t, loanID(l))
 						}
 					}
 					continue
 				}
-				add(t, c.fieldOfLoan(loanID(l), t))
+				var pth []uint32
+				if c.roots[t].kind == rkAbstract {
+					pth = concatPaths(c.fieldPathOfLoan(loanID(l), t), after)
+				}
+				add(t, c.fieldOfLoan(loanID(l), t), pth)
 				if directCap < 0 {
 					c.noteCapField(t, loanID(l))
 				}
@@ -730,14 +904,22 @@ func (c *checker) directWrite(st *state, ctx *stmtCtx, p pathID, S setID) {
 		if !c.roots[t].carrier {
 			continue
 		}
+		if c.roots[t].kind == rkAbstract {
+			c.storePath = wp[t]
+		}
 		c.storeInto(st, ctx, t, S, fld[t])
+		c.storePath = nil
 	}
 	for _, a := range allocs {
 		if done[a] {
 			continue
 		}
 		done[a] = true
+		if c.roots[a].kind == rkAbstract {
+			c.storePath = allocWP[a]
+		}
 		c.storeInto(st, ctx, a, c.allocSelf(a, S), -1) // the allocator self filter
+		c.storePath = nil
 	}
 }
 

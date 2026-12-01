@@ -221,7 +221,7 @@ func (u *unit) universeCall(e *ast.CallExpr, s source.Symbol, idx *ast.IndexExpr
 		}
 		u.err(diag.E0301, e.Fun.Span(), "`"+name+"` is not a function").Text("expected", "a function").Text("found", name)
 		return types.Poison
-	case source.SymPlain, source.SymSend, source.SymShare, source.SymFieldsBound:
+	case source.SymPlain, source.SymSend, source.SymShare, source.SymFreeze, source.SymFieldsBound:
 		u.walkArgs(e)
 		if idx != nil {
 			u.setType(idx, types.Poison)

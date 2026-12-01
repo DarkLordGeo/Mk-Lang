@@ -68,8 +68,8 @@ func (s *smSet) intersects(o *smSet) bool {
 
 // splitMergeMatrix returns the reflexive-transitive field transfer matrix
 // reach[i][j] for concrete non-view struct/record type t with n fields and
-// carrier flags fcar, or nil if every carrier field already reaches every
-// other carrier field (so collapsing whole is identical and faster).
+// carrier flags fcar; keeping every carrier field split even when fully
+// connected lets subsequent pathed stores (`into c.f`) target single fields.
 func (w *walker) splitMergeMatrix(t types.TypeID, n int, fcar []bool) [][]bool {
 	if n <= 1 || len(fcar) != n {
 		return nil
@@ -128,27 +128,6 @@ func (w *walker) splitMergeMatrix(t types.TypeID, n int, fcar []bool) [][]bool {
 				}
 			}
 		}
-	}
-	allConnected := true
-	carrierCount := 0
-	for i := range n {
-		if !fcar[i] {
-			continue
-		}
-		carrierCount++
-		for j := range n {
-			if fcar[j] && !reach[i][j] {
-				allConnected = false
-				break
-			}
-		}
-		if !allConnected {
-			break
-		}
-	}
-	if allConnected && carrierCount == n {
-		w.splitMerge[t] = nil
-		return nil
 	}
 	w.splitMerge[t] = reach
 	return reach

@@ -799,7 +799,7 @@ func (u *unit) name(e ast.Expr, want types.TypeID) types.TypeID {
 func (u *unit) fnTypeOf(s *types.Signature) types.TypeID {
 	ps := make([]types.FnParam, len(s.Params))
 	for i, p := range s.Params {
-		ps[i] = types.FnParam{Type: p.Type, Into: p.Into}
+		ps[i] = types.FnParam{Type: p.Type, Into: p.Into, IntoTargets: cloneIntoTargets(p.IntoTargets)}
 	}
 	return u.tab.Fn(types.FnType{Params: ps, Result: s.Result, Errors: s.Errors, Sources: s.Flows.Sources, Fields: s.Flows.Fields, Stores: s.Flows.Stores, Ends: s.Flows.Ends})
 }

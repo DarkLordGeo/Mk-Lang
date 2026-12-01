@@ -154,6 +154,58 @@ func (c *checker) shapeFieldName(t types.TypeID, i int) string {
 	return c.fieldName(t, uint32(i))
 }
 
+func (c *checker) unwrapStepContainer(t types.TypeID) types.TypeID {
+	for t != types.NoType {
+		switch c.tab.Kind(t) {
+		case types.KOptional, types.KErrorUnion, types.KRef, types.KMut:
+			t = c.tab.Get(t).Elem
+		default:
+			return t
+		}
+	}
+	return types.NoType
+}
+
+func (c *checker) fieldTypeAt(t types.TypeID, idx uint32) (types.TypeID, bool) {
+	t = c.unwrapStepContainer(t)
+	if fs, _, ok := c.shapeOf(t); ok && int(idx) < len(fs) {
+		return fs[idx], true
+	}
+	return types.NoType, false
+}
+
+func (c *checker) fieldIsRefLike(t types.TypeID, idx uint32) bool {
+	ft, ok := c.fieldTypeAt(t, idx)
+	if !ok {
+		return false
+	}
+	for {
+		switch c.tab.Kind(ft) {
+		case types.KOptional, types.KErrorUnion:
+			ft = c.tab.Get(ft).Elem
+		case types.KRef, types.KMut, types.KSlice, types.KMutSlice:
+			return true
+		default:
+			return false
+		}
+	}
+}
+
+func (c *checker) fieldPathText(t types.TypeID, path []uint32) string {
+	cur := t
+	out := ""
+	for _, idx := range path {
+		base := c.unwrapStepContainer(cur)
+		out += "." + c.fieldName(base, idx)
+		ft, ok := c.fieldTypeAt(cur, idx)
+		if !ok {
+			break
+		}
+		cur = ft
+	}
+	return out
+}
+
 // splitFieldCount is how many fields root ri keeps sets for: a frame root (a
 // compiler temporary, local 0, a user local, or a by-value parameter) of a
 // carrier type with a split shape; 0 for every other root (a reference

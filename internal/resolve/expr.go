@@ -583,7 +583,7 @@ func (w *walker) fnType(t *ast.FnType) {
 	}
 	for _, fp := range t.Params {
 		if fp != nil {
-			bind(fp.Into)
+			resolveInto(fp.Into, fp.IntoTargets, bind)
 		}
 	}
 	for _, f := range t.Flows {

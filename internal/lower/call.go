@@ -154,7 +154,7 @@ func (bl *builder) emitCallAt(x *ast.CallExpr, c Call, edge *errEdge, spawn mir.
 		// ys in f(ys)).
 		if ft := bl.tab.Get(bl.b.OperandType(callee.Value)); ft.Kind == types.KFn && ft.Fn != nil {
 			for _, fp := range ft.Fn.Params {
-				params = append(params, types.Param{Type: fp.Type, Into: fp.Into})
+				params = append(params, types.Param{Type: fp.Type, Into: fp.Into, IntoTargets: fp.IntoTargets})
 			}
 		}
 	}
@@ -538,7 +538,7 @@ func (bl *builder) lateForms(ps []pendingArg) []pendingArg {
 // isReborrow is the reborrow rule: a mut T or mut []T local, parameter or
 // capture passed with no projection to a declared mut parameter with no into.
 func (bl *builder) isReborrow(e ast.Expr, p *types.Param) bool {
-	if p == nil || p.Into != types.NoParam {
+	if p == nil || p.HasInto() {
 		return false
 	}
 	id, ok := unparen(e).(*ast.Ident)

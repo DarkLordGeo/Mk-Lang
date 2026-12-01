@@ -446,7 +446,11 @@ func (w *walker) firstTakes(t types.TypeID, gen genMode, seen map[firstKey]bool,
 		return false
 	case types.KParam, types.KSelf:
 		// A Plain bound does not exempt it: &T, []T, str and fn are Plain,
-		// so T: Plain admits &Mutex[?&i32].
+		// so T: Plain admits &Mutex[?&i32]. A Freeze bound rules out interior
+		// loan mutability (!LoanInterior && Freeze).
+		if w.factsOf(t).MeetsFreeze() {
+			return false
+		}
 		return gen != genNone
 	}
 	if ty.Kind == types.KNamed {
@@ -605,6 +609,9 @@ func (w *walker) mayWritable(t types.TypeID, seen map[types.TypeID]bool) bool {
 	}
 	seen[t] = true
 	if k := w.tab.Kind(t); k == types.KParam || k == types.KSelf {
+		if w.factsOf(t).MeetsFreeze() {
+			return false
+		}
 		// Every instance counts, a Plain one too: the conservative reading,
 		// as for firstTakes.
 		return true

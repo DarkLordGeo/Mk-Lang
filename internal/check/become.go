@@ -137,9 +137,9 @@ func (u *unit) becomeStmt(s *ast.BecomeStmt) {
 	own := u.sig.FnType(u.tab)
 	if calleeFT != own {
 		if cf, of := u.tab.Get(calleeFT), u.tab.Get(own); cf.Kind == types.KFn && of.Kind == types.KFn && types.SameFnShape(cf.Fn, of.Fn) {
-			vf, vi := types.FnFlows(cf.Fn)
-			tf, ti := types.FnFlows(of.Fn)
-			cs, os := u.c.fnFlowsString(vf, vi, cf.Fn.Result), u.c.fnFlowsString(tf, ti, of.Fn.Result)
+			vf, vi := types.FnFlowTargets(cf.Fn)
+			tf, ti := types.FnFlowTargets(of.Fn)
+			cs, os := u.c.fnFlowsString(vf, vi, cf.Fn.Params, cf.Fn.Result), u.c.fnFlowsString(tf, ti, of.Fn.Params, of.Fn.Result)
 			u.err(diag.E0312, call.Span(), "the callee's flows are `"+cs+"`, the calling function's `"+os+"`: a tail call needs one signature").
 				Text("callee", u.str(calleeFT)+" (flows: "+cs+")").Text("caller", u.str(own)+" (flows: "+os+")").
 				Alt("`return` the call")

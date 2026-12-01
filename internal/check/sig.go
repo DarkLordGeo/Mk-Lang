@@ -65,11 +65,7 @@ func (x *tctx) signature(item types.ItemID, name source.Symbol, s *ast.Signature
 			sig.Receiver = types.ByMut
 			p.Type = x.wrap(tab.Mut, self)
 		}
-		if s.Self.Into != nil {
-			if r := x.ref(s.Self.Into); r.Kind == resolve.RefParam {
-				p.Into = types.ParamIndex(r.A)
-			}
-		}
+		p.Into, p.IntoTargets, _ = x.bindIntoTargets(s.Self.Into, s.Self.IntoTargets)
 		sig.Params = append(sig.Params, p)
 	}
 	for _, p := range s.Params {
@@ -80,11 +76,7 @@ func (x *tctx) signature(item types.ItemID, name source.Symbol, s *ast.Signature
 		if p.Name != nil {
 			pr.Name = p.Name.Name
 		}
-		if p.Into != nil {
-			if r := x.ref(p.Into); r.Kind == resolve.RefParam {
-				pr.Into = types.ParamIndex(r.A)
-			}
-		}
+		pr.Into, pr.IntoTargets, _ = x.bindIntoTargets(p.Into, p.IntoTargets)
 		spell(len(sig.Params), p.Type, pr.Type)
 		sig.Params = append(sig.Params, pr)
 	}
@@ -178,8 +170,18 @@ func (x *tctx) spell(b *strings.Builder, n ast.Node, t types.TypeID, gs []types.
 					b.WriteString(", ")
 				}
 				x.spell(b, n.Params[i].Type, p.Type, gs)
-				if p.Into != types.NoParam {
-					b.WriteString(" into $" + strconv.Itoa(int(p.Into)))
+				if targets := p.AllIntoTargets(); len(targets) > 0 {
+					b.WriteString(" into ")
+					for j, tgt := range targets {
+						if j > 0 {
+							b.WriteString(", ")
+						}
+						b.WriteString("$" + strconv.Itoa(int(tgt.Param)))
+						for _, st := range tgt.Path {
+							b.WriteByte('.')
+							b.WriteString(strconv.Itoa(int(st.Field)))
+						}
+					}
 				}
 			}
 			b.WriteByte(')')
@@ -434,7 +436,7 @@ func (m *Module) declSig(it *types.Item, x *tctx, s *ast.Signature, body *ast.Bl
 	}
 	it.Decl = fd
 	x.gens = fd.Sig.Generics
-	j := flowJob{it: it, sig: &fd.Sig, x: x, cl: x.clauses(s.Flows, &fd.Sig)}
+	j := flowJob{it: it, sig: &fd.Sig, x: x, cl: x.sigClauses(s, &fd.Sig)}
 	if s.Result != nil && len(s.Flows) == 0 {
 		// A clause goes right after the result type; with other clauses
 		// written, E0601 offers alternatives only.
@@ -521,7 +523,7 @@ func (m *Module) declLiteral(it *types.Item, x *tctx, n *ast.FnLit) {
 	} else {
 		m.later(it, func() { m.narrowLiteral(it, *x, n, &fd.Sig) })
 	}
-	m.d.flows = append(m.d.flows, flowJob{it: it, sig: &fd.Sig, x: x, cl: &flowClauses{}, lit: true})
+	m.d.flows = append(m.d.flows, flowJob{it: it, sig: &fd.Sig, x: x, cl: &flowClauses{into: x.litIntoClauses(n)}, lit: true})
 }
 
 // literalSignature reads the parameters and result in the literal's type context.
@@ -534,11 +536,7 @@ func (x *tctx) literalSignature(n *ast.FnLit, sig *types.Signature) {
 		if p.Name != nil {
 			pr.Name = p.Name.Name
 		}
-		if p.Into != nil {
-			if r := x.ref(p.Into); r.Kind == resolve.RefParam {
-				pr.Into = types.ParamIndex(r.A)
-			}
-		}
+		pr.Into, pr.IntoTargets, _ = x.bindIntoTargets(p.Into, p.IntoTargets)
 		sig.Params = append(sig.Params, pr)
 	}
 	var resOK bool
@@ -699,6 +697,9 @@ func (c *Checker) writtenFlows(flows []ast.Flow) string {
 			parts = append(parts, "from "+srcs(f.Sources))
 		case *ast.StoreFlow:
 			st := "*" + name(f.From) + " into " + name(f.Into)
+			for _, step := range f.IntoPath {
+				st += "." + name(step)
+			}
 			if inStores && len(parts) > 0 {
 				parts[len(parts)-1] += ", " + st
 			} else {
@@ -731,8 +732,12 @@ func (c *Checker) sigHead(s *types.Signature) string {
 			}
 			out += c.cfg.Interner.Str(p.Name) + ": " + tab.TypeString(p.Type, s.Generics)
 		}
-		if p.Into != types.NoParam {
-			out += " into " + c.sigParam(s, p.Into)
+		if targets := p.AllIntoTargets(); len(targets) > 0 {
+			ts := make([]string, 0, len(targets))
+			for _, tgt := range targets {
+				ts = append(ts, c.sigPathName(s, tgt.Param, tgt.Path))
+			}
+			out += " into " + strings.Join(ts, ", ")
 		}
 	}
 	out += ")"
@@ -753,22 +758,26 @@ func (c *Checker) sigParam(s *types.Signature, p types.ParamIndex) string {
 	return c.cfg.Interner.Str(s.Params[p-1].Name)
 }
 
+func (c *Checker) sigPathName(s *types.Signature, p types.ParamIndex, path []types.FieldStep) string {
+	n := c.sigParam(s, p)
+	if p != types.NoParam && int(p) <= len(s.Params) {
+		t := s.Params[p-1].Type
+		for _, st := range path {
+			n += "." + c.stepName(t, st.Field)
+			t = st.Type
+		}
+	}
+	return n
+}
+
 // flowText spells s's declared clauses as the reference writes them
 // (a signature in a diagnostic prints with its from and into clauses):
-// `from p, q.f`, `*x into y`, `ends p`. An
+// `from p, q.f`, `*x into y[.f]`, `ends p`. An
 // automatic answer is written nowhere in source, so it is not printed.
 func (c *Checker) flowText(s *types.Signature) string {
 	var parts []string
 	srcName := func(src types.Source) string {
-		n := c.sigParam(s, src.Param)
-		if src.Param != types.NoParam && int(src.Param) <= len(s.Params) {
-			t := s.Params[src.Param-1].Type
-			for _, st := range src.Path {
-				n += "." + c.stepName(t, st.Field)
-				t = st.Type
-			}
-		}
-		return n
+		return c.sigPathName(s, src.Param, src.Path)
 	}
 	if s.Flows.Declared && len(s.Flows.Fields) > 0 {
 		parts = append(parts, c.fieldFlowText(s, srcName)) // a per-field clause
@@ -783,7 +792,7 @@ func (c *Checker) flowText(s *types.Signature) string {
 	}
 	var st []string
 	for _, x := range s.Flows.Stores {
-		st = append(st, "*"+c.sigParam(s, x.From)+" into "+c.sigParam(s, x.Into))
+		st = append(st, "*"+c.sigParam(s, x.From)+" into "+c.sigPathName(s, x.Into, x.IntoPath))
 	}
 	if len(st) > 0 {
 		parts = append(parts, strings.Join(st, ", "))
@@ -798,16 +807,86 @@ func (c *Checker) flowText(s *types.Signature) string {
 	return strings.Join(parts, " ")
 }
 
-// stepName is field i of the struct t names, references removed.
+// stepName is field i of the struct or record t names, references removed.
 func (c *Checker) stepName(t types.TypeID, i uint32) string {
 	tab := c.cfg.Types
 	for tab.Kind(t) == types.KRef || tab.Kind(t) == types.KMut {
 		t = tab.Get(t).Elem
 	}
-	if ty := tab.Get(t); ty.Kind == types.KNamed {
+	switch ty := tab.Get(t); ty.Kind {
+	case types.KNamed:
 		if d, ok := c.cfg.Items.Get(ty.Item).Decl.(*types.StructDecl); ok && int(i) < len(d.Fields) {
 			return c.cfg.Interner.Str(d.Fields[i].Name)
 		}
+	case types.KRecord:
+		if int(i) < len(ty.Fields) {
+			return c.cfg.Interner.Str(ty.Fields[i].Name)
+		}
 	}
 	return "?"
+}
+
+func (x *tctx) bindIntoTargets(into *ast.Ident, targets []*ast.IntoTarget) (types.ParamIndex, []types.IntoTarget, []intoClause) {
+	if len(targets) > 0 {
+		out := make([]types.IntoTarget, 0, len(targets))
+		clauses := make([]intoClause, 0, len(targets))
+		for _, tgt := range targets {
+			if tgt == nil || tgt.Target == nil {
+				continue
+			}
+			r := x.ref(tgt.Target)
+			if r.Kind != resolve.RefParam {
+				continue
+			}
+			pi := types.ParamIndex(r.A)
+			var steps []stepRef
+			for _, id := range tgt.Path {
+				if id != nil {
+					steps = append(steps, stepRef{name: id.Name, at: id.Span()})
+				}
+			}
+			out = append(out, types.IntoTarget{Param: pi})
+			clauses = append(clauses, intoClause{param: pi, steps: steps, at: tgt.Span()})
+		}
+		if len(out) == 0 {
+			return types.NoParam, nil, nil
+		}
+		return out[0].Param, out, clauses
+	}
+	if into != nil {
+		if r := x.ref(into); r.Kind == resolve.RefParam {
+			return types.ParamIndex(r.A), nil, nil
+		}
+	}
+	return types.NoParam, nil, nil
+}
+
+func (x *tctx) sigClauses(s *ast.Signature, sig *types.Signature) *flowClauses {
+	cl := x.clauses(s.Flows, sig)
+	var into [][]intoClause
+	if s.Self != nil {
+		_, _, ic := x.bindIntoTargets(s.Self.Into, s.Self.IntoTargets)
+		into = append(into, ic)
+	}
+	for _, p := range s.Params {
+		if p == nil {
+			continue
+		}
+		_, _, ic := x.bindIntoTargets(p.Into, p.IntoTargets)
+		into = append(into, ic)
+	}
+	cl.into = into
+	return cl
+}
+
+func (x *tctx) litIntoClauses(n *ast.FnLit) [][]intoClause {
+	var into [][]intoClause
+	for _, p := range n.Params {
+		if p == nil {
+			continue
+		}
+		_, _, ic := x.bindIntoTargets(p.Into, p.IntoTargets)
+		into = append(into, ic)
+	}
+	return into
 }

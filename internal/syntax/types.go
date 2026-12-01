@@ -18,6 +18,7 @@ import (
 	"strings"
 
 	"mk/internal/ast"
+	"mk/internal/source"
 )
 
 // parseType reads Type = UnionType [ "!" Type ].
@@ -198,12 +199,13 @@ func (p *parser) parseFnType(sigResult bool) ast.Type {
 	p.next()
 	p.next()
 	p.listCtx = true
+	named := p.fnTypeNamedParams()
 	for !p.at(ast.TokRParen) && !p.at(ast.TokEOF) {
 		if p.at(ast.TokEllipsis) || p.at(ast.TokConst) || p.at(ast.TokVar) || p.atWord("self") && (p.peekKind(1) == ast.TokComma || p.peekKind(1) == ast.TokRParen) {
 			p.errHere("a fn type's parameters take no `self`, `const`, `var` or `...`")
 			p.next()
 		} else {
-			n.Params = append(n.Params, p.parseFnParam())
+			n.Params = append(n.Params, p.parseFnParam(named))
 		}
 		if !p.at(ast.TokComma) {
 			break
@@ -267,7 +269,43 @@ func (p *parser) flowAheadAt(k int) bool {
 	return t.Kind == ast.TokIdent || t.Kind.IsKeyword()
 }
 
-func (p *parser) parseFnParam() *ast.FnParam {
+func (p *parser) fnTypeNamedParams() map[source.Symbol]bool {
+	named := make(map[source.Symbol]bool)
+	depth := 0
+	atStart := true
+	for k := 0; ; k++ {
+		t := p.peek(k)
+		switch t.Kind {
+		case ast.TokEOF:
+			return named
+		case ast.TokLParen, ast.TokLBracket, ast.TokLBrace:
+			depth++
+			atStart = false
+		case ast.TokRParen, ast.TokRBracket, ast.TokRBrace:
+			if depth == 0 {
+				return named
+			}
+			depth--
+			atStart = false
+		case ast.TokComma:
+			if depth == 0 {
+				atStart = true
+			}
+		default:
+			if depth == 0 && atStart {
+				if (t.Kind == ast.TokIdent || (t.Kind.IsKeyword() && t.Kind != ast.TokFn && t.Kind != ast.TokMut)) && p.peekKind(k+1) == ast.TokColon {
+					if named == nil {
+						named = make(map[source.Symbol]bool)
+					}
+					named[p.in.Intern(p.tokText(t))] = true
+				}
+				atStart = false
+			}
+		}
+	}
+}
+
+func (p *parser) parseFnParam(named map[source.Symbol]bool) *ast.FnParam {
 	n := &ast.FnParam{}
 	p.begin(&n.Base)
 	if (p.at(ast.TokIdent) || p.kind().IsKeyword() && p.kind() != ast.TokFn && p.kind() != ast.TokMut) && p.peekKind(1) == ast.TokColon {
@@ -275,10 +313,7 @@ func (p *parser) parseFnParam() *ast.FnParam {
 		p.next()
 	}
 	n.Type = p.parseType()
-	if p.atWord("into") {
-		p.next()
-		n.Into = p.parseName("a parameter name")
-	}
+	n.Into, n.IntoTargets = p.parseIntoClause(named)
 	p.finish(n, &n.Base)
 	return n
 }

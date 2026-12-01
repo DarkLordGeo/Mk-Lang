@@ -477,7 +477,12 @@ func (u *unit) expectedFlows(s *types.Signature, want types.TypeID) {
 			}
 		}
 	}
-	s.Flows.Stores = append([]types.Store(nil), ft.Stores...)
+	if len(ft.Stores) > 0 {
+		s.Flows.Stores = make([]types.Store, len(ft.Stores))
+		for i, st := range ft.Stores {
+			s.Flows.Stores[i] = types.Store{From: st.From, Into: st.Into, IntoPath: append([]types.FieldStep(nil), st.IntoPath...)}
+		}
+	}
 	s.Flows.Ends = append([]types.ParamIndex(nil), ft.Ends...)
 }
 

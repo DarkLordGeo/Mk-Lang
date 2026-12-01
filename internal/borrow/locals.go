@@ -133,7 +133,21 @@ func (c *checker) storeLocal(st *state, r rootID, S setID, f int) {
 	}
 	old, oldSh, oldStored := st.get(r).held, st.get(r).sh, st.get(r).stored
 	fs := c.sets.fieldSets(st.get(r).fv)
-	if fs == nil || len(fs) != c.roots[r].nfields || !c.roots[r].carrier {
+	if fs == nil || len(fs) != c.roots[r].nfields {
+		ri := &c.roots[r]
+		if !ri.carrier || ri.nfields == 0 || ri.rest || f < 0 || f >= len(ri.fcar) || !ri.fcar[f] {
+			c.addHeld(st, r, S)
+			c.noteStored(st, r, old, oldStored, S)
+			return
+		}
+		fs = make([]setID, ri.nfields)
+		for i := range fs {
+			if ri.fcar[i] {
+				fs[i] = old
+			}
+		}
+	}
+	if !c.roots[r].carrier {
 		c.addHeld(st, r, S)
 		c.noteStored(st, r, old, oldStored, S)
 		return

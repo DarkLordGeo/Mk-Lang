@@ -76,6 +76,7 @@ const (
 	SymPlain       // "Plain", built-in bound
 	SymSend        // "Send", built-in bound
 	SymShare       // "Share", built-in bound
+	SymFreeze      // "Freeze", built-in bound
 	SymFieldsBound // "Fields", built-in bound (distinct from SymFields, the loop word)
 	SymEvalArena   // "EvalArena"
 
@@ -122,7 +123,7 @@ var predeclaredNames = [symPredeclaredEnd]string{
 	SymTrue: "true", SymFalse: "false", SymSome: "some", SymNone: "none", SymOk: "ok", SymErr: "err",
 	SymFields: "fields", SymAssert: "Assert", SymPanic: "Panic", SymCast: "Cast", SymTrunc: "Trunc",
 	SymSizeOf: "SizeOf", SymAlignOf: "AlignOf", SymTarget: "Target", SymPlain: "Plain", SymSend: "Send",
-	SymShare: "Share", SymFieldsBound: "Fields", SymEvalArena: "EvalArena",
+	SymShare: "Share", SymFreeze: "Freeze", SymFieldsBound: "Fields", SymEvalArena: "EvalArena",
 
 	SymI8: "i8", SymI16: "i16", SymI32: "i32", SymI64: "i64",
 	SymU8: "u8", SymU16: "u16", SymU32: "u32", SymU64: "u64",

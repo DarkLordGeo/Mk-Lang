@@ -307,6 +307,7 @@ func (p *parser) parseFlow(inList bool) ast.Flow {
 			p.expected("`into`")
 		}
 		n.Into = p.parseName("a parameter name")
+		n.IntoPath = p.parseFieldPath()
 		p.finish(n, &n.Base)
 		return n
 	case p.atWord("ends"):
@@ -387,12 +388,61 @@ func (p *parser) parseSource() *ast.Source {
 	n := &ast.Source{}
 	p.begin(&n.Base)
 	n.Names = append(n.Names, p.parseName("a parameter name"))
-	for p.at(ast.TokDot) && (p.peekKind(1) == ast.TokIdent || p.peekKind(1).IsKeyword()) {
-		p.next()
-		n.Names = append(n.Names, p.parseName("a field name"))
-	}
+	n.Names = append(n.Names, p.parseFieldPath()...)
 	p.finish(n, &n.Base)
 	return n
+}
+
+func (p *parser) parseFieldPath() []*ast.Ident {
+	var path []*ast.Ident
+	for p.at(ast.TokDot) && (p.peekKind(1) == ast.TokIdent || p.peekKind(1).IsKeyword()) {
+		p.next()
+		path = append(path, p.parseName("a field name"))
+	}
+	return path
+}
+
+func (p *parser) parseIntoTarget() *ast.IntoTarget {
+	n := &ast.IntoTarget{}
+	p.begin(&n.Base)
+	n.Target = p.parseName("a parameter name")
+	n.Path = p.parseFieldPath()
+	p.finish(n, &n.Base)
+	return n
+}
+
+// parseIntoClause reads "into" IntoTarget { "," IntoTarget } when at `into`.
+// named is non-nil inside a fn(...) type so an unnamed next parameter type
+// is not consumed as an extra into destination.
+func (p *parser) parseIntoClause(named map[source.Symbol]bool) (*ast.Ident, []*ast.IntoTarget) {
+	if !p.atWord("into") {
+		return nil, nil
+	}
+	p.next()
+	targets := []*ast.IntoTarget{p.parseIntoTarget()}
+	for p.at(ast.TokComma) && p.intoMoreAhead(named) {
+		p.next()
+		targets = append(targets, p.parseIntoTarget())
+	}
+	first := targets[0].Target
+	if len(targets) == 1 && len(targets[0].Path) == 0 {
+		return first, nil
+	}
+	return first, targets
+}
+
+func (p *parser) intoMoreAhead(named map[source.Symbol]bool) bool {
+	t1, t2 := p.peek(1), p.peek(2)
+	if t1.Kind != ast.TokIdent {
+		return false
+	}
+	if t2.Kind != ast.TokDot && t2.Kind != ast.TokComma && t2.Kind != ast.TokRParen {
+		return false
+	}
+	if named != nil {
+		return named[p.in.Intern(p.tokText(t1))]
+	}
+	return true
 }
 
 // parseFuncName reads the FuncName cover: Name, then a bracket list
@@ -583,15 +633,12 @@ func (p *parser) parseSelfParam() *ast.SelfParam {
 		p.next()
 	}
 	p.next()
-	if p.atWord("into") {
-		p.next()
-		n.Into = p.parseName("a parameter name")
-	}
+	n.Into, n.IntoTargets = p.parseIntoClause(nil)
 	p.finish(n, &n.Base)
 	return n
 }
 
-// parseParam reads [ "const" | "var" ] Name ":" Type [ "into" Name ].
+// parseParam reads [ "const" | "var" ] Name ":" Type [ "into" IntoTargets ].
 func (p *parser) parseParam(fnLit bool) *ast.Param {
 	n := &ast.Param{}
 	p.begin(&n.Base)
@@ -627,10 +674,7 @@ func (p *parser) parseParam(fnLit bool) *ast.Param {
 		p.skip(stopList)
 		n.Type = p.badTypeFrom(s0)
 	}
-	if p.atWord("into") {
-		p.next()
-		n.Into = p.parseName("a parameter name")
-	}
+	n.Into, n.IntoTargets = p.parseIntoClause(nil)
 	p.finish(n, &n.Base)
 	return n
 }

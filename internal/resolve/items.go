@@ -266,13 +266,28 @@ func (w *walker) interfaceMethod(r *itemRec, sig *ast.Signature) {
 // q is a parameter or self.
 func (w *walker) paramFlows(self *ast.SelfParam, params []*ast.Param) {
 	hasSelf := self != nil
-	if hasSelf && self.Into != nil {
-		w.flowName(self.Into, hasSelf)
+	bind := func(id *ast.Ident) { w.flowName(id, hasSelf) }
+	if hasSelf {
+		resolveInto(self.Into, self.IntoTargets, bind)
 	}
 	for _, p := range params {
-		if p != nil && p.Into != nil {
-			w.flowName(p.Into, hasSelf)
+		if p != nil {
+			resolveInto(p.Into, p.IntoTargets, bind)
 		}
+	}
+}
+
+func resolveInto(into *ast.Ident, targets []*ast.IntoTarget, bind func(*ast.Ident)) {
+	if len(targets) > 0 {
+		for _, tgt := range targets {
+			if tgt != nil && tgt.Target != nil {
+				bind(tgt.Target)
+			}
+		}
+		return
+	}
+	if into != nil {
+		bind(into)
 	}
 }
 
