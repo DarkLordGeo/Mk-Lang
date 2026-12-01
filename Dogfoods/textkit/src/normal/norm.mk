@@ -5,6 +5,7 @@
 
 import std.cli
 import std.text
+import std.text.wtf8
 import src.input
 import src.scalar
 
@@ -14,6 +15,8 @@ struct NormOptions {
     export form: ?str
     /// Read and write lines of code points in hex, as the UCD's test files do
     export hex: bool
+    /// Normalize WTF-8 preserving unpaired surrogates as canonical barriers
+    export wtf8: bool
     /// Print where lines are not already in the form; exit 1 if any are
     export check: bool
     /// The read buffer, in bytes (default 16384)
@@ -27,6 +30,7 @@ gen cli.Args(NormOptions)
 struct NormState {
     form: text.Form
     hex: bool
+    wtf8: bool
     check: bool
     size: int
     // lines not in the form (with check), or not decodable (with hex)
@@ -59,7 +63,7 @@ export FormName(form: text.Form): str {
 /// Runs `textkit norm` with `args`, the arguments after the subcommand.
 /// Returns the exit status.
 export Norm(c: &input.Ctx, s: mut input.Streams, stdin: mut Reader, args: []str): int {
-    synopsis := "norm [--form nfc|nfd|nfkc|nfkd] [--hex] [--check] [--buffer n] [file...]"
+    synopsis := "norm [--form nfc|nfd|nfkc|nfkd] [--hex] [--wtf8] [--check] [--buffer n] [file...]"
     if input.WantsHelp(args) {
         return input.Help(s, synopsis, NormOptions.Usage)
     }
@@ -80,6 +84,7 @@ export Norm(c: &input.Ctx, s: mut input.Streams, stdin: mut Reader, args: []str)
     var st := NormState(
         form: form,
         hex: opts.hex,
+        wtf8: opts.wtf8,
         check: opts.check,
         size: size,
         unnormal: 0,
@@ -95,6 +100,48 @@ export Norm(c: &input.Ctx, s: mut input.Streams, stdin: mut Reader, args: []str)
     return status
 }
 
+DecodeWtf8Hex(a: &Arena, line: str): scalar.Error!wtf8.Wtf8 from a, line {
+    var units := List[u16].New(a)
+    var i := 0
+    for word in line.Words() {
+        i += 1
+        cp := scalar.ParseHex(word) else { fail scalar.BadScalar(token: i) }
+        if cp <= 0xFFFF {
+            try units.Push(Trunc[u16](cp))
+        } else {
+            v := cp - 0x10000
+            try units.Push(Trunc[u16](0xD800 + (v >> 10)))
+            try units.Push(Trunc[u16](0xDC00 + (v & 0x3FF)))
+        }
+    }
+    return try wtf8.FromUtf16(a, units.Done()[..])
+}
+
+Wtf8EqBytes(a: []u8, b: []u8): bool {
+    if a.Len() != b.Len() {
+        return false
+    }
+    for i in 0..a.Len() {
+        if a[i] != b[i] {
+            return false
+        }
+    }
+    return true
+}
+
+EncodeWtf8Hex(w: mut Writer, bs: []u8): WriteError!void {
+    wf := wtf8.Wtf8.From(bs) else { return }
+    var it := wf.CodePoints()
+    var first := true
+    for cp := it.Next() {
+        if !first {
+            try w.Str(" ")
+        }
+        first = false
+        try Print(w, "{cp:04X}", (cp))
+    }
+}
+
 /// Normalizes every line of `r`. A line is copied into a scratch arena that
 /// is reset after it, so memory stays at the longest line.
 NormInput(c: &input.Ctx, st: mut NormState, s: mut input.Streams, r: mut Reader, name: str): input.Error!void {
@@ -103,6 +150,33 @@ NormInput(c: &input.Ctx, st: mut NormState, s: mut input.Streams, r: mut Reader,
     var lines := try input.LineSource.New(c.arena, r, st.size)
     for {
         line := try lines.Next(&scratch) else { break }
+        if st.wtf8 {
+            w := if st.hex {
+                DecodeWtf8Hex(&scratch, line) else e {
+                    input.ReportAt(s, name, lines.LineNumber(), &e)
+                    st.bad += 1
+                    scratch.Reset()
+                    continue
+                }
+            } else {
+                wtf8.Wtf8.FromStr(line)
+            }
+            normal_w := try wtf8.NormalizeWtf8(&scratch, w, st.form)
+            if st.check {
+                if !Wtf8EqBytes(normal_w.AsBytes(), w.AsBytes()) {
+                    st.unnormal += 1
+                    try Print(mut s.out, "{name}:{n}: not {f}\n", (name, n: lines.LineNumber(), f: FormName(st.form)))
+                }
+            } else if st.hex {
+                try EncodeWtf8Hex(mut s.out, normal_w.AsBytes())
+                try s.out.Str("\n")
+            } else {
+                try s.out.Bytes(normal_w.AsBytes())
+                try s.out.Str("\n")
+            }
+            scratch.Reset()
+            continue
+        }
         decoded := Decode(&scratch, line, st.hex) else e {
             input.ReportAt(s, name, lines.LineNumber(), &e)
             st.bad += 1

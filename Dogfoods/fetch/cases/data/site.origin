@@ -59,6 +59,10 @@ repeat 20 deflate body line\n
 route GET /zstd
 header Content-Encoding: zstd
 file www/hello.zst
+route GET /br
+header Content-Encoding: br
+header Content-Type: text/plain
+file www/hello.br
 
 route GET /big
 ranges

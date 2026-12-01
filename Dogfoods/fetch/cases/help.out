@@ -34,7 +34,7 @@ Response:
       --fetch-limit BYTES  the largest body held in memory (64 MiB)
       --max-memory BYTES   hold each transfer's output in BYTES of memory
                            (not with --parallel); past it, exit 27
-      --decode CODINGS     accept gzip, deflate and zstd, comma-separated
+      --decode CODINGS     accept gzip, deflate, zstd and br, comma-separated
       --compressed         accept every coding --decode knows
 
 Connection:

@@ -4,11 +4,13 @@
 // surrogates are reported by position.
 
 import std.cli
+import std.simd
 import std.text
+import std.text.wtf8
 import src.input
 import src.scalar
 
-/// `textkit utf16`: converts text between UTF-8 and UTF-16.
+/// `textkit utf16`: converts text between UTF-8 (or WTF-8 with --wtf8) and UTF-16.
 struct Utf16Options {
     /// Write or read big-endian code units (default little-endian)
     export big: bool
@@ -16,6 +18,10 @@ struct Utf16Options {
     export bom: bool
     /// Write or read code units as hex numbers, one line of text per line
     export hex: bool
+    /// Preserve unpaired surrogates using WTF-8 instead of reporting Unpaired
+    export wtf8: bool
+    /// Require the 16-bit hex code unit (e.g. D800) to occur via simd.IndexUnit16
+    export find: ?str
     /// The most bytes to read, all inputs together (default 8388608)
     export limit: ?int
     /// encode or decode, then the files to read; none, or -, is standard input
@@ -35,13 +41,16 @@ struct Utf16State {
     big: bool
     bom: bool
     hex: bool
+    wtf8: bool
+    has_find: bool
+    find_unit: u16
     limit: int
     bad: int
 }
 
 /// Runs `textkit utf16` with `args`. Returns the exit status.
 export Utf16(c: &input.Ctx, s: mut input.Streams, stdin: mut Reader, args: []str): int {
-    synopsis := "utf16 encode|decode [--big] [--bom] [--hex] [--limit bytes] [file...]"
+    synopsis := "utf16 encode|decode [--big] [--bom] [--hex] [--wtf8] [--find HEX] [--limit bytes] [file...]"
     if input.WantsHelp(args) {
         return input.Help(s, synopsis, Utf16Options.Usage)
     }
@@ -53,6 +62,20 @@ export Utf16(c: &input.Ctx, s: mut input.Streams, stdin: mut Reader, args: []str
         Utf16Options.Usage(mut s.err) else {}
         return input.Usage
     }
+    var has_find := false
+    var find_unit: u16 = 0
+    if fhex := opts.find {
+        fv := scalar.ParseHex(fhex) else {
+            Print(mut s.err, "textkit utf16: invalid --find hex code unit: {fhex}\n", (fhex)) else {}
+            return input.Usage
+        }
+        if fv > 0xFFFF {
+            Print(mut s.err, "textkit utf16: --find unit out of 16-bit range: {fhex}\n", (fhex)) else {}
+            return input.Usage
+        }
+        has_find = true
+        find_unit = Trunc[u16](fv)
+    }
     limit := input.Size(s, "utf16", "--limit", opts.limit, input.WholeLimit, 0) else {
         return input.Usage
     }
@@ -61,6 +84,9 @@ export Utf16(c: &input.Ctx, s: mut input.Streams, stdin: mut Reader, args: []str
         big: opts.big,
         bom: opts.bom,
         hex: opts.hex,
+        wtf8: opts.wtf8,
+        has_find: has_find,
+        find_unit: find_unit,
         limit: limit,
         bad: 0,
     )
@@ -73,11 +99,38 @@ Utf16Input(c: &input.Ctx, st: mut Utf16State, s: mut input.Streams, r: mut Reade
     var scratch := try c.arena.Sub()
     defer scratch.Free()
     if st.encode {
+        if st.wtf8 && !st.hex {
+            raw_b := try input.ReadWhole(&scratch, r, st.limit)
+            st.limit -= raw_b.Len()
+            w := wtf8.Wtf8.From(raw_b) else {
+                input.Report(s, name, &Unpaired(unit: 1))
+                st.bad += 1
+                return
+            }
+            units := try wtf8.ToUtf16(&scratch, w)
+            if st.has_find && simd.IndexUnit16(units, st.find_unit).IsNone() {
+                st.bad += 1
+            }
+            if st.bom {
+                mark: [1]u16 = [0xFEFF]
+                try WriteUnits(mut s.out, mark[..], st.big)
+            }
+            try WriteUnits(mut s.out, units, st.big)
+            return
+        }
         content := try input.ReadText(&scratch, r, st.limit)
         st.limit -= content.Len()
         if st.hex {
             for line in content.Lines() {
-                try WriteHex(mut s.out, try text.ToUtf16(&scratch, line))
+                units := if st.wtf8 {
+                    try wtf8.ToUtf16(&scratch, wtf8.Wtf8.FromStr(line))
+                } else {
+                    try text.ToUtf16(&scratch, line)
+                }
+                if st.has_find && simd.IndexUnit16(units, st.find_unit).IsNone() {
+                    st.bad += 1
+                }
+                try WriteHex(mut s.out, units)
             }
             return
         }
@@ -85,7 +138,11 @@ Utf16Input(c: &input.Ctx, st: mut Utf16State, s: mut input.Streams, r: mut Reade
             mark: [1]u16 = [0xFEFF]
             try WriteUnits(mut s.out, mark[..], st.big)
         }
-        try WriteUnits(mut s.out, try text.ToUtf16(&scratch, content), st.big)
+        units := try text.ToUtf16(&scratch, content)
+        if st.has_find && simd.IndexUnit16(units, st.find_unit).IsNone() {
+            st.bad += 1
+        }
+        try WriteUnits(mut s.out, units, st.big)
         return
     }
     if st.hex {
@@ -127,6 +184,16 @@ Utf16State.DecodeBytes(mut self, a: &Arena, s: mut input.Streams, bytes: []u8, n
         lo := u16(bytes[start + 2 * i + 1 - high])
         units[i] = hi << 8 | lo
     }
+    if self.has_find && simd.IndexUnit16(units[..], self.find_unit).IsNone() {
+        self.bad += 1
+    }
+    if self.wtf8 {
+        w := try wtf8.FromUtf16(a, units[..])
+        rt := try wtf8.ToUtf16(a, w)
+        Assert(simd.Equal16(rt, units[..]))
+        try s.out.Bytes(w.AsBytes())
+        return
+    }
     decoded := text.FromUtf16(a, units[..]) else e {
         return match e {
             OutOfMemory { fail OutOfMemory }
@@ -160,6 +227,17 @@ Utf16State.DecodeHexLine(mut self, a: &Arena, s: mut input.Streams, line: str, n
         try units.Push(Trunc[u16](v))
     }
     all := units.Done()
+    if self.has_find && simd.IndexUnit16(all[..], self.find_unit).IsNone() {
+        self.bad += 1
+    }
+    if self.wtf8 {
+        w := try wtf8.FromUtf16(a, all[..])
+        rt := try wtf8.ToUtf16(a, w)
+        Assert(simd.Equal16(rt, all[..]))
+        try s.out.Bytes(w.AsBytes())
+        try s.out.Str("\n")
+        return
+    }
     decoded := text.FromUtf16(a, all[..]) else e {
         return match e {
             OutOfMemory { fail OutOfMemory }
