@@ -58,6 +58,9 @@ export Main(sys: &System): http.Error|url.Error|WriteError!void {
     u := try url.Parse(a, args[1], none)
     mode := args[2]
     var l := http.DefaultClientLimits
+    if mode == "br" || mode == "twicebr" {
+        l.decoders = http.DefaultDecoders
+    }
     if mode == "gzip" {
         l.decoders = Decoders
     }
@@ -91,13 +94,25 @@ export Main(sys: &System): http.Error|url.Error|WriteError!void {
     }
     c := http.Client.New(sys.heap, l)
     defer c.Close()
-    hs: [2]http.Header = [http.Header(name: "Authorization", value: args[5]), http.Header(name: "X-Kind", value: mode)]
-    req := http.ClientRequest(method: args[3], url: &u, headers: if args[5] == "-" { hs[1..] } else { hs[..] }, body: args[4].AsBytes())
+    hs: [4]http.Header = [
+        http.Header(name: "Authorization", value: args[5]),
+        http.Header(name: "X-Kind", value: mode),
+        http.Header(name: "Content-Type", value: "application/json"),
+        http.Header(name: "Cookie", value: "sid=1"),
+    ]
+    req_hs := if mode == "redirhdr" {
+        if args[5] == "-" { hs[1..4] } else { hs[0..4] }
+    } else if args[5] == "-" {
+        hs[1..2]
+    } else {
+        hs[0..2]
+    }
+    req := http.ClientRequest(method: args[3], url: &u, headers: req_hs, body: args[4].AsBytes())
     if mode == "do" || mode == "do0" {
         try Stream(sys, &c, &req)
         return
     }
-    if mode == "twice" || mode == "twicez" {
+    if mode == "twice" || mode == "twicez" || mode == "twicebr" {
         // Two requests on one client: the second goes to args[4], with no
         // body, and reuses the first one's connection when it was kept.
         try Once(sys, &c, &req)
@@ -200,6 +215,10 @@ func TestStdHttp_ClientAgainstGoServer(t *testing.T) {
 	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
 		seen.add(r, b)
+		if r.URL.Path == "/landed-hdr" {
+			fmt.Fprintf(w, "other origin ck=%q auth=%q kind=%q", r.Header.Get("Cookie"), r.Header.Get("Authorization"), r.Header.Get("X-Kind"))
+			return
+		}
 		io.WriteString(w, "other origin")
 	}))
 	defer other.Close()
@@ -220,6 +239,26 @@ func TestStdHttp_ClientAgainstGoServer(t *testing.T) {
 				fmt.Fprintf(w, "piece %d;", i)
 				w.(http.Flusher).Flush()
 			}
+		case "/br":
+			w.Header().Set("Content-Encoding", "br")
+			_, _ = w.Write([]byte("\x0b\x15\x80The quick brown fox jumps over the lazy dog\x03"))
+		case "/brport":
+			w.Header().Set("Content-Encoding", "br")
+			raw := []byte(r.RemoteAddr)
+			n := len(raw) - 1
+			hdr := []byte{byte((n & 0x0f) << 4), byte((n >> 4) & 0xff), byte(((n >> 12) & 0x0f) | 0x10)}
+			_, _ = w.Write(hdr)
+			_, _ = w.Write(raw)
+			w.(http.Flusher).Flush()
+			_, _ = w.Write([]byte{0x03})
+		case "/inspect":
+			fmt.Fprintf(w, "%s ct=%q ck=%q auth=%q kind=%q b=%s", r.Method, r.Header.Get("Content-Type"), r.Header.Get("Cookie"), r.Header.Get("Authorization"), r.Header.Get("X-Kind"), b)
+		case "/303-inspect":
+			http.Redirect(w, r, "/inspect", http.StatusSeeOther)
+		case "/307-inspect":
+			http.Redirect(w, r, "/inspect", http.StatusTemporaryRedirect)
+		case "/away-inspect":
+			http.Redirect(w, r, other.URL+"/landed-hdr", http.StatusFound)
 		case "/gzip":
 			w.Header().Set("Content-Encoding", "gzip")
 			zw := gzip.NewWriter(w)
@@ -293,6 +332,10 @@ func TestStdHttp_ClientAgainstGoServer(t *testing.T) {
 		{"/chunked", "fetch", "GET", "", "-", []string{"status 200", "b " + http2Pieces(), "end"}, ""},
 		{"/chunked", "do", "GET", "", "-", []string{"status 200", "b " + http2Pieces(), "end"}, ""},
 		{"/gzip", "gzip", "GET", "", "-", []string{"status 200", "b " + strings.Repeat("gzipped ", 100), "end"}, `ae="gzip, deflate"`},
+		{"/br", "br", "GET", "", "-", []string{"status 200", "b The quick brown fox jumps over the lazy dog", "end"}, `ae="gzip, deflate, zstd, br"`},
+		{"/303-inspect", "redirhdr", "POST", "data", "Bearer tok", []string{"status 200", `b GET ct="" ck="sid=1" auth="Bearer tok" kind="redirhdr" b=`, "end"}, ""},
+		{"/307-inspect", "redirhdr", "POST", "kept", "Bearer tok", []string{"status 200", `b POST ct="application/json" ck="sid=1" auth="Bearer tok" kind="redirhdr" b=kept`, "end"}, ""},
+		{"/away-inspect", "redirhdr", "GET", "", "Bearer tok", []string{"status 200", `b other origin ck="" auth="" kind="redirhdr"`, "end"}, `GET /landed-hdr auth="" kind="redirhdr"`},
 		{"/deflate", "gzip", "GET", "", "-", []string{"status 200", "b deflated body", "end"}, ""},
 		{"/gzip", "fetch", "GET", "", "-", []string{"status 200", "h Content-Encoding:gzip"}, ""},
 		{"/see-other", "fetch", "POST", "data", "-", []string{"status 200", "b GET ", "end"}, `GET /echo auth="" kind="fetch" ae="" len=0 body=""`},
@@ -355,6 +398,13 @@ func TestStdHttp_ClientAgainstGoServer(t *testing.T) {
 		got := http2Got(r.stdout)
 		if len(got) != 2 || got[0] != got[1] {
 			t.Errorf("the deflate reply's connection was not reused: %q\n%s", got, r.stdout+r.stderr)
+		}
+	})
+	t.Run("H2-12-brotli-chunked-reply-is-pooled", func(t *testing.T) {
+		r := runNative(t, exe, "", srv.URL+"/brport", "twicebr", "GET", srv.URL+"/port", "-")
+		got := http2Got(r.stdout)
+		if len(got) != 2 || got[0] != got[1] {
+			t.Errorf("the brotli reply's connection was not reused: %q\n%s", got, r.stdout+r.stderr)
 		}
 	})
 	t.Run("H2-09-target-bytes-outside-RFC-3986-are-escaped", func(t *testing.T) {

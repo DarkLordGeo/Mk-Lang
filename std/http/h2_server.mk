@@ -201,10 +201,11 @@ SendH2Response(a: &Arena, io: Io, conn: &h2.Conn, s: h2.StreamRef, res: mut Resp
         if res.fl.mode == FlushNoBody {
             return
         }
-        dn := res.data.buf.Len()
+        db := res.data.Bytes()
+        dn := db.Len()
         tb := res.text.Str().AsBytes()
         tn := tb.Len()
-        drem := if res.fl.dsent < dn { res.data.buf[res.fl.dsent..dn] } else { "".AsBytes() }
+        drem := if res.fl.dsent < dn { db[res.fl.dsent..dn] } else { "".AsBytes() }
         trem := if res.fl.tsent < tn { tb[res.fl.tsent..tn] } else { "".AsBytes() }
         if drem.Len() > 0 {
             conn.Write(io, s, drem, trem.Len() == 0) else { return }
@@ -225,8 +226,9 @@ SendH2Response(a: &Arena, io: Io, conn: &h2.Conn, s: h2.StreamRef, res: mut Resp
         res.text.Clear()
     }
     bodyless := res.code < 200 || res.code == 204 || res.code == 304
+    db := res.data.Bytes()
     tb := res.text.Str().AsBytes()
-    total := res.data.buf.Len() + tb.Len()
+    total := db.Len() + tb.Len()
     send_body := !bodyless && !is_head && total > 0
     hs := BuildH2OutHeaders(a, &*res, false, total) else {
         var empty_hs: [0]H2ResField = []
@@ -244,8 +246,8 @@ SendH2Response(a: &Arena, io: Io, conn: &h2.Conn, s: h2.StreamRef, res: mut Resp
         return
     }
     if send_body {
-        if res.data.buf.Len() > 0 {
-            conn.Write(io, s, res.data.buf, tb.Len() == 0) else { return }
+        if db.Len() > 0 {
+            conn.Write(io, s, db, tb.Len() == 0) else { return }
         }
         if tb.Len() > 0 {
             conn.Write(io, s, tb, true) else {}

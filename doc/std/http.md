@@ -34,7 +34,7 @@ import std.http
 | Make requests over HTTP/2 | `ClientLimits.h2` (with `secure`) or `h2c`, and `Client.Drive` in a task |
 | Make requests over HTTP/3 | `ClientLimits.h3` and a running `Client.Drive` |
 | Serve with the defaults | `Serve` |
-| Serve with limits, keep-alive and TLS | `ServeWith` with `ServerOptions` |
+| Serve with limits, keep-alive and TLS | `ServeWith` with `ServerOptions`, or `Server.Listen` / `ServeWithAddr` to learn an ephemeral port |
 | Serve a listener you made, from a task | `ServeOn`, or `ServeChan` to send values to other tasks |
 | Route by method and path | a `const []Route[C]` and `Dispatch` |
 | Build a reply | `Response.Status`, `Response.Header`, `Response.Body`, `Response.Writer` |
@@ -52,9 +52,9 @@ A `Client` keeps at most `idle_connections` connections for reuse (16 by default
 - `Client.Fetch` is `Do`, the body read whole under the limits' `body_bytes`, and `Close`.
 - `Client.DoStreaming` sends a body from a `Reader`, with a `Content-Length` when you give its length and chunked when you do not. A redirect that would send the body again (307, 308, or a 301 or 302 after a method other than POST) fails with `BodyNotReplayable`; a body whose given length is 0 never fails. A 303, or a 301 or 302 after POST, is followed with GET and no body.
 - The body an `Exchange` reads is decoded, and only the reply's framing limits it, so bound a streamed body's decoded size yourself.
-- The client advertises in `Accept-Encoding` exactly `ClientLimits.decoders`, and decodes those codings. `compress.GzipContent`, `compress.DeflateContent` and `compress.ZstdContent` are the values to put there.
+- The client advertises in `Accept-Encoding` exactly `ClientLimits.decoders`, and decodes those codings. Assign `DefaultDecoders` (`gzip`, `deflate`, `zstd`, `br`), or list `compress.GzipContent`, `compress.DeflateContent`, `compress.ZstdContent` and `compress.BrotliContent` individually.
 - It reads no body for `HEAD`, or for a 1xx, 204 or 304 status.
-- It follows at most `redirects` redirects, 10 by default, and only to `http` and `https`. With 0 it follows none and returns the 3xx reply as it is. When a redirect changes the origin, it does not send `Authorization`, `Proxy-Authorization` or `Cookie` to the new one, and it never sends URL userinfo.
+- It follows at most `redirects` redirects, 10 by default, and only to `http` and `https`. With 0 it follows none and returns the 3xx reply as it is. Explicit caller headers are preserved across hops, except when a redirect changes the origin (`Authorization`, `Proxy-Authorization`, `Cookie`, `Cookie2`, `Www-Authenticate` and `Proxy-Authenticate` are stripped and stay stripped), when a redirect drops the request body on `303` or `POST -> 301/302` (`Content-Type`, `Content-Encoding`, `Content-Language` and `Content-Location` are dropped while keeping non-body user headers), or when `ClientLimits.decoders` manages `Accept-Encoding`; it never sends URL userinfo.
 - It calls `allow` with each address before it connects, redirects included. An address it refuses is not dialled, and when it refuses every one the connect fails with `Refused`. A service that fetches URLs it is given refuses loopback and private ranges here.
 
 Start from `DefaultClientLimits`:
@@ -248,6 +248,8 @@ per connection.
   - not a value received from the channel that holds a loan, so a handler does not send on a frame it received.
 
   A plain value such as an `int` it may send.
+- `Server.Listen` / `ServeWithAddr` bind an address such as `"127.0.0.1:0"` and expose the assigned ephemeral `net.Addr` and port (`Server.Addr`, `Server.Port`, or sent onto `bound: &Chan[net.Addr]`) before accepting connections.
+- `Response.Flush` clears already-flushed `Body` and `Writer` scratch buffers while retaining their backing capacity, keeping long SSE or chunked streams in O(1) arena memory.
 - A `ServeWith` handler gets a `Link` beside its response: the connection's handle for this request. The server owns the connection, and no store into the response reaches it.
 - `Response.Flush` sends the head with chunked framing, and what the body holds so far, through the link. Later flushes send what was added since; the server sends the rest when the handler returns.
 - `Link.Takeover` gives the connection, and the bytes already read past the request, to `websocket.Accept` or a protocol of your own. It returns `none` when the connection was already taken. A `Taken` holds the link's loans, so it lives inside the handler; `Taken.Abandon` closes it.
@@ -806,8 +808,9 @@ Fields:
 - `idle_connections: int`: The connections the client keeps for reuse, over every origin, at
   most 16; 0 keeps none.
 - `decoders: []compress.Content`: The content codings the client advertises in Accept-Encoding and
-  undoes, in order of preference; empty sends no Accept-Encoding and
-  undoes nothing.
+  undoes, in order of preference (such as DefaultDecoders or
+  compress.GzipContent, DeflateContent, ZstdContent, BrotliContent);
+  empty sends no Accept-Encoding and leaves every body encoded.
 - `allow: ?fn(&net.Addr): bool`: Asked before every connect, redirects included, with the address
   about to be dialled; false refuses it, and an address refused fails
   the connect as Refused. A service that fetches URLs it is given
@@ -860,6 +863,15 @@ The client's default settings: 30 s to connect and 30 s to wait for a
 reply's head, 90 s idle, 5 s to close, a 1 MiB head, a 64 MiB body for
 Client.Fetch, 10 redirects, 16 kept connections, no decoders, every
 address allowed, no https and no proxy.
+
+### `DefaultDecoders`
+
+```
+export const DefaultDecoders: []compress.Content = [compress.GzipContent, compress.DeflateContent, compress.ZstdContent, compress.BrotliContent]
+```
+
+All content codings std.http decodes out of the box (gzip, deflate,
+zstd, br) for ClientLimits.decoders, in preference order.
 
 ### `DefaultServerOptions`
 
@@ -1507,6 +1519,97 @@ and a failed handshake closes it.
 Fails with Listen's error, or with Accept's Closed or InvalidAddress;
 other Accept errors wait and try again as Serve's do. ServeWith is
 net.Listen, then ServeOn over the listener, then its Close.
+
+### `ServeWithAddr`
+
+```
+export ServeWithAddr[C: Share](h: &Heap, io: Io, addr: str, o: &ServerOptions, bound: &Chan[net.Addr], c: &C, handle: fn(c: &C, a: &Arena, io: Io, req: &Request, res: mut Response, link: &Link): Error!void): Error!void
+```
+
+- Errors: Error (Canceled, Closed, OutOfMemory, ReadError, WriteError, BadRequest(offset: int), BadUrl, BodyNotReplayable, NoSecureTransport, Protocol(code: u64), ProxyRefused(code: int), Status(code: int), TooLarge, TooManyRedirects, net.AddrInUse, net.InvalidAddress, net.MuxClosed(code: u64, app: bool, peer: bool), net.Os(code: i64), net.Refused, net.Reset, net.SecureFailed(why: SecureFailure), net.StreamReset(code: u64), net.Unreachable, net.Unsupported, time.TimedOut)
+
+Binds addr, sends the listener's bound net.Addr onto bound once listening
+(closing bound if net.Listen fails), then serves with o's settings until
+cancelled. Taking h and io rather than &System allows running in a child task.
+
+### `Server`
+
+```
+export linear view struct Server
+```
+
+A bound HTTP listener ready to serve with ServeWith's engine. Calling
+Listen or ListenIn (for instance with port 0) lets the caller inspect
+Addr() or Port() before calling Serve; Close releases the listener.
+
+### `Server.Addr`
+
+```
+export Server.Addr(&self): net.Addr
+```
+
+The listener's bound address (useful when bound to port 0). O(1).
+
+### `Server.Close`
+
+```
+export Server.Close(self)
+```
+
+Closes the server's listener.
+
+### `Server.Listen`
+
+```
+export Server.Listen(sys: &System, addr: str): Error!Server from sys.heap
+```
+
+- Flows: The result borrows what sys.heap refers to; sys is free after the call.
+- Errors: Error (Canceled, Closed, OutOfMemory, ReadError, WriteError, BadRequest(offset: int), BadUrl, BodyNotReplayable, NoSecureTransport, Protocol(code: u64), ProxyRefused(code: int), Status(code: int), TooLarge, TooManyRedirects, net.AddrInUse, net.InvalidAddress, net.MuxClosed(code: u64, app: bool, peer: bool), net.Os(code: i64), net.Refused, net.Reset, net.SecureFailed(why: SecureFailure), net.StreamReset(code: u64), net.Unreachable, net.Unsupported, time.TimedOut)
+
+Binds addr for HTTP serving; inspect Addr() or Port() before Serve. Fails
+with net.Listen's error.
+
+### `Server.ListenIn`
+
+```
+export Server.ListenIn(h: &Heap, io: Io, addr: str): Error!Server from h
+```
+
+- Flows: The result borrows from h.
+- Errors: Error (Canceled, Closed, OutOfMemory, ReadError, WriteError, BadRequest(offset: int), BadUrl, BodyNotReplayable, NoSecureTransport, Protocol(code: u64), ProxyRefused(code: int), Status(code: int), TooLarge, TooManyRedirects, net.AddrInUse, net.InvalidAddress, net.MuxClosed(code: u64, app: bool, peer: bool), net.Os(code: i64), net.Refused, net.Reset, net.SecureFailed(why: SecureFailure), net.StreamReset(code: u64), net.Unreachable, net.Unsupported, time.TimedOut)
+
+As Listen, taking explicit heap and Io so a task may construct and share it.
+
+### `Server.Port`
+
+```
+export Server.Port(&self): int
+```
+
+The listener's bound TCP port, 0 when unknown or Unix-domain. O(1).
+
+### `Server.Serve`
+
+```
+export Server.Serve[C: Share](&self, o: &ServerOptions, c: &C, handle: fn(c: &C, a: &Arena, io: Io, req: &Request, res: mut Response, link: &Link): Error!void): Error!void
+```
+
+- Errors: Error (Canceled, Closed, OutOfMemory, ReadError, WriteError, BadRequest(offset: int), BadUrl, BodyNotReplayable, NoSecureTransport, Protocol(code: u64), ProxyRefused(code: int), Status(code: int), TooLarge, TooManyRedirects, net.AddrInUse, net.InvalidAddress, net.MuxClosed(code: u64, app: bool, peer: bool), net.Os(code: i64), net.Refused, net.Reset, net.SecureFailed(why: SecureFailure), net.StreamReset(code: u64), net.Unreachable, net.Unsupported, time.TimedOut)
+
+Serves every accepted connection with o's settings as ServeWith does until
+cancelled.
+
+### `Server.ServeChan`
+
+```
+export Server.ServeChan[C: Share, T: Send](&self, rh: &Heap into ch, ch: &Chan[T], o: &ServerOptions, c: &C, handle: fn(c: &C, h: &Heap into ch, ch: &Chan[T], a: &Arena, io: Io, req: &Request, res: mut Response, link: &Link): Error!void): Error!void
+```
+
+- Errors: Error (Canceled, Closed, OutOfMemory, ReadError, WriteError, BadRequest(offset: int), BadUrl, BodyNotReplayable, NoSecureTransport, Protocol(code: u64), ProxyRefused(code: int), Status(code: int), TooLarge, TooManyRedirects, net.AddrInUse, net.InvalidAddress, net.MuxClosed(code: u64, app: bool, peer: bool), net.Os(code: i64), net.Refused, net.Reset, net.SecureFailed(why: SecureFailure), net.StreamReset(code: u64), net.Unreachable, net.Unsupported, time.TimedOut)
+
+Serves every accepted connection with o's settings and ServeChan's relay
+channel until cancelled.
 
 ### `ServerOptions`
 

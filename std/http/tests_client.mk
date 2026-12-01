@@ -5,6 +5,7 @@
 // How: a scripted peer on the Sim's loopback answers each request by its
 // path, on the Sim's clock. Run by mk test --std=std.http.
 
+import std.compress
 import std.net
 import std.raw
 import std.sim
@@ -505,4 +506,251 @@ test "A request on a pooled connection its server closed is retried once on a ne
     for seed in 1..4 {
         Assert(CtSim(sys, Cast[u64](seed), CtRetry))
     }
+}
+
+struct CtEchoCtx {
+    alt_base: str
+}
+
+CtHasHdr(hs: []Header, name: str): str {
+    return if Lookup(hs, name).IsSome() { "1" } else { "0" }
+}
+
+const CtBrOnly: []compress.Content = [compress.BrotliContent]
+
+CtEchoServe(h: &Heap, io: Io, l: &net.Listener, so: &ServerOptions, ctx: &CtEchoCtx) {
+    ServeOn(h, io, l, so, ctx, CtEchoHandler) else {}
+}
+
+CtEchoHandler(ctx: &CtEchoCtx, a: &Arena, io: Io, req: &Request, res: mut Response, link: &Link): Error!void {
+    _ = a
+    if req.path == "/echo-ae" {
+        ae := Lookup(req.headers, "accept-encoding") else { "" }
+        try res.Body(ae.AsBytes())
+        return
+    }
+    if req.path == "/br" {
+        try res.Header("Content-Encoding", "br")
+        try res.Body(b"\x0b\x15\x80The quick brown fox jumps over the lazy dog\x03")
+        return
+    }
+    if req.path == "/br-ows" {
+        try res.Header("Content-Encoding", "  br\t")
+        try res.Body(b"\x1b\x13\x00\x00\xa4\xb0\xb2\xea\x81\x47\x02\x8a")
+        return
+    }
+    if req.path == "/br-chunked" {
+        try res.Header("Content-Encoding", "br")
+        br := b"\x0b\x15\x80The quick brown fox jumps over the lazy dog\x03"
+        try res.Body(br[0..19])
+        try res.Flush(io, link)
+        try res.Body(br[19..br.Len()])
+        try res.Flush(io, link)
+        return
+    }
+    if req.path == "/br-multi" {
+        try res.Header("Content-Encoding", "gzip")
+        try res.Header("Content-Encoding", "br")
+        try res.Body(b"raw-bytes")
+        return
+    }
+    if req.path == "/br-corrupt" {
+        try res.Header("Content-Encoding", "br")
+        try res.Body(b"\x91\x01")
+        return
+    }
+    if req.path == "/r-same" {
+        res.Status(302)
+        try res.Header("Location", "/inspect")
+        return
+    }
+    if req.path == "/r-away" {
+        res.Status(302)
+        try res.Header("Location", try a.Fmt("{alt}/hop", (alt: ctx.alt_base)))
+        return
+    }
+    if req.path == "/hop" {
+        res.Status(302)
+        auth := CtHasHdr(req.headers, "authorization")
+        ck := CtHasHdr(req.headers, "cookie")
+        ck2 := CtHasHdr(req.headers, "cookie2")
+        pa := CtHasHdr(req.headers, "proxy-authorization")
+        wa := CtHasHdr(req.headers, "www-authenticate")
+        pra := CtHasHdr(req.headers, "proxy-authenticate")
+        tr := Lookup(req.headers, "x-trace") else { "" }
+        try res.Header("Location", try a.Fmt("{alt}/inspect?b={auth}{ck}{ck2}{pa}{wa}{pra}&tr={tr}", (alt: ctx.alt_base, auth, ck, ck2, pa, wa, pra, tr)))
+        return
+    }
+    if req.path == "/r-303" {
+        res.Status(303)
+        try res.Header("Location", "/inspect")
+        return
+    }
+    if req.path == "/r-301" {
+        res.Status(301)
+        try res.Header("Location", "/inspect")
+        return
+    }
+    if req.path == "/r-307" {
+        res.Status(307)
+        try res.Header("Location", "/inspect")
+        return
+    }
+    if req.path == "/r-308" {
+        res.Status(308)
+        try res.Header("Location", "/inspect")
+        return
+    }
+    if req.path == "/inspect" {
+        auth := Lookup(req.headers, "authorization") else { "-" }
+        ck := Lookup(req.headers, "cookie") else { "-" }
+        ct := Lookup(req.headers, "content-type") else { "-" }
+        ce := Lookup(req.headers, "content-encoding") else { "-" }
+        cl := Lookup(req.headers, "content-language") else { "-" }
+        loc := Lookup(req.headers, "content-location") else { "-" }
+        tr := Lookup(req.headers, "x-trace") else { "-" }
+        acc := Lookup(req.headers, "accept") else { "-" }
+        var buf := List[u8].New(a)
+        head := try a.Fmt("m={m}|q={q}|auth={auth}|ck={ck}|ct={ct}|ce={ce}|cl={cl}|loc={loc}|tr={tr}|acc={acc}|b=",
+            (m: req.method, q: req.query, auth, ck, ct, ce, cl, loc, tr, acc))
+        try buf.Extend(head.AsBytes())
+        try buf.Extend(req.body)
+        try res.Body(buf.Done()[..])
+        return
+    }
+    res.Status(404)
+}
+
+CtReqMatch(c: &Client, h: &Heap, io: Io, method: str, url_s: str, hs: []Header, body: []u8, want: str): bool {
+    var ar := Arena.New(h) else { return false }
+    defer ar.Free()
+    pu := url.Parse(&ar, url_s, none) else { return false }
+    req := ClientRequest(method: method, url: &pu, headers: hs, body: body)
+    rep := c.Fetch(&ar, io, &req) else { return false }
+    return rep.status == 200 && CtSame(rep.body, want)
+}
+
+CtBrRun(io: Io, h: &Heap, h2c: bool): bool {
+    l := net.Listen(io, "127.0.0.1:7475") else { return false }
+    var so := DefaultServerOptions
+    so.h2c = h2c
+    ctx := CtEchoCtx(alt_base: "")
+    var ok := true
+    scope srv := io.Scope() {
+        srv.go CtEchoServe(h, io, &l, &so, &ctx)
+        var lim_br := DefaultClientLimits
+        lim_br.decoders = CtBrOnly
+        lim_br.h2c = h2c
+        var c_br := Client.New(h, lim_br)
+        defer c_br.Close()
+
+        var no_hs: [0]Header = []
+        ok = ok && CtReqMatch(&c_br, h, io, "GET", "http://127.0.0.1:7475/echo-ae", no_hs[..], "".AsBytes(), "br")
+        ok = ok && CtReqMatch(&c_br, h, io, "GET", "http://127.0.0.1:7475/br", no_hs[..], "".AsBytes(), "The quick brown fox jumps over the lazy dog")
+        if !h2c {
+            ok = ok && CtReqMatch(&c_br, h, io, "GET", "http://127.0.0.1:7475/br-ows", no_hs[..], "".AsBytes(), "XXXXXXXXXXYYYYYYYYYY")
+        }
+        ok = ok && CtReqMatch(&c_br, h, io, "GET", "http://127.0.0.1:7475/br-chunked", no_hs[..], "".AsBytes(), "The quick brown fox jumps over the lazy dog")
+
+        var lim_def := DefaultClientLimits
+        lim_def.decoders = DefaultDecoders
+        lim_def.h2c = h2c
+        var c_def := Client.New(h, lim_def)
+        defer c_def.Close()
+        var ae_hs: [1]Header = [Header(name: "Accept-Encoding", value: "identity")]
+        ok = ok && CtReqMatch(&c_def, h, io, "GET", "http://127.0.0.1:7475/echo-ae", ae_hs[..], "".AsBytes(), "gzip, deflate, zstd, br")
+        ok = ok && CtReqMatch(&c_def, h, io, "GET", "http://127.0.0.1:7475/br-multi", no_hs[..], "".AsBytes(), "raw-bytes")
+
+        var ar := Arena.New(h).Must()
+        defer ar.Free()
+        pu := url.Parse(&ar, "http://127.0.0.1:7475/br-corrupt", none).Must()
+        req := ClientRequest(method: "GET", url: &pu, headers: no_hs[..], body: "".AsBytes())
+        var got_err := false
+        _ = c_def.Fetch(&ar, io, &req) else e {
+            match e {
+                ReadError { got_err = true }
+                _ {}
+            }
+        }
+        ok = ok && got_err
+        srv.Cancel()
+    }
+    l.Close()
+    return ok
+}
+
+CtRedirRun(io: Io, h: &Heap, h2c: bool): bool {
+    la := net.Listen(io, "127.0.0.1:7480") else { return false }
+    lb := net.Listen(io, "127.0.0.1:7481") else {
+        la.Close()
+        return false
+    }
+    var so := DefaultServerOptions
+    so.h2c = h2c
+    ctx_a := CtEchoCtx(alt_base: "http://127.0.0.1:7481")
+    ctx_b := CtEchoCtx(alt_base: "http://127.0.0.1:7480")
+    var ok := true
+    scope srv := io.Scope() {
+        srv.go CtEchoServe(h, io, &la, &so, &ctx_a)
+        srv.go CtEchoServe(h, io, &lb, &so, &ctx_b)
+        var lim := DefaultClientLimits
+        lim.h2c = h2c
+        var c := Client.New(h, lim)
+        defer c.Close()
+
+        hs := [
+            Header(name: "Authorization", value: "Bearer s3cr3t"),
+            Header(name: "Proxy-Authorization", value: "Basic x"),
+            Header(name: "Cookie", value: "sid=1"),
+            Header(name: "Cookie2", value: "old=1"),
+            Header(name: "Www-Authenticate", value: "Bearer"),
+            Header(name: "Proxy-Authenticate", value: "Basic"),
+            Header(name: "X-Trace", value: "req42"),
+            Header(name: "Accept", value: "application/json"),
+            Header(name: "Content-Type", value: "application/json"),
+            Header(name: "Content-Encoding", value: "identity"),
+            Header(name: "Content-Language", value: "en"),
+            Header(name: "Content-Location", value: "/orig"),
+        ]
+
+        // Same-origin 302 GET preserves Authorization, Cookie, and explicit headers.
+        ok = ok && CtReqMatch(&c, h, io, "GET", "http://127.0.0.1:7480/r-same", hs[..], "".AsBytes(),
+            "m=GET|q=|auth=Bearer s3cr3t|ck=sid=1|ct=application/json|ce=identity|cl=en|loc=/orig|tr=req42|acc=application/json|b=")
+
+        // Cross-origin redirect A -> B -> A strips all credentials at B and keeps them stripped back at A, while keeping X-Trace & Accept.
+        ok = ok && CtReqMatch(&c, h, io, "GET", "http://127.0.0.1:7480/r-away", hs[..], "".AsBytes(),
+            "m=GET|q=b=000000&tr=req42|auth=-|ck=-|ct=application/json|ce=identity|cl=en|loc=/orig|tr=req42|acc=application/json|b=")
+
+        // POST -> 303 and POST -> 301 change to GET, drop body & Content-* body headers, preserve X-Trace & Accept.
+        ok = ok && CtReqMatch(&c, h, io, "POST", "http://127.0.0.1:7480/r-303", hs[..], b"{\"k\":1}",
+            "m=GET|q=|auth=Bearer s3cr3t|ck=sid=1|ct=-|ce=-|cl=-|loc=-|tr=req42|acc=application/json|b=")
+        ok = ok && CtReqMatch(&c, h, io, "POST", "http://127.0.0.1:7480/r-301", hs[..], b"{\"k\":1}",
+            "m=GET|q=|auth=Bearer s3cr3t|ck=sid=1|ct=-|ce=-|cl=-|loc=-|tr=req42|acc=application/json|b=")
+
+        // POST -> 307 and POST -> 308 preserve method, body, Content-Type/Encoding/Language/Location, and explicit headers.
+        ok = ok && CtReqMatch(&c, h, io, "POST", "http://127.0.0.1:7480/r-307", hs[..], b"{\"k\":1}",
+            "m=POST|q=|auth=Bearer s3cr3t|ck=sid=1|ct=application/json|ce=identity|cl=en|loc=/orig|tr=req42|acc=application/json|b={\"k\":1}")
+        ok = ok && CtReqMatch(&c, h, io, "POST", "http://127.0.0.1:7480/r-308", hs[..], b"{\"k\":2}",
+            "m=POST|q=|auth=Bearer s3cr3t|ck=sid=1|ct=application/json|ce=identity|cl=en|loc=/orig|tr=req42|acc=application/json|b={\"k\":2}")
+
+        srv.Cancel()
+    }
+    la.Close()
+    lb.Close()
+    return ok
+}
+
+CtBrH1(io: Io, h: &Heap): bool { return CtBrRun(io, h, false) }
+CtBrH2(io: Io, h: &Heap): bool { return CtBrRun(io, h, true) }
+CtRedirH1(io: Io, h: &Heap): bool { return CtRedirRun(io, h, false) }
+CtRedirH2(io: Io, h: &Heap): bool { return CtRedirRun(io, h, true) }
+
+test "Client Accept-Encoding: br, DefaultDecoders, Content-Encoding: br, OWS, and multi-header" (sys: &System) {
+    Assert(CtSim(sys, 1, CtBrH1))
+    Assert(CtSim(sys, 2, CtBrH2))
+}
+
+test "Redirects preserve explicit headers, strip credentials cross-origin, and drop body metadata only with dropped body" (sys: &System) {
+    Assert(CtSim(sys, 1, CtRedirH1))
+    Assert(CtSim(sys, 2, CtRedirH2))
 }

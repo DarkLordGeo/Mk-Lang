@@ -125,10 +125,11 @@ export Client.Do(&self, a: &Arena, io: Io, req: &ClientRequest): Error!Exchange 
     var method := req.method
     var body := req.body
     var strip := false
+    var drop_body := false
     var hop := 0
     var st := NoStream()
     for {
-        ex := try self.Send(a, io, method, u, req.headers, body, strip, mut st)
+        ex := try self.Send(a, io, method, u, req.headers, body, strip, drop_body, mut st)
         if !IsRedirect(ex.status) || self.limits.redirects <= 0 {
             // A redirects limit of 0 follows none: the 3xx reply is the
             // caller's as it is.
@@ -160,6 +161,7 @@ export Client.Do(&self, a: &Arena, io: Io, req: &ClientRequest): Error!Exchange 
                 method = "GET"
             }
             body = "".AsBytes()
+            drop_body = true
         }
         if !SameOrigin(u, &next) {
             strip = true
@@ -287,7 +289,7 @@ PortOf(u: &url.Url): int {
 // another pooled one, when the server closed it before any byte of the
 // reply), else from a new one. st is the body from a Reader, when
 // DoStreaming sends one; a retry needs that no byte was taken from it.
-Client.Send(&self, a: &Arena, io: Io, method: str, u: &url.Url, headers: []Header, body: []u8, strip: bool, st: mut Stream): Error!Exchange from a, self {
+Client.Send(&self, a: &Arena, io: Io, method: str, u: &url.Url, headers: []Header, body: []u8, strip: bool, drop_body: bool, st: mut Stream): Error!Exchange from a, self {
     scheme := u.Scheme()
     https := scheme == "https"
     if !https && scheme != "http" {
@@ -309,7 +311,7 @@ Client.Send(&self, a: &Arena, io: Io, method: str, u: &url.Url, headers: []Heade
     key := OriginOf(scheme, host, port)
     use_h2 := (https && self.limits.h2) || (!https && self.limits.h2c && !proxied)
     if https && !proxied && self.H3Running() && self.limits.h3.IsSome() {
-        if h3 := try self.SendH3(a, io, method, u, headers, body, strip, st, key, host, port) {
+        if h3 := try self.SendH3(a, io, method, u, headers, body, strip, drop_body, st, key, host, port) {
             self.RememberAltSvc(io, host, key, &h3)
             return h3
         }
@@ -318,9 +320,9 @@ Client.Send(&self, a: &Arena, io: Io, method: str, u: &url.Url, headers: []Heade
         fail NoSecureTransport
     }
     ex := if use_h2 {
-        try self.SendH2(a, io, method, u, headers, body, strip, st, key, host, port, https)
+        try self.SendH2(a, io, method, u, headers, body, strip, drop_body, st, key, host, port, https)
     } else {
-        try self.SendH1(a, io, method, u, headers, body, strip, st, key, host, port, https, -1)
+        try self.SendH1(a, io, method, u, headers, body, strip, drop_body, st, key, host, port, https, -1)
     }
     if https && !proxied {
         self.RememberAltSvc(io, host, key, &ex)
@@ -330,9 +332,9 @@ Client.Send(&self, a: &Arena, io: Io, method: str, u: &url.Url, headers: []Heade
 
 // SendH1 is Send over HTTP/1.1. pre is a slot ClaimIdle took for key's
 // origin, used for the first attempt, or -1 to claim one here.
-Client.SendH1(&self, a: &Arena, io: Io, method: str, u: &url.Url, headers: []Header, body: []u8, strip: bool, st: mut Stream, key: Origin, host: str, port: int, https: bool, pre: int): Error!Exchange from a, self {
+Client.SendH1(&self, a: &Arena, io: Io, method: str, u: &url.Url, headers: []Header, body: []u8, strip: bool, drop_body: bool, st: mut Stream, key: Origin, host: str, port: int, https: bool, pre: int): Error!Exchange from a, self {
     proxied := self.limits.proxy.IsSome()
-    head := RequestHead(a, method, u, headers, body, strip, proxied, self.limits.decoders, st.r.IsSome(), st.len) else e {
+    head := RequestHead(a, method, u, headers, body, strip, drop_body, proxied, self.limits.decoders, st.r.IsSome(), st.len) else e {
         if pre >= 0 {
             SlotAt(&self.slots, pre).busy.Store(0)
         }
@@ -536,15 +538,44 @@ BodyReader(a: &Arena into lm, io: Io, lm: &Mutex[Line] into a, dec: ?compress.Co
     return raw
 }
 
+// TrimOws trims leading and trailing HTTP optional whitespace (SP / HTAB).
+TrimOws(s: str): str {
+    bs := s.AsBytes()
+    var lo := 0
+    var hi := bs.Len()
+    for lo < hi && (bs[lo] == 0x20 || bs[lo] == 0x09) {
+        lo += 1
+    }
+    for hi > lo && (bs[hi - 1] == 0x20 || bs[hi - 1] == 0x09) {
+        hi -= 1
+    }
+    return s[lo..hi]
+}
+
 // Decoder is the client's decoder named by the reply's Content-Encoding,
 // none when it names none, names one the client lacks, or lists more than
-// one coding (each is then left to the caller, undecoded).
+// one coding across single or repeated header lines (each is then left to
+// the caller, undecoded).
 Decoder(ds: []compress.Content, hs: []Header): ?compress.Content from ds {
-    ce := Lookup(hs, "content-encoding") else {
+    var coding := ""
+    var seen := false
+    for h in hs {
+        if EqFold(h.name, "content-encoding") {
+            if seen {
+                return none
+            }
+            coding = TrimOws(h.value)
+            if coding.Len() == 0 {
+                return none
+            }
+            seen = true
+        }
+    }
+    if !seen {
         return none
     }
     for d in ds {
-        if EqFold(ce, d.name) {
+        if EqFold(coding, d.name) {
             return some(d)
         }
     }
@@ -571,7 +602,7 @@ WithoutFraming(a: &Arena, hs: []Header): OutOfMemory![]Header from a, hs *hs int
 // https: in the tunnel it would reach the origin), then Accept-Encoding
 // and the framing: Content-Length (body's, or slen for a streamed body),
 // or Transfer-Encoding: chunked for a streamed body of no stated length.
-RequestHead(a: &Arena, method: str, u: &url.Url, headers: []Header, body: []u8, strip: bool, proxied: bool, decoders: []compress.Content, streamed: bool, slen: ?i64): OutOfMemory!str from a {
+RequestHead(a: &Arena, method: str, u: &url.Url, headers: []Header, body: []u8, strip: bool, drop_body: bool, proxied: bool, decoders: []compress.Content, streamed: bool, slen: ?i64): OutOfMemory!str from a {
     tunnel := proxied && u.Scheme() == "https"
     var t := Text.New(a)
     try t.Push(method)
@@ -596,7 +627,7 @@ RequestHead(a: &Arena, method: str, u: &url.Url, headers: []Header, body: []u8, 
     }
     try t.Push("\r\n")
     for h in headers {
-        if !IsToken(h.name) || ClientOwned(h.name) || strip && Credential(h.name) || tunnel && EqFold(h.name, "proxy-authorization") || decoders.Len() > 0 && EqFold(h.name, "accept-encoding") {
+        if SkipOutHeader(h.name, strip, drop_body, tunnel, decoders.Len() > 0, false) {
             continue
         }
         try t.Push(h.name)
@@ -695,7 +726,28 @@ ClientOwned(name: str): bool {
 
 // Credential: a field not sent to another origin after a redirect.
 Credential(name: str): bool {
-    return EqFold(name, "authorization") || EqFold(name, "proxy-authorization") || EqFold(name, "cookie")
+    return EqFold(name, "authorization") || EqFold(name, "proxy-authorization") || EqFold(name, "cookie") || EqFold(name, "cookie2") || EqFold(name, "www-authenticate") || EqFold(name, "proxy-authenticate")
+}
+
+// BodyHeader: a field describing the request payload, dropped when a 3xx
+// redirect drops the body (303, or 301/302 after POST).
+BodyHeader(name: str): bool {
+    return EqFold(name, "content-encoding") || EqFold(name, "content-language") || EqFold(name, "content-location") || EqFold(name, "content-type")
+}
+
+// SkipOutHeader reports whether an outgoing user header must be omitted on
+// this request (framing/hop-by-hop owned by the client, sensitive auth on
+// cross-origin redirects, dropped-body headers after 303/301/302-POST, or
+// Accept-Encoding when ClientLimits.decoders manages it).
+SkipOutHeader(name: str, strip_creds: bool, strip_body: bool, tunnel: bool, has_decoders: bool, h2: bool): bool {
+    if h2 {
+        if EqFold(name, "proxy-connection") {
+            return true
+        }
+    } else if !IsToken(name) {
+        return true
+    }
+    return ClientOwned(name) || strip_creds && Credential(name) || strip_body && BodyHeader(name) || tunnel && EqFold(name, "proxy-authorization") || has_decoders && EqFold(name, "accept-encoding")
 }
 
 // OriginOf is the pool key of scheme://host:port, n = -1 when it does not

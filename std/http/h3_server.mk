@@ -237,7 +237,7 @@ Response.SendH3(mut self, io: Io, ex: &h3.Exchange, last: bool): Error!void {
             fail Status(code: self.code)
         }
         no_body := self.head || self.code == 204 || self.code == 304
-        size := self.data.buf.Len() + self.text.Str().Len()
+        size := self.data.Bytes().Len() + self.text.Str().Len()
         hs := try BuildH2OutHeaders(self.arena, &*self, !last, size)
         var normalized := List[H2ResField].New(self.arena)
         for f in &hs {
@@ -265,16 +265,23 @@ Response.SendH3(mut self, io: Io, ex: &h3.Exchange, last: bool): Error!void {
         self.fl.mode = if end { FlushNoBody } else { FlushChunked }
     }
     if self.fl.mode == FlushNoBody {
+        if !last {
+            self.ResetFlushed()
+        }
         return
     }
-    dn := self.data.buf.Len()
+    db := self.data.Bytes()
+    dn := db.Len()
     tb := self.text.Str().AsBytes()
     if self.fl.dsent < dn {
-        ex.Write(io, self.data.buf[self.fl.dsent..dn], false) else e { fail MapH3Error(e) }
+        ex.Write(io, db[self.fl.dsent..dn], false) else e { fail MapH3Error(e) }
         self.fl.dsent = dn
     }
     if self.fl.tsent < tb.Len() || last {
         ex.Write(io, tb[self.fl.tsent..], last) else e { fail MapH3Error(e) }
         self.fl.tsent = tb.Len()
+    }
+    if !last {
+        self.ResetFlushed()
     }
 }

@@ -220,8 +220,8 @@ LowerH3Name(a: &Arena, name: str, value: str): Error!str from a {
     return str.From(b[..]) else { fail BadRequest(offset: 0) }
 }
 
-BuildH3Request(a: &Arena, method: str, u: &url.Url, headers: []Header, body: []u8, strip: bool, decoders: []compress.Content, st: &Stream): Error!(pseudo: fields.Pseudo, list: []H2ReqField) from a {
-    rq := try BuildH2RequestFields(a, method, u, headers, body, strip, decoders, st.r.IsSome(), st.len)
+BuildH3Request(a: &Arena, method: str, u: &url.Url, headers: []Header, body: []u8, strip: bool, drop_body: bool, decoders: []compress.Content, st: &Stream): Error!(pseudo: fields.Pseudo, list: []H2ReqField) from a {
+    rq := try BuildH2RequestFields(a, method, u, headers, body, strip, drop_body, decoders, st.r.IsSome(), st.len)
     var list := List[H2ReqField].New(a)
     for f in rq.list {
         if fields.Sendable(f.name.AsBytes()) {
@@ -237,7 +237,7 @@ BuildH3Request(a: &Arena, method: str, u: &url.Url, headers: []Header, body: []u
     return (pseudo: pseudo, list: list.Done()[..])
 }
 
-Client.SendH3(&self, a: &Arena, io: Io, method: str, u: &url.Url, headers: []Header, body: []u8, strip: bool, st: mut Stream, key: Origin, host: str, port: int): Error!?Exchange from a, self {
+Client.SendH3(&self, a: &Arena, io: Io, method: str, u: &url.Url, headers: []Header, body: []u8, strip: bool, drop_body: bool, st: mut Stream, key: Origin, host: str, port: int): Error!?Exchange from a, self {
     for attempt in 0..2 {
         slot := (try self.ClaimH3(io, key, host, port)) else { return none }
         conn := H3ConnRef(slot.conn)
@@ -250,7 +250,7 @@ Client.SendH3(&self, a: &Arena, io: Io, method: str, u: &url.Url, headers: []Hea
                 CloseH3(self.heap.Alloc(), p, io.NoCancel(), self.limits.close, h3.H3NoError)
             }
         }
-        rq := try BuildH3Request(a, method, u, headers, body, strip, self.limits.decoders, &*st)
+        rq := try BuildH3Request(a, method, u, headers, body, strip, drop_body, self.limits.decoders, &*st)
         stream := h3.Exchange.Open(sess, io, &rq.pseudo, rq.list, body.Len() == 0 && st.r.IsNone()) else e {
             match e {
                 net.StreamReset(code) {

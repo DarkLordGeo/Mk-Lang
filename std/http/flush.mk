@@ -128,13 +128,13 @@ Response.FlushH2(mut self, io: Io, target: H2FlushTarget): Error!void {
         self.fl.mode = if bodyless { FlushNoBody } else { FlushChunked }
     }
     if self.fl.mode == FlushNoBody {
-        self.fl.dsent = self.data.buf.Len()
-        self.fl.tsent = self.text.Str().AsBytes().Len()
+        self.ResetFlushed()
         return
     }
-    dn := self.data.buf.Len()
+    db := self.data.Bytes()
+    dn := db.Len()
     if self.fl.dsent < dn {
-        target.conn.Write(io, target.stream, self.data.buf[self.fl.dsent..dn], false) else e {
+        target.conn.Write(io, target.stream, db[self.fl.dsent..dn], false) else e {
             match e {
                 Canceled { fail Canceled }
                 _ { fail WriteError }
@@ -153,6 +153,7 @@ Response.FlushH2(mut self, io: Io, target: H2FlushTarget): Error!void {
         }
         self.fl.tsent = tn
     }
+    self.ResetFlushed()
 }
 
 // FlushTo sends to w what Flush sends: the head the first time, then the
@@ -178,8 +179,7 @@ Response.FlushTo(mut self, io: Io, w: mut Writer): Error!void {
         }
     }
     try self.WriteUnsent(w, false)
-    self.fl.dsent = self.data.buf.Len()
-    self.fl.tsent = self.text.Str().Len()
+    self.ResetFlushed()
     try w.Flush()
 }
 
@@ -219,11 +219,12 @@ Response.WriteUnsent(&self, w: mut Writer, last: bool): WriteError!void {
     // The Body bytes held now past those sent (all of them after a Body
     // that replaced the sent ones), then the Writer's
     // past those sent. Clamped, so neither slice can pass its end.
+    db := self.data.Bytes()
     tb := self.text.Str().AsBytes()
-    dn := self.data.buf.Len()
+    dn := db.Len()
     s1 := if self.fl.dsent < dn { self.fl.dsent } else { dn }
     s2 := if self.fl.tsent < tb.Len() { self.fl.tsent } else { tb.Len() }
-    try self.FlushPiece(w, self.data.buf[s1..dn])
+    try self.FlushPiece(w, db[s1..dn])
     try self.FlushPiece(w, tb[s2..tb.Len()])
     if last && self.fl.mode == FlushChunked {
         try w.Str("0\r\n\r\n")

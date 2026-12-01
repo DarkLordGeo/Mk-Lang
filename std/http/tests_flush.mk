@@ -3,6 +3,8 @@
 // HEAD and a non-final status, and a failing Flush under ServeWith's loop.
 // How: each case writes into an arena Text and compares the bytes whole.
 
+import std.core
+import std.mem
 import std.net
 
 // FlStep runs FlushTo (or Send, when send) on res into a fresh Text and
@@ -159,4 +161,72 @@ test "a Flush that fails marks the response failed: the server sends nothing mor
     for seed in 1..4 {
         Assert(CtSim(sys, Cast[u64](seed), FcCase))
     }
+}
+
+struct FlStreamSink {
+    total: int
+    chunks: int
+    h: u64
+}
+
+FlSinkWrite(s: mut FlStreamSink, io: Io, src: []u8): WriteError!void {
+    _ = io
+    for b in src {
+        s.h = (s.h ^ u64(b)) *% 1099511628211
+    }
+    s.total += src.Len()
+    if src.Len() > 0 {
+        s.chunks += 1
+    }
+}
+
+FlSinkFlush(s: mut FlStreamSink, io: Io): WriteError!void {
+    _ = s
+    _ = io
+}
+
+const FlSinkPort = core.WritePortMut[FlStreamSink].New(FlSinkWrite, FlSinkFlush)
+
+test "Flush reuses body and writer scratch buffers in O(1) arena memory across 1000 streamed chunks" (sys: &System) {
+    // 16 KiB Fixed backing arena is >30x smaller than the >500 KiB streamed total;
+    // any per-chunk arena retention would OOM or raise Counting.Peak().
+    var slab: [16384]u8 = [0; 16384]
+    var fx := mem.Fixed.New(mut slab[..])
+    var cnt := mem.Counting.New(fx.Alloc())
+    var ar := Arena.NewIn(cnt.Alloc()).Must()
+    defer ar.Free()
+
+    var res := Response.New(&ar)
+    var payload := sys.arena.Slice[u8](512).Must()
+    for i in 0..payload.Len() {
+        payload[i] = Trunc[u8](65 + (i % 26))
+    }
+
+    var sink := FlStreamSink(total: 0, chunks: 0, h: 14695981039346656037)
+    var wbuf: [256]u8 = [0; 256]
+    var w := (&FlSinkPort).Writer(sys.io, mut sink, mut wbuf[..])
+
+    // Warm up headers, chunked mode, BodyBytes capacity, and Text capacity.
+    for i in 0..4 {
+        res.Body(payload[..]).Must()
+        var rw := res.Writer()
+        rw.Str("data: event\n\n").Must()
+        res.FlushTo(sys.io, mut w).Must()
+        _ = i
+    }
+    peak_warmup := cnt.Peak()
+    bytes_warmup := cnt.Bytes()
+
+    for i in 0..1000 {
+        res.Body(payload[..]).Must()
+        var rw := res.Writer()
+        rw.Str("data: event\n\n").Must()
+        res.FlushTo(sys.io, mut w).Must()
+        _ = i
+    }
+    // Terminate chunked stream cleanly.
+    res.FlushTo(sys.io, mut w).Must()
+    Assert(cnt.Peak() == peak_warmup)
+    Assert(cnt.Bytes() == bytes_warmup)
+    Assert(sink.total > 500000)
 }

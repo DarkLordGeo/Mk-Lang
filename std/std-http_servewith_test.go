@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptrace"
+	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -271,5 +272,90 @@ func TestStdHttp_ServeWithConnectionCap(t *testing.T) {
 	b.SetReadDeadline(time.Now().Add(5 * time.Second))
 	if status, body := http2ReadReply(t, rb); !strings.HasPrefix(status, "200") || body != "GET /b 0" {
 		t.Errorf("second connection after the first closed: %q %q", status, body)
+	}
+}
+
+const http2ServeWithAddrProg = `import std.http
+import std.net
+
+struct Dummy {
+    stop: &Chan[u8]
+}
+
+Handle(d: &Dummy, a: &Arena, io: Io, req: &http.Request, res: mut http.Response, link: &http.Link): http.Error!void {
+    _ = a
+    _ = io
+    _ = link
+    if req.path == "/quit" {
+        try res.Body(b"bye")
+        d.stop.Send(io, 1) else {}
+        return
+    }
+    try res.Body(b"served-on-0")
+}
+
+RunSrv(h: &Heap, io: Io, bound: &Chan[net.Addr], d: &Dummy) {
+    o := http.DefaultServerOptions
+    http.ServeWithAddr(h, io, "127.0.0.1:0", &o, bound, d, Handle) else {}
+}
+
+export Main(sys: &System) {
+    var bound := Chan[net.Addr].New(sys.heap.Alloc(), 1).Must()
+    defer bound.FreeEach(sys.heap.Alloc(), fn(x: net.Addr) { _ = x })
+    var stop := Chan[u8].New(sys.heap.Alloc(), 1).Must()
+    defer stop.FreeEach(sys.heap.Alloc(), fn(x: u8) { _ = x })
+    d := Dummy(stop: &stop)
+    var out := sys.Stdout()
+    scope sc := sys.io.Scope() {
+        sc.go RunSrv(sys.heap, sys.io, &bound, &d)
+        addr := bound.Recv(sys.io) else {
+            sc.Cancel()
+            return
+        }
+        p := int(addr.port)
+        line := sys.arena.Fmt("127.0.0.1:{p}\n", (p)).Must()
+        out.Str(line).Must()
+        out.Flush().Must()
+        _ = stop.Recv(sys.io) else { 0 }
+        sc.Cancel()
+    }
+}
+`
+
+func TestStdHttp_ServeWithEphemeralAddr(t *testing.T) {
+	exe := http2Build(t, http2ServeWithAddrProg)
+	cmd := exec.Command(exe)
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if cmd.Process != nil {
+			_ = cmd.Process.Kill()
+		}
+		_ = cmd.Wait()
+	})
+	br := bufio.NewReader(stdout)
+	line, err := br.ReadString('\n')
+	if err != nil {
+		t.Fatalf("read bound addr: %v", err)
+	}
+	addr := strings.TrimSpace(line)
+	if !strings.HasPrefix(addr, "127.0.0.1:") || strings.HasSuffix(addr, ":0") {
+		t.Fatalf("expected non-zero ephemeral loopback addr, got %q", addr)
+	}
+	conn := http2Dial(t, addr)
+	defer conn.Close()
+	_, _ = io.WriteString(conn, "GET /ok HTTP/1.1\r\nHost: h\r\n\r\n")
+	rb := bufio.NewReader(conn)
+	if status, body := http2ReadReply(t, rb); !strings.HasPrefix(status, "200") || body != "served-on-0" {
+		t.Fatalf("ServeWithAddr GET reply = (%q, %q), want (200, served-on-0)", status, body)
+	}
+	_, _ = io.WriteString(conn, "GET /quit HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n")
+	if status, body := http2ReadReply(t, rb); !strings.HasPrefix(status, "200") || body != "bye" {
+		t.Fatalf("ServeWithAddr /quit reply = (%q, %q), want (200, bye)", status, body)
 	}
 }

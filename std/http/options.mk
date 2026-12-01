@@ -57,8 +57,9 @@ export struct ClientLimits {
     /// most 16; 0 keeps none.
     export idle_connections: int
     /// The content codings the client advertises in Accept-Encoding and
-    /// undoes, in order of preference; empty sends no Accept-Encoding and
-    /// undoes nothing.
+    /// undoes, in order of preference (such as DefaultDecoders or
+    /// compress.GzipContent, DeflateContent, ZstdContent, BrotliContent);
+    /// empty sends no Accept-Encoding and leaves every body encoded.
     export decoders: []compress.Content
     /// Asked before every connect, redirects included, with the address
     /// about to be dialled; false refuses it, and an address refused fails
@@ -107,6 +108,10 @@ export const DefaultClientLimits: ClientLimits = ClientLimits(connect: time.Seco
     idle_connections: 16, decoders: [], allow: none, secure: none, proxy: none, h2: false, h2c: false,
     h2_streams: 100, h2_window: 1048576, h3: none, h3_direct: false, h3_connect: time.Seconds(3), alt_svc: true,
     sealed: 0)
+
+/// All content codings std.http decodes out of the box (gzip, deflate,
+/// zstd, br) for ClientLimits.decoders, in preference order.
+export const DefaultDecoders: []compress.Content = [compress.GzipContent, compress.DeflateContent, compress.ZstdContent, compress.BrotliContent]
 
 /// The settings of ServeWith, ServeOn and ServeChan: the connections served
 /// at once, the bytes of a request's head and body, the time a request may

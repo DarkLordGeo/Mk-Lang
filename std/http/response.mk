@@ -8,22 +8,24 @@
 // the fields, a Content-Length the handler did not set, the blank line and
 // the body in one Writer pass (RFC 9112 sections 4, 6 and 7.1).
 
-// BodyBytes holds the response body bytes copied into the response's arena.
-// Holding only the arena reference and a byte slice (no carriers), replacing
-// its slice keeps Response.Body free of `*self into self`.
+// BodyBytes holds the response body bytes in a reusable arena List[u8].
+// Clear resets length to zero while keeping capacity so streamed flushes
+// reuse the backing buffer in O(1) arena memory without adding carriers.
 struct BodyBytes {
-    arena: &Arena
-    buf: []u8
+    buf: List[u8]
+}
+
+BodyBytes.Bytes(&self): []u8 {
+    return self.buf[..]
 }
 
 BodyBytes.Set(mut self, data: []u8): OutOfMemory!void {
-    b := try self.arena.Slice[u8](data.Len())
-    (mut b[..]).CopyFrom(data)
-    self.buf = b[..]
+    self.buf.Clear()
+    try self.buf.Extend(data)
 }
 
 BodyBytes.Clear(mut self) {
-    self.buf = "".AsBytes()
+    self.buf.Clear()
 }
 
 /// A response under construction: a status, header fields and a body, all
@@ -57,7 +59,7 @@ const MaxChunk = 16384
 /// A 200 response with no fields and an empty body, in a. O(1); allocates
 /// nothing until a field or body bytes are added.
 export Response.New(a: &Arena): Response {
-    return Response(arena: a, code: 200, headers: List[Header].New(a), data: BodyBytes(arena: a, buf: "".AsBytes()), text: Text.New(a), head: false, close: false, old: false, fl: NotFlushed(), version: HttpVersion.Http11, secure: false)
+    return Response(arena: a, code: 200, headers: List[Header].New(a), data: BodyBytes(buf: List[u8].New(a)), text: Text.New(a), head: false, close: false, old: false, fl: NotFlushed(), version: HttpVersion.Http11, secure: false)
 }
 
 /// The version of the request this response answers, as the server set it
@@ -101,6 +103,15 @@ export Response.Body(mut self, data: []u8): OutOfMemory!void {
     try self.data.Set(data)
     // New bytes: after a Flush the next one sends them whole.
     self.fl.dsent = 0
+}
+
+// ResetFlushed clears flushed body buffers while keeping backing capacity so
+// streaming loops reuse scratch memory in O(1).
+Response.ResetFlushed(mut self) {
+    self.data.Clear()
+    self.text.Clear()
+    self.fl.dsent = 0
+    self.fl.tsent = 0
 }
 
 /// A Writer that appends text to the body, after the Body bytes. The bytes
@@ -176,9 +187,10 @@ export Response.Send(&self, io: Io, w: mut Writer): Error!void {
         try w.Str(h.value)
         try w.Str("\r\n")
     }
+    db := self.data.Bytes()
     tb := self.text.Str().AsBytes()
     if !bodyless && !chunked && !user_len {
-        n := self.data.buf.Len() + tb.Len()
+        n := db.Len() + tb.Len()
         try Print(w, "Content-Length: {n}\r\n", (n))
     }
     if self.close {
@@ -187,11 +199,11 @@ export Response.Send(&self, io: Io, w: mut Writer): Error!void {
     try w.Str("\r\n")
     if !bodyless && !self.head {
         if chunked {
-            try WriteChunks(w, self.data.buf)
+            try WriteChunks(w, db)
             try WriteChunks(w, tb)
             try w.Str("0\r\n\r\n")
         } else {
-            try w.Bytes(self.data.buf)
+            try w.Bytes(db)
             try w.Bytes(tb)
         }
     }

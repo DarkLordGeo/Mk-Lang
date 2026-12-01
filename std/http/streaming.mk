@@ -67,12 +67,13 @@ export Client.DoStreaming(&self, a: &Arena, io: Io, req: &ClientRequest, body: m
     var method := req.method
     var streamed := true
     var strip := false
+    var drop_body := false
     var hop := 0
     for {
         var ex := if streamed {
-            try self.Send(a, io, method, u, req.headers, "".AsBytes(), strip, mut st)
+            try self.Send(a, io, method, u, req.headers, "".AsBytes(), strip, drop_body, mut st)
         } else {
-            try self.Send(a, io, method, u, req.headers, "".AsBytes(), strip, mut none_st)
+            try self.Send(a, io, method, u, req.headers, "".AsBytes(), strip, drop_body, mut none_st)
         }
         if !IsRedirect(ex.status) || self.limits.redirects <= 0 {
             // A redirects limit of 0 follows none: the 3xx reply is the
@@ -111,6 +112,7 @@ export Client.DoStreaming(&self, a: &Arena, io: Io, req: &ClientRequest, body: m
                 method = "GET"
             }
             streamed = false
+            drop_body = true
         }
         if !SameOrigin(u, &next) {
             strip = true

@@ -407,7 +407,7 @@ ConnectH2OrH1(h: &Heap, lim: &ClientLimits, a: &Arena, io: Io, host: str, port: 
     fail Canceled
 }
 
-BuildH2RequestFields(a: &Arena, method: str, u: &url.Url, headers: []Header, body: []u8, strip: bool, decoders: []compress.Content, streamed: bool, slen: ?i64): Error!(pseudo: fields.Pseudo, list: []H2ReqField) from a {
+BuildH2RequestFields(a: &Arena, method: str, u: &url.Url, headers: []Header, body: []u8, strip: bool, drop_body: bool, decoders: []compress.Content, streamed: bool, slen: ?i64): Error!(pseudo: fields.Pseudo, list: []H2ReqField) from a {
     var auth_t := Text.New(a)
     try auth_t.Push(u.Hostname())
     if p := u.Port() {
@@ -431,7 +431,7 @@ BuildH2RequestFields(a: &Arena, method: str, u: &url.Url, headers: []Header, bod
 
     var out := List[H2ReqField].New(a)
     for h in headers {
-        if ClientOwned(h.name) || EqFold(h.name, "proxy-connection") || strip && Credential(h.name) || decoders.Len() > 0 && EqFold(h.name, "accept-encoding") {
+        if SkipOutHeader(h.name, strip, drop_body, false, decoders.Len() > 0, true) {
             continue
         }
         nc := try a.Dup(h.name)
@@ -633,8 +633,8 @@ Client.FinishH2Exchange(&self, a: &Arena, io: Io, hm: &Mutex[H2Stream] into a, c
     return Exchange(status: status, headers: final_hs, client: self, carrier: Carrier.H2(m: hm), version: HttpVersion.Http2, reader: rd, io: io, key: key)
 }
 
-Client.SendH2(&self, a: &Arena, io: Io, method: str, u: &url.Url, headers: []Header, body: []u8, strip: bool, st: mut Stream, key: Origin, host: str, port: int, https: bool): Error!Exchange from a, self {
-    reqf := try BuildH2RequestFields(a, method, u, headers, body, strip, self.limits.decoders, st.r.IsSome(), st.len)
+Client.SendH2(&self, a: &Arena, io: Io, method: str, u: &url.Url, headers: []Header, body: []u8, strip: bool, drop_body: bool, st: mut Stream, key: Origin, host: str, port: int, https: bool): Error!Exchange from a, self {
+    reqf := try BuildH2RequestFields(a, method, u, headers, body, strip, drop_body, self.limits.decoders, st.r.IsSome(), st.len)
     start := time.Now(io.NoCancel())
     var retries := H2Retries(unprocessed: 0, replayed: 0)
     var tried_mask: u32 = 0
@@ -652,7 +652,7 @@ Client.SendH2(&self, a: &Arena, io: Io, method: str, u: &url.Url, headers: []Hea
                 MuxClaimKind.MuxDial(idx, gen_) { MuxSlotAt(&self.mux, idx).AbortDial(gen_) }
                 _ {}
             }
-            return try self.SendH1(a, io, method, u, headers, body, strip, st, key, host, port, https, idle)
+            return try self.SendH1(a, io, method, u, headers, body, strip, drop_body, st, key, host, port, https, idle)
         }
         var slot_idx := -1
         var slot_gen: u64 = 0
@@ -712,7 +712,7 @@ Client.SendH2(&self, a: &Arena, io: Io, method: str, u: &url.Url, headers: []Hea
             }
         }
         if h1_conn := h1_fallback {
-            head := RequestHead(a, method, u, headers, body, strip, self.limits.proxy.IsSome(), self.limits.decoders, st.r.IsSome(), st.len) else oe {
+            head := RequestHead(a, method, u, headers, body, strip, drop_body, self.limits.proxy.IsSome(), self.limits.decoders, st.r.IsSome(), st.len) else oe {
                 h1_conn.Abandon()
                 fail oe
             }

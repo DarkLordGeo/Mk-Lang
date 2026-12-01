@@ -29,8 +29,9 @@ import std.compress
 | Compress a stream | `Encoder.New` with a `Framing`, then `Write`, `Flush`, `Finish` |
 | Decompress a stream | `Inflater.New` (raw), `Inflater.NewGzip`, `Inflater.NewZlib`, then `Read` or `Reader` |
 | Decompress Zstandard | `ZstdDecoder.New` or `ZstdDecoder.NewLazy`, then `Read`, `Reader` or `ReaderLazy` |
+| Decompress Brotli | `Brotli` (buffer), or `BrotliDecoder.New` / `NewWithLimit`, then `Read` or `Reader` |
 | Checksum zlib data | `Adler32`, or `Adler32State` piece by piece |
-| Decode an HTTP body | `GzipContent`, `DeflateContent`, `ZstdContent` |
+| Decode an HTTP body | `GzipContent`, `DeflateContent`, `ZstdContent`, `BrotliContent` |
 
 There is one compression level. `Encoder.New` takes a level, but level 0 means stored blocks only and every other level compresses as `Deflate` does. No block is larger than its stored form. So `Deflate` of `n` bytes writes at most `n + n / 2048 + 64` bytes; `Gzip` adds 18 bytes of header and trailer, `Zlib` 6. There is no Zstandard or Brotli encoder.
 
@@ -86,9 +87,16 @@ A Zstandard frame names the window it needs, and the decoder must hold that much
 
 With `NewLazy`, a window the arena cannot give is `OutOfMemory` from `Read`, and the next `Read` tries again.
 
+## Brotli
+
+`Brotli` and `BrotliDecoder` implement RFC 7932 Brotli decompression in pure Mk, including uncompressed, empty, metadata and compressed meta-blocks, simple and complex prefix trees, block-type switching, context modeling, the 4-slot distance ring buffer, the full 122,784-byte Appendix A static dictionary, and all 121 Appendix B transforms.
+
+- `Brotli(a, data, limit)` decodes a complete stream in memory up to `limit` output bytes (`TooLarge` past it).
+- `BrotliDecoder.New(a)` caps the stream's sliding window at HTTP's 16 MiB default `(1 << 24) - 16`; `BrotliDecoder.NewWithLimit(a, window_limit)` bounds `WBITS` 10..24 by `window_limit` bytes (`TooLarge` if a stream asks for a larger window). The window starts at 1 KiB and grows only up to `(1 << WBITS)`.
+
 ## HTTP content codings
 
-A `Content` pairs a token of `Accept-Encoding` and `Content-Encoding` with a function that wraps a body's `Reader` in a decoder. `GzipContent` (`gzip`), `DeflateContent` (`deflate`) and `ZstdContent` (`zstd`) are the values to list in an HTTP client's decoders ([http](http.md)). The `deflate` coding is a zlib stream, so a raw DEFLATE body is `Corrupt` at its first byte. `ZstdContent` decodes through `NewLazy` with the 8 MiB limit, so there a window the arena cannot give is the reader's `ReadError`.
+A `Content` pairs a token of `Accept-Encoding` and `Content-Encoding` with a function that wraps a body's `Reader` in a decoder. `GzipContent` (`gzip`), `DeflateContent` (`deflate`), `ZstdContent` (`zstd`) and `BrotliContent` (`br`) are the values to list in an HTTP client's decoders ([http](http.md)). The `deflate` coding is a zlib stream, so a raw DEFLATE body is `Corrupt` at its first byte. `ZstdContent` decodes through `NewLazy` with the 8 MiB limit, and `BrotliContent` decodes through `BrotliDecoder.New` with the 16 MiB RFC 7932 window cap; in either case a window the arena cannot give becomes the reader's `ReadError`.
 
 ## Memory and cost
 
@@ -99,7 +107,8 @@ Everything std.compress allocates comes from the `&Arena` you pass; nothing touc
 - An `Inflater` holds about 11.5 KiB inline, and a 98,570-byte window and a 16 KiB input buffer in its arena.
 - An `Encoder` holds about 610 KiB in its arena; at level 0 about 162 KiB.
 - A `ZstdDecoder` holds about 17 KiB inline, and in its arena a 132 KiB input buffer, a 128 KiB literal buffer and its window.
-- The decoders' constructors (`Inflater.New`, `NewGzip`, `NewZlib`, `ZstdDecoder.New`, `NewLazy`) cannot fail: when the arena cannot give the buffers, the first `Read` fails with `OutOfMemory` and the next one tries again. `Encoder.New` fails with `OutOfMemory` at once.
+- A `BrotliDecoder` allocates its prefix trees and context maps on demand and grows its sliding-window ring buffer lazily from 1 KiB up to `(1 << WBITS)`.
+- The decoders' constructors (`Inflater.New`, `NewGzip`, `NewZlib`, `ZstdDecoder.New`, `NewLazy`, `BrotliDecoder.New`, `NewWithLimit`) cannot fail: when the arena cannot give the buffers, the first `Read` fails with `OutOfMemory` and the next one tries again (`BrotliDecoder.Cause` records the failure). `Encoder.New` fails with `OutOfMemory` at once.
 
 Every operation is linear in its input plus its output. None of them blocks or takes an `Io` of its own, so none can be cancelled: cancellation reaches a stream through the `Reader` or `Writer` it uses.
 
@@ -262,6 +271,21 @@ $ mk run zstd.mk
 - `Read` fills at most `buf.Len()` bytes per call, here 5, 5 and 3.
 - For data from a file or a socket, wrap the source `Reader` the same way; for an HTTP body, list `ZstdContent` in the client's decoders instead.
 
+### Decompress a Brotli stream
+
+```mk
+// verdict: ok
+import std.compress
+
+const BrSample: [12]u8 = [0x1b, 0x13, 0x00, 0x00, 0xa4, 0xb0, 0xb2, 0xea, 0x81, 0x47, 0x02, 0x8a]
+
+export Main(sys: &System): compress.Error|Utf8Error|OutOfMemory|WriteError!void {
+    br := BrSample
+    plain := try compress.Brotli(sys.arena, br[..], 1024)
+    try sys.Print("{s}\n", (s: try str.From(plain)))
+}
+```
+
 ## API
 
 <!-- api:begin -->
@@ -312,6 +336,93 @@ export Adler32State.Sum(self): u32
 
 The Adler-32 of everything absorbed. It takes the state by value, so
 the state can keep absorbing. O(1); allocates nothing.
+
+### `Brotli`
+
+```
+export Brotli(a: &Arena, data: []u8, limit: int): Error![]u8 from a
+```
+
+- Flows: The result borrows from a.
+- Errors: Error (Corrupt(offset: int), TooLarge, Truncated, OutOfMemory)
+
+Decompresses a complete RFC 7932 brotli stream from data, failing with
+TooLarge when the output exceeds limit, Corrupt on invalid compressed data,
+Truncated if data ends prematurely, or OutOfMemory if a cannot grow.
+
+### `BrotliContent`
+
+```
+export const BrotliContent: Content
+```
+
+The RFC 7932 brotli HTTP content coding ("br").
+
+### `BrotliDecoder`
+
+```
+export view struct BrotliDecoder
+```
+
+Streaming RFC 7932 brotli decompressor backed by an Arena.
+
+The sliding window starts small and grows lazily up to the stream's WBITS
+bound (at most 16 MiB - 16 B, or window_limit when created with
+NewWithLimit).
+
+### `BrotliDecoder.Cause`
+
+```
+export BrotliDecoder.Cause(&self): ?Error
+```
+
+Returns the compress.Error that ended decoding, or none while valid.
+
+### `BrotliDecoder.New`
+
+```
+export BrotliDecoder.New(a: &Arena): BrotliDecoder
+```
+
+- Flows: The result borrows from a.
+
+Returns a BrotliDecoder using a, permitting any RFC 7932 window size
+(WBITS 10..24, up to 16 MiB - 16 B). Allocation failures record OutOfMemory
+in Cause.
+
+### `BrotliDecoder.NewWithLimit`
+
+```
+export BrotliDecoder.NewWithLimit(a: &Arena, window_limit: int): BrotliDecoder
+```
+
+- Flows: The result borrows from a.
+
+Returns a BrotliDecoder whose sliding window is bounded by window_limit
+bytes. Streams declaring a larger window fail with TooLarge.
+
+### `BrotliDecoder.Read`
+
+```
+export BrotliDecoder.Read(mut self, r: mut Reader, buf: mut []u8): Error|ReadError!int
+```
+
+- Errors: Error|ReadError (Corrupt(offset: int), TooLarge, Truncated, OutOfMemory, ReadError)
+
+Reads up to buf.Len() uncompressed bytes from r, returning 0 at the end of
+the brotli stream. Fails with Error on malformed, truncated, or oversized
+streams, or ReadError when reading from r fails.
+
+### `BrotliDecoder.Reader`
+
+```
+export BrotliDecoder.Reader(mut self, r: mut Reader, buf: mut []u8): Reader from self, r, buf
+```
+
+- Flows: The result borrows from self, r and buf.
+
+Wraps r as a Reader yielding uncompressed bytes using buf as its inline
+buffer. Any compress.Error is surfaced as ReadError and retained in Cause.
 
 ### `Content`
 

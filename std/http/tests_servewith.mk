@@ -9,6 +9,7 @@ import std.core
 import std.net
 import std.raw
 import std.time
+import std.url
 
 // SwApp is the cases' context.
 struct SwApp {
@@ -350,4 +351,109 @@ SwStall(io: Io, h: &Heap): bool {
 
 test "ServeWith closes a connection whose body stops arriving once request_header passes with no byte (FuzzStdHttp_ServeWith's hang)" (sys: &System) {
     Assert(CtSim(sys, 8, SwStall))
+}
+
+SwAddrHandler(c: &SwApp, a: &Arena, io: Io, req: &Request, res: mut Response, link: &Link): Error!void {
+    _ = c
+    _ = io
+    _ = req
+    _ = link
+    _ = a
+    try res.Body(b"ephemeral-ok")
+}
+
+SwServerTask(srv: &Server, c: &SwApp) {
+    o := DefaultServerOptions
+    srv.Serve(&o, c, SwAddrHandler) else {}
+}
+
+SwBoundTask(h: &Heap, io: Io, bound: &Chan[net.Addr], c: &SwApp) {
+    o := DefaultServerOptions
+    ServeWithAddr(h, io, "127.0.0.1:0", &o, bound, c, SwAddrHandler) else {}
+}
+
+SwBadAddrTask(h: &Heap, io: Io, bound: &Chan[net.Addr], c: &SwApp) {
+    o := DefaultServerOptions
+    ServeWithAddr(h, io, "not-an-address", &o, bound, c, SwAddrHandler) else {}
+}
+
+SwCheckEphemeralGet(h: &Heap, io: Io, port: int): bool {
+    var ar := Arena.New(h) else { return false }
+    defer ar.Free()
+    u_s := ar.Fmt("http://127.0.0.1:{port}/ok", (port)) else { return false }
+    pu := url.Parse(&ar, u_s, none) else { return false }
+    var no_hs: [0]Header = []
+    req := ClientRequest(method: "GET", url: &pu, headers: no_hs[..], body: "".AsBytes())
+    var c := Client.New(h, DefaultClientLimits)
+    defer c.Close()
+    rep := c.Fetch(&ar, io, &req) else { return false }
+    return rep.status == 200 && CtSame(rep.body, "ephemeral-ok")
+}
+
+SwServerEphemeralSim(io: Io, h: &Heap): bool {
+    var srv := Server.ListenIn(h, io, "127.0.0.1:0") else { return false }
+    defer srv.Close()
+    addr := srv.Addr()
+    p := srv.Port()
+    if p <= 0 || int(addr.port) != p || addr.ip[0] != 127 || addr.ip[3] != 1 {
+        return false
+    }
+    app := SwApp(n: 0)
+    var ok := false
+    scope sc := io.Scope() {
+        sc.go SwServerTask(&srv, &app)
+        ok = SwCheckEphemeralGet(h, io, p)
+        sc.Cancel()
+    }
+    return ok
+}
+
+SwServeWithAddrSim(io: Io, h: &Heap): bool {
+    var bound := Chan[net.Addr].New(h.Alloc(), 1).Must()
+    defer bound.FreeEach(h.Alloc(), fn(x: net.Addr) { _ = x })
+    app := SwApp(n: 0)
+    var ok := false
+    scope sc := io.Scope() {
+        sc.go SwBoundTask(h, io, &bound, &app)
+        addr := bound.Recv(io) else {
+            sc.Cancel()
+            return false
+        }
+        ok = addr.port > 0 && addr.ip[0] == 127 && addr.ip[3] == 1 && SwCheckEphemeralGet(h, io, int(addr.port))
+        sc.Cancel()
+    }
+    var bad_ch := Chan[net.Addr].New(h.Alloc(), 1).Must()
+    defer bad_ch.FreeEmpty(h.Alloc())
+    var closed_on_err := false
+    scope bsc := io.Scope() {
+        bsc.go SwBadAddrTask(h, io, &bad_ch, &app)
+        _ = bad_ch.Recv(io) else e {
+            match e {
+                Closed { closed_on_err = true }
+                _ {}
+            }
+        }
+        bsc.Cancel()
+    }
+    return ok && closed_on_err
+}
+
+test "Server.ListenIn and ServeWithAddr expose ephemeral Addr and Port when binding port 0" (sys: &System) {
+    Assert(CtSim(sys, 1, SwServerEphemeralSim))
+    Assert(CtSim(sys, 2, SwServeWithAddrSim))
+
+    // Also test synchronous Server.Listen(&System) + Addr()/Port() on OS loopback.
+    var srv := Server.Listen(sys, "127.0.0.1:0").Must()
+    defer srv.Close()
+    addr := srv.Addr()
+    p := srv.Port()
+    Assert(p > 0 && int(addr.port) == p)
+    app := SwApp(n: 0)
+    var ok := false
+    scope sc := sys.io.Scope() {
+        sc.go SwServerTask(&srv, &app)
+        ok = SwCheckEphemeralGet(sys.heap, sys.io, p)
+        sc.Cancel()
+    }
+    Assert(ok)
 }
