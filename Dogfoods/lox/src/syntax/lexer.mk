@@ -69,18 +69,18 @@ Utf8Len(c: char): int {
 
 Lexer.SkipSpace(mut self) {
     for !self.AtEnd() {
-        b := self.Peek()
-        if b == b' ' || b == b'\r' || b == b'\t' {
-            self.pos += 1
-        } else if b == b'\n' {
-            self.line += 1
-            self.pos += 1
-        } else if b == b'/' && self.PeekNext() == b'/' {
-            for !self.AtEnd() && self.Peek() != b'\n' {
+        match self.Peek() {
+            b' ' | b'\r' | b'\t' { self.pos += 1 }
+            b'\n' {
+                self.line += 1
                 self.pos += 1
             }
-        } else {
-            return
+            b'/' if self.PeekNext() == b'/' {
+                for !self.AtEnd() && self.Peek() != b'\n' {
+                    self.pos += 1
+                }
+            }
+            _ { return }
         }
     }
 }

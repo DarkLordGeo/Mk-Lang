@@ -1,5 +1,5 @@
-// Why: std.window has no Linux backend yet, so a scripted window run is
-// Windows only; the Linux build still needs the module's names.
+// Why: scripted window message injection uses c.windows and is Windows-only;
+// the Linux build still needs the module's stubs.
 //
 // What: the plat API of src/plat/windows, each call reporting false.
 //

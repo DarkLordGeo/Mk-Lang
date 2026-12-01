@@ -9,6 +9,7 @@
 // never cleared. String bytes and list items live in two spaces that each
 // collection compacts, so freed bytes and items are reused.
 
+import std.coll
 import std.mem
 import src.code
 
@@ -246,24 +247,19 @@ export Heap.Extend(mut self, dst: code.Value, src: code.Value): OutOfMemory!bool
     }
     // Both headers at once: the destination's grows, the source's is read.
     pair := self.pool.GetPair(hd, hs) else { return false }
-    match &pair.b.obj {
-        .Array(start: from, len: n) {
-            match mut pair.a.obj {
-                .Array(start, len, cap) {
-                    if *len + *n > *cap {
-                        *start = try Grow(mut self.items, *start, *len, *len + *n)
-                        *cap = Room(*len + *n)
-                    }
-                    for i in 0..*n {
-                        self.items[*start + *len + i] = self.items[*from + i]
-                    }
-                    *len += *n
-                    return true
-                }
-                _ { return false }
+    match mut pair.a.obj, &pair.b.obj {
+        .Array(start, len, cap), .Array(start: from, len: n) {
+            if *len + *n > *cap {
+                *start = try Grow(mut self.items, *start, *len, *len + *n)
+                *cap = Room(*len + *n)
             }
+            for i in 0..*n {
+                self.items[*start + *len + i] = self.items[*from + i]
+            }
+            *len += *n
+            return true
         }
-        _ { return false }
+        _, _ { return false }
     }
 }
 
@@ -318,7 +314,7 @@ export Heap.Write(&self, w: mut Writer, v: code.Value, seen: mut Set[mem.Handle[
 export Heap.Collect(mut self, scratch: &Arena, roots: []code.Value): OutOfMemory!Collection {
     self.epoch +%= 1
     self.requested = false
-    var gray := List[mem.Handle[code.Object]].New(scratch)
+    var gray := coll.SmallList[mem.Handle[code.Object], 32].New(scratch)
     for r in roots {
         if h := Handle(r) {
             try gray.Push(h)
@@ -343,7 +339,7 @@ export Heap.Collect(mut self, scratch: &Arena, roots: []code.Value): OutOfMemory
     }
     epoch := self.epoch
     freed := self.pool.Sweep(fn(h: mem.Handle[code.Object], o: &code.Object): bool { return o.mark == epoch })
-    try self.Compact(scratch)
+    try self.Compact()
     live := self.pool.Len()
     self.next = if live * 2 > FirstCollection { live * 2 } else { FirstCollection }
     self.collections += 1
@@ -353,19 +349,11 @@ export Heap.Collect(mut self, scratch: &Arena, roots: []code.Value): OutOfMemory
 
 /// Moves the bytes of every live string and the items of every live list to the front of
 /// fresh spaces, in slot order, and makes them the spaces.
-Heap.Compact(mut self, scratch: &Arena): OutOfMemory!void {
-    var live := List[mem.Handle[code.Object]].New(scratch)
-    for (handle, value) in self.pool.Iter() {
-        match value.obj {
-            .Str | .Array { try live.Push(handle) }
-            _ {}
-        }
-    }
+Heap.Compact(mut self): OutOfMemory!void {
     self.spare.Clear()
     self.moved.Clear()
-    for h in live {
-        o := self.pool.GetMut(h) else { continue }
-        match mut o.obj {
+    for pair in self.pool.IterMut() {
+        match mut pair.value.obj {
             .Str(start, len) {
                 at := self.spare.Str().Len()
                 try self.spare.Push(self.strings.Str()[*start..*start + *len])

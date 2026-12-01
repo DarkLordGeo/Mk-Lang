@@ -55,7 +55,7 @@ Exit codes: 0 done, 1 the images differ (`compare`), 2 a usage error, 3 bad imag
 - Each operation has one generic body over a `const N` lane count and a scalar version that defines the result. A `Kernels` table of function values holds one path's bodies; the v256 and v512 entry points carry `cpu` clauses.
 - `src/dispatch` is the one `unsafe` module: it names the `cpu` functions as values only after `simd.Cpu()` reports their features, or through `simd.Dispatch`.
 - Byte identity holds because every per-lane computation is exact: point operations are integer, and a convolution adds products of integers below 2^24, which f32 holds exactly, so no lane order or `Fma` can change a sum. Resize and gamma run the same f32 operations in the same order on every path.
-- `std.math` has no power, logarithm or exponential, so gamma builds its table from the f32 representation (`Reinterpret` in lanes, `f32.Bits` and `f32.FromBits` in the scalar body).
+- To keep scalar and every SIMD path bit-identical (`std.math` only provides scalar transcendental functions), gamma builds its table directly from the f32 representation (`Reinterpret` in lanes, `f32.Bits` and `f32.FromBits` in the scalar body).
 - Each operation runs in tiles of rows: `ChunksMut` cuts the output, one task per tile under `io.ScopeWith(Limits(...))`, scratch from a `mem.Fixed` over a buffer on the task's stack, and a deadline or a failed tile cancels the scope.
 - The options come from `gen cli.Args`; every failure becomes a message and an exit code.
 

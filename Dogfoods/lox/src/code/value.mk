@@ -55,59 +55,21 @@ gen derive.Eq(ConstKey)
 gen derive.Hash(ConstKey)
 gen derive.Format(ConstKey)
 
-/// The rank of a key's variant in the constant order.
-Rank(k: &ConstKey): int {
-    return match k {
-        .Num { 0 }
-        .Str { 1 }
-        .Fun { 2 }
-    }
-}
-
 /// A total order on keys: by variant, then by bits, text or index.
 export KeyLess(a: &ConstKey, b: &ConstKey): bool {
-    ra := Rank(a)
-    rb := Rank(b)
-    if ra != rb {
-        return ra < rb
+    return match a, b {
+        .Num(bits: x), .Num(bits: y) { *x < *y }
+        .Num, _ { true }
+        .Str(text: x), .Str(text: y) { *x < *y }
+        .Str, .Fun { true }
+        .Fun(index: x), .Fun(index: y) { *x < *y }
+        _, _ { false }
     }
-    match a {
-        .Num(bits: x) {
-            if b2 := NumBits(b) {
-                return *x < b2
-            }
-        }
-        .Str(text: x) {
-            if b2 := StrText(b) {
-                return *x < b2
-            }
-        }
-        .Fun(index: x) {
-            if b2 := FunIndex(b) {
-                return *x < b2
-            }
-        }
-    }
-    return false
 }
 
 NumBits(k: &ConstKey): ?u64 {
     match k {
         .Num(bits) { return some(*bits) }
-        _ { return none }
-    }
-}
-
-StrText(k: &ConstKey): ?str {
-    match k {
-        .Str(text) { return some(*text) }
-        _ { return none }
-    }
-}
-
-FunIndex(k: &ConstKey): ?int {
-    match k {
-        .Fun(index) { return some(*index) }
         _ { return none }
     }
 }

@@ -1,4 +1,4 @@
-// Why: gamma correction needs a power function std.math does not have.
+// Why: gamma correction needs scalar and SIMD paths to build an identical LUT.
 // What: GammaScalar, GammaN, GammaAt, Log2 and Exp2.
 // How: log2 and 2^z built from f32's representation, as described below.
 
@@ -6,7 +6,8 @@ import std.math
 import std.simd
 
 // The gamma table: sample v maps to maxval * (v / maxval)^(1 / g), rounded
-// half up. std.math has no power, logarithm or exponential, so the table is
+// half up. To run identical operations in both scalar and SIMD lanes without
+// relying on scalar-only std.math calls, the table is computed from the
 // computed from the representation of f32: log2 from the exponent field and
 // a series in the mantissa, 2^z from an exponent field built for floor(z)
 // times a series in the fraction. The series are accurate to about 1e-5,

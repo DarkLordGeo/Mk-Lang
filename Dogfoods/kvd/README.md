@@ -238,7 +238,7 @@ Sink.Warn[A: Fields[Format] + Plain](&self, io: Io, const f: str, args: A): Writ
 Sink.Error[A: Fields[Format] + Plain](&self, io: Io, const f: str, args: A): WriteError!void
 enum Level {
 // std.sim
-Sim.New(a: &Arena, seed: u64): OutOfMemory!Sim
+Sim.New(a: &Arena, seed: u64): OutOfMemory!Sim from a
 Sim.Io(&self): Io
 Sim.Arena(&self): &Arena from self
 Sim.Advance(mut self, d: time.Duration)

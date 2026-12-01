@@ -71,14 +71,11 @@ Unhex(hex: str, buf: mut []u8): ?int {
 
 /// The value of one hex digit, either case.
 HexDigit(b: u8): ?u8 {
-    return if b >= b'0' && b <= b'9' {
-        some(b - b'0')
-    } else if b >= b'a' && b <= b'f' {
-        some(b - b'a' + 10)
-    } else if b >= b'A' && b <= b'F' {
-        some(b - b'A' + 10)
-    } else {
-        none
+    return match b {
+        c if c >= b'0' && c <= b'9' { some(c - b'0') }
+        c if c >= b'a' && c <= b'f' { some(c - b'a' + 10) }
+        c if c >= b'A' && c <= b'F' { some(c - b'A' + 10) }
+        _ { none }
     }
 }
 

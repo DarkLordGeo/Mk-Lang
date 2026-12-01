@@ -155,7 +155,7 @@ error BadLength
 error BadKey
 error Encrypted
 error BadEncoding
-type Error = BadTag | BadLength | BadKey | Encrypted | BadEncoding
+type Error = BadTag | BadLength | BadKey | Encrypted | BadEncoding | BadCost
 crypto.Hmac384(key: []u8, data: []u8): [48]u8
 crypto.Hmac512(key: []u8, data: []u8): [64]u8
 crypto.HkdfExtract(salt: []u8, ikm: []u8, h: HashKind): Prk

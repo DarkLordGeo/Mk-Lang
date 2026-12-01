@@ -58,7 +58,7 @@ Any other method on a known path is 405 with `Allow`; an unknown path is 404; a 
 
 ## Limits
 
-- `--log FILE` replaces the file: `std.fs` has no append mode.
+- `--log FILE` creates or truncates the log file for each server run rather than appending to earlier runs.
 - sqlite writes files through its own VFS, not through the `Io`, so disk faults under `std.sim` cannot reach the store.
 
 ## Tests

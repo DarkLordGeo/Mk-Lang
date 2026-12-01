@@ -85,15 +85,12 @@ Note(sink: &log.Sink, io: Io, id: int, dir: str, data: []u8) {
 /// length; `buf` has room for four bytes past `n`.
 Escape(b: u8, buf: mut []u8, n: int): int {
     hex := "0123456789abcdef"
-    var c: u8 = 0
-    if b == b'\n' {
-        c = b'n'
-    } else if b == b'\r' {
-        c = b'r'
-    } else if b == b'\t' {
-        c = b't'
-    } else if b == b'\\' {
-        c = b'\\'
+    c: u8 = match b {
+        b'\n' { b'n' }
+        b'\r' { b'r' }
+        b'\t' { b't' }
+        b'\\' { b'\\' }
+        _ { 0 }
     }
     if c != 0 {
         buf[n] = b'\\'

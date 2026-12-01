@@ -55,12 +55,24 @@ Refuse(b: &Bridge, hb: &hub.Hub, io: Io) {
 /// failure to serve is logged and kept in `failed`.
 export Serve(sys: &System, addr: str, o: &http.ServerOptions, f: &Front, failed: mut ?http.Error) {
     http.ServeWith(sys, addr, o, f, Handle) else e {
-        match e {
-            Canceled {}
-            _ {
-                f.hb.log.Error(sys.io, "web front end on {addr} stopped: {e}", (addr, e)) else {}
-                *failed = some(e)
-            }
+        RecordStop(sys.io, addr, e, f, failed)
+    }
+}
+
+/// Serves an already-bound listener `srv` (reported as `addr`) until the scope
+/// is cancelled; a failure to serve is logged and kept in `failed`.
+export ServeListener(io: Io, srv: &http.Server, addr: str, o: &http.ServerOptions, f: &Front, failed: mut ?http.Error) {
+    srv.Serve(o, f, Handle) else e {
+        RecordStop(io, addr, e, f, failed)
+    }
+}
+
+RecordStop(io: Io, addr: str, e: http.Error, f: &Front, failed: mut ?http.Error) {
+    match e {
+        Canceled {}
+        _ {
+            f.hb.log.Error(io, "web front end on {addr} stopped: {e}", (addr, e)) else {}
+            *failed = some(e)
         }
     }
 }

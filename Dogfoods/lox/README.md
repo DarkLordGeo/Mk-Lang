@@ -115,15 +115,18 @@ Cell[T].Load(&self): T
 Cell[T].Store(&self, x: T into self)
 // std.mem
 Pool[T].New(a: &Arena): Pool[T]
-Pool[T].Add(mut self, x: T into self): OutOfMemory!Handle
-Pool[T].Get(&self, h: Handle): ?&T
-Pool[T].GetMut(mut self, h: Handle): ?mut T
+Pool[T].Add(mut self, x: T into self): OutOfMemory!Handle[T]
+Pool[T].Get(&self, h: Handle[T]): ?&T
+Pool[T].GetMut(mut self, h: Handle[T]): ?mut T
 Pool[T].Len(&self): int
-Pool[T].Iter(&self): PoolIter[T] from self
-PoolIter[T].Next(mut self): ?(handle: Handle, value: &T) from self.pool
-Pool[T].Sweep(mut self, const keep: fn(Handle, &T): bool): int
-Pool[T].GetPair(mut self, h: Handle, k: Handle): ?(a: mut T, b: mut T) from self
+Pool[T].IterMut(mut self): PoolIterMut[T] from self
+PoolIterMut[T].Next(mut self): ?(handle: Handle[T], value: mut T) from self.pool
+Pool[T].Sweep(mut self, const keep: fn(Handle[T], &T): bool): int
+Pool[T].GetPair(mut self, h: Handle[T], k: Handle[T]): ?(a: mut T, b: mut T) from self
 // std.coll
+SmallList[T, N].New(a: &Arena): SmallList[T, N]
+SmallList[T, N].Push(mut self, x: T into self): OutOfMemory!void
+SmallList[T, N].Pop(mut self): ?T
 Deque[T].New(a: &Arena): Deque[T]
 Deque[T].Push(mut self, x: T into self): OutOfMemory!void
 Deque[T].Pop(mut self): ?T

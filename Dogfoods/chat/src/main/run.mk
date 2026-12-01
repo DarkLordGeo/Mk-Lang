@@ -82,14 +82,7 @@ Run(sys: &System, o: &Options, mode: Mode): WriteError!int {
         try sys.PrintErr("chat: out of memory\n")
         return 1
     }
-    var waddr := ""
-    if wanted := o.web {
-        waddr = WebAddress(sys.arena, sys.io, wanted) else e {
-            try sys.PrintErr("chat: web {wanted}: {e}\n", (wanted, e))
-            return 1
-        }
-    }
-    if o.web_tls_chain.IsSome() != o.web_tls_key.IsSome() || (waddr.Len() == 0 && (o.web_tls_chain.IsSome() || o.web_cacert.IsSome())) {
+    if o.web_tls_chain.IsSome() != o.web_tls_key.IsSome() || (o.web.IsNone() && (o.web_tls_chain.IsSome() || o.web_cacert.IsSome())) {
         try sys.PrintErr("chat: HTTPS needs --web, --web-tls-chain and --web-tls-key\n")
         return 2
     }
@@ -97,6 +90,11 @@ Run(sys: &System, o: &Options, mode: Mode): WriteError!int {
         try sys.PrintErr("chat: --web-cacert needs an HTTPS web front end\n")
         return 2
     }
+    WebBind(srv: web_srv, addr: waddr) := BindWeb(sys, o.web) else e {
+        try sys.PrintErr("chat: web {wanted}: {e}\n", (wanted: o.web else { "" }, e))
+        return 1
+    }
+    defer CloseWeb(web_srv)
     var web_server := http.DefaultServerOptions
     web_server.connections = cfg.max_clients
     var web_tls := tls.DefaultConfig
@@ -148,9 +146,9 @@ Run(sys: &System, o: &Options, mode: Mode): WriteError!int {
     defer transcript.Free(sys.heap.Alloc())
     var bad: ?client.ScriptError = none
     io := sys.io
-    // A replay may close both a pooled HTTP/2 connection and its TLS state
-    // on its task stack. Reserve a larger stack in HTTPS replay mode.
-    stack := if mode == Mode.Replay && web_secure { StackSize.Large } else { StackSize.Default }
+    // A replay or HTTPS server task may close both a pooled HTTP/2 connection
+    // and its TLS state on its task stack. Reserve a larger stack in HTTPS mode.
+    stack := if (mode == Mode.Replay || web_srv.IsSome()) && web_secure { StackSize.Large } else { StackSize.Default }
     scope root := io.ScopeWith(Limits(tasks: 16, stack: stack)) {
         root.go server.Stopper(&root, io, &hb)
         root.go server.Serve(&l, io, &hb, &ends)
@@ -183,10 +181,17 @@ Run(sys: &System, o: &Options, mode: Mode): WriteError!int {
                 root.go Load(io, local, &hb, spec, o.slow, &tally)
             }
         }
-        // a workaround: http.ServeWith takes the System, which no task may share, so the
-        // web front end is served here and the work above runs in tasks
-        if waddr.Len() > 0 {
-            web.Serve(sys, waddr, &web_server, &front, mut web_failed)
+        match &web_srv {
+            some(srv) {
+                root.go web.ServeListener(io, srv, waddr, &web_server, &front, mut web_failed)
+            }
+            none {
+                // http.ServeWith takes the System, which no task may share, so explicit
+                // non-ephemeral web addresses are served here while tasks run above.
+                if waddr.Len() > 0 {
+                    web.Serve(sys, waddr, &web_server, &front, mut web_failed)
+                }
+            }
         }
     }
     front.Free()

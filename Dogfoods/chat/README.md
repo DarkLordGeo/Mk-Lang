@@ -91,7 +91,7 @@ For HTTPS replay against a private CA, give `--web-cacert ROOTS.pem`. The `web-h
 
 - At most 1,024 clients (TCP and web together; one web client fewer at once than `--max-clients`, since the TCP accept loop holds a place while it waits) and 32 rooms.
 - A line is at most 400 bytes.
-- An HTTP handler cannot reach the hub's channels, so each web client talks to its session through a bridge; `http.ServeWith` cannot report the port it bound, so port 0 for `--web` is resolved first by binding and closing a listener.
+- An HTTP handler cannot reach the hub's channels, so each web client talks to its session through a bridge; `--web` with port 0 binds once via `http.Server.Listen`, reads `Server.Port()`, and serves inside the root task scope without a close-and-rebind step, while explicit `--web` addresses call `http.ServeWith`.
 - The session's read interrupt costs one task per wait.
 
 ## Tests

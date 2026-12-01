@@ -1,27 +1,46 @@
-// Why: The web front end may be asked to listen on port 0, and the cases need
-// the real port.
+// Why: When --web asks for port 0, the server must learn the bound port before
+// starting replay clients or printing the banner, without closing and rebinding
+// the listener.
 //
-// What: WebAddress.
+// What: WebBind, BindWeb, and CloseWeb.
 //
-// How: Binds a listener to find a free port, closes it, and returns the address
-// with that port.
+// How: Binds ephemeral :0 addresses once via http.Server.Listen so the port is
+// known before serving begins, passes explicit addresses through unchanged, and
+// closes an optional bound server on scope exit.
 
-import std.net
+import std.http
 
-/// The address the web front end serves on: `addr`, or, when its port is 0,
-/// the same host with a port that was free a moment ago. Fails when no port
-/// can be had, or with `OutOfMemory`.
-// A workaround: http.ServeWith binds the address itself and cannot
-// report the port it bound, so port 0 is resolved here first.
-WebAddress(a: &Arena, io: Io, addr: str): net.Error!str from a, addr {
-    if !addr.EndsWith(":0") {
-        return addr
+/// A bound ephemeral HTTP listener (when `--web` ended with `:0`) and the
+/// resolved `host:port` string to report or serve.
+linear view struct WebBind {
+    srv: ?http.Server
+    addr: str
+}
+
+/// Resolves `--web` address `wanted`: when it ends with `:0`, binds once with
+/// `http.Server.Listen` and reads `Server.Port()` instead of binding, closing,
+/// and rebinding; explicit addresses stay unbound for `http.ServeWith`.
+BindWeb(sys: &System, wanted: ?str): http.Error!WebBind from sys, wanted {
+    addr := wanted else {
+        return WebBind(srv: none, addr: "")
     }
-    l := try net.Listen(io, addr)
-    port := l.Port()
-    l.Close()
+    if !addr.EndsWith(":0") {
+        return WebBind(srv: none, addr: addr)
+    }
+    srv := try http.Server.Listen(sys, addr)
+    port := srv.Port()
     host := addr[..addr.Len() - 2]
-    return a.Fmt("{host}:{port}", (host, port)) else {
+    bound := sys.arena.Fmt("{host}:{port}", (host, port)) else {
+        srv.Close()
         fail OutOfMemory
     }
+    return WebBind(srv: some(srv), addr: bound)
+}
+
+/// Closes an optional bound HTTP server when present.
+CloseWeb(srv: ?http.Server) {
+    s := srv else {
+        return
+    }
+    s.Close()
 }

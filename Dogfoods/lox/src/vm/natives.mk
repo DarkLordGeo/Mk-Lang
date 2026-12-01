@@ -233,17 +233,11 @@ Boundary(s: str, i: int): bool {
 
 /// The integer a number value holds exactly, if it does and fits in an `int`.
 export Whole(v: code.Value): ?int {
-    match v {
-        .Num(n) {
-            if n >= -9007199254740992.0 && n <= 9007199254740992.0 {
-                i := Cast[i64](n)
-                if Cast[f64](i) == n {
-                    return some(Trunc[int](i))
-                }
-            }
-            return none
+    return match v {
+        .Num(n) if n >= -9007199254740992.0 && n <= 9007199254740992.0 && Cast[f64](Cast[i64](n)) == n {
+            some(Trunc[int](Cast[i64](n)))
         }
-        _ { return none }
+        _ { none }
     }
 }
 

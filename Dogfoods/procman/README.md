@@ -78,8 +78,8 @@ The run directory holds `<name>.state` (one line: state, runs, restarts, last ex
 
 ## Limits
 
-- `proc.Run` gives a run's output only when it ends, so procman shows each run's output after the run, not line by line as foreman does; with `--status` it shows everything when it stops, since the status workers hold the main task meanwhile.
-- Nothing in std sends a signal to a process, so procman cannot stop a child gently first: a stopped run is killed. Its case for a signal delivered to procman runs on Linux only; on Windows a console control event reaches every process on the console.
+- `proc.Run` gives a run's output only when it ends and gives no child handle to signal beforehand, so procman shows each run's output after the run (not line by line as foreman does) and kills a stopped run rather than sending a gentle signal first; with `--status` it shows everything when it stops, since the status workers hold the main task meanwhile.
+- Its case for a signal delivered to procman runs on Linux only; on Windows a console control event reaches every process on the console.
 - Output that is not UTF-8 is shown as a note, not as bytes.
 
 ## Tests

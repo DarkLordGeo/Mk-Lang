@@ -283,14 +283,9 @@ Name(c: &code.Constant): str {
 
 /// Both operands as numbers, if both are.
 Numbers(a: code.Value, b: code.Value): ?(x: f64, y: f64) {
-    match a {
-        .Num(n: x) {
-            match b {
-                .Num(n: y) { return some((x: x, y: y)) }
-                _ { return none }
-            }
-        }
-        _ { return none }
+    return match a, b {
+        .Num(n: x), .Num(n: y) { some((x: x, y: y)) }
+        _, _ { none }
     }
 }
 

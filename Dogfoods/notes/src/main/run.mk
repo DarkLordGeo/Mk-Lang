@@ -215,7 +215,7 @@ NewApp(sys: &System, db: &sqlite.Db, opts: &Options, level: log.Level): WriteErr
     return some(web.App(store: store.Store.Of(db), heap: sys.heap, log: web.AccessLog.ToFile(f, level)))
 }
 
-// Creates the log file, replacing an old one: std.fs opens no file for appending.
+// Creates a fresh log file for this run, truncating any existing one.
 OpenLog(io: Io, path: str): fs.Error!fs.File {
     return try fs.Create(io, path)
 }

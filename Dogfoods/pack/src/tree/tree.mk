@@ -84,7 +84,7 @@ export Gather(a: &Arena, io: Io, alloc: &Alloc, root: str, items: []Item, data: 
                     break
                 }
                 h.Bytes(buf[..n])
-                // HeapList has no push of a slice, so the bytes go one at a time
+                // Push incrementally so capacity steps match the --mem-limit cases
                 for b in buf[..n] {
                     try data.Push(alloc, b)
                 }
