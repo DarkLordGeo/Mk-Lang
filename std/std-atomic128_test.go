@@ -2,24 +2,32 @@
 // target, under every build, and refuse at compile time an order that does
 // not apply.
 // What: TestAtomic128Blocks, its Linux twin, TestAtomic128NativeBackend,
-// TestAtomic128Targets, TestAtomic128OrderRejected and
+// TestAtomic128Targets, TestAtomic128OrderRejected,
+// TestAtomic128MisalignedPanics, TestAtomic128MisalignedImplicit and
 // TestAtomic128CompileTime.
 // How: mk test --std=std.atomic -run "Atomic128 " (std/atomic/
 // tests_atomic128.mk), dev and release at 1 and 8 carriers over jitter seeds,
 // dev under --backend=native, and on x86_64-linux with MK_LINUX=1; mk build
 // of a program that runs every operation for aarch64-linux, aarch64-macos,
 // x86_64-freestanding and x86_64-linux, whose code is built but not run;
-// mk check of programs with a bad order, and of consts and globals made at
-// compile time.
+// programs that run each operation on a packed struct's Atomic128 field
+// below its alignment, built dev, release and native, whose exit status and
+// panic message are checked; mk check of programs with a bad order, and of
+// consts and globals made at compile time.
 
 package std
 
 import (
+	"bytes"
+	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 // a128Count is the number of Atomic128 blocks in tests_atomic128.mk.
@@ -199,6 +207,255 @@ func TestAtomic128OrderRejected(t *testing.T) {
 			out, status := mkCmd(t, root, stdDir, "check", name)
 			if status == 0 || !strings.Contains(out, name+":5:") || !strings.Contains(out, "E0706") || !strings.Contains(out, c.clause) {
 				t.Errorf("mk check %s: status %d, want E0706 at line 5 naming %q\n%s", name, status, c.clause, out)
+			}
+		})
+	}
+}
+
+// a128Wide is a module that borrows an Atomic128 field of a packed struct
+// below its alignment (at offset 1, 4, 8 or 9 of a 16-aligned host) and
+// runs one operation on it; layout "16" is the same at offset 16, aligned.
+const a128Wide = `import std.atomic
+
+packed struct P1 {
+    t: u8
+    a: atomic.Atomic128
+}
+
+packed struct P4 {
+    t: u32
+    a: atomic.Atomic128
+}
+
+packed(8) struct P8 {
+    t: u64
+    a: atomic.Atomic128
+}
+
+packed struct P9 {
+    t: u64
+    u: u8
+    a: atomic.Atomic128
+}
+
+packed struct P16 {
+    t: [16]u8
+    a: atomic.Atomic128
+}
+
+align(16) struct Host1 {
+    p: P1
+}
+
+align(16) struct Host4 {
+    p: P4
+}
+
+align(16) struct Host8 {
+    p: P8
+}
+
+align(16) struct Host9 {
+    p: P9
+}
+
+align(16) struct Host16 {
+    p: P16
+}
+
+var H1: Host1 = Host1(p: P1(t: 1, a: atomic.Atomic128.New(1, 2)))
+var H4: Host4 = Host4(p: P4(t: 4, a: atomic.Atomic128.New(1, 2)))
+var H8: Host8 = Host8(p: P8(t: 8, a: atomic.Atomic128.New(1, 2)))
+var H9: Host9 = Host9(p: P9(t: 9, u: 9, a: atomic.Atomic128.New(1, 2)))
+var H16: Host16 = Host16(p: P16(t: [0; 16], a: atomic.Atomic128.New(1, 2)))
+
+// Apply runs the operation op names on x.
+Apply(x: &atomic.Atomic128, op: str): u64 {
+    if op == "load" {
+        return x.Load(atomic.SeqCst).lo
+    } else if op == "store" {
+        x.Store(3, 4, atomic.Release)
+        return x.Load(atomic.Relaxed).hi
+    } else if op == "swap" {
+        return x.Swap(3, 4, atomic.AcqRel).hi
+    }
+    return x.CompareExchange(1, 2, 3, 4, atomic.SeqCst, atomic.Relaxed).lo
+}
+
+export Run(layout: str, op: str): u64 {
+    unsafe "the field is borrowed below its type's alignment, to reach the operations' check" {
+        if layout == "1" {
+            return Apply(&H1.p.a, op)
+        } else if layout == "4" {
+            return Apply(&H4.p.a, op)
+        } else if layout == "8" {
+            return Apply(&H8.p.a, op)
+        } else if layout == "9" {
+            return Apply(&H9.p.a, op)
+        }
+        return Apply(&H16.p.a, op)
+    }
+}
+`
+
+// a128WideMain runs wide.Run on the layout and operation its arguments name.
+const a128WideMain = `import wide
+
+export Main(sys: &System): WriteError!void {
+    n := wide.Run(sys.args[1], sys.args[2])
+    try sys.Print("ran {n}\n", (n,))
+}
+`
+
+// a128WidePkg is the package of a128Wide and a128WideMain, with wide listed
+// as an unsafe module.
+const a128WidePkg = `const Package = pkg.Package(
+    name: "packed",
+    bins: [pkg.Bin(name: "packed", root: ".", link_script: "", cpu: "", subsystem: "console")],
+    deps: [],
+    c_sources: [],
+    c_imports: [],
+    asm_sources: [],
+    targets: [],
+    unsafe_modules: ["wide"],
+    links: [],
+)
+`
+
+// a128Implicit calls Load on a packed struct's Atomic128 field at offset 1
+// with no explicit borrow.
+const a128Implicit = `import std.atomic
+
+packed struct P {
+    t: u8
+    a: atomic.Atomic128
+}
+
+align(16) struct Host {
+    p: P
+}
+
+var G: Host = Host(p: P(t: 1, a: atomic.Atomic128.New(5, 6)))
+
+export Main(sys: &System): WriteError!void {
+    r := G.p.a.Load(atomic.SeqCst)
+    try sys.Print("ran {a} {b}\n", (a: r.lo, b: r.hi))
+}
+`
+
+// a128NotBlock is the panic message of an operation on an Atomic128 whose
+// two words are not one aligned 16-byte block.
+const a128NotBlock = "Atomic128: the two words are not one aligned 16-byte block"
+
+// a128Exec runs exe with args in dir and returns its stdout and stderr
+// together and its exit status.
+func a128Exec(t *testing.T, dir, exe string, args ...string) (string, int) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, exe, args...)
+	cmd.Dir = dir
+	var out bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &out
+	err := cmd.Run()
+	status := 0
+	if ee, ok := err.(*exec.ExitError); ok {
+		status = ee.ExitCode()
+	} else if err != nil {
+		t.Fatal(err)
+	}
+	return strings.ReplaceAll(out.String(), "\r\n", "\n"), status
+}
+
+// a128Modes are the builds the misaligned programs run under.
+var a128Modes = []struct {
+	name  string
+	flags []string
+}{
+	{"dev", nil}, {"release", []string{"--release"}}, {"native", []string{"--backend=native"}},
+}
+
+// TestAtomic128MisalignedPanics: every operation on an Atomic128 that a
+// packed struct holds below its alignment panics with code 1 before it
+// touches the word, in dev, release and under the native back end, at
+// offsets 1, 4, 8 and 9 of a 16-byte boundary; at offset 16 each runs. A
+// misaligned word never reaches the 16-byte instructions, which fault on
+// it (cmpxchg16b) or are not atomic on it.
+func TestAtomic128MisalignedPanics(t *testing.T) {
+	root, stdDir := missStd(t)
+	dir := filepath.Join(root, "packed")
+	for name, src := range map[string]string{"pkg.mk": a128WidePkg, "main.mk": a128WideMain, "wide/wide.mk": a128Wide} {
+		p := filepath.Join(dir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(src), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, m := range a128Modes {
+		t.Run(m.name, func(t *testing.T) {
+			exe := filepath.Join(root, "packed-"+m.name)
+			if runtime.GOOS == "windows" {
+				exe += ".exe"
+			}
+			args := append(append([]string{"build"}, m.flags...), "-o", exe, ".")
+			out, status := mkCmd(t, dir, stdDir, args...)
+			if strings.Contains(out, "no usable LLVM") {
+				t.Skipf("needs the LLVM toolchain: %s", out)
+			}
+			if status != 0 {
+				t.Fatalf("mk %s: status %d\n%s", strings.Join(args, " "), status, out)
+			}
+			for _, op := range []string{"load", "store", "swap", "cas"} {
+				for _, layout := range []string{"1", "4", "8", "9"} {
+					out, status := a128Exec(t, dir, exe, layout, op)
+					if status != 101 || !strings.Contains(out, "panic: ") || !strings.Contains(out, a128NotBlock) || strings.Contains(out, "ran ") {
+						t.Errorf("%s at offset %s: status %d, want 101 and the panic %q\n%s", op, layout, status, a128NotBlock, out)
+					}
+				}
+				out, status := a128Exec(t, dir, exe, "16", op)
+				if status != 0 || !strings.Contains(out, "ran ") {
+					t.Errorf("%s at offset 16: status %d, want 0\n%s", op, status, out)
+				}
+			}
+		})
+	}
+}
+
+// TestAtomic128MisalignedImplicit: a method call on a packed struct's
+// Atomic128 field below its alignment, with no explicit borrow, is either
+// refused at check with E1101, as an explicit borrow is, or panics with
+// code 1 at the operation in every build; it never runs the 16-byte
+// instructions on the misaligned word.
+func TestAtomic128MisalignedImplicit(t *testing.T) {
+	root, stdDir := missStd(t)
+	if err := os.WriteFile(filepath.Join(root, "main.mk"), []byte(a128Implicit), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out, status := mkCmd(t, root, stdDir, "check", "main.mk"); status != 0 {
+		if !strings.Contains(out, "E1101") {
+			t.Fatalf("mk check main.mk: status %d, want clean or E1101\n%s", status, out)
+		}
+		return
+	}
+	for _, m := range a128Modes {
+		t.Run(m.name, func(t *testing.T) {
+			exe := filepath.Join(root, "implicit-"+m.name)
+			if runtime.GOOS == "windows" {
+				exe += ".exe"
+			}
+			args := append(append([]string{"build"}, m.flags...), "-o", exe, "main.mk")
+			out, status := mkCmd(t, root, stdDir, args...)
+			if strings.Contains(out, "no usable LLVM") {
+				t.Skipf("needs the LLVM toolchain: %s", out)
+			}
+			if status != 0 {
+				t.Fatalf("mk %s: status %d\n%s", strings.Join(args, " "), status, out)
+			}
+			out, status = a128Exec(t, root, exe)
+			if status != 101 || !strings.Contains(out, a128NotBlock) || strings.Contains(out, "ran ") {
+				t.Errorf("status %d, want 101 and the panic %q\n%s", status, a128NotBlock, out)
 			}
 		})
 	}
