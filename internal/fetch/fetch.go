@@ -126,6 +126,7 @@ type Fetcher struct {
 	// fetches, and offline ones fail.
 	Store *cache.Store
 	// Client does the GET; nil means a client with a 10 minute timeout.
+	// A copy is used, its CheckRedirect replaced by checkRedirect.
 	Client *http.Client
 	// Offline: never touch the network; an archive not in the store is
 	// ReasonOffline.

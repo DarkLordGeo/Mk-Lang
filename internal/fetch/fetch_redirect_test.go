@@ -3,8 +3,9 @@
 // does not name.
 // What: tests of Fetcher.Archive's redirects (an https URL never continues
 // over http; http on this machine stays usable) and of its netrc
-// credentials (sent over https to the entry's host and port only), and the
-// hostNet helper that gives local test servers remote host names.
+// credentials (sent over https to the entry's host and port only), of
+// Fetcher.Get (the same GET, no hash), and the hostNet helper that gives
+// local test servers remote host names.
 // How: httptest servers, TLS ones with the test certificate (valid for
 // example.com and *.example.com), reached through a client whose dialer
 // routes each host:port to a local listener; every server counts its
@@ -13,6 +14,7 @@
 package fetch
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -332,5 +334,42 @@ func TestArchiveLeavesClient(t *testing.T) {
 	}
 	if cl.CheckRedirect != nil {
 		t.Errorf("the caller's client has a CheckRedirect set")
+	}
+}
+
+// TestGet: Get is Archive's GET with no hash: it returns the bytes, refuses
+// a URL CheckURL refuses and, offline, the network (no request made), caps
+// the size, and follows redirects by the same rule.
+func TestGet(t *testing.T) {
+	arch := tarGz(t, []entry{{name: "p/a.mk", body: "x"}})
+	n := newHostNet(t)
+	h := &hit{}
+	n.plain("plain.example.com:80", handler(&hit{}, arch, nil))
+	n.tls("pkg.example.com:443", handler(h, arch, map[string]string{"/old.tar.gz": "http://plain.example.com/a.tar.gz"}))
+	f := &Fetcher{Client: n.client(), Netrc: git.ParseNetrc([]byte("machine pkg.example.com login ann password s3cret\n"))}
+	b, err := f.Get("https://pkg.example.com/a.tar.gz")
+	if err != nil || !bytes.Equal(b, arch) {
+		t.Fatalf("Get: %d bytes, %v", len(b), err)
+	}
+	if got := h.authList(); !slices.Equal(got, []string{basic("ann", "s3cret")}) {
+		t.Errorf("Authorization %q", got)
+	}
+	if _, err := f.Get("https://pkg.example.com/old.tar.gz"); reason(err) != ReasonFetch || !strings.Contains(err.Error(), "redirect") {
+		t.Errorf("redirect to http: %v", err)
+	}
+	if _, err := f.Get("http://plain.example.com/a.tar.gz"); reason(err) != ReasonInvalid {
+		t.Errorf("http elsewhere: %v", err)
+	}
+	small := &Fetcher{Client: n.client(), Netrc: git.ParseNetrc(nil), MaxArchive: int64(len(arch) - 1)}
+	if _, err := small.Get("https://pkg.example.com/a.tar.gz"); reason(err) != ReasonUnsafeArchive {
+		t.Errorf("over MaxArchive: %v", err)
+	}
+	before := h.count()
+	off := &Fetcher{Client: n.client(), Offline: true}
+	if _, err := off.Get("https://pkg.example.com/a.tar.gz"); reason(err) != ReasonOffline {
+		t.Errorf("offline: %v", err)
+	}
+	if h.count() != before {
+		t.Errorf("an offline Get made a request")
 	}
 }
