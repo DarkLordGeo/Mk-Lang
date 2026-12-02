@@ -172,6 +172,14 @@ export struct GH[T] {
 export struct WantGH {
     export f: fn(b: Slot): Slot from b
 }
+
+export struct Cell[T] {
+    export r: &T
+}
+
+export struct GC[T] {
+    export f: fn(s: &Cell[T]): &T
+}
 `
 
 // TestSpliceFnTypeGenericSources: a generic instance's fn type keeps the
@@ -187,6 +195,7 @@ func TestSpliceFnTypeGenericSources(t *testing.T) {
 	for _, c := range []struct{ name, arg, msg string }{
 		{"behind", "lib.GA[lib.Slot]", "the automatic rule found its sources for the generic declaration"},
 		{"behind scalar", "lib.GA[int]", "the automatic rule found its sources for the generic declaration"},
+		{"behind through a field", "lib.GC[int]", "the automatic rule found its sources for the generic declaration"},
 		{"held scalar", "lib.GH[int]", "holds no loans"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -194,6 +203,36 @@ func TestSpliceFnTypeGenericSources(t *testing.T) {
 			wantFail(t, w, m, c.msg)
 		})
 	}
+	// An argument of the line's own module, which stage 4 has not checked:
+	// an enum that holds no loans fails as a scalar does; a struct with no
+	// field that holds loans may be a view, which stage 4 cannot tell.
+	for _, c := range []struct{ name, decl, msg string }{
+		{"own enum", "enum Mine {\n    A\n    B\n}\n", "holds no loans"},
+		{"own enum with a scalar", "enum Mine {\n    A(n: int)\n    B\n}\n", "holds no loans"},
+		{"own struct", "struct Mine {\n    v: int\n}\n", "is not known before the checker runs"},
+		{"own view struct", "plain view struct Mine {\n    v: int\n}\n", "is not known before the checker runs"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			w := newMkWorld(t)
+			w.add("probe", false, map[string]string{"probe.mk": probeGen})
+			w.add("lib", false, map[string]string{"lib.mk": flowLib + "\n" + genericSources})
+			m := w.addLoose("main", false, map[string]string{"main.mk": "import lib\nimport probe\n\n" + c.decl + "\ngen probe.Mirror(lib.GH[Mine])\n"})
+			wantFail(t, w, m, c.msg)
+		})
+	}
+	t.Run("own struct with a loan", func(t *testing.T) {
+		w := newMkWorld(t)
+		w.add("probe", false, map[string]string{"probe.mk": probeGen})
+		w.add("lib", false, map[string]string{"lib.mk": flowLib + "\n" + genericSources})
+		m := w.addLoose("main", false, map[string]string{"main.mk": "import lib\nimport probe\n\nstruct Mine {\n    r: &int\n}\n\nstruct Want {\n    f: fn(b: Mine): Mine from b\n}\n\ngen probe.Mirror(lib.GH[Mine])\n"})
+		if len(m.diags) > 0 {
+			t.Fatalf("diagnostics:\n%s", w.dump(m.diags))
+		}
+		got, exp := structFields(t, w, "main", "Mirror"), structFields(t, w, "main", "Want")
+		if got[0].Type != exp[0].Type {
+			t.Fatalf("spliced %s, want %s:\n%s", w.tab.TypeString(got[0].Type, nil), w.tab.TypeString(exp[0].Type, nil), m.gen.Text())
+		}
+	})
 }
 
 // TestSpliceFnTypeFlowsThroughSlices: a from path through a []T or mut []T
