@@ -21,7 +21,8 @@ import (
 
 // tlsResumeClientDriver dials argv[1] n times (argv[4]) as a client that
 // keeps tickets, trusting the root in argv[2], offering the suites in
-// argv[3] ("-" for the default), each time resuming the session the last
+// argv[3] ("-" for the default; lists split by "/" are per connection, the
+// last one for the rest), each time resuming the session the last
 // connection kept; per connection it prints "resumed=<b> session=<b>
 // echoed=<b>", or "err <the error>".
 const tlsResumeClientDriver = `import std.fs
@@ -62,6 +63,23 @@ Round(sys: &System, addr: str, base: &tls.Config, prev: ?&tls.Session, suites: [
     return kept
 }
 
+// Offer is the suites spec names: comma-separated codes, or "-" for the
+// client's default three.
+Offer(a: &Arena, spec: str): OutOfMemory![]u16 from a {
+    var suites := List[u16].New(a)
+    if spec == "-" {
+        try suites.Push(0x1301)
+        try suites.Push(0x1303)
+        try suites.Push(0x1302)
+    } else {
+        for p in spec.Split(",") {
+            try suites.Push(Cast[u16](p.ParseInt() else { 0 }))
+        }
+    }
+    list := suites.Done()
+    return list[..]
+}
+
 Run(sys: &System, a: &Arena): x509.Error|fs.Error|tls.Error|WriteError!void {
     io := sys.io
     certs := try x509.ParsePem(a, try fs.ReadText(a, io, sys.args[2]))
@@ -70,20 +88,16 @@ Run(sys: &System, a: &Arena): x509.Error|fs.Error|tls.Error|WriteError!void {
     var cfg := tls.DefaultConfig
     cfg.roots = some(&pool)
     cfg.resume = true
-    var suites := List[u16].New(a)
-    if sys.args[3] != "-" {
-        for p in sys.args[3].Split(",") {
-            try suites.Push(Cast[u16](p.ParseInt() else { 0 }))
-        }
+    var specs := List[str].New(a)
+    for p in sys.args[3].Split("/") {
+        try specs.Push(p)
     }
-    all: [3]u16 = [0x1301, 0x1303, 0x1302]
-    list := suites.Done()
-    offer := if list.Len() == 0 { all[..] } else { list[..] }
     n := Cast[int](sys.args[4].ParseInt() else { 2 })
     var x := tls.Session.Empty()
     var y := tls.Session.Empty()
     var have := false
     for i in 0..n {
+        offer := try Offer(a, specs[if i < specs.Len() { i } else { specs.Len() - 1 }])
         if i % 2 == 0 {
             p: ?&tls.Session = if have { some(&y) } else { none }
             have = try Round(sys, sys.args[1], &cfg, p, offer, mut x)
