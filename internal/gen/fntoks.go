@@ -112,8 +112,15 @@ func automatic(sources []types.Source) bool {
 // so a fn type that has one (a generic declaration's, substituted) has no
 // spelling.
 func (r *run) sourceToks(fn *types.FnType, s types.Source, what func() string) []tok {
-	if int(s.Param) >= 1 && int(s.Param) <= len(fn.Params) && (!r.carrier(fn.Result) || !r.carrier(fn.Params[s.Param-1].Type)) {
-		r.noSpelling(what, "its `from` names p"+itoa(int(s.Param))+" where it holds no loans, and a written clause drops such a source")
+	if int(s.Param) >= 1 && int(s.Param) <= len(fn.Params) {
+		rh, rk := r.carrier(fn.Result)
+		ph, pk := r.carrier(fn.Params[s.Param-1].Type)
+		switch {
+		case (rk && !rh) || (pk && !ph):
+			r.noSpelling(what, "its `from` names p"+itoa(int(s.Param))+" where it holds no loans, and a written clause drops such a source")
+		case !rk || !pk:
+			r.noSpelling(what, "its `from` names p"+itoa(int(s.Param))+", and whether it holds loans, which decides whether a written clause keeps the source, is not known before the checker runs")
+		}
 	}
 	return r.pathToks(fn, s.Param, s.Path, false, what)
 }
@@ -163,12 +170,12 @@ func (r *run) fieldsFromToks(fn *types.FnType, what func() string) []tok {
 }
 
 // droppedParam is a parameter a written source of which the checker
-// drops: any one when the result holds no loans, else the first that holds
-// none. ok is false when there is none.
+// drops: any one when the result is known to hold no loans, else the
+// first known to hold none. ok is false when there is none.
 func (r *run) droppedParam(fn *types.FnType) (types.ParamIndex, bool) {
-	resCarrier := r.carrier(fn.Result)
+	rh, rk := r.carrier(fn.Result)
 	for i, p := range fn.Params {
-		if !resCarrier || !r.carrier(p.Type) {
+		if ph, pk := r.carrier(p.Type); (rk && !rh) || (pk && !ph) {
 			return types.ParamIndex(i + 1), true
 		}
 	}

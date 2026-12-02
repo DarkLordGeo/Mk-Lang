@@ -8225,11 +8225,11 @@ These types are in the prelude, so a generator module needs no import for them. 
 
 A `fn` type or a method whose result is an error union held as a value (`fn(&R): R` with `type R = Bad!int`, a function that cannot fail) has no spelling in generated code: a written `E!T` result is one that fails. `t.Name()`, a `Type` splice and `m.Signature()` of one stop the run with E0901 at the `gen` line, naming the type or method, and the line emits nothing.
 
-A spliced `fn` type keeps its flows: `from` (per field too), every `into` target and path, and `*q into p.f`. Where the types decided the result's sources (no `from` written), the generated type writes none and its types decide again. These `fn` types have no spelling and stop the run the same way:
+A spliced `fn` type keeps its flows: `from` (per field too), every `into` target and path, and `*q into p.f`. When the types decided that the result points behind a parameter (`fn(s: &Slot): &int`, which no `from` writes), the generated type writes no `from` and its types decide again. These `fn` types have no spelling and stop the run the same way:
 
 - one whose `into`, store or per-field `from` names a private field of another module's struct;
-- a generic instance's, when the declaration's type parameters decided its sources;
-- a generic instance's whose `from` names a parameter that holds no loans in the instance, which a written `from` drops.
+- a generic instance's whose result the declaration's types decided points behind a parameter, as in `fn(s: &Cell[T]): &T`: the instance's types are not the ones that decided;
+- a generic instance's whose `from` names a parameter that holds no loans in the instance, which a written `from` drops, or a type of the line's own module for which the declaration view cannot tell (a struct with no field that holds loans may be a view).
 
 `f.Type()` of a field whose type the declaration view cannot give before the checker runs, such as a field typed with an error-set parameter of a generic in the line's own module, also stops the run with E0901.
 
