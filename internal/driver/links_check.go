@@ -128,6 +128,9 @@ func memberFault(b []byte) (what, hint string) {
 		ctorHint = "an Mk program runs no constructors or destructors: initialize the state from a function the program calls"
 		tlsHint  = "an Mk program sets up no thread-local storage for C: keep the state in memory the caller passes"
 	)
+	if isMachO(b) {
+		return machoMemberFault(b)
+	}
 	if bytes.HasPrefix(b, []byte("\x7fELF")) {
 		f, err := elf.NewFile(bytes.NewReader(b))
 		if err != nil {
