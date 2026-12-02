@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -336,5 +337,170 @@ func TestLSPVendorIndexRefreshes(t *testing.T) {
 	must(t, os.Remove(index))
 	if got := s.dependants(r); len(got) != 1 {
 		t.Errorf("dependants after index removal = %v, want app", got)
+	}
+}
+
+// assertPathDependant checks both rename's dependency discovery and, when
+// the consumer is open, watched-file rechecks before its first check.
+func assertPathDependant(t *testing.T, s *Server, app, util string, want bool) {
+	t.Helper()
+	u := s.rootFor("pkg:" + util)
+	var expected []dependant
+	if want {
+		expected = []dependant{{dir: app, name: "util"}}
+	}
+	if got := s.dependants(u); !slices.Equal(got, expected) {
+		t.Errorf("dependants = %v, want %v", got, expected)
+	}
+	uri := pathURI(filepath.Join(util, "src", "u.mk"))
+	if _, got := s.pathDepRoot(&root{dir: app}, uri); got != want {
+		t.Errorf("live dependency is a rename root = %t, want %t", got, want)
+	}
+	if s.isOpenRoot(app) {
+		s.checkDependants(u.key)
+		if got := s.takePending("pkg:" + app); got != want {
+			t.Errorf("queued consumer check = %t, want %t", got, want)
+		}
+	}
+}
+
+func assertPathDependencyDir(t *testing.T, app, want string) {
+	t.Helper()
+	sess, err := driver.NewSession(driver.Config{Root: app, CacheDir: testCache, Offline: true})
+	must(t, err)
+	if res := sess.Check(); len(res.Report.Diags) != 0 {
+		t.Fatalf("driver check: %s", res.Report.Text(res.Sources))
+	}
+	if got := sess.DepDirs()["util"]; pathKey(got) != pathKey(want) {
+		t.Fatalf("driver resolved util to %q, want %q", got, want)
+	}
+}
+
+func TestLSPVendorPath_CollectionAndKit(t *testing.T) {
+	for _, tc := range []struct {
+		name, key, collections string
+		workspace, kits        bool
+	}{
+		{name: "collection", key: "team:util", collections: `pkg.Collection(name: "team", path: "../libs")`},
+		{name: "workspace-collection", key: "team:util", collections: `pkg.Collection(name: "team", path: "../libs")`, workspace: true},
+		{name: "kits-directory", key: "kit:util", kits: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			t.Setenv("MK_COLLECTIONS", "")
+			if tc.kits {
+				t.Setenv("MK_KITS", filepath.Join(dir, "libs"))
+			}
+			app, rel := "app", "../libs/util"
+			files := map[string]string{
+				"libs/util/pkg.mk":   depsManifest("util", ""),
+				"libs/util/src/u.mk": vendorUtilText,
+			}
+			collections := ""
+			if tc.collections != "" {
+				collections = "    collections: [" + tc.collections + "],\n"
+			}
+			if tc.workspace {
+				app, rel = "group/app", "../../libs/util"
+				files["group/pkg.mk"] = "const Package = pkg.Package(\n    name: \"group\",\n    members: [\"app\"],\n" + collections + ")\n"
+				collections = ""
+			}
+			files[app+"/pkg.mk"] = "const Package = pkg.Package(\n    name: \"app\",\n" + collections +
+				"    deps: [pkg.Dep(name: \"util\", path: \"" + rel + "\")],\n)\n"
+			files[app+"/src/a.mk"] = vendorAppText
+			writeLSPTree(t, dir, files)
+			aDir := filepath.Join(dir, filepath.FromSlash(app))
+			uDir := filepath.Join(dir, "libs", "util")
+			// Session.Vendor is the operation run by mk vendor.
+			sess, err := driver.NewSession(driver.Config{Root: aDir, CacheDir: testCache, Offline: true})
+			must(t, err)
+			result, err := sess.Vendor()
+			must(t, err)
+			if res := result.Result; len(res.Report.Diags) != 0 {
+				t.Fatalf("vendor: %s", res.Report.Text(res.Sources))
+			}
+			id := indexedID("util", tc.key)
+			index, err := os.ReadFile(filepath.Join(aDir, "vendor", "index.txt"))
+			must(t, err)
+			if !strings.HasPrefix(string(index), tc.key+" - "+id+" tree-sha256:") {
+				t.Fatalf("vendor index = %q, want key %s and id %s", index, tc.key, id)
+			}
+			assertPathDependencyDir(t, aDir, filepath.Join(aDir, "vendor", id))
+
+			s := newServer(nil, Options{CacheDir: testCache})
+			s.folders = []string{dir}
+			t.Run("closed", func(t *testing.T) { assertPathDependant(t, s, aDir, uDir, false) })
+			aPath := filepath.Join(aDir, "src", "a.mk")
+			s.docs.open(pathURI(aPath), aPath, 1, vendorAppText)
+			t.Run("unchecked", func(t *testing.T) { assertPathDependant(t, s, aDir, uDir, false) })
+		})
+	}
+}
+
+func TestLSPVendorPath_WorkspaceMembershipEdits(t *testing.T) {
+	t.Parallel()
+	for _, firstMember := range []bool{true, false} {
+		name := "add-member"
+		if firstMember {
+			name = "remove-member"
+		}
+		t.Run(name, func(t *testing.T) {
+			dir, app := vendorPathFixture(t, "indexed", true)
+			aDir := filepath.Join(dir, filepath.FromSlash(app))
+			uDir := filepath.Join(dir, "util")
+			manifest := filepath.Join(dir, "group", "pkg.mk")
+			memberText, err := os.ReadFile(manifest)
+			must(t, err)
+			index := filepath.Join(aDir, "vendor", "index.txt")
+			before, err := os.Stat(index)
+			must(t, err)
+			s := newServer(nil, Options{CacheDir: testCache})
+			assertMembership := func(member bool) {
+				t.Helper()
+				text, depDir := depsManifest("group", ""), uDir
+				if member {
+					text, depDir = string(memberText), filepath.Join(aDir, "vendor", indexedID("util", "../util"))
+				}
+				must(t, writeFile(manifest, text))
+				assertPathDependencyDir(t, aDir, depDir)
+				assertPathDependant(t, s, aDir, uDir, !member)
+			}
+			assertMembership(firstMember)
+			assertMembership(!firstMember)
+			assertMembership(firstMember)
+			after, err := os.Stat(index)
+			must(t, err)
+			if !os.SameFile(before, after) || before.Size() != after.Size() || !before.ModTime().Equal(after.ModTime()) {
+				t.Fatal("the vendor index changed during workspace membership edits")
+			}
+		})
+	}
+}
+
+func TestLSPVendorPath_NoncanonicalRows(t *testing.T) {
+	t.Parallel()
+	keys := []string{".././util", "../scratch/../util"}
+	if filepath.Separator == '\\' {
+		keys = append(keys, `..\util`)
+	}
+	for _, key := range keys {
+		t.Run(key, func(t *testing.T) {
+			dir, app := vendorPathFixture(t, "", false)
+			aDir := filepath.Join(dir, app)
+			uDir := filepath.Join(dir, "util")
+			id := indexedID("util", key)
+			writeLSPTree(t, aDir, map[string]string{
+				"pkg.mk":                     depsManifest("app", `pkg.Dep(name: "util", path: "../util")`),
+				"vendor/index.txt":           vendorRow(key, "-", id),
+				"vendor/" + id + "/pkg.mk":   depsManifest("util", ""),
+				"vendor/" + id + "/src/u.mk": vendorUtilText,
+			})
+			assertPathDependencyDir(t, aDir, uDir)
+			s := newServer(nil, Options{CacheDir: testCache})
+			assertPathDependant(t, s, aDir, uDir, true)
+			aPath := filepath.Join(aDir, "src", "a.mk")
+			s.docs.open(pathURI(aPath), aPath, 1, vendorAppText)
+			assertPathDependant(t, s, aDir, uDir, true)
+		})
 	}
 }
