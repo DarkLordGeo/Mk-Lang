@@ -228,6 +228,37 @@ func TestCoalescePacks_CapSpillStopsAtNameCut(t *testing.T) {
 	}
 }
 
+func TestCoalescePacks_NativeAsmStreamBounds(t *testing.T) {
+	members := []coalesceMember{{1, 8000}, {2, 8000}, {3, 8000}, {4, 8000}, {5, 1}, {6, 1}, {256, 1}, {257, 1}, {258, 1}}
+	for _, tc := range []struct {
+		name    string
+		target  types.Target
+		profile types.Profile
+		backend BackendMode
+		want    string
+	}{
+		{"native-coff", types.X86_64Windows, types.Dev, BackendNative, "1,3 | 2,4 | 5,256 | 6,257 | 258"},
+		{"native-elf", types.X86_64Linux, types.Dev, BackendNative, "1,3 | 2,4 | 5,256 | 6,257 | 258"},
+		{"llvm-dev", types.X86_64Windows, types.Dev, BackendLLVM, "1,2 | 3,4 | 5,6,256 | 257,258"},
+		{"native-release", types.X86_64Windows, types.Release, BackendNative, "1,2,3 | 4,5,6,256,257,258"},
+		{"native-arm64-fallback", types.Aarch64Linux, types.Dev, BackendNative, "1,2 | 3,4 | 5,6,256 | 257,258"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w, mods := makeTestWorldWithProfile([]string{"lib"}, tc.profile)
+			w.cfg.Target, w.cfg.Backend = tc.target, tc.backend
+			in, raw := coalesceInput(w, mods["lib"], members)
+			for _, i := range []int{0, 2, 4, 6, 8} {
+				in.List[i].Body.Asms = []mir.Asm{{}}
+			}
+			got := w.coalescePacks(in, raw)
+			checkCoalescedMembers(t, w, in, got)
+			if names := coalescedNames(got); names != tc.want {
+				t.Errorf("got [%s], want [%s]", names, tc.want)
+			}
+		})
+	}
+}
+
 func makeTestWorldWithMods(paths []string) (*world, map[string]types.ModuleID) {
 	return makeTestWorldWithProfile(paths, types.Release)
 }
