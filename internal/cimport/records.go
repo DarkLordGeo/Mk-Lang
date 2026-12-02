@@ -8,7 +8,8 @@
 // not be used by value; unalias, and signedOf for signed bitfields.
 //
 // How: a transparent struct's layout is checked against Clang's (natural,
-// or packed(n) for #pragma pack). A bitfield becomes a pair of accessors
+// packed(n) for #pragma pack, or align(n) for a record aligned over its
+// fields). A bitfield becomes a pair of accessors
 // over its storage unit, as bindgen generates them. A union, or a layout
 // Mk cannot express, is an opaque struct of the record's size and alignment
 // with an accessor pair per member, through std.raw: a member or a
@@ -99,13 +100,13 @@ func (e *emitter) record(d *decl) {
 }
 
 // pointerOnly marks, before any item is written, each complete record Mk
-// can name only behind a pointer: Clang gave no layout, or its alignment
-// is no Mk integer's (over 8: `_Alignas(16)`, `__int128`, SysV `long
-// double`). Its binding is an empty struct, so a by-value use of it (a
-// field of a transparent struct, a parameter, a result, an array element)
-// is not bound, and a pointer to it is still *S. These are the
-// conditions record and opaque skip on; a transparent struct never has an
-// alignment over 8, since none of its fields has.
+// can name only behind a pointer: Clang gave no layout, or no Mk struct
+// has its alignment (over maxAlign, alignable). Its binding is an empty
+// struct, so a by-value use of it (a field of a transparent struct, a
+// parameter, a result, an array element) is not bound, and a pointer to it
+// is still *S. These are the conditions record and opaque skip on. A
+// record aligned over 8 is an `align(n) struct`, transparent or opaque;
+// it still crosses no call by value (byValue).
 func (e *emitter) pointerOnly() {
 	for _, d := range e.u.decls {
 		if d.kind != dRecord || !d.complete {
@@ -118,7 +119,7 @@ func (e *emitter) pointerOnly() {
 		switch {
 		case l == nil || len(l.fields) != len(d.fields):
 			e.ptrOnly[d] = "no layout"
-		case uintOf(l.align) == "" || l.size%l.align != 0:
+		case !alignable(l):
 			e.ptrOnly[d] = "alignment"
 		}
 	}
@@ -330,7 +331,7 @@ func (e *emitter) transparent(d *decl, name string, l *recLayout) bool {
 	for i, f := range fields {
 		sizes[i], aligns[i] = f.size, f.align
 	}
-	pack := int64(-1)
+	pack, raise := int64(-1), int64(0)
 	for _, p := range []int64{0, 1, 2, 4, 8} {
 		offs, size, align := mkLayout(sizes, aligns, p)
 		if flex != nil {
@@ -340,13 +341,20 @@ func (e *emitter) transparent(d *decl, name string, l *recLayout) bool {
 			}
 		}
 		match := size == l.size && align == l.align
+		// Fields at their natural offsets in a record aligned over them
+		// (`_Alignas` on the first member, or on the record): align(n)
+		// raises the alignment and rounds the size up to it, as C does.
+		r := int64(0)
+		if p == 0 && align < l.align && alignable(l) && (size+l.align-1)/l.align*l.align == l.size {
+			match, r = true, l.align
+		}
 		for i := range fields {
 			if offs[i] != fields[i].off {
 				match = false
 			}
 		}
 		if match {
-			pack = p
+			pack, raise = p, r
 			break
 		}
 	}
@@ -361,14 +369,7 @@ func (e *emitter) transparent(d *decl, name string, l *recLayout) bool {
 		cname = "(unnamed)"
 	}
 	fmt.Fprintf(w, "\n// C: %s %s, %d bytes, align %d\n", kw, cname, l.size, l.align)
-	switch pack {
-	case 0:
-		w.WriteString("export struct " + name + " {\n")
-	case 1:
-		w.WriteString("export packed struct " + name + " {\n")
-	default:
-		fmt.Fprintf(w, "export packed(%d) struct %s {\n", pack, name)
-	}
+	w.WriteString(structHead(pack, raise, name))
 	for _, f := range fields {
 		if f.exported {
 			fmt.Fprintf(w, "    export %s: %s\n", f.name, f.typ)
@@ -588,16 +589,19 @@ func (e *emitter) opaque(d *decl, name string, l *recLayout) {
 	if cname == "" {
 		cname = "(unnamed)"
 	}
-	ut := uintOf(l.align)
-	if ut == "" || l.size%l.align != 0 {
+	if !alignable(l) {
 		e.skip[d] = "alignment"
 		e.skippedDecl(d.imp, kw, cname, "alignment")
 		fmt.Fprintf(w, "\n// C: %s %s: alignment %d is not expressible, so only pointers to it\nexport struct %s {\n}\n", kw, cname, l.align, name)
 		return
 	}
-	n := l.size / l.align
+	unit, raise := min(l.align, 8), int64(0)
+	if l.align > unit {
+		raise = l.align
+	}
+	ut, n := uintOf(unit), l.size/unit
 	fmt.Fprintf(w, "\n// C: %s %s, %d bytes, align %d: opaque, members through accessors\n", kw, cname, l.size, l.align)
-	fmt.Fprintf(w, "export struct %s {\n    export bytes: [%d]%s\n}\n", name, n, ut)
+	fmt.Fprintf(w, "%s    export bytes: [%d]%s\n}\n", structHead(0, raise, name), n, ut)
 	sc := newScope()
 	sc.claim("bytes")
 	k := 0

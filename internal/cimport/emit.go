@@ -4,13 +4,13 @@
 //
 // What: the emitter, which maps the decoded declarations of the
 // translation unit into one Mk module per import, `c.<name>`: types
-// (mkType, fnType, paramType, argType), functions, enums, typedefs and
-// extern vars, with Stats counting what was bound and skipped.
+// (mkType, fnType, paramType), functions, enums, typedefs and extern
+// vars, with Stats counting what was bound and skipped.
 //
 // How: C types map to Mk spellings by size and kind; a record with no Mk
-// layout is usable only behind a pointer; a C function pointer becomes an
-// optional fn type. Every skipped declaration is counted with its reason
-// in Stats.
+// layout is usable only behind a pointer; a C function pointer, wherever
+// it appears, becomes an optional fn type, so NULL is none. Every skipped
+// declaration is counted with its reason in Stats.
 
 package cimport
 
@@ -243,10 +243,10 @@ func (e *emitter) mkType(t *ctype, imp int) (string, string) {
 		if el != nil && el.kind == tFunc {
 			// A C function pointer is an optional Mk fn type, since every
 			// Mk function has the C ABI and ?fn is one pointer whose
-			// null is none, so a field, result or variable binds and a
-			// NULL reads as none. A variadic one, or one whose
-			// parameters or result have no Mk spelling, stays *void. An
-			// extern's own parameter is a plain fn type (argType).
+			// null is none, so a field, result, variable or parameter
+			// binds, a NULL reads as none and none passes as NULL. A
+			// variadic one, or one whose parameters or result have no
+			// Mk spelling, stays *void.
 			if s, why := e.fnType(el, imp); why == "" {
 				return "?" + s, ""
 			}
@@ -327,33 +327,19 @@ func (e *emitter) paramType(t *ctype, imp int) (string, string) {
 	return s, why
 }
 
-// argType spells the type of an extern's own parameter: a C function
-// pointer there is a Mk fn type, the one position where Mk hands C a
-// function and never calls one C gave it. Its own parameters and
-// result spell function pointers as *void (fnType, mkType), since C hands
-// those to the Mk function.
-func (e *emitter) argType(t *ctype, imp int) (string, string) {
-	r := e.resolve(t)
-	if r != nil && r.kind == tPointer {
-		r = e.resolve(r.elem)
-	}
-	if r != nil && r.kind == tFunc && !r.variadic {
-		if s, why := e.fnType(r, imp); why == "" {
-			return s, ""
-		}
-	}
-	return e.paramType(t, imp)
-}
-
 // byValue is why a parameter or result of type t cannot cross a call by
-// value through the binding, "" when it can: on SysV, a record whose Mk
-// form classifies otherwise than Clang's (sseRecord).
+// value through the binding, "" when it can: a record aligned over 8
+// (overAligned), or on SysV a record whose Mk form classifies otherwise
+// than Clang's (sseRecord).
 func (e *emitter) byValue(t *ctype) string {
 	r := e.resolve(t)
 	if r == nil || r.kind != tRecord {
 		return ""
 	}
 	if d := e.tagDecl(r); d != nil {
+		if l := e.lay[d.dumpKey]; l != nil && l.align > 8 {
+			return overAligned
+		}
 		return e.sseRec[d]
 	}
 	return ""
@@ -652,7 +638,7 @@ func (e *emitter) signature(name string, ret *ctype, ps []param, variadic bool, 
 	sc := newScope()
 	var parts []string
 	for i, p := range ps {
-		t, why := e.argType(p.t, imp)
+		t, why := e.paramType(p.t, imp)
 		if why == "" {
 			why = e.byValue(p.t)
 		}
