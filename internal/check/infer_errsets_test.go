@@ -46,6 +46,9 @@ func TestInferErrorSets(t *testing.T) {
 		box     = "struct Box[T] {\n\tf: fn(T): A!int\n\tx: T\n}\n"
 		meth    = "struct S {\n\tn: int\n}\nS.Run[U](&self, f: fn(U): A!int, u: U): int { return 0 }\n"
 		either  = "Either(n: int): (B | A)!int {\n\treturn n\n}\n"
+		// Later's U is bound after f; ByErr's E only by its last argument.
+		later    = "Later[T, U](f: fn(T): A!int, x: T, u: U): int { return 0 }\n"
+		setParam = "ByErr[E, T](f: fn(T): E!int, x: T, e: E): int { return 0 }\n"
 	)
 	cases := []struct {
 		name, defs, body string
@@ -76,6 +79,14 @@ func TestInferErrorSets(t *testing.T) {
 		{"same set in a construction", box, "\tb := Box(f: Ok, x: 7)\n\treturn b.x\n", ""},
 		{"method's own generic", meth, "\ts := S(n: 1)\n\treturn s.Run(Bound, 7)\n", "Bound, 7)"},
 		{"same set in a method's own generic", meth, "\ts := S(n: 1)\n\treturn s.Run(Ok, 7)\n", ""},
+		// A slot still unbound when the fn type is met: the set is
+		// judged once every argument is bound.
+		{"wider fn error set while a slot is open", later, "\treturn Later(Either, 7, 1)\n", "Either, 7, 1)"},
+		{"same fn error set while a slot is open", later, "\treturn Later(Ok, 7, 1)\n", ""},
+		{"error-set parameter bound by a later argument", setParam, "\treturn ByErr(Bound, 7, B)\n", ""},
+		{"error-set parameter bound to another set", setParam, "\treturn ByErr(Bound, 7, A)\n", "Bound, 7, A)"},
+		{"error-set parameter in brackets", setParam, "\treturn ByErr[B, int](Bound, 7, B)\n", ""},
+		{"error-set parameter in brackets, other set", setParam, "\treturn ByErr[A, int](Bound, 7, A)\n", "Bound, 7, A)"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
