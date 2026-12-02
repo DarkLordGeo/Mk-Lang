@@ -540,3 +540,53 @@ test "VM two tasks emit into their own slices while two more run code in a third
     }
     Assert(CallAt(c.Entry(0)) == 1)
 }
+
+// SplitRace splits [first, first + k) pages of c n times, holding each
+// slice while it bumps holders; bad counts the times another task held an
+// overlapping slice at once, wins the Splits that succeeded.
+SplitRace(c: &CodeRegion, first: int, k: int, n: int, holders: &raw.Atomic[u32], bad: &raw.Atomic[u32], wins: mut int) {
+    ps := PageSize()
+    for _ in 0..n {
+        s := c.Split(first * ps, k * ps) else {
+            continue
+        }
+        if holders.Add(1) != 0 {
+            _ = bad.Add(1)
+        }
+        *wins += 1
+        _ = s.Entry(0)
+        _ = holders.Add(0xFFFF_FFFF)
+        s.Done()
+    }
+}
+
+// Five ranges that all hold page 64, across the claim bitmap's first three
+// words: a Split that takes word 0 and then finds word 1 held gives word 0
+// back while the others race for it.
+test "VM racing Splits over one page never hand out two slices at once" (sys: &System) {
+    ps := PageSize()
+    var c := CodeRegion.Reserve(200 * ps) else {
+        Assert(false)
+        return
+    }
+    defer c.Release()
+    var holders := raw.Atomic[u32].New(0)
+    var bad := raw.Atomic[u32].New(0)
+    var w0 := 0
+    var w1 := 0
+    var w2 := 0
+    var w3 := 0
+    var w4 := 0
+    n := 4000
+    scope sc := sys.io.Scope() {
+        sc.go SplitRace(&c, 0, 70, n, &holders, &bad, mut w0)
+        sc.go SplitRace(&c, 64, 64, n, &holders, &bad, mut w1)
+        sc.go SplitRace(&c, 60, 70, n, &holders, &bad, mut w2)
+        sc.go SplitRace(&c, 63, 2, n, &holders, &bad, mut w3)
+        sc.go SplitRace(&c, 50, 90, n, &holders, &bad, mut w4)
+    }
+    Assert(bad.Load() == 0 && holders.Load() == 0)
+    Assert(w0 > 0 && w1 > 0 && w2 > 0 && w3 > 0 && w4 > 0)
+    // No claim is left behind: the whole region splits.
+    Assert(SplitCode(&c, 0, 200 * ps) == 0)
+}
