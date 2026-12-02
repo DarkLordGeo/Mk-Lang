@@ -341,7 +341,7 @@ file internal/check/pendingfnvalues.go
 anchor \t\t\tu.convertItemRead(e)\n
 replace \t\t\t_ = e\n
 note E0608 for a read of a flow-pending module-private function that no checked expression records (the operand of a conversion or of `&`, checked with no expected type): the converted value, or the copy made through the reference, has the function's own fn type, which declares no flow, so a call through it loses the function's inferred returns and stores
-witness PFC-conv-alias.mk PFC-conv-alias-local.mk PFC-conv-alias-some.mk PFC-conv-callee.mk PFC-addr-deref.mk PFC-addr-deref-local.mk PFC-addr-generic.mk
+witness PFC-conv-alias.mk PFC-conv-alias-local.mk PFC-conv-alias-some.mk PFC-conv-callee.mk PFC-addr-deref.mk PFC-addr-deref-local.mk PFC-addr-generic.mk PFC-conv-fnlit.mk PFC-conv-global.mk
 end
 
 mutant M-PFC-capture
@@ -361,7 +361,7 @@ file internal/check/pendingfnvalues.go
 anchor \t\t\tu.convertExactLocal(use.Local, id)\n
 replace \t\t\t_ = id\n
 note E0608 for a read of an exact local that no checked expression records (the operand of `&`): a copy made through the reference is called by its type, which declares no flow
-witness PFC-ref-local.mk
+witness PFC-ref-local.mk PFC-conv-local.mk
 end
 
 mutant M-PFC-exact-generic
