@@ -1,7 +1,8 @@
 // Why: a map entry holds the slot a key was found at, so the map must not
 // change, move or end while the entry or a value it gave lives, and what
 // Insert stores must keep its loans alive as long as the map.
-// What: TestCollEntry_BorrowRejections and TestCollEntry_BorrowClean.
+// What: TestCollEntry_BorrowRejections, TestCollEntry_BorrowClean and
+// TestCollEntry_TypesNameable.
 // How: mk check of one program per misuse, on HeapMap, Map and TextMap
 // and in a generic body, each judged by its exact diagnostics (line and
 // code), with no diagnostic in std; and a program of the same shapes used
@@ -250,6 +251,66 @@ export Main(sys: &System): OutOfMemory!void {
     defer tm.Free(a)
     var am := Map[int, int].New(sys.arena)
     try T(a, mut tm, mut am)
+}
+`
+	out, status := checkProgram(t, nil, src)
+	if status != 0 || strings.TrimSpace(out) != "" {
+		t.Errorf("mk check: status %d\n%s", status, out)
+	}
+}
+
+// TestCollEntry_TypesNameable: the entry types are prelude names, so a
+// helper can return an entry it makes or take one by mut, on every map
+// kind, and the program checks clean.
+func TestCollEntry_TypesNameable(t *testing.T) {
+	t.Parallel()
+	src := `R(m: mut HeapMap[int, int], k: &int): HeapMapEntry[int, int] from m, k {
+    return m.Entry(k)
+}
+
+S(m: mut Map[int, int], k: &int): MapEntry[int, int] from m, k {
+    return m.Entry(k)
+}
+
+U(m: mut TextMap[int], k: str): TextMapEntry[int] from m, k {
+    return m.Entry(k)
+}
+
+Bump(e: mut HeapMapEntry[int, int]) {
+    if v := e.Value() {
+        *v += 1
+    }
+}
+
+BumpArena(e: mut MapEntry[int, int]) {
+    if v := e.Value() {
+        *v += 1
+    }
+}
+
+BumpText(e: mut TextMapEntry[int]) {
+    if v := e.Value() {
+        *v += 1
+    }
+}
+
+export Main(sys: &System): OutOfMemory!void {
+    a := sys.heap.Alloc()
+    var m := HeapMap[int, int].New(a)
+    defer m.Free(a)
+    try m.Set(a, 1, 1)
+    k := 1
+    var e := R(mut m, &k)
+    Bump(mut e)
+    var am := Map[int, int].New(sys.arena)
+    try am.Set(1, 1)
+    var ae := S(mut am, &k)
+    BumpArena(mut ae)
+    var tm := TextMap[int].New(a)
+    defer tm.Free(a)
+    try tm.Set(a, "k", 1)
+    var te := U(mut tm, "k")
+    BumpText(mut te)
 }
 `
 	out, status := checkProgram(t, nil, src)
