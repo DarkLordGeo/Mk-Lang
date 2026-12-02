@@ -7,8 +7,9 @@
 // member of an error set, through the fields of a struct or enum it
 // fills), standsAsSet and declaredSet (whether a parameter of an item is
 // an error set, under a narrowing and as written), setClash (the
-// `if T is X` that narrows a set to a non-set) and setNamed and namesSet
-// (the syntax side of declaredSet).
+// `if T is X` that narrows a set to a non-set), narrowsTo (whether a fn
+// literal's `if T is X` narrows, by the rules of selfNarrowing and
+// setClash) and setNamed and namesSet (the syntax side of declaredSet).
 //
 // How: a parameter stands as a set when the unit's signature, a bound of
 // its generics, or the syntax of the declaration that holds it (the
@@ -136,6 +137,22 @@ func (u *unit) setClash(c *ast.IsCond, idx int, x types.TypeID) bool {
 	u.err(diag.E0701, at, "`"+name+"` is written as an error, so it is an error set and never `"+u.str(x)+"`; the branch never runs").
 		Text("param", name).Text("type", u.str(x))
 	return true
+}
+
+// narrowsTo reports whether `if T is X` in item it (T parameter idx of
+// env, x read under env's narrowing; sig the item's signature, nil when not
+// read yet) narrows T to x: not when x is T itself or names T other than
+// as a bare set's member (selfNarrowing), nor when x is neither a set nor
+// a type parameter while T stands as a set (setClash). It is the judgement
+// of those two without their diagnostics, for a fn literal's narrowing.
+func (m *Module) narrowsTo(it *types.Item, sig *types.Signature, env *Env, idx uint32, x types.TypeID) bool {
+	switch k := m.c.cfg.Types.Kind(x); {
+	case k != types.KErrorSet && m.c.namesParam(x, idx):
+		return false
+	case k == types.KErrorSet || k == types.KParam || k == types.KPoison:
+		return true
+	}
+	return !m.standsAsSet(it, sig, env, idx)
 }
 
 // standsAsSet reports whether parameter i of env, in item it of signature

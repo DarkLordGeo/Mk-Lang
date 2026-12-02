@@ -5,14 +5,18 @@
 // literal (a linear value passed where Plain is asked), and one to a type
 // naming T, or to a non-set for a set, would leave the literal's types
 // unable to substitute.
-// What: TestLiteralNarrowing.
+// What: TestLiteralNarrowing and TestLiteralNarrowingFacts.
 // How: body cases compared by code and position, a literal under each
-// branch form isBranch judges.
+// branch form isBranch judges; then FactsIn on an unbounded T, which must
+// stay linear and not Send or Share, and narrowsTo, which must keep a
+// narrowing of T to a type naming T out of every literal's Env.
 
 package check
 
 import (
 	"testing"
+
+	"mk/internal/types"
 )
 
 func TestLiteralNarrowing(t *testing.T) {
@@ -43,4 +47,32 @@ func TestLiteralNarrowing(t *testing.T) {
 		{"set narrows the literal", "error A\n\nF[E](f: fn(): E!int): int {\n\tif E is A {\n\t\th := fn(g: fn(): E!int): int {\n\t\t\tk: fn(): A!int = g\n\t\t\t_ = k\n\t\t\treturn 1\n\t\t}\n\t\treturn h(f)\n\t}\n\treturn 0\n}\n", ""},
 		{"bare set narrows the literal", "error A\n\nF[E](x: &E) {\n\tif E is E | A {\n\t\tf := fn(y: &E) {\n\t\t\tz: &(E | A) = y\n\t\t\t_ = z\n\t\t}\n\t\tf(x)\n\t}\n}\n", ""},
 	})
+}
+
+// TestLiteralNarrowingFacts: an unbounded T is linear, not Send and not
+// Share; narrowsTo keeps a narrowing of T to T, or to a type naming T,
+// out of a literal's Env, whose facts would follow it, and lets one to
+// another parameter or a plain type through.
+func TestLiteralNarrowingFacts(t *testing.T) {
+	t.Parallel()
+	h := newHand(t)
+	gen := []types.GenericParam{{Name: h.in.Intern("T")}, {Name: h.in.Intern("U")}}
+	p0, p1 := h.tab.Param(0), h.tab.Param(1)
+	env := h.c.NewEnv(gen)
+	f := h.c.FactsIn(env, p0)
+	if f.Kind != types.Linear || f.Send || f.Share {
+		t.Fatalf("unbounded T: %+v", f)
+	}
+	for _, x := range []types.TypeID{p0, h.tab.Optional(p0)} {
+		if h.m.narrowsTo(nil, nil, env, 0, x) {
+			t.Errorf("T narrowed to %s", h.tab.TypeString(x, gen))
+		}
+	}
+	if !h.m.narrowsTo(nil, nil, env, 0, p1) || !h.m.narrowsTo(nil, nil, env, 0, types.Int) {
+		t.Errorf("T is U or T is int narrows nothing")
+	}
+	chain := env.Narrow(0, p1)
+	if h.m.narrowsTo(nil, nil, chain, 1, p1) {
+		t.Errorf("U is U narrowed")
+	}
 }
