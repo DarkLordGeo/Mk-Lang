@@ -122,6 +122,14 @@ func tapiYAML(text, arch string) (*machoExports, error) {
 		return nil, fmt.Errorf("the stub is built for %s, not %s", strings.Join(have, ", "), target)
 	}
 	seen := map[*tapiDoc]bool{}
+	missing := ""
+	reexport := func(lib string, visit func(*tapiDoc)) {
+		if r := byName[lib]; r != nil {
+			visit(r)
+		} else if missing == "" {
+			missing = lib
+		}
+	}
 	var visit func(d *tapiDoc)
 	visit = func(d *tapiDoc) {
 		if seen[d] {
@@ -148,9 +156,7 @@ func tapiYAML(text, arch string) (*machoExports, error) {
 				// Version 1 to 3 list the re-exported libraries in an export
 				// entry, version 4 in reexported-libraries.
 				for _, lib := range it.list["re-exports"] {
-					if r := byName[lib]; r != nil {
-						visit(r)
-					}
+					reexport(lib, visit)
 				}
 			}
 		}
@@ -159,13 +165,14 @@ func tapiYAML(text, arch string) (*machoExports, error) {
 				continue
 			}
 			for _, lib := range it.list["libraries"] {
-				if r := byName[lib]; r != nil {
-					visit(r)
-				}
+				reexport(lib, visit)
 			}
 		}
 	}
 	visit(main)
+	if missing != "" {
+		return nil, reexportFault(missing)
+	}
 	return out, nil
 }
 
@@ -451,6 +458,7 @@ func tapiJSON(raw []byte, target string) (*machoExports, error) {
 		return nil, errors.New("the stub names no install name")
 	}
 	seen := map[*tapiV5Lib]bool{}
+	missing := ""
 	var visit func(l *tapiV5Lib)
 	visit = func(l *tapiV5Lib) {
 		if seen[l] {
@@ -486,16 +494,31 @@ func tapiJSON(raw []byte, target string) (*machoExports, error) {
 				continue
 			}
 			for _, name := range rl.Names {
+				found := false
 				for i := range f.Libraries {
 					if f.Libraries[i].install(target) == name {
+						found = true
 						visit(&f.Libraries[i])
 					}
+				}
+				if !found && missing == "" {
+					missing = name
 				}
 			}
 		}
 	}
 	visit(f.Main)
+	if missing != "" {
+		return nil, reexportFault(missing)
+	}
 	return out, nil
+}
+
+// reexportFault is the error of a library that re-exports one its file
+// does not hold: ld64.lld reads every re-exported library, and mk reads no
+// SDK to find it in.
+func reexportFault(install string) error {
+	return fmt.Errorf("it re-exports %s, which ld64.lld must read and the file does not hold: inline that library's document in the stub, or link it apart", install)
 }
 
 // machoCPU is debug/macho's CPU of an ld64 architecture.
@@ -518,8 +541,24 @@ func machoCPUName(c macho.Cpu) string {
 	return c.String()
 }
 
-// lcIDDylib is the load command that holds a dylib's own install name.
-const lcIDDylib = 0xd
+// lcIDDylib is the load command that holds a dylib's own install name,
+// lcReexportDylib one that names a library the dylib re-exports.
+const (
+	lcIDDylib       = 0xd
+	lcReexportDylib = 0x8000001f
+)
+
+// loadName is the name a dylib load command b holds at offset off.
+func loadName(b []byte, off uint32) string {
+	if off < 24 || int(off) >= len(b) {
+		return ""
+	}
+	name := b[off:]
+	if i := bytes.IndexByte(name, 0); i >= 0 {
+		name = name[:i]
+	}
+	return string(name)
+}
 
 // dylibExports reads a Mach-O dylib, thin or universal, for arch: its
 // install name (LC_ID_DYLIB) and its defined external symbols, a function
@@ -553,18 +592,13 @@ func dylibExports(raw []byte, arch string) (*machoExports, error) {
 	out := &machoExports{funcs: map[string]bool{}, data: map[string]bool{}}
 	for _, l := range f.Loads {
 		b := l.Raw()
+		if len(b) >= 24 && f.ByteOrder.Uint32(b) == lcReexportDylib {
+			return nil, reexportFault(loadName(b, f.ByteOrder.Uint32(b[8:])))
+		}
 		if len(b) < 24 || f.ByteOrder.Uint32(b) != lcIDDylib {
 			continue
 		}
-		off := f.ByteOrder.Uint32(b[8:])
-		if off < 24 || int(off) >= len(b) {
-			return nil, errors.New("a malformed LC_ID_DYLIB")
-		}
-		name := b[off:]
-		if i := bytes.IndexByte(name, 0); i >= 0 {
-			name = name[:i]
-		}
-		out.install = string(name)
+		out.install = loadName(b, f.ByteOrder.Uint32(b[8:]))
 	}
 	if out.install == "" {
 		return nil, errors.New("the dylib has no install name (LC_ID_DYLIB)")

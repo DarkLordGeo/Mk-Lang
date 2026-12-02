@@ -161,6 +161,7 @@ func TestMacOSLinkValidate(t *testing.T) {
 		"sdk/armonly.tbd":    strings.Replace(machoTBD("/usr/lib/libmkarm.dylib", "_MkArm"), "targets:         [ x86_64-macos, x86_64-maccatalyst, arm64-macos,\n                   arm64-maccatalyst ]", "targets:         [ arm64-macos ]", 1),
 		"sdk/bad.tbd":        "--- !tapi-tbd\ntbd-version: 4\ntargets: [ arm64-macos\n",
 		"sdk/noinstall.tbd":  "--- !tapi-tbd\ntbd-version:     4\ntargets:         [ arm64-macos ]\n...\n",
+		"sdk/reexgone.tbd":   strings.Replace(umbrellaTBD, "install-name:    '/usr/lib/system/libmkinner.dylib'", "install-name:    '/usr/lib/system/libmkother.dylib'", 1),
 		"lib/fake.dylib":     "not a Mach-O file",
 		"lib/x.def":          "MkX\n",
 		"lib/libmkx.a":       "!<arch>\n",
@@ -188,6 +189,7 @@ func TestMacOSLinkValidate(t *testing.T) {
 		{"dynamic arch missing", linkLit("libmkarm.dylib", "dynamic", "sdk/armonly.tbd", x), "links[0].path"},
 		{"dynamic malformed", linkLit("libmkbad.dylib", "dynamic", "sdk/bad.tbd", a), "links[0].path"},
 		{"dynamic no install name", linkLit("libmkbad.dylib", "dynamic", "sdk/noinstall.tbd", a), "links[0].path"},
+		{"dynamic re-export not held", linkLit("libmkumb.dylib", "dynamic", "sdk/reexgone.tbd", a), "links[0].path"},
 		{"dynamic not Mach-O", linkLit("libfake.dylib", "dynamic", "lib/fake.dylib", a), "links[0].path"},
 		{"dynamic missing", linkLit("libnone.dylib", "dynamic", "sdk/none.tbd", a), "links[0].path"},
 		{"static no path", linkLit("mkx", "static", "", a), "links[0].path"},
@@ -314,11 +316,12 @@ func loadDylibs(t *testing.T, f *macho.File) (names []string, versions []uint32)
 // libmkumb and @executable_path/libmkfoo.dylib, in that order, imports the
 // three functions from them, defines MkTwice and strlen itself, has LC_MAIN
 // (and LC_CODE_SIGNATURE on arm64), has libmkfoo.dylib copied beside it,
-// and a second build from another cache gives the same bytes.
+// and a second build of a copy of the package, from another cache, gives\n// the same bytes.
 func TestMacOSLinkBuild(t *testing.T) {
 	t.Parallel()
 	tools := needTools(t)
-	root := writeTree(t, macosLinkFiles(t, tools))
+	files := macosLinkFiles(t, tools)
+	root, copyRoot := writeTree(t, files), writeTree(t, files)
 	for _, tg := range macosTargets {
 		for _, prof := range []types.Profile{types.Dev, types.Release} {
 			t.Run(tg.Name+"/"+prof.String(), func(t *testing.T) {
@@ -378,7 +381,7 @@ func TestMacOSLinkBuild(t *testing.T) {
 				if src, _ := os.ReadFile(filepath.Join(root, "lib", tg.Name, "libmkfoo.dylib")); !bytes.Equal(copied, src) {
 					t.Errorf("the copy of libmkfoo.dylib differs from the link's file")
 				}
-				again, _, r2 := macosBuild(t, root, tg, prof, filepath.Join(t.TempDir(), "cache2"))
+				again, _, r2 := macosBuild(t, copyRoot, tg, prof, filepath.Join(t.TempDir(), "cache2"))
 				if again == "" {
 					t.Fatalf("second build:\n%s", r2.Report.Text(r2.Sources))
 				}
