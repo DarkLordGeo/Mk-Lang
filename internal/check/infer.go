@@ -2,13 +2,16 @@
 // inferred from the arguments and the expected type.
 //
 // What: infer, the state of one call, construction or generic fn value, with
-// arg, argOrLater and lateArgs, unify and unifyConst, poison, finish and
-// final.
+// arg, argOrLater and lateArgs, unify, sameSets and unifyConst, poison,
+// recheck, finish and final.
 //
 // How: each generic parameter not written in brackets is a variable;
-// arguments are unified structurally left to right, untyped literals last,
-// then the expected type. A variable left unbound is E0711; bounds are
-// judged after inference, and the instance is recorded in Body.Generic.
+// arguments are unified structurally left to right, error sets inside a
+// type included; untyped literals, and arguments open only through an
+// unbound error-set parameter, come last, after the expected type. A variable
+// left unbound is E0711; each unified argument is judged against its final
+// parameter type, bounds are judged after inference, and the instance is
+// recorded in Body.Generic.
 
 package check
 
@@ -45,8 +48,17 @@ type infer struct {
 	badExplicit bool
 	self        types.TypeID
 	// later are untyped-literal arguments whose parameter type was open when
-	// reached; they are checked after the call's expected type (lateArgs).
+	// reached, and arguments whose parameter type was open only through an
+	// unbound error-set parameter; they are checked after the call's
+	// expected type (lateArgs).
 	later []lateArg
+	// argSets is set while unify judges an argument: recheck judges every
+	// unified argument again, so sameSets may accept a set still missing
+	// members.
+	argSets bool
+	// unified are the arguments checked against an open parameter type and
+	// unified with it; finish judges each against its final type (recheck).
+	unified []unifiedArg
 	// pending are const arguments written in brackets whose generic's type
 	// was open when read (explicitArgs, judgePending).
 	pending []pendingConst
@@ -122,7 +134,8 @@ func (in *infer) poisonUnbound() {
 
 // at is callee type p with the bindings so far; variables stay. Error-set
 // parameters still unbound are dropped from the sets (lenient), which is
-// why unify does not compare error sets.
+// why unify accepts a set missing members while a slot is unbound
+// (sameSets) and recheck compares the final ones.
 func (in *infer) at(p types.TypeID) types.TypeID {
 	s := substituter{c: in.u.c, args: in.binds, self: in.self, lenient: true}
 	return s.typ(p)
@@ -142,8 +155,11 @@ func (in *infer) open(t types.TypeID) bool {
 // literal, negated or not, `none`, `[]`) for a parameter type still open is
 // deferred until the call's expected type has been unified (lateArgs), so
 // that `var c: Cell[i32] = Cell.New(0)` binds T to i32 as the literal adapts.
+// An argument whose parameter type is open only through an unbound
+// error-set parameter (`f: fn(int): E!int` before E's argument) is deferred
+// too, so that it is checked against the set E is bound to.
 func (in *infer) argOrLater(e ast.Expr, p types.TypeID) {
-	if in.open(in.at(p)) && in.u.untypedLit(e) {
+	if w := in.at(p); in.open(w) && in.u.untypedLit(e) || !in.open(w) && in.setsOpen(p) {
 		in.later = append(in.later, lateArg{e, p})
 		return
 	}
@@ -153,7 +169,7 @@ func (in *infer) argOrLater(e ast.Expr, p types.TypeID) {
 // lateArgs checks the deferred arguments, in order.
 func (in *infer) lateArgs() {
 	for _, l := range in.later {
-		if in.open(in.at(l.p)) && !in.u.numericLit(l.e) {
+		if in.u.untypedLit(l.e) && !in.u.numericLit(l.e) && in.openDecl(l.p) {
 			// `none` or `[]` with nothing to bind T: the callee's E0711 is
 			// the one diagnostic, so the literal adds none.
 			in.u.expr(l.e, types.Poison)
@@ -197,74 +213,67 @@ func (u *unit) untypedLit(e ast.Expr) bool {
 
 // arg checks argument e against callee parameter type p: with the
 // substituted type as the expectation when it is closed, else on its own
-// and unified. A failed unification is E0301 at the argument.
+// and unified. A type whose error sets name an unbound error-set parameter
+// is open: at drops the parameter from them. A failed unification is E0301
+// at the argument; a unified argument is judged again by recheck.
 func (in *infer) arg(e ast.Expr, p types.TypeID) types.TypeID {
 	u := in.u
 	w := in.at(p)
 	var t types.TypeID
-	if !in.open(w) {
+	if !in.open(w) && !in.setsOpen(p) {
 		t = u.expr(e, w)
 	} else {
 		t = u.expr(e, types.NoType)
-		if !in.unify(w, t) {
+		if t == types.Poison {
+			in.poisonSets(p)
+		}
+		in.argSets = true
+		ok := in.unify(w, t)
+		in.argSets = false
+		if !ok {
 			u.mismatchExpr(e, w, t)
-		} else if wt, tt := u.tab.Get(w), u.tab.Get(t); wt.Kind == types.KFn && tt.Kind == types.KFn {
-			// Flows are compared before substitution: the declared
-			// type's flows, which binding its parameters does not change.
-			u.fnFlowsCovered(e, w, t)
 		} else {
-			in.errorSetsAfterUnify(e, in.at(p), t)
+			if wt, tt := u.tab.Get(w), u.tab.Get(t); wt.Kind == types.KFn && tt.Kind == types.KFn {
+				// Flows are compared before substitution: the declared
+				// type's flows, which binding its parameters does not
+				// change.
+				u.fnFlowsCovered(e, w, t)
+			}
+			in.unified = append(in.unified, unifiedArg{e, p, t})
 		}
 	}
 	u.scopeEscapes(e, t) // E1003: a Scope passed or stored by value
 	return t
 }
 
-// errorSetsAfterUnify compares the error sets unify skipped: an argument of
-// type E!T or an error set, met by a parameter that the unification closed to
-// E'!T or a set E', widens when E is within E' (AdjWiden) and is E0301
-// otherwise. A parameter set that names an error-set parameter is still open
-// and is not judged.
-func (in *infer) errorSetsAfterUnify(e ast.Expr, w, t types.TypeID) {
-	u := in.u
-	if w == t || in.open(w) || !u.closedSets(w) {
-		return
-	}
-	wt, tt := u.tab.Get(w), u.tab.Get(t)
-	switch {
-	case wt.Kind == types.KErrorUnion && tt.Kind == types.KErrorUnion && wt.Elem == tt.Elem:
-	case wt.Kind == types.KErrorSet && tt.Kind == types.KErrorSet:
-	default:
-		return
-	}
-	if u.widens(w, t) {
-		*u.b.adjust(e.ID()) = Adjust{Kind: AdjWiden, To: w}
-		return
-	}
-	u.mismatch(e.Span(), w, t)
-}
-
-// closedSets reports whether the outer error set of t (an E!T or an error
-// set) names no error-set parameter.
-func (u *unit) closedSets(t types.TypeID) bool {
-	ty := u.tab.Get(t)
-	if ty.Kind != types.KErrorUnion && ty.Kind != types.KErrorSet {
-		return false
-	}
-	for _, m := range u.tab.Members(ty.Errors) {
-		if m.IsParam {
-			return false
-		}
-	}
-	return true
-}
-
 // unify binds the variables of w (a callee type with bindings applied)
 // structurally against t, a type of the caller that has none: Named with
 // equal items unify their arguments, references and other wrappers their
-// elements, fn types position by position. Poison and never unify with
-// anything. Error sets are not compared (error-set widening decides them).
+// elements, fn types position by position, their error sets included.
+// Poison and never unify with anything. The outer error set of w, when w
+// is an E!T or an error set, is not compared: an argument or result there
+// widens, which recheck judges once every argument is bound. Every error
+// set inside w (a fn type's, a nested E!T's or set's, a generic
+// argument's) must be t's (sameSets).
 func (in *infer) unify(w, t types.TypeID) bool {
+	return in.unifyAt(w, t, false)
+}
+
+// sameSets reports whether error set w of the callee type, as bound so far,
+// can be error set t at a position where no widening applies. An error-set
+// parameter not yet bound when at substituted w is missing from it, though
+// unify may bind it since (`fn(E): E!void`), so a w within t is accepted
+// for an argument (argSets), which recheck judges against its final type,
+// and elsewhere while a slot is unbound.
+func (in *infer) sameSets(w, t types.ErrorSetID) bool {
+	if w == t {
+		return true
+	}
+	return in.u.tab.Subset(w, t) && (in.argSets || in.firstUnbound() >= 0)
+}
+
+// unifyAt is unify; nested is set below the outermost type.
+func (in *infer) unifyAt(w, t types.TypeID, nested bool) bool {
 	if t == types.Poison {
 		in.poison(w)
 		return true
@@ -287,19 +296,19 @@ func (in *infer) unify(w, t types.TypeID) bool {
 	}
 	switch wt.Kind {
 	case types.KRef, types.KMut, types.KSlice, types.KMutSlice, types.KRawPtr, types.KOptional:
-		return in.unify(wt.Elem, tt.Elem)
+		return in.unifyAt(wt.Elem, tt.Elem, true)
 	case types.KArray:
-		return in.unifyConst(wt.Len, tt.Len) && in.unify(wt.Elem, tt.Elem)
+		return in.unifyConst(wt.Len, tt.Len) && in.unifyAt(wt.Elem, tt.Elem, true)
 	case types.KErrorUnion:
-		return in.unify(wt.Elem, tt.Elem)
+		return in.unifyAt(wt.Elem, tt.Elem, true) && (!nested || in.sameSets(wt.Errors, tt.Errors))
 	case types.KErrorSet:
-		return true
+		return !nested || in.sameSets(wt.Errors, tt.Errors)
 	case types.KRecord:
 		if len(wt.Fields) != len(tt.Fields) {
 			return false
 		}
 		for i, f := range wt.Fields {
-			if f.Name != tt.Fields[i].Name || !in.unify(f.Type, tt.Fields[i].Type) {
+			if f.Name != tt.Fields[i].Name || !in.unifyAt(f.Type, tt.Fields[i].Type, true) {
 				return false
 			}
 		}
@@ -317,7 +326,7 @@ func (in *infer) unify(w, t types.TypeID) bool {
 				if !in.unifyConst(a.Const, b.Const) {
 					return false
 				}
-			case !in.unify(a.Type, b.Type):
+			case !in.unifyAt(a.Type, b.Type, true):
 				return false
 			}
 		}
@@ -329,13 +338,50 @@ func (in *infer) unify(w, t types.TypeID) bool {
 		for i, p := range wt.Fn.Params {
 			// A parameter's into is a flow, compared after unification
 			// (arg's fnFlowsCovered), not a shape.
-			if !in.unify(p.Type, tt.Fn.Params[i].Type) {
+			if !in.unifyAt(p.Type, tt.Fn.Params[i].Type, true) {
 				return false
 			}
 		}
-		return in.unify(wt.Fn.Result, tt.Fn.Result)
+		// The error set last, once the parameters and the result have
+		// bound what they can: a fn value is called with its own error
+		// union, so no widening applies.
+		return in.unifyAt(wt.Fn.Result, tt.Fn.Result, true) && in.sameSets(wt.Fn.Errors, tt.Fn.Errors)
 	}
 	return false
+}
+
+// unifiedArg is one argument unify accepted against an open parameter type.
+type unifiedArg struct {
+	e ast.Expr
+	p types.TypeID
+	t types.TypeID
+}
+
+// recheck judges each unified argument against its parameter type with
+// every argument bound, as an argument of a closed parameter type is
+// judged: equal types; a fn value whose type differs only in flows (judged
+// at the argument, fnFlowsCovered); an E!T or an error set within the
+// parameter's outer set widens (AdjWiden). Anything else, a difference
+// unify could not see yet (an error set it deferred), is E0301 at the
+// argument.
+func (in *infer) recheck() {
+	u := in.u
+	for _, a := range in.unified {
+		w := in.final(a.p)
+		if a.t == types.NoType || u.assignable(w, a.t) {
+			continue
+		}
+		wt, tt := u.tab.Get(w), u.tab.Get(a.t)
+		if wt.Kind == types.KFn && tt.Kind == types.KFn && types.SameFnShape(wt.Fn, tt.Fn) {
+			continue
+		}
+		if u.widens(w, a.t) {
+			*u.b.adjust(a.e.ID()) = Adjust{Kind: AdjWiden, To: w}
+			continue
+		}
+		u.mismatchExpr(a.e, w, a.t)
+	}
+	in.unified = nil
 }
 
 // poison marks every slot w mentions, at any depth, as met by a Poison
@@ -426,6 +472,7 @@ func (in *infer) finish(name source.Span, at source.Span) (inst uint32, ok bool)
 		in.bound[i] = true
 	}
 	if ok {
+		in.recheck()
 		for i, g := range in.gens {
 			if g.Const || in.binds[i].Type == types.Poison || i < len(in.checked) && in.checked[i] {
 				continue

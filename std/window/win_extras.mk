@@ -2,7 +2,7 @@
 // pointer/touch IDs and monitor DPI/refresh metrics alongside core input.
 // What: shared UTF-8/UTF-16/IME payload helpers plus Win32 IME, clipboard,
 // WM_POINTER/WM_TOUCH and monitor RPC handlers.
-// How: EmitImeBytes clones UTF-8 payloads into the window Heap and frees on
+// How: EmitImeBytes clones UTF-8 payloads into the process heap and frees on
 // ring drop; Win32 handlers translate IMM32, CF_UNICODETEXT, GetPointerInfo/
 // GetTouchInputInfo and MonitorFromWindow/EnumDisplaySettingsW on the thread.
 
@@ -10,12 +10,13 @@ import c.windows
 import std.core
 import std.mem
 import std.raw
+import std.rt
 
 // EmitImeBytes allocates a heap copy of utf8 and pushes an IME RawEvent.
 EmitImeBytes(r: *WindowRec, at_nanos: i64, tag: u8, utf8: []u8, cstart: int, cend: int) {
     n := utf8.Len()
     unsafe "r is a live WindowRec owned by the active window thread" {
-        h := (*r).heap
+        h := rt.ProcessHeap()
         var p0: u64 = 0
         if n > 0 {
             buf := h.Alloc().Bytes(n, 1)
@@ -313,7 +314,7 @@ EmitWinImmField(r: *WindowRec, himc: windows.Himc, at_nanos: i64, gcs: u32, tag:
             }
             return
         }
-        h := (*r).heap
+        h := rt.ProcessHeap()
         wptr := h.Alloc().Bytes(units * 2, AlignOf[u16]())
         if raw.IsNull(wptr) {
             return
@@ -520,7 +521,7 @@ HandleWinTouchMsg(r: *WindowRec, hwnd: windows.Hwnd, at_nanos: i64, wp: windows.
     }
     unsafe "lp is HTOUCHINPUT for count TOUCHINPUT entries on the Win32 thread" {
         htouch := raw.FromAddr[windows.HtouchinputStruct](Trunc[uint](lp))
-        h := (*r).heap
+        h := rt.ProcessHeap()
         sz := count * SizeOf[windows.Touchinput]()
         buf := h.Alloc().Bytes(sz, AlignOf[windows.Touchinput]())
         if raw.IsNull(buf) {
@@ -609,7 +610,7 @@ ExecuteWinClipboardGet(r: *WindowRec, p: *RpcPacket, hwnd: windows.Hwnd) {
             (*p).out_len = 0
             return
         }
-        out_p := (*p).heap.Alloc().Bytes(u8_len, 1)
+        out_p := rt.ProcessHeap().Alloc().Bytes(u8_len, 1)
         if raw.IsNull(out_p) {
             (*p).err_kind = RpcErrOutOfMemory
             return

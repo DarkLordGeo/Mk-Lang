@@ -159,12 +159,9 @@ func (r *run) typeFnError(m *eval.Machine, c *eval.Call) *types.EvalError {
 		m.SetOptHandle(c.Result, false, 0)
 		return nil
 	}
-	var errType types.TypeID
-	if ms := r.c.Types.Members(fn.Errors); len(ms) == 1 && !ms[0].IsParam {
-		errType = r.c.Types.Named(ms[0].Item, nil)
-	} else {
-		errType = r.c.Types.ErrorSetType(fn.Errors)
-	}
+	// The error set's own type, as a field of that error is typed (one
+	// error is the set of that one error), so Type.Same compares them.
+	errType := r.c.Types.ErrorSetType(fn.Errors)
 	if err := r.checked(errType, "Type.FnError"); err != nil {
 		return err
 	}

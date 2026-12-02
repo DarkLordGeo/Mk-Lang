@@ -320,3 +320,114 @@ also-replace ) || false && c.w.fnResultSupplied(c.body.OperandType(t.Callee.Valu
 note (with M-D756-gen-sfn's rule cut too: Run's `return p` holds mk(&n)'s T, E0602) the writable-by-type condition judged on a type that still mentions a parameter (Two2[T]) keeps a generic local split across a whole shared borrow; the instance T = Slot holds a Cell inline, and the clause-free Rot moves field a's loan into field b's Cell under R11's first-level exemption
 witness SK2-G09-generic-rot-k.mk
 end
+
+mutant M-PFC-value-hook
+rule R9
+class R
+file internal/check/expr.go
+anchor \tu.pendingFnValue(e, want, t)\n
+replace \t_ = want\n
+also-file internal/check/pendingfnvalues.go
+also-anchor \t\t\tu.convertItemRead(e)\n
+also-replace \t\t\t_ = e\n
+note E0608 for a flow-pending module-private function that becomes a fn value of its own type or of an equal one: without the conversion the value's type, which declares no flow, judges every call through it, so the function's inferred returns and stores are lost. The checked expression records the conversion, and the walk at the end of the unit is the second net for a read of the function no expression recorded; without both the value goes unjudged
+witness PFC-array.mk PFC-some.mk PFC-if.mk PFC-match.mk PFC-field.mk PFC-field-assign.mk PFC-var.mk PFC-arg.mk PFC-typed.mk PFC-identity.mk PFC-generic-local.mk PFC-record.mk PFC-record-destructure.mk PFC-fnlit-body.mk PFC-generic-body.mk PFC-nested-array.mk PFC-elem-assign.mk PFC-some-nested.mk PFC-other-file PFC-global-own.mk PFC-const-own.mk PFC-result-own.mk PFC-generic-field.mk
+end
+
+mutant M-PFC-item-reads
+rule R9
+class R
+file internal/check/pendingfnvalues.go
+anchor \t\t\tu.convertItemRead(e)\n
+replace \t\t\t_ = e\n
+note E0608 for a read of a flow-pending module-private function that no checked expression records (the operand of a conversion or of `&`, checked with no expected type): the converted value, or the copy made through the reference, has the function's own fn type, which declares no flow, so a call through it loses the function's inferred returns and stores
+witness PFC-conv-alias.mk PFC-conv-alias-local.mk PFC-conv-alias-some.mk PFC-conv-callee.mk PFC-addr-deref.mk PFC-addr-deref-local.mk PFC-addr-generic.mk PFC-conv-fnlit.mk PFC-conv-global.mk
+end
+
+mutant M-PFC-capture
+rule R9
+class R
+file internal/check/pendingfnvalues.go
+anchor \t\t\tif src.Kind == UseLocal {\n\t\t\t\tu.convertExactLocal(src.Local, nil)\n
+replace \t\t\tif false && src.Kind == UseLocal {\n\t\t\t\tu.convertExactLocal(src.Local, nil)\n
+note E0608 for an exact local read through a capturing literal's environment: inside the literal a call through the capture is judged by its type, which declares no flow
+witness PFC-capture.mk
+end
+
+mutant M-PFC-exact-reads
+rule R9
+class R
+file internal/check/pendingfnvalues.go
+anchor \t\t\tu.convertExactLocal(use.Local, id)\n
+replace \t\t\t_ = id\n
+note E0608 for a read of an exact local that no checked expression records (the operand of `&`): a copy made through the reference is called by its type, which declares no flow
+witness PFC-ref-local.mk PFC-conv-local.mk
+end
+
+mutant M-PFC-exact-generic
+rule R9
+class R
+file internal/check/privateflows.go
+anchor \t\tif len(ref.args) > 0 {\n\t\t\treturn\n\t\t}\n
+replace \t\t_ = ref\n
+note a binding of a generic instance taken as exact: borrow resolves no call through a local bound to an instance, so the call is judged by the instance's type, which declares no flow, while the binding was judged only as representable
+witness PFC-generic-local.mk
+end
+
+mutant M-PFC-local-reads
+rule R9
+class R
+file internal/check/expr.go
+anchor \tu.pendingFnValue(e, want, t)\n
+replace \t_ = want\n
+also-file internal/check/pendingfnvalues.go
+also-anchor \t\t\tu.convertExactLocal(use.Local, id)\n
+also-replace \t\t\t_ = id\n
+note E0608 for a read of an exact local stored as a value (an array element): the read is checked as an expression, and the walk at the end of the unit is the second net for it; without both the stored copy is called by its type, which declares no flow
+witness PFC-array-local.mk
+end
+
+# Inferred result rows: every field row covers every return exit.
+
+mutant M-A5-ret-whole-into-fields
+rule R9
+class R
+file internal/borrow/returnrows.go
+anchor \t\tif !c.inferSum.Returns[i].Whole {\n\t\t\tc.inferSum.Returns[i].Union(pair)\n
+replace \t\tif false && !c.inferSum.Returns[i].Whole {\n\t\t\tc.inferSum.Returns[i].Union(pair)\n
+note a whole return exit's origins reach the whole result row only, not the field rows an earlier split exit made; a caller reads a field's row in place of the whole one, so the field loses the loans the whole exit returns (`return *s`). RETW-whole-then-split.mk has its whole exit first, before any field row exists: M-A5-ret-seed-fields flips it
+witness RETW-split-then-whole.mk RETW-caller-block.mk RETW-field-access.mk RETW-match.mk RETW-record.mk RETW-optional.mk RETW-generic.mk RETW-method.mk RETW-error-union.mk
+end
+
+mutant M-A5-ret-seed-fields
+rule R9
+class R
+file internal/borrow/returnrows.go
+anchor \tif !c.fieldReturnRows() {\n
+replace \tif false && !c.fieldReturnRows() {\n
+note the field rows the first split exit makes do not start from what the whole exits before it return; a caller reads a field's row in place of the whole one and loses those loans. Only a whole exit before every split one needs the seed; the other RETW witnesses have their split exit first (M-A5-ret-whole-into-fields)
+witness RETW-whole-then-split.mk
+end
+
+# A shared whole borrow of a type writable by type makes a split local whole,
+# and a field store keeps it whole while that borrow may live.
+
+mutant M-A5-shared-store-reach
+rule R7
+class R
+file internal/borrow/sharedwhole.go
+anchor \treturn m, false\n
+replace \treturn nil, false\n
+note while a shared loan on the whole of a local with a Cell inline is held, a store into one field through a field loan lands in that field alone; a callee given the whole loan moves it into another field unseen
+witness SWB-cell-held.mk SWB-cell-method.mk SWB-cell-fnvalue.mk SWB-cell-fieldref-first.mk SWB-cell-record.mk SWB-cell-nested.mk SWB-cell-returned-self.mk SWB-cell-dead-then-live.mk SWB-cell-compatible-live.mk SWB-cell-many-loans.mk
+end
+
+mutant M-A5-shared-held
+rule R7
+class R
+file internal/borrow/sharedwhole.go
+anchor \t\t\tif c.sets.has(c.held(st, h), uint32(l)) {\n\t\t\t\treturn true\n
+replace \t\t\tif c.sets.has(c.held(st, h), uint32(l)) {\n\t\t\t\treturn false\n
+note a shared loan on the whole of a local that some root holds does not count as held: a store into one field lands in that field alone while the whole loan lives, and a callee given it moves the loan into another field unseen
+witness SWB-cell-held.mk SWB-cell-method.mk SWB-cell-fnvalue.mk SWB-cell-fieldref-first.mk SWB-cell-record.mk SWB-cell-nested.mk SWB-cell-returned-self.mk SWB-cell-dead-then-live.mk SWB-cell-compatible-live.mk SWB-cell-many-loans.mk
+end

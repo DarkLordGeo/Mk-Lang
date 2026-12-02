@@ -4,7 +4,10 @@
 // CloseRequested, Held, SetTitle, SetSize, SetFullscreen, SetCursor,
 // SetCursorMode, Show, SetImeRect, GetClipboard, SetClipboard, MonitorInfo).
 // How: Cell[uint] holds the WindowRec address so Window stays Send and not
-// Share; native operations delegate to the platform window thread on supported targets.
+// Share; native operations delegate to the platform window thread on supported
+// targets. Everything the window thread may free after Close returns comes from
+// the process heap, and Poll and Next borrow the window exclusively, so an
+// Event's IME text lives until the next Poll, Next or Close.
 
 import std.atomic
 import std.core
@@ -12,9 +15,8 @@ import std.raw
 import std.time
 
 /// A window. Linear: end it with Close. Send, not Share: one task reads its
-/// events.
-export linear view struct Window {
-    heap: &Heap
+/// events. It borrows nothing.
+export linear struct Window {
     rec: Cell[uint]
 }
 
@@ -22,19 +24,20 @@ export linear view struct Window {
 /// Errors: Unsupported without window support, Os(code), OutOfMemory, Canceled
 /// (repeatable: a window made meanwhile is destroyed by the thread).
 /// Suspends until the thread answers. Allocates the event ring
-/// (events × 32 bytes) and the shared record from heap.
-export Open(heap: &Heap, io: Io, o: WindowOptions): Error!Window from heap {
+/// (events × 32 bytes) and the shared record from the process heap, which
+/// the window thread frees once it and the last Surface are done.
+export Open(io: Io, o: WindowOptions): Error!Window {
     if !WindowSupported() || !core.IsNative(io) {
         fail Unsupported
     }
-    return try OpenWindow(heap, io, o)
+    return try OpenWindow(io, o)
 }
 
 /// Asks the window thread to destroy the window; the ring and record go
 /// once the thread and the last swapchain on it are done. Never waits,
 /// never fails. O(1).
 export Window.Close(self) {
-    Window(heap: _, rec: cell) := self
+    Window(rec: cell) := self
     if !WindowSupported() {
         return
     }
@@ -54,8 +57,11 @@ export Window.Close(self) {
     ReleaseWindowRecRef(addr)
 }
 
-/// The next queued event, or none. O(1); allocates nothing.
-export Window.Poll(&self): ?Event from self {
+/// The next queued event, or none. The Event borrows the window
+/// exclusively: an ImePreedit or ImeCommit text stays valid until the next
+/// Poll, Next or Close, which the borrow rules out while the Event lives.
+/// O(1); frees the previous IME text, allocates nothing.
+export Window.Poll(mut self): ?Event from self {
     addr := self.rec.Load()
     if addr == 0 || !WindowSupported() {
         return none
@@ -72,9 +78,10 @@ export Window.Poll(&self): ?Event from self {
     return none
 }
 
-/// Waits for the next event. Errors: Closed, Canceled (repeatable: nothing
-/// taken). Suspends on a Waker.
-export Window.Next(&self, io: Io): Error!Event from self {
+/// Waits for the next event; the Event borrows the window as Poll's does.
+/// Errors: Closed, Canceled (repeatable: nothing taken). Suspends on a
+/// Waker.
+export Window.Next(mut self, io: Io): Error!Event from self {
     if !WindowSupported() {
         fail Unsupported
     }
@@ -285,7 +292,7 @@ export Window.GetClipboard(&self, a: &Alloc, io: Io): Error!str from a {
     if addr == 0 {
         fail Closed
     }
-    pkt_addr := try NewRpcPacket(self.heap, addr, RpcGetClipboard, "")
+    pkt_addr := try NewRpcPacket(addr, RpcGetClipboard, "")
     try WaitRpcPacket(pkt_addr, io)
     defer ReleaseRpcPacket(pkt_addr)
     unsafe "pkt_addr holds completed clipboard UTF-8 buffer owned until ReleaseRpcPacket" {
@@ -319,7 +326,7 @@ export Window.SetClipboard(&self, io: Io, text: str): Error!void {
     if addr == 0 {
         fail Closed
     }
-    pkt_addr := try NewRpcPacket(self.heap, addr, RpcSetClipboard, text)
+    pkt_addr := try NewRpcPacket(addr, RpcSetClipboard, text)
     try WaitRpcPacket(pkt_addr, io)
     defer ReleaseRpcPacket(pkt_addr)
     unsafe "pkt_addr is completed until ReleaseRpcPacket" {
@@ -340,7 +347,7 @@ export Window.MonitorInfo(&self, io: Io): Error!MonitorInfo {
     if addr == 0 {
         fail Closed
     }
-    pkt_addr := try NewRpcPacket(self.heap, addr, RpcMonitorInfo, "")
+    pkt_addr := try NewRpcPacket(addr, RpcMonitorInfo, "")
     try WaitRpcPacket(pkt_addr, io)
     defer ReleaseRpcPacket(pkt_addr)
     unsafe "pkt_addr holds completed MonitorInfo until ReleaseRpcPacket" {

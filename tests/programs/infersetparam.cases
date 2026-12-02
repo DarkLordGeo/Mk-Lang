@@ -1,0 +1,5 @@
+# Generic calls and a construction whose fn-typed argument's error set is an
+# error-set parameter bound by another argument, run on values that succeed
+# and fail; both profiles, both targets.
+case ok
+stdout infersetparam.out

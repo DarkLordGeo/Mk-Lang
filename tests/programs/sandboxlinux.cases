@@ -1,0 +1,7 @@
+# kits/sandbox on a live Linux kernel. The parent runs the program twice under
+# MK_IO=epoll (the io_uring poller runs operations seccomp never sees): once
+# with the default carriers (threads, a filter installed with TSYNC, the
+# compute preset), once with MK_CARRIERS=1 (Landlock on a single thread).
+case ok
+target x86_64-linux
+stdout sandboxlinux.out

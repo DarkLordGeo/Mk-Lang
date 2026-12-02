@@ -149,12 +149,15 @@ type checker struct {
 	// while the flows are applied; flowSeen is, per root, the loans the
 	// report pass judged there through a flow; taskGrew is set when an
 	// applied flow grows a root, for the call rule's fixpoint.
-	taskFlows    []taskFlow
-	taskFlowAt   map[siteKey]int
-	taskFlowGrew bool
-	taskGrew     bool
-	flowVia      *taskFlow
-	flowDepth    int
+	taskFlows  []taskFlow
+	taskFlowAt map[siteKey]int
+	// boundaryFlowAt is taskFlowAt for the flows of an inferred callee's
+	// boundary writes (taskflowinfer.go).
+	boundaryFlowAt map[boundaryFlowSite]int
+	taskFlowGrew   bool
+	taskGrew       bool
+	flowVia        *taskFlow
+	flowDepth      int
 	// flowCall is the block of the call whose steps 3 and 4 run, plus
 	// one, else 0.
 	flowCall mir.BlockID

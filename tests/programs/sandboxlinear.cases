@@ -1,0 +1,5 @@
+# kits/sandbox's Windows handle owners are linear: WinJob and
+# WinRestrictedToken cannot be copied, dropped or closed twice.
+# Both profiles, both targets.
+case ok
+stdout sandboxlinear.out

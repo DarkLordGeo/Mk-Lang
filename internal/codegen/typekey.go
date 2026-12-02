@@ -37,10 +37,12 @@ const typeKeyIntrinsic = "std.dyn.erased.Key"
 //   - KArray: the element, then the length as a const argument;
 //   - KErrorUnion: the error set, then the ok type; KErrorSet: the set;
 //   - KRecord: the field count, then each field's name (string) and type;
-//   - KFn: the parameter count, each parameter's type and Into (uvarint),
-//     the result, the error set, the sources (count; each Param, Behind,
-//     and its path: count, each step's Field and Type), the stores (count;
-//     each From, Into) and the ends (count; each);
+//   - KFn: the parameter count, each parameter's type, Into (uvarint) and
+//     into targets (count; each Param and its path), the result, the error
+//     set, the flat sources (count; each Param, Behind, and its path: count,
+//     each step's Field and Type), the per-field clause (count; each Field
+//     and its sources, written as the flat ones), the stores (count; each
+//     From, Into and its path) and the ends (count; each);
 //   - KNamed: the item's stable key (types.Key.String, module-qualified),
 //     then the generic argument count and each argument.
 //
@@ -122,11 +124,11 @@ func (e *typeKeyEnc) fn(f *types.FnType) {
 	}
 	e.typ(f.Result)
 	e.errors(f.Errors)
-	e.h.Uvarint(uint64(len(f.Sources)))
-	for _, s := range f.Sources {
-		e.h.Uvarint(uint64(s.Param))
-		e.h.Bool(s.Behind)
-		e.fieldSteps(s.Path)
+	e.sources(f.Sources)
+	e.h.Uvarint(uint64(len(f.Fields)))
+	for _, fs := range f.Fields {
+		e.h.Uvarint(uint64(fs.Field))
+		e.sources(fs.Sources)
 	}
 	e.h.Uvarint(uint64(len(f.Stores)))
 	for _, s := range f.Stores {
@@ -137,6 +139,15 @@ func (e *typeKeyEnc) fn(f *types.FnType) {
 	e.h.Uvarint(uint64(len(f.Ends)))
 	for _, p := range f.Ends {
 		e.h.Uvarint(uint64(p))
+	}
+}
+
+func (e *typeKeyEnc) sources(ss []types.Source) {
+	e.h.Uvarint(uint64(len(ss)))
+	for _, s := range ss {
+		e.h.Uvarint(uint64(s.Param))
+		e.h.Bool(s.Behind)
+		e.fieldSteps(s.Path)
 	}
 }
 

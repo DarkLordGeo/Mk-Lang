@@ -244,8 +244,8 @@ func (fg *fnGen) floatFits(v llvm.Value, sr *repr, signed bool, upper float64) *
 
 // discriminant is RvDiscriminant (u64): an enum's tag, ptr != null (mapped to
 // empty/carrier discriminants) for a niche layout, the some byte of another
-// optional, or the code of E!T or an error-set value. The tag load carries
-// !noundef when non-niche.
+// optional, or the code of E!T or an error-set value, zero-extended to 64
+// bits from a narrower tag. The tag load carries !noundef when non-niche.
 func (fg *fnGen) discriminant(p mir.Place) llvm.Value {
 	g, m := fg.g, fg.g.m
 	a, t := fg.readAddr(p)
@@ -254,7 +254,9 @@ func (fg *fnGen) discriminant(p mir.Place) llvm.Value {
 	if r.kind == rScalar {
 		switch r.class {
 		case sTag, sBool:
-			return fg.cur.Cast(llvm.ZExt, fg.loadScalar(a, r, true), i64)
+			// A tag as wide as the discriminant (u64, i64, int, uint) is
+			// its own bit pattern; a narrower one zero-extends.
+			return fg.intTo(fg.loadScalar(a, r, true), false, i64)
 		case sRaw:
 			pv := fg.cur.Load(m.Ptr(), a.v, a.align, fg.aliasMD(a)...)
 			return fg.nicheDiscr(g.layout(t), pv)

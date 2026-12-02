@@ -4,7 +4,8 @@
 // (UnicodeData fields 12 and 13, at the UCD version std.text's tables come
 // from), into a new Text in an arena (layer 1); CaseMapped, CaseOf, PutScalar
 // and the generated CaseTable.
-// How: ASCII maps by arithmetic; other scalars by binary search over
+// How: ASCII maps by arithmetic; U+0080..U+07FF by i32 delta tables built
+// from CaseTable at compile time; other scalars by binary search over
 // CaseTable, generated from the UCD's UnicodeData.txt. A mapping can change a
 // scalar's encoded length (U+023A becomes U+2C65, 2 bytes to 3), so the text
 // is reserved at the input's length and grows only then.
@@ -27,11 +28,13 @@ const CaseAlternate: i32 = 0x110000
 // Fast L1 delta tables for 2-byte UTF-8 scalars U+0080..U+07FF (Latin-1,
 // Latin Extended, Greek, Cyrillic, Armenian, Hebrew, Arabic), built once at
 // compile time from CaseTable so they stay automatically in sync with UCD.
-const CaseFastLow: [1920]i16 = BuildCaseFast(false)
-const CaseFastUp: [1920]i16 = BuildCaseFast(true)
+// The deltas are i32: some leave the 2-byte range and exceed i16 (U+019B
+// uppercases to U+A7DC, +42561).
+const CaseFastLow: [1920]i32 = BuildCaseFast(false)
+const CaseFastUp: [1920]i32 = BuildCaseFast(true)
 
-BuildCaseFast(upper: bool): [1920]i16 {
-    var fast: [1920]i16 = [0; 1920]
+BuildCaseFast(upper: bool): [1920]i32 {
+    var fast: [1920]i32 = [0; 1920]
     tab := &CaseTable
     for k in 0..tab.Len() {
         r := tab[k]
@@ -55,7 +58,7 @@ BuildCaseFast(upper: bool): [1920]i16 {
                 target := r.lo + (((v - r.lo) & ~Trunc[u32](1)) | bit)
                 d = Trunc[i32](target) - Trunc[i32](v)
             }
-            fast[Trunc[int](v) - 0x80] = Trunc[i16](d)
+            fast[Trunc[int](v) - 0x80] = d
             v += 1
         }
     }
@@ -125,7 +128,7 @@ CaseMapped[const upper: bool](s: str, a: &Arena): OutOfMemory!str from a {
         }
         if c < 0xE0 {
             v := ((u32(c) & 0x1F) << 6) | (u32(b[i + 1]) & 0x3F)
-            mv := Trunc[u32](Trunc[i32](v) + i32(fast[Trunc[int](v) - 0x80]))
+            mv := Trunc[u32](Trunc[i32](v) + fast[Trunc[int](v) - 0x80])
             if mv < 0x800 {
                 if o + 2 > t.cap {
                     t.used = o

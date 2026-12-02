@@ -8225,6 +8225,14 @@ These types are in the prelude, so a generator module needs no import for them. 
 
 A `fn` type or a method whose result is an error union held as a value (`fn(&R): R` with `type R = Bad!int`, a function that cannot fail) has no spelling in generated code: a written `E!T` result is one that fails. `t.Name()`, a `Type` splice and `m.Signature()` of one stop the run with E0901 at the `gen` line, naming the type or method, and the line emits nothing.
 
+A spliced `fn` type keeps its flows: `from` (per field too), every `into` target and path, and `*q into p.f`. When the types decided that the result points behind a parameter (`fn(s: &Slot): &int`, which no `from` writes), the generated type writes no `from` and its types decide again. These `fn` types have no spelling and stop the run the same way:
+
+- one whose `into`, store or per-field `from` names a private field of another module's struct;
+- a generic instance's whose result the declaration's types decided points behind a parameter, as in `fn(s: &Cell[T]): &T`: the instance's types are not the ones that decided;
+- a generic instance's whose `from` names a parameter that holds no loans in the instance, which a written `from` drops, or a type of the line's own module for which the declaration view cannot tell (a struct with no field that holds loans may be a view).
+
+`f.Type()` of a field whose type the declaration view cannot give before the checker runs, such as a field typed with an error-set parameter of a generic in the line's own module, also stops the run with E0901.
+
 A generator reports bad input with `Fail`. This one refuses a type that is not a struct:
 
 ```mk
@@ -14324,13 +14332,13 @@ TextureView.Close(self, dev: mut Device)
 
 // std.window
 // Button, Cursor, CursorMode, Fullscreen, Key and Native may gain members
-window.Open(heap: &Heap, io: Io, o: WindowOptions): Error!Window from heap
+window.Open(io: Io, o: WindowOptions): Error!Window
 Window.Close(self)
-Window.Poll(&self): ?Event from self
+Window.Poll(mut self): ?Event from self
 Window.SetFullscreen(&self, f: Fullscreen): Error!void
 Window.Size(&self): (width: int, height: int)
 Window.Wait(&self, io: Io): Error!void
-Window.Next(&self, io: Io): Error!Event from self
+Window.Next(mut self, io: Io): Error!Event from self
 Window.Held(&self): InputState
 Window.SetTitle(&self, title: str): Error!void
 Window.SetCursor(&self, c: Cursor): Error!void

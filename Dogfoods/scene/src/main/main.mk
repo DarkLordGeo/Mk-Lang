@@ -470,7 +470,7 @@ CmdView(sys: &System, args: []str): int {
     wo.title = "scene"
     wo.width = sc.width
     wo.height = sc.height
-    win := window.Open(sys.heap, sys.io, wo) else {
+    var win := window.Open(sys.io, wo) else {
         _ = sys.PrintErr("scene: window.Open failed\n") else {}
         return ExitFail
     }

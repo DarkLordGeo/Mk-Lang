@@ -3,13 +3,15 @@
 // for refused, closed or post-GOAWAY streams, while separating connection-fatal
 // compression errors from stream-scoped malformed-message errors.
 //
-// What: DispatchHeaderSection, DecodeInto, SendInlineStatus, and role-specific
-// header/trailer handlers.
+// What: DispatchHeaderSection, DecodeInto, SendInlineStatus, RejectWithStatus,
+// CountInterim, and role-specific header/trailer handlers.
 //
 // How: decodes into rp.scratch_block (or DiscardSink for ignored streams),
 // validates with fields.CheckRequest / CheckResponse / CheckTrailers, enforces
 // RFC 9113 stream state and concurrency rules, and queues server body
-// admission or ready requests without holding locks across I/O.
+// admission or ready requests without holding locks across I/O. Inline
+// statuses, promises and discarded blocks are charged to the abuse budgets,
+// and a client response takes at most MaxInterim interim heads.
 
 import std.core
 import std.http.fields
@@ -82,6 +84,59 @@ Conn.SendInlineStatus(&self, nc: Io, stream: u32, code: int, end_stream: bool): 
     core_.wr_wake.NotifyOne()
 }
 
+// RejectWithStatus answers a new request stream with an inline status (413,
+// 431 or 501) and resets it with NO_ERROR when the peer may still send on it.
+// The answer holds no stream slot, so the reset budget bounds it, not the
+// stream limit.
+Conn.RejectWithStatus(&self, nc: Io, stream: u32, code: int, end_stream: bool, now: time.Instant): Error!void {
+    a := self.heap.Alloc()
+    var sg0 := self.Core().st.Lock(nc).Must()
+    st0 := mut *sg0.Mut()
+    ChargeReset(st0, now) else ce {
+        sg0.Unlock()
+        fail ce
+    }
+    sg0.Unlock()
+    try self.SendInlineStatus(nc, stream, code, true)
+    if end_stream {
+        return
+    }
+    var sg := self.Core().st.Lock(nc).Must()
+    st := mut *sg.Mut()
+    st.reset_set.Add(stream)
+    st.owed.QueueReset(a, stream, NoError) else oe {
+        sg.Unlock()
+        fail oe
+    }
+    sg.Unlock()
+    self.Core().wr_wake.NotifyOne()
+}
+
+// CountInterim counts an interim head on the client stream at idx and, past
+// MaxInterim, fails its response and resets it with ENHANCE_YOUR_CALM.
+Conn.CountInterim(&self, nc: Io, idx: int, stream: u32, now: time.Instant): Error!void {
+    a := self.heap.Alloc()
+    var sg := self.Core().st.Lock(nc).Must()
+    st := mut *sg.Mut()
+    slot := mut st.streams.slots.ItemsMut()[idx]
+    if slot.id != stream || slot.state == StClosed {
+        sg.Unlock()
+        return
+    }
+    slot.cli_interim += 1
+    if slot.cli_interim <= MaxInterim {
+        sg.Unlock()
+        return
+    }
+    slot.cli_head_malformed = true
+    MarkStreamError(a, st, idx, EnhanceYourCalm, now) else e {
+        sg.Unlock()
+        fail e
+    }
+    sg.Unlock()
+    self.WakeStream(idx)
+}
+
 Conn.DispatchHeaderSection(&self, nc: Io, rp: mut ReadParser, kind: u8, stream: u32, promised: u32, block: []u8, end_stream: bool, now: time.Instant, accs: mut HeapList[ServerAcc], ready: mut HeapList[int]): Error!void {
     if self.is_client {
         try self.DispatchClientHeaders(nc, rp, kind, stream, promised, block, end_stream, now)
@@ -133,6 +188,7 @@ Conn.DispatchServerHeaders(&self, nc: Io, rp: mut ReadParser, kind: u8, stream: 
     }
     if mode == 1 {
         try DecodeDiscard(mut rp.dec, a, block)
+        try self.ChargeDiscarded(nc, now)
         return
     }
     if mode == 3 {
@@ -229,18 +285,7 @@ Conn.DispatchServerHeaders(&self, nc: Io, rp: mut ReadParser, kind: u8, stream: 
     }
     if out == fields.Outcome.TooLarge {
         head_blk.Free(a)
-        try self.SendInlineStatus(nc, stream, 431, true)
-        if !end_stream {
-            var sg := self.Core().st.Lock(nc).Must()
-            st := mut *sg.Mut()
-            st.reset_set.Add(stream)
-            st.owed.QueueReset(a, stream, NoError) else oe {
-                sg.Unlock()
-                fail oe
-            }
-            sg.Unlock()
-            self.Core().wr_wake.NotifyOne()
-        }
+        try self.RejectWithStatus(nc, stream, 431, end_stream, now)
         return
     }
     req_head := fields.CheckRequest(&head_blk) else {
@@ -261,35 +306,13 @@ Conn.DispatchServerHeaders(&self, nc: Io, rp: mut ReadParser, kind: u8, stream: 
     }
     if req_head.connect {
         head_blk.Free(a)
-        try self.SendInlineStatus(nc, stream, 501, true)
-        if !end_stream {
-            var sg := self.Core().st.Lock(nc).Must()
-            st := mut *sg.Mut()
-            st.reset_set.Add(stream)
-            st.owed.QueueReset(a, stream, NoError) else oe {
-                sg.Unlock()
-                fail oe
-            }
-            sg.Unlock()
-            self.Core().wr_wake.NotifyOne()
-        }
+        try self.RejectWithStatus(nc, stream, 501, end_stream, now)
         return
     }
     if cl := req_head.content_length {
         if cl > i64(self.lim.body_bytes) {
             head_blk.Free(a)
-            try self.SendInlineStatus(nc, stream, 413, true)
-            if !end_stream {
-                var sg := self.Core().st.Lock(nc).Must()
-                st := mut *sg.Mut()
-                st.reset_set.Add(stream)
-                st.owed.QueueReset(a, stream, NoError) else oe {
-                    sg.Unlock()
-                    fail oe
-                }
-                sg.Unlock()
-                self.Core().wr_wake.NotifyOne()
-            }
+            try self.RejectWithStatus(nc, stream, 413, end_stream, now)
             return
         }
         if end_stream && req_head.method != "HEAD" && cl != 0 {
@@ -451,6 +474,11 @@ Conn.DispatchClientHeaders(&self, nc: Io, rp: mut ReadParser, kind: u8, stream: 
         prom_ok := (promised & 1) == 0 && promised > st.highest_peer_id
         valid := !acked && assoc_ok && prom_ok
         if valid {
+            // Each promise costs a reset, as no stream is ever pushed.
+            ChargeReset(st, now) else ce {
+                sg.Unlock()
+                fail ce
+            }
             st.highest_peer_id = promised
             st.reserved_remote.Push(a, promised) else oe {
                 sg.Unlock()
@@ -511,6 +539,7 @@ Conn.DispatchClientHeaders(&self, nc: Io, rp: mut ReadParser, kind: u8, stream: 
     }
     if mode == 1 {
         try DecodeDiscard(mut rp.dec, a, block)
+        try self.ChargeDiscarded(nc, now)
         return
     }
     if mode == 3 {
@@ -595,6 +624,7 @@ Conn.DispatchClientHeaders(&self, nc: Io, rp: mut ReadParser, kind: u8, stream: 
     interim := status >= 100 && status < 200
     if interim && !end_stream {
         blk.Free(a)
+        try self.CountInterim(nc, idx, stream, now)
         return
     }
     blk_bytes := blk.Bytes()

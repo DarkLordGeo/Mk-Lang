@@ -37,7 +37,7 @@ GetHwnd(surf: &Surface): uint {
     }
 }
 
-WaitNextMsg(io: Io, w: &Window, ms: i64): Error!Event {
+WaitNextMsg(io: Io, w: mut Window, ms: i64): Error!Event {
     scope s := io.Scope() {
         s.CancelAfter(time.Millis(ms))
         return try w.Next(io)
@@ -48,7 +48,7 @@ test "Synthesised Win32 messages deliver in order with monotonic stamps, surroga
     if Target.os != core.Os.Windows {
         return
     }
-    w := try Open(sys.heap, sys.io, WindowOptions(
+    var w := try Open(sys.io, WindowOptions(
         title: "mk-w2-msgs",
         width: 300,
         height: 200,
@@ -98,7 +98,7 @@ test "Synthesised Win32 messages deliver in order with monotonic stamps, surroga
     var saw_focus := false
 
     for !saw_focus {
-        ev := try WaitNextMsg(sys.io, &w, 2000)
+        ev := try WaitNextMsg(sys.io, mut w, 2000)
         if seen > 0 {
             Assert(ev.at.Since(prev_at).Nanos() >= 0)
         }
@@ -188,7 +188,7 @@ test "Full ring never drops key-up in 25 percent reserve and Held bitmap stays a
     if Target.os != core.Os.Windows {
         return
     }
-    w := try Open(sys.heap, sys.io, WindowOptions(
+    var w := try Open(sys.io, WindowOptions(
         title: "mk-w2-ring-full",
         width: 240,
         height: 180,
@@ -207,7 +207,7 @@ test "Full ring never drops key-up in 25 percent reserve and Held bitmap stays a
 
     // Press KeyA and verify Held() sees it.
     PostWinMsg(hwnd, windows.WmKeydown, 0x41, i64(0x1E) << 16)
-    ev0 := try WaitNextMsg(sys.io, &w, 2000)
+    ev0 := try WaitNextMsg(sys.io, mut w, 2000)
     match ev0.kind {
         EventKind.Key(key, layout: _, scancode: _, down, repeat: _, mods: _) {
             Assert(KeyCode(key) == KeyCode(Key.KeyA) && down)
@@ -281,7 +281,7 @@ test "Full ring never drops key-up in 25 percent reserve and Held bitmap stays a
 
     // Next event flushed must carry Dropped, followed by Text('y').
     PostWinMsg(hwnd, windows.WmChar, 0x79, 0)
-    ev_after := try WaitNextMsg(sys.io, &w, 2000)
+    ev_after := try WaitNextMsg(sys.io, mut w, 2000)
     var saw_dropped := false
     match ev_after.kind {
         EventKind.Dropped(count) {
@@ -291,14 +291,14 @@ test "Full ring never drops key-up in 25 percent reserve and Held bitmap stays a
         _ {}
     }
     Assert(saw_dropped)
-    _ = try WaitNextMsg(sys.io, &w, 2000)
+    _ = try WaitNextMsg(sys.io, mut w, 2000)
 
     // Focus(false) clears Held() bitmap.
     PostWinMsg(hwnd, windows.WmKeydown, 0x71, i64(0x3C) << 16)
-    _ = try WaitNextMsg(sys.io, &w, 2000)
+    _ = try WaitNextMsg(sys.io, mut w, 2000)
     Assert(w.Held().IsDown(Key.F2))
     PostWinMsg(hwnd, windows.WmKillfocus, 0, 0)
-    _ = try WaitNextMsg(sys.io, &w, 2000)
+    _ = try WaitNextMsg(sys.io, mut w, 2000)
     Assert(!w.Held().IsDown(Key.F2))
 }
 
@@ -306,7 +306,7 @@ test "Modal SC_MOVE loop delivers Resized via doorbell during the loop without s
     if Target.os != core.Os.Windows {
         return
     }
-    w := try Open(sys.heap, sys.io, WindowOptions(
+    var w := try Open(sys.io, WindowOptions(
         title: "mk-w2-modal",
         width: 160,
         height: 120,
@@ -349,7 +349,7 @@ test "Modal SC_MOVE loop delivers Resized via doorbell during the loop without s
     }
     if !entered {
         // Non-interactive window stations (e.g. headless services) skip DefWindowProc modal loops.
-        try sys.Print("skip: SC_MOVE modal loop did not start in this session\n", ())
+        try sys.Print("skip: SC_MOVE modal loop did not start in this session\n")
         return
     }
 
@@ -358,7 +358,7 @@ test "Modal SC_MOVE loop delivers Resized via doorbell during the loop without s
 
     var got_resized_in_loop := false
     for _ in 0..30 {
-        ev := WaitNextMsg(sys.io, &w, 2000) else { break }
+        ev := WaitNextMsg(sys.io, mut w, 2000) else { break }
         match ev.kind {
             EventKind.Resized(width, height) {
                 if width == 240 && height == 180 {
@@ -397,7 +397,7 @@ test "Synthesised Win32 WM_POINTER events preserve pointer and touch IDs and WM_
     if Target.os != core.Os.Windows {
         return
     }
-    w := try Open(sys.heap, sys.io, WindowOptions(
+    var w := try Open(sys.io, WindowOptions(
         title: "mk-w2-shell",
         width: 320,
         height: 240,
@@ -444,7 +444,7 @@ test "Synthesised Win32 WM_POINTER events preserve pointer and touch IDs and WM_
         if saw_mouse_ptr && saw_mouse_btn {
             break
         }
-        ev := WaitNextMsg(sys.io, &w, 2000) else { break }
+        ev := WaitNextMsg(sys.io, mut w, 2000) else { break }
         match ev.kind {
             EventKind.Pointer(x, y, id) {
                 if id == 0 && x == 25.0 && y == 40.0 {
@@ -464,7 +464,7 @@ test "Synthesised Win32 WM_POINTER events preserve pointer and touch IDs and WM_
 
     tbuf: [255]u8 = [0; 255]
     opts := DefaultWindowOptions
-    r := try AllocWindowRec(sys.heap, opts, tbuf, 0, 1)
+    r := try AllocWindowRec(opts, tbuf, 0, 1)
     r_addr := raw.Addr(r)
     defer ReleaseWindowRecRef(r_addr)
     unsafe "r is an unshared test WindowRec and hwnd is a live Win32 HWND" {
@@ -513,11 +513,11 @@ test "Synthesised Win32 WM_POINTER events preserve pointer and touch IDs and WM_
     }
 }
 
-test "IME heap payloads retire after 64 slots and WM_POINTERCAPTURECHANGED emits Touch.Cancel" (sys: &System) {
+test "IME heap payloads retire on the next IME event and WM_POINTERCAPTURECHANGED emits Touch.Cancel" (sys: &System) {
     base_recs := LiveWindowRecs.Load(atomic.Acquire)
     tbuf: [255]u8 = [0; 255]
     opts := DefaultWindowOptions
-    r := try AllocWindowRec(sys.heap, opts, tbuf, 0, 1)
+    r := try AllocWindowRec(opts, tbuf, 0, 1)
     r_addr := raw.Addr(r)
     defer ReleaseWindowRecRef(r_addr)
     unsafe "r is an unshared standalone test WindowRec" {

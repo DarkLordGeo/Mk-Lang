@@ -280,19 +280,16 @@ func (c *checker) inferReturnBoundary(st *state, ctx *stmtCtx) {
 	wholePair := c.projectBoundarySet(st, held0)
 	failed := c.checkInferReturnLoans(ctx, held0)
 	if fs := c.sets.fieldSets(st.get(0).fv); fs != nil {
+		fps := make([]types.OriginPair, len(fs))
 		for fi, fset := range fs {
-			fp := c.projectBoundarySet(st, fset)
-			wholePair.Union(fp)
+			fps[fi] = c.projectBoundarySet(st, fset)
 			if c.checkInferReturnLoans(ctx, fset) {
 				failed = true
 			}
-			if !fp.IsEmpty() {
-				c.inferSum.EnsureReturn(false, uint32(fi)).Union(fp)
-			}
 		}
-	}
-	if !wholePair.IsEmpty() {
-		c.inferSum.EnsureReturn(true, 0).Union(wholePair)
+		c.splitReturnRows(wholePair, fps)
+	} else {
+		c.wholeReturnRows(wholePair)
 	}
 	if failed {
 		c.boundaryFail = append(c.boundaryFail, ctx.span)

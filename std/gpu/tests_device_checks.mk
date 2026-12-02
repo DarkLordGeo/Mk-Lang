@@ -143,7 +143,7 @@ PresentFrames(sys: &System, dev: mut Device, n: int): Error!bool {
     opts.visible = false
     opts.width = 64
     opts.height = 64
-    w := window.Open(sys.heap, sys.io, opts) else { return false }
+    w := window.Open(sys.io, opts) else { return false }
     var sc := dev.NewSwapchain(sys.io, &w, DefaultSwapchainOptions) else e {
         w.Close()
         if IsDeviceLost(e) {

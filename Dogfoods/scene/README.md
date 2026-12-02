@@ -151,9 +151,9 @@ Texture.Close(self, dev: mut Device)
 TextureView.Close(self, dev: mut Device)
 
 // std.window
-window.Open(heap: &Heap, io: Io, o: WindowOptions): Error!Window from heap
+window.Open(io: Io, o: WindowOptions): Error!Window
 Window.Close(self)
-Window.Poll(&self): ?Event from self
+Window.Poll(mut self): ?Event from self
 Window.SetFullscreen(&self, f: Fullscreen): Error!void
 Window.Size(&self): (width: int, height: int)
 Window.Wait(&self, io: Io): Error!void
