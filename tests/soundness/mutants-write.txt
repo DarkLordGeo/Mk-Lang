@@ -115,3 +115,13 @@ replace \t\treturn w.isKnown(d, func(k *types.KnownItems) types.ItemID { return 
 note only a raw.Atomic written in the declaration is a lock word: a cell whose word is a struct of one raw.Atomic, an atomic.AtomicBool or an atomic.Atomic[u32] beside a non-plain field is no cell, so a by-value one borrowed shared before a failure is no change, and a failing callee consumes a value the caller still owns and consumes again
 witness WT-e0411-cell-wrapped
 end
+
+mutant M-e0411-unsafe-gate
+rule R2
+class R
+file internal/borrow/sharedcell.go
+anchor \tif !w.ownCell(t, decl) {\n
+replace \tif mid := w.items.Get(ty.Item).Module; mid == types.NoModule || !w.items.Module(mid).UnsafePermitted || !w.ownCell(t, decl) {\n
+note a type is a cell only where pkg.mk lists its declaring module in unsafe_modules: a by-value Locked[Tok] from a safe module, an atomic word beside an inline ?Tok, borrowed shared before a failure is no change, though its own declaration makes it a cell, and the verdict hangs on a permission no read records
+witness WT-e0411-cell-safe-module
+end
