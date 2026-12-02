@@ -203,6 +203,11 @@ func bsPanicSite(t *testing.T, tools *toolchain.Tools, src string, target types.
 		"become: status 101\nstdout:\n\nstderr:\npanic: bounds at main.mk:4:12\nbacktrace:\n  Leaf (main.mk)\n  Main (main.mk)\n",
 		"spawn: status 101\nstdout:\n\nstderr:\npanic: bounds at main.mk:20:10\nbacktrace:\n  Work (main.mk)\n",
 	} {
+		if target.OS != types.OSWindows {
+			// The backtrace is held to LLVM's above; the literal frames
+			// are the Windows build's.
+			want, _, _ = strings.Cut(want, "backtrace:\n")
+		}
 		if g := got[BackendNative][i]; !strings.HasPrefix(g, want) {
 			t.Errorf("native %s, want it to begin\n%s", g, want)
 		}
