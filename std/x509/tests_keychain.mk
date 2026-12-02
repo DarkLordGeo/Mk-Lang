@@ -11,8 +11,8 @@
 import std.core
 import std.fs
 import std.raw
+import std.runtime
 import std.sim
-import std.sys
 
 // KtCases are the verdict's rules, each a case as the header says.
 const KtCases: [24]str = [
@@ -117,6 +117,16 @@ KtNames(a: &Arena, pool: []Certificate): str from a {
     return s
 }
 
+// KtHas is whether pool holds a certificate whose DER is der.
+KtHas(pool: []Certificate, der: []u8): bool {
+    for c in pool {
+        if Same(c.data, der) {
+            return true
+        }
+    }
+    return false
+}
+
 test "Keychain-Verdict each rule of the trust settings, by table" (sys: &System) {
     a := sys.arena
     var bad := 0
@@ -192,14 +202,11 @@ test "Keychain-Sim a simulated Io never reaches the Keychain; SystemRoots reads 
     s.Free()
 }
 
-// KtAsk is std.sys's KeychainRoots (a block's sys names its System).
-KtAsk(out: mut []u8): sys.OsResult {
-    return sys.KeychainRoots(out)
-}
-
 test "Keychain-Native KeychainRoots is Unsupported off macOS; on macOS it names its room and writes nothing that does not fit" (sys: &System) {
     var small: [8]u8 = [0xAA; 8]
-    r := KtAsk(mut small[..])
+    // On a blocking-pool thread, as KcLoad asks: the frameworks need its
+    // stack.
+    r := runtime.Blocking(sys.io, KcJob(out: mut small[..], value: 0, err: core.SysErr.None), KcRun).Must()
     if Target.os != core.Os.Macos {
         Assert(r.err == core.SysErr.Unsupported)
         var out := List[Certificate].New(sys.arena)
@@ -244,14 +251,14 @@ test "Keychain-Native on macOS the records hold Apple's roots, and SystemRoots i
         }
         Assert(found)
     }
-    // With neither variable set, SystemRoots is that set, in that order;
-    // a second call reads the same.
+    // With neither variable set, SystemRoots is that set; a second call
+    // reads the same. Compared as sets: each read asks the Keychain again.
     if sys.Env("SSL_CERT_FILE").IsNone() && sys.Env("SSL_CERT_DIR").IsNone() {
         one := SystemRoots(a, sys.io).Must()
         two := SystemRoots(a, sys.io.NoCancel()).Must()
         Assert(one.certs.Len() == trusted.Len() && two.certs.Len() == trusted.Len())
-        for i in 0..trusted.Len() {
-            Assert(Same(one.certs[i].data, trusted[i].data) && Same(two.certs[i].data, trusted[i].data))
+        for c in trusted {
+            Assert(KtHas(one.certs, c.data) && KtHas(two.certs, c.data))
         }
     }
 }
