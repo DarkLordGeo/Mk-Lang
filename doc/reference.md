@@ -2823,7 +2823,7 @@ Slot 64 64
 
 - Every `var`, `const`, local and allocation of an `align(n)` type sits at that alignment, and `AlignOf` reports it. On macOS a `var` or `const` keeps at most the OS page (16 KiB on arm64, 4 KiB on x86_64): dyld moves the executable by whole pages. Locals and allocations keep any `n`.
 - An `n` that is not such a power of two, or `align` together with `packed`, is E0706.
-- A field of a packed struct may sit below its type's alignment. Reading it is safe. Borrowing it, `&w.len`, needs an `unsafe` block (E1101, [section 14](#14-unsafe-and-c)).
+- A field of a packed struct may sit below its type's alignment. Reading it is safe. Borrowing it, `&w.len` or `mut w.len`, needs an `unsafe` block (E1101, [section 14](#14-unsafe-and-c)), and so does calling a method that takes `&self` or `mut self` on it, `w.len.M()`, which borrows it the same way. A method that takes `self` gets a copy and needs none.
 - A record lays out its fields in byte order of their names, not in the order written ([section 3](#3-types-and-kinds)). Use a struct where the layout matters.
 
 ```mk
@@ -2864,7 +2864,7 @@ packed align(8) struct Both { // <- E0706
 | E0901 | const-failed | A constant whose evaluation panics ([constants](#constants)) |
 | E0907 | layout-cycle | A struct that holds itself by value ([structs](#structs)) |
 | E0909 | const-cycle | Constants that depend on each other ([constants](#constants)) |
-| E1101 | needs-unsafe | `&` of a field of a packed struct ([layout](#layout)) |
+| E1101 | needs-unsafe | `&` or `mut` of a field of a packed struct below its type's alignment, or a `&self` or `mut self` method called on one ([layout](#layout)) |
 
 E0410 and E0412, about exported declarations, are in [section 13](#13-modules-and-build), and E1002, about globals, in [the memory model](memory.md#r16-globals).
 
@@ -9846,7 +9846,7 @@ A module may write `unsafe` only if its package's manifest lists it in `unsafe_m
 | `asm` | E1101 |
 | Reading an `extern var` or taking its address | E1101 |
 | Reading a function pointer out of a C import's struct | E1101 |
-| Borrowing a field of a packed struct that sits below its type's alignment, `&w.len` ([layout](#layout)) | E1101 |
+| Borrowing a field of a packed struct that sits below its type's alignment, `&w.len`, or calling a `&self` or `mut self` method on it ([layout](#layout)) | E1101 |
 | The unsafe functions of `std.raw` ([below](#raw-pointers)), `str.FromC`, `fs.Map`, every function of `std.mmio`, `std.vm` and `std.linux`, and a few low-level runtime entries ([the E1101 entry](errors.md) lists them) | E1101 |
 
 ```mk

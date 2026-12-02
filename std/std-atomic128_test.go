@@ -323,7 +323,8 @@ const a128WidePkg = `const Package = pkg.Package(
 `
 
 // a128Implicit calls Load on a packed struct's Atomic128 field at offset 1
-// with no explicit borrow.
+// with no explicit borrow; the call is line 15. a128ImplicitUnsafe makes
+// the same call inside unsafe, which a128ImplicitPkg allows.
 const a128Implicit = `import std.atomic
 
 packed struct P {
@@ -341,6 +342,22 @@ export Main(sys: &System): WriteError!void {
     r := G.p.a.Load(atomic.SeqCst)
     try sys.Print("ran {a} {b}\n", (a: r.lo, b: r.hi))
 }
+`
+
+var a128ImplicitUnsafe = strings.Replace(a128Implicit, "    r := G.p.a.Load(atomic.SeqCst)\n",
+	"    var r: (lo: u64, hi: u64) = (lo: 0, hi: 0)\n    unsafe \"the field is borrowed below its type's alignment, to reach the operation's check\" {\n        r = G.p.a.Load(atomic.SeqCst)\n    }\n", 1)
+
+const a128ImplicitPkg = `const Package = pkg.Package(
+    name: "implicit",
+    bins: [pkg.Bin(name: "implicit", root: ".", link_script: "", cpu: "", subsystem: "console")],
+    deps: [],
+    c_sources: [],
+    c_imports: [],
+    asm_sources: [],
+    targets: [],
+    unsafe_modules: ["."],
+    links: [],
+)
 `
 
 // a128NotBlock is the panic message of an operation on an Atomic128 whose
@@ -424,20 +441,26 @@ func TestAtomic128MisalignedPanics(t *testing.T) {
 }
 
 // TestAtomic128MisalignedImplicit: a method call on a packed struct's
-// Atomic128 field below its alignment, with no explicit borrow, is either
-// refused at check with E1101, as an explicit borrow is, or panics with
-// code 1 at the operation in every build; it never runs the 16-byte
+// Atomic128 field below its alignment, with no explicit borrow, is E1101
+// at check, as an explicit borrow is; inside unsafe it panics with code 1
+// at the operation in every build, and never runs the 16-byte
 // instructions on the misaligned word.
 func TestAtomic128MisalignedImplicit(t *testing.T) {
 	root, stdDir := missStd(t)
 	if err := os.WriteFile(filepath.Join(root, "main.mk"), []byte(a128Implicit), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if out, status := mkCmd(t, root, stdDir, "check", "main.mk"); status != 0 {
-		if !strings.Contains(out, "E1101") {
-			t.Fatalf("mk check main.mk: status %d, want clean or E1101\n%s", status, out)
+	if out, status := mkCmd(t, root, stdDir, "check", "main.mk"); status == 0 || !strings.Contains(out, "main.mk:15:") || !strings.Contains(out, "E1101") {
+		t.Fatalf("mk check main.mk: status %d, want E1101 at line 15\n%s", status, out)
+	}
+	root = filepath.Join(root, "implicit")
+	for name, src := range map[string]string{"pkg.mk": a128ImplicitPkg, "main.mk": a128ImplicitUnsafe} {
+		if err := os.MkdirAll(root, 0o755); err != nil {
+			t.Fatal(err)
 		}
-		return
+		if err := os.WriteFile(filepath.Join(root, name), []byte(src), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
 	for _, m := range a128Modes {
 		t.Run(m.name, func(t *testing.T) {
@@ -445,7 +468,7 @@ func TestAtomic128MisalignedImplicit(t *testing.T) {
 			if runtime.GOOS == "windows" {
 				exe += ".exe"
 			}
-			args := append(append([]string{"build"}, m.flags...), "-o", exe, "main.mk")
+			args := append(append([]string{"build"}, m.flags...), "-o", exe, ".")
 			out, status := mkCmd(t, root, stdDir, args...)
 			if strings.Contains(out, "no usable LLVM") {
 				t.Skipf("needs the LLVM toolchain: %s", out)
