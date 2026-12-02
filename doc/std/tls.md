@@ -566,7 +566,7 @@ export Conn.Session(&self, io: Io): Canceled!?Session
 
 - Errors: Canceled
 
-The last session the server sent a ticket for (RFC 8446 4.6.1), to
+The newest session the server sent a ticket for (RFC 8446 4.6.1), to
 resume with Config.session in a later Client of the same host; none
 until a ticket arrived, and always none unless Config.resume was set.
 Tickets come after the handshake and Read takes them, so a session is
