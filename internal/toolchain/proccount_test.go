@@ -74,18 +74,139 @@ func TestProcessCount_Starts(t *testing.T) {
 }
 
 func TestProcessCount_Probe(t *testing.T) {
-	n := 0
-	tl := (&Tools{Clang: realTools(t).Clang}).WithProcessObserver(func(tool, class string) {
-		if tool != NameClang || class != "probe" {
-			t.Errorf("process event = %s/%s, want clang/probe", tool, class)
-		}
-		n++
-	})
-	if dir, err := tl.ResourceDir(context.Background()); err != nil || dir == "" {
-		t.Fatalf("resource directory = %q, %v", dir, err)
+	ctx := context.Background()
+	const triple = "x86_64-pc-windows-msvc"
+	clang := realTools(t).Clang
+	for _, tc := range []struct {
+		name string
+		run  func(*testing.T, *Tools)
+	}{
+		{"resource", func(t *testing.T, tl *Tools) {
+			if dir, err := tl.ResourceDir(ctx); err != nil || dir == "" {
+				t.Fatalf("resource directory = %q, %v", dir, err)
+			}
+		}},
+		{"layout", func(t *testing.T, tl *Tools) {
+			if facts, err := tl.Probe(ctx, triple); err != nil || facts.DataLayout == "" {
+				t.Fatalf("layout = %q, %v", facts.DataLayout, err)
+			}
+		}},
+		{"cpu-native", func(t *testing.T, tl *Tools) {
+			if name, err := tl.ResolveCPU(ctx, triple, CPUNative); err != nil || name == "" || name == CPUNative {
+				t.Fatalf("native CPU = %q, %v", name, err)
+			}
+		}},
+		{"cpu-named", func(t *testing.T, tl *Tools) {
+			if name, err := tl.ResolveCPU(ctx, triple, "x86-64-v2"); err != nil || name != "x86-64-v2" {
+				t.Fatalf("named CPU = %q, %v", name, err)
+			}
+		}},
+		{"cc1-warmup", func(t *testing.T, tl *Tools) {
+			j := CompileJob{Triple: triple, Opt: O0}
+			tl.WarmCC1(ctx, j)
+			tl.WarmCC1(ctx, j)
+		}},
+		{"thin-cc1-warmup", func(t *testing.T, tl *Tools) {
+			tl.WarmThinCC1(ctx, Tuning{})
+			tl.WarmThinCC1(ctx, Tuning{})
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			n := 0
+			// Use a fresh template cache and no process-memo identity so earlier
+			// tests cannot remove the first launch from these cases.
+			tl := (&Tools{Clang: clang, cc1: newCC1Cache(nil, nil)}).WithProcessObserver(func(tool, class string) {
+				if tool != NameClang || class != "probe" {
+					t.Errorf("process event = %s/%s, want clang/probe", tool, class)
+				}
+				n++
+			})
+			tc.run(t, tl)
+			if n != 1 {
+				t.Errorf("got %d probe launches, want one", n)
+			}
+		})
 	}
-	if n != 1 {
-		t.Errorf("got %d probe launches, want one", n)
+}
+
+func TestProcessCount_CAndAssembly(t *testing.T) {
+	base := realTools(t)
+	for _, tc := range []struct {
+		name, text string
+		compile    func(*Tools, context.Context, CJob) error
+	}{
+		{"code.c", "int count(void) { return 1; }\n", (*Tools).CompileC},
+		{"code.s", ".text\n.globl count\ncount:\n    ret\n", (*Tools).CompileAsm},
+		{"code.S", "#define RET ret\n.text\n.globl count\ncount:\n    RET\n", (*Tools).CompileAsm},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			n := 0
+			tl := base.WithProcessObserver(func(tool, class string) {
+				if tool != NameClang || class != "compile" {
+					t.Errorf("process event = %s/%s, want clang/compile", tool, class)
+				}
+				n++
+			})
+			dir := t.TempDir()
+			in := filepath.Join(dir, tc.name)
+			writeFile(t, in, tc.text)
+			j := CJob{Triple: "x86_64-pc-windows-msvc", Input: in, Output: filepath.Join(dir, "code.o")}
+			if err := tc.compile(tl, context.Background(), j); err != nil {
+				t.Fatal(err)
+			}
+			if n != 1 {
+				t.Errorf("got %d compile launches, want one", n)
+			}
+		})
+	}
+}
+
+func TestProcessCount_Archive(t *testing.T) {
+	ctx := context.Background()
+	base := realTools(t)
+	const triple = "x86_64-pc-windows-msvc"
+	if miss := base.Need(triple); len(miss) != 0 && base.LLVMLib == "" {
+		t.Skipf("LLVM lacks a COFF archiver: %v", miss)
+	}
+	dir := t.TempDir()
+	in, obj := filepath.Join(dir, "code.c"), filepath.Join(dir, "code.o")
+	writeFile(t, in, "int count(void) { return 1; }\n")
+	if err := base.CompileC(ctx, CJob{Triple: triple, Input: in, Output: obj}); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name string
+		run  func(*Tools, string) error
+	}{
+		{"static", func(tl *Tools, out string) error {
+			return tl.StaticLib(ctx, COFF, []string{obj}, out)
+		}},
+		{"static-response-file", func(tl *Tools, out string) error {
+			old := responseFileAt
+			responseFileAt = 0
+			defer func() { responseFileAt = old }()
+			return tl.StaticLib(ctx, COFF, []string{obj}, out)
+		}},
+		{"import", func(tl *Tools, out string) error {
+			return tl.ImportLib(ctx, "count.dll", []string{"count"}, "x64", out)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tool, _, _ := base.importLibTool(nil)
+			n := 0
+			tl := base.WithProcessObserver(func(got, class string) {
+				if got != tool || class != "other" {
+					t.Errorf("process event = %s/%s, want %s/other", got, class, tool)
+				}
+				n++
+			})
+			if err := tc.run(tl, filepath.Join(t.TempDir(), "count.lib")); err != nil {
+				t.Fatal(err)
+			}
+			if n != 1 {
+				t.Errorf("got %d archive launches, want one", n)
+			}
+		})
 	}
 }
 
@@ -126,7 +247,7 @@ func TestProcessCount_Links(t *testing.T) {
 			var mu sync.Mutex
 			tl := base.WithProcessObserver(func(tool, class string) {
 				switch class {
-				case "compile", "thin-backend":
+				case "compile", "thin-backend", "probe":
 					if tool != NameClang {
 						t.Errorf("%s ran %q, want clang", class, tool)
 					}
@@ -135,6 +256,7 @@ func TestProcessCount_Links(t *testing.T) {
 				counts[class]++
 				mu.Unlock()
 			})
+			tl.cc1, tl.Version.Line = newCC1Cache(nil, nil), ""
 			if err := tl.Compile(ctx, CompileJob{Triple: tc.triple, Input: in, Output: obj, Opt: O3, LTO: tc.lto, DirectDriver: true}); err != nil {
 				t.Fatal(err)
 			}
@@ -148,7 +270,7 @@ func TestProcessCount_Links(t *testing.T) {
 			}
 			want := map[string]int{"compile": 1, "final-link": 1}
 			if tc.lto {
-				want["index-link"], want["thin-backend"] = 1, 1
+				want["index-link"], want["thin-backend"], want["probe"] = 1, 1, 1
 				j.Output = filepath.Join(dir, "warm")
 				if err := tl.Link(ctx, j); err != nil {
 					t.Fatal(err)

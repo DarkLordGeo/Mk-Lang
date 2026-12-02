@@ -8,9 +8,12 @@ package driver
 
 import (
 	"bytes"
+	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"mk/internal/cache"
@@ -132,6 +135,40 @@ func TestProcessCount_DevBackends(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestProcessCount_CPUFloor(t *testing.T) {
+	var events []string
+	tl := needTools(t).WithProcessObserver(func(tool, class string) {
+		events = append(events, tool+"/"+class)
+	})
+	w := newWorld(Config{Target: types.X86_64Windows, Jobs: 1})
+	const cpu = "x86-64-v2"
+	if d := w.cpuFloor(context.Background(), tl, w.cfg.Target.LLVMTriple, cpu, cpu); d != nil {
+		t.Fatalf("CPU floor rejected %s: %v", cpu, d)
+	}
+	if !slices.Equal(events, []string{"clang/probe"}) {
+		t.Errorf("CPU-floor events = %v, want [clang/probe]", events)
+	}
+}
+
+func TestProcessCount_CorpusDiscovery(t *testing.T) {
+	var compiles atomic.Int64
+	cfg := Config{Target: types.X86_64Windows, LLVMDir: needTools(t).Dir, CacheDir: t.TempDir(), Jobs: 2,
+		TestHooks: TestHooks{OnProcess: func(tool, class string) {
+			if tool == toolchain.NameClang && class == "compile" {
+				compiles.Add(1)
+			}
+		}}}
+	c, err := NewCorpusSession(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := unitOutcome(t, c, "process#1", processCountSource, UnitBuild)
+	if !out.Built || out.Ran || compiles.Load() == 0 {
+		t.Errorf("corpus unit built=%v ran=%v compile launches=%d, want a compiled unit not run",
+			out.Built, out.Ran, compiles.Load())
 	}
 }
 
