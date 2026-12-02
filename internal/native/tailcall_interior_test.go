@@ -10,8 +10,8 @@
 // How: each chain takes a shared reference to its aggregate parameter, adds 1
 // to a field through it (in a callee or in the body) and passes the
 // parameter on; after k steps the field must have grown by k and the other
-// fields must be intact. On Win64 the 16- and 24-byte aggregates travel by
-// pointer; on System V the 16-byte one travels in registers, a control.
+// fields must be intact. On Win64 the 16-, 24- and 48-byte aggregates travel
+// by pointer; on System V the 16-byte one travels in registers, a control.
 
 package native
 
@@ -31,6 +31,7 @@ func buildTailInteriorUnit(byPointer bool) (*testEnv, *Unit, []string, []int64) 
 	rec := recVal(e)
 	s16 := e.structT("C16", types.I64, types.I64)
 	s24 := e.structT("C24", types.I64, types.I64, types.I64)
+	s48 := e.structT("C48", types.I64, types.I64, types.I64, types.I64, types.I64, types.I64)
 	var bodies []*mir.Body
 	var names []string
 	var want []int64
@@ -46,12 +47,12 @@ func buildTailInteriorUnit(byPointer bool) (*testEnv, *Unit, []string, []int64) 
 		bodies = append(bodies, f.b)
 	}
 
-	// bumpInline adds 1 to field 0 of parameter p (of type ty) through a
+	// bumpInline adds 1 to field j of parameter p (of type ty) through a
 	// shared reference taken in the body.
-	bumpInline := func(f *fnb, p mir.LocalID, ty types.TypeID, sp mir.SpanID) {
+	bumpInline := func(f *fnb, p mir.LocalID, ty types.TypeID, j uint32, sp mir.SpanID) {
 		r := f.local(e.tt.Ref(ty))
 		f.assign(place(r), mir.Rvalue{Kind: mir.RvRef, Place: place(p)}, sp)
-		fld := f.b.Place(r, mir.Projection{Kind: mir.ProjDeref, Type: ty}, mir.Projection{Kind: mir.ProjField, A: 0, Type: types.I64})
+		fld := f.b.Place(r, mir.Projection{Kind: mir.ProjDeref, Type: ty}, mir.Projection{Kind: mir.ProjField, A: j, Type: types.I64})
 		f.assign(fld, bin(mir.Add, mir.Copy(fld), i64(1)), sp)
 	}
 	// bumpCall adds 1 to field 0 of parameter p through Bump(&p).
@@ -102,7 +103,7 @@ func buildTailInteriorUnit(byPointer bool) (*testEnv, *Unit, []string, []int64) 
 		f := e.body(walk5ID)
 		sp := f.at(4, 1)
 		zero := ifZero(f, cpl(1), sp)
-		bumpInline(f, 5, s16, sp)
+		bumpInline(f, 5, s16, 0, sp)
 		become(f, directCallee(walk5ID), sp, tmp(f, types.I64, bin(mir.Sub, cpl(1), i64(1)), sp), cpl(3), cpl(4), cpl(2), cpl(5))
 		f.cur = zero
 		f.assign(place(0), use(digits(f, sp, fieldOf(f, 5, 0, types.I64), fieldOf(f, 5, 1, types.I64), cpl(2), cpl(3), cpl(4))), sp)
@@ -128,7 +129,7 @@ func buildTailInteriorUnit(byPointer bool) (*testEnv, *Unit, []string, []int64) 
 		f := e.body(pairID)
 		sp := f.at(5, 1)
 		zero := ifZero(f, cpl(pl(0)), sp)
-		bumpInline(f, pl(4), s16, sp)
+		bumpInline(f, pl(4), s16, 0, sp)
 		bumpCall(f, pl(4), sp)
 		ops := make([]mir.Operand, 5)
 		ops[order[0]] = tmp(f, types.I64, bin(mir.Sub, cpl(pl(0)), i64(1)), sp)
@@ -151,10 +152,42 @@ func buildTailInteriorUnit(byPointer bool) (*testEnv, *Unit, []string, []int64) 
 		f := e.body(walk24ID)
 		sp := f.at(6, 1)
 		zero := ifZero(f, cpl(1), sp)
-		bumpInline(f, 2, s24, sp)
+		bumpInline(f, 2, s24, 0, sp)
 		become(f, directCallee(walk24ID), sp, tmp(f, types.I64, bin(mir.Sub, cpl(1), i64(1)), sp), cpl(2))
 		f.cur = zero
 		f.assign(place(0), use(digits(f, sp, fieldOf(f, 2, 0, types.I64), fieldOf(f, 2, 1, types.I64), fieldOf(f, 2, 2, types.I64))), sp)
+		f.ret(sp)
+		bodies = append(bodies, f.b)
+	}
+
+	// Walk48(k, c: C48) and Walk48S(k, a, b, d: i64, c: C48): a 48-byte
+	// aggregate, copied back by a block move rather than by words; its
+	// pointer in a register and on the stack. Walk48 bumps fields 0 and 5,
+	// Walk48S field 5 and permutes a, b, d.
+	var walk48ID, walk48SID types.ItemID
+	if byPointer {
+		walk48ID = e.fn("Walk48", []types.TypeID{types.I64, s48}, types.I64, 0)
+		f := e.body(walk48ID)
+		sp := f.at(7, 1)
+		zero := ifZero(f, cpl(1), sp)
+		bumpInline(f, 2, s48, 0, sp)
+		bumpInline(f, 2, s48, 5, sp)
+		become(f, directCallee(walk48ID), sp, tmp(f, types.I64, bin(mir.Sub, cpl(1), i64(1)), sp), cpl(2))
+		f.cur = zero
+		f.assign(place(0), use(digits(f, sp, fieldOf(f, 2, 0, types.I64), fieldOf(f, 2, 1, types.I64),
+			fieldOf(f, 2, 4, types.I64), fieldOf(f, 2, 5, types.I64))), sp)
+		f.ret(sp)
+		bodies = append(bodies, f.b)
+
+		walk48SID = e.fn("Walk48S", []types.TypeID{types.I64, types.I64, types.I64, types.I64, s48}, types.I64, 0)
+		f = e.body(walk48SID)
+		sp = f.at(8, 1)
+		zero = ifZero(f, cpl(1), sp)
+		bumpInline(f, 5, s48, 5, sp)
+		become(f, directCallee(walk48SID), sp, tmp(f, types.I64, bin(mir.Sub, cpl(1), i64(1)), sp), cpl(3), cpl(4), cpl(2), cpl(5))
+		f.cur = zero
+		f.assign(place(0), use(digits(f, sp, fieldOf(f, 5, 5, types.I64), fieldOf(f, 5, 0, types.I64),
+			fieldOf(f, 5, 4, types.I64), cpl(2), cpl(3), cpl(4))), sp)
 		f.ret(sp)
 		bodies = append(bodies, f.b)
 	}
@@ -194,6 +227,14 @@ func buildTailInteriorUnit(byPointer bool) (*testEnv, *Unit, []string, []int64) 
 		c24 := tmp(s, s24, mir.Rvalue{Kind: mir.RvAggregate, Agg: mir.AggStruct, Item: e.tt.Get(s24).Item, Ops: s.b.AddOperands(i64(0), i64(11), i64(12))}, sp)
 		callRec(s, rec, cpl(callTo(s, walk24ID, types.I64, sp, i64(k), c24)), sp)
 		names, want = append(names, "Walk24"), append(want, d(k, 11, 12))
+		mk48 := func() mir.Operand {
+			return tmp(s, s48, mir.Rvalue{Kind: mir.RvAggregate, Agg: mir.AggStruct, Item: e.tt.Get(s48).Item,
+				Ops: s.b.AddOperands(i64(0), i64(1), i64(2), i64(3), i64(4), i64(5))}, sp)
+		}
+		callRec(s, rec, cpl(callTo(s, walk48ID, types.I64, sp, i64(k), mk48())), sp)
+		names, want = append(names, "Walk48"), append(want, d(k, 1, 4, 5+k))
+		callRec(s, rec, cpl(callTo(s, walk48SID, types.I64, sp, i64(k), i64(1), i64(2), i64(4), mk48())), sp)
+		names, want = append(names, "Walk48S"), append(want, d(5+k, 0, 4, 2, 4, 1))
 	}
 	s.ret(sp)
 	bodies = append(bodies, s.b)
