@@ -375,7 +375,7 @@ export Main(sys: &System): WriteError!void {
 		}
 	})
 
-	t.Run("twelve-params-linux-fallback-win64-pnone", func(t *testing.T) {
+	t.Run("twelve-params-c-abi-fallback", func(t *testing.T) {
 		const src = `Op0(n: int, a: int, b: int, c: int, d: int, e: int, f: int, g: int, h: int, i: int, j: int, k: int): int {
     if n == 0 {
         return a + b + c + d + e + f + g + h + i + j + k
@@ -422,7 +422,7 @@ export Main(sys: &System): WriteError!void {
 				t.Error("x86_64-linux 12-GP-arg handler should not emit preserve_nonecc")
 			}
 		}
-		// Host x86_64-windows build uses preserve_nonecc and runs natively.
+		// Host x86_64-windows build falls back to the C ABI (12 slots > 11) and runs natively.
 		if HostTarget() == types.X86_64Windows {
 			var mu sync.Mutex
 			var ll strings.Builder
@@ -442,8 +442,8 @@ export Main(sys: &System): WriteError!void {
 			if err != nil || len(r.Report.Diags) > 0 || len(paths) != 1 {
 				t.Fatalf("x86_64-windows build: %v\n%s", err, r.Report.Text(r.Sources))
 			}
-			if !strings.Contains(ll.String(), `preserve_nonecc noundef i64 @mk.main.Op0$pnone(`) {
-				t.Error("x86_64-windows 12-GP-arg handler expected preserve_nonecc")
+			if strings.Contains(ll.String(), "preserve_nonecc") {
+				t.Error("x86_64-windows 12-GP-arg handler exceeds the 11-slot Win64 cap and should not emit preserve_nonecc")
 			}
 			out, errOut, code := runExe(t, types.X86_64Windows, paths[0], "")
 			// Initial sum 1..11 = 66; Op0 runs 51 times (+1 each), Op1 runs 49 times (+2 each) => 66 + 149 = 215.
