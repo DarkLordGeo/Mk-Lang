@@ -644,6 +644,7 @@ func (b *build) solveSCCGroup(m *modNode, cm *checker.Module, g *sccGroup, nodeB
 			return changed
 		})
 	}
+
 	// Step 3: Verification replay, deferred E0608 check, proved folding, and store.
 	finalBounds := make(map[types.ItemID]*types.BoundarySummary, len(pendingRunnable))
 	for _, u := range g.members {
