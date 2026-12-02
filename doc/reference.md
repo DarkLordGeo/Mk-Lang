@@ -11807,7 +11807,7 @@ This table lists the importable modules and the names each one exports. The [lib
 | `std.time.tzdata` | `Database`, the embedded zones, linked only into a binary that names it |
 | `std.proc` | `Run Output Supervise WaitSignal Signal Exit Error Pipe PipeReader PipeWriter Spawn Command DefaultCommand Env Stdio Child Status Pty Pass Inherited` |
 | `std.sync` | `RwLock ReadGuard Select Selectable Shared Semaphore Notify Barrier Once` |
-| `std.atomic` | `AtomicInt AtomicBool Atomic Spin SpinGuard Order Relaxed Acquire Release AcqRel SeqCst Fence Unordered Pause` |
+| `std.atomic` | `AtomicInt AtomicBool Atomic Atomic128 Spin SpinGuard Order Relaxed Acquire Release AcqRel SeqCst Fence Unordered Pause` |
 | `std.mmio` | `Load Store Fence Reg`, every call inside an unsafe block |
 | `std.mem` | `Fixed FixedHeap Fallback Counting Limit Failing Null Pool PoolIter PoolIterMut HeapPool HeapPoolIter HeapPoolIterMut Handle AllocTable OffsetOf Prefetch Zeroed AsBytes SliceAsBytes` |
 | `std.coll` | `SmallList HeapSmallList SmallListIter Deque HeapDeque DequeIter DequeIterMut PriorityQueue HeapPriorityQueue BTree HeapBTree BTreeIter BTreeIterMut Bitset HeapBitset BitsetIterOnes` |
@@ -12699,6 +12699,11 @@ Atomic[T].FetchXor(&self, x: T, const o: Order): T
 // Wait and Wake: on any T of 4 bytes (futex and WaitOnAddress compare bits), else E0706
 Atomic[T].Wait(&self, io: Io, expected: T): Canceled!void
 Atomic[T].Wake(&self, all: bool)
+Atomic128.New(lo: u64, hi: u64): Atomic128
+Atomic128.Load(&self, const o: Order): (lo: u64, hi: u64)
+Atomic128.Store(&self, lo: u64, hi: u64, const o: Order)
+Atomic128.Swap(&self, lo: u64, hi: u64, const o: Order): (lo: u64, hi: u64)
+Atomic128.CompareExchange(&self, old_lo: u64, old_hi: u64, new_lo: u64, new_hi: u64, const success: Order, const failure: Order): (ok: bool, lo: u64, hi: u64)
 Spin[T].New(x: T): Spin[T]
 Spin[T].Lock(&self): SpinGuard[T]
 Spin[T].Into(self): T

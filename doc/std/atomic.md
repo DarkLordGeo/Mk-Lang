@@ -30,6 +30,7 @@ import std.atomic
 | A word of any integer width, or a raw pointer, with a chosen order | `Atomic[T]`: `New`, `Load`, `Store`, `Swap` |
 | Update a word from its old value | `Atomic[T].CompareExchange`, `CompareExchangeWeak` |
 | Add or combine bits, wrapping | `Atomic[T].FetchAdd`, `FetchSub`, `FetchAnd`, `FetchOr`, `FetchXor` |
+| Two words changed as one, such as a pointer and its version count | `Atomic128`: `New`, `Load`, `Store`, `Swap`, `CompareExchange` |
 | Name a memory order | `Relaxed`, `Acquire`, `Release`, `AcqRel`, `SeqCst`, `Unordered` |
 | Order memory without touching a word | `Fence` |
 | Sleep until a word changes | `Atomic[T].Wait`, `Atomic[T].Wake` |
@@ -44,7 +45,9 @@ Only `Wait` takes an `Io`. Everything else works without one, so a kernel or a f
 
 `Atomic[T]` is one atomic word of `T`, where `T` is an integer of 1, 2, 4 or 8 bytes, `int`, `uint` or a raw pointer. Any other `T` is E0701. Each operation is one atomic instruction, and takes its memory order as a `const` argument, so the order is fixed where you write it and costs nothing at run time.
 
-All three types are unique, `Send` and `Share`, so tasks share them through a `&`. An `Atomic[T]` is `Send` and `Share` whatever its `T`: reading through a pointer it holds is for `unsafe` code to justify. Their `New`, and `Spin`'s, allocates nothing, so a `var` global may be initialized with one.
+`Atomic128` is a 16-byte word of two `u64` halves, `lo` and `hi`, read and written whole: a task never sees `lo` from one write and `hi` from another. Its operations take their orders as `Atomic[T]`'s do, under the same rules. Each is a compare-exchange of the whole word, `lock cmpxchg16b` on x86-64 and an exclusive pair loop on AArch64, so it is at least as strong as the order asked, and a `Load` writes back the pair it read. It is aligned to 16. A packed struct may hold one below that: borrowing it there, with `&` or by calling one of its methods, is E1101 ([layout](../reference.md#layout)), and an operation that `unsafe` code runs on such a word panics before it touches it. Only `New` runs at compile time; the other operations are E0901 there. A `var` global may hold one, inline or in a slice built with `EvalArena()`, whose elements are then writable ([compile-time arenas](../reference.md#compile-time-arenas-and-static-slices)); a `const` may not.
+
+All four types are unique, `Send` and `Share`, so tasks share them through a `&`. An `Atomic[T]` is `Send` and `Share` whatever its `T`: reading through a pointer it holds is for `unsafe` code to justify. Their `New`, and `Spin`'s, allocates nothing, so a `var` global may be initialized with one.
 
 ## Memory orders
 
@@ -117,7 +120,7 @@ std's own locks wait this way. Prefer `Mutex` or `std.sync` unless you are build
 
 ## Memory and cost
 
-Nothing in `std.atomic` allocates. Every operation is O(1), except that `Wait` and `Spin.Lock` also wait for as long as they must. `AtomicInt.Add`, `FetchAdd` and `FetchSub` are wait-free: one instruction however many tasks add at once. On x86-64 a `FetchAnd`, `FetchOr` or `FetchXor` whose result is used is a compare-exchange loop and not wait-free.
+Nothing in `std.atomic` allocates. Every operation is O(1), except that `Wait` and `Spin.Lock` also wait for as long as they must. `AtomicInt.Add`, `FetchAdd` and `FetchSub` are wait-free: one instruction however many tasks add at once. On x86-64 a `FetchAnd`, `FetchOr` or `FetchXor` whose result is used is a compare-exchange loop and not wait-free. `Atomic128`'s `Store` and `Swap` retry while other tasks change the word, and on AArch64 every `Atomic128` operation retries while another core holds the word's exclusive monitor: lock-free, not wait-free.
 
 ## Examples
 
@@ -520,6 +523,81 @@ calls each live foreign Io's wake entry from the waking thread. It takes
 a sequentially consistent fence after waking native waiters and before
 it wakes waiters on other Io. T is 4 bytes (E0706 otherwise). O(1)
 besides the wake; it allocates nothing.
+
+### `Atomic128`
+
+```
+export struct Atomic128
+```
+
+A 16-byte atomic word: two u64 halves, lo and hi, read and written
+whole, with the memory order of each operation given at the call. A
+task never sees lo from one write and hi from another. It is 16 bytes
+aligned to 16, unique, Send and Share, and never Freeze; a `var` global
+may hold one. No operation allocates or takes an Io. Only New runs at
+compile time: the others are inline assembly (E0901 there). A packed
+struct may hold one below its alignment: borrowing it there, a method
+call included, is E1101 outside unsafe, and an operation on such a word
+panics before it touches it.
+
+### `Atomic128.CompareExchange`
+
+```
+export Atomic128.CompareExchange(&self, old_lo: u64, old_hi: u64, new_lo: u64, new_hi: u64, const success: Order, const failure: Order): (ok: bool, lo: u64, hi: u64)
+    requires success.CanModify()
+    requires failure.CanLoad() && failure.CanModify()
+```
+
+Sets the word to (new_lo, new_hi) if it holds (old_lo, old_hi), comparing
+both halves. lo and hi are what the word held either way, so a retry
+loop needs no second load. ok is true when the word held the old pair:
+then the read-modify-write has order success. Otherwise nothing is
+written, and the read is a load of order failure, which may be stronger
+than success but cannot release. Strong: ok is false only when (lo, hi)
+differs from the old pair. O(1) on x86-64; it allocates nothing.
+
+### `Atomic128.Load`
+
+```
+export Atomic128.Load(&self, const o: Order): (lo: u64, hi: u64)
+    requires o.CanLoad()
+```
+
+Returns the pair the word holds, read whole. o is Relaxed, Acquire,
+SeqCst or Unordered (E0706 otherwise). The read writes the same pair
+back, so the word's cache line is written as by a Store. O(1); it
+allocates nothing.
+
+### `Atomic128.New`
+
+```
+export Atomic128.New(lo: u64, hi: u64): Atomic128
+```
+
+Returns an Atomic128 holding lo and hi. O(1); it allocates nothing, so
+a `var` global may be initialized with it.
+
+### `Atomic128.Store`
+
+```
+export Atomic128.Store(&self, lo: u64, hi: u64, const o: Order)
+    requires o.CanStore()
+```
+
+Sets the word to (lo, hi), written whole. o is Relaxed, Release, SeqCst
+or Unordered (E0706 otherwise). Lock-free: it retries only while other
+tasks change the word. It allocates nothing.
+
+### `Atomic128.Swap`
+
+```
+export Atomic128.Swap(&self, lo: u64, hi: u64, const o: Order): (lo: u64, hi: u64)
+    requires o.CanModify()
+```
+
+Sets the word to (lo, hi) and returns the pair it held, in one
+read-modify-write. Any order but Unordered. Lock-free, as Store. It
+allocates nothing.
 
 ### `AtomicBool`
 

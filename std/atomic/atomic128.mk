@@ -29,7 +29,10 @@ import std.raw
 /// task never sees lo from one write and hi from another. It is 16 bytes
 /// aligned to 16, unique, Send and Share, and never Freeze; a `var` global
 /// may hold one. No operation allocates or takes an Io. Only New runs at
-/// compile time: the others are inline assembly (E0901 there).
+/// compile time: the others are inline assembly (E0901 there). A packed
+/// struct may hold one below its alignment: borrowing it there, a method
+/// call included, is E1101 outside unsafe, and an operation on such a word
+/// panics before it touches it.
 export align(16) struct Atomic128 {
     lo: raw.Atomic[u64]
     hi: raw.Atomic[u64]
