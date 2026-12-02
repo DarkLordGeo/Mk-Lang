@@ -452,6 +452,8 @@ export BrotliDecoder.Read(mut self, r: mut Reader, buf: mut []u8): Error|ReadErr
 
 /// Wraps r as a Reader yielding uncompressed bytes using buf as its inline
 /// buffer. Any compress.Error is surfaced as ReadError and retained in Cause.
+/// While the arena has not given the input buffer, each read asks it again,
+/// as Read does.
 export BrotliDecoder.Reader(mut self, r: mut Reader, buf: mut []u8): Reader from self, r, buf {
     return (&BrotliPort).Reader(mut self.f, r, buf)
 }

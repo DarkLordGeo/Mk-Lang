@@ -8,7 +8,8 @@
 // that emit no bytes, tree sets and context maps that grow from one
 // meta-block to the next, and stored streams), the memory of a decode of
 // 2^24 + 1 commands, and a constructor whose arena could not give the
-// input buffer.
+// input buffer, read through Read, through a Reader and through
+// BrotliContent's wrap.
 //
 // How: every decode runs in an arena over a mem.Failing over a mem.Limit,
 // once with no failure and then once per request number until a run makes
