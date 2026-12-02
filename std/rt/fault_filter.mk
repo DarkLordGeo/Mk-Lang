@@ -8,44 +8,27 @@
 // How: Add and Remove serialize under FilterReg.mu (spinlock in std.rt) and
 // publish immutable copy-on-write OS-page slabs to FilterReg.cur. Handlers
 // acquire a lock-free hazard pointer in FilterReg.hazards before dereferencing
-// a slab, and writers release unpinned retired slabs back to std.sys. A
-// removal that cannot allocate a new slab tombstones the entry in place
-// instead: it stamps the entry with the slab's next removal epoch, and a
-// lease sees exactly the entries not stamped by the epoch it read when it
-// began, so its list of filters never changes under it. The next add or
-// removal that allocates copies only the live entries.
+// a slab, and writers release unpinned retired slabs back to std.sys.
 
 import std.raw
 import std.sys
 
-const SnapHdrBytes: int = 40
-const EntryBytes: int = 24
+const SnapHdrBytes: int = 32
+const EntryBytes: int = 16
 const HazardSlots: int = 128
 
-// SnapTagMask is the low bits of a lease's snap word that hold its hazard
-// slot: slabs are page-aligned and HazardSlots is below the smallest page.
-const SnapTagMask: uint = 4095
-
-// FilterSnapHdr's dead is the slab's removal epoch: 0 until an entry is
-// tombstoned in place, then the epoch of the latest such removal.
 struct FilterSnapHdr {
     len: int
     cap: int
     bytes: int
     next: uint
-    dead: u64
 }
 
-// FilterEntry's dead is 0 for a registered filter, else the removal epoch
-// that tombstoned it.
 struct FilterEntry {
     id: u64
     f: u64
-    dead: u64
 }
 
-// FilterRegistry's epochs[k] is the removal epoch the lease holding hazard
-// slot k read when it began.
 struct FilterRegistry {
     mu: raw.Atomic[u32]
     cur: raw.Atomic[uint]
@@ -53,7 +36,6 @@ struct FilterRegistry {
     next_id: raw.Atomic[u64]
     retired: raw.Atomic[uint]
     hazards: [128]u64
-    epochs: [128]u64
 }
 
 var FilterReg: FilterRegistry = FilterRegistry(
@@ -63,11 +45,9 @@ var FilterReg: FilterRegistry = FilterRegistry(
     next_id: raw.Atomic[u64].New(1),
     retired: raw.Atomic[uint].New(0),
     hazards: [0; 128],
-    epochs: [0; 128],
 )
 
-/// Active lease on a snapshot of registered fault filters. snap is 0 when
-/// no filter is registered, else a word FilterSnapLen and FilterSnapFn take.
+/// Active lease on a snapshot of registered fault filters.
 export struct FilterLease {
     export snap: uint
     export slot: int
@@ -79,14 +59,8 @@ HazardWord(k: int): &raw.Atomic[uint] {
     }
 }
 
-EpochWord(k: int): &raw.Atomic[u64] {
-    unsafe "FilterReg is static; epochs elements have raw.Atomic[u64]'s layout" {
-        return &*raw.PtrCast[u64, raw.Atomic[u64]](raw.Of(&FilterReg.epochs[k]))
-    }
-}
-
 EntryPtr(snap: uint, i: int): *FilterEntry {
-    unsafe "snap points to a FilterSnapHdr slab with entries following the header" {
+    unsafe "snap points to a FilterSnapHdr slab with entries following the 32-byte header" {
         return raw.PtrCast[u8, FilterEntry](raw.FromAddr[u8](snap + Trunc[uint](SnapHdrBytes + i * EntryBytes)))
     }
 }
@@ -95,36 +69,6 @@ SnapLenRaw(snap: uint): int {
     unsafe "snap points to a live FilterSnapHdr slab" {
         return (*raw.PtrCast[u8, FilterSnapHdr](raw.FromAddr[u8](snap))).len
     }
-}
-
-HdrDead(snap: uint): &raw.Atomic[u64] {
-    unsafe "snap points to a live FilterSnapHdr slab; dead has raw.Atomic[u64]'s layout" {
-        h := raw.PtrCast[u8, FilterSnapHdr](raw.FromAddr[u8](snap))
-        return &*raw.PtrCast[u64, raw.Atomic[u64]](raw.Of(&(*h).dead))
-    }
-}
-
-EntryDead(snap: uint, i: int): &raw.Atomic[u64] {
-    unsafe "snap points to a live FilterSnapHdr slab with i within 0..len; dead has raw.Atomic[u64]'s layout" {
-        return &*raw.PtrCast[u64, raw.Atomic[u64]](raw.Of(&(*EntryPtr(snap, i)).dead))
-    }
-}
-
-// EntryLive reports whether entry i of snap is registered now (writers,
-// under FilterReg.mu).
-EntryLive(snap: uint, i: int): bool {
-    // Edge: under FilterReg.mu, which every tombstone store is made under.
-    return EntryDead(snap, i).Load() == 0
-}
-
-// EntryVisible reports whether entry i of snap is in the list of a lease
-// that began at removal epoch e: one tombstoned at a later epoch still is.
-EntryVisible(snap: uint, i: int, e: u64): bool {
-    // Edge: seq_cst; FilterRemoveWith stores an entry's epoch before the
-    // header's, so a lease whose header load saw epoch d sees each entry
-    // stamped at or before d.
-    d := EntryDead(snap, i).Load()
-    return d == 0 || d > e
 }
 
 AllocSnap(need: int): uint {
@@ -151,27 +95,8 @@ AllocSnap(need: int): uint {
         (*h).cap = (bytes - SnapHdrBytes) / EntryBytes
         (*h).bytes = bytes
         (*h).next = 0
-        (*h).dead = 0
     }
     return addr
-}
-
-// CopyLive copies the registered entries of old, except entry skip, to the
-// start of nw and returns how many it copied. Under FilterReg.mu.
-CopyLive(old: uint, nw: uint, skip: int): int {
-    if old == 0 {
-        return 0
-    }
-    var dst: int = 0
-    for i in 0..SnapLenRaw(old) {
-        if i != skip && EntryLive(old, i) {
-            unsafe "old is published under mu and nw is an unpublished slab with room for its live entries" {
-                raw.Write(EntryPtr(nw, dst), raw.Read(EntryPtr(old, i)))
-            }
-            dst += 1
-        }
-    }
-    return dst
 }
 
 SnapPinned(addr: uint): bool {
@@ -237,15 +162,8 @@ export FilterAdd(f_word: u64, hook: fn(*u8, u32, uint, uint): bool): u64 {
     }
     // Edge: under FilterReg.mu; reads current published snapshot to copy entries.
     old := FilterReg.cur.Load()
-    var live: int = 0
-    if old != 0 {
-        for i in 0..SnapLenRaw(old) {
-            if EntryLive(old, i) {
-                live += 1
-            }
-        }
-    }
-    need := live + 1
+    old_len := if old == 0 { 0 } else { SnapLenRaw(old) }
+    need := old_len + 1
     nw := AllocSnap(need)
     if nw == 0 {
         RetireAndReclaim(0)
@@ -253,9 +171,12 @@ export FilterAdd(f_word: u64, hook: fn(*u8, u32, uint, uint): bool): u64 {
     }
     // Edge: under FilterReg.mu; monotonic non-zero registration id generator.
     id := FilterReg.next_id.Add(1)
-    _ = CopyLive(old, nw, -1)
-    unsafe "nw is an unpublished FilterSnapHdr slab with room for need entries" {
-        raw.Write(EntryPtr(nw, live), FilterEntry(id: id, f: f_word, dead: 0))
+    unsafe "old (if non-zero) and nw are valid FilterSnapHdr slabs owned or published under mu" {
+        for i in 0..old_len {
+            e := raw.Read(EntryPtr(old, i))
+            raw.Write(EntryPtr(nw, i), e)
+        }
+        raw.Write(EntryPtr(nw, old_len), FilterEntry(id: id, f: f_word))
         (*raw.PtrCast[u8, FilterSnapHdr](raw.FromAddr[u8](nw))).len = need
     }
     // Edge: seq_cst; publishes the fully initialized slab to fault handlers.
@@ -266,15 +187,7 @@ export FilterAdd(f_word: u64, hook: fn(*u8, u32, uint, uint): bool): u64 {
 
 /// FilterRemove removes the filter identified by id, preserving order of all
 /// other filters; idempotent no-op when id is unknown or already removed.
-/// Never fails: with no memory for a new snapshot it tombstones the entry in
-/// the current one, and leases taken from then on skip it.
 export FilterRemove(id: u64) {
-    FilterRemoveWith(id, AllocSnap)
-}
-
-// FilterRemoveWith is FilterRemove taking its slabs from alloc, which
-// returns 0 when no slab can be had.
-FilterRemoveWith(id: u64, alloc: fn(int): uint) {
     if id == 0 {
         return
     }
@@ -286,17 +199,13 @@ FilterRemoveWith(id: u64, alloc: fn(int): uint) {
         RetireAndReclaim(0)
         return
     }
+    old_len := SnapLenRaw(old)
     var found: int = -1
-    var live: int = 0
-    for i in 0..SnapLenRaw(old) {
-        if EntryLive(old, i) {
-            live += 1
-            var eid: u64 = 0
-            unsafe "old is pinned by FilterReg.cur until published below under mu" {
-                eid = raw.Read(EntryPtr(old, i)).id
-            }
-            if found < 0 && eid == id {
+    unsafe "old is pinned by FilterReg.cur until published below under mu" {
+        for i in 0..old_len {
+            if raw.Read(EntryPtr(old, i)).id == id {
                 found = i
+                break
             }
         }
     }
@@ -304,27 +213,27 @@ FilterRemoveWith(id: u64, alloc: fn(int): uint) {
         RetireAndReclaim(0)
         return
     }
-    if live == 1 {
+    new_len := old_len - 1
+    if new_len == 0 {
         // Edge: seq_cst; clears active snapshot before retiring old.
         FilterReg.cur.Store(0)
         RetireAndReclaim(old)
         return
     }
     RetireAndReclaim(0)
-    nw := alloc(live - 1)
+    nw := AllocSnap(new_len)
     if nw == 0 {
-        // Edge: under FilterReg.mu, the only writer of the epoch.
-        e := HdrDead(old).Load() + 1
-        // Edge: seq_cst; stamps the entry before the header publishes epoch e,
-        // which EntryVisible relies on.
-        EntryDead(old, found).Store(e)
-        // Edge: seq_cst; leases that begin after this load see the entry gone.
-        HdrDead(old).Store(e)
         return
     }
-    n := CopyLive(old, nw, found)
-    unsafe "nw is an unpublished FilterSnapHdr slab" {
-        (*raw.PtrCast[u8, FilterSnapHdr](raw.FromAddr[u8](nw))).len = n
+    unsafe "old and nw are valid FilterSnapHdr slabs under mu" {
+        var dst: int = 0
+        for i in 0..old_len {
+            if i != found {
+                raw.Write(EntryPtr(nw, dst), raw.Read(EntryPtr(old, i)))
+                dst += 1
+            }
+        }
+        (*raw.PtrCast[u8, FilterSnapHdr](raw.FromAddr[u8](nw))).len = new_len
     }
     // Edge: seq_cst; publishes updated snapshot before retiring old.
     FilterReg.cur.Store(nw)
@@ -334,7 +243,6 @@ FilterRemoveWith(id: u64, alloc: fn(int): uint) {
 /// FilterLeaseBegin acquires a hazard-pointer lease on the current filter
 /// snapshot for a fault handler without locking or allocating.
 export FilterLeaseBegin(): FilterLease {
-    // Edge: seq_cst; fast path for an empty table, rechecked once pinned.
     if FilterReg.cur.Load() == 0 {
         return FilterLease(snap: 0, slot: -1)
     }
@@ -355,19 +263,14 @@ export FilterLeaseBegin(): FilterLease {
         // Edge: seq_cst; reads published filter snapshot before pinning hazard slot.
         snap := FilterReg.cur.Load()
         if snap == 0 {
-            // Edge: seq_cst; frees the slot this lease claimed.
             HazardWord(slot).Store(0)
             return FilterLease(snap: 0, slot: -1)
         }
         // Edge: seq_cst; publishes snap to RetireAndReclaim before validating
         // FilterReg.cur.
         HazardWord(slot).Store(snap)
-        // Edge: seq_cst; validates the pin against the published snapshot.
         if FilterReg.cur.Load() == snap {
-            // Edge: none for EpochWord, which only this lease's thread reads;
-            // the header's epoch load is seq_cst, as EntryVisible describes.
-            EpochWord(slot).Store(HdrDead(snap).Load())
-            return FilterLease(snap: snap | Trunc[uint](slot), slot: slot)
+            return FilterLease(snap: snap, slot: slot)
         }
     }
 }
@@ -380,59 +283,14 @@ export FilterLeaseEnd(slot: int) {
     }
 }
 
-// LeaseEpoch is the removal epoch the lease of snap word w began at.
-LeaseEpoch(w: uint): u64 {
-    // Edge: none; written by this thread's FilterLeaseBegin.
-    return EpochWord(Trunc[int](w & SnapTagMask)).Load()
-}
-
 /// FilterSnapLen is the number of active filters in a leased snapshot.
 export FilterSnapLen(snap: uint): int {
-    if snap == 0 {
-        return 0
-    }
-    s := snap & ~SnapTagMask
-    n := SnapLenRaw(s)
-    e := LeaseEpoch(snap)
-    if e == 0 {
-        return n
-    }
-    var v: int = 0
-    for i in 0..n {
-        if EntryVisible(s, i, e) {
-            v += 1
-        }
-    }
-    return v
+    return if snap == 0 { 0 } else { SnapLenRaw(snap) }
 }
 
-/// FilterSnapFn is the function pointer word of the i-th active filter in a
-/// leased snapshot, i within 0..FilterSnapLen(snap); 0 past the end.
+/// FilterSnapFn is the function pointer word at index i in a leased snapshot.
 export FilterSnapFn(snap: uint, i: int): u64 {
-    if snap == 0 {
-        return 0
+    unsafe "snap is a leased FilterSnapHdr slab with i within 0..len" {
+        return raw.Read(EntryPtr(snap, i)).f
     }
-    s := snap & ~SnapTagMask
-    n := SnapLenRaw(s)
-    e := LeaseEpoch(snap)
-    if e == 0 {
-        if i < 0 || i >= n {
-            return 0
-        }
-        unsafe "s is a leased FilterSnapHdr slab with i within 0..len" {
-            return (*EntryPtr(s, i)).f
-        }
-    }
-    var seen: int = 0
-    for j in 0..n {
-        if EntryVisible(s, j, e) {
-            if seen == i {
-                unsafe "s is a leased FilterSnapHdr slab with j within 0..len" {
-                    return (*EntryPtr(s, j)).f
-                }
-            }
-            seen += 1
-        }
-    }
-    return 0
 }
