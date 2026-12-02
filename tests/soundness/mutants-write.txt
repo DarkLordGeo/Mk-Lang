@@ -20,8 +20,8 @@ mutant M-WT-split-field-step
 rule R11
 class R
 file internal/borrow/call.go
-anchor \t\t\t\tf, typ := c.splitStepField(loanID(l), t, step)\n
-replace \t\t\t\tf, typ := c.splitStepField(loanID(l), t, step)\n\t\t\t\tif f >= 0 && f != int(step) {\n\t\t\t\t\tcontinue\n\t\t\t\t}\n
+anchor \t\t\t\tf, typ := c.splitStepField(loanID(l), t, step, want[si])\n
+replace \t\t\t\tf, typ := c.splitStepField(loanID(l), t, step, want[si])\n\t\t\t\tif f >= 0 && f != int(step) {\n\t\t\t\t\tcontinue\n\t\t\t\t}\n
 note the field a loan borrows in a split local is compared with the path's step, an index into the borrowed field's own type: `PutR(&short, mut o.sub)` with o.sub field 1 and the step r field 0 of Sub drops the store
 witness WT-split-field.mk WT-split-field-nested.mk WT-split-field-method.mk WT-split-field-generic.mk
 end
@@ -34,4 +34,24 @@ anchor \t\t\t\t\tsp = concatPaths(append([]uint32(nil), own...), path[si:])\n
 replace \t\t\t\t\tsp = path[si:]\n
 note a store into a parameter's node is named by the rest of the store path alone, not by its path from the parameter: PutB's h.r.b reads as h.xs at its second step, and PutY's q.ys through `mut h.sub` as h.xs, so a clause on xs covers it
 witness WT-n2f-depth2-clause.mk WT-n2f-fieldarg-clause.mk
+end
+
+mutant M-WT-call-result-type
+rule R11
+class R
+file internal/borrow/call.go
+anchor \twant := c.writeStepTypes(argTy, path)\n
+replace \twant := c.writeStepTypes(types.NoType, path)\n
+note a pathed store's steps are read against the type the loan met at each step borrows: a field reference a call returned (GetSub(mut o), GetHold(h)) carries the loan of all of o or h, so step r of Sub names o.a and step ys of Holder names h.xs, and the store into o.sub or h.hold is lost
+witness WT-split-field-call.mk WT-split-field-call-slice.mk WT-split-field-call-deep.mk WT-split-field-call-nested.mk WT-split-field-call-twice.mk WT-n2f-call-clause.mk WT-n2f-call-infer.mk WT-n2f-call-nested-clause.mk
+end
+
+mutant M-WT-split-call-type
+rule R11
+class R
+file internal/borrow/writetarget_field.go
+anchor \tif want == types.NoType || c.unwrapStepContainer(base) == want {\n
+replace \tif true {\n
+note a split local's loan of all of the root is read as pointing at the root itself whatever the type the step indexes: PutR(&short, GetSub(mut o)) stores into o.a, the field with r's index, not into o.sub
+witness WT-split-field-call.mk WT-split-field-call-slice.mk WT-split-field-call-deep.mk WT-split-field-call-nested.mk WT-split-field-call-twice.mk
 end
