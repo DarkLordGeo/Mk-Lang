@@ -9,8 +9,9 @@
 // arguments and infer.setArgs at a call's, a construction's or a fn
 // value's.
 //
-// How: setWalk reads a function's signature and bounds, a struct's or an
-// enum's fields and bounds, or an alias's type. Only the declaration is
+// How: setWalk reads a function's signature and bounds, an interface's
+// method signatures, a struct's or an enum's fields and bounds, or an
+// alias's type. Only the declaration is
 // read: a parameter that only a function's body names in a set is judged
 // per instance, where mono builds it, since a caller's check is kept while
 // the callee's signature is unchanged. A const or global initializer is
@@ -27,29 +28,29 @@ import (
 
 // declSetParam reports whether item it's declaration names its generic
 // parameter i in an error set: a function's parameters, result, errors or
-// bounds, a struct's or an enum's fields or bounds, an alias's type or
-// bounds. incomplete is set when a struct or enum read is still being
-// declared, so a false answer may change once it is.
+// bounds, an interface's method signatures or bounds, a struct's or an
+// enum's fields or bounds, an alias's type or bounds. incomplete is set
+// when an interface, struct or enum read is still being declared, so a
+// false answer may change once it is.
 func (c *Checker) declSetParam(it *types.Item, i uint32) (set, incomplete bool) {
 	w := setWalk{c: c}
 	var gens []types.GenericParam
 	switch d := c.declOfItem(it).(type) {
 	case *types.FuncDecl:
-		s := &d.Sig
-		for _, p := range s.Params {
-			if w.member(p.Type, i) {
-				return true, false
-			}
-		}
-		if w.member(s.Result, i) {
+		if w.sigSet(&d.Sig, i) {
 			return true, false
 		}
-		for _, m := range c.cfg.Types.Members(s.Errors) {
-			if m.IsParam && m.Param == i {
+		gens = d.Sig.Generics
+	case *types.InterfaceDecl:
+		if m := c.module(it.Module); m != nil && m.d != nil && !m.final && m.d.state[it.ID] == declBusy {
+			w.incomplete = true
+		}
+		for k := range d.Methods {
+			if w.sigSet(&d.Methods[k], i) {
 				return true, false
 			}
 		}
-		gens = s.Generics
+		gens = d.Generics
 	case *types.StructDecl:
 		if w.fieldSet(it.ID, i) {
 			return true, false
@@ -78,6 +79,25 @@ func (c *Checker) declSetParam(it *types.Item, i uint32) (set, incomplete bool) 
 		}
 	}
 	return false, w.incomplete
+}
+
+// sigSet reports whether signature s names generic parameter i in an
+// error set: in a parameter, the result or the errors.
+func (w *setWalk) sigSet(s *types.Signature, i uint32) bool {
+	for _, p := range s.Params {
+		if w.member(p.Type, i) {
+			return true
+		}
+	}
+	if w.member(s.Result, i) {
+		return true
+	}
+	for _, m := range w.c.cfg.Types.Members(s.Errors) {
+		if m.IsParam && m.Param == i {
+			return true
+		}
+	}
+	return false
 }
 
 // setArgOK reports whether t can stand for an error-set parameter: a set,
