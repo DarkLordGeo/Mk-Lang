@@ -93,6 +93,7 @@ func (c *checker) noteBoundaryTaskFlows(ctx *stmtCtx, t *mir.Terminator, fv *flo
 			if nq, np := c.sets.unite(f.q, q), c.sets.unite(f.p, p); nq != f.q || np != f.p {
 				f.q, f.p = nq, np
 				c.taskFlowGrew = true
+				c.grewFlow(j)
 			}
 			touched = append(touched, j)
 		}
