@@ -778,6 +778,12 @@ func cobjSearchDirs(cj toolchain.CJob) ([]string, bool) {
 			}
 			continue
 		}
+		// The cc1 options every C compile gets (cobjReproFlags); any other
+		// forwarded option is not plain.
+		if f == "-Xclang" && i+1 < len(cj.Flags) && cobjReproOperand(cj.Flags[i+1]) {
+			i++
+			continue
+		}
 		var to *[]string
 		var d string
 		for _, o := range []struct {
@@ -829,9 +835,10 @@ func cobjSearchDirs(cj toolchain.CJob) ([]string, bool) {
 // plainFlag reports whether the clang flag f acts through its text alone,
 // which the object's key holds: a macro (-D, -U), the language standard
 // (-std=), warnings (-W, -w, -pedantic), optimization (-O), debug
-// information (-g), a target option (-m) or a code generation option
-// without a value (-f). Such a flag reads no file and moves neither the
-// header search nor the -MD list. Every other flag is not plain, a
+// information (a flag of cobjDebugFlags, whose object may still not be
+// cached), a target option (-m) or a code generation option without a
+// value (-f). Such a flag reads no file and moves neither the header
+// search nor the -MD list. Every other flag is not plain, a
 // separate operand included: a response or config file, a forced include,
 // a sysroot, a dependency-file option (-MMD leaves the system headers out
 // of the list), an -f option with a value or naming modules, a profile or
@@ -840,6 +847,9 @@ func plainFlag(f string) bool {
 	switch {
 	case f == "-w", f == "-pedantic", f == "-pedantic-errors":
 		return true
+	case strings.HasPrefix(f, "-g"):
+		_, ok := cobjDebugFlags[f]
+		return ok
 	case strings.HasPrefix(f, "-W"):
 		return !strings.Contains(f, ",")
 	case strings.HasPrefix(f, "-m"):
@@ -851,7 +861,7 @@ func plainFlag(f string) bool {
 		return !strings.Contains(f, "=") && !strings.Contains(f, "module") && !strings.Contains(f, "profile") &&
 			!strings.Contains(f, "apinotes")
 	}
-	for _, p := range []string{"-D", "-U", "-O", "-g", "-std="} {
+	for _, p := range []string{"-D", "-U", "-O", "-std="} {
 		if strings.HasPrefix(f, p) {
 			return true
 		}
