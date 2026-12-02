@@ -412,22 +412,22 @@ end
 # A shared whole borrow of a type writable by type makes a split local whole,
 # and a field store keeps it whole while that borrow may live.
 
-mutant M-A5-shared-writable-collapse
+mutant M-A5-shared-store-reach
 rule R7
 class R
-file internal/borrow/locals.go
-anchor \tif !excl && ri.writable {\n\t\tc.collapse(st, r) // a shared borrow of a writable type makes x whole\n
-replace \tif false && !excl && ri.writable {\n\t\tc.collapse(st, r) // a shared borrow of a writable type makes x whole\n
-note a shared whole borrow h := &s of a type with a Cell inline merges only the store-compatible fields, once, and keeps s split; a later store into s.c through a field loan lands in c alone, and a callee given h moves it into s.d unseen
-witness SWB-cell-held.mk SWB-cell-method.mk SWB-cell-fnvalue.mk SWB-cell-fieldref-first.mk SWB-cell-record.mk SWB-cell-nested.mk
+file internal/borrow/sharedwhole.go
+anchor \treturn m, false\n
+replace \treturn nil, false\n
+note while a shared loan on the whole of a local with a Cell inline is held, a store into one field through a field loan lands in that field alone; a callee given the whole loan moves it into another field unseen
+witness SWB-cell-held.mk SWB-cell-method.mk SWB-cell-fnvalue.mk SWB-cell-fieldref-first.mk SWB-cell-record.mk SWB-cell-nested.mk SWB-cell-returned-self.mk SWB-cell-dead-then-live.mk SWB-cell-compatible-live.mk
 end
 
-mutant M-A5-writable-stays-whole
+mutant M-A5-shared-held
 rule R7
 class R
-file internal/borrow/locals.go
-anchor ri.rest || ri.writable || f < 0
-replace ri.rest || f < 0
-note a field store into a whole local of a type writable by type splits it again, the field taking the store alone; the whole shared borrow that made it whole may still live, and a callee given it moves the loan into another field unseen
-witness SWB-cell-held.mk SWB-cell-method.mk SWB-cell-fnvalue.mk SWB-cell-fieldref-first.mk SWB-cell-record.mk SWB-cell-nested.mk
+file internal/borrow/sharedwhole.go
+anchor \t\t\t\treturn true\n\t\t\t}\n\t\t}\n\t\treturn false\n\t}\n
+replace \t\t\t\treturn false\n\t\t\t}\n\t\t}\n\t\treturn false\n\t}\n
+note a shared loan on the whole of a local that some root holds does not count as held: a store into one field lands in that field alone while the whole loan lives, and a callee given it moves the loan into another field unseen
+witness SWB-cell-held.mk SWB-cell-method.mk SWB-cell-fnvalue.mk SWB-cell-fieldref-first.mk SWB-cell-record.mk SWB-cell-nested.mk SWB-cell-returned-self.mk SWB-cell-dead-then-live.mk SWB-cell-compatible-live.mk
 end
