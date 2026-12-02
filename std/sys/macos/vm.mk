@@ -2,9 +2,9 @@
 // executable memory that is never writable and executable at once (W^X), and
 // std.linux's raw system call must answer on every target that names it.
 //
-// What: VmProtect, VmCode with VmCodeNew, VmCodeCommit, VmCodePerPage,
-// VmCodeBeginWrite, VmCodeEndWrite, VmCodeProtect and VmCodeFree, VmFlush
-// and RawSyscall.
+// What: VmProtect, VmCode with VmCodeNew, VmCodeCommit, VmCodeDecommit,
+// VmCodePerPage, VmCodeBeginWrite, VmCodeEndWrite, VmCodeProtect and
+// VmCodeFree, VmFlush and RawSyscall.
 //
 // How: VmProtect is mprotect with Darwin's protections. Code regions use one
 // mapping (w == x): on arm64 macOS an anonymous MAP_JIT mapping whose
@@ -17,6 +17,10 @@
 // where pthread_jit_write_protect_supported_np is 0 or MAP_JIT is refused by
 // policy, a private anonymous mapping whose committed pages toggle between
 // PROT_READ|PROT_EXEC and PROT_READ|PROT_WRITE via mprotect (never RWX).
+// An aligned region is mapped align bytes larger and its unused ends are
+// unmapped. A decommit maps fresh PROT_NONE pages over a private mapping;
+// a MAP_JIT mapping keeps its pages mapped: they are zeroed in write mode,
+// given back with madvise(MADV_FREE) and made PROT_NONE.
 // macOS has no stable system-call interface (libSystem is the only one), so
 // RawSyscall refuses. Each call returns the errno (positive) or 0, so the
 // caller can make vm.Error.Os(code).
@@ -34,6 +38,9 @@ const VmMapJit: i32 = 0x0800
 const VmEperm: i64 = 1
 const VmEacces: i64 = 13
 const VmEinval: i64 = 22
+// MADV_FREE (<sys/mman.h>): the pages' memory may be reused; until it is,
+// they keep their contents.
+const VmMadvFree: i32 = 5
 
 // JitWrites tracks how many nested CodeWriter windows each OS thread holds on
 // arm64 macOS, so an inner Done or a CodeRegion.New on the same thread does
@@ -204,20 +211,22 @@ export struct VmCode {
 }
 
 /// VmCodeNew makes a code region of size bytes (a whole number of pages),
-/// sealed by default: on arm64 macOS an anonymous MAP_JIT mapping (RWX if
-/// commit, PROT_NONE otherwise, with pthread_jit_write_protect_np(1) active)
-/// when pthread_jit_write_protect_supported_np is non-zero and the OS allows
+/// starting at a multiple of align (a power of two), sealed by default: on
+/// arm64 macOS an anonymous MAP_JIT mapping (RWX if commit, PROT_NONE
+/// otherwise, with pthread_jit_write_protect_np(1) active) when
+/// pthread_jit_write_protect_supported_np is non-zero and the OS allows
 /// MAP_JIT; on x86_64 macOS, and on arm64 macOS guests where per-thread JIT
 /// write protection is unavailable or MAP_JIT is refused by policy, a private
-/// anonymous mapping (RX if commit, PROT_NONE otherwise). On failure both
-/// views are null and err holds the errno.
+/// anonymous mapping (RX if commit, PROT_NONE otherwise). An align past the
+/// page size maps size + align bytes and unmaps the ends around the first
+/// aligned address. On failure both views are null and err holds the errno.
 /// O(1) system calls; allocates nothing.
-export VmCodeNew(size: int, commit: bool): VmCode {
+export VmCodeNew(size: int, align: int, commit: bool): VmCode {
     if Target.arch == Arch.Arm64 {
-        unsafe "libSystem: pthread_jit_write_protect_supported_np and mmap of a new anonymous MAP_JIT range" {
+        unsafe "libSystem: pthread_jit_write_protect_supported_np, and the MAP_JIT range VmMapCode makes" {
             if pthread_jit_write_protect_supported_np() != 0 {
                 prot: i32 = if commit { VmProtRWX } else { ProtNone }
-                p := mmap(raw.Null[u8](), Trunc[uint](size), prot, MapPrivate | MapAnon | VmMapJit, -1, 0)
+                p := VmMapCode(size, align, prot, MapPrivate | MapAnon | VmMapJit)
                 if raw.Addr(p) != MapFailed {
                     JitEnsureExec()
                     return VmCode(w: p, x: p, err: 0, jit: true)
@@ -230,12 +239,39 @@ export VmCodeNew(size: int, commit: bool): VmCode {
         }
     }
     prot: i32 = if commit { VmProtRX } else { ProtNone }
-    unsafe "libSystem: mmap of a new anonymous code range" {
-        p := mmap(raw.Null[u8](), Trunc[uint](size), prot, MapPrivate | MapAnon, -1, 0)
+    unsafe "libSystem: the anonymous code range VmMapCode makes" {
+        p := VmMapCode(size, align, prot, MapPrivate | MapAnon)
         if raw.Addr(p) == MapFailed {
             return VmCode(w: raw.Null[u8](), x: raw.Null[u8](), err: Errno(), jit: false)
         }
         return VmCode(w: p, x: p, err: 0, jit: false)
+    }
+}
+
+// VmMapCode maps size bytes of new anonymous memory with prot and flags at
+// a multiple of align: the kernel's choice when align is at most a page,
+// else inside a mapping of size + align bytes whose unused ends are
+// unmapped. MapFailed, with errno set, when mmap refuses.
+VmMapCode(size: int, align: int, prot: i32, flags: i32): *u8 {
+    n := Trunc[uint](size)
+    unsafe "libSystem: mmap of a new anonymous range, and munmap of the parts of it this function made and does not return" {
+        if align <= PageSize() {
+            return mmap(raw.Null[u8](), n, prot, flags, -1, 0)
+        }
+        a := Trunc[uint](align)
+        p := mmap(raw.Null[u8](), n + a, prot, flags, -1, 0)
+        if raw.Addr(p) == MapFailed {
+            return p
+        }
+        lo := raw.Addr(p)
+        at := (lo + a - 1) & ~(a - 1)
+        if at > lo {
+            Unmap(p, Trunc[int](at - lo))
+        }
+        if lo + a > at {
+            Unmap(raw.FromAddr[u8](at + n), Trunc[int](lo + a - at))
+        }
+        return raw.FromAddr[u8](at)
     }
 }
 
@@ -250,6 +286,30 @@ export VmCodeCommit(c: &VmCode, offset: int, size: int): i64 {
     unsafe "mprotect of [x + offset, x + offset + size), which lies in the caller's code region" {
         p := raw.FromAddr[u8](raw.Addr(c.x) + Trunc[uint](offset))
         return if mprotect(p, Trunc[uint](size), prot) == 0 { 0 } else { Errno() }
+    }
+}
+
+/// VmCodeDecommit drops the contents of the committed pages [offset, offset
+/// + size) of c and takes away all access, so an access faults until
+/// VmCodeCommit, which finds them zero: for a private mapping, fresh
+/// PROT_NONE pages mapped MAP_FIXED over them (their memory is given back);
+/// for an arm64 MAP_JIT mapping, whose pages stay mapped, they are zeroed
+/// in write mode, given back with madvise(MADV_FREE) and made PROT_NONE. 0,
+/// or the errno.
+/// O(1) system calls, plus O(size) zeroing for MAP_JIT; allocates nothing.
+export VmCodeDecommit(c: &VmCode, offset: int, size: int): i64 {
+    p := raw.Addr(c.x) + Trunc[uint](offset)
+    n := Trunc[uint](size)
+    unsafe "libSystem: [x + offset, x + offset + size) lies in the caller's code region, committed" {
+        if Target.arch == Arch.Arm64 && c.jit {
+            JitWriteEnter()
+            raw.Fill(raw.FromAddr[u8](p), 0, size)
+            JitWriteExit()
+            _ = madvise(raw.FromAddr[u8](p), n, VmMadvFree)
+            return if mprotect(raw.FromAddr[u8](p), n, ProtNone) == 0 { 0 } else { Errno() }
+        }
+        q := mmap(raw.FromAddr[u8](p), n, ProtNone, MapPrivate | MapAnon | MapFixed, -1, 0)
+        return if raw.Addr(q) == MapFailed { Errno() } else { 0 }
     }
 }
 

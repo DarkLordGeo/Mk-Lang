@@ -2,9 +2,9 @@
 // what std/sys/linux exports, so std checks and builds for the target until
 // the Nutshell backend replaces this directory.
 //
-// What: VmProtect, VmCodeNew, VmCodeCommit, VmCodePerPage, VmCodeBeginWrite,
-// VmCodeEndWrite, VmCodeProtect, VmCodeFree, VmFlush and RawSyscall, what
-// std.vm and std.linux need.
+// What: VmProtect, VmCodeNew, VmCodeCommit, VmCodeDecommit, VmCodePerPage,
+// VmCodeBeginWrite, VmCodeEndWrite, VmCodeProtect, VmCodeFree, VmFlush and
+// RawSyscall, what std.vm and std.linux need.
 //
 // How: no protection change and no code region can be made, so each fails
 // with ENOSYS (38).
@@ -26,13 +26,19 @@ export struct VmCode {
 
 /// VmCodeNew has std/sys/linux's contract; this placeholder fails with 38.
 /// O(1); allocates nothing.
-export VmCodeNew(size: int, commit: bool): VmCode {
+export VmCodeNew(size: int, align: int, commit: bool): VmCode {
     return VmCode(w: raw.Null[u8](), x: raw.Null[u8](), err: 38)
 }
 
 /// VmCodeCommit has std/sys/linux's contract; this placeholder returns 38.
 /// O(1); allocates nothing.
 export VmCodeCommit(c: &VmCode, offset: int, size: int): i64 {
+    return 38
+}
+
+/// VmCodeDecommit has std/sys/linux's contract; this placeholder returns 38.
+/// O(1); allocates nothing.
+export VmCodeDecommit(c: &VmCode, offset: int, size: int): i64 {
     return 38
 }
 

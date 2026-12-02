@@ -2,14 +2,17 @@
 // changes, executable memory that is never writable and executable at once,
 // and a raw system call.
 //
-// What: VmProtect, VmCode with VmCodeNew, VmCodeCommit, VmCodePerPage,
-// VmCodeBeginWrite, VmCodeEndWrite, VmCodeProtect and VmCodeFree, VmFlush
-// and RawSyscall.
+// What: VmProtect, VmCode with VmCodeNew, VmCodeCommit, VmCodeDecommit,
+// VmCodePerPage, VmCodeBeginWrite, VmCodeEndWrite, VmCodeProtect and
+// VmCodeFree, VmFlush and RawSyscall.
 //
 // How: a code region is two views of one memfd (W^X: the writable mapping
-// kept PROT_READ outside an active CodeWriter, the executable mapping
-// PROT_READ|PROT_EXEC throughout, never one page both). Each call returns the
-// kernel's errno (positive) or 0, so the caller can make vm.Error.Os(code).
+// PROT_READ|PROT_WRITE and the executable mapping PROT_READ|PROT_EXEC on
+// committed pages, never one page both; both PROT_NONE elsewhere). An
+// aligned executable view is mapped MAP_FIXED into an oversized anonymous
+// reservation whose ends are then unmapped; a decommit punches the pages
+// out of the memfd (MADV_REMOVE). Each call returns the kernel's errno
+// (positive) or 0, so the caller can make vm.Error.Os(code).
 
 import std.raw
 
@@ -25,6 +28,10 @@ const MfdCloexec: uint = 1
 // memfd is made without it, as before 6.3, when every memfd was executable.
 const MfdExec: uint = 0x10
 const VmEinval: int = -22
+// MADV_REMOVE (include/uapi/asm-generic/mman-common.h): frees a shared
+// mapping's backing store over the range, so the memfd's pages read as zero
+// afterwards; the mapping must be shared and writable.
+const VmMadvRemove: uint = 9
 
 /// VmErrno is a raw result's errno, 0 when it is not an error.
 /// O(1); allocates nothing.
@@ -55,17 +62,20 @@ export struct VmCode {
 // VmName is the memfd's name, as /proc/<pid>/maps shows it ("memfd:mk-code").
 const VmName: str = "mk-code\0"
 
-/// VmCodeNew makes a code region of size bytes (a whole number of pages):
+/// VmCodeNew makes a code region of size bytes (a whole number of pages)
+/// whose executable view starts at a multiple of align (a power of two):
 /// memfd_create (MFD_EXEC where the kernel knows it), ftruncate, then one
 /// MAP_SHARED read-write (never executable) mapping and one read-execute
 /// (never writable) mapping of the same pages (commit), or both with no
 /// access until VmCodeCommit (not commit); the fd is closed, the mappings
 /// keep the memory. Because w is never executable and x is never writable,
-/// Edit, EditRange and Done need zero mprotect system calls. On any failure
-/// what was made is undone and err holds the errno.
-/// O(1): five system calls (six on a kernel before 6.3); commits nothing
-/// until written.
-export VmCodeNew(size: int, commit: bool): VmCode {
+/// Edit, EditRange and Done need zero mprotect system calls. An align past
+/// the page size reserves size + align bytes of address space, maps x
+/// MAP_FIXED at its first aligned address and unmaps the rest. On any
+/// failure what was made is undone and err holds the errno.
+/// O(1): five system calls (six on a kernel before 6.3, up to three more
+/// for an align past the page size); commits nothing until written.
+export VmCodeNew(size: int, align: int, commit: bool): VmCode {
     wp: uint = if commit { ProtRW } else { ProtNone }
     xp: uint = if commit { VmProtRead | VmProtExec } else { ProtNone }
     unsafe "system calls on an fd this function owns and closes; the mappings are new and the caller's" {
@@ -87,13 +97,45 @@ export VmCodeNew(size: int, commit: bool): VmCode {
             _ = Syscall(Nrs().close, ufd, 0, 0, 0, 0, 0)
             return VmCode(w: raw.Null[u8](), x: raw.Null[u8](), err: VmErrno(w))
         }
-        x := Syscall(Nrs().mmap, 0, Trunc[uint](size), xp, VmMapShared, ufd, 0)
+        x := VmMapAligned(ufd, size, align, xp)
         _ = Syscall(Nrs().close, ufd, 0, 0, 0, 0, 0)
         if IsErr(x) {
             _ = Syscall(Nrs().munmap, Trunc[uint](w), Trunc[uint](size), 0, 0, 0, 0)
             return VmCode(w: raw.Null[u8](), x: raw.Null[u8](), err: VmErrno(x))
         }
         return VmCode(w: raw.FromAddr[u8](Trunc[uint](w)), x: raw.FromAddr[u8](Trunc[uint](x)), err: 0)
+    }
+}
+
+// VmMapAligned maps size bytes of the memfd fd MAP_SHARED with protection
+// prot at a multiple of align: the kernel's choice when align is at most a
+// page, else inside a reservation of size + align bytes, whose unused ends
+// are unmapped. The raw result: the address, or -errno.
+VmMapAligned(fd: uint, size: int, align: int, prot: uint): int {
+    n := Trunc[uint](size)
+    unsafe "system calls on a reservation this function makes; the mapping returned is the caller's" {
+        if align <= PageSize() {
+            return Syscall(Nrs().mmap, 0, n, prot, VmMapShared, fd, 0)
+        }
+        a := Trunc[uint](align)
+        r := Syscall(Nrs().mmap, 0, n + a, ProtNone, MapPrivate | MapAnonymous | MapNoReserve, 0xFFFF_FFFF_FFFF_FFFF, 0)
+        if IsErr(r) {
+            return r
+        }
+        lo := Trunc[uint](r)
+        at := (lo + a - 1) & ~(a - 1)
+        x := Syscall(Nrs().mmap, at, n, prot, VmMapShared | MapFixed, fd, 0)
+        if IsErr(x) {
+            _ = Syscall(Nrs().munmap, lo, n + a, 0, 0, 0, 0)
+            return x
+        }
+        if at > lo {
+            _ = Syscall(Nrs().munmap, lo, at - lo, 0, 0, 0, 0)
+        }
+        if lo + a > at {
+            _ = Syscall(Nrs().munmap, at + n, lo + a - at, 0, 0, 0, 0)
+        }
+        return x
     }
 }
 
@@ -118,6 +160,28 @@ export VmCodeCommit(c: &VmCode, offset: int, size: int): i64 {
             return VmErrno(x)
         }
         return 0
+    }
+}
+
+/// VmCodeDecommit drops the contents and the memory of the committed pages
+/// [offset, offset + size) of c and takes away all access: madvise
+/// MADV_REMOVE on the writable view punches them out of the memfd (both
+/// views read zero there afterwards), then both views become PROT_NONE, so
+/// an access through either faults until VmCodeCommit. 0, or the errno.
+/// O(1): three system calls; allocates nothing.
+export VmCodeDecommit(c: &VmCode, offset: int, size: int): i64 {
+    o := Trunc[uint](offset)
+    n := Trunc[uint](size)
+    unsafe "system calls; both ranges lie in the caller's views, committed" {
+        e := Syscall(Nrs().madvise, raw.Addr(c.w) + o, n, VmMadvRemove, 0, 0, 0)
+        if IsErr(e) {
+            return VmErrno(e)
+        }
+        x := Syscall(Nrs().mprotect, raw.Addr(c.x) + o, n, ProtNone, 0, 0, 0)
+        if IsErr(x) {
+            return VmErrno(x)
+        }
+        return VmErrno(Syscall(Nrs().mprotect, raw.Addr(c.w) + o, n, ProtNone, 0, 0, 0))
     }
 }
 
