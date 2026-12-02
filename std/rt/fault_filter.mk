@@ -188,6 +188,12 @@ export FilterAdd(f_word: u64, hook: fn(*u8, u32, uint, uint): bool): u64 {
 /// FilterRemove removes the filter identified by id, preserving order of all
 /// other filters; idempotent no-op when id is unknown or already removed.
 export FilterRemove(id: u64) {
+    FilterRemoveWith(id, AllocSnap)
+}
+
+// FilterRemoveWith is FilterRemove taking its slabs from alloc, which
+// returns 0 when no slab can be had.
+FilterRemoveWith(id: u64, alloc: fn(int): uint) {
     if id == 0 {
         return
     }
@@ -221,7 +227,7 @@ export FilterRemove(id: u64) {
         return
     }
     RetireAndReclaim(0)
-    nw := AllocSnap(new_len)
+    nw := alloc(new_len)
     if nw == 0 {
         return
     }
