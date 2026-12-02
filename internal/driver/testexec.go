@@ -34,10 +34,6 @@ import (
 	"mk/internal/types"
 )
 
-// ProfileTest is types.TestProfile, for cmd/mk: mk test's profile
-// (contracts on, the counting heap).
-const ProfileTest = types.TestProfile
-
 // TestOptions are mk test's own options. Config.TestTimeout bounds each
 // child (0: no bound).
 type TestOptions struct {
@@ -294,7 +290,7 @@ func (s *Session) Test(opt TestOptions) (Result, *TestReport, error) {
 	if len(r.Report.Diags) > 0 {
 		return s.verifiedReport(r), nil, nil
 	}
-	if d := notBuilt(s.cfg.Target); d != nil {
+	if d := NotBuilt(s.cfg.Target); d != nil {
 		// A checked-only target is refused before the runner lookup.
 		s.p.diags = append(s.p.diags, d)
 		return s.p.result(s.w, s.cfg.MaxDiags), nil, nil
@@ -403,31 +399,6 @@ func (s *Session) Test(opt TestOptions) (Result, *TestReport, error) {
 		}
 	}
 	return r, rep, nil
-}
-
-// selectsStdTest reports whether mod matches Config.StdTests under this
-// session's exact/prefix mode.
-func (s *Session) selectsStdTest(mod string) bool {
-	if s.exactStd {
-		return mod == s.cfg.StdTests
-	}
-	return stdSelects(s.cfg.StdTests, mod)
-}
-
-// testModules are the modules whose test blocks mk test runs: the
-// package's, or with Config.StdTests the std modules it selects (the
-// module itself and the modules under it, or exact with TestOptions.ExactStd).
-func (s *Session) testModules() []*modNode {
-	if s.cfg.StdTests == "" {
-		return s.pkgB.mods
-	}
-	var out []*modNode
-	for _, m := range s.stdB.mods {
-		if m.std && s.selectsStdTest(m.path) {
-			out = append(out, m)
-		}
-	}
-	return out
 }
 
 // runChild runs test index i of the runner and fills tc. A child still

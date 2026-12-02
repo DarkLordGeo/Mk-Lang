@@ -22,22 +22,32 @@ type Edge struct {
 	Imports []string
 }
 
-// below lists every internal package the driver may import: everything but
-// itself, the packages above it (corpus, stdtest, lsp, repl and cmd/mk),
-// archtest and the tools.
-var below = []string{"cimport", "sysview", "fetch", "git", "release", "format", "toolchain", "cache", "iface", "codegen", "native", "pgo", "llvm", "abi", "mono", "gen",
+// below lists the packages the driver may import, including the embedded
+// standard library.
+var below = []string{"frontcache", "cbridge", "linkplan", "manifest",
+	"cimport", "sysview", "fetch", "git", "release", "format", "toolchain", "cache", "iface", "codegen", "native", "pgo", "llvm", "abi", "mono", "gen",
 	"eval", "borrow", "lower", "check", "fmtspec", "resolve", "syntax", "mir", "types", "ast", "diag", "source", "std"}
 
 // DAG is the package hierarchy, row by row. A package missing here, or an
 // import edge not listed, fails TestPackageDAG. Change this table in the
 // same commit as the import it allows.
 var DAG = []Edge{
-	{"cmd/mk", []string{"driver", "corpus", "repl", "lsp"}},
-	{"lsp", []string{"driver", "format", "diag", "source", "types", "iface"}},
-	{"repl", []string{"driver", "eval", "mir", "types", "diag", "source"}},
+	{"cmd/mk", []string{"driver", "corpus", "repl", "lsp", "query", "apidoc", "fix", "testrun"}},
+	{"lsp", []string{"driver", "format", "diag", "source", "types", "iface", "query", "apidoc"}},
+	{"repl", []string{"driver", "eval", "mir", "types", "diag", "source", "query"}},
 	{"corpus", []string{"driver", "diag", "source"}},
 	{"stdtest", []string{"driver", "check", "resolve", "syntax", "ast", "types", "diag", "source", "std"}},
+	{"xtest", nil},
+	{"drivertest", []string{"driver", "toolchain", "types"}},
+	{"apidoc", []string{"query", "driver", "manifest", "types", "diag", "source", "std"}},
+	{"query", []string{"driver", "manifest", "check", "resolve", "ast", "mir", "types", "diag", "source"}},
+	{"fix", []string{"driver", "fetch", "cache", "check", "fmtspec", "syntax", "ast", "mir", "types", "diag", "source"}},
+	{"testrun", []string{"driver", "toolchain", "types", "diag", "source"}},
 	{"driver", below},
+	{"frontcache", []string{"linkplan", "cimport", "cache", "iface", "codegen", "ast", "types", "diag", "source"}},
+	{"cbridge", []string{"linkplan", "manifest", "cimport", "sysview", "toolchain", "cache", "types", "diag", "source"}},
+	{"linkplan", []string{"manifest", "toolchain", "cache", "iface", "codegen", "native", "mono", "types", "diag", "source"}},
+	{"manifest", []string{"ast", "types", "source"}},
 	{"cimport", []string{"sysview", "toolchain", "cache", "types", "diag", "source"}},
 	{"sysview", nil}, // the system view archives: standard library only
 	{"fetch", []string{"git", "cache", "diag", "source"}},
@@ -86,10 +96,10 @@ var DAG = []Edge{
 }
 
 // TestEdges are imports that only a package's _test.go files may make,
-// beyond what the package reaches in DAG. They build test inputs from real
-// source with the parser; none is an edge of the compiler, so none changes
-// the hierarchy, and none can form a Go import cycle because no target of a
-// test edge reaches the package that imports it (TestTestEdgesAreSafe).
+// beyond what the package reaches in DAG. They give tests access to compiler
+// stages, shared harnesses and the APIs they exercise. None is an edge of the
+// compiler, and no target of a test edge reaches its importer
+// (TestTestEdgesAreSafe).
 // lower's tests may also import eval, to run lowered bodies; mono's tests
 // may build instances from real source through syntax, check and lower, and
 // codegen's native tests and llvm's syntax smoke test may use toolchain's
@@ -99,6 +109,12 @@ var DAG = []Edge{
 // reaches eval through driver, and TestTestEdgesAreSafe refuses a test edge
 // that is already reachable.
 var TestEdges = []Edge{
+	{"stdtest", []string{"testrun"}},
+	{"xtest", []string{"drivertest", "apidoc", "query", "fix", "testrun", "driver", "format", "types", "diag", "source"}},
+	{"apidoc", []string{"drivertest"}},
+	{"query", []string{"drivertest"}},
+	{"fix", []string{"drivertest"}},
+	{"testrun", []string{"drivertest"}},
 	{"resolve", []string{"syntax"}},
 	{"check", []string{"syntax"}},
 	{"lower", []string{"syntax", "eval"}},
