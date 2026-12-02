@@ -221,6 +221,61 @@ export UseIn[T: Plain](x: T): int {
 }
 `
 
+// setEvalPrivate is PW, a struct lib does not export whose field names E
+// in no set, reached by UsePW, and Unused, a body no evaluation enters.
+const setEvalPrivate = `
+struct PW[E] {
+    f: fn(): ?E
+}
+
+export UsePW[T: Plain](x: T): int {
+    w: ?PW[T] = none
+    _ = w
+    return 0
+}
+
+Unused(): int {
+    return 1
+}
+`
+
+// TestSetParamArgumentEvalHits: the fields reads of an evaluation's
+// instance are answered from the cache. With N's instance judged by W's
+// field (refused or built) or by the field of PW, which lib does not
+// export, a check with no edit and one after an edit of Unused's body
+// serve src/main.mk from the cache, with the cold result.
+func TestSetParamArgumentEvalHits(t *testing.T) {
+	t.Parallel()
+	noSetField := strings.Replace(setEvalLib, "    f: fn(): E!int\n", "    f: fn(): ?E\n", 1)
+	for _, c := range []struct {
+		name, lib, main string
+		want            []string
+	}{
+		{"exported refused", setEvalLib + setEvalPrivate, "const N: int = lib.UseW(1)\n", []string{"src/main.mk:3:7:E0701"}},
+		{"exported built", noSetField + setEvalPrivate, "const N: int = lib.UseW(1)\n", nil},
+		{"private built", setEvalLib + setEvalPrivate, "const N: int = lib.UsePW(1)\n", nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			cache := t.TempDir()
+			dir := writeTree(t, pkgFiles(map[string]string{
+				"src/lib/lib.mk": c.lib,
+				"src/main.mk":    "import src.lib\n\n" + c.main + setEvalMain,
+			}))
+			for i, lib := range []string{c.lib, c.lib, strings.Replace(c.lib, "    return 1\n}\n", "    return 2\n}\n", 1)} {
+				writeFileAt(t, dir, "src/lib/lib.mk", lib)
+				r := check(t, Config{Root: dir, CacheDir: cache})
+				if got := lines(r); !slices.Equal(got, c.want) {
+					t.Fatalf("step %d: got %q, want %q:\n%s", i, got, c.want, r.Report.Text(r.Sources))
+				}
+				if i > 0 && !slices.Contains(r.Trace.ModulesFromCache, "src") {
+					t.Fatalf("step %d: modules from cache %q, not stored %q, want src (src/main.mk) served", i, r.Trace.ModulesFromCache, r.Trace.NotStored)
+				}
+			}
+		})
+	}
+}
+
 // setEvalGen is a generator whose body reaches UseW[int].
 const setEvalGen = "\nexport Gen1(g: mut Gen, t: Type) {\n    n := UseW(1)\n    _ = n\n}\n"
 
@@ -228,15 +283,16 @@ const setEvalGen = "\nexport Gen1(g: mut Gen, t: Type) {\n    n := UseW(1)\n    
 // makes the refused evaluation clean, and an edit that puts it back gives
 // E0701 again, from a cached E0701 and from a cached clean result: an edit
 // of the generic's body, of the field of the struct its body names, of the
-// field of a struct that struct's field names, and of the field a
-// generator's run reaches. Each step is also checked with no cache, and
-// the two agree.
+// field of a struct that struct's field names, of the field a generator's
+// run reaches, and of the field of a struct lib does not export. Each step
+// is also checked with no cache, and the two agree.
 func TestSetParamArgumentEvalWarm(t *testing.T) {
 	t.Parallel()
 	noSet := strings.Replace(setEvalLib, "    if E is E | A {\n        return 1\n    }\n", "", 1)
 	noSetField := strings.Replace(setEvalLib, "    f: fn(): E!int\n", "    f: fn(): ?E\n", 1)
 	nested := setEvalLib + setEvalNested
 	noSetNested := setEvalLib + strings.Replace(setEvalNested, "    h: fn(): E!int\n", "    h: fn(): ?E\n", 1)
+	privSet := strings.Replace(setEvalPrivate, "    f: fn(): ?E\n", "    f: fn(): E!int\n", 1)
 	atN := []string{"src/main.mk:3:7:E0701"}
 	genMain := "struct P {\n    x: int\n}\n\ngen lib.Gen1(P)\n"
 	atGen := []string{"src/lib/lib.mk:33:10:E0701", "src/main.mk:7:1:E0701"}
@@ -256,6 +312,7 @@ func TestSetParamArgumentEvalWarm(t *testing.T) {
 		{"nested field from clean", "const N: int = lib.UseIn(1)\n", atN, []step{{noSetNested, false}, {nested, true}}},
 		{"generator field", genMain, atGen, []step{{setEvalLib + setEvalGen, true}, {noSetField + setEvalGen, false}, {setEvalLib + setEvalGen, true}}},
 		{"generator field from clean", genMain, atGen, []step{{noSetField + setEvalGen, false}, {setEvalLib + setEvalGen, true}}},
+		{"private field", "const N: int = lib.UsePW(1)\n", atN, []step{{setEvalLib + privSet, true}, {setEvalLib + setEvalPrivate, false}, {setEvalLib + privSet, true}}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
