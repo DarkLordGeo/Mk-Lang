@@ -32,6 +32,8 @@ func TestInferSetParams(t *testing.T) {
 		gen   = wrap1 + "G[E](f: fn(int): E!int, e: E): int {\n\treturn Wrap1(f, e)\n}\nGr[E](f: fn(int): E!int, e: E): int {\n\treturn Wrap1r(e, f)\n}\n"
 		gen2  = wrap1 + "G2[E](e: E): int {\n\treturn Wrap1(Ok, e)\n}\n"
 		gen2r = wrap1 + "G2r[E](e: E): int {\n\treturn Wrap1r(e, Ok)\n}\n"
+		cst   = "Cst[E](const f: fn(int): E!int, s: fn(&E): int): int { return 0 }\n" + peek
+		genfn = wrap2 + "GenFn[T](x: T): A!int {\n\treturn 1\n}\nGenFnB[T](x: T): B!int {\n\treturn 1\n}\n"
 	)
 	cases := []struct {
 		name, defs, body string
@@ -97,6 +99,15 @@ func TestInferSetParams(t *testing.T) {
 		{"caller's own set", gen, "\treturn G(Ok, A) + Gr(Ok, A)\n", "", ""},
 		{"caller's own set, fixed fn", gen2, "\treturn G2(A)\n", "E0301", "Ok, e)"},
 		{"caller's own set first, fixed fn", gen2r, "\treturn G2r(A)\n", "E0301", "Ok)"},
+		// A const fn parameter, and an instance of a generic fn.
+		{"const fn parameter", cst, "\treturn Cst(Ok, Peek)\n", "", ""},
+		{"const fn parameter, in brackets", cst, "\treturn Cst[A](Ok, Peek)\n", "", ""},
+		{"const fn parameter, other set", cst, "\treturn Cst(Bound, Peek)\n", "E0301", "Bound, Peek)"},
+		{"const fn parameter, other set, in brackets", cst, "\treturn Cst[A](Bound, Peek)\n", "E0301", "Bound, Peek)"},
+		{"generic fn instance", genfn, "\treturn Wrap2(GenFn[int], Peek)\n", "", ""},
+		{"generic fn instance, in brackets", genfn, "\treturn Wrap2[A](GenFn[int], Peek)\n", "", ""},
+		{"generic fn instance, other set", genfn, "\treturn Wrap2(GenFnB[int], Peek)\n", "E0301", "GenFnB[int], Peek)"},
+		{"generic fn instance, other set, in brackets", genfn, "\treturn Wrap2[A](GenFnB[int], Peek)\n", "E0301", "GenFnB[int], Peek)"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
