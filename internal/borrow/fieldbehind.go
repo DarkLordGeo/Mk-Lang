@@ -17,12 +17,11 @@
 // a value of its own type by value, and a ?T holds its T at its payload, so
 // the argument then points at the whole place, or at the payload whose
 // fields a split keeps (wholePlaceLoan, subplace.go, as a read in the body).
-// Such a loan of a
-// whole split root or payload keeps the set of field path[0] (a split holds
-// top-level fields only), and the loan of a reference parameter's own
-// referent re-tags its inner loan with the whole path, as a read of that path
-// in the body does. Every other loan keeps behindKeep's set, with its
-// allocator and global keeps.
+// Such a loan of a whole split root or payload keeps the set of field
+// path[0] (a split holds top-level fields only), and the loan of a reference
+// parameter's own referent re-tags its inner loan with the whole path, as a
+// read of that path in the body does. Every other loan keeps behindKeep's
+// set, with its allocator and global keeps.
 
 package borrow
 
