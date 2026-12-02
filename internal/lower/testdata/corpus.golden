@@ -6727,9 +6727,9 @@ body m.Download generics=0 params=5 {
   let _8: Url // temp
   let _9: Canceled|Closed|OutOfMemory|ReadError|WriteError|NotFound|Other|BadRequest|Status|TooLarge|AddrInUse|InvalidAddress|Os|Refused|Reset|Unreachable|Unsupported|TimedOut|BadHost|BadUrl|IdnaUnsupported // temp
   let _10: Url // u
-  let _11: &Url // temp
-  let _12: []Header // temp
-  let _13: []u8 // temp
+  let _11: []Header // temp
+  let _12: []u8 // temp
+  let _13: &Url // temp
   let _14: ClientRequest // req
   let _15: Canceled|Closed|OutOfMemory|ReadError|WriteError|BadRequest|Status|TooLarge|AddrInUse|InvalidAddress|Os|Refused|Reset|Unreachable|Unsupported|TimedOut // temp
   let _16: &ClientRequest // temp
@@ -6794,10 +6794,10 @@ body m.Download generics=0 params=5 {
     scope_end _8
     scope_end _7
     scope_end _6
-    _11 = &_10
-    _12 = const m.NoHeaders
-    _13 = const m.NoBody
-    _14 = std.http.ClientRequest(const str "GET", copy _11, copy _12, copy _13)
+    _11 = const m.NoHeaders
+    _12 = const m.NoBody
+    _13 = &_10
+    _14 = std.http.ClientRequest(const str "GET", copy _13, copy _11, copy _12)
     scope_end _13
     scope_end _12
     scope_end _11
@@ -7111,9 +7111,9 @@ body m.Get generics=0 params=4 {
   let _13: Secure // temp
   let _14: Client // temp
   let _15: Client // c
-  let _16: &Url // temp
-  let _17: []Header // temp
-  let _18: []u8 // temp
+  let _16: []Header // temp
+  let _17: []u8 // temp
+  let _18: &Url // temp
   let _19: ClientRequest // req
   let _20: Canceled|Closed|OutOfMemory|ReadError|WriteError|BadRequest|Status|TooLarge|AddrInUse|InvalidAddress|Os|Refused|Reset|Unreachable|Unsupported|TimedOut // e
   let _21: &Client // temp
@@ -7152,10 +7152,10 @@ body m.Get generics=0 params=4 {
   bb4:
     _15 = move _14
     scope_end _14
-    _16 = &_9
-    _17 = const m.NoHeaders
-    _18 = const m.NoBody
-    _19 = std.http.ClientRequest(const str "GET", copy _16, copy _17, copy _18)
+    _16 = const m.NoHeaders
+    _17 = const m.NoBody
+    _18 = &_9
+    _19 = std.http.ClientRequest(const str "GET", copy _18, copy _16, copy _17)
     scope_end _18
     scope_end _17
     scope_end _16
