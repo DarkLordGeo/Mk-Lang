@@ -10262,7 +10262,7 @@ export Main(sys: &System): WriteError!void {
 | `float`, `double` | `f32`, `f64` |
 | `_Bool`, `bool` | `bool` |
 | `T *`, `const T *`, `void *` | `*T`, `*T`, `*void` |
-| A pointer to a function | `fn(...)`; in a C import, `?fn(...)`, whose `none` is NULL |
+| A pointer to a function | `fn(...)`; in a C import, `?fn(...)` for a pointer that may be null |
 | A struct | A struct with the same fields in the same order: every Mk struct has C layout ([layout](#layout)) |
 
 ```mk
@@ -10417,9 +10417,6 @@ How C declarations appear in Mk:
 | A `static inline` function | An `extern` that a generated shim defines in the same build, if the program uses it |
 | A function-like macro | Bound only when `macros` declares its prototype, also through a shim |
 | A function-pointer field | `?fn(...)`. Reading it needs `unsafe` (E1101): calling it runs C code. A pattern or destructure that binds it, or matches it with anything but `_`, and a `fields` loop over the struct read it too. Such a struct meets no `Fields[B]` (E0701), since a generic `fields` loop cannot tell it holds C code |
-| A function-pointer parameter | `?fn(...)`: pass a function as `some(F)`, and `none` for NULL |
-| A record aligned over 8 bytes (`_Alignas(16)` on a member, `__attribute__((aligned(32)))` on the record before or after its braces) | An `align(n) struct` with its fields, or one of bytes with accessors when a member's alignment moves it. It crosses a call only behind a pointer: a function that takes or returns one by value is not bound |
-| A typedef whose aligned attribute gives it another alignment than its type's (`typedef struct S4 V4T __attribute__((aligned(16)))`, or `typedef int UI __attribute__((aligned(1)))`, which lowers it on every target) | A struct of that alignment holding the type as `value`: `align(16) struct V4t { value: S4 }`, read as `v.value.a`, or `packed struct Ui { value: i32 }`. A record the typedef declares takes the typedef's name with its kind (`V6tStruct`). One aligned over its size or over 65,536 (`typedef int I16 __attribute__((aligned(16)))`) is not bound, and a member of a record declared with it is read as its type; the record's layout is C's either way. It crosses a call only behind a pointer, and no `const` of it is bound |
 
 - Types and constants become PascalCase, and fields snake_case. Functions keep their C names. Each declaration's C form is in a comment above it.
 - A COM-style struct (whose first field is `lp_vtbl: *Vtbl`, where `Vtbl` holds function pointers whose first parameter is `*Self`) emits one `&self` method per vtable slot (`(*device).GetNodeCount()`). Because safe code could forge `lp_vtbl`, calling or naming the method outside `unsafe` is E1101.

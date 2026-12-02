@@ -3,7 +3,7 @@
 // way; a layout Mk cannot express becomes an opaque type.
 //
 // What: recLayout and fieldLayout, parseLayouts, which reads Clang's
-// `-fdump-record-layouts` text for each record's size, alignment
+// `-fdump-record-layouts-complete` text for each record's size, alignment
 // and field bit offsets, and mkLayout, the layout Mk gives the mapped
 // fields.
 //

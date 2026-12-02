@@ -49,7 +49,7 @@ func TestCImport_Mapping(t *testing.T) {
 		"export extern add(a: i32, b: i32): i32",
 		"export extern vf(fmt: *u8, ...): i32",
 		"export type Cb = ?fn(*void, i32): i32",
-		"export extern use_cb(f: Cb, ctx: *void): i32",
+		"export extern use_cb(f: fn(*void, i32): i32, ctx: *void): i32",
 		"export extern var gv: i32",
 		"export struct Flex {\n    export n: i32\n}",
 		"export Flex.Data(&self): *u8 {",

@@ -3,9 +3,9 @@
 view posix
   headers   unistd.h fcntl.h sys/types.h sys/stat.h sys/mman.h sys/socket.h netinet/in.h arpa/inet.h poll.h pthread.h signal.h dirent.h errno.h time.h dlfcn.h stdio.h stdlib.h string.h
   defines   _POSIX_C_SOURCE=200809L
-  inputs    clang=21.1.8 glibc=2.36 glibc-abi=2.34 glibc-libc-sha256=6b4a45352fd0c540a9c7c718f35ce8c8e46a4e482f9d3885a910c32d1a0e1421 importer=mk.cimport.v10 linux-uapi=6.1.192
-  counts    ambiguous=0 bound=1950 declarations=2011 dropped=16 items=1493 linked=442
-  identity  4ef3ec68e69905da4bd08ef3e0de39256c90507c1ce0c4d29ded1b018c67d6af
+  inputs    clang=21.1.8 glibc=2.36 glibc-abi=2.34 glibc-libc-sha256=6b4a45352fd0c540a9c7c718f35ce8c8e46a4e482f9d3885a910c32d1a0e1421 importer=mk.cimport.v9 linux-uapi=6.1.192
+  counts    ambiguous=0 bound=1950 declarations=2010 dropped=16 items=1493 linked=442
+  identity  1654c5027b4204a3311b6417fb0c9ff0112aa0ca022a4aa357b4bb7e5bbfa47c
   dropped   getopt (int getopt(int, char **, char *)): the headers redirect the C symbol to __posix_getopt
   dropped   __bswap_16 (__uint16_t __bswap_16(__uint16_t)): a static inline function, defined only by a shim compiled from the headers
   dropped   __bswap_32 (__uint32_t __bswap_32(__uint32_t)): a static inline function, defined only by a shim compiled from the headers

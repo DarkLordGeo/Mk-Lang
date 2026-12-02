@@ -94,14 +94,14 @@ func TestCImport_RedeclaredVar(t *testing.T) {
 	}
 }
 
-// TestCImport_PointerOnly: a record aligned over 65,536, which no Mk struct
-// can be, is named only behind a pointer: a struct holding it by value is not
+// TestCImport_PointerOnly: a record whose alignment no Mk integer
+// has is named only behind a pointer: a struct holding it by value is not
 // transparent (here it is itself pointer-only), and a function taking or
 // returning either by value is not bound, while one taking pointers is.
 func TestCImport_PointerOnly(t *testing.T) {
-	res := translate(t, "x86_64-linux", map[string]string{"k.h": `typedef struct A { _Alignas(131072) int v; } A;
+	res := translate(t, "x86_64-windows", map[string]string{"k.h": `typedef struct A { _Alignas(16) int v; } A;
 typedef struct B { A a; int y; } B;
-typedef struct C { int x; struct { _Alignas(131072) int w; } in; } C;
+typedef struct C { int x; struct { _Alignas(16) int w; } in; } C;
 B k_mkb(void);
 int k_taka(A a);
 int k_ptra(A *a, B *b);
@@ -117,8 +117,8 @@ int k_ptra(A *a, B *b);
 
 // TestCImport_FuncPtrNullable: a C function pointer Mk reads from C (a struct
 // field, a result, a typedef, a pointer to one) is an optional fn type, ?fn,
-// whose none is NULL; an extern's own parameter is ?fn too, so none passes
-// NULL, and that fn's own function-pointer parameters are ?fn.
+// whose none is NULL; an extern's own parameter, which Mk passes, stays a
+// plain fn type, and that fn's own function-pointer parameters are ?fn.
 func TestCImport_FuncPtrNullable(t *testing.T) {
 	res := translate(t, "x86_64-windows", map[string]string{"f.h": `typedef int (*cb_t)(int);
 typedef struct CB { int (*f)(int); cb_t g; } CB;
@@ -132,7 +132,7 @@ void k_out(cb_t *out);
 		"export struct Cb {\n    export f: ?fn(i32): i32\n    export g: ?fn(i32): i32\n}",
 		"export extern k_cb(): Cb",
 		"export extern k_get(): CbT",
-		"export extern k_reg(cb: CbT, h: ?fn(?fn(i32): i32): i32): i32",
+		"export extern k_reg(cb: fn(i32): i32, h: fn(?fn(i32): i32): i32): i32",
 		"export extern k_out(out: *CbT)")
 	if strings.Contains(res.Modules[0], "f: fn(") {
 		t.Errorf("a field is a fn type\n%s", res.Modules[0])

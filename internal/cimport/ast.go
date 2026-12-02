@@ -173,9 +173,8 @@ type decl struct {
 	enumMax int64
 
 	// dTypedef
-	under   *ctype
-	owned   string // the id of the tag the typedef declares, or ""
-	aligned bool   // an aligned attribute is written on the typedef
+	under *ctype
+	owned string // the id of the tag the typedef declares, or ""
 
 	// dFunc
 	ret       *ctype
@@ -335,9 +334,6 @@ func (u *unit) top(n *jnode, imp int) {
 			if c.OwnedTagDecl != nil {
 				d.owned = c.OwnedTagDecl.ID
 			}
-			if c.Kind == "AlignedAttr" {
-				d.aligned = true
-			}
 		}
 		if t := u.byID[d.owned]; t != nil && t.name == "" && d.under != nil {
 			u.linkAnon(d.under, t)
@@ -360,9 +356,6 @@ func (u *unit) top(n *jnode, imp int) {
 		u.add(d)
 		if prev := u.typedefs[d.name]; prev == nil {
 			u.typedefs[d.name] = d
-		} else if d.aligned {
-			// The name's alignment is set by any declaration of it.
-			prev.aligned = true
 		}
 	case "FunctionDecl":
 		d := &decl{kind: dFunc, id: n.ID, name: n.Name, imp: imp, probeIdx: -1, variadic: n.Variadic,
