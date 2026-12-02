@@ -1,14 +1,18 @@
-// Why: pack coalescing must keep std modules isolated, leave small programs
-// untouched, preserve deterministic ordering, keep a 1-module edit local to a
-// single bucket, and route globals of every coalesced module to its pack.
-//
-// What: TestCoalescePacks_StdAndSmallPrograms, TestCoalescePacks_LargeBuildEditLocality,
-// and TestCoalescePacks_GlobalsOfMultiModulePack.
+// Why: pack coalescing must reduce cold work without spreading edits to
+// unrelated packs or moving globals out of the packs that own them.
+// What: tests of user pack bounds, edit locality, ordering and std isolation.
+// How: set instance names and sizes, run the partitioner and coalescer, and
+// compare the resulting pack members and cache identities.
 
 package driver
 
 import (
+	"cmp"
+	"encoding/binary"
 	"fmt"
+	"runtime"
+	"slices"
+	"strings"
 	"testing"
 
 	"mk/internal/iface"
@@ -17,6 +21,243 @@ import (
 	"mk/internal/source"
 	"mk/internal/types"
 )
+
+type coalesceMember struct {
+	name uint64 // the same number orders the name and selects its cuts
+	ops  uint32
+}
+
+func coalesceInput(w *world, owner types.ModuleID, members []coalesceMember) (*mono.Instances, []mono.Pack) {
+	in := &mono.Instances{}
+	for _, m := range members {
+		var hash source.Hash
+		binary.BigEndian.PutUint64(hash[:8], m.name)
+		binary.BigEndian.PutUint64(hash[24:], m.name)
+		in.List = append(in.List, mono.Instance{
+			Key: mono.Key{Text: fmt.Sprintf("lib.F%d", m.name), Hash: hash}, Owner: owner,
+			Body: &mir.Body{}, Ops: m.ops, Content: source.HashString("test.coalesce.content", fmt.Sprint(m.name, "/", m.ops)),
+		})
+	}
+	return in, mono.Partition(&monoEnv{w: w}, in, mono.Options{})
+}
+
+func checkCoalescedMembers(t *testing.T, w *world, in *mono.Instances, packs []mono.Pack) {
+	t.Helper()
+	seen := make([]bool, len(in.List))
+	compare := func(a, b int) int {
+		x, y := in.List[a], in.List[b]
+		return cmp.Or(cmp.Compare(w.items.Module(x.Owner).Path, w.items.Module(y.Owner).Path), source.Hash(x.Key.Hash).Compare(y.Key.Hash))
+	}
+	for i, p := range packs {
+		if len(p.Members) == 0 || len(p.Members) != len(p.Instances) {
+			t.Fatalf("pack %q has %d members and %d records", p.Name, len(p.Members), len(p.Instances))
+		}
+		first := in.List[p.Members[0]]
+		if p.Owner != first.Owner || p.Name != w.items.Module(first.Owner).Path+"."+source.Hash(first.Key.Hash).String()[:16] {
+			t.Errorf("pack %q does not name its first member %q", p.Name, first.Key.Text)
+		}
+		if i > 0 && compare(packs[i-1].Members[0], p.Members[0]) >= 0 {
+			t.Errorf("pack %q is not after %q in partition order", p.Name, packs[i-1].Name)
+		}
+		for j, fi := range p.Members {
+			if seen[fi] {
+				t.Errorf("duplicate member %q", in.List[fi].Key.Text)
+			}
+			seen[fi] = true
+			if j > 0 && compare(p.Members[j-1], fi) >= 0 {
+				t.Errorf("pack %q members are not in partition order", p.Name)
+			}
+			inst := in.List[fi]
+			if p.Instances[j] != (iface.PackInstance{Name: inst.Key.Hash, Content: inst.Content}) {
+				t.Errorf("pack %q record does not match %q", p.Name, inst.Key.Text)
+			}
+		}
+	}
+	for i, ok := range seen {
+		if !ok {
+			t.Errorf("missing member %q", in.List[i].Key.Text)
+		}
+	}
+}
+
+func coalescedNames(ps []mono.Pack) string {
+	var out strings.Builder
+	for i, p := range ps {
+		if i > 0 {
+			out.WriteString(" | ")
+		}
+		for j, inst := range p.Instances {
+			if j > 0 {
+				out.WriteByte(',')
+			}
+			fmt.Fprint(&out, binary.BigEndian.Uint64(inst.Name[24:]))
+		}
+	}
+	return out.String()
+}
+
+func TestCoalescePacks_SuperPackBounds(t *testing.T) {
+	for _, profile := range []struct {
+		p       types.Profile
+		cap     uint32
+		anchors string
+	}{
+		{types.Dev, 16_000, "32,64,256 | 288,512 | 544"},
+		{types.TestProfile, 16_000, "32,64,256 | 288,512 | 544"},
+		{types.Release, 24_000, "32,64,256,288,512 | 544"},
+		{types.Checked, 24_000, "32,64,256,288,512 | 544"},
+	} {
+		t.Run(profile.p.String(), func(t *testing.T) {
+			w, mods := makeTestWorldWithProfile([]string{"lib"}, profile.p)
+			for _, tc := range []struct {
+				name    string
+				members []coalesceMember
+				want    string
+			}{
+				{"small", []coalesceMember{{32, 1000}, {64, 1000}, {96, 1000}, {128, 1000}}, "32 | 64 | 96 | 128"},
+				{"just-large", []coalesceMember{{32, 1000}, {64, 1000}, {96, 1000}, {128, 1001}}, "32,64,96,128"},
+				{"anchors", []coalesceMember{{32, 1000}, {64, 1000}, {256, 1000}, {288, 1000}, {512, 1000}, {544, 1000}}, profile.anchors},
+				{"cap-inside-raw-pack", []coalesceMember{{1, profile.cap / 2}, {2, profile.cap / 2}, {3, 1}}, "1,2 | 3"},
+				{"oversized-member", []coalesceMember{{1, 1000}, {2, profile.cap + 1}, {3, 1000}, {4, iface.PackSoloOps + 1}, {5, 1000}}, "1 | 2 | 3 | 4 | 5"},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					in, raw := coalesceInput(w, mods["lib"], tc.members)
+					got := w.coalescePacks(in, raw)
+					checkCoalescedMembers(t, w, in, got)
+					if text := coalescedNames(got); text != tc.want {
+						t.Errorf("packs from %d raw packs: %s, want %s", len(raw), text, tc.want)
+					}
+				})
+			}
+		})
+	}
+}
+
+func coalescedKeys(ps []mono.Pack) []source.Hash {
+	var out []source.Hash
+	for _, p := range ps {
+		out = append(out, iface.PackKey(iface.PackKeyInput{Instances: p.Instances}))
+	}
+	return out
+}
+
+func TestCoalescePacks_SuperPackEditLocality(t *testing.T) {
+	prev := runtime.GOMAXPROCS(0)
+	defer runtime.GOMAXPROCS(prev)
+	for _, profile := range []struct {
+		p   types.Profile
+		cut uint64
+		cap uint32
+	}{{types.Dev, 256, 16_000}, {types.Release, 512, 24_000}} {
+		t.Run(profile.p.String(), func(t *testing.T) {
+			w, mods := makeTestWorldWithProfile([]string{"lib"}, profile.p)
+			cut, q := profile.cut, profile.cap/4
+			base := []coalesceMember{{1, q}, {2, 2 * q}, {2 * cut, q}, {2*cut + 1, q}, {3 * cut, q}, {3*cut + 1, q}}
+			for _, tc := range []struct {
+				name    string
+				member  coalesceMember
+				changed int
+			}{{"grow", coalesceMember{2, 3 * q}, 2}, {"shrink", coalesceMember{2, q}, 1},
+				{"insert", coalesceMember{3, 1000}, 2}, {"insert-anchor", coalesceMember{cut, 1000}, 2}} {
+				t.Run(tc.name, func(t *testing.T) {
+					coalesce := func(members []coalesceMember) []source.Hash {
+						in, raw := coalesceInput(w, mods["lib"], members)
+						return coalescedKeys(w.coalescePacks(in, raw))
+					}
+					edited := slices.Clone(base)
+					if tc.member.name == 2 {
+						edited[1] = tc.member
+					} else {
+						edited = append(edited, tc.member)
+					}
+					var wantBefore, wantAfter []source.Hash
+					for _, procs := range []int{1, 8} {
+						runtime.GOMAXPROCS(procs)
+						for run := range 3 {
+							before, after := coalesce(base), coalesce(edited)
+							if procs == 1 && run == 0 {
+								wantBefore, wantAfter = before, after
+								changed := 0
+								for _, key := range after {
+									if !slices.Contains(before, key) {
+										changed++
+									}
+								}
+								if changed != tc.changed {
+									t.Errorf("edit changed %d packs, want %d", changed, tc.changed)
+								}
+							} else if !slices.Equal(wantBefore, before) || !slices.Equal(wantAfter, after) {
+								t.Errorf("pack keys changed at GOMAXPROCS=%d, run %d", procs, run+1)
+							}
+						}
+					}
+				})
+			}
+		})
+	}
+}
+
+func TestCoalescePacks_CapSpillStopsAtNameCut(t *testing.T) {
+	w, mods := makeTestWorldWithProfile([]string{"lib"}, types.Dev)
+	for _, tc := range []struct {
+		name                  string
+		tail                  []coalesceMember
+		wantBefore, wantAfter string
+	}{
+		{"no-cut", nil, "1,2 | 3,4 | 5,6", "1 | 2,3 | 4,5 | 6"},
+		{"next-cut", []coalesceMember{{256, 1}, {257, 8000}, {258, 8000}}, "1,2 | 3,4 | 5,6 | 256 | 257,258", "1 | 2,3 | 4,5 | 6,256 | 257,258"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var members []coalesceMember
+			for i := uint64(1); i <= 6; i++ {
+				members = append(members, coalesceMember{i, 8000})
+			}
+			members = append(members, tc.tail...)
+			in, raw := coalesceInput(w, mods["lib"], members)
+			before := w.coalescePacks(in, raw)
+			members[0].ops = 12_000
+			in, raw = coalesceInput(w, mods["lib"], members)
+			after := w.coalescePacks(in, raw)
+			if coalescedNames(before) != tc.wantBefore || coalescedNames(after) != tc.wantAfter {
+				t.Errorf("cap spill: [%s] -> [%s], want [%s] -> [%s]", coalescedNames(before), coalescedNames(after), tc.wantBefore, tc.wantAfter)
+			}
+			if tc.tail != nil && coalescedKeys(before)[len(before)-1] != coalescedKeys(after)[len(after)-1] {
+				t.Error("cap spill changed a pack after the name cut")
+			}
+		})
+	}
+}
+
+func TestCoalescePacks_NativeAsmStreamBounds(t *testing.T) {
+	members := []coalesceMember{{1, 8000}, {2, 8000}, {3, 8000}, {4, 8000}, {5, 1}, {6, 1}, {256, 1}, {257, 1}, {258, 1}}
+	for _, tc := range []struct {
+		name    string
+		target  types.Target
+		profile types.Profile
+		backend BackendMode
+		want    string
+	}{
+		{"native-coff", types.X86_64Windows, types.Dev, BackendNative, "1,3 | 2,4 | 5,256 | 6,257 | 258"},
+		{"native-elf", types.X86_64Linux, types.Dev, BackendNative, "1,3 | 2,4 | 5,256 | 6,257 | 258"},
+		{"llvm-dev", types.X86_64Windows, types.Dev, BackendLLVM, "1,2 | 3,4 | 5,6,256 | 257,258"},
+		{"native-release", types.X86_64Windows, types.Release, BackendNative, "1,2,3 | 4,5,6,256,257,258"},
+		{"native-arm64-fallback", types.Aarch64Linux, types.Dev, BackendNative, "1,2 | 3,4 | 5,6,256 | 257,258"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w, mods := makeTestWorldWithProfile([]string{"lib"}, tc.profile)
+			w.cfg.Target, w.cfg.Backend = tc.target, tc.backend
+			in, raw := coalesceInput(w, mods["lib"], members)
+			for _, i := range []int{0, 2, 4, 6, 8} {
+				in.List[i].Body.Asms = []mir.Asm{{}}
+			}
+			got := w.coalescePacks(in, raw)
+			checkCoalescedMembers(t, w, in, got)
+			if names := coalescedNames(got); names != tc.want {
+				t.Errorf("got [%s], want [%s]", names, tc.want)
+			}
+		})
+	}
+}
 
 func makeTestWorldWithMods(paths []string) (*world, map[string]types.ModuleID) {
 	return makeTestWorldWithProfile(paths, types.Release)
@@ -206,5 +447,73 @@ func TestCoalescePacks_LargeBuildEditLocality(t *testing.T) {
 	gotDev := wDev.coalescePacks(inDev, packsDev)
 	if len(gotDev) <= len(got) || len(gotDev) > 48 {
 		t.Fatalf("dev profile got %d packs (release %d), want (%d..48]", len(gotDev), len(got), len(got))
+	}
+}
+
+func TestCoalescePacks_SmallStdBuckets(t *testing.T) {
+	t.Parallel()
+	protected := []string{"std.core", "std.core.extra", "std.free", "std.raw", "std.rt", "std.rt.extra", "std.runtime", "std.runtime.extra",
+		"std.task", "std.task.extra", "std.sys", "std.sys.windows", "std.sysview"}
+	paths := append(slices.Clone(protected), "std.at-cap", "std.large", "user")
+	for i := range 16 {
+		paths = append(paths, fmt.Sprintf("std.lib%02d", i))
+	}
+	w, mods := makeTestWorldWithMods(paths)
+	specs := make([]struct {
+		mod   string
+		count int
+		ops   uint32
+	}, len(paths))
+	for i, path := range paths {
+		specs[i].mod, specs[i].count, specs[i].ops = path, 2, 900
+		switch path {
+		case "std.at-cap":
+			specs[i].ops = 1000
+		case "std.large":
+			specs[i].ops = 40_001
+		}
+	}
+	in, _ := makeSynthInstances(mods, specs)
+	raw := mono.Partition(&monoEnv{w: w}, in, mono.Options{})
+	got := w.coalescePacks(in, raw)
+	checkCoalescedMembers(t, w, in, got)
+	small := 0
+	merged, secondary := -1, types.NoModule
+	for pi, p := range got {
+		path := w.items.Module(p.Owner).Path
+		if strings.HasPrefix(path, "std.lib") {
+			small++
+			for _, fi := range p.Members {
+				owner := in.List[fi].Owner
+				if !strings.HasPrefix(w.items.Module(owner).Path, "std.lib") {
+					t.Errorf("small std pack %s includes %s", p.Name, w.items.Module(owner).Path)
+				} else if owner != p.Owner {
+					merged, secondary = pi, owner
+				}
+			}
+		} else {
+			for _, fi := range p.Members {
+				if owner := in.List[fi].Owner; owner != p.Owner {
+					t.Errorf("isolated pack %s includes %s", p.Name, w.items.Module(owner).Path)
+				}
+			}
+		}
+	}
+	if small > 8 {
+		t.Errorf("16 eligible std modules made %d packs, want at most 8", small)
+	}
+	if merged < 0 {
+		t.Fatal("no pack holds multiple eligible std modules")
+	}
+	global := w.items.AddItem(&types.Item{Key: types.ItemKey(w.items.Module(secondary).Path, "Counter"), Module: secondary,
+		Decl: &types.GlobalDecl{Type: types.Int}})
+	for i := range in.List {
+		if in.List[i].Owner == mods["user"] {
+			in.List[i].Body.Blocks = []mir.Block{{Stmts: []mir.Statement{{Rvalue: mir.Rvalue{Kind: mir.RvGlobalRef, Item: global}}}}}
+			break
+		}
+	}
+	if g := w.globalsOf(in, got, nil); len(g) != 1 || g[0].Item != global || g[0].Pack != merged {
+		t.Errorf("globals %v, want %d defined in pack %d", g, global, merged)
 	}
 }
