@@ -428,7 +428,7 @@ func (s *Server) checkDependants(key string) {
 				continue
 			}
 			for name, rel := range s.manifestDeps(&root{dir: od}) {
-				if rel != "" && reached[pathKey(pathDepDir(od, rel))] && !s.vendored(od, name, rel) {
+				if rel != "" && !vendors(od, name) && reached[pathKey(filepath.Join(od, filepath.FromSlash(rel)))] {
 					reached[k], grew = true, true
 					s.enqueue(job{check: "pkg:" + od})
 					break
@@ -602,10 +602,10 @@ func factSpans(f diag.Fact) []source.Span {
 	return nil
 }
 
-// fileCache holds scans and vendor indexes by path, size and modification time.
+// fileCache holds the scans of the root's files on disk, by path key, keyed
+// again by size and modification time.
 type fileCache struct {
-	m      map[string]*scanned
-	vendor map[string]scannedVendorIndex
+	m map[string]*scanned
 }
 
 type scanned struct {
@@ -616,9 +616,7 @@ type scanned struct {
 	decls []decl
 }
 
-func newFileCache() *fileCache {
-	return &fileCache{m: map[string]*scanned{}, vendor: map[string]scannedVendorIndex{}}
-}
+func newFileCache() *fileCache { return &fileCache{m: map[string]*scanned{}} }
 
 // srcFile is one file of a root as the editor sees it.
 type srcFile struct {
