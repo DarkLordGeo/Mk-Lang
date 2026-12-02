@@ -2,19 +2,20 @@
 // owning pack: LLVM codegen (sectionConst) defines "mk.<key>" in the named
 // section, kept whether or not a body reads it. The direct backend has no
 // custom sections, so an owning pack must fall back instead of dropping
-// the section and leaving the value in .rdata. Another pack reads the
-// const's value as a plain const, in both backends, and stays native.
+// the section and leaving the value in .rdata, also when one of its bodies
+// reads the const. Another pack reads the const's value as a plain const,
+// in both backends, and stays native.
 //
-// What: TestNativeSectionConstFallback.
+// What: TestNativeSectionConstFallback (the unread section const is in
+// TestNativeSectionConstFallsBack).
 //
-// How: one const Boot section ".mkboot" listed in Unit.Globals; pack 0
-// holds UseBoot, which reads Boot or not; Boot is owned by pack 0 or by
-// pack 1 (Other), and a const without a section is the control.
+// How: one const Boot listed in Unit.Globals; pack 0 holds UseBoot, which
+// reads Boot; Boot is owned by pack 0 or by pack 1 (Other), and a const
+// without a section is the control.
 
 package native
 
 import (
-	"strings"
 	"testing"
 
 	"mk/internal/mir"
@@ -27,14 +28,12 @@ func TestNativeSectionConstFallback(t *testing.T) {
 		name    string
 		section string
 		owner   int
-		read    bool
 		want    string
 	}{
-		{"owner-unread", ".mkboot", 0, false, "custom section global"},
-		{"owner-read", ".mkboot", 0, true, "custom section global"},
-		{"owner-other-name", "mkdata", 0, true, "custom section global"},
-		{"other-pack-reads", ".mkboot", 1, true, ""},
-		{"no-section", "", 0, true, ""},
+		{"owner-read", ".mkboot", 0, "custom section const"},
+		{"owner-other-name", "mkdata", 0, "custom section const"},
+		{"other-pack-reads", ".mkboot", 1, ""},
+		{"no-section", "", 0, ""},
 	} {
 		for _, target := range []types.Target{types.X86_64Windows, types.X86_64Linux} {
 			t.Run(tc.name+"/"+target.Name, func(t *testing.T) {
@@ -44,13 +43,9 @@ func TestNativeSectionConstFallback(t *testing.T) {
 				id := e.fn("UseBoot", nil, types.U64, 0)
 				e.items.Get(id).Decl.(*types.FuncDecl).Sig.Extern = true
 				f := e.body(id)
-				if tc.read {
-					r := f.local(e.tt.Ref(types.U64))
-					f.assign(place(r), mir.Rvalue{Kind: mir.RvGlobalRef, Item: boot}, f.at(1, 1))
-					f.assign(place(0), mir.Rvalue{Kind: mir.RvConstRef, Item: boot, Type: types.U64}, f.at(1, 1))
-				} else {
-					f.assign(place(0), use(mir.Imm(types.U64, 1)), f.at(1, 1))
-				}
+				r := f.local(e.tt.Ref(types.U64))
+				f.assign(place(r), mir.Rvalue{Kind: mir.RvGlobalRef, Item: boot}, f.at(1, 1))
+				f.assign(place(0), mir.Rvalue{Kind: mir.RvConstRef, Item: boot, Type: types.U64}, f.at(1, 1))
 				f.ret(f.at(2, 1))
 				oid := e.fn("Other", nil, types.U64, 0)
 				e.items.Get(oid).Decl.(*types.FuncDecl).Sig.Extern = true
@@ -72,7 +67,7 @@ func TestNativeSectionConstFallback(t *testing.T) {
 					}
 					return
 				}
-				if !strings.Contains(res.FallbackReason, tc.want) {
+				if res.FallbackReason != tc.want {
 					t.Fatalf("FallbackReason %q (object of %d bytes), want %q", res.FallbackReason, len(res.Object), tc.want)
 				}
 			})
