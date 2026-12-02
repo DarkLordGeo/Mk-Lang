@@ -7,7 +7,9 @@
 // mem.Limit and mem.Failing with duplicate, contained, sliding, superset,
 // alternating, bridging and drain-cycle range patterns, check the bytes read
 // back, and sweep every allocation failure for a clean OutOfMemory with no
-// leak and a correct result once the failed frame is resent.
+// leak and a correct result once the failed frame is resent; and a sweep of
+// ByteRing growths, wrapped or not and of one or several reallocations, for a
+// ring left unchanged by a growth that fails.
 //
 // How: the gap at offset 0 stays open while a pattern runs, so every byte sits
 // in the out-of-order buffer; the gap is then filled and the whole stream read
@@ -393,57 +395,83 @@ test "an in-order frame resent after an allocation failure delivers the out-of-o
     }
 }
 
-// Pushes the TRbPat bytes [off, off + n) to ring.
+// Pushes the TRbPat bytes [off, off + n) to ring in one call.
 TRbRingPush(ring: mut ByteRing, a: &Alloc, off: int, n: int): OutOfMemory!void {
-    var tmp: [2048]u8 = [0; 2048]
+    var tmp: [16384]u8 = [0; 16384]
     for j in 0..n {
         tmp[j] = TRbPat(Cast[u64](off + j))
     }
     try ring.Push(a, tmp[0..n])
 }
 
-// Leaves 3,000 live bytes wrapped around the end of a ring's first 4,096, then
-// pushes 2,000 more with request number at failing, resending them once on
-// OutOfMemory. Returns whether the ring reads back exactly bytes 2,000 to
-// 7,000, and the requests failed.
-TRbRingRun(inner: &Alloc, at: int): (ok: bool, failed: int) {
+// Pushes the TRbPat bytes [off, off + n) to ring, and once more if that fails
+// for want of memory; a failed push must leave the ring's length and capacity
+// as they were. Returns whether the first push failed.
+TRbRingPushTwice(ring: mut ByteRing, a: &Alloc, off: int, n: int): bool {
+    len := ring.len
+    cap := ring.buf.Len()
+    TRbRingPush(ring, a, off, n) else {
+        Assert(ring.len == len && ring.buf.Len() == cap)
+        TRbRingPush(ring, a, off, n) else {
+            Assert(false)
+        }
+        return true
+    }
+    return false
+}
+
+// Pushes 3,000 bytes into a ring, pops the first pop of them, then pushes
+// 2,000 and then big more with request number at failing, resending a failed
+// push once. With pop 2,000 the live bytes wrap around the end of the first
+// 4,096 bytes, and a big of 6,000 or more needs two or more reallocations in
+// one push. Returns whether the ring reads back exactly bytes pop to
+// 5,000 + big, the requests failed, and whether the push of big failed.
+TRbRingRun(inner: &Alloc, at: int, pop: int, big: int): (ok: bool, failed: int, big_failed: bool) {
     f := mem.Failing.New(inner, at)
     a := f.Alloc()
     var ring := ByteRing.New(a)
     defer ring.Free(a)
     for k in 0..2 {
-        TRbRingPush(mut ring, a, 1500 * k, 1500) else { return (ok: true, failed: f.Failed()) }
+        TRbRingPush(mut ring, a, 1500 * k, 1500) else { return (ok: true, failed: f.Failed(), big_failed: false) }
     }
-    var sink: [8192]u8 = [0; 8192]
-    Assert(ring.PopInto(mut sink[0..2000]) == 2000)
-    // No growth: the ring wraps.
-    TRbRingPush(mut ring, a, 3000, 2000) else { return (ok: true, failed: f.Failed()) }
-    TRbRingPush(mut ring, a, 5000, 2000) else {
-        TRbRingPush(mut ring, a, 5000, 2000) else {
-            Assert(false)
-        }
-    }
+    var sink: [32768]u8 = [0; 32768]
+    Assert(ring.PopInto(mut sink[0..pop]) == pop)
+    _ = TRbRingPushTwice(mut ring, a, 3000, 2000)
+    big_failed := TRbRingPushTwice(mut ring, a, 5000, big)
     n := ring.PopInto(mut sink[..])
-    var ok := n == 5000
+    var ok := n == 5000 + big - pop
     for j in 0..n {
-        if sink[j] != TRbPat(Cast[u64](2000 + j)) {
+        if sink[j] != TRbPat(Cast[u64](pop + j)) {
             ok = false
         }
     }
-    return (ok: ok, failed: f.Failed())
+    return (ok: ok, failed: f.Failed(), big_failed: big_failed)
 }
 
 test "a ring growth that cannot allocate leaves the buffered bytes intact" (sys: &System) {
-    var at := 0
-    for {
-        res := TRbRingRun(sys.heap.Alloc(), at)
-        Assert(res.ok)
-        if res.failed == 0 {
-            break
+    for pop in [0, 2000] {
+        for big in [2000, 6000, 8000, 14000] {
+            var at := 0
+            var big_fails := 0
+            for {
+                res := TRbRingRun(sys.heap.Alloc(), at, pop, big)
+                Assert(res.ok)
+                if res.big_failed {
+                    big_fails += 1
+                }
+                if res.failed == 0 {
+                    break
+                }
+                at += 1
+            }
+            Assert(at > 2)
+            // A wrapped ring copies its live bytes out, then reallocates
+            // at least twice to reach 16,384 bytes or more.
+            if pop > 0 && big >= 6000 {
+                Assert(big_fails >= 3)
+            }
         }
-        at += 1
     }
-    Assert(at > 2)
 }
 
 test "every allocation failure in stream reassembly is a clean OutOfMemory, frees everything, and resends correctly" (sys: &System) {
