@@ -189,6 +189,7 @@ On Linux a drive letter and `\` are ordinary bytes: `C:`, `C:\` and `C:a` are ea
 | Sort and search | `Sort`, `SortStable`, `SortStableInPlace`, `Search` |
 | Cut into views | `SplitAt`, `GetPair`, `Chunks`, `ChunksMut` |
 | Grow | `List[T].New(a)`, `HeapList[T].New(a)`, then `Push`, `Insert`, `Pop`, `Remove`, `Clear`; `List.Truncate`, `List.Resize`, `Extend` |
+| Size the buffer | `List[T].WithCapacity(a, n)`, `HeapList[T].WithCapacity(a, n)`; `Cap`, `Reserve`, `ShrinkToFit` |
 | Exchange places | `Swap(a, b)`, `Replace(dst, x)` |
 
 - `Len` is O(1). `Get` and `GetMut` return `none` out of range and never panic; indexing `xs[i]` out of range panics (code 2).
@@ -268,6 +269,7 @@ A `List[T]` is a growable array in an arena; `HeapList[T]` is its linear heap fo
 - `List.Truncate(n)` keeps the first `n` elements; an `n` at or above `Len()` changes nothing. It panics (code 2) for a negative `n`. `HeapList` has no `Truncate`.
 - `List.Resize(n, x)` makes the length `n`: it keeps the first `n` elements and appends copies of `x`, growing at most once. `T` must be plain (E0701 otherwise). It panics (code 2) for a negative `n`. It is how a body generic in a plain `T` fills a list with one value: there a second `Push(x)` of the same `x` is E0604, since it would store `x` through the copies already in the list, and a plain `T` may hold a `&Cell` that `Push`'s `x into self` lets it write.
 - `Clear` empties the list and keeps its capacity.
+- `WithCapacity(a, n)` makes an empty list with room for exactly `n` elements, and `Cap()` is the room the buffer has. `Reserve(n)` makes room for `n` more, so the next `n` pushes take no growth; a growth it needs is the one a push makes. `ShrinkToFit` makes `Cap() == Len()`: a `List` only when its buffer is the arena's last block, a `HeapList` in place or by moving the elements to a buffer of that size, keeping its own when the allocator refuses one. A negative `n` panics (code 2), and `OutOfMemory` leaves the list unchanged. `HeapList`'s `Reserve` and `ShrinkToFit` check the allocator (code 12) only when they allocate or free.
 - `List.Done()` ends the list and returns a `mut []T` that lives as long as the arena.
 - `List.Extend(xs)` and `HeapList.Extend(a, xs)` append copies of a plain `T` (E0701 otherwise): they grow at most once, write each new element once, and leave the list unchanged on `OutOfMemory`.
 - A list prints as `[a, b, c]`.
@@ -305,7 +307,8 @@ A `for` loop takes an iterator by value, never through `&` or `mut` (E0301; [ite
 | Make | `New(a)`, or `NewKeyed(a, key)` for keys from untrusted input |
 | Store | `Set(k, v)`, `Replace(k, v)`, `Ensure(k, v)`; `Set.Add(x)` |
 | Look up | `Get`, `GetMut`, `Has`, `Len` |
-| Delete | `Remove` |
+| Delete | `Remove`, `Clear` |
+| Size the table | `WithCapacity(a, n)`, `Cap`, `Reserve`, `ShrinkToFit` |
 | Walk | `for (key, value) in m.Iter()`: `key` is `&K` and `value` is `&V`; `m.IterMut()` yields `(key: &K, value: mut V)` (`key: str` on `TextMap`) |
 
 - `Get`, `GetMut`, `Has`, `Set`, `Replace`, `Ensure` and `Remove` are expected O(1). `Get` returns `?&V`.
@@ -315,7 +318,9 @@ A `for` loop takes an iterator by value, never through `&` or `mut` (E0301; [ite
 - `Set.Add(x)` returns `false` when `x` was already a member.
 - `Remove` drops the stored key. In an arena map its memory stays in the arena, and a grown table leaves the old one there.
 - On a `HeapMap` or `TextMap`, `Set`, `Ensure` and `Replace` take the allocator and free what they displace with it ([releasing](#releasing-what-a-container-holds)). `TextMap.Remove(a, k)` frees its copy of the key, if it made one. A `TextMap`'s operations are O(1 + `k.Len()`).
-- `Iter` and `IterMut` are O(1) to start and a full walk O(capacity). A table never shrinks, so one `Next` on a sparse table may read up to capacity / 8 groups.
+- `WithCapacity(a, n)` makes a map with room for `n` keys. `Cap()` is the number of entries the table holds before an insert grows it, seven eighths of its slots; slots that removals left deleted count against it until the table is rehashed. `Reserve(n)` makes room for `n` more new keys, rehashing in place when removals left enough deleted slots, else moving to a larger table. `ShrinkToFit` rehashes to the smallest table that holds the entries, and an empty map gives its table up. A negative `n` panics (code 2), and `OutOfMemory` leaves the map unchanged. An arena map leaves a table it moves from to the arena; a `HeapMap` or `TextMap` takes the allocator, frees the old table, and checks the allocator (code 12) only when it allocates or frees.
+- `Clear` removes every entry and keeps the table, so the map takes `Cap()` new keys again with no growth. `TextMap.Clear(a)` frees its copies of the keys. A `HeapMap` or `TextMap` that still holds a linear key or value panics (code 11) rather than drop it.
+- `Iter` and `IterMut` are O(1) to start and a full walk O(capacity). Removal only marks slots, and only `ShrinkToFit` makes the table smaller, so one `Next` on a sparse table may read up to capacity / 8 groups.
 
 **Which types compare and hash.** A reference `&T` has `Eq`, `Ord` and `Hash` when `T` has them, and they look at the value it points to, never the address. So `Map[&K, V]` works when `K: Hash + Eq`. The primitive types implement:
 
@@ -436,7 +441,7 @@ KeepOnHeap(a: &Alloc, l: mut HeapList[Res], r: Res) {
 So a linear value is never dropped behind your back: either the call refuses to compile, or one of these three checks at run time and panics:
 
 - `FreeEmpty` of a container that is not empty (code 11).
-- `Clear` of a `HeapList` that still holds linear elements (code 11). An emptied list clears.
+- `Clear` of a `HeapList`, `HeapMap` or `TextMap` that still holds linear elements, keys or values (code 11). An emptied container clears.
 - The last [`sync.Shared`](sync.md#shared)'s `Free` of a linear value. A handle that is not the last frees.
 
 **Handles.** A value that owns an OS handle or a peer's protocol state, such as an `fs.Walker`, a `proc.Child` or a `net.Conn`, does not implement `Free`. It has its own `Close`. Release a container of such values with `FreeEach`.

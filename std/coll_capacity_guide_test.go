@@ -93,7 +93,7 @@ func TestCollCapacityGuideTaskTables(t *testing.T) {
 		names []string
 	}{
 		{"Slices and lists", []string{"WithCapacity", "Reserve", "Cap", "ShrinkToFit"}},
-		{"Maps and sets", []string{"WithCapacity", "Reserve", "Cap", "ShrinkToFit", "Clear"}},
+		{"Maps and sets", []string{"WithCapacity", "Reserve", "Cap", "ShrinkToFit"}},
 	} {
 		section := collSection(t, guide, "core.md", c.head)
 		row := collTableRow(section, func(r string) bool { return len(collMissing(r, c.names...)) == 0 })

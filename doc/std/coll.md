@@ -33,7 +33,7 @@ import std.coll
 | Task | Use |
 |---|---|
 | Store up to `N` elements inline, spill only on growth | `SmallList[T, N]`: `Push`, `Pop`, `Get`, `GetMut`, `Set`, `Insert`, `Remove`, `Extend`, `AsSlice`, `AsMutSlice`, `Iter`, `IterMut`, `Clear`, `IsSpilled` |
-| Push and pop at both ends, index or iterate from the front | `Deque`: `Push`, `Pop`, `PushFront`, `PopFront`, `Get`, `GetMut`, `Iter`, `IterMut`, `AsSlices`, `Clear` |
+| Push and pop at both ends, index or iterate from the front | `Deque`: `Push`, `Pop`, `PushFront`, `PopFront`, `Get`, `GetMut`, `Iter`, `IterMut`, `AsSlices`, `Clear`; `WithCapacity`, `Cap`, `Reserve`, `ShrinkToFit` |
 | Take the least element first | `PriorityQueue`: `Push`, `Pop`, `Peek`, `Clear` |
 | A map in key order, with ranges | `BTree`: `Set`, `Replace`, `Get`, `GetMut`, `Has`, `Remove`, `Iter`, `IterMut`, `Range`, `RangeMut` |
 | One bit per small integer | `Bitset`: `Set`, `Remove`, `Has`, `Count`, `ClearAll`, `IterOnes`; `HeapBitset` adds `Resize`, `Union`, `Intersect` |
@@ -109,6 +109,7 @@ The [memory guide](../memory.md#r2-linear-values-are-consumed-exactly-once-on-ev
 |---|---|---|
 | `SmallList` and `HeapSmallList`: `Push`, `Pop`, `Get`, `GetMut` | O(1); `Push` amortized once spilled | None while `Len() <= N`; then growth allocates and `HeapSmallList` frees outgrown heap arrays immediately |
 | `Deque` and `HeapDeque`: push, pop, `Get`, `GetMut` | O(1); a push amortized | A full deque doubles its buffer (`HeapDeque` frees the old buffer immediately) |
+| `Deque` and `HeapDeque`: `WithCapacity`, `Cap`, `Reserve`, `ShrinkToFit` | `Cap` O(1); `Reserve` O(1) with room, else a copy of at most `Len()` values; `ShrinkToFit` O(`Len()`) | `WithCapacity(a, n)` and `Reserve(n)` size the ring to the smallest power of two that holds the count, so that many pushes take no growth; `ShrinkToFit` shrinks it to the smallest power of two that holds the values, a `Deque` only when its buffer is the arena's last block. A negative count panics (code 2), and `OutOfMemory` leaves the deque unchanged |
 | `PriorityQueue` and `HeapPriorityQueue`: `Push`, `Pop` | O(log n) compares | `Push`: a full queue grows its array (`HeapPriorityQueue` frees old arrays immediately); `Pop`: none |
 | `PriorityQueue.Peek` / `HeapPriorityQueue.Peek` | O(1) | None |
 | `BTree` and `HeapBTree`: `Get`, `GetMut`, `Set`, `Remove` | O(log n) | At most one node per level, on `Set` |
