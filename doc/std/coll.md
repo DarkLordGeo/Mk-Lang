@@ -33,7 +33,7 @@ import std.coll
 | Task | Use |
 |---|---|
 | Store up to `N` elements inline, spill only on growth | `SmallList[T, N]`: `Push`, `Pop`, `Get`, `GetMut`, `Set`, `Insert`, `Remove`, `Extend`, `AsSlice`, `AsMutSlice`, `Iter`, `IterMut`, `Clear`, `IsSpilled` |
-| Push and pop at both ends, index or iterate from the front | `Deque`: `Push`, `Pop`, `PushFront`, `PopFront`, `Get`, `GetMut`, `Iter`, `IterMut`, `AsSlices`, `Clear` |
+| Push and pop at both ends, index or iterate from the front | `Deque`: `Push`, `Pop`, `PushFront`, `PopFront`, `Get`, `GetMut`, `Iter`, `IterMut`, `AsSlices`, `Clear`; `WithCapacity`, `Cap`, `Reserve`, `ShrinkToFit` |
 | Take the least element first | `PriorityQueue`: `Push`, `Pop`, `Peek`, `Clear` |
 | A map in key order, with ranges | `BTree`: `Set`, `Replace`, `Get`, `GetMut`, `Has`, `Remove`, `Iter`, `IterMut`, `Range`, `RangeMut` |
 | One bit per small integer | `Bitset`: `Set`, `Remove`, `Has`, `Count`, `ClearAll`, `IterOnes`; `HeapBitset` adds `Resize`, `Union`, `Intersect` |
@@ -109,6 +109,7 @@ The [memory guide](../memory.md#r2-linear-values-are-consumed-exactly-once-on-ev
 |---|---|---|
 | `SmallList` and `HeapSmallList`: `Push`, `Pop`, `Get`, `GetMut` | O(1); `Push` amortized once spilled | None while `Len() <= N`; then growth allocates and `HeapSmallList` frees outgrown heap arrays immediately |
 | `Deque` and `HeapDeque`: push, pop, `Get`, `GetMut` | O(1); a push amortized | A full deque doubles its buffer (`HeapDeque` frees the old buffer immediately) |
+| `Deque` and `HeapDeque`: `WithCapacity`, `Cap`, `Reserve`, `ShrinkToFit` | `Cap` O(1); `Reserve` O(1) with room, else a copy of at most `Len()` values; `ShrinkToFit` O(`Len()`) | `WithCapacity(a, n)` sizes the ring to the smallest power of two that holds `n`, and `Reserve(n)` (`HeapDeque.Reserve(a, n)`) to the smallest that holds `Len() + n` when the room is missing, so that many pushes take no growth; `ShrinkToFit` (`HeapDeque.ShrinkToFit(a)`) shrinks it to the smallest power of two that holds the values, a `Deque` only when its buffer is the arena's last block. A negative count panics (code 2), and `OutOfMemory` leaves the deque unchanged |
 | `PriorityQueue` and `HeapPriorityQueue`: `Push`, `Pop` | O(log n) compares | `Push`: a full queue grows its array (`HeapPriorityQueue` frees old arrays immediately); `Pop`: none |
 | `PriorityQueue.Peek` / `HeapPriorityQueue.Peek` | O(1) | None |
 | `BTree` and `HeapBTree`: `Get`, `GetMut`, `Set`, `Remove` | O(log n) | At most one node per level, on `Set` |
@@ -716,6 +717,15 @@ Views the deque's elements as one or two contiguous slices from front to
 back (second slice is empty unless the ring wraps). O(1); allocates
 nothing.
 
+### `Deque.Cap`
+
+```
+export Deque[T].Cap(&self): int
+```
+
+The number of values the ring holds before a push must grow it, a power
+of two or 0. O(1).
+
 ### `Deque.Clear`
 
 ```
@@ -828,6 +838,49 @@ export Deque[T].PushFront(mut self, x: T into self): OutOfMemory!void
 
 Prepends x at the front, as Push; T may not be linear (E0701 at the
 call, which names HeapDeque). Amortized O(1).
+
+### `Deque.Reserve`
+
+```
+export Deque[T].Reserve(mut self, n: int): OutOfMemory!void
+```
+
+- Errors: OutOfMemory
+
+Makes room for n more values, so the next n pushes at either end take no
+growth: afterwards Cap() >= Len() + n. When the room is missing the ring
+grows to the smallest power of two that holds Len() + n, in place when
+its buffer is the arena's last block, else into a new buffer that leaves
+the old one to the arena. Panics (code 2) when n < 0. OutOfMemory when
+the arena cannot grow the ring, or no int counts that many values, and
+then the deque is unchanged. O(1) when the room is there, else a copy of
+at most Len() values.
+
+### `Deque.ShrinkToFit`
+
+```
+export Deque[T].ShrinkToFit(mut self)
+```
+
+Gives the spare capacity back to the arena when the buffer is its last
+block: the values move to the start of the buffer, in order, and it
+shrinks to the smallest power of two that holds them (no buffer when the
+deque is empty). Otherwise the arena could not reuse the bytes, and the
+deque keeps its capacity. O(Len()); allocates nothing.
+
+### `Deque.WithCapacity`
+
+```
+export Deque[T].WithCapacity(a: &Arena, n: int): OutOfMemory!Deque[T]
+```
+
+- Flows: The result borrows from a.
+- Errors: OutOfMemory
+
+An empty Deque in a with room for n values, so n pushes at either end
+take no growth: its capacity is the smallest power of two at or above n
+(0 for n = 0). Panics (code 2) when n < 0. OutOfMemory when the arena
+cannot give the buffer. O(1); allocates the buffer from a when n > 0.
 
 ### `DequeIter`
 
@@ -1175,6 +1228,15 @@ Views the deque's elements as one or two contiguous slices from front to
 back (second slice is empty unless the ring wraps). O(1); allocates
 nothing.
 
+### `HeapDeque.Cap`
+
+```
+export HeapDeque[T].Cap(&self): int
+```
+
+The number of values the ring holds before a push must grow it, a power
+of two or 0. O(1).
+
 ### `HeapDeque.Clear`
 
 ```
@@ -1304,6 +1366,50 @@ export HeapDeque[T].PushFront(mut self, a: &Alloc, x: T into self): OutOfMemory!
 - Errors: OutOfMemory
 
 Prepends x at the front, as Push. Amortized O(1).
+
+### `HeapDeque.Reserve`
+
+```
+export HeapDeque[T].Reserve(mut self, a: &Alloc, n: int): OutOfMemory!void
+```
+
+- Errors: OutOfMemory
+
+Makes room for n more values, as Deque.Reserve: afterwards Cap() >=
+Len() + n. A Reserve that grows checks that a is the allocator given to
+New (code 12 otherwise), grows in place when a can, else moves the
+values to a new buffer and frees the old one; one that has the room does
+not look at a. Panics (code 2) when n < 0. OutOfMemory when a cannot
+grow the ring, or no int counts that many values, and then the deque is
+unchanged. O(1) when the room is there, else a copy of at most Len()
+values.
+
+### `HeapDeque.ShrinkToFit`
+
+```
+export HeapDeque[T].ShrinkToFit(mut self, a: &Alloc)
+```
+
+Shrinks the ring to the smallest power of two that holds the values, in
+order: in place when a can, else into a new buffer, freeing the old one;
+an empty deque frees its buffer. When a cannot give the new buffer the
+deque keeps its own. A deque that already fits does not look at a;
+otherwise a must be the allocator given to New (code 12 otherwise).
+O(Len()).
+
+### `HeapDeque.WithCapacity`
+
+```
+export HeapDeque[T].WithCapacity(a: &Alloc, n: int): OutOfMemory!HeapDeque[T]
+```
+
+- Flows: The result borrows from a.
+- Errors: OutOfMemory
+
+An empty HeapDeque on a with room for n values, as Deque.WithCapacity.
+Panics (code 2) when n < 0. OutOfMemory when a cannot give the buffer,
+and then nothing is allocated. O(1); allocates the buffer from a when
+n > 0.
 
 ### `HeapPriorityQueue`
 
