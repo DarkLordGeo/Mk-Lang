@@ -5,11 +5,13 @@
 // What: TestNativeBacktraceLinesWindows (RtlCaptureStackBackTrace in the
 // linked executable, symbolized through its PDB; cdb's stack at a
 // breakpoint), TestNativeLineTablesELFLink (the static executable's call
-// sites symbolize to their lines, llvm-dwarfdump --verify) and
+// sites, PanicAt calls included, symbolize to their lines, llvm-dwarfdump
+// --verify) and
 // TestNativeBacktraceLinesLinux (the executable's frame-chain backtrace,
-// run on Linux or under WSL with MK_LINUX=1).
+// run on Linux or under WSL with MK_LINUX=1), each for the unit in one pack
+// and split in two.
 //
-// How: links buildLineUnit's pack with a harness whose h_trace prints the
+// How: links buildLineUnit's objects with a harness whose h_trace prints the
 // return addresses of its callers, symbolizes each address minus one (the
 // call instruction) with llvm-symbolizer, and expects the native frames in
 // order: Leaf t.mk:12, Mid u.mk:22, Big t.mk:42, Suite t.mk:31.
@@ -31,6 +33,7 @@ import (
 	"testing"
 	"time"
 
+	"mk/internal/toolchain"
 	"mk/internal/types"
 )
 
@@ -153,6 +156,38 @@ func nativeFrames(frames []string) []string {
 	return out
 }
 
+// lineLayouts are buildLineUnit's pack layouts: one pack, or Leaf and Mid
+// in one and Big, Suite and Unused in another (two objects, so two compile
+// units and two file tables meet in one PDB or one executable).
+var lineLayouts = []struct {
+	name  string
+	packs [][]int
+}{{"one-pack", nil}, {"two-packs", [][]int{{0, 1}, {2, 3, 4}}}}
+
+// writeLineObjs writes buildLineUnit's objects for target in the layout
+// packs (nil: one pack) into dir.
+func writeLineObjs(t *testing.T, dir string, target types.Target, packs [][]int) []string {
+	t.Helper()
+	env, u, _ := buildLineUnit()
+	if packs != nil {
+		u.Packs = packs
+		for p, fis := range packs {
+			for _, fi := range fis {
+				u.Funcs[fi].Pack = p
+			}
+		}
+	}
+	var paths []string
+	for p := range u.Packs {
+		path := filepath.Join(dir, "pack"+strconv.Itoa(p)+".o")
+		if err := os.WriteFile(path, emitLinePack(t, env, env.testEnv, u, p, target), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		paths = append(paths, path)
+	}
+	return paths
+}
+
 func TestNativeBacktraceLinesWindows(t *testing.T) {
 	t.Parallel()
 	if runtime.GOOS != "windows" {
@@ -160,48 +195,54 @@ func TestNativeBacktraceLinesWindows(t *testing.T) {
 	}
 	tl := needLLVM(t)
 	symTool := llvmTool(t, tl, "llvm-symbolizer")
-	env, u, _ := buildLineUnit()
-	obj := emitLineObj(t, env, env.testEnv, u, types.X86_64Windows)
-	dir := t.TempDir()
-	packObj := filepath.Join(dir, "pack.o")
-	if err := os.WriteFile(packObj, obj, 0o644); err != nil {
-		t.Fatal(err)
+	for _, lay := range lineLayouts {
+		t.Run(lay.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			objs := writeLineObjs(t, dir, types.X86_64Windows, lay.packs)
+			def := filepath.Join(dir, "kernel32.def")
+			if err := os.WriteFile(def, []byte("LIBRARY KERNEL32.dll\nEXPORTS\n  ExitProcess\n  GetStdHandle\n  WriteFile\n  RtlCaptureStackBackTrace\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			klib := filepath.Join(dir, "kernel32.lib")
+			runTool(t, tl.LLVMLib, "/def:"+def, "/machine:x64", "/out:"+klib)
+			hobj := compileClang(t, tl, types.X86_64Windows, dir, "h", ".ll", nativeHarnessLL+lineTraceWinLL, "-O0")
+			exe := filepath.Join(dir, "t.exe")
+			link := []string{tl.LLDLink, "/entry:mk_start", "/subsystem:console", "/nodefaultlib", "/Brepro",
+				"/debug:full", "/opt:ref", "/out:" + exe}
+			runTool(t, append(append(link, objs...), hobj, klib)...)
+			out, code := runExeExit(t, exe)
+			if code != 0 {
+				t.Fatalf("exit %d, want 0 (Suite(7) == 28):\n%s", code, out)
+			}
+			f, err := pe.Open(exe)
+			if err != nil {
+				t.Fatal(err)
+			}
+			oh := f.OptionalHeader.(*pe.OptionalHeader64)
+			f.Close()
+			var addrs []uint64
+			for _, ln := range strings.Fields(out) {
+				rva, err := strconv.ParseInt(ln, 10, 64)
+				if err != nil {
+					t.Fatalf("backtrace line %q: %v\n%s", ln, err, out)
+				}
+				if rva > 0 && uint64(rva) < uint64(oh.SizeOfImage) {
+					addrs = append(addrs, oh.ImageBase+uint64(rva)-1)
+				}
+			}
+			all := symbolize(t, symTool, exe, addrs)
+			if got := nativeFrames(all); !slices.Equal(got, lineFrames) {
+				t.Errorf("backtrace frames %v, want %v; all frames %v", got, lineFrames, all)
+			}
+			t.Run("cdb", func(t *testing.T) { cdbStackAtLeaf(t, dir, exe) })
+		})
 	}
-	def := filepath.Join(dir, "kernel32.def")
-	if err := os.WriteFile(def, []byte("LIBRARY KERNEL32.dll\nEXPORTS\n  ExitProcess\n  GetStdHandle\n  WriteFile\n  RtlCaptureStackBackTrace\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	klib := filepath.Join(dir, "kernel32.lib")
-	runTool(t, tl.LLVMLib, "/def:"+def, "/machine:x64", "/out:"+klib)
-	hobj := compileClang(t, tl, types.X86_64Windows, dir, "h", ".ll", nativeHarnessLL+lineTraceWinLL, "-O0")
-	exe := filepath.Join(dir, "t.exe")
-	runTool(t, tl.LLDLink, "/entry:mk_start", "/subsystem:console", "/nodefaultlib", "/Brepro",
-		"/debug:full", "/opt:ref", "/out:"+exe, packObj, hobj, klib)
-	out, code := runExeExit(t, exe)
-	if code != 0 {
-		t.Fatalf("exit %d, want 0 (Suite(7) == 28):\n%s", code, out)
-	}
-	f, err := pe.Open(exe)
-	if err != nil {
-		t.Fatal(err)
-	}
-	oh := f.OptionalHeader.(*pe.OptionalHeader64)
-	f.Close()
-	var addrs []uint64
-	for _, ln := range strings.Fields(out) {
-		rva, err := strconv.ParseInt(ln, 10, 64)
-		if err != nil {
-			t.Fatalf("backtrace line %q: %v\n%s", ln, err, out)
-		}
-		if rva > 0 && uint64(rva) < uint64(oh.SizeOfImage) {
-			addrs = append(addrs, oh.ImageBase+uint64(rva)-1)
-		}
-	}
-	all := symbolize(t, symTool, exe, addrs)
-	if got := nativeFrames(all); !slices.Equal(got, lineFrames) {
-		t.Errorf("backtrace frames %v, want %v; all frames %v", got, lineFrames, all)
-	}
+}
 
+// cdbStackAtLeaf stops exe in cdb at a breakpoint on Leaf and reads the
+// stack's source lines.
+func cdbStackAtLeaf(t *testing.T, dir, exe string) {
 	cdb := cdbExe()
 	if cdb == "" {
 		t.Skip("cdb.exe (Windows Kits 10 Debuggers) is not installed")
@@ -241,24 +282,19 @@ func cdbExe() string {
 	return ""
 }
 
-// linkLineELF links buildLineUnit's pack with the Linux harness into a
-// static executable with --gc-sections.
-func linkLineELF(t *testing.T) string {
+// linkLineELF links buildLineUnit's objects in the layout packs with the
+// Linux harness into a static executable with --gc-sections.
+func linkLineELF(t *testing.T, packs [][]int) string {
 	t.Helper()
 	tl := needLLVM(t)
 	if tl.LDLLD == "" && tl.LLD == "" {
 		t.Skip("ld.lld not found")
 	}
-	env, u, _ := buildLineUnit()
-	obj := emitLineObj(t, env, env.testEnv, u, types.X86_64Linux)
 	dir := t.TempDir()
-	packObj := filepath.Join(dir, "pack.o")
-	if err := os.WriteFile(packObj, obj, 0o644); err != nil {
-		t.Fatal(err)
-	}
+	objs := writeLineObjs(t, dir, types.X86_64Linux, packs)
 	hobj := compileClang(t, tl, types.X86_64Linux, dir, "h", ".ll", homeLinuxHarnessIR(t)+lineTraceLinuxLL, "-O0")
 	exe := filepath.Join(dir, "t.elf")
-	args := []string{"-static", "-e", "_start", "--gc-sections", "-o", exe, packObj, hobj}
+	args := append(append([]string{"-static", "-e", "_start", "--gc-sections", "-o", exe}, objs...), hobj)
 	if tl.LDLLD != "" {
 		runTool(t, append([]string{tl.LDLLD}, args...)...)
 	} else {
@@ -268,18 +304,27 @@ func linkLineELF(t *testing.T) string {
 }
 
 // TestNativeLineTablesELFLink: in the linked static executable each
-// native call instruction symbolizes to its call's line, each function's
-// first line row is at its symbol's address, and the DWARF verifies.
+// native call instruction symbolizes to its call's line (a trap's PanicAt
+// call to its statement's), each function's first byte to its declaration
+// line, and the DWARF verifies.
 func TestNativeLineTablesELFLink(t *testing.T) {
 	t.Parallel()
-	exe := linkLineELF(t)
 	tl := needLLVM(t)
+	for _, lay := range lineLayouts {
+		t.Run(lay.name, func(t *testing.T) {
+			t.Parallel()
+			checkELFLines(t, tl, linkLineELF(t, lay.packs))
+		})
+	}
+}
+
+func checkELFLines(t *testing.T, tl *toolchain.Tools, exe string) {
 	if out := runTool(t, llvmTool(t, tl, "llvm-dwarfdump"), "--verify", exe); !strings.Contains(out, "No errors.") {
 		t.Errorf("llvm-dwarfdump --verify:\n%s", out)
 	}
 	dis := runTool(t, llvmTool(t, tl, "llvm-objdump"), "-d", "--no-show-raw-insn", exe)
-	callRe := regexp.MustCompile(`^\s*([0-9a-f]+):\s+call\w*\s+0x[0-9a-f]+ <(mk\.main\.\w+|h_trace)>`)
-	fnRe := regexp.MustCompile(`^[0-9a-f]+ <(mk\.main\.\w+)>:`)
+	callRe := regexp.MustCompile(`^\s*([0-9a-f]+):\s+call\w*\s+0x[0-9a-f]+ <(mk\.main\.\w+|h_trace|mk\.std\.rt\.PanicAt)>`)
+	fnRe := regexp.MustCompile(`^[0-9a-f]+ <([^>]+)>:`)
 	cur := ""
 	var addrs []uint64
 	var sites []string
@@ -288,33 +333,32 @@ func TestNativeLineTablesELFLink(t *testing.T) {
 			cur = m[1]
 			continue
 		}
-		if m := callRe.FindStringSubmatch(ln); m != nil && cur != "" {
+		if m := callRe.FindStringSubmatch(ln); m != nil && strings.HasPrefix(cur, "mk.main.") {
 			a, _ := strconv.ParseUint(m[1], 16, 64)
 			addrs = append(addrs, a)
 			sites = append(sites, cur+"->"+m[2])
 		}
 	}
-	wantSites := map[string]string{
-		"mk.main.Leaf->h_trace":      "Leaf t.mk:12",
-		"mk.main.Mid->mk.main.Leaf":  "Mid u.mk:22",
-		"mk.main.Big->mk.main.Mid":   "Big t.mk:42",
-		"mk.main.Suite->mk.main.Big": "Suite t.mk:31",
+	want := map[string][]string{
+		"mk.main.Leaf->h_trace":           {"Leaf t.mk:12"},
+		"mk.main.Mid->mk.main.Leaf":       {"Mid u.mk:22"},
+		"mk.main.Big->mk.main.Mid":        {"Big t.mk:42"},
+		"mk.main.Suite->mk.main.Big":      {"Suite t.mk:31"},
+		"mk.main.Leaf->mk.std.rt.PanicAt": {"Leaf t.mk:11", "Leaf t.mk:13"},
+		"mk.main.Mid->mk.std.rt.PanicAt":  {"Mid u.mk:25"},
 	}
-	got := symbolize(t, llvmTool(t, tl, "llvm-symbolizer"), exe, addrs)
-	seen := map[string]bool{}
-	for i, s := range sites {
-		w, ok := wantSites[s]
-		if !ok {
-			continue
-		}
-		seen[s] = true
-		if got[i] != w {
-			t.Errorf("call %s at %#x symbolizes to %q, want %q", s, addrs[i], got[i], w)
+	got := map[string][]string{}
+	for i, s := range symbolize(t, llvmTool(t, tl, "llvm-symbolizer"), exe, addrs) {
+		got[sites[i]] = append(got[sites[i]], s)
+	}
+	for site, w := range want {
+		if !slices.Equal(got[site], w) {
+			t.Errorf("calls %s symbolize to %v, want %v", site, got[site], w)
 		}
 	}
-	for s := range wantSites {
-		if !seen[s] {
-			t.Errorf("no call %s in the disassembly:\n%s", s, dis)
+	for site, g := range got {
+		if _, ok := want[site]; !ok {
+			t.Errorf("unexpected calls %s at %v", site, g)
 		}
 	}
 	f, err := elf.Open(exe)
@@ -351,21 +395,26 @@ func TestNativeLineTablesELFLink(t *testing.T) {
 // backtrace.
 func TestNativeBacktraceLinesLinux(t *testing.T) {
 	t.Parallel()
-	exe := linkLineELF(t)
-	out, code := homeRunLinux(t, exe)
-	if code != 0 {
-		t.Fatalf("exit %d, want 0 (Suite(7) == 28):\n%s", code, out)
-	}
-	var addrs []uint64
-	for _, ln := range strings.Fields(out) {
-		a, err := strconv.ParseUint(ln, 10, 64)
-		if err != nil {
-			t.Fatalf("backtrace line %q: %v\n%s", ln, err, out)
-		}
-		addrs = append(addrs, a-1)
-	}
 	tl := needLLVM(t)
-	if got := symbolize(t, llvmTool(t, tl, "llvm-symbolizer"), exe, addrs); !slices.Equal(got, lineFrames) {
-		t.Errorf("backtrace frames %v, want %v", got, lineFrames)
+	for _, lay := range lineLayouts {
+		t.Run(lay.name, func(t *testing.T) {
+			t.Parallel()
+			exe := linkLineELF(t, lay.packs)
+			out, code := homeRunLinux(t, exe)
+			if code != 0 {
+				t.Fatalf("exit %d, want 0 (Suite(7) == 28):\n%s", code, out)
+			}
+			var addrs []uint64
+			for _, ln := range strings.Fields(out) {
+				a, err := strconv.ParseUint(ln, 10, 64)
+				if err != nil {
+					t.Fatalf("backtrace line %q: %v\n%s", ln, err, out)
+				}
+				addrs = append(addrs, a-1)
+			}
+			if got := symbolize(t, llvmTool(t, tl, "llvm-symbolizer"), exe, addrs); !slices.Equal(got, lineFrames) {
+				t.Errorf("backtrace frames %v, want %v", got, lineFrames)
+			}
+		})
 	}
 }

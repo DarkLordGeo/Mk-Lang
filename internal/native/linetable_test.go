@@ -160,8 +160,14 @@ func buildLineUnit() (lineEnv, *Unit, []lineFn) {
 // emitLineObj emits pack 0 of u for target with env.
 func emitLineObj(t *testing.T, env Env, e *testEnv, u *Unit, target types.Target) []byte {
 	t.Helper()
+	return emitLinePack(t, env, e, u, 0, target)
+}
+
+// emitLinePack emits pack p of u for target with env.
+func emitLinePack(t *testing.T, env Env, e *testEnv, u *Unit, p int, target types.Target) []byte {
+	t.Helper()
 	validateUnit(t, e, u)
-	res, err := EmitPack(u, 0, env, Config{Target: target, Profile: types.Dev})
+	res, err := EmitPack(u, p, env, Config{Target: target, Profile: types.Dev})
 	if err != nil {
 		if ie, ok := err.(*InternalError); ok {
 			t.Fatalf("EmitPack: %v\n%s", err, ie.IE.Stack)

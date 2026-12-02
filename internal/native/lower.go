@@ -4,7 +4,8 @@
 //
 // What: packEmit.emit, fnEmit, local stack allocation, Win64/SysV parameter
 // homing, terminator emission (Goto, Switch, Call, Return, Panic, Unreachable),
-// and call argument marshalling + Fallible return unpacking.
+// call argument marshalling + Fallible return unpacking, and the line rows of
+// each statement and terminator (lines.go).
 //
 // How: homes every MIR local in [rbp - off], maintains fixed scratch and
 // outgoing-arg stack regions so RSP stays constant throughout the body (exact

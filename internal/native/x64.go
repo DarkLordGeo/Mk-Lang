@@ -5,7 +5,7 @@
 // What: x86-64 general-purpose and XMM register constants, relocation types,
 // code buffer x64Asm (prologue/epilogue, ALU, shifts, branches, calls, atomics,
 // SSE2 scalar float ops, labels and stack probes), and COFF/ELF object builders'
-// shared DataSym/FuncSym IR types.
+// shared DataSym/FuncSym/ObjModule IR types (a FuncSym carries its line table).
 //
 // How: x64Asm appends Little-Endian x86-64 encodings to a byte slice, tracks
 // internal label offsets for backpatching rel32 branches/jumps/RIP loads, and
