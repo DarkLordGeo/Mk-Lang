@@ -11,7 +11,9 @@
 //
 // How: arms are compiled by the decision tree of decision.go or, past its
 // size guard, by sequential testing: the first matching arm in source order,
-// one test chain per arm. A non-place scrutinee is materialized once.
+// one test chain per arm. A non-place scrutinee is materialized once. A match
+// on one E!T splits at its discriminant unless an arm binds the whole value
+// (unionSplits), which then matches the E!T itself.
 
 package lower
 
@@ -24,7 +26,8 @@ import (
 
 func (bl *builder) matchStmt(s *ast.MatchStmt) {
 	scruts := s.AllScrutinees()
-	if len(scruts) == 1 {
+	split := len(scruts) == 1 && bl.unionSplits(s.Arms)
+	if split {
 		if call, c, ok := bl.fallibleCall(scruts[0]); ok {
 			bl.matchCall(s, call, c)
 			return
@@ -35,7 +38,7 @@ func (bl *builder) matchStmt(s *ast.MatchStmt) {
 	for i, sx := range scruts {
 		places[i], modes[i] = bl.scrutineePlace(sx)
 	}
-	if len(places) == 1 && bl.tab.Kind(bl.b.PlaceType(places[0])) == types.KErrorUnion {
+	if split && bl.tab.Kind(bl.b.PlaceType(places[0])) == types.KErrorUnion {
 		bl.matchUnion(s, places[0], modes[0])
 		return
 	}
