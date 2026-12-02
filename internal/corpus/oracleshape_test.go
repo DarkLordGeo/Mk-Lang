@@ -5,12 +5,14 @@
 // What: TestOracleShape_Forms, TestOracleShape_FormPrograms,
 // TestOracleShape_KnownListParse, TestOracleShape_Planted,
 // TestOracleShape_PnoneRelease and TestOracleShape_Known, with
-// shapeFormChecks, the test's own description of every form.
+// shapeFormChecks, the test's own description of every form, and
+// oracleShapeQuick, the quick set's shape batches.
 //
 // How: the form descriptions are regular expressions over the program text
-// written here, apart from the generator. The planted test plants one
-// shape program of each kind on a compiled side in turn and expects that
-// side alone out of line on every seed. The known-defect test runs each
+// written here, apart from the generator. The planted test plants each
+// program of a set's batches on every side it runs on in turn, the
+// evaluator included, and expects that side alone out of line on every
+// seed. The known-defect test runs each
 // listed form's program alone on the four sides and fails for a listed
 // failure that no longer happens and for any failure the list does not
 // name.
@@ -70,7 +72,6 @@ var shapeFormChecks = map[string][]string{
 	"vecret/pad16":           {`struct P16 \{\n    a: i64\n    b: u8\n\}`, `pp := P16Of\(k\)`},
 	"vecret/pad16-fallible":  {`P16Try\(k: i64\): VrOdd!P16`, `pt := P16Try\(k\) else`},
 	"vecret/mixed16":         {`struct M16 \{\n    x: f64\n    n: i32\n\}`, `mm := M16Of\(k\)`},
-	"vecret/simd2":           {`VecOf\(k: i64\): simd\.Vec\[f32, 2\]`, `vs := VecOf\(k\)`, `import std\.simd`},
 	"vecret/table":           {`const VrT: \[2\]fn\(i64\): V2 = \[V2Of, V2Alt\]`, `vr := VrT\[`},
 	"order/struct":           {`od := Od\(a: OdNext\(mut st, \d+\), b: OdNext\(mut st, \d+\), c: OdNext\(mut st, \d+\)\)`},
 	"order/record":           {`rc := \(x: OdNext\(mut st, \d+\), y: OdNext\(mut st, \d+\)\)`},
@@ -85,6 +86,8 @@ var shapeFormChecks = map[string][]string{
 	"guard/negative":         {`-1 if q % 2 == 0 \{`, `\.\.0 if gn % 3 == 0 \{`, `\n            0 \{\n`},
 	"guard/u8":               {`255 if q > 0 \{`, `128\.\. if gb % 2 == 1 \{`, `\.\.128 \{`},
 	"guard/tuple":            {`match gx, gb \{`, `\d+, 255 if gc > 0`},
+	"vecsimd/f32x2":          {`VecOf\(k: i64\): simd\.Vec\[f32, 2\]`, `vs := VecOf\(k\)`, `import std\.simd`},
+	"vecsimd/f32x2-fallible": {`VecTry\(k: i64\): VsOdd!simd\.Vec\[f32, 2\]`, `vt := VecTry\(k\) else \{ simd\.Vec\[f32, 2\]\.Splat\(-2\.25\) \}`},
 }
 
 // shapeHolds reports whether text holds form, by shapeFormChecks; why
@@ -193,6 +196,13 @@ func TestOracleShape_FormPrograms(t *testing.T) {
 			accept("form-"+strings.ReplaceAll(f, "/", "-"), p)
 		}
 	}
+	// The quick set's programs, those of the forms the list names for the
+	// evaluator alone among them.
+	for bi, b := range oracleShapeQuick(t) {
+		for i, p := range b.Programs {
+			accept(fmt.Sprintf("quick-%d-%d-%s", bi, i, p.Kind), p)
+		}
+	}
 	if _, err := GenerateOracleShapeForm("swap/none", 1); err == nil {
 		t.Error("GenerateOracleShapeForm accepted a form no kind lists")
 	}
@@ -208,17 +218,31 @@ func TestOracleShape_KnownListParse(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, k := range l.Entries {
-		if !l.Without()(k.Form) {
-			t.Errorf("%s: the sets do not leave %s out", k, k.Form)
+		// Listed, and either left out (on a compiled side, this entry's
+		// at least) or compared on the compiled sides alone.
+		if !l.Listed(k.Form) || k.Side != SideEval && !l.Left(k.Form) || l.Left(k.Form) == l.EvalOnly(k.Form) {
+			t.Errorf("%s: listed %v, left out %v, for the evaluator alone %v", k, l.Listed(k.Form), l.Left(k.Form), l.EvalOnly(k.Form))
 		}
 	}
-	good := "x86_64-windows enum/cast-back-neg eval eval panic: cast\nx86_64-windows enum/match-variant64 dev build zext\nx86_64-windows enum/match-variant64 release build zext\n"
+	good := "x86_64-windows enum/cast-back-neg eval eval panic: cast\nx86_64-windows enum/match-variant64 dev build zext\nx86_64-windows enum/match-variant64 release build zext\n" +
+		"x86_64-windows enum/widen eval value eval differs; dev = release = native\nx86_64-windows enum/widen native value native differs; eval = dev = release\n"
 	g, err := ParseOracleShapeKnown(good)
-	if err != nil || len(g.Entries) != 3 || g.Entries[1].Side != SideDev || g.Entries[0].What != "panic: cast" {
+	if err != nil || len(g.Entries) != 5 || g.Entries[1].Side != SideDev || g.Entries[0].What != "panic: cast" {
 		t.Fatalf("good list: %+v %v", g, err)
 	}
-	if !g.Without()("enum/match-variant64") || g.Without()("enum/match-tag") {
-		t.Error("Without names the wrong forms")
+	for _, c := range []struct {
+		form                   string
+		listed, left, evalOnly bool
+	}{
+		{"enum/cast-back-neg", true, false, true}, // the evaluator alone
+		{"enum/match-variant64", true, true, false},
+		{"enum/widen", true, true, false}, // the evaluator and a compiled side
+		{"enum/match-tag", false, false, false},
+	} {
+		if g.Listed(c.form) != c.listed || g.Left(c.form) != c.left || g.EvalOnly(c.form) != c.evalOnly {
+			t.Errorf("%s: listed %v, left out %v, for the evaluator alone %v; want %v %v %v",
+				c.form, g.Listed(c.form), g.Left(c.form), g.EvalOnly(c.form), c.listed, c.left, c.evalOnly)
+		}
 	}
 	for _, bad := range []string{
 		"x86_64-windows enum/none eval eval x",                                                      // no such form
@@ -240,27 +264,29 @@ func TestOracleShape_KnownListParse(t *testing.T) {
 // ("OrShapeQ").
 const shapeQuickBase uint64 = 0x4f72536861706551
 
-// oracleShapeQuick is the quick set's shape programs: two of every kind,
-// the listed forms left out.
-func oracleShapeQuick(t testing.TB) []SoundProgram {
+// oracleShapeQuick is the quick set's shape programs in their batches: two
+// of every kind, composed by the known list (OracleShapeSet).
+func oracleShapeQuick(t testing.TB) []OracleShapeBatch {
 	t.Helper()
 	known, err := LoadOracleShapeKnown()
 	if err != nil {
 		t.Fatal(err)
 	}
-	var out []SoundProgram
-	for _, p := range OracleShapeSet(shapeQuickBase, 2, known.Without()) {
-		out = append(out, p.SoundProgram)
-	}
-	return out
+	return OracleShapeBatches(OracleShapeSet(shapeQuickBase, 2, known))
 }
 
-// TestOracleShape_Planted: one batch of one program of every kind, the
-// listed forms left out, where program i's plant is built on compiled side
-// i mod 3 (dev, release, native) only; each planted program shows on every
-// seed as that side alone out of line, with its owner, and nothing else
-// differs. The Linux leaf runs the same batch for x86_64-linux, only with
-// MK_LINUX=1 under the WSL lock.
+// TestOracleShape_Planted: a set of one program of every kind, the listed
+// forms left out, in the batches the oracle runs. Each batch runs once per
+// side (the evaluator, dev, release and native), with every program's plant
+// on that side alone: a program compared without the evaluator is planted
+// on its three compiled sides, every other program on all four, and the
+// native side builds the plant whether internal/native emits the kind or
+// leaves it to LLVM. Each planted program shows on every seed as that side
+// alone out of line, with its owner, against the other three sides, or the
+// other two for a program compared without the evaluator; nothing else
+// differs, every (program, side) pair the set runs is caught, and the set
+// holds a program compared without the evaluator. The Linux leaf runs the
+// same batches for x86_64-linux, only with MK_LINUX=1 under the WSL lock.
 func TestOracleShape_Planted(t *testing.T) {
 	t.Parallel()
 	s := soundSess(t)
@@ -269,53 +295,92 @@ func TestOracleShape_Planted(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var progs []SoundProgram
-	var seeds [][]uint64
-	plants := map[OracleSide][]SoundProgram{}
-	set := OracleShapeSet(0x504c414e54, 1, known.Without())
-	for _, p := range set {
-		progs = append(progs, p.SoundProgram)
-		seeds = append(seeds, RunSeeds(p.Seed, 3))
-	}
-	for _, side := range OracleCompiled {
-		plants[side] = slices.Clone(progs)
-	}
-	for i, p := range set {
-		side := OracleCompiled[i%3]
-		plants[side][i].Text = strings.Replace(p.Text, p.Plant[0], p.Plant[1], 1)
-	}
+	batches := OracleShapeBatches(OracleShapeSet(0x504c414e54, 1, known))
 	targets := []string{driver.HostTarget().Name}
 	if linuxRun() && targets[0] != "x86_64-linux" {
 		targets = append(targets, "x86_64-linux")
 	}
+	owners := map[OracleSide]string{SideEval: "borrow", SideDev: "codegen", SideRelease: "codegen", SideNative: "native"}
 	for _, target := range targets {
 		t.Run(target, func(t *testing.T) {
 			if target == "x86_64-linux" && driver.HostTarget().Name != target {
 				needWSLRun(t, target, true)
 			}
-			or := runOracleBatch(t, check, "shapeplant", progs, seeds, plants, target)
-			got := map[int]int{}
-			for _, d := range or.diffs {
-				side := OracleCompiled[d.Program%3]
-				owner := map[OracleSide]string{SideDev: "codegen", SideRelease: "codegen", SideNative: "native"}[side]
-				var in []string
-				for _, s := range OracleSides {
-					if s != side {
-						in = append(in, s.String())
+			compiledOnly := 0
+			type pair struct {
+				batch, program int
+				side           OracleSide
+			}
+			var want, caught []pair
+			for bi, batch := range batches {
+				set := batch.Programs
+				var progs []SoundProgram
+				var seeds [][]uint64
+				for _, p := range set {
+					progs = append(progs, p.SoundProgram)
+					seeds = append(seeds, RunSeeds(p.Seed, 3))
+					if p.EvalOut {
+						compiledOnly++
 					}
 				}
-				want := fmt.Sprintf("%s differs; %s", side, strings.Join(in, " = "))
-				if d.Presentation != want || d.Owner != owner || !slices.Equal(d.Out, []OracleSide{side}) {
-					t.Errorf("program %d (%s, plant in %s) k %#x: %s (%s), owner %s; want %s, owner %s",
-						d.Program, set[d.Program].Kind, set[d.Program].PlantForm, d.K, d.Presentation, oracleValues(d), d.Owner, want, owner)
+				for _, side := range OracleSides {
+					planted := slices.Clone(progs)
+					on := make([]bool, len(set))
+					for i, p := range set {
+						if side == SideEval && p.EvalOut {
+							continue
+						}
+						planted[i].Text = strings.Replace(p.Text, p.Plant[0], p.Plant[1], 1)
+						on[i] = true
+						want = append(want, pair{bi, i, side})
+					}
+					plants := map[OracleSide][]SoundProgram{side: planted}
+					or := runOracleShapeBatch(t, check, fmt.Sprintf("shapeplant%d-%s", bi, side), batch, seeds, plants, target)
+					got := map[int]int{}
+					for _, d := range or.diffs {
+						var in []string
+						for _, s := range OracleSides {
+							if s != side && (s != SideEval || !set[d.Program].EvalOut) {
+								in = append(in, s.String())
+							}
+						}
+						w := fmt.Sprintf("%s differs; %s", side, strings.Join(in, " = "))
+						if !on[d.Program] || d.Presentation != w || d.Owner != owners[side] || !slices.Equal(d.Out, []OracleSide{side}) {
+							t.Errorf("batch %d program %d (%s, plant in %s on %s, planted %v) k %#x: %s (%s), owner %s; want %s, owner %s",
+								bi, d.Program, set[d.Program].Kind, set[d.Program].PlantForm, side, on[d.Program], d.K, d.Presentation, oracleValues(d), d.Owner, w, owners[side])
+							continue
+						}
+						got[d.Program]++
+					}
+					for i, p := range set {
+						if !on[i] {
+							continue
+						}
+						if got[i] != len(seeds[i]) {
+							t.Errorf("batch %d program %d (%s): the plant in %s (%q to %q) on %s shows on %d of %d seeds",
+								bi, i, p.Kind, p.PlantForm, p.Plant[0], p.Plant[1], side, got[i], len(seeds[i]))
+							continue
+						}
+						caught = append(caught, pair{bi, i, side})
+					}
 				}
-				got[d.Program]++
 			}
-			for i, p := range set {
-				if got[i] != len(seeds[i]) {
-					t.Errorf("program %d (%s): the plant in %s (%q to %q) on %s shows on %d of %d seeds",
-						i, p.Kind, p.PlantForm, p.Plant[0], p.Plant[1], OracleCompiled[i%3], got[i], len(seeds[i]))
+			if compiledOnly == 0 {
+				t.Error("the set holds no program compared on its compiled sides alone, so no plant shows against two sides")
+			}
+			// Every program of the set on every side it runs on: four
+			// sides, three for a program compared without the evaluator.
+			n := 0
+			for _, b := range batches {
+				for _, p := range b.Programs {
+					n += len(OracleSides)
+					if p.EvalOut {
+						n--
+					}
 				}
+			}
+			if len(want) != n || !slices.Equal(caught, want) {
+				t.Errorf("%d of %d planted (program, side) pairs caught; the set runs %d", len(caught), len(want), n)
 			}
 		})
 	}

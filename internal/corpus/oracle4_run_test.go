@@ -4,15 +4,18 @@
 // What: oracleRun, plantNative, runOracleBatch (the evaluator, LLVM dev,
 // LLVM release and --backend=native, one CompareOracle over all four),
 // runOracleBatchRefusing (the same, for a batch with hand-written programs
-// the evaluator may refuse), oracleEvalJudge and the native side's coverage
-// count (oracleNativeCover).
+// the evaluator may refuse), runOracleBatchSides (the same, with programs
+// the evaluator half leaves out), oracleEvalJudge and the native side's
+// coverage count (oracleNativeCover).
 //
 // How: each compiled side builds the batch with its own Runner
 // (OracleSideRunner) from one directory, or from a directory of its own
 // when a test plants texts for that side; the three build and run side by
 // side and each bisects an execution that exits non-zero. The evaluator
-// half runs every program through the soundness seam; a program it cannot
-// run (OracleEvalRefused) has its compiled sides compared alone.
+// half runs every program through the soundness seam, the texts planted
+// for it when a test plants the evaluator side; a program it cannot
+// run (OracleEvalRefused), or one the batch leaves out of it, has its
+// compiled sides compared alone.
 
 package corpus
 
@@ -111,8 +114,9 @@ func plantNative(t testing.TB, progs []SoundProgram, i int, to string) []SoundPr
 // runOracleBatch builds the batch for target on each compiled side (dev,
 // release, native), runs it, bisects an execution that exits non-zero
 // (OracleBisect), runs the evaluator half of progs, and compares all four.
-// plants[side], when set, is the texts that side builds in place of progs
-// (a test plants a difference there). The evaluator must run every program:
+// plants[side], when set, is the texts that side builds, or for SideEval
+// runs, in place of progs (a test plants a difference there). The
+// evaluator must run every program:
 // a refusal fails the batch (the quick set, the long set and the benchmark
 // generate their programs, and none may leave the evaluator out).
 func runOracleBatch(t testing.TB, check UnitChecker, label string, progs []SoundProgram, seeds [][]uint64, plants map[OracleSide][]SoundProgram, target string) *oracleRun {
@@ -127,6 +131,29 @@ func runOracleBatch(t testing.TB, check UnitChecker, label string, progs []Sound
 // alone. A refusal of any other program fails the batch.
 func runOracleBatchRefusing(t testing.TB, check UnitChecker, label string, progs []SoundProgram, seeds [][]uint64, plants map[OracleSide][]SoundProgram, target string, mayRefuse []int) *oracleRun {
 	t.Helper()
+	return runOracleBatchSides(t, check, label, progs, seeds, plants, target, mayRefuse, nil)
+}
+
+// runOracleBatchSides is runOracleBatchRefusing whose evaluator half leaves
+// out the programs evalOut lists: their compiled sides are compared alone,
+// and noEval counts them. A batch's shape programs list there the ones
+// holding forms the evaluator is known to get wrong.
+func runOracleBatchSides(t testing.TB, check UnitChecker, label string, progs []SoundProgram, seeds [][]uint64, plants map[OracleSide][]SoundProgram, target string, mayRefuse, evalOut []int) *oracleRun {
+	t.Helper()
+	for _, i := range evalOut {
+		if i < 0 || i >= len(progs) {
+			t.Fatalf("program %d is left out of the evaluator half, but the batch has %d programs", i, len(progs))
+		}
+	}
+	for side, p := range plants {
+		if p != nil && len(p) != len(progs) {
+			t.Fatalf("%s side: %d planted texts, but the batch has %d programs", side, len(p), len(progs))
+		}
+	}
+	evalTexts := progs
+	if p := plants[SideEval]; p != nil {
+		evalTexts = p
+	}
 	t0 := time.Now()
 	tools := needLLVM(t)
 	cache := OracleCacheDir()
@@ -212,6 +239,9 @@ func runOracleBatchRefusing(t testing.TB, check UnitChecker, label string, progs
 	errs := make([]error, len(progs))
 	sem := make(chan struct{}, 8)
 	for i := range progs {
+		if slices.Contains(evalOut, i) {
+			continue
+		}
 		wg.Add(1)
 		sem <- struct{}{}
 		go func() {
@@ -219,7 +249,7 @@ func runOracleBatchRefusing(t testing.TB, check UnitChecker, label string, progs
 			defer func() { <-sem }()
 			// The evaluator half: the tagged run's value, checked by a
 			// plain run.
-			or.eval[i], errs[i] = OracleEvalSeam(s, fmt.Sprintf("oracle/%s/%s/%d/%d", label, target, i, soundUnitN.Add(1)), progs[i], seeds[i])
+			or.eval[i], errs[i] = OracleEvalSeam(s, fmt.Sprintf("oracle/%s/%s/%d/%d", label, target, i, soundUnitN.Add(1)), evalTexts[i], seeds[i])
 		}()
 	}
 	wg.Wait()
@@ -231,7 +261,7 @@ func runOracleBatchRefusing(t testing.TB, check UnitChecker, label string, progs
 		or.eval[i] = nil
 		t.Logf("program %d (seed %#x): %v: its compiled sides are compared alone", i, progs[i].Seed, errs[i])
 	}
-	or.noEval = len(refused)
+	or.noEval = len(refused) + len(evalOut)
 	or.evalTime = time.Since(t1)
 	or.diffs = CompareOracle(progs, seeds, or.eval, or.dev, or.rel, or.nat)
 	or.programs, or.calls = OracleCompared(seeds, or.dev, or.rel, or.nat)

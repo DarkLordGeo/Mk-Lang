@@ -6,8 +6,9 @@
 // What: OracleShapeKind and its forms (OracleShapeForms), GenerateOracleShape
 // (one program of a kind, with some forms left out), GenerateOracleShapeForm
 // (a program of one form alone), OracleShapeSet (a quick or long set's
-// shape programs), and the list of forms with a known defect
-// (oracleshape_known.txt: LoadOracleShapeKnown, ParseOracleShapeKnown).
+// shape programs), OracleShapeBatches (a set's batches), and the list of
+// forms with a known defect (oracleshape_known.txt: LoadOracleShapeKnown,
+// ParseOracleShapeKnown).
 //
 // How: a program is an oracle program: export Run(k: i64): i64 folds every
 // value its forms compute into h, ends "h = h *% 31 +% k", returns h once,
@@ -15,9 +16,14 @@
 // k. The seed picks constants, sizes and declaration order; every form of
 // the kind is emitted unless the caller leaves it out. Each program also
 // names a plant: a text change inside one of its forms that changes Run's
-// value on every k, so a planted side proves the form reaches h. A form on
-// the known list is left out of the sets and reproduced alone by the
-// list's test, which fails once the defect is gone.
+// value on every k, so a planted side proves the form reaches h. A form the
+// known list names on a compiled side is left out of the sets; one it names
+// for the evaluator alone is left out of its kind's programs and written in
+// a program of its own beside each, which the sets compare on the compiled
+// sides alone. The list's test reproduces every listed form alone and fails
+// once the defect is gone. A kind internal/native leaves to LLVM (become, a
+// SIMD type) is batched apart from the rest, since the native side may build
+// a batch's modules as one pack, and such a pack falls back whole.
 
 package corpus
 
@@ -31,7 +37,7 @@ import (
 
 // OracleShapeVersion versions the shape programs: a change to any text
 // GenerateOracleShape writes bumps it.
-const OracleShapeVersion = 1
+const OracleShapeVersion = 2
 
 // OracleShapeKind is one family of shape programs.
 type OracleShapeKind uint8
@@ -45,6 +51,7 @@ const (
 	ShapeVecRet                          // two-f32 and padded 16 byte direct and fallible returns
 	ShapeOrder                           // constructors and records whose fields have side effects
 	ShapeGuard                           // a mutable match with guards over literal and range arms
+	ShapeVecSimd                         // a two-lane f32 vector returned directly and through a fallible result
 	nShapeKinds
 )
 
@@ -57,13 +64,27 @@ var OracleShapeKinds = func() []OracleShapeKind {
 	return ks
 }()
 
-var shapeKindNames = [nShapeKinds]string{"swap", "pnone", "enum", "byval", "atomic16", "vecret", "order", "guard"}
+var shapeKindNames = [nShapeKinds]string{"swap", "pnone", "enum", "byval", "atomic16", "vecret", "order", "guard", "vecsimd"}
 
 func (k OracleShapeKind) String() string {
 	if k < nShapeKinds {
 		return shapeKindNames[k]
 	}
 	return fmt.Sprintf("shape(%d)", uint8(k))
+}
+
+// shapeKindFallback is, for a kind internal/native leaves to LLVM, the
+// fallback reason its packs report: become is a tail call, and a SIMD
+// vector type has no native lowering.
+var shapeKindFallback = [nShapeKinds]string{ShapePnone: "tail call", ShapeVecSimd: "simd type"}
+
+// NativeFallback is why internal/native leaves kind's programs to LLVM, as
+// the native side's packs report it; "" for a kind it emits itself.
+func (k OracleShapeKind) NativeFallback() string {
+	if k < nShapeKinds {
+		return shapeKindFallback[k]
+	}
+	return ""
 }
 
 // oracleShapeForms lists each kind's forms; a form's name starts with its
@@ -78,11 +99,12 @@ var oracleShapeForms = [nShapeKinds][]string{
 	ShapeAtomic16: {"atomic16/u16-rmw", "atomic16/i16-rmw", "atomic16/cas", "atomic16/canary",
 		"atomic16/adjacent"},
 	ShapeVecRet: {"vecret/v2f32", "vecret/v2f32-fallible", "vecret/pad16", "vecret/pad16-fallible",
-		"vecret/mixed16", "vecret/simd2", "vecret/table"},
+		"vecret/mixed16", "vecret/table"},
 	ShapeOrder: {"order/struct", "order/record", "order/nested", "order/array", "order/args", "order/two-pass",
 		"order/method"},
 	ShapeGuard: {"guard/literal-vs-range", "guard/range-guard", "guard/mutating-arm", "guard/negative",
 		"guard/u8", "guard/tuple"},
+	ShapeVecSimd: {"vecsimd/f32x2", "vecsimd/f32x2-fallible"},
 }
 
 // OracleShapeForms is kind's forms, in the order a program writes them.
@@ -111,6 +133,9 @@ type OracleShapeProgram struct {
 	Plant [2]string
 	// PlantForm is the form the plant is in.
 	PlantForm string
+	// EvalOut: the program holds forms the known list names for the
+	// evaluator alone, so a set compares it on the compiled sides alone.
+	EvalOut bool
 }
 
 // shapeWriter writes one program: helper declarations, then Run's body.
@@ -178,7 +203,7 @@ func shuffle[T any](w *shapeWriter, xs []T) {
 // out). It is a pure function of (OracleShapeVersion, kind, seed, the forms
 // left out).
 func GenerateOracleShape(kind OracleShapeKind, seed uint64, without func(form string) bool) OracleShapeProgram {
-	return generateShape(kind, seed, without, nil)
+	return generateShape(kind, seed, without, nil, "shape "+kind.String())
 }
 
 // shapeFormNeeds is, for a form that is written only beside others, the
@@ -203,18 +228,32 @@ func GenerateOracleShapeForm(form string, seed uint64) (OracleShapeProgram, erro
 	if !ok {
 		return OracleShapeProgram{}, fmt.Errorf("no shape form %q", form)
 	}
-	return generateShape(kind, seed, nil, append(OracleShapeFormNeeds(form), form)), nil
+	return generateShapeForms(kind, seed, []string{form}), nil
 }
 
-func generateShape(kind OracleShapeKind, seed uint64, without func(string) bool, only []string) OracleShapeProgram {
+// generateShapeForms is the program of kind and seed holding forms, which
+// are kind's, and the forms they need, alone.
+func generateShapeForms(kind OracleShapeKind, seed uint64, forms []string) OracleShapeProgram {
+	var only []string
+	for _, f := range forms {
+		for _, g := range append(OracleShapeFormNeeds(f), f) {
+			if !slices.Contains(only, g) {
+				only = append(only, g)
+			}
+		}
+	}
+	what := "form " + forms[0]
+	if len(forms) > 1 {
+		what = "forms " + strings.Join(forms, ", ")
+	}
+	return generateShape(kind, seed, nil, only, what)
+}
+
+func generateShape(kind OracleShapeKind, seed uint64, without func(string) bool, only []string, what string) OracleShapeProgram {
 	w := &shapeWriter{rng: splitmix{state: seed ^ 0x4f72536861706531 ^ uint64(kind)<<56}, // "OrShape1"
 		imports: map[string]bool{}, forms: map[string]bool{}, without: without, only: only}
 	shapeWriters[kind](w)
 	var out strings.Builder
-	what := "shape " + kind.String()
-	if only != nil {
-		what = "form " + only[len(only)-1]
-	}
 	fmt.Fprintf(&out, "// Generated by corpus.GenerateOracleShape: version %d, %s, seed %#016x.\n", OracleShapeVersion, what, seed)
 	var imps []string
 	for imp := range w.imports {
@@ -252,13 +291,67 @@ func OracleShapeSeed(b uint64, kind OracleShapeKind, i int) uint64 {
 	return splitmix64(b ^ uint64(kind+1)*0x9e3779b97f4a7c15 + uint64(i))
 }
 
+// oracleShapeEvalOutSeed is the seed of the program written beside a set's
+// program of seed for the forms the known list names for the evaluator
+// alone ("EvalOut").
+func oracleShapeEvalOutSeed(seed uint64) uint64 { return splitmix64(seed ^ 0x4576616c4f7574) }
+
 // OracleShapeSet is perKind programs of every kind from base b, kind by
-// kind, each with the forms without reports left out.
-func OracleShapeSet(b uint64, perKind int, without func(form string) bool) []OracleShapeProgram {
+// kind, each with every form known lists left out. Beside each, a kind with
+// forms known lists for the evaluator alone (EvalOnly) has a program of
+// those forms (EvalOut, with its own seed), unless a form they need is
+// listed on a compiled side.
+func OracleShapeSet(b uint64, perKind int, known OracleShapeKnownList) []OracleShapeProgram {
 	var out []OracleShapeProgram
 	for _, kind := range OracleShapeKinds {
+		var evalOnly []string
+		for _, f := range oracleShapeForms[kind] {
+			if known.EvalOnly(f) && !slices.ContainsFunc(OracleShapeFormNeeds(f), known.Left) {
+				evalOnly = append(evalOnly, f)
+			}
+		}
 		for i := range perKind {
-			out = append(out, GenerateOracleShape(kind, OracleShapeSeed(b, kind, i), without))
+			seed := OracleShapeSeed(b, kind, i)
+			out = append(out, GenerateOracleShape(kind, seed, known.Listed))
+			if len(evalOnly) > 0 {
+				p := generateShapeForms(kind, oracleShapeEvalOutSeed(seed), evalOnly)
+				p.EvalOut = true
+				out = append(out, p)
+			}
+		}
+	}
+	return out
+}
+
+// OracleShapeBatch is one batch of a set's shape programs: all of kinds
+// internal/native emits (Native), or all of kinds it leaves to LLVM.
+type OracleShapeBatch struct {
+	Programs []OracleShapeProgram
+	Native   bool
+}
+
+// OracleShapeBatches splits set into batches of at most OracleBatchMax
+// programs, in set order, the programs of kinds internal/native emits first
+// and apart from those of kinds it leaves to LLVM (NativeFallback): the
+// native side may build several of a batch's modules as one pack, which
+// falls back whole when one of them holds what internal/native leaves to
+// LLVM.
+func OracleShapeBatches(set []OracleShapeProgram) []OracleShapeBatch {
+	var out []OracleShapeBatch
+	for _, native := range []bool{true, false} {
+		var cur []OracleShapeProgram
+		for _, p := range set {
+			if (p.Kind.NativeFallback() == "") != native {
+				continue
+			}
+			if len(cur) == OracleBatchMax {
+				out = append(out, OracleShapeBatch{Programs: cur, Native: native})
+				cur = nil
+			}
+			cur = append(cur, p)
+		}
+		if len(cur) > 0 {
+			out = append(out, OracleShapeBatch{Programs: cur, Native: native})
 		}
 	}
 	return out
@@ -340,11 +433,23 @@ func shapeKnownCmp(a, b OracleShapeKnown) int {
 	return cmp.Or(cmp.Compare(a.Target, b.Target), cmp.Compare(a.Form, b.Form), cmp.Compare(a.Side, b.Side))
 }
 
-// Without is the forms the list names for any target: the sets leave them
-// out on every target, since a form that fails a build or the evaluator
-// would fail the whole batch it is in.
-func (l OracleShapeKnownList) Without() func(form string) bool {
-	return func(form string) bool {
-		return slices.ContainsFunc(l.Entries, func(k OracleShapeKnown) bool { return k.Form == form })
-	}
+// Listed reports whether the list names form, for any target and side:
+// the sets leave it out of its kind's programs on every target, since a
+// form that fails a build or the evaluator would fail the whole batch it is
+// in.
+func (l OracleShapeKnownList) Listed(form string) bool {
+	return slices.ContainsFunc(l.Entries, func(k OracleShapeKnown) bool { return k.Form == form })
+}
+
+// Left reports whether the list names form on a compiled side (a build
+// failure or a value difference out of line there): the sets leave it out
+// altogether.
+func (l OracleShapeKnownList) Left(form string) bool {
+	return slices.ContainsFunc(l.Entries, func(k OracleShapeKnown) bool { return k.Form == form && k.Side != SideEval })
+}
+
+// EvalOnly reports whether the list names form, and only for the
+// evaluator: the sets compare it on the compiled sides alone (EvalOut).
+func (l OracleShapeKnownList) EvalOnly(form string) bool {
+	return l.Listed(form) && !l.Left(form)
 }
