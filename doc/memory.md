@@ -320,7 +320,7 @@ So the callee must leave such a parameter unchanged on every path that can still
 - not moved, assigned, or written through a field;
 - not borrowed `mut`, and not given to a `mut self` method;
 - not consumed by a `defer` or `onerr`;
-- for an inline cell in it that is not `Freeze` and holds a non-plain type argument in its own bytes (`Mutex[Res]`, `atomic.Spin[?Res]`, `sync.Once[Res]`, but not `Box[Res]`, whose value is behind a pointer), not borrowed at all.
+- for an inline cell in it that holds a non-plain value in its own bytes, not borrowed at all. A cell is a `Mutex`, the `SpinCore` inside an `atomic.Spin`, or a struct or enum whose own declared fields hold a `raw.Atomic` or a raw pointer inline; the value is any other field of it (`Mutex[Res]`, `atomic.Spin[?Res]`, `sync.Once[Res]`, a lock word beside a `?Res`). `Box[Res]` is no such cell, since its value is behind a pointer, and neither is a generic struct with no such field of its own, such as `Pair[X]`, whatever `X` holds: the cells inside `X` are judged as its fields. The rule reads only the declarations, not which modules `pkg.mk` permits `unsafe`.
 
 Changing it and then failing is E0411 at the change:
 
