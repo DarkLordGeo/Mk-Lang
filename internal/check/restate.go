@@ -13,11 +13,10 @@
 // means in the callee. The callee's side is read from its Contract.Text and
 // the item table, never its AST, so a module Load decoded answers as a
 // checked one does; each lookup is a recorded read. The caller's side is its
-// own clause's AST with resolve's refs. A module-qualified name of an
-// imported callee's clause (`lim.Lim`) means the item of that name in the
-// one import of the callee's module that has one; its file binding is not
-// in the contract, so with two such imports it cannot be judged
-// (calleeName).
+// own clause's AST with resolve's refs. A name of an imported callee's
+// clause that can be an import binding of its file (`lim.Lim`) cannot be
+// judged: the binding is not in the contract (calleeName); a PascalCase
+// word there (`Os.Linux`) is the prelude's.
 
 package check
 
@@ -88,8 +87,8 @@ func (u *unit) demandOf(ct types.Contract, sig *types.Signature, sub map[source.
 	// is the union over the module's files, and which module a file binds
 	// w to is not recorded (guessing it by the last path segment would
 	// meet `J < q.Lim` for a callee whose `lim` is another module, and
-	// would read the import list with no recorded read), so calleeName
-	// keeps such a name as text (false here).
+	// reading the import list would make the verdict depend on what no
+	// read records), so calleeName judges no such name (false here).
 	imported := func(w string) (types.ModuleID, bool) {
 		if callee.ID != u.m.ID || u.m.byItem[pred.ID] == nil {
 			return types.NoModule, false
@@ -136,8 +135,8 @@ func (u *unit) demandOf(ct types.Contract, sig *types.Signature, sub map[source.
 // isOwn marks a generic or parameter of the callee that the substitution
 // did not replace, which nothing outside the callee names; imported is
 // the module a same-module callee's file binds a word to (demandOf). An
-// empty id is a name kept by its text alone: a module-qualified name of
-// an imported callee that is not an item of its module.
+// empty id is a name of an imported callee that can be an import binding
+// of its file, with a member: kept by its text alone, with why set.
 func (u *unit) calleeName(callee *types.Module, w, member string, isOwn bool, imported func(string) (types.ModuleID, bool)) (id, spell, why string) {
 	c := u.c
 	if isOwn {
@@ -166,33 +165,18 @@ func (u *unit) calleeName(callee *types.Module, w, member string, isOwn bool, im
 	}
 	if callee.ID != u.m.ID {
 		u.x.rec.noItem(types.ModuleKey(callee.Path), w)
+		if member != "" && c.bindable(w) {
+			// `lim.Lim` of an imported callee: w can be an import binding
+			// of its file. Which module that file binds w to is not in
+			// its contract, and the module's import list, a union over
+			// its files that no read records, cannot tell it either, so
+			// no caller can show that its w means the same module.
+			return "", w, "it names `" + w + "." + member + "` through a name of a file of " + callee.Path + ", which its contract does not record"
+		}
 		if member != "" {
-			// `lim.Lim` or `Target.os` of an imported callee: an import
-			// binding of its file or a prelude item. Which module its
-			// file binds w to is not in its contract, but the module is
-			// one of its imports (types.Module.Imports, in its
-			// interface): when exactly one of them has an item named
-			// member, w.member means that item; when none has, w is the
-			// prelude's; when several have, no caller can show which.
-			var hits []types.ModuleID
-			for _, mid := range callee.Imports {
-				mp := c.cfg.Items.Module(mid).Path
-				if _, ok := c.cfg.Items.ByKey(types.ItemKey(mp, member)); ok {
-					hits = append(hits, mid)
-				} else {
-					u.x.rec.noItem(types.ModuleKey(mp), member)
-				}
-			}
-			switch len(hits) {
-			case 0:
-				return "f:" + w, w, u.hiddenHere(w, true)
-			case 1:
-				return u.importedMember(hits[0], w, member)
-			}
-			for _, mid := range hits {
-				u.x.rec.signature(types.ItemKey(c.cfg.Items.Module(mid).Path, member))
-			}
-			return "", w, "it names `" + w + "." + member + "`, and more than one module " + callee.Path + " imports has a `" + member + "`"
+			// `Target.os` or `Os.Linux`: w cannot be an import binding,
+			// so it is a prelude or universe name.
+			return "f:" + w, w, u.hiddenHere(w, true)
 		}
 	}
 	if mid, ok := imported(w); ok && member != "" {
@@ -202,6 +186,20 @@ func (u *unit) calleeName(callee *types.Module, w, member string, isOwn bool, im
 		}
 	}
 	return "f:" + w, w, u.hiddenHere(w, true)
+}
+
+// bindable reports whether w can be an import binding: a snake_case name
+// (E0207) that may be declared, so neither a primitive type name nor a
+// universe name other than ok and err (E0102).
+func (c *Checker) bindable(w string) bool {
+	if !resolve.IsSnake(w) {
+		return false
+	}
+	s, ok := c.cfg.Interner.Lookup(w)
+	if !ok {
+		return true
+	}
+	return !source.IsPrimitiveType(s) && !(source.IsUniverse(s) && s != source.SymOk && s != source.SymErr)
 }
 
 // importedMember is calleeName for `w.member` of the callee's clause where
