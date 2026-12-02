@@ -7,9 +7,10 @@
 //
 // What: taskFlow (one recorded clause of a task), noteTaskFlows (the
 // recording at `s.go`, and at a call an argument of which reaches a scope,
-// whose callee may spawn), closeFlows (the clauses applied again, from a
-// worklist), flowBehind, flowOpen, the work counter and taskFlowText (how
-// E0505 and E0604 name the task).
+// whose callee may spawn; an inferred callee's clauses come from its
+// boundary summary, taskflowinfer.go), closeFlows (the clauses applied
+// again, from a worklist), flowBehind, flowOpen, the work counter and
+// taskFlowText (how E0505 and E0604 name the task).
 //
 // How: the invariant is that, after every store and after every call that
 // records a flow, wherever a recorded task may run, for each of its clauses
@@ -72,6 +73,9 @@ type taskFlow struct {
 	// direct marks a clause `x into p` (step 3): the task stores q, x's
 	// own loans, into writable(p), rather than B(q).
 	direct bool
+	// path narrows B(q) to what q's referent holds along these field steps,
+	// for an inferred store B(q, path) of a callee's boundary summary.
+	path []uint32
 	// queued marks the flow on the worklist.
 	queued bool
 	// walk is the last walk from p, reused while every root it read has
@@ -91,7 +95,7 @@ type taskFlow struct {
 // into q is no referent of q. It returns the flows it recorded or grew.
 func (c *checker) noteTaskFlows(st *state, ctx *stmtCtx, t *mir.Terminator, fv *flowView, entryH []setID) []int {
 	hasInto := fv != nil && slices.ContainsFunc(fv.intoTargets, func(ts []types.IntoTarget) bool { return len(ts) > 0 })
-	if fv == nil || len(fv.stores) == 0 && !hasInto {
+	if fv == nil || len(fv.stores) == 0 && !hasInto && (fv.boundary == nil || len(fv.boundary.Writes) == 0) {
 		return nil
 	}
 	args := c.body.Args[t.Args.Start:t.Args.End()]
@@ -170,7 +174,7 @@ func (c *checker) noteTaskFlows(st *state, ctx *stmtCtx, t *mir.Terminator, fv *
 			touched = append(touched, j)
 		}
 	}
-	return touched
+	return c.noteBoundaryTaskFlows(ctx, t, fv, entryH, scope, sp, helper, touched)
 }
 
 // scopeArg is the scope a call's arguments reach, and the parameter that
@@ -403,6 +407,12 @@ func (c *checker) flowStore(st *state, ctx *stmtCtx, r rootID, S setID, fld int)
 // loan naming a field of a split root reads that field's set: the task reads
 // what q points at, not the fields beside it.
 func (c *checker) flowBehind(st *state, f *taskFlow) setID {
+	if len(f.path) > 0 {
+		// As behindOrigin reads B(q, path) at a call.
+		if n := c.fieldBehindPath(st, f.q, f.path); n != emptySet {
+			return n
+		}
+	}
 	out := emptySet
 	for _, l := range c.sets.get(f.q) {
 		one := c.behindKeep(st, c.sets.fromUnsorted([]uint32{l}), f.alloc)
