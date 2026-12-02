@@ -11,10 +11,12 @@
 // writability switches per thread through pthread_jit_write_protect_np (1
 // execute mode by default, 0 write mode inside an active CodeWriter, with a
 // per-thread nesting table so overlapping edits on one thread do not drop
-// write mode early) whenever the host supports per-thread JIT write
-// protection (bare-metal Apple Silicon) and allows MAP_JIT; on x86_64 macOS,
-// and on arm64 macOS guests (such as Virtualization.framework / VMAPPLE)
-// where pthread_jit_write_protect_supported_np is 0 or MAP_JIT is refused by
+// write mode early, and a thread that table cannot record, every slot held
+// and no page to grow it by, refused with ENOMEM in execute mode) whenever
+// the host supports per-thread JIT write protection (bare-metal Apple
+// Silicon) and allows MAP_JIT; on x86_64 macOS, and on arm64 macOS guests
+// (such as Virtualization.framework / VMAPPLE) where
+// pthread_jit_write_protect_supported_np is 0 or MAP_JIT is refused by
 // policy, a private anonymous mapping whose committed pages toggle between
 // PROT_READ|PROT_EXEC and PROT_READ|PROT_WRITE via mprotect (never RWX).
 // An aligned region is mapped align bytes larger and its unused ends are
@@ -98,27 +100,54 @@ JitDepthWord(chunk: uint, k: int): &raw.Atomic[u32] {
     }
 }
 
+// JitHeld is whether thread me holds a slot: an open CodeWriter window, so
+// the thread is in write mode. Only me's own slot can name me, so the answer
+// cannot change under the calling thread when it is me.
+JitHeld(me: u64): bool {
+    var cur := JitHeadAddr()
+    for cur != 0 {
+        for k in 0..JitSlots {
+            if JitTidWord(cur, k).Load() == me {
+                return true
+            }
+        }
+        cur = JitNext(cur).Load()
+    }
+    return false
+}
+
+// JitClaim takes a free slot of any chunk for thread me, at depth 1, and is
+// whether it found one. It leaves the thread's mode alone.
+JitClaim(me: u64): bool {
+    var cur := JitHeadAddr()
+    for cur != 0 {
+        for k in 0..JitSlots {
+            if JitTidWord(cur, k).Load() == 0 && JitTidWord(cur, k).Cas(0, me) {
+                JitDepthWord(cur, k).StoreOrd(1, 0)
+                return true
+            }
+        }
+        cur = JitNext(cur).Load()
+    }
+    return false
+}
+
 // JitEnsureExec puts the calling thread into execute mode unless it already
 // holds an open CodeWriter window.
 JitEnsureExec() {
     unsafe "pthread_self and pthread_jit_write_protect_np are libSystem calls passing no memory" {
-        me := pthread_self()
-        var cur := JitHeadAddr()
-        for cur != 0 {
-            for k in 0..JitSlots {
-                if JitTidWord(cur, k).Load() == me {
-                    return
-                }
-            }
-            cur = JitNext(cur).Load()
+        if !JitHeld(pthread_self()) {
+            pthread_jit_write_protect_np(1)
         }
-        pthread_jit_write_protect_np(1)
     }
 }
 
 // JitWriteEnter opens a write window on the calling thread, switching to write
-// mode (0) on the 0 -> 1 nesting transition.
-JitWriteEnter() {
+// mode (0) on the 0 -> 1 nesting transition. 0, or 12 (ENOMEM) when every
+// slot is held and the table cannot grow by a page: the thread then stays in
+// execute mode, since a window the table does not record would be closed
+// under its owner by the thread's next JitWriteExit or JitEnsureExec.
+JitWriteEnter(): i64 {
     unsafe "pthread_self and pthread_jit_write_protect_np are libSystem calls passing no memory" {
         me := pthread_self()
         var cur := JitHeadAddr()
@@ -128,7 +157,7 @@ JitWriteEnter() {
                     d := JitDepthWord(cur, k)
                     // Edge: relaxed; slot k belongs to this thread alone while tid[k] == me.
                     d.StoreOrd(d.LoadOrd(0) + 1, 0)
-                    return
+                    return 0
                 }
             }
             cur = JitNext(cur).Load()
@@ -139,7 +168,7 @@ JitWriteEnter() {
                 if JitTidWord(cur, k).Load() == 0 && JitTidWord(cur, k).Cas(0, me) {
                     JitDepthWord(cur, k).StoreOrd(1, 0)
                     pthread_jit_write_protect_np(0)
-                    return
+                    return 0
                 }
             }
             nxt := JitNext(cur).Load()
@@ -156,7 +185,7 @@ JitWriteEnter() {
                 JitTidWord(na, 0).Store(me)
                 if JitNext(cur).Cas(0, na) {
                     pthread_jit_write_protect_np(0)
-                    return
+                    return 0
                 }
             }
             if !raw.IsNull(p) {
@@ -165,10 +194,15 @@ JitWriteEnter() {
             nxt2 := JitNext(cur).Load()
             if nxt2 != 0 {
                 cur = nxt2
-            } else {
-                pthread_jit_write_protect_np(0)
-                return
+                continue
             }
+            // No page for a new chunk: a slot another thread gave back since
+            // the scan above still serves; with none, the window is refused.
+            if !JitClaim(me) {
+                return 12
+            }
+            pthread_jit_write_protect_np(0)
+            return 0
         }
     }
 }
@@ -316,9 +350,17 @@ export VmCodeDecommit(c: &VmCode, offset: int, size: int): i64 {
     n := Trunc[uint](size)
     unsafe "libSystem: [x + offset, x + offset + size) lies in the caller's code region, committed" {
         if Target.arch == Arch.Arm64 && c.jit {
-            JitWriteEnter()
+            // The fill is the whole window and calls out to nothing, so it
+            // takes no slot: a thread holding one is in write mode already,
+            // and any other switches to it and back.
+            held := JitHeld(pthread_self())
+            if !held {
+                pthread_jit_write_protect_np(0)
+            }
             raw.Fill(raw.FromAddr[u8](p), 0, size)
-            JitWriteExit()
+            if !held {
+                pthread_jit_write_protect_np(1)
+            }
             _ = madvise(raw.FromAddr[u8](p), n, VmMadvFree)
             return if mprotect(raw.FromAddr[u8](p), n, ProtNone) == 0 { 0 } else { Errno() }
         }
@@ -337,12 +379,15 @@ export VmCodePerPage(c: &VmCode): bool {
 }
 
 /// VmCodeBeginWrite opens a write window on c: for an arm64 MAP_JIT region
-/// switches the calling thread out of JIT write-protection (0); otherwise a
-/// no-op (VmCodeProtect toggles the committed pages). 0, or the errno.
-/// O(1); allocates nothing.
+/// switches the calling thread out of JIT write-protection (0), or returns 12
+/// (ENOMEM) and leaves it in execute mode when the table of threads holding a
+/// window is full and cannot grow by a page; otherwise a no-op (VmCodeProtect
+/// toggles the committed pages). 0, or the errno.
+/// O(threads holding a window / 64) for MAP_JIT, else O(1); for MAP_JIT, a
+/// thread past the table's slots maps one 4 KiB page for it.
 export VmCodeBeginWrite(c: &VmCode): i64 {
     if Target.arch == Arch.Arm64 && c.jit {
-        JitWriteEnter()
+        return JitWriteEnter()
     }
     return 0
 }
