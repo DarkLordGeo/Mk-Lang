@@ -10317,7 +10317,7 @@ const Package = pkg.Package(
 | Field | Values |
 |---|---|
 | `name` | A dynamic or lazy library's exact file name, as the loader looks it up, with no separator. A static library's name labels it in diagnostics |
-| `kind` | `"dynamic"`: the OS loader opens it when the program starts. `"lazy"`: a DLL loaded on the first call of one of its functions, never in the import table (`x86_64-windows` only). `"static"`: an archive linked into the executable |
+| `kind` | `"dynamic"`: the OS loader opens it when the program starts. `"lazy"`: a DLL loaded on the first call of one of its functions, never in the import table (`x86_64-windows` only). `"static"`: an archive linked into the executable. `"static-crt"`: an archive linked with the C runtime's startup, which runs its constructors before `Main` and gives every thread its thread-local storage (`x86_64-windows` only) |
 | `path` | Package-relative. A Windows DLL, dynamic or lazy: `""` for the host's System32 copy (on a Windows host only), a `.def` file listing one exported name per line (on any host), or the `.dll` itself, which mk copies beside the executable. A Linux library: `""`, or a `.def` whose names may carry `@VERSION`. An archive: the `.lib` or `.a` file |
 | `target` | `"x86_64-windows"`, `"x86_64-linux"` or `"aarch64-linux"` |
 
@@ -10326,7 +10326,7 @@ const Package = pkg.Package(
 - Only functions resolve through links. An `extern var` in a DLL or a shared object is E0001.
 - Windows looks for a linked DLL only in KnownDLLs, the executable's directory and System32, never in the current directory or `PATH`. Ship a third-party DLL beside the executable. A lazy DLL is searched the same way (`LoadLibraryExW` with `LOAD_LIBRARY_SEARCH_APPLICATION_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32`).
 - An archive must be built with no C runtime: `-ffreestanding -fno-stack-protector` for Clang or GCC, `/GS- /Zl` for MSVC. A symbol it needs that nothing supplies is E0001, naming the member and the symbol.
-- An archive member that holds static constructors or thread-local storage is E0001: a Mk program never sets them up.
+- An archive member that holds static constructors or thread-local storage is E0001: a Mk program never sets them up. Linked `"static-crt"`, its constructors (`.CRT$XI*`, `.CRT$XC*`), TLS callbacks (`.CRT$XL*`) and `.tls` data are set up; terminators (`.CRT$XT*`, `.CRT$XP*`, a C `destructor`), dynamic thread-local initializers (`.CRT$XD*`) and a call of `atexit`, as a C++ static object with a destructor makes, are still E0001: an Mk program runs nothing at exit. `"static-crt"` for another target, or in a dynamic library bin, is E0202.
 - A Linux bin with a dynamic link loads the system C library ([system-libc mode](std/libc.md#system-libc-mode-on-linux)).
 - To open a library while the program runs, use [std.dl](std/dl.md).
 

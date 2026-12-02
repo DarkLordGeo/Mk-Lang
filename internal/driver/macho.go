@@ -3,7 +3,9 @@
 // could read.
 //
 // What: macosStub, the text of the libSystem stub the link reads and its
-// key, and libSystemList, std's name list in the std tree.
+// key, and libSystemList, std's name list in the std tree (read by
+// libSystemNames, links_macos.go). The libraries a package's links add
+// follow the stub on the link line (links_macos.go).
 //
 // How: std/sys/macos/libSystem.def lists every libSystem function std
 // calls, one per line, as kernel32.def does for Windows; the stub
@@ -26,13 +28,9 @@ const libSystemList = "sys/macos/libSystem.def"
 
 // macosStub is the libSystem stub a macOS link reads, with its link key.
 func (w *world) macosStub(tools *toolchain.Tools) (string, source.Hash, *diag.Diagnostic) {
-	raw, err := w.stdTree().readFile(libSystemList)
-	if err != nil {
-		return "", source.Hash{}, diag.Toolchain("fs", "read std/"+libSystemList, err.Error(), "cannot read std/"+libSystemList)
-	}
-	names, err := toolchain.ParseDefList(string(raw))
-	if err != nil {
-		return "", source.Hash{}, diag.Toolchain("ld64.lld", "", err.Error(), "std/"+libSystemList+" is not a name list")
+	names, d := w.libSystemNames()
+	if d != nil {
+		return "", source.Hash{}, d
 	}
 	text := toolchain.TBD(names)
 	h := source.NewHasher("mk.driver.libsystem.v1")
