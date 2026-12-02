@@ -4,8 +4,8 @@
 // linear values explicitly.
 //
 // What: HeapPool[T], HeapPoolIter[T] and HeapPoolIterMut[T]: New, Add, Get,
-// GetMut, GetPair, GetManyMut3, Take, Replace, FreeWith, Remove, Len, Iter, IterMut,
-// Sweep, SweepWith, Free, FreeEmpty and FreeEach.
+// GetMut, GetPair, GetManyMut3, GetManyMut, Take, Replace, FreeWith, Remove,
+// Len, Iter, IterMut, Sweep, SweepWith, Free, FreeEmpty and FreeEach.
 //
 // How: shares Handle[T] and PoolBase / PoolIds with Pool[T], uses an
 // intrusive free list of vacant slots (head + HeapSlot.next) so slot
@@ -284,6 +284,34 @@ export HeapPool[T].GetManyMut3(mut self, h: Handle[T], k: Handle[T], m: Handle[T
         }
     }
     return none
+}
+
+/// Lends the values in handle order. Returns none on repeated slots or
+/// handles that name no live value, and some of an empty array for N = 0.
+/// O(N^2) duplicate scan, O(N) stack space, no heap or arena allocation.
+export HeapPool[T].GetManyMut[const N: int](mut self, handles: [N]Handle[T]): ?[N]mut T from self {
+    var ptrs: [N]*T = [raw.Null[T](); N]
+    for i in 0..N {
+        h := handles[i]
+        if !HeapPoolMatch(&*self, h) {
+            return none
+        }
+        for j in 0..i {
+            if handles[j].idx == h.idx {
+                return none
+            }
+        }
+        s := HeapPoolSlot(self.slots, int(h.idx))
+        if v := mut s.val {
+            ptrs[i] = raw.OfMut(v)
+            continue
+        }
+        return none
+    }
+    // *T and mut T have the same representation.
+    unsafe "every entry points to the live payload of a distinct slot under self's exclusive loan" {
+        return some(raw.Read(raw.PtrCast[[N]*T, [N]mut T](raw.Of(&ptrs))))
+    }
 }
 
 /// Removes h's value from the pool, makes its handles stale and returns it;

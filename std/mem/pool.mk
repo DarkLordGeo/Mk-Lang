@@ -3,7 +3,8 @@
 // instead of reaching freed or reused slots.
 //
 // What: Pool[T], its Handle and PoolIter: New, Add, Get, GetMut, GetPair,
-// GetManyMut3, Free, Len, Iter and Sweep (a mark-and-sweep collector's pass).
+// GetManyMut3, GetManyMut, Free, Len, Iter and Sweep (a mark-and-sweep
+// collector's pass).
 //
 // How: the slot map of Rust's slotmap crate (SlotMap: a version per slot, a
 // free list of vacant slots), in an arena. The rest of this header gives the
@@ -418,4 +419,32 @@ export Pool[T].GetManyMut3(mut self, h: Handle[T], k: Handle[T], m: Handle[T]): 
         }
     }
     return none
+}
+
+/// Lends the values in handle order. Returns none on repeated slots or
+/// handles that name no live value, and some of an empty array for N = 0.
+/// O(N^2) duplicate scan, O(N) stack space, no heap or arena allocation.
+export Pool[T].GetManyMut[const N: int](mut self, handles: [N]Handle[T]): ?[N]mut T from self {
+    var ptrs: [N]*T = [raw.Null[T](); N]
+    for i in 0..N {
+        h := handles[i]
+        if !PoolMatch(&*self, h) {
+            return none
+        }
+        for j in 0..i {
+            if handles[j].idx == h.idx {
+                return none
+            }
+        }
+        s := PoolSlot(self.slots, int(h.idx))
+        if v := mut s.val {
+            ptrs[i] = raw.OfMut(v)
+            continue
+        }
+        return none
+    }
+    // *T and mut T have the same representation.
+    unsafe "every entry points to the live payload of a distinct slot under self's exclusive loan" {
+        return some(raw.Read(raw.PtrCast[[N]*T, [N]mut T](raw.Of(&ptrs))))
+    }
 }

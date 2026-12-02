@@ -2,8 +2,8 @@
 // several elements, fixed-size chunks) needs exclusive views the loan rules
 // cannot prove disjoint on their own.
 //
-// What: Slice.SplitAt, Slice.GetPair, Slice.GetManyMut3, Slice.Chunks and
-// Slice.ChunksMut, with the iterators Chunks and ChunksMut.
+// What: Slice.SplitAt, Slice.GetPair, Slice.GetManyMut3, Slice.GetManyMut,
+// Slice.Chunks and Slice.ChunksMut, with the iterators Chunks and ChunksMut.
 //
 // How: each view holds the loan its receiver held, and the unsafe block
 // under each says why its views never overlap: a trusted-library invariant,
@@ -81,6 +81,33 @@ export Slice[T].GetManyMut3(mut self, i: int, j: int, k: int): ?(a: mut T, b: mu
     p := raw.DataMut(s)
     unsafe "i, j and k are distinct indices in [0, n), so their initialized elements of the same mut slice share no bytes; all three references carry self's loan" {
         return some((a: mut *raw.Offset(p, i), b: mut *raw.Offset(p, j), c: mut *raw.Offset(p, k)))
+    }
+}
+
+/// Lends the elements at idx in input order. Returns none on repeated or
+/// out-of-range indices, and some of an empty array for N = 0.
+/// O(N^2) duplicate scan, O(N) stack space, no heap or arena allocation.
+export Slice[T].GetManyMut[const N: int](mut self, idx: [N]int): ?[N]mut T from self {
+    s := self.ItemsMut()
+    n := s.Len()
+    p := raw.DataMut(s)
+    var ptrs: [N]*T = [raw.Null[T](); N]
+    unsafe "only distinct in-range elements under self's exclusive loan are lent, in input order" {
+        for i in 0..N {
+            k := idx[i]
+            if k < 0 || k >= n {
+                return none
+            }
+            for j in 0..i {
+                if idx[j] == k {
+                    return none
+                }
+            }
+            ptrs[i] = raw.Offset(p, k)
+        }
+        // *T and mut T have the same representation. Every entry now
+        // points to a distinct initialized element of self.
+        return some(raw.Read(raw.PtrCast[[N]*T, [N]mut T](raw.Of(&ptrs))))
     }
 }
 
