@@ -2,7 +2,8 @@
 // arguments and result through a frame on its stack; an AArch64
 // homogeneous float aggregate of three or four doubles travels as one
 // [3 x double] or [4 x double] value, wider than two eightbytes.
-// What: TestExportThunkFrame: on every target, for exports taking and
+// What: TestThunkFrameLayout (llTypeSize and frameLayout over a table of
+// LLVM types) and TestExportThunkFrame: on every target, for exports taking and
 // returning float aggregates of every width up to four doubles, each frame
 // cell the thunk stores and @sym.fromc loads holds its whole value, no two
 // cells overlap, and every cell lies inside the frame's alloca.
@@ -18,6 +19,7 @@ import (
 	"strings"
 	"testing"
 
+	"mk/internal/llvm"
 	"mk/internal/mir"
 	"mk/internal/types"
 )
@@ -223,5 +225,51 @@ func TestExportThunkFrame(t *testing.T) {
 			}
 			clangC(t, target, t.TempDir(), "pack", ll, "-O2")
 		})
+	}
+}
+
+func TestThunkFrameLayout(t *testing.T) {
+	t.Parallel()
+	m := llvm.NewModule("t", "", "")
+	f, d := m.Float(), m.Double()
+	for _, c := range []struct {
+		ty   llvm.Type
+		want uint64
+	}{
+		{m.I(1), 1}, {m.I(8), 1}, {m.I(16), 2}, {m.I(24), 4}, {m.I(32), 4}, {m.I(64), 8}, {m.I(128), 16},
+		{f, 4}, {d, 8}, {m.Ptr(), 8},
+		{m.Array(2, f), 8}, {m.Array(4, f), 16}, {m.Array(2, d), 16}, {m.Array(3, d), 24}, {m.Array(4, d), 32},
+		{m.Array(2, m.I(64)), 16}, {m.Vector(2, f), 8}, {m.Vector(3, f), 16},
+		{m.Struct(false, d, d), 16}, {m.Struct(false, m.I(8), m.I(64)), 16}, {m.Struct(true, m.I(8), m.I(64)), 9},
+		{m.Struct(false, m.I(64), m.I(8)), 16}, {m.Struct(false), 0},
+		{m.Struct(false, m.Array(3, d), m.I(32)), 32},
+	} {
+		if got := llTypeSize(c.ty); got != c.want {
+			t.Errorf("llTypeSize(%s) = %d, want %d", c.ty, got, c.want)
+		}
+	}
+	for _, c := range []struct {
+		ts   []llvm.Type
+		offs []uint64
+		size uint64
+	}{
+		{nil, []uint64{}, 16},
+		{[]llvm.Type{m.I(64)}, []uint64{0}, 16},
+		{[]llvm.Type{m.Ptr(), m.Ptr(), m.I(64)}, []uint64{0, 16, 32}, 48},
+		{[]llvm.Type{m.Array(4, d)}, []uint64{0}, 32},
+		{[]llvm.Type{m.Array(3, d), m.Array(4, d), m.I(64), m.Array(4, f), m.Array(4, d)}, []uint64{0, 32, 64, 80, 96}, 128},
+		{[]llvm.Type{m.Struct(false, d, d), m.I(128), m.Array(3, d)}, []uint64{0, 16, 32}, 64},
+	} {
+		offs, size := frameLayout(c.ts)
+		if size != c.size || len(offs) != len(c.offs) {
+			t.Errorf("frameLayout(%v) = %v, %d; want %v, %d", c.ts, offs, size, c.offs, c.size)
+			continue
+		}
+		for i := range offs {
+			if offs[i] != c.offs[i] {
+				t.Errorf("frameLayout(%v) = %v, %d; want %v, %d", c.ts, offs, size, c.offs, c.size)
+				break
+			}
+		}
 	}
 }
