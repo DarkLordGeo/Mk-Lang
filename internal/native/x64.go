@@ -152,6 +152,7 @@ type x64Asm struct {
 	relocs []Reloc
 	labels []int // -1 until bound
 	fixes  []labelFix
+	binds  int // labels bound so far: a join point ends what is known about registers
 }
 
 func newX64Asm() *x64Asm { return &x64Asm{} }
@@ -164,6 +165,7 @@ func (a *x64Asm) newLabel() Label {
 
 func (a *x64Asm) bind(l Label) {
 	a.labels[l] = len(a.buf)
+	a.binds++
 }
 
 func (a *x64Asm) off() int { return len(a.buf) }

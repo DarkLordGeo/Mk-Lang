@@ -53,6 +53,7 @@ type fnEmit struct {
 	span    mir.SpanID
 	nsite   int
 	win     bool
+	rc      regCache // locals still held in registers
 }
 
 func (pe *packEmit) emit() (*ObjModule, error) {
@@ -388,16 +389,7 @@ func (fe *fnEmit) emitReturn() {
 	case abi.Direct:
 		r := fe.pe.reprOf(retSlot.t)
 		if r.kind == rScalar && len(s.Parts) == 1 {
-			if s.Parts[0].Class == types.RegFloat {
-				a.movXMMLoad(r.bytes == 8, XMM0, RBP, -retSlot.off)
-			} else {
-				switch s.Ext {
-				case abi.SignExt:
-					a.movsxLoad(r.bytes, RAX, RBP, -retSlot.off)
-				default:
-					a.movLoad(r.bytes, RAX, RBP, -retSlot.off)
-				}
-			}
+			fe.loadReturnScalar(r, s)
 			break
 		}
 		// Multi-part or coerced aggregate Direct return.
@@ -669,11 +661,10 @@ func (fe *fnEmit) spillDirectReturn(sl abi.Slot, base Reg, disp int32) {
 func (fe *fnEmit) storeDirectReturn(sl abi.Slot, dest mir.Place, destT types.TypeID) {
 	r := fe.pe.reprOf(destT)
 	if r.kind == rScalar && len(sl.Parts) == 1 {
-		fe.placeAddrReg(dest, RDI)
 		if sl.Parts[0].Class == types.RegFloat {
-			fe.a.movXMMStore(r.bytes == 8, RDI, 0, XMM0)
+			fe.storeResultXMM(dest, r.bytes == 8)
 		} else {
-			fe.a.movStore(r.bytes, RDI, 0, RAX)
+			fe.storeResultGP(dest, r.bytes, false)
 		}
 		return
 	}
