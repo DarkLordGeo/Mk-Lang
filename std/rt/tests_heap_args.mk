@@ -5,7 +5,8 @@
 //
 // What: the RT-HeapArgs- blocks: a negative new size for HeapResize on
 // every kind of block, and alignments that are zero, negative, not a power
-// of two, or past the heap's largest one, for HeapAlloc on every path.
+// of two, or past the heap's largest one, for HeapAlloc on every path, and
+// AlignOk at every power of two and its neighbours.
 //
 // How: each block probes the small, large-span and huge paths and the
 // dangling pointer of a zero-size request with the bad argument, and then
@@ -76,6 +77,31 @@ test "RT-HeapArgs-AlignInvalid an alignment that is not a power of two, or past 
             HeapFree(p, size, a)
         }
         a *= 2
+    }
+}
+
+test "RT-HeapArgs-AlignOk every power of two from 1 to MaxAlign passes, its neighbours and the rest of int do not" {
+    var a := 1
+    for a <= MaxAlign {
+        Assert(AlignOk(a))
+        Assert(a <= 2 || !AlignOk(a - 1))
+        Assert(a == 1 || !AlignOk(a + 1))
+        Assert(!AlignOk(-a))
+        a *= 2
+    }
+    Assert(!AlignOk(MaxAlign * 2))
+    Assert(!AlignOk(MaxAlign + 1))
+    Assert(!AlignOk(0))
+    for sh in 31..63 {
+        Assert(!AlignOk(1 << sh))
+    }
+    Assert(!AlignOk(0 - (1 << 62) - (1 << 62)))
+    // HeapAlloc's dangling pointer of a zero-size request takes the same
+    // test: every valid align below 4 MiB is its own address.
+    var d := 1
+    for d < SegBytes {
+        Assert(raw.Addr(HeapAlloc(0, d)) == Trunc[uint](d))
+        d *= 2
     }
 }
 
