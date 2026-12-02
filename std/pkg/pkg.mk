@@ -76,6 +76,12 @@ export struct Dep {
     export kit: str
     /// A named local collection (`collections` in pkg.mk, `--collection`, or `MK_COLLECTIONS`).
     export collection: str
+    /// The target OS the dependency is part of the build for: "windows",
+    /// "linux", "macos", "freestanding" or "nutshell"; "" for every OS.
+    export os: str
+    /// The target architecture the dependency is part of the build for:
+    /// "x86_64" or "aarch64"; "" for every architecture.
+    export arch: str
 }
 
 /// A C source file of the package, compiled by Clang for the target and
@@ -109,11 +115,13 @@ export struct AsmSource {
     export target: str
 }
 
-/// One target OS's module directories: each name an import path, each dir
-/// package-relative.
+/// The module directories of the targets with one OS, and one architecture
+/// when arch is set: each name an import path, each dir package-relative.
 export struct Select {
     export os: str
     export modules: []Module
+    /// "x86_64" or "aarch64"; "" for every architecture of the OS.
+    export arch: str
 }
 
 /// One selected module: its import name and its directory.

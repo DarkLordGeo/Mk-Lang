@@ -208,9 +208,8 @@ func groupByDir(files []string) (dirs []string, byDir map[string][]string) {
 	return dirs, byDir
 }
 
-// listStd forms std's modules for the build's target OS.
+// listStd forms std's modules for the build's target.
 func (b *build) listStd(t *srcTree, man *Manifest) error {
-	osName := targetOS(b.w.cfg.Target)
 	excluded := append([]string(nil), stdLayout.TargetDirs...)
 	if man != nil {
 		for _, sel := range man.Targets {
@@ -252,7 +251,7 @@ func (b *build) listStd(t *srcTree, man *Manifest) error {
 	}
 	if man != nil {
 		for _, sel := range man.Targets {
-			if sel.OS != osName {
+			if !sel.matches(b.w.cfg.Target) {
 				continue
 			}
 			for _, ms := range sel.Modules {
@@ -328,10 +327,9 @@ func (b *build) listPackage(t *srcTree, root rootInfo, man *Manifest) error {
 // listTree walks a package tree: every directory holding .mk files is a
 // module named by its directory; the root's own files, pkg.mk
 // excepted, form the module rootName. Directories a target selection names
-// are skipped with everything under them, and the selection for the build's
-// OS adds its directory under the selection's name.
+// are skipped with everything under them, and the selection that covers the
+// build's target adds its directory under the selection's name.
 func (b *build) listTree(t *srcTree, man *Manifest, rootName string) error {
-	osName := targetOS(b.w.cfg.Target)
 	if man != nil {
 		for _, sel := range man.Targets {
 			for _, ms := range sel.Modules {
@@ -359,7 +357,7 @@ func (b *build) listTree(t *srcTree, man *Manifest, rootName string) error {
 	}
 	if man != nil {
 		for _, sel := range man.Targets {
-			if sel.OS != osName {
+			if !sel.matches(b.w.cfg.Target) {
 				continue
 			}
 			for _, ms := range sel.Modules {

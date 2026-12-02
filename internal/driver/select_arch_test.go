@@ -43,7 +43,7 @@ func TestSelectArch_ByArch(t *testing.T) {
 		{types.Aarch64Linux, "cpu/arm/n.mk"},
 		{types.X86_64Windows, "cpu/win/n.mk"},
 	} {
-		r := check(t, Config{Root: dir, Target: c.target})
+		r := check(t, Config{Root: dir, Target: c.target, CacheDir: t.TempDir()}) // cold: the trace shows the modules formed
 		clean(t, r)
 		if !slices.Contains(r.Trace.ModulesResolved, "cpu.native") || !parsedFile(r, c.file) {
 			t.Errorf("%s: ModulesResolved %q FilesParsed %q, want cpu.native from %s",
@@ -52,7 +52,7 @@ func TestSelectArch_ByArch(t *testing.T) {
 	}
 	// x86_64-linux: the linux selection names aarch64 only, so no selection
 	// covers the target and the import finds no module.
-	r := check(t, Config{Root: dir, Target: types.X86_64Linux})
+	r := check(t, Config{Root: dir, Target: types.X86_64Linux, CacheDir: t.TempDir()})
 	expectLines(t, r, "src/main.mk:1:8:E0202")
 	if len(r.Report.Diags) == 1 {
 		if got := fact(r.Report.Diags[0].Diag, "reason"); got != "not-found" {
@@ -97,12 +97,12 @@ func TestSelectArch_Invalid(t *testing.T) {
 				text = text[:len(text)-2] + "    test_deps: " + v + ",\n)\n"
 			}
 			files := map[string]string{
-				"pkg.mk":       text,
-				"src/main.mk":  "export F(): int {\n    return 1\n}\n",
-				"cpu/a/a.mk":   "export N(): int {\n    return 1\n}\n",
-				"cpu/b/b.mk":   "export N(): int {\n    return 2\n}\n",
-				"u/pkg.mk":     "const Package = pkg.Package(\n    name: \"u\",\n)\n",
-				"u/u.mk":       "export U(): int {\n    return 1\n}\n",
+				"pkg.mk":      text,
+				"src/main.mk": "export F(): int {\n    return 1\n}\n",
+				"cpu/a/a.mk":  "export N(): int {\n    return 1\n}\n",
+				"cpu/b/b.mk":  "export N(): int {\n    return 2\n}\n",
+				"u/pkg.mk":    "const Package = pkg.Package(\n    name: \"u\",\n)\n",
+				"u/u.mk":      "export U(): int {\n    return 1\n}\n",
 			}
 			r := check(t, Config{StdDir: fakeStd(t), Root: writeTree(t, files), Target: types.X86_64Windows})
 			d := only(t, r, "E0202")
@@ -115,9 +115,11 @@ func TestSelectArch_Invalid(t *testing.T) {
 }
 
 // TestSelectArch_CacheFollowsArch: one cache directory, the checks for
-// x86_64-linux, aarch64-linux, then x86_64-linux again. The module only
-// aarch64 selects holds a type error: it is reported on aarch64-linux
-// alone, so neither target's cached result stands in for the other's.
+// x86_64-linux and aarch64-linux, then both again from the warm cache. The
+// module only aarch64 selects holds a type error: it is reported on
+// aarch64-linux alone, so neither target's cached result stands in for the
+// other's. The module set is read on the cold checks only: a warm check may
+// replay its result without forming modules.
 func TestSelectArch_CacheFollowsArch(t *testing.T) {
 	t.Parallel()
 	sel := `[pkg.Select(os: "linux", arch: "aarch64", modules: [pkg.Module(name: "cpu.native", dir: "cpu/arm")])]`
@@ -141,7 +143,7 @@ func TestSelectArch_CacheFollowsArch(t *testing.T) {
 		if got := lines(r); !slices.Equal(got, st.want) {
 			t.Errorf("step %d (%s): diagnostics %q, want %q\n%s", i, st.target.Name, got, st.want, r.Report.Text(r.Sources))
 		}
-		if got := slices.Contains(r.Trace.ModulesResolved, "cpu.native"); got != (st.target == types.Aarch64Linux) {
+		if got := slices.Contains(r.Trace.ModulesResolved, "cpu.native"); i < 2 && got != (st.target == types.Aarch64Linux) {
 			t.Errorf("step %d (%s): cpu.native formed %v; ModulesResolved %q", i, st.target.Name, got, r.Trace.ModulesResolved)
 		}
 	}

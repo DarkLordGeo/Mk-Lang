@@ -9405,7 +9405,7 @@ notes (3)
 | `import src.text` | A module of this package, by its directory |
 | `import c.sqlite3` | A C import the manifest declares ([section 14](#c-imports)) |
 | `export` before an item or a field | Visible outside the module |
-| `pkg.Select(os: ..., modules: [...])` | A module whose directory depends on the target ([below](#per-target-modules)) |
+| `pkg.Select(os: ..., arch: ..., modules: [...])` | A module whose directory depends on the target ([below](#per-target-modules)) |
 | `--target name` | The target to check or build for ([below](#targets)) |
 
 The manifest, dependencies, versions and workspaces are in [packages](packages.md). The `mk` commands and their flags are in [the `mk` command](tools.md).
@@ -9647,10 +9647,26 @@ export Main(sys: &System): WriteError!void {
 built for windows
 ```
 
+A selection with an `arch` picks a directory per architecture, here for code written per instruction set:
+
+```mk
+// verdict: parse
+const Package = pkg.Package(
+    name: "kern",
+    targets: [
+        pkg.Select(os: "linux", arch: "x86_64", modules: [pkg.Module(name: "kern.native", dir: "src/kern/x64")]),
+        pkg.Select(os: "linux", arch: "aarch64", modules: [pkg.Module(name: "kern.native", dir: "src/kern/arm")]),
+        pkg.Select(os: "windows", modules: [pkg.Module(name: "kern.native", dir: "src/kern/x64")]),
+    ],
+)
+```
+
 - A selection's `os` is the last part of a target's name: `windows`, `linux`, `freestanding`, `nutshell` or `macos`.
-- A directory that a selection names is a module only on its own target, and only under the selection's name.
+- A selection's `arch` is the first part, `x86_64` or `aarch64`, and narrows it to the targets of that architecture. Left out, the selection covers every architecture of its OS. Any other `arch`, or one that no target has with the selection's `os` (`aarch64` with `windows`), is E0202 `invalid` at the field.
+- One selection at most covers a target. Two selections for one OS name two different architectures; two that both cover a target are E0202 `invalid`, reported at the later one.
+- A directory that a selection names is a module only on the targets the selection covers, and only under the selection's name.
 - On a target that no selection covers, the import is E0202, `reason: not-found`. A package that builds for a target must select a directory for it.
-- Each target is checked separately. Run `mk check --target x86_64-linux` to inspect a specific target, or `mk check --all-targets` to check every declared OS and verify exported `pkg.Select` API parity (E0213). Private helpers, private fields, type sizes, and constant values may differ per OS.
+- Each target is checked separately. Run `mk check --target x86_64-linux` to inspect a specific target, or `mk check --all-targets` to check one target of every selection (the `x86_64` one when it covers one) and verify exported `pkg.Select` API parity (E0213). Private helpers, private fields, type sizes, and constant values may differ per target.
 - In `unsafe_modules`, name the selected directory, `"src/os/windows"`, not the import name ([packages](packages.md#2-the-manifest)).
 
 ### Freestanding
@@ -10743,7 +10759,7 @@ const Boot: u32 = 1 section "boot data" // <- E0706
 | E0001 | toolchain | A C source that does not compile, an `extern` no library defines, a `--cpu` below the baseline ([`extern`](#calling-c-extern), [CPU features](#cpu-features)) |
 | E0101 | syntax | `unsafe` with no reason or an empty one, a `cpu` clause before `requires` or after `section` ([`unsafe` blocks](#unsafe-blocks), [CPU features](#cpu-features)) |
 | E0202 | unknown-module | `std.raw` imported outside `unsafe_modules`, a fault in a `pkg.Link` ([who may](#who-may-write-unsafe-code), [linking](#linking-libraries)) |
-| E0213 | target-api-mismatch | With `--all-targets`, a used C item or `pkg.Select` module differs between targets, an unselected OS fails to check or lacks `pkg.Select`, or a C target has no sysroot (`reason: no-sysroot`) ([per-target modules](#per-target-modules), [C imports](#c-imports)) |
+| E0213 | target-api-mismatch | With `--all-targets`, a used C item or `pkg.Select` module differs between targets, a selection's target fails to check or a declared target lacks `pkg.Select`, or a C target has no sysroot (`reason: no-sysroot`) ([per-target modules](#per-target-modules), [C imports](#c-imports)) |
 | E0215 | grant-missing | A fetched package's unsafe code without `unsafe_deps` ([who may](#who-may-write-unsafe-code)) |
 | E0301 | type-mismatch | Arithmetic on a raw pointer ([raw pointers](#raw-pointers)) |
 | E0404 | assign-immutable | Assigning to an `extern var` ([sections](#sections-linker-symbols-and-device-registers)) |

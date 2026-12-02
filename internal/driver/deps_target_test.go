@@ -43,7 +43,7 @@ func TestSelectArch_DepFields(t *testing.T) {
 }
 
 // depGraphPkg: the root names a (aarch64 only) and b; b names a (every
-// target) and c (windows only), in test_deps.
+// target) and w (windows only), in test_deps.
 func depGraphPkg() map[string]string {
 	return map[string]string{
 		"app/pkg.mk": manifest(map[string]string{"name": `"app"`,
@@ -52,10 +52,10 @@ func depGraphPkg() map[string]string {
 		"a/pkg.mk":        "const Package = pkg.Package(\n    name: \"a\",\n)\n",
 		"a/a.mk":          "export A(): int {\n    return 1\n}\n",
 		"b/pkg.mk": "const Package = pkg.Package(\n    name: \"b\",\n    deps: [pkg.Dep(name: \"a\", path: \"../a\")],\n" +
-			"    test_deps: [pkg.Dep(name: \"c\", path: \"../c\", os: \"windows\")],\n)\n",
+			"    test_deps: [pkg.Dep(name: \"w\", path: \"../w\", os: \"windows\")],\n)\n",
 		"b/b.mk":   "import a\n\nexport B(): int {\n    return a.A() + 1\n}\n",
-		"c/pkg.mk": "const Package = pkg.Package(\n    name: \"c\",\n)\n",
-		"c/c.mk":   "export C(): int {\n    return 3\n}\n",
+		"w/pkg.mk": "const Package = pkg.Package(\n    name: \"w\",\n)\n",
+		"w/w.mk":   "export W(): int {\n    return 3\n}\n",
 	}
 }
 
@@ -69,7 +69,7 @@ func TestTargetDeps(t *testing.T) {
 	}{
 		{types.X86_64Linux, []string{"a", "b"}, []string{"b"}, []string{"a"}},
 		{types.Aarch64Linux, []string{"a", "b"}, []string{"a", "b"}, []string{"a"}},
-		{types.X86_64Windows, []string{"a", "c", "b"}, []string{"b"}, []string{"a", "c"}},
+		{types.X86_64Windows, []string{"a", "w", "b"}, []string{"b"}, []string{"a", "w"}},
 		{types.X86_64Macos, []string{"a", "b"}, []string{"b"}, []string{"a"}},
 	} {
 		s, err := NewSession(Config{Root: root + "/app", Target: c.target, LazyStd: true})
