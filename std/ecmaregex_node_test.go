@@ -122,6 +122,13 @@ func ecmaNodeCorpus() []ecmaNodeCase {
 		[]string{"", "i", "u", "iu"},
 		[]string{`2024-12 xx`, `y x`, `bb aa`, `aab b`, `😀😀 \uD83D\uD83D`, `AaBbbA`, `abba`, `bac`, `aaab`},
 		false, ecmaFrom0)
+	// \k without u or v in a pattern naming no group is a plain k, the
+	// rest of the escape plain text; naming one, it is a backreference.
+	cs = ecmaCross(cs,
+		[]string{`\k<n>`, `\k<n>\1`, `a\k`, `\k<1>`, `\k<`, `\k<n`, `\k<n>+`, `[\k]<`, `\k<n>(?<n>k)`, `(?<n>a)\k<m>`},
+		[]string{"", "i", "u"},
+		[]string{`k<n>`, `xk<n>k<n>>`, `K<N>`, `ak<1>`, `k<k`, `k<nk`},
+		false, ecmaFrom0)
 	// Line terminators under m and s.
 	cs = ecmaCross(cs,
 		[]string{`.`, `^a$`, `a.b`, `^b`, `a$`},
