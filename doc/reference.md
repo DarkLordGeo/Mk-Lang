@@ -9671,7 +9671,8 @@ const Package = pkg.Package(
 
 - A selection's `os` is the last part of a target's name: `windows`, `linux`, `freestanding`, `nutshell` or `macos`.
 - A selection's `arch` is the first part, `x86_64` or `aarch64`, and narrows it to the targets of that architecture. Left out, the selection covers every architecture of its OS. Any other `arch`, or one that no target has with the selection's `os` (`aarch64` with `windows`), is E0202 `invalid` at the field.
-- One selection at most covers a target. Two selections for one OS name two different architectures; two that both cover a target are E0202 `invalid`, reported at the later one.
+- One selection at most covers a target. Two selections for one OS name two different architectures; two that both cover a target are E0202 `invalid`, reported at the later one. A selection without an `arch` covers every architecture of its OS, so it shares its OS with no other selection.
+- Every selection maps the same module names. A name one selection maps and another lacks is E0202 `invalid` at its `pkg.Module`, naming each selection by its OS, or by its target name when it has an `arch` (`aarch64-linux`).
 - A directory that a selection names is a module only on the targets the selection covers, and only under the selection's name.
 - On a target that no selection covers, the import is E0202, `reason: not-found`. A package that builds for a target must select a directory for it.
 - Each target is checked separately. Run `mk check --target x86_64-linux` to inspect a specific target, or `mk check --all-targets` to check one target of every selection (the `x86_64` one when it covers one) and verify exported `pkg.Select` API parity (E0213). Private helpers, private fields, type sizes, and constant values may differ per target.
