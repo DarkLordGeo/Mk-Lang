@@ -6868,7 +6868,7 @@ export Main(sys: &System): WriteError!void {
 - An interface may take type parameters, `Source[T]`.
 - A method may have type parameters of its own, `Each[T: Format](&self, x: T)`, and `const` parameters.
 - A member without a receiver, `New(): Self`, is called on a concrete type, `Count.New()`. A type parameter is not a value, so `T.New()` is E0301.
-- An interface has no default method bodies (E0101), no associated types and no inheritance. To require two interfaces, bound by both: `T: Source[int] + Merge`.
+- An interface has no default method bodies (E0101), no associated types and no inheritance. To require two interfaces, bound by both: `T: Source[int] + Merge`. When two of the bounds declare a method of one name, `x.M()` on a value of `T` is E0206 (`ambiguous-member`) whatever the order of the bounds: rename one of the methods, or keep one of the bounds.
 
 An interface is a bound, never the type of a value. `&Shape` is E0301; take a type parameter `[T: Shape]`, or see [values of an interface](#values-of-an-interface-dynof):
 
@@ -6923,7 +6923,7 @@ box(7) 2.25
 ```
 
 - A type has at most one `impl` of each interface, whatever the arguments: `impl Shape for Box[int]` with `impl Shape for Box[f64]`, or `impl Source[int]` with `impl Source[str]` for one type, are E0704.
-- An `impl` lives in the module that declares the interface or the one that declares the type (E0704 elsewhere). So `impl Format for int` is possible only in the library.
+- An `impl` lives in the module that declares the interface or the one that declares the type (E0704 elsewhere). An `impl` for a built-in type, such as `int`, `str`, `[]T`, `?T` or `&T`, lives in the interface's module. So `impl Format for int` is possible only in the library.
 - `impl[T: Eq] I for Box[T]` implements `I` for each `Box[T]` whose `T` meets the bound. An `impl` for a bare type parameter, `impl[T] I for T`, is E0704.
 - A missing method, an extra one, or a signature that differs from the interface's, such as `mut self` for `&self`, is E0707.
 - Calling an interface's method on a type with no `impl` of it is E0702, and the message names the `impl` to write.
@@ -7517,7 +7517,7 @@ These rules apply at a call, or at a function named as a value, outside a generi
 - A clause that reads only arguments known there is checked as above, and only false is reported.
 - A clause that reads an unknown argument and names a `var` or a parameter that is not `const` is a run-time contract, and needs no restating. For an imported function this is decided from the clause's text, so a `var` reached through an import (`cfg.Limit`) does need restating.
 - Any other clause must be restated by the enclosing function, as `Forward` restates `requires k < 4`. So must a clause that reads a `const` parameter or generic that the caller passes on. A missing restatement is E0706 at the inner call.
-- The restated clause writes the argument in place of the callee's parameter, and the callee's type parameter, bare or in `SizeOf[T]()`, as the call writes it. Every other name must mean what it means in the callee, and an item of another module is named through the file's import. A clause that names an item the caller cannot name the same way is E0706 at the call: `cannot be judged here`.
+- The restated clause writes the argument in place of the callee's parameter, and the callee's type parameter, bare or in `SizeOf[T]()`, as the call writes it. Every other name must mean what it means in the callee, and an item of another module is named through the file's import. A clause that names an item the caller cannot name the same way is E0706 at the call: `cannot be judged here`. So is a clause of an imported function that names an item through an import of its file, as `lim.Lim`, since which module the file binds `lim` to is not part of the function's signature: name it through an item of the function's own module, as `lib.Cap` for `export const Cap: int = lim.Lim`. A capitalized word there, as `Os` in `Os.Linux`, is the prelude's.
 - The restated clause is then checked at each call of the enclosing function, by these same rules.
 - No restatement is needed when the caller's own clauses list each value of every `const` generic the clause names, as `requires N == 2 || N == 4`. Each may list at most 64 values. The clause must hold for every combination, at most 4,096 of them. A range such as `N >= 0 && N < 3` is not a list.
 - In a `fn` literal, a `requires` or an `ensures`, the enclosing function is the one it is written in. A struct invariant has nowhere to restate a clause, so a clause there is not checked.
@@ -10848,7 +10848,7 @@ backtrace:
 
 - The report points at the clause that failed; the backtrace shows the caller.
 - A function may have several `requires` clauses. Each is checked in order, and the report names the one that failed.
-- A clause may call functions, such as `requires Sorted(xs)`, if they take no `Io`.
+- A clause may call functions, such as `requires Sorted(xs)`, if they take no `Io`, even inside another value ([what a contract may contain](#what-a-contract-may-contain)).
 - A clause that reads only const parameters, consts and literals is checked at compile time, at each call, in every build: a false clause is E0706 at the call. See [compile-time requirements](#compile-time-requirements).
 - A clause whose value is fixed by each instance of a generic function (over type or `const` parameters) is computed once for that instance. That works when it uses only the instance's const arguments, literals, `SizeOf`, `AlignOf` and operators, with no call and no named const. A clause that holds for the instance is not checked again on entry, in any build. A compile-time evaluation of a generic function's instance skips it too, so it costs no fuel there; a function whose only const arguments are `const` value parameters does not have per-value instances, so it still runs its clauses on entry in dev builds and at compile time. A clause that is false or would panic is still checked on entry, as is one the compiler cannot compute this way, such as a clause that [only the entry check judges](#checked-only-on-entry).
 - In a release build a run-time clause is not checked. With `--release`, the program above divides by zero instead.
@@ -10938,12 +10938,12 @@ A function of the struct's module that returns the struct, and a `mut self` meth
 
 ### What a contract may contain
 
-A contract is a `bool` expression with no side effects. It may read the parameters, `result` and the fields, and call functions that take no `Io`.
+A contract is a `bool` expression with no side effects. It may read the parameters, `result` and the fields, and call functions that take no `Io`. A parameter takes an `Io` when its type holds one: `Io` itself, or a reference, optional, slice, array, error union or record over such a type, a struct or enum with such a field (a private one included), or a generic type with such an argument, as `Box[Io]`. A raw pointer is not followed. A generic function's or a generic type's method's parameters are judged at the call's type arguments: `Ready[T](x: &T)` called with an `&Io`, or a method of `Holder[T]` called on a `Holder[Io]`, takes an `Io`.
 
 | Not allowed in a contract | Error |
 |---|---|
 | `try` | E0101 |
-| A call of a function that takes `Io` | E0101 |
+| A call of a function that takes `Io`, or a value that holds one | E0101 |
 | An assignment | E0101 (an assignment is a statement, not an expression) |
 | A contract on an interface method | E0101: put it on the functions of each `impl` |
 
@@ -11108,7 +11108,7 @@ See also: [write a test and a property](cookbook.md#write-a-test-and-a-property)
 
 | Code | Name | Reported for |
 |---|---|---|
-| E0101 | syntax | `try`, an `Io` call or an assignment in a contract; a contract on an interface method; a second test parameter ([what a contract may contain](#what-a-contract-may-contain), [tests](#tests)) |
+| E0101 | syntax | `try`, a call taking an `Io` (or a value that holds one) or an assignment in a contract; a contract on an interface method; a second test parameter ([what a contract may contain](#what-a-contract-may-contain), [tests](#tests)) |
 | E0201 | unknown-name | `result` outside an `ensures` |
 | E0206 | duplicate-name | Two tests of one module with the same name ([tests](#tests)) |
 | E0301 | type-mismatch | A test parameter whose type is not `&System` ([tests](#tests)) |

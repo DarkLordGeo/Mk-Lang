@@ -4,7 +4,9 @@
 // type phase.
 //
 // What: contractForm (E0101 for `try` or a call taking Io in a requires,
-// ensures or invariant predicate), predicateLocals, predicateParam,
+// ensures or invariant predicate), takesIo and holdsIo (a parameter whose
+// type holds an Io, however wrapped), takesIoArgs (the same at a generic
+// call's instance), predicateLocals, predicateParam,
 // predicateLocal, predDeref and invariantField (how a predicate reads its
 // owner's names), onerrValues (E0807).
 //
@@ -33,19 +35,89 @@ func (u *unit) contractForm(at source.Span, what string) {
 }
 
 // takesIo reports whether a signature has a parameter (the receiver
-// included) whose type is Io, or a reference to one.
+// included) whose type holds an Io (holdsIo).
 func (u *unit) takesIo(s *types.Signature) bool {
 	io := u.c.known.Io
 	if io == types.NoItem {
 		return false
 	}
+	seen := map[types.ItemID]bool{}
 	for _, p := range s.Params {
-		t := u.tab.Get(p.Type)
-		if t.Kind == types.KRef || t.Kind == types.KMut {
-			t = u.tab.Get(t.Elem)
-		}
-		if t.Kind == types.KNamed && t.Item == io {
+		if u.holdsIo(p.Type, io, seen) {
 			return true
+		}
+	}
+	return false
+}
+
+// takesIoArgs reports whether a generic signature's instance at args has a
+// parameter whose type, with args put for the type parameters, holds an Io:
+// Ready[T](x: &T) called with an &Io, or a method of Holder[T] called on a
+// Holder[Io]. An argument no parameter carries is not looked at.
+func (u *unit) takesIoArgs(s *types.Signature, args []types.GenericArg) bool {
+	io := u.c.known.Io
+	if io == types.NoItem || len(args) == 0 {
+		return false
+	}
+	seen := map[types.ItemID]bool{}
+	for _, p := range s.Params {
+		if u.holdsIo(u.c.subst(p.Type, args, types.NoType), io, seen) {
+			return true
+		}
+	}
+	return false
+}
+
+// holdsIo reports whether a value of type t can reach an Io: t is Io, a
+// reference, optional, slice, array, error union or record over a type
+// that holds one, a struct or enum one of whose fields or variant fields,
+// private ones included, holds one, or a generic type applied to an
+// argument that does. A raw pointer and a fn type are not followed. A
+// declaration is walked once (seen), with its own type parameters taken
+// as holding nothing, since the arguments are walked apart, so a
+// recursive type ends; reading another module's declaration is recorded
+// as a read of all its fields.
+func (u *unit) holdsIo(t types.TypeID, io types.ItemID, seen map[types.ItemID]bool) bool {
+	ty := u.tab.Get(t)
+	switch ty.Kind {
+	case types.KRef, types.KMut, types.KSlice, types.KMutSlice, types.KArray, types.KOptional, types.KErrorUnion:
+		return u.holdsIo(ty.Elem, io, seen)
+	case types.KRecord:
+		for _, f := range ty.Fields {
+			if u.holdsIo(f.Type, io, seen) {
+				return true
+			}
+		}
+	case types.KNamed:
+		if ty.Item == io {
+			return true
+		}
+		for _, a := range ty.Args {
+			if !a.IsConst && u.holdsIo(a.Type, io, seen) {
+				return true
+			}
+		}
+		if seen[ty.Item] {
+			return false
+		}
+		seen[ty.Item] = true
+		it := u.c.cfg.Items.Get(ty.Item)
+		if it.Module != u.m.ID {
+			u.x.rec.fields(it.Key, true)
+		}
+		var fields []types.FieldDecl
+		switch d := u.c.declOfItem(it).(type) {
+		case *types.StructDecl:
+			fields = d.Fields
+		case *types.EnumDecl:
+			for _, v := range d.Variants {
+				fields = append(fields, v.Fields...)
+			}
+		}
+		for _, f := range fields {
+			if u.holdsIo(f.Type, io, seen) {
+				return true
+			}
 		}
 	}
 	return false
