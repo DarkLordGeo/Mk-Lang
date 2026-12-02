@@ -5,14 +5,22 @@
 //
 // What: sccFixpoint, the Gauss-Seidel solver of one SCC's monotone system
 // (each member recomputed from the latest values, and only when a member
-// it read has changed), sccJacobi, which switches it to rounds for the
-// equivalence tests, and sccEvals, the count of member evaluations.
+// it read has changed); sccFixpointExact, the same for a system whose step
+// may report itself non-monotone, settling where rounds settle; sccJacobi,
+// which switches both to rounds for the equivalence tests; sccEvals and
+// sccFallbacks, the counts of member evaluations and of sweeps redone by
+// rounds.
 //
 // How: a dirty flag per member, swept in member order until none is set;
 // each evaluation records the members it reads, and a member whose value
-// changes marks dirty every member whose last evaluation read it. Every
-// value only grows and the system is monotone, so the sweep ends at the
-// fixpoint the rounds reach.
+// changes marks dirty every member whose last evaluation read it. While
+// every step is monotone, the sweep's last evaluation of each member read
+// the settled values, so the sweep ends at the least fixpoint, which the
+// rounds reach too: their values stay below it, so none of their steps is
+// non-monotone either. When a step reported itself non-monotone (a
+// summary merged over its row budget is smaller than a finer input would
+// give, and which members merge depends on the visiting order),
+// sccFixpointExact restores the start values and solves by rounds.
 
 package driver
 
@@ -38,6 +46,44 @@ func sccFixpoint(n int, eval func(i int, read func(j int)), commit func(i int) b
 	evals := sccSolve(n, sccJacobi, eval, commit)
 	sccEvals.Add(int64(evals))
 	return evals
+}
+
+// sccFallbacks counts the sccFixpointExact sweeps redone by rounds (tests
+// read it).
+var sccFallbacks atomic.Int64
+
+// sccFixpointExact is sccFixpoint for a system whose step may be
+// non-monotone: eval reports true when the value it computed is not
+// above what a smaller input would give. When an evaluation of the sweep
+// did, reset restores every member's start value and the system is solved
+// again by rounds, so the result is the rounds' exactly. It returns the
+// number of evaluations.
+func sccFixpointExact(n int, eval func(i int, read func(j int)) bool, commit func(i int) bool, reset func()) int {
+	evals, rounds := sccSolveExact(n, sccJacobi, eval, commit, reset)
+	sccEvals.Add(int64(evals))
+	if rounds > 0 {
+		sccFallbacks.Add(1)
+	}
+	return evals
+}
+
+// sccSolveExact is sccFixpointExact, by rounds when jacobi is set. It
+// returns the evaluations and, of them, those of the rounds redone after a
+// non-monotone step (0 when the sweep stood).
+func sccSolveExact(n int, jacobi bool, eval func(i int, read func(j int)) bool, commit func(i int) bool, reset func()) (int, int) {
+	nonMonotone := false
+	step := func(i int, read func(j int)) {
+		if eval(i, read) {
+			nonMonotone = true
+		}
+	}
+	evals := sccSolve(n, jacobi, step, commit)
+	if jacobi || !nonMonotone {
+		return evals, 0
+	}
+	reset()
+	rounds := sccSolve(n, true, step, commit)
+	return evals + rounds, rounds
 }
 
 // sccSolve is sccFixpoint, by rounds when jacobi is set.

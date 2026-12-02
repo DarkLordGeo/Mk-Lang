@@ -623,9 +623,15 @@ func (b *build) solveSCCGroup(m *modNode, cm *checker.Module, g *sccGroup, nodeB
 			return changed
 		})
 
-		// Step 2: Monotone BoundarySummary forward fixpoint.
+		// Step 2: BoundarySummary forward fixpoint, monotone until a summary
+		// goes over the row budget; then it is solved again by rounds from
+		// start, whose working values step 2 replaces but never mutates.
 		nextBounds := make([]*types.BoundarySummary, len(pendingRunnable))
-		sccFixpoint(len(pendingRunnable), func(i int, read func(int)) {
+		start := make([]*types.BoundarySummary, len(pendingRunnable))
+		for i, u := range pendingRunnable {
+			start[i] = curBoundary[u.id]
+		}
+		sccFixpointExact(len(pendingRunnable), func(i int, read func(int)) bool {
 			u := pendingRunnable[i]
 			env := w.borrowEnv(u.draft.in, u.it)
 			env.PrivateCallee = privCallee
@@ -637,11 +643,16 @@ func (b *build) solveSCCGroup(m *modNode, cm *checker.Module, g *sccGroup, nodeB
 			joined.MustEndOnSuccess = slices.Clone(curBoundary[u.id].MustEndOnSuccess)
 			joined.Canonicalize()
 			nextBounds[i] = joined
+			return res.Coarsened
 		}, func(i int) bool {
 			id := pendingRunnable[i].id
 			changed := !curBoundary[id].Equal(nextBounds[i])
 			curBoundary[id] = nextBounds[i]
 			return changed
+		}, func() {
+			for i, u := range pendingRunnable {
+				curBoundary[u.id] = start[i]
+			}
 		})
 	}
 
