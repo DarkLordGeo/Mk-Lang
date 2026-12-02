@@ -78,8 +78,8 @@ Live(h: uint): bool {
 }
 
 // Serve owns a victim section, accepts one client on name, receives one
-// handle frame and reports the result.
-Serve(sys: &System, name: str): WriteError|OutOfMemory!int {
+// handle frame (taking pushed frames when trust) and reports the result.
+Serve(sys: &System, name: str, trust: bool): WriteError|OutOfMemory!int {
     io := sys.io
     a := sys.heap.Alloc()
     var out := sys.Stdout()
@@ -105,6 +105,9 @@ Serve(sys: &System, name: str): WriteError|OutOfMemory!int {
             return 3
         }
         defer conn.Close()
+        if trust {
+            conn.TrustPushedHandles()
+        }
         var got := HeapList[uint].New(a)
         defer got.Free(a)
         var buf: [16]u8 = [0; 16]
@@ -164,9 +167,19 @@ Forge(sys: &System, name: str, kind: str, v: u64): WriteError!int {
     return 0
 }
 
+// Deliver sends hs beside "data" with PushHandles when push, else with
+// SendHandles.
+Deliver(c: &net.WinPipe, io: Io, push: bool, hs: []uint): net.Error!void {
+    if push {
+        try c.PushHandles(io, "data".AsBytes(), hs)
+    } else {
+        try c.SendHandles(io, "data".AsBytes(), hs)
+    }
+}
+
 // SendOne dials name and sends a section holding "hello" with SendHandles,
-// then waits for the server to hang up.
-SendOne(sys: &System, name: str): WriteError!int {
+// or PushHandles when push, then waits for the server to hang up.
+SendOne(sys: &System, name: str, push: bool): WriteError!int {
     io := sys.io
     var out := sys.Stdout()
     var c := net.DialWinPipe(io, name) else {
@@ -184,7 +197,7 @@ SendOne(sys: &System, name: str): WriteError!int {
         defer reg.Release()
         reg.View().CopyOut(0, "hello".AsBytes())
         hs: [1]uint = [reg.Handle()]
-        c.SendHandles(io, "data".AsBytes(), hs[..]) else e {
+        Deliver(&c, io, push, hs[..]) else e {
             try Print(mut out, "send-err {e}\n", (e: e))
             try out.Flush()
             return 3
@@ -200,13 +213,19 @@ SendOne(sys: &System, name: str): WriteError!int {
 export Main(sys: &System): WriteError|OutOfMemory!int {
     mode := sys.args[1]
     if mode == "serve" {
-        return try Serve(sys, sys.args[2])
+        return try Serve(sys, sys.args[2], false)
+    }
+    if mode == "serve-trust" {
+        return try Serve(sys, sys.args[2], true)
     }
     if mode == "forge" {
         return try Forge(sys, sys.args[2], sys.args[3], ParseU(sys.args[4]))
     }
     if mode == "send" {
-        return try SendOne(sys, sys.args[2])
+        return try SendOne(sys, sys.args[2], false)
+    }
+    if mode == "push" {
+        return try SendOne(sys, sys.args[2], true)
     }
     return 9
 }
@@ -253,11 +272,11 @@ func winPipeForgedBuild(t *testing.T) string {
 // winPipeForgedRun starts the server, hands its victim handle number to
 // the client arguments built by client, runs the client and returns the
 // server's output after READY.
-func winPipeForgedRun(t *testing.T, exe, pipe string, client func(victim string) []string) string {
+func winPipeForgedRun(t *testing.T, exe, serve, pipe string, client func(victim string) []string) string {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	srv := exec.CommandContext(ctx, exe, "serve", pipe)
+	srv := exec.CommandContext(ctx, exe, serve, pipe)
 	stdout, err := srv.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -303,6 +322,7 @@ func TestWinPipeForgedHandlesCrossProcess(t *testing.T) {
 	exe := winPipeForgedBuild(t)
 	cases := []struct {
 		name   string
+		serve  string
 		client func(pipe, victim string) []string
 		want   []string
 	}{
@@ -310,6 +330,7 @@ func TestWinPipeForgedHandlesCrossProcess(t *testing.T) {
 			// A pushed frame the receiver did not opt into is refused
 			// before any handle word is read as a local handle.
 			name:   "forged push",
+			serve:  "serve",
 			client: func(pipe, victim string) []string { return []string{"forge", pipe, "push", victim} },
 			want:   []string{"n=-1 got=0 raw=0 live=1"},
 		},
@@ -318,6 +339,7 @@ func TestWinPipeForgedHandlesCrossProcess(t *testing.T) {
 			// whatever it names there, the victim is never returned or
 			// closed.
 			name:   "forged pull",
+			serve:  "serve",
 			client: func(pipe, victim string) []string { return []string{"forge", pipe, "pull", victim} },
 			want:   []string{"raw=0 live=1"},
 		},
@@ -325,6 +347,37 @@ func TestWinPipeForgedHandlesCrossProcess(t *testing.T) {
 			// A genuine transfer between two processes delivers a new
 			// local handle to the sender's section.
 			name:   "genuine send",
+			serve:  "serve",
+			client: func(pipe, victim string) []string { return []string{"send", pipe} },
+			want:   []string{"n=4 got=1 raw=0 live=1", "CONTENT hello"},
+		},
+		{
+			// TrustPushedHandles means pushed words are taken as written,
+			// the victim's included: a receiver trusts only its broker.
+			name:   "forged push, trusted",
+			serve:  "serve-trust",
+			client: func(pipe, victim string) []string { return []string{"forge", pipe, "push", victim} },
+			want:   []string{"n=4 got=1 raw=1 live=1"},
+		},
+		{
+			// A broker's PushHandles reaches a receiver that trusts it.
+			name:   "genuine push, trusted",
+			serve:  "serve-trust",
+			client: func(pipe, victim string) []string { return []string{"push", pipe} },
+			want:   []string{"n=4 got=1 raw=0 live=1", "CONTENT hello"},
+		},
+		{
+			// Without TrustPushedHandles a genuine push is refused too.
+			name:   "genuine push, untrusted",
+			serve:  "serve",
+			client: func(pipe, victim string) []string { return []string{"push", pipe} },
+			want:   []string{"n=-1 got=0 raw=0 live=1"},
+		},
+		{
+			// A genuine SendHandles frame still arrives at a trusting
+			// receiver: trust adds push frames, it does not change pulls.
+			name:   "genuine send, trusted",
+			serve:  "serve-trust",
 			client: func(pipe, victim string) []string { return []string{"send", pipe} },
 			want:   []string{"n=4 got=1 raw=0 live=1", "CONTENT hello"},
 		},
@@ -332,7 +385,7 @@ func TestWinPipeForgedHandlesCrossProcess(t *testing.T) {
 	for i, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			pipe := fmt.Sprintf(`\\.\pipe\mk-pipeforge-%d-%d-%d`, os.Getpid(), time.Now().UnixNano(), i)
-			out := winPipeForgedRun(t, exe, pipe, func(victim string) []string { return c.client(pipe, victim) })
+			out := winPipeForgedRun(t, exe, c.serve, pipe, func(victim string) []string { return c.client(pipe, victim) })
 			for _, w := range c.want {
 				if !strings.Contains(out, w) {
 					t.Errorf("server output lacks %q:\n%s", w, out)

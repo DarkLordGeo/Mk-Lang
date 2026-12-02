@@ -11774,7 +11774,7 @@ This table lists the importable modules and the names each one exports. The [lib
 | Import | Names |
 |---|---|
 | `std.fs` | `File Dir Entry Info ReadText ReadBytes WriteAll Create Open Rename Remove MakeDir Stat Error OpenWith OpenPath Options DefaultOptions ReadOnly ReadWrite CreateNew Append Whence LockMode Kind Permissions Map Mapping Walk Walker WalkEntry MakeDirAll RemoveAll Copy CreateTemp TempDir Symlink ReadLink StatLink StatPath SetModified SetPermissions Cwd Absolute` |
-| `std.net` | `Listen Dial Listener Stream Bind Datagram SharedDatagram Addr ParseAddr Resolve Error ListenWith ListenOptions DefaultListenOptions ListenUnix DialUnix Shutdown Conn NewConn Transport ReserveConn ConnSlot Secure SecureFailure Pass Passed Mux MuxStream MuxReady MuxLimits MuxListener MuxDialer MuxServer MuxEngine MuxListening ListenWinPipe DialWinPipe WinPipeListener WinPipe WinCurrentPid DuplicateHandle` |
+| `std.net` | `Listen Dial Listener Stream Bind Datagram SharedDatagram Addr ParseAddr Resolve Error ListenWith ListenOptions DefaultListenOptions ListenUnix DialUnix Shutdown Conn NewConn Transport ReserveConn ConnSlot Secure SecureFailure Pass Passed Mux MuxStream MuxReady MuxLimits MuxListener MuxDialer MuxServer MuxEngine MuxListening ListenWinPipe ListenWinPipeWith DialWinPipe WinPipeListener WinPipe WinCurrentPid DuplicateHandle` |
 | `std.time` | `Instant Duration Now Seconds Millis Minutes Hours Micros Nanos ParseDuration Time Wall FromUnix Date FromDate Zone Database LocalName ParseRfc3339 ParseHttpDate FormatHttpDate TimedOut Error` |
 | `std.time.tzdata` | `Database`, the embedded zones, linked only into a binary that names it |
 | `std.proc` | `Run Output Supervise WaitSignal Signal Exit Error Pipe PipeReader PipeWriter Spawn Command DefaultCommand Env Stdio Child Status Pty Pass Inherited` |
@@ -12376,6 +12376,7 @@ Passed.Adopt(p: rt.Passed): Passed
 net.WinCurrentPid(): net.Error!u32
 net.DuplicateHandle(handle: uint, target_pid: u32): net.Error!uint
 net.ListenWinPipe(io: Io, name: str): net.Error!WinPipeListener
+net.ListenWinPipeWith(io: Io, name: str, sddl: str): net.Error!WinPipeListener
 WinPipeListener.Accept(mut self, io: Io): net.Error!WinPipe
 WinPipeListener.Close(self)
 net.DialWinPipe(io: Io, name: str): net.Error!WinPipe
@@ -12383,6 +12384,8 @@ WinPipe.PeerPid(&self): u32
 WinPipe.Read(mut self, io: Io, buf: mut []u8): net.Error!int
 WinPipe.WriteAll(&self, io: Io, data: []u8): net.Error!void
 WinPipe.SendHandles(&self, io: Io, data: []u8, handles: []uint): net.Error!void
+WinPipe.PushHandles(&self, io: Io, data: []u8, handles: []uint): net.Error!void
+WinPipe.TrustPushedHandles(mut self)
 WinPipe.RecvHandles(mut self, a: &Alloc, io: Io, buf: mut []u8, into: mut HeapList[uint]): net.Error!int
 WinPipe.Close(self)
 Conn.Read(&self, io: Io, buf: mut []u8): net.Error!int
