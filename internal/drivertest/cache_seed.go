@@ -1,11 +1,13 @@
 // Why: warm/cold tests need fresh package caches with reusable std entries.
 // What: StdSeedCheck, StdSeedBuild and SeededCache.
-// How: seed by configuration, then hard link or copy the entries into
-// each independent cache.
+// How: seed by configuration, then copy the entries and their eviction
+// marks into each independent cache.
 
 package drivertest
 
 import (
+	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -15,6 +17,7 @@ import (
 	"testing"
 
 	"mk/internal/driver"
+	"mk/internal/toolchain"
 )
 
 var (
@@ -24,53 +27,56 @@ var (
 )
 
 func stdSeedKey(kind string, cfgs ...driver.Config) (string, bool) {
-	if testSeedRoot == "" {
+	// Directory overrides can change in place. Do not remember a seed for
+	// one, even when the directory came from the environment.
+	if testSeedRoot == "" || os.Getenv("MK_STD") != "" || os.Getenv("MK_KITS") != "" ||
+		os.Getenv("MK_COLLECTIONS") != "" || os.Getenv("MK_CACHE_VERIFY") == "1" {
 		return "", false
 	}
 	var b strings.Builder
 	b.WriteString(kind)
 	for _, c := range cfgs {
-		if c.StdDir != "" || c.ReadFile != nil || len(c.Overlay) > 0 ||
-			c.TestHooks.OnStage != nil || c.TestHooks.WrapFS != nil || c.TestHooks.PanicIn != "" ||
-			c.TestHooks.UntypeConst != "" || c.TestHooks.MaxFileSize != 0 || c.TestHooks.ICEAt != "" ||
-			c.TestHooks.CheckPastNames || c.TestHooks.CImportWhole || c.TestHooks.OnLL != nil ||
-			c.TestHooks.OnPack != nil || c.TestHooks.LLDir != "" || c.TestHooks.PlaceObject != nil ||
-			c.TestHooks.EmitMissObjects || c.TestHooks.StoreWritesDelay != 0 || c.TestHooks.SlowFunc != 0 ||
-			c.TestHooks.CacheNow != nil || c.KitsDir != "" {
+		h := c.TestHooks
+		if c.StdDir != "" || c.KitsDir != "" || len(c.Collections) != 0 ||
+			c.ReadFile != nil || len(c.Overlay) != 0 || c.KeepSyntaxFor != nil ||
+			c.Bin != "" || c.StdTests != "" || c.MaxDiags != 0 || c.Timings != nil ||
+			c.CacheVerify || c.CacheBudget != 0 || len(c.ExtraObjects) != 0 ||
+			c.PGOFile != "" || (c.PGO != driver.PGODefault && c.PGO != driver.PGOOff) ||
+			h.OnStage != nil || h.WrapFS != nil || h.PanicIn != "" || h.UntypeConst != "" ||
+			h.MaxFileSize != 0 || h.ICEAt != "" || h.CheckPastNames || h.CImportWhole ||
+			h.OnLL != nil || h.OnPack != nil || h.LLDir != "" || h.PlaceObject != nil ||
+			h.EmitMissObjects || h.StoreWritesDelay != 0 || h.SlowFunc != 0 || h.CacheNow != nil ||
+			h.OnLink != nil || h.NoRunner || h.NoOverflowChecks || h.NoBoundsChecks ||
+			h.HTTPClient != nil || h.SysViews != nil || h.SysViewWhole || h.HostSDK != nil ||
+			h.OnVersionRun != nil || h.NoTrapForm {
 			return "", false
 		}
-		b.WriteByte('|')
-		b.WriteString(c.BuildID.String())
-		b.WriteByte(',')
-		b.WriteString(c.Target.Name)
-		b.WriteByte(',')
-		b.WriteString(strconv.Itoa(int(c.Profile)))
-		b.WriteByte(',')
-		b.WriteString(c.CPU)
-		b.WriteByte(',')
-		b.WriteString(strconv.Itoa(int(c.Backend)))
-		b.WriteByte(',')
-		b.WriteString(strconv.FormatBool(c.ReleaseFront))
-		b.WriteByte(',')
-		b.WriteString(strconv.FormatBool(c.GenView))
-		b.WriteByte(',')
-		b.WriteString(strconv.FormatBool(c.KeepSyntax))
-		b.WriteByte(',')
-		b.WriteString(strconv.FormatBool(c.BrowseStd))
-		b.WriteByte(',')
-		b.WriteString(strconv.FormatBool(c.LazyStd))
-		b.WriteByte(',')
-		b.WriteString(strconv.FormatBool(c.LTOOff))
-		b.WriteByte(',')
-		b.WriteString(strconv.FormatBool(c.Debug))
-		b.WriteByte(',')
-		b.WriteString(strconv.FormatBool(c.Size))
-		b.WriteByte(',')
-		b.WriteString(strconv.FormatBool(c.Symbols))
-		b.WriteByte(',')
-		b.WriteString(strconv.FormatBool(c.FramePointers))
-		b.WriteByte(',')
-		b.WriteString(strconv.FormatBool(c.Cover))
+		// A build with unresolved tools depends on discovery and the current
+		// files it finds. Reuse only when the caller supplies their identity.
+		if c.LLVMDir != "" || (kind == "build" && c.Tools == nil) {
+			return "", false
+		}
+		tools := ""
+		if c.Tools != nil {
+			tools = c.Tools.Identity().String()
+		}
+		target := c.Target
+		if target.Name == "" {
+			target = driver.HostTarget()
+		}
+		tune := c.Tune
+		if tune.IsZero() {
+			var err error
+			tune, err = toolchain.Baked()
+			if err != nil {
+				return "", false // the session reports the invalid tuning
+			}
+		}
+		fmt.Fprintf(&b, "\n%q %q %#v %d %q %d %d %#v %v", c.BuildID.String(), tools,
+			target, c.Profile, c.CPU, c.Backend, c.PGO, tune, [...]bool{
+				c.ReleaseFront, c.GenView, c.KeepSyntax, c.BrowseStd, c.LazyStd, c.AllTargets,
+				c.LTOOff, c.Debug, c.Size, c.Symbols, c.FramePointers, c.Cover,
+			})
 	}
 	return b.String(), true
 }
@@ -131,7 +137,7 @@ func StdSeedCheck(t *testing.T, cfg driver.Config) string {
 // StdSeedBuild builds a program whose Main returns 0 with each of cfgs,
 // their Root and CacheDir replaced, into one new cache and returns its
 // directory: std's packs for each configuration, as StdSeedCheck holds
-// std's check results.
+// std's check results. Shared build seeds require resolved Config.Tools.
 func StdSeedBuild(t *testing.T, cfgs ...driver.Config) string {
 	t.Helper()
 	if key, ok := stdSeedKey("build", cfgs...); ok {
@@ -187,12 +193,9 @@ func StdSeedBuild(t *testing.T, cfgs ...driver.Config) string {
 	return dir
 }
 
-// SeededCache is a new cache directory holding the entries of seed, hard
-// links where the file system allows them, else copies. The store never
-// writes an entry in place (a write goes to tmp and is renamed in), and lld
-// renames its ThinLTO cache files in too, so the links never carry a write
-// back into seed. lld's prune timestamp, which it rewrites in place, is
-// copied; seed's tmp directories and GC lock are left out.
+// SeededCache copies the seed's entries and mtimes into a new cache. Cache
+// hits update mtimes, so the copies keep eviction marks independent of the
+// seed. Temporary directories and the GC lock are left out.
 func SeededCache(t testing.TB, seed string) string {
 	t.Helper()
 	dst := filepath.Join(t.TempDir(), "cache")
@@ -214,17 +217,35 @@ func SeededCache(t testing.TB, seed string) string {
 		if d.Name() == "gc.lock" {
 			return nil
 		}
-		if d.Name() != "llvmcache.timestamp" && os.Link(p, to) == nil {
-			return nil
-		}
-		b, err := os.ReadFile(p)
-		if err != nil {
-			return err
-		}
-		return os.WriteFile(to, b, 0o644)
+		return copySeedEntry(p, to)
 	})
 	if err != nil {
 		t.Fatalf("seeding a cache from %s: %v", seed, err)
 	}
 	return dst
+}
+
+func copySeedEntry(src, dst string) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	fi, err := in.Stat()
+	if err != nil {
+		return err
+	}
+	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, fi.Mode().Perm())
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(out, in)
+	closeErr := out.Close()
+	if err != nil {
+		return err
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	return os.Chtimes(dst, fi.ModTime(), fi.ModTime())
 }

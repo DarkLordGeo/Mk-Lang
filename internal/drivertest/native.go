@@ -79,18 +79,20 @@ func NeedTools(t *testing.T) *toolchain.Tools {
 // or stops the test if they cannot run.
 func Runner(t *testing.T, target types.Target) []string {
 	t.Helper()
-	prefix, ok := toolchain.Runner(target.LLVMTriple)
+	triple := target.LLVMTriple
+	if runtime.GOOS == "windows" && runtime.GOARCH == "amd64" &&
+		toolchain.OSOf(triple) == "linux" && toolchain.ArchOf(triple) == "amd64" && !LinuxRun() {
+		t.Skip(LinuxOff)
+	}
+	prefix, ok := toolchain.Runner(triple)
 	if !ok {
 		NotRun(t, "no runner for %s on %s (the gate fails on this skip)", target.Name, runtime.GOOS)
 	}
 	if len(prefix) > 0 {
-		if !LinuxRun() {
-			t.Skip(LinuxOff)
-		}
+		WSLGuard()
 		// A cold WSL start can take longer than a test allows. Bound
 		// it and let later tests reuse the warm-up result.
 		warmOnce.Do(func() {
-			WSLGuard()
 			ctx, cancel := context.WithTimeout(context.Background(), runnerWarmup)
 			defer cancel()
 			if err := exec.CommandContext(ctx, prefix[0], append(prefix[1:], "true")...).Run(); ctx.Err() != nil {
@@ -131,6 +133,9 @@ func runExe(t *testing.T, prefix []string, getenv func(string) string, exe strin
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	var o, e bytes.Buffer
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = strings.NewReader(stdin), &o, &e
+	if len(prefix) > 0 {
+		wslGuard(getenv)
+	}
 	err := cmd.Run()
 	code := 0
 	if err != nil {
