@@ -16,6 +16,7 @@ package mono
 
 import (
 	"encoding/binary"
+	"slices"
 
 	"mk/internal/mir"
 	"mk/internal/types"
@@ -238,8 +239,11 @@ func (bl *builder) copyRange(l mir.LoopID, latch, dst, next mir.BlockID, f loopF
 		} else {
 			b.Blocks = append(b.Blocks, blk)
 		}
+		// A call already queued for the error-set Format rewrite (by the
+		// instance walk or an outer loop's round) stays CallInterface; in
+		// place it is the same block, so it is not queued again.
 		t := &b.Blocks[rc.block(x)].Term
-		if !dead && isCall(t) && t.Callee.Kind == mir.CallInterface && closed(bl.tab, t.Callee.SelfType) {
+		if !dead && isCall(t) && t.Callee.Kind == mir.CallInterface && closed(bl.tab, t.Callee.SelfType) && !slices.Contains(bl.errSets, rc.block(x)) {
 			noTail(t, "a method through a bound")
 			bl.curBlock = rc.block(x)
 			bl.ifaceCall(t)
