@@ -30,7 +30,8 @@ import (
 	"mk/internal/types"
 )
 
-// byValueHeader begins with the three lines that reproduce the fault.
+// byValueHeader begins with a record over-aligned after its brace, a record
+// holding it and a function returning it by value.
 const byValueHeader = `struct T1 { int a; } __attribute__((aligned(16)));
 struct T4 { char c; struct T1 t; };
 struct T1 t_make(int v);
@@ -105,8 +106,8 @@ export Main(sys: &System): WriteError!void {
 }
 `
 
-// TestCImport_OverAlignedTrailingByValue: the call that faulted is refused
-// at check, and the records cross behind pointers with C's layout.
+// TestCImport_OverAlignedTrailingByValue: the by-value call is refused at
+// check, and the records cross behind pointers with C's layout.
 func TestCImport_OverAlignedTrailingByValue(t *testing.T) {
 	testOverAlignedTrailingByValue(t, types.X86_64Windows, []BackendMode{BackendLLVM, BackendNative})
 }

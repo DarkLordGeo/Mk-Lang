@@ -7,10 +7,10 @@
 // What: TestCache_AtTheBraceFormatMisses: an entry stored under the key of
 // mk.cimport.v9, the last format that read layouts at the brace, is not
 // loaded under Key, while the same entry stored under Key is; and the
-// binding Translate writes today has C's layout.
-// How: translates the header that faulted, stores a binding with the old
-// layout in a fresh store under each key, and loads by Key; keyAt is Key
-// with the format as a parameter, checked against Key.
+// binding Translate writes has C's layout.
+// How: translates a header with such a record, stores a binding with the
+// brace's layout in a fresh store under each key, and loads by Key; keyAt
+// is Key with the format as a parameter, checked against Key.
 
 package cimport
 
@@ -66,7 +66,7 @@ func keyAt(format string, identity source.Hash, resourceDir string, r Request) s
 	return h.Sum()
 }
 
-// TestCache_AtTheBraceFormatMisses: a binding the old format stored is not
+// TestCache_AtTheBraceFormatMisses: a binding that format stored is not
 // loaded, and only the format keeps it out.
 func TestCache_AtTheBraceFormatMisses(t *testing.T) {
 	t.Parallel()
@@ -90,13 +90,13 @@ func TestCache_AtTheBraceFormatMisses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	old := *res
-	old.Modules = []string{atTheBraceBinding}
-	Save(st, keyAt(atTheBraceFormat, id, rd, r), &old)
+	brace := *res
+	brace.Modules = []string{atTheBraceBinding}
+	Save(st, keyAt(atTheBraceFormat, id, rd, r), &brace)
 	if got, ok := Load(st, Key(id, rd, r)); ok {
 		t.Errorf("format %s loaded the binding %s stored:\n%s", formatVersion, atTheBraceFormat, got.Modules[0])
 	}
-	Save(st, Key(id, rd, r), &old)
+	Save(st, Key(id, rd, r), &brace)
 	if got, ok := Load(st, Key(id, rd, r)); !ok || got.Modules[0] != atTheBraceBinding {
 		t.Errorf("the same entry stored under Key was not loaded (hit %v)", ok)
 	}
