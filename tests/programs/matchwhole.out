@@ -1,0 +1,10 @@
+stored 5 -1 | 5 -1
+call 7 -2 | 7 -2
+generic int 9 -9 | 9 -9
+generic str yes no | yes no
+void 3 -3 | 3 -3
+byref 11 -4 | 11 -4
+mixed 1000 4 -5 | 1000 4 -5
+errfirst 12 -6 | 12 -6
+guarded 105 2 -7 | 105 2 -7
+value 11 -7 | 11 -7

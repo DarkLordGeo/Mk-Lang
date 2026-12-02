@@ -1,0 +1,5 @@
+# A match arm binding the whole E!T scrutinee (x { }) holds the E!T itself: on a stored result, a call,
+# a generic instance, E!void, through a reference, beside ok and err arms, under a guard and as a value.
+# Each run value is printed beside the evaluator's. Both profiles, both targets.
+case ok
+stdout matchwhole.out
