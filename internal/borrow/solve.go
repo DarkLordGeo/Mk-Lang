@@ -4,7 +4,7 @@
 //
 // What: checker (every table and cache of one check), newChecker and run,
 // order (reverse postorder), solve (the fixpoint), propagate, replay,
-// joinPartly, transferBlock and stmtCtx.
+// joinPartly, linearLocals, transferBlock and stmtCtx.
 //
 // How: run does setup, liveness, the forward fixpoint with transfers only,
 // then one replay of every reachable block from its final entry state with

@@ -13,13 +13,12 @@
 // flow index flowAt[t], of a flow's clause or of a flow walk records b as a
 // reader of it. A change to one of them marks its readers stale; a block's
 // run clears its own mark first, so a change it makes after its reads marks
-// it again. The trigger is unchanged: only when allocStored or the flows
-// grew in a round do blocks run again, and then exactly the stale ones, in
-// reverse postorder rounds as before. A block that is not stale read nothing
-// that changed since its last run from the same entry, so it would give the
-// same out-states. A flow walk taken from its cache reads no allocStored
-// entry, so a block that used a flow walk is stale after any growth of
-// allocStored.
+// it again. Blocks run again only when allocStored or the flows grew in a
+// round, and then exactly the stale ones, in the next reverse postorder
+// round. A block that is not stale read nothing that changed since its last
+// run from the same entry, so it would give the same out-states. A flow walk
+// taken from its cache reads no allocStored entry, so a block that used a
+// flow walk is stale after any growth of allocStored.
 
 package borrow
 

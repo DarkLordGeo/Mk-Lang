@@ -197,8 +197,8 @@ func TestAbsTargetingEqualsScan(t *testing.T) {
 
 // TestLinearLocals: linearLocals is, ascending, every local whose root is
 // linear, and no other root has the kinds tailCall judges (user, temporary,
-// scope, loop holder), so the E0402 loops of joinPartly and tailCall see
-// every root they judged before.
+// scope, loop holder), so the E0402 loops of joinPartly and tailCall,
+// which walk the list, see every root of a linear type they judge.
 func TestLinearLocals(t *testing.T) {
 	t.Parallel()
 	ran, linear := 0, 0

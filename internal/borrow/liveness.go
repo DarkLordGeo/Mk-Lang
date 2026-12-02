@@ -1,8 +1,8 @@
 // Why: a loan matters only while some root that holds it is still used, so
 // the checker needs root liveness at every access, cheaply.
 //
-// What: liveness and computeLiveness, liveBefore, the use and def tables of
-// statements, rvalues and terminators, and nextUse.
+// What: liveness, computeLiveness and liveFixpoint, liveBefore, the use and
+// def tables of statements, rvalues and terminators, and nextUse.
 //
 // How: liveness per root, backward over blocks to a fixed point from a
 // worklist (a block runs again when a successor's live-in grew); live sets
