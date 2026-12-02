@@ -26,7 +26,8 @@ import (
 )
 
 // Collect collects the instances roots reach and builds their bodies.
-// Diagnostics are E0708 only; any other failure is an ICE. A root whose
+// Diagnostics are E0708, and the E0701, E0706, E1104 and E1108 an instance
+// body shows; any other failure is an ICE. A root whose
 // function has a const value parameter is skipped: it has instances only at
 // the constants its callers pass. Deterministic whatever GOMAXPROCS: substitution
 // within each level is parallelized across guarded workers while canonicalization
@@ -108,6 +109,10 @@ func (c *collector) run(roots []Root) (*Instances, []*diag.Diagnostic) {
 func (c *collector) addRoots(roots []Root) []int {
 	var level []int
 	for _, r := range roots {
+		if r.Kind == RootValue {
+			level = c.addValueRoots(level, r.Item)
+			continue
+		}
 		if c.lazyRoot(r) {
 			c.tg.lazy = append(c.tg.lazy, r)
 			continue
@@ -326,6 +331,9 @@ type buildResult struct {
 	gb       *mir.Body
 	body     *mir.Body
 	fmtProbs []fmtProblem
+	// miss is an error-set parameter given a type that is no set: no body
+	// was built (setmiss.go).
+	miss *setMiss
 }
 
 func (c *collector) prepareInstance(i int) buildResult {
@@ -338,7 +346,7 @@ func (c *collector) prepareInstance(i int) buildResult {
 	}
 	symbol := symbolOf(c.env, in.Item, in.Key, in.Args)
 	gb := c.env.Body(in.Item)
-	body, probs := instantiate(c.env, in.Item, in.Args, c.opt, nil)
+	body, probs, miss := instantiate(c.env, in.Item, in.Args, c.opt, nil)
 	return buildResult{
 		owner:    it.Module,
 		name:     name,
@@ -346,6 +354,7 @@ func (c *collector) prepareInstance(i int) buildResult {
 		gb:       gb,
 		body:     body,
 		fmtProbs: probs,
+		miss:     miss,
 	}
 }
 
@@ -356,6 +365,10 @@ func (c *collector) commitInstance(i int, res buildResult) []request {
 	in.Owner = res.owner
 	in.Name = res.name
 	in.Symbol = res.symbol
+	if res.miss != nil {
+		c.setProblem(i, res.miss) // E0701; nothing under it is built
+		return nil
+	}
 	c.noteFolded(i, res.gb)
 	in.Body = res.body
 	for _, p := range res.fmtProbs {

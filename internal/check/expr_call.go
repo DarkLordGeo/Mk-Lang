@@ -403,6 +403,7 @@ func (u *unit) argShape(e *ast.CallExpr, n int, variadic bool, sig string, full 
 func (u *unit) applyCall(e *ast.CallExpr, cs *callee, want types.TypeID) types.TypeID {
 	sig := cs.sig
 	in := u.newInfer(sig.Generics, cs.self)
+	in.item = sig.Item
 	in.preset(0, cs.pre)
 	if cs.preChecked {
 		in.checked = append([]bool(nil), in.bound...)
@@ -1034,6 +1035,7 @@ func (u *unit) receiver(x ast.Expr, mode types.Receiver, v types.TypeID, n int) 
 	if adj.Kind != AdjNone || adj.Deref > 0 {
 		*u.b.adjust(x.ID()) = adj
 	}
+	u.packedReceiver(x, adj) // E1101, as for an explicit & or mut
 	return passed
 }
 

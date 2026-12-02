@@ -5,7 +5,7 @@
 // What: scopeStmt, goExpr, taskResult, calleeCanFail, scopeEscapes and
 // sendable (E0301, E0801 to E0804, E1001, E1002, E1003 for `scope` and
 // `s.go`); rawDeref (E1103), unsafeCall, unsafeOnly, unsafeValue and
-// packedBorrow (E1101); variadicArg (the types an argument after `...` may
+// packedBorrow, packedReceiver and packedField (E1101); variadicArg (the types an argument after `...` may
 // have).
 //
 // How: every task argument, the receiver (at the type self receives) and
@@ -391,10 +391,31 @@ func unsafeCallText(op string) string {
 // packedBorrow is E1101: `&p.f` or `mut p.f` outside unsafe
 // where f's natural alignment exceeds its struct's packed(n) cap.
 func (u *unit) packedBorrow(e *ast.UnaryExpr, op string) {
+	u.packedField(e.X, e.Span(), op)
+}
+
+// packedReceiver is packedBorrow for a method call's receiver x that the
+// call borrows itself (an Adjust of AdjRefShared or AdjRefMut with no
+// Deref): `p.f.M()` borrows p.f as `&p.f` or `mut p.f` would.
+func (u *unit) packedReceiver(x ast.Expr, adj Adjust) {
+	if adj.Deref > 0 {
+		return // a reborrow of a reference's referent, not of the field
+	}
+	switch adj.Kind {
+	case AdjRefShared:
+		u.packedField(x, x.Span(), "&self")
+	case AdjRefMut:
+		u.packedField(x, x.Span(), "mut self")
+	}
+}
+
+// packedField is E1101 at at for a borrow, by op, of place x outside
+// unsafe when x is a field of a packed(n) struct whose natural alignment
+// exceeds n.
+func (u *unit) packedField(x ast.Expr, at source.Span, op string) {
 	if u.unsafeDepth > 0 || u.b.Uses == nil {
 		return
 	}
-	x := e.X
 	for {
 		p, ok := x.(*ast.ParenExpr)
 		if !ok {
@@ -420,7 +441,7 @@ func (u *unit) packedBorrow(e *ast.UnaryExpr, op string) {
 	}
 	if a := u.c.Shape(ft).Align; uint64(a) > uint64(d.Packed) {
 		name := op + " of a field of a packed struct"
-		u.err(diag.E1101, e.Span(), "`"+u.str(ft)+"` needs alignment "+strconv.FormatUint(uint64(a), 10)+" but the packed struct gives it "+
+		u.err(diag.E1101, at, "`"+u.str(ft)+"` needs alignment "+strconv.FormatUint(uint64(a), 10)+" but the packed struct gives it "+
 			strconv.FormatUint(uint64(d.Packed), 10)+": borrowing it needs an `unsafe \"reason\" { }` block").Text("operation", name)
 	}
 }
@@ -481,8 +502,9 @@ func (u *unit) unsafeOnly(it types.ItemID) string {
 // unsafeDoors names the runtime doors only unsafe code may call or name:
 // every exported function and method of std.vm and
 // std.linux, runtime.AddFaultFilter, runtime.RemoveFaultFilter,
-// runtime.ForeignIo and runtime.ForeignContext, mem.Custom,
-// window.CreateUnixVulkanSurface, and std.core's Alloc.Bytes and
+// runtime.ForeignIo and runtime.ForeignContext, RootScope.Visit (its
+// visitor writes raw slot words that Root.Get reads back as any T),
+// mem.Custom, window.CreateUnixVulkanSurface, and std.core's Alloc.Bytes and
 // Alloc.FreeBytes; else "". A call from the item's own module is not
 // caught: std.vm's code and test blocks are std's, in unsafe_modules, and
 // audited there.
@@ -512,6 +534,8 @@ func (u *unit) unsafeDoors(it types.ItemID) string {
 		return "linux." + name
 	case mod.Path == "std.runtime" && owner == "" && (name == "AddFaultFilter" || name == "RemoveFaultFilter" || name == "ForeignIo" || name == "ForeignContext"):
 		return "runtime." + name
+	case mod.Path == "std.runtime" && owner == "RootScope" && name == "Visit":
+		return "RootScope.Visit"
 	case mod.Path == "std.mem" && owner == "" && name == "Custom":
 		return "mem.Custom"
 	case mod.Path == "std.window" && owner == "" && name == "CreateUnixVulkanSurface":

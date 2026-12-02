@@ -106,6 +106,10 @@ type packEmit struct {
 	// deadStub is the pack's trap stub for dead IoTable entries, once a
 	// const needs it (deadEntrySym).
 	deadStub *FuncSym
+
+	// varNeed memoizes varNeeds and mutHold holdsMutWord (vardata.go).
+	varNeed map[types.ConstID]bool
+	mutHold map[types.TypeID]bool
 }
 
 type siteKey struct {
@@ -547,7 +551,7 @@ func (pe *packEmit) constSym(id types.ConstID) string {
 
 	raw := make([]byte, max(len(cv.Bytes), 1))
 	copy(raw, pe.nonnullBytes(cv))
-	rels := pe.constRelocs(cv)
+	rels := pe.constRelocs(cv, nil)
 	pe.data = append(pe.data, &DataSym{Name: sym, Bytes: raw, Relocs: rels, Align: max(cv.Align, 1), Hidden: true})
 	return sym
 }
@@ -663,7 +667,10 @@ func (pe *packEmit) defineVarGlobal(sym string, d *types.GlobalDecl) {
 	cv := pe.consts.Get(d.Value)
 	raw := make([]byte, sz)
 	copy(raw, pe.nonnullBytes(cv))
-	rels := pe.constRelocs(cv)
+	muts := pe.mutWords(cv)
+	rels := pe.constRelocs(cv, func(rl types.Reloc) string {
+		return pe.varRelocSym(rl, muts) // a pointee that may be written gets a copy (vardata.go)
+	})
 	pe.data = append(pe.data, &DataSym{Name: sym, Bytes: raw, Relocs: rels, Align: r.align, Writable: true, Hidden: true})
 }
 

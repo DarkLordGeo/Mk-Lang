@@ -178,10 +178,10 @@ func TestInternalABIPackFacts(t *testing.T) {
 }
 
 // TestInternalABIConstValues: a function whose address a var global, a
-// section const or a const a body reads holds keeps the C ABI though
-// mono left it unmarked (a section const is emitted whether or not a body
-// reads it; an IoTable entry no body reads waits unmarked), and the pack
-// emits without the fnRef ICE.
+// section const or a const a body reads holds keeps the C ABI though its
+// instance is unmarked (mono leaves an IoTable entry no body reads
+// unmarked; codegen does not rely on mono's marks for the others), and the
+// pack emits without the fnRef ICE.
 func TestInternalABIConstValues(t *testing.T) {
 	t.Parallel()
 	for _, kind := range []string{"var", "section", "read"} {

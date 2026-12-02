@@ -38,21 +38,34 @@ import (
 // Instantiate does not canonicalize fn literal references: that needs
 // the literals kept by one collection, so only Collect's bodies do it.
 func Instantiate(env Env, item types.ItemID, args []types.GenericArg, opt Options) *mir.Body {
-	b, _ := instantiate(env, item, args, opt, nil)
+	b, _, miss := instantiate(env, item, args, opt, nil)
+	if miss != nil {
+		panic(miss)
+	}
 	return b
 }
 
 // instantiate is Instantiate with the collection's kept literals (nil: no
 // literal canonicalization), and the forwarded formats that do not match
-// (format.go), which Collect reports.
-func instantiate(env Env, item types.ItemID, args []types.GenericArg, opt Options, lits *literals) (*mir.Body, []fmtProblem) {
+// (format.go), which Collect reports. An error-set parameter given a type
+// that is no set (setmiss.go) builds no body: miss names it.
+func instantiate(env Env, item types.ItemID, args []types.GenericArg, opt Options, lits *literals) (body *mir.Body, probs []fmtProblem, miss *setMiss) {
 	gb := env.Body(item)
 	if gb == nil {
-		return nil, nil
+		return nil, nil, nil
 	}
+	defer func() {
+		if r := recover(); r != nil {
+			m, ok := r.(*setMiss)
+			if !ok {
+				panic(r)
+			}
+			body, probs, miss = nil, nil, m
+		}
+	}()
 	b := newBuilder(env, item, gb, args, opt)
 	b.lits = lits
-	return b.build(), b.fmtProbs
+	return b.build(), b.fmtProbs, nil
 }
 
 // builder builds one instance body.
@@ -108,7 +121,7 @@ func newBuilder(env Env, item types.ItemID, gb *mir.Body, args []types.GenericAr
 			ice("instance of %s: open argument %s", env.Items().Get(item).Key, bl.tab.GenericArgString(a, nil))
 		}
 	}
-	bl.s = substituter{tab: bl.tab, args: gen, fold: bl.sizeOf, sliceSelf: true}
+	bl.s = substituter{tab: bl.tab, args: gen, fold: bl.sizeOf, sliceSelf: true, items: env.Items()}
 	it := env.Items().Get(item)
 	if fd, ok := it.Decl.(*types.FuncDecl); ok {
 		bl.sig = &fd.Sig

@@ -248,27 +248,36 @@ func (c *checker) indexAbsHolder(t, r rootID) {
 func (c *checker) absHoldersOf(t rootID) []rootID { return c.absHolders[t] }
 
 // absTargeting is the abstract loans whose target is the abstract node t
-// (p.outer, p.inner, p.outerA and the tagged inner loans), cached until a
-// loan is added (a tagged inner loan is made when first read).
+// (p.outer, p.inner, p.outerA and the tagged inner loans). Loans are only
+// appended and never change (a tagged inner loan is made when first read),
+// so the loans added since the last call are indexed by target, each once,
+// and t's set is made again only when its list grew.
 func (c *checker) absTargeting(t rootID) setID {
-	if len(c.loans) != c.absTargetsAt {
-		c.absTargets, c.absTargetsAt = nil, len(c.loans)
-	}
-	if s, ok := c.absTargets[t]; ok {
-		return s
-	}
-	var xs []uint32
-	for i := range c.loans {
-		if lo := &c.loans[i]; lo.abstract && lo.place == noPath && lo.target == t {
-			xs = append(xs, uint32(i))
+	for ; c.absTargetsAt < len(c.loans); c.absTargetsAt++ {
+		c.absScans++
+		if lo := &c.loans[c.absTargetsAt]; lo.abstract && lo.place == noPath {
+			if c.absByTarget == nil {
+				c.absByTarget = map[rootID][]uint32{}
+			}
+			c.absByTarget[lo.target] = append(c.absByTarget[lo.target], uint32(c.absTargetsAt))
 		}
 	}
-	s := c.sets.fromUnsorted(xs)
-	if c.absTargets == nil {
-		c.absTargets = map[rootID]setID{}
+	xs := c.absByTarget[t]
+	if a, ok := c.absTargets[t]; ok && a.n == len(xs) {
+		return a.set
 	}
-	c.absTargets[t] = s
+	s := c.sets.fromUnsorted(slices.Clone(xs))
+	if c.absTargets == nil {
+		c.absTargets = map[rootID]absTarget{}
+	}
+	c.absTargets[t] = absTarget{set: s, n: len(xs)}
 	return s
+}
+
+// absTarget is absTargeting's cache entry: t's set, made from n loans.
+type absTarget struct {
+	set setID
+	n   int
 }
 
 // holdersOf is the holders index of root x.
@@ -488,7 +497,8 @@ func (c *checker) valueH(st *state, p pathID) setID {
 
 // behindPath is behind(st, h) narrowed to the field read directly after p's
 // first deref (past any ?/E! payload pairs) when a loan in h targets a whole
-// split local or payload without extra projection steps.
+// split local or payload without extra projection steps and p's reference
+// points at that whole place (wholePlaceLoan).
 func (c *checker) behindPath(st *state, h setID, p pathID) setID {
 	pi := c.paths.get(p)
 	first := pi.firstDeref()
@@ -513,8 +523,7 @@ func (c *checker) behindPath(st *state, h setID, p pathID) setID {
 		if t := lo.target; t != noRoot && lo.place != noPath {
 			ri := &c.roots[t]
 			if fs := c.sets.fieldSets(st.get(t).fv); fs != nil && int(f) < len(fs) && (!ri.rest || int(f) < len(ri.fcar) && ri.fcar[f]) {
-				k, _, _ := fieldKey(c.paths.get(lo.place))
-				if k == keyPayload || k == keyWhole && len(c.paths.get(lo.place).steps) == 0 {
+				if c.wholePlaceLoan(loanID(l), pi.types[first]) {
 					out = c.sets.unite(out, fs[f])
 					continue
 				}
@@ -574,7 +583,9 @@ func (c *checker) outerAlloc(s setID, p pathID) setID {
 // tag replaces each untagged p.inner in s by the tagged loan for the field
 // path between p's first deref and the next one, index steps skipped
 // When the last field's references all refer to allocators, the tagged
-// loan targets p#A.
+// loan targets p#A. The inner loan of a reference parameter whose referent is
+// not the type after p's first deref, both through any ?T, stays untagged
+// (subplaceInner): p's reference points inside that referent, not at it.
 func (c *checker) tag(s setID, p pathID) setID {
 	pi := c.paths.get(p)
 	var fields []uint32
@@ -594,6 +605,11 @@ func (c *checker) tag(s setID, p pathID) setID {
 	baseParam := types.NoParam
 	if sharedParam {
 		baseParam = c.roots[pi.root].param
+	}
+	if len(fields) > 0 && first >= 0 {
+		if sub := c.subplaceInner(s, pi.types[first]); sub != emptySet {
+			return c.sets.unite(c.tagFields(c.sets.minus(s, sub), fields, last, sharedParam, baseParam), sub)
+		}
 	}
 	return c.tagFields(s, fields, last, sharedParam, baseParam)
 }

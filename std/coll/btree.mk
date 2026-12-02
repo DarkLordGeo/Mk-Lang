@@ -449,13 +449,18 @@ TreeFix[K, V](t: mut Tree[K, V], x0: *BtNode[K, V]) {
     }
 }
 
-// TreeRemoveAt takes the value at n/i out and drops its key (the caller
-// checked raw.IsLinear[K]). A key of an internal node is replaced by its
-// predecessor, the last key of the rightmost leaf of its left subtree.
-TreeRemoveAt[K, V](t: mut Tree[K, V], n: *BtNode[K, V], i: int): V {
+// BtEntry is a key and its value, taken out of a tree together.
+struct BtEntry[K, V] {
+    k: K
+    v: V
+}
+
+// TreeTakeAt takes the entry at n/i out of the tree, key and value. A key
+// of an internal node is replaced by its predecessor, the last key of the
+// rightmost leaf of its left subtree.
+TreeTakeAt[K, V](t: mut Tree[K, V], n: *BtNode[K, V], i: int): BtEntry[K, V] {
     k := SlotRead(BtKeys(n), i)
     v := SlotRead(BtVals(n), i)
-    Drop(k)
     t.n -= 1
     if BtIsLeaf(n) {
         len := BtLen(n)
@@ -463,7 +468,7 @@ TreeRemoveAt[K, V](t: mut Tree[K, V], n: *BtNode[K, V], i: int): V {
         SlotShift(BtVals(n), i, i + 1, len - i - 1)
         BtSetLen(n, len - 1)
         TreeFix(t, n)
-        return v
+        return BtEntry[K, V](k: k, v: v)
     }
     var m := BtEdge(n, i)
     for !BtIsLeaf(m) {
@@ -474,6 +479,15 @@ TreeRemoveAt[K, V](t: mut Tree[K, V], n: *BtNode[K, V], i: int): V {
     SlotWrite(BtVals(n), i, SlotRead(BtVals(m), last))
     BtSetLen(m, last)
     TreeFix(t, m)
+    return BtEntry[K, V](k: k, v: v)
+}
+
+// TreeRemoveAt takes the value at n/i out and drops its key (the caller
+// checked raw.IsLinear[K]).
+TreeRemoveAt[K, V](t: mut Tree[K, V], n: *BtNode[K, V], i: int): V {
+    e := TreeTakeAt(t, n, i)
+    BtEntry(k, v) := e
+    Drop(k)
     return v
 }
 

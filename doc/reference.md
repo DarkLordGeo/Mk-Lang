@@ -2823,7 +2823,7 @@ Slot 64 64
 
 - Every `var`, `const`, local and allocation of an `align(n)` type sits at that alignment, and `AlignOf` reports it. On macOS a `var` or `const` keeps at most the OS page (16 KiB on arm64, 4 KiB on x86_64): dyld moves the executable by whole pages. Locals and allocations keep any `n`.
 - An `n` that is not such a power of two, or `align` together with `packed`, is E0706.
-- A field of a packed struct may sit below its type's alignment. Reading it is safe. Borrowing it, `&w.len`, needs an `unsafe` block (E1101, [section 14](#14-unsafe-and-c)).
+- A field of a packed struct may sit below its type's alignment. Reading it is safe. Borrowing it, `&w.len` or `mut w.len`, needs an `unsafe` block (E1101, [section 14](#14-unsafe-and-c)), and so does calling a method that takes `&self` or `mut self` on it, `w.len.M()`, which borrows it the same way. A method that takes `self` gets a copy and needs none.
 - A record lays out its fields in byte order of their names, not in the order written ([section 3](#3-types-and-kinds)). Use a struct where the layout matters.
 
 ```mk
@@ -2864,7 +2864,7 @@ packed align(8) struct Both { // <- E0706
 | E0901 | const-failed | A constant whose evaluation panics ([constants](#constants)) |
 | E0907 | layout-cycle | A struct that holds itself by value ([structs](#structs)) |
 | E0909 | const-cycle | Constants that depend on each other ([constants](#constants)) |
-| E1101 | needs-unsafe | `&` of a field of a packed struct ([layout](#layout)) |
+| E1101 | needs-unsafe | `&` or `mut` of a field of a packed struct below its type's alignment, or a `&self` or `mut self` method called on one ([layout](#layout)) |
 
 E0410 and E0412, about exported declarations, are in [section 13](#13-modules-and-build), and E1002, about globals, in [the memory model](memory.md#r16-globals).
 
@@ -6915,7 +6915,7 @@ export Main(sys: &System): WriteError!void {
 - An interface may take type parameters, `Source[T]`.
 - A method may have type parameters of its own, `Each[T: Format](&self, x: T)`, and `const` parameters.
 - A member without a receiver, `New(): Self`, is called on a concrete type, `Count.New()`. A type parameter is not a value, so `T.New()` is E0301.
-- An interface has no default method bodies (E0101), no associated types and no inheritance. To require two interfaces, bound by both: `T: Source[int] + Merge`. When two of the bounds declare a method of one name, `x.M()` on a value of `T` is E0206 (`ambiguous-member`) whatever the order of the bounds: rename one of the methods, or keep one of the bounds.
+- An interface has no default method bodies (E0101), no associated types and no inheritance. To require two interfaces, bound by both: `T: Source[int] + Merge`. When two of the bounds declare a method of one name, `x.M()` on a value of `T` is E0206 (`ambiguous-member`) whatever the order of the bounds, and so is `for v in x` when the method is `Next`: rename one of the methods, or keep one of the bounds.
 
 An interface is a bound, never the type of a value. `&Shape` is E0301; take a type parameter `[T: Shape]`, or see [values of an interface](#values-of-an-interface-dynof):
 
@@ -7260,7 +7260,107 @@ export Main(sys: &System): WriteError!void {
 - A type written `T` inside the branch is `X` as well, in every type position: a type argument (`Id[T](x)` is `Id[u32](x)`), a local's declared type, a conversion `T(n)` or `Cast[T](n)`, the arguments of a nested generic or a generic owner (`Box[T]`), and the signature and body of a `fn` literal written in the branch (`fn(y: T): T { .. }` there is a `fn(u32): u32`, and a value of type `T` it captures is a `u32`). `T` written as a value is not `X`: `T.Make()` is E0301, and so is `T(x: 1)` for a struct `X`; write `X`. The `else` branch keeps `T` opaque.
 - A branch that narrows `T` to another parameter follows that parameter's own narrowing: inside `if T is U { if U is u32 { ... } }` `T` is `u32`, its values and the types written `T` alike. Between the two tests `T` is `U`.
 - A value whose type is plain inside the branch needs no consuming there: it ends at the branch's end.
+- A bound that names a narrowed parameter is read narrowed too: inside `if T is int`, `U: Get[T]` is `Get[int]`, for a method of `U`, a call that asks `U` for a bound, a `for` loop over `U` and a `fields` visit.
+- `if T is T` always holds and narrows nothing: `T` keeps its own bounds there.
+- An `X` that holds `T` inside another type (`?T`, `[]T`, `Box[T]`, `fn(T)`, `E!int` for an `E`, `fn(): T!void`), directly or through an enclosing branch, is E0701 at `is`: no type is its own optional or its own error. A bare error set that lists `T` among its members (`if E is E | A`) is a set like any other.
+- A parameter written as an error (`E!int`, `A | E`) in the signature, a bound, the body, or a field of a struct or enum it fills, is an error set: `if E is X` with an `X` that is neither an error set nor a type parameter is E0701.
+- Such a parameter's argument is an error set or a type parameter. Any other type is E0701. When the signature, a bound, a field, an alias or an interface's method signature writes the parameter as an error (an impl's header or a bound naming the interface gives the argument), it is reported at the type or the call that gives the argument. When only the body does (`if E is E | A`, or `W[T]` for a `W` whose field writes its parameter as an error), it is reported at the call a non-generic function makes into the instance, with the chain of instances, whether or not the branch that writes it runs. A const or global initializer's call of a generic of its own module is reported at the call either way.
+- The subject of `is` is a type parameter: a `const` parameter is E0201.
 - `if T is` names one type and takes `else` and `else if T is` like any `if`; `||` and `&&` are E0101.
+
+```mk
+// verdict: reject E0701
+Depth[T: Plain](x: T): int {
+    if T is ?T { // <- E0701
+        return 1
+    }
+    return 0
+}
+
+Attempt[E](f: fn(): E!int): int {
+    if E is int { // <- E0701
+        return 1
+    }
+    return 0
+}
+```
+
+```mk
+// verdict: reject E0701
+// Attempt writes E as an error, so its argument is an error set
+Attempt[E](f: fn(): E!int): int {
+    return 0
+}
+
+Two(): int {
+    return 2
+}
+
+Run(): int {
+    return Attempt[int](Two) // <- E0701
+}
+```
+
+```mk
+// verdict: ok
+// `if E is E | A` makes E an error set: the call gives it one
+error A
+error B
+
+Covers[E](x: &E): int {
+    if E is E | A {
+        return 1
+    }
+    return 0
+}
+
+export Main(sys: &System): WriteError!void {
+    a := A
+    b := B
+    r := Covers(&a)
+    s := Covers(&b)
+    try sys.Print("{r} {s}\n", (r, s))
+}
+```
+
+```text
+1 0
+```
+
+```mk
+// verdict: ok
+// U: Get[T] is Get[int] inside `if T is int`
+interface Get[T] {
+    Value(&self): T
+}
+
+struct Num {
+    n: int
+}
+
+impl Get[int] for Num {
+    Value(&self): int {
+        return self.n
+    }
+}
+
+Next[T, U: Get[T]](u: &U): int {
+    if T is int {
+        return u.Value() + 1
+    }
+    return 0
+}
+
+export Main(sys: &System): WriteError!void {
+    num := Num(n: 41)
+    a := Next[int, Num](&num)
+    try sys.Print("{a}\n", (a))
+}
+```
+
+```text
+42
+```
 
 ### Generic functions as values
 
@@ -7663,6 +7763,7 @@ Start(): int {
 | Code | Name | Reported for |
 |---|---|---|
 | E0101 | syntax | A method body inside an `interface`, a `where` clause ([interfaces](#interfaces)), a bound in a method's type prefix ([generic types](#generic-types)) |
+| E0206 | duplicate-name | A method two bounds of a type parameter declare, called on a value of it, or `Next` reached by `for v in x` over one ([interfaces](#interfaces)) |
 | E0301 | type-mismatch | An interface used as a type, `T.New()` on a type parameter ([interfaces](#interfaces)) |
 | E0402 | not-consumed | A value of an unbounded `T` dropped ([built-in bounds](#built-in-bounds)) |
 | E0608 | flow-mismatch | An `impl` method that borrows or stores more than its interface says ([ownership](#ownership-in-interface-methods)) |
@@ -7957,6 +8058,34 @@ export Main(sys: &System): WriteError!void {
 ```text
 2 3 5 7 11 13 17 19 23 29
 10 primes
+```
+
+A `const`'s static data is read-only, so it holds no `Cell`, `Mutex`, `Chan`, `Arena`, atomic, `Scope` or raw pointer (E1002). A `var` global's static data may: the parts of it that can change through a shared reference (an atomic, a `Mutex`), and the elements a `mut []T` or `mut T` in it points at, are writable at run time. Each slice or reference in a `var`'s value to such data has its own copy of it, so two slices never share elements, even when they were built from one list.
+
+```mk
+// verdict: ok
+import std.atomic
+
+// Counters is n atomic words, all 0, in a.
+Counters(a: &Arena, n: int): OutOfMemory![]atomic.Atomic[u64] {
+    var xs := List[atomic.Atomic[u64]].New(a)
+    for _ in 0..n {
+        try xs.Push(atomic.Atomic[u64].New(0))
+    }
+    return xs.Done()[..]
+}
+
+var Hits: []atomic.Atomic[u64] = Counters(EvalArena(), 4).Must()
+var Misses: []atomic.Atomic[u64] = Counters(EvalArena(), 4).Must()
+
+export Main(sys: &System): WriteError!void {
+    _ = Hits[2].FetchAdd(1, atomic.Relaxed)
+    try sys.Print("{h} {m}\n", (h: Hits[2].Load(atomic.Relaxed), m: Misses[2].Load(atomic.Relaxed)))
+}
+```
+
+```text
+1 0
 ```
 
 `EvalArena()` exists only at compile time: in a `const` or global initializer, a compile-time `requires` or a generator. Anywhere else it is E0705.
@@ -9890,7 +10019,7 @@ A module may write `unsafe` only if its package's manifest lists it in `unsafe_m
 | `asm` | E1101 |
 | Reading an `extern var` or taking its address | E1101 |
 | Reading a function pointer out of a C import's struct | E1101 |
-| Borrowing a field of a packed struct that sits below its type's alignment, `&w.len` ([layout](#layout)) | E1101 |
+| Borrowing a field of a packed struct that sits below its type's alignment, `&w.len`, or calling a `&self` or `mut self` method on it ([layout](#layout)) | E1101 |
 | The unsafe functions of `std.raw` ([below](#raw-pointers)), `str.FromC`, `fs.Map`, every function of `std.mmio`, `std.vm` and `std.linux`, and a few low-level runtime entries ([the E1101 entry](errors.md) lists them) | E1101 |
 
 ```mk
@@ -10284,7 +10413,7 @@ How C declarations appear in Mk:
 | A COM interface (`lpVtbl`) | `struct IDemo { lp_vtbl: *IDemoVtbl }` plus methods (`d.Query(...)`); calling or naming a method needs `unsafe` (E1101) |
 | A typedef | A type alias: `typedef int32_t` is `Int32T = i32` |
 | `#define NAME 3` | `const Name: i32 = 3`; integer-cast pointer macros (`(HANDLE)-1`) as `uint`; wide strings (`L"hi"`) as `[]u16` |
-| `static const` and `INITGUID` `DEFINE_GUID` | `export const` (`VkPipelineStage2CopyBit`, `IidIdxgiFactory6: windows.Guid`) when initialized by a constant expression, needing no `dxguid.lib` |
+| `static const` and `INITGUID` `DEFINE_GUID` | `export const` (`VkPipelineStage2CopyBit`, `IidIdxgiFactory6: windows.Guid`) when initialized by a constant expression, needing no `dxguid.lib`; a variable that a `#define` of its name hides still binds its own value: in its own import the macro keeps the name and the variable takes the next free one, with `Const` added (`SAME` is `SameConst`) |
 | A `static inline` function | An `extern` that a generated shim defines in the same build, if the program uses it |
 | A function-like macro | Bound only when `macros` declares its prototype, also through a shim |
 | A function-pointer field | `?fn(...)`. Reading it needs `unsafe` (E1101): calling it runs C code. A pattern or destructure that binds it, or matches it with anything but `_`, and a `fields` loop over the struct read it too. Such a struct meets no `Fields[B]` (E0701), since a generic `fields` loop cannot tell it holds C code |
@@ -10706,7 +10835,7 @@ These are for kernels, boot code and firmware, which lay out memory for a linker
 
 | Form | Meaning |
 |---|---|
-| `section "name"` | After a `const` or `var` initializer, or after a function's signature: places the item in that linker section, and keeps it linked whether it is used or not |
+| `section "name"` | After a `const` or `var` initializer, or after a function's signature: places the item in that linker section, and keeps it linked whether it is used or not. A `const` or `var` keeps the functions its value names linked too, even when no body calls them |
 | `extern var X: T` | A symbol that a linker script or a `.s` file defines, of a plain type `T` |
 | `export extern var X: T` | A symbol this program defines, zeroed, under its own name |
 | `&X` in `unsafe` | The address of an `extern var` as a raw pointer `*T`: the one place where `&` gives a raw pointer |
@@ -11853,10 +11982,10 @@ This table lists the importable modules and the names each one exports. The [lib
 | `std.time.tzdata` | `Database`, the embedded zones, linked only into a binary that names it |
 | `std.proc` | `Run Output Supervise WaitSignal Signal Exit Error Pipe PipeReader PipeWriter Spawn Command DefaultCommand Env Stdio Child Status Pty Pass Inherited` |
 | `std.sync` | `RwLock ReadGuard Select Selectable Shared Semaphore Notify Barrier Once` |
-| `std.atomic` | `AtomicInt AtomicBool Atomic Spin SpinGuard Order Relaxed Acquire Release AcqRel SeqCst Fence Unordered Pause` |
+| `std.atomic` | `AtomicInt AtomicBool Atomic Atomic128 Spin SpinGuard Order Relaxed Acquire Release AcqRel SeqCst Fence Unordered Pause` |
 | `std.mmio` | `Load Store Fence Reg`, every call inside an unsafe block |
 | `std.mem` | `Fixed FixedHeap Fallback Counting Limit Failing Null Pool PoolIter PoolIterMut HeapPool HeapPoolIter HeapPoolIterMut Handle AllocTable OffsetOf Prefetch Zeroed AsBytes SliceAsBytes` |
-| `std.coll` | `SmallList HeapSmallList SmallListIter Deque HeapDeque DequeIter DequeIterMut PriorityQueue HeapPriorityQueue BTree HeapBTree BTreeIter BTreeIterMut IndexMap HeapIndexMap IndexMapIter IndexMapIterMut Bitset HeapBitset BitsetIterOnes` |
+| `std.coll` | `SmallList HeapSmallList SmallListIter Deque HeapDeque DequeIter DequeIterMut PriorityQueue HeapPriorityQueue BTree HeapBTree BTreeIter BTreeIterMut IndexMap HeapIndexMap IndexMapIter IndexMapIterMut Bitset HeapBitset BitsetIterOnes BTreeSet BTreeSetIter BTreeSetOpIter HeapSet HeapSetIter HeapSetOpIter` |
 | `std.text` | `Graphemes Clusters Normalize Form FoldCase Width ToUtf16 FromUtf16 WordBounds SentenceBounds Bounds ParagraphBounds BidiLevels Levels Run Direction Mirror LineBreaks Breaks Capped Sink CategoryOf Category ScriptOf Script ScriptExtensions Has Property UnicodeVersion` |
 | `std.math` | `Min Max Abs Sqrt Rng Integer AddOverflow SubOverflow MulOverflow WrapI32 WrapU32 CastSat CastSatF32 MulWide DivWide AddCarry SubBorrow`, the functions of section 18 in `f64` and with an `F32` suffix in `f32`, the integer bit operations with a width suffix, `Gcd CheckedPow CheckedPowU64 Pi E Ln2 Sqrt2 Inf Nan ShortestDigits ShortestDigitsInto ExactDigits Digits DigitMode` |
 | `std.simd` | `Vec Mask Lane CpuFeatures Choice Cpu Lanes Lookup16 Dispatch IndexByte IndexAny Count Equal Compare ValidUtf8 ValidWtf8 IsAscii Utf16Len Utf16LenBytes LastIndexByte Dot Sum` |
@@ -11887,7 +12016,7 @@ This table lists the importable modules and the names each one exports. The [lib
 | `std.quic` | `Version1 Config DefaultConfig Connector Acceptor`, Experimental |
 | `std.csv` | `Records Record Options DefaultOptions WriteRecord Codec Error` |
 | `std.dl` | `Open Present Library Search Error`, Provisional |
-| `std.runtime` | `Processors Carriers StackBounds StackRemaining ExternalStack EnterExternalStack WithExternalStack RootScope Root Blocking Stop BlockingStop YieldIfNeeded ReadyRead ReadyWrite Ready Waker PanicInfo AddFaultFilter RemoveFaultFilter FaultContext FaultAction FaultKind FilterId RegCount ForeignIo Foreign ForeignContext IoTable IoResult SysErr IoStat IoAddr IoChild IoCallArgs IoWords InertTable Dedicated Thread Joined TaskIo Cycles Likely Unlikely Cold WriteDump Unsupported OsError Error`; `AddFaultFilter`, `RemoveFaultFilter`, `ForeignIo` and `ForeignContext` only inside an unsafe block, and `ForeignIo` and the `Io` table Provisional |
+| `std.runtime` | `Processors Carriers StackBounds StackRemaining ExternalStack EnterExternalStack WithExternalStack RootScope Root Blocking Stop BlockingStop YieldIfNeeded ReadyRead ReadyWrite Ready Waker PanicInfo AddFaultFilter RemoveFaultFilter FaultContext FaultAction FaultKind FilterId RegCount ForeignIo Foreign ForeignContext IoTable IoResult SysErr IoStat IoAddr IoChild IoCallArgs IoWords InertTable Dedicated Thread Joined TaskIo Cycles Likely Unlikely Cold WriteDump Unsupported OsError Error`; `AddFaultFilter`, `RemoveFaultFilter`, `ForeignIo`, `ForeignContext` and `RootScope.Visit` only inside an unsafe block, and `ForeignIo` and the `Io` table Provisional |
 | `std.vm` | `PageSize Reserve Region CodeRegion CodeSlice CodeWriter SharedRegion VolatileSlice Prot Misaligned Unsupported Os Error`, every call inside an unsafe block |
 | `std.linux` | `Syscall`, `Syscall0`..`Syscall5`, `Nr`, `NrX64`, `NrA64`, `Nrs`, unsafe blocks only, on `x86_64-linux` and `aarch64-linux` only |
 | `std.testing` | `Fuzz FuzzSys Bench BenchSys ExpectPanic` |
@@ -12072,6 +12201,10 @@ List[T].Extend(mut self, xs: []T): OutOfMemory!void *xs into self
 List[T].Insert(mut self, i: int, x: T into self): OutOfMemory!void
 List[T].Remove(mut self, i: int): T
 List[T].Done(self): mut []T
+List[T].WithCapacity(a: &Arena, n: int): OutOfMemory!List[T]
+List[T].Cap(&self): int
+List[T].Reserve(mut self, n: int): OutOfMemory!void
+List[T].ShrinkToFit(mut self)
 
 Map[K, V].New(a: &Arena): Map[K, V]
 Map[K, V].NewKeyed(a: &Arena, key: HashKey): Map[K, V]
@@ -12085,6 +12218,11 @@ Map[K, V].Remove(mut self, k: &K): ?V
 Map[K, V].Len(&self): int
 Map[K, V].Iter(&self): MapIter[K, V]
 Map[K, V].IterMut(mut self): MapIterMut[K, V] from self
+Map[K, V].WithCapacity(a: &Arena, n: int): OutOfMemory!Map[K, V]
+Map[K, V].Cap(&self): int
+Map[K, V].Reserve(mut self, n: int): OutOfMemory!void
+Map[K, V].ShrinkToFit(mut self)
+Map[K, V].Clear(mut self)
 MapIter[K, V].Next(mut self): ?(key: &K, value: &V) from self.map
 MapIterMut[K, V].Next(mut self): ?(key: &K, value: mut V) from self.map
 
@@ -12093,6 +12231,11 @@ Set[T].NewKeyed(a: &Arena, key: HashKey): Set[T]
 Set[T].Add(mut self, x: T into self): OutOfMemory!bool
 Set[T].Has(&self, x: &T): bool
 Set[T].Remove(mut self, x: &T): bool
+Set[T].WithCapacity(a: &Arena, n: int): OutOfMemory!Set[T]
+Set[T].Cap(&self): int
+Set[T].Reserve(mut self, n: int): OutOfMemory!void
+Set[T].ShrinkToFit(mut self)
+Set[T].Clear(mut self)
 
 Text.New(a: &Arena): Text
 Text.Push(mut self, s: str): OutOfMemory!void
@@ -12113,6 +12256,10 @@ HeapList[T].Remove(mut self, i: int): T
 HeapList[T].Insert(mut self, a: &Alloc, i: int, x: T into self): OutOfMemory!void
 HeapList[T].Extend(mut self, a: &Alloc, xs: []T): OutOfMemory!void *xs into self
 HeapList[T].Clear(mut self)
+HeapList[T].WithCapacity(a: &Alloc, n: int): OutOfMemory!HeapList[T]
+HeapList[T].Cap(&self): int
+HeapList[T].Reserve(mut self, a: &Alloc, n: int): OutOfMemory!void
+HeapList[T].ShrinkToFit(mut self, a: &Alloc)
 HeapList[T].Free(self, a: &Alloc)
 HeapList[T].FreeEmpty(self, a: &Alloc)
 HeapList[T].FreeEach(self, a: &Alloc, const release: fn(T))
@@ -12127,6 +12274,11 @@ HeapMap[K, V].Remove(mut self, k: &K): ?V
 HeapMap[K, V].Len(&self): int
 HeapMap[K, V].Iter(&self): MapIter[K, V]
 HeapMap[K, V].IterMut(mut self): MapIterMut[K, V] from self
+HeapMap[K, V].WithCapacity(a: &Alloc, n: int): OutOfMemory!HeapMap[K, V]
+HeapMap[K, V].Cap(&self): int
+HeapMap[K, V].Reserve(mut self, a: &Alloc, n: int): OutOfMemory!void
+HeapMap[K, V].ShrinkToFit(mut self, a: &Alloc)
+HeapMap[K, V].Clear(mut self)
 HeapMap[K, V].Free(self, a: &Alloc)
 HeapMap[K, V].FreeEmpty(self, a: &Alloc)
 HeapMap[K, V].FreeEach(self, a: &Alloc, const release: fn(K, V))
@@ -12141,6 +12293,11 @@ TextMap[V].Remove(mut self, a: &Alloc, k: str): ?V
 TextMap[V].Len(&self): int
 TextMap[V].Iter(&self): TextMapIter[V]
 TextMap[V].IterMut(mut self): TextMapIterMut[V] from self
+TextMap[V].WithCapacity(a: &Alloc, n: int): OutOfMemory!TextMap[V]
+TextMap[V].Cap(&self): int
+TextMap[V].Reserve(mut self, a: &Alloc, n: int): OutOfMemory!void
+TextMap[V].ShrinkToFit(mut self, a: &Alloc)
+TextMap[V].Clear(mut self, a: &Alloc)
 TextMapIter[V].Next(mut self): ?(key: str, value: &V) from self.map
 TextMapIterMut[V].Next(mut self): ?(key: str, value: mut V) from self.map
 TextMap[V].Free(self, a: &Alloc)
@@ -12750,6 +12907,11 @@ Atomic[T].FetchXor(&self, x: T, const o: Order): T
 // Wait and Wake: on any T of 4 bytes (futex and WaitOnAddress compare bits), else E0706
 Atomic[T].Wait(&self, io: Io, expected: T): Canceled!void
 Atomic[T].Wake(&self, all: bool)
+Atomic128.New(lo: u64, hi: u64): Atomic128
+Atomic128.Load(&self, const o: Order): (lo: u64, hi: u64)
+Atomic128.Store(&self, lo: u64, hi: u64, const o: Order)
+Atomic128.Swap(&self, lo: u64, hi: u64, const o: Order): (lo: u64, hi: u64)
+Atomic128.CompareExchange(&self, old_lo: u64, old_hi: u64, new_lo: u64, new_hi: u64, const success: Order, const failure: Order): (ok: bool, lo: u64, hi: u64)
 Spin[T].New(x: T): Spin[T]
 Spin[T].Lock(&self): SpinGuard[T]
 Spin[T].Into(self): T
@@ -13222,6 +13384,10 @@ Deque[T].Iter(&self): DequeIter[T] from self
 Deque[T].IterMut(mut self): DequeIterMut[T] from self
 Deque[T].AsSlices(&self): (front: []T, back: []T) from self
 Deque[T].Clear(mut self)
+Deque[T].WithCapacity(a: &Arena, n: int): OutOfMemory!Deque[T]
+Deque[T].Cap(&self): int
+Deque[T].Reserve(mut self, n: int): OutOfMemory!void
+Deque[T].ShrinkToFit(mut self)
 HeapDeque[T].New(a: &Alloc): HeapDeque[T]
 HeapDeque[T].Push(mut self, a: &Alloc, x: T into self): OutOfMemory!void
 HeapDeque[T].PushFront(mut self, a: &Alloc, x: T into self): OutOfMemory!void
@@ -13234,6 +13400,10 @@ HeapDeque[T].Iter(&self): DequeIter[T] from self
 HeapDeque[T].IterMut(mut self): DequeIterMut[T] from self
 HeapDeque[T].AsSlices(&self): (front: []T, back: []T) from self
 HeapDeque[T].Clear(mut self)
+HeapDeque[T].WithCapacity(a: &Alloc, n: int): OutOfMemory!HeapDeque[T]
+HeapDeque[T].Cap(&self): int
+HeapDeque[T].Reserve(mut self, a: &Alloc, n: int): OutOfMemory!void
+HeapDeque[T].ShrinkToFit(mut self, a: &Alloc)
 HeapDeque[T].Free(self, a: &Alloc)
 HeapDeque[T].FreeEmpty(self, a: &Alloc)
 HeapDeque[T].FreeEach(self, a: &Alloc, const release: fn(T))
@@ -13331,6 +13501,42 @@ HeapBitset.Intersect(mut self, other: &HeapBitset)
 HeapBitset.IterOnes(&self): BitsetIterOnes from self
 HeapBitset.Free(self, a: &Alloc)
 BitsetIterOnes.Next(mut self): ?int
+BTreeSet[T].New(a: &Arena): BTreeSet[T]
+BTreeSet[T].Add(mut self, x: T into self): OutOfMemory!bool
+BTreeSet[T].Has(&self, x: &T): bool
+BTreeSet[T].Remove(mut self, x: &T): bool
+BTreeSet[T].Take(mut self, x: &T): ?T
+BTreeSet[T].Len(&self): int
+BTreeSet[T].First(&self): ?&T from self
+BTreeSet[T].Last(&self): ?&T from self
+BTreeSet[T].Iter(&self): BTreeSetIter[T]
+BTreeSet[T].Range(&self, lo: &T, hi: &T): BTreeSetIter[T] from self
+BTreeSet[T].IsSubset(&self, other: &BTreeSet[T]): bool
+BTreeSet[T].IsDisjoint(&self, other: &BTreeSet[T]): bool
+BTreeSet[T].Union(&self, other: &BTreeSet[T]): BTreeSetOpIter[T] from self, other
+BTreeSet[T].Intersection(&self, other: &BTreeSet[T]): BTreeSetOpIter[T] from self, other
+BTreeSet[T].Difference(&self, other: &BTreeSet[T]): BTreeSetOpIter[T] from self, other
+BTreeSet[T].SymmetricDifference(&self, other: &BTreeSet[T]): BTreeSetOpIter[T] from self, other
+BTreeSetIter[T].Next(mut self): ?&T from self.tree
+BTreeSetOpIter[T].Next(mut self): ?&T from self.a, self.b
+HeapSet[T].New(a: &Alloc): HeapSet[T]
+HeapSet[T].Add(mut self, a: &Alloc, x: T into self): OutOfMemory!bool
+HeapSet[T].Has(&self, x: &T): bool
+HeapSet[T].Remove(mut self, x: &T): bool
+HeapSet[T].Take(mut self, x: &T): ?T
+HeapSet[T].Len(&self): int
+HeapSet[T].Iter(&self): HeapSetIter[T]
+HeapSet[T].IsSubset(&self, other: &HeapSet[T]): bool
+HeapSet[T].IsDisjoint(&self, other: &HeapSet[T]): bool
+HeapSet[T].Union(&self, other: &HeapSet[T]): HeapSetOpIter[T] from self, other
+HeapSet[T].Intersection(&self, other: &HeapSet[T]): HeapSetOpIter[T] from self, other
+HeapSet[T].Difference(&self, other: &HeapSet[T]): HeapSetOpIter[T] from self, other
+HeapSet[T].SymmetricDifference(&self, other: &HeapSet[T]): HeapSetOpIter[T] from self, other
+HeapSet[T].Free(self, a: &Alloc)
+HeapSet[T].FreeEmpty(self, a: &Alloc)
+HeapSet[T].FreeEach(self, a: &Alloc, const release: fn(T))
+HeapSetIter[T].Next(mut self): ?&T from self.t
+HeapSetOpIter[T].Next(mut self): ?&T from self.a, self.b
 
 // std.text. Category, Script and Property below are text's, generated from the UCD
 // Script and Property may gain members
@@ -14239,11 +14445,11 @@ RootScope.New(): RootScope
 RootScope.NewWithSlab(slab_slots: int): RootScope
 RootScope.Len(&self): int
 RootScope.Slabs(&self): int
-RootScope.Push[T: Plain](&self, v: T): Root[T] from self
+RootScope.Push[T: Plain](&self, v: T into self): Root[T] from self
 RootScope.Visit(&self, const visitor: fn(mut u64))
 RootScope.Free(self)
 Root[T].Get(&self): T
-Root[T].Set(&self, v: T)
+Root[T].Set(&self, v: T into self)
 Root[T].Pop(self)
 runtime.Blocking[T: Send](io: Io, state: T, f: fn(T): T): Canceled!T
 Stop.Stopped(&self): bool

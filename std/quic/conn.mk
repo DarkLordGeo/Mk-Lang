@@ -165,7 +165,10 @@ linear struct Engine {
     need_spare_cids: bool
 }
 
-// Creates an Engine for client or server.
+// Creates an Engine for client or server. Fails with Canceled when the seed
+// of the packet-number skips cannot be drawn from io: a constant seed would
+// skip the same packet numbers on every connection, which a peer that
+// acknowledges packets it never received could step around.
 Engine.New(
     h: &Heap,
     io: Io,
@@ -183,7 +186,7 @@ Engine.New(
     static_key: ?&[32]u8,
     ep_conn_idx: int,
     ep_conn_gen: u32,
-): Error!Engine from h {
+): OutOfMemory|Canceled!Engine from h {
     a := h.Alloc()
     var keys := KeyRing.New(first_dcid, !is_server)
     onerr keys.Wipe()
@@ -217,7 +220,7 @@ Engine.New(
     onerr tok.Free(a)
 
     var rng_b: [8]u8 = [0; 8]
-    crypto.Random(io.NoCancel(), mut rng_b[..]) else {}
+    try crypto.Random(io.NoCancel(), mut rng_b[..])
     var rng := (Cast[u64](ReadBe32(rng_b[..], 0)) << 32) | Cast[u64](ReadBe32(rng_b[..], 4))
     if rng == 0 {
         rng = 0x9e3779b97f4a7c15
@@ -723,7 +726,7 @@ QConn.NewClient(h: &Heap, io: Io, sock: net.SharedDatagram, peer: net.Addr, c: &
     var no_retry: ?Cid = none
     var no_scid: ?Cid = none
     var no_sk: ?&[32]u8 = none
-    var eng := Engine.New(
+    var eng := try Engine.New(
         h,
         nc,
         false,
@@ -740,9 +743,7 @@ QConn.NewClient(h: &Heap, io: Io, sock: net.SharedDatagram, peer: net.Addr, c: &
         no_sk,
         0,
         0,
-    ) else e {
-        fail MapQuicError(&e, false)
-    }
+    )
     send := ConnSendState.New(h.Alloc())
     return QConn(
         h: h,
@@ -780,7 +781,7 @@ QConn.NewServer(
 ): net.Error!QConn from h, ep {
     nc := io.NoCancel()
     var init_scid: ?Cid = some(*client_scid)
-    var eng := Engine.New(
+    var eng := try Engine.New(
         h,
         nc,
         true,
@@ -797,9 +798,7 @@ QConn.NewServer(
         some(&ep.Ref().static_key),
         conn_idx,
         conn_gen,
-    ) else e {
-        fail MapQuicError(&e, false)
-    }
+    )
     send := ConnSendState.New(h.Alloc())
     return QConn(
         h: h,

@@ -6,7 +6,7 @@
 //
 // What: TestNativeBackendFnValuesAcrossBackends.
 //
-// How: tests/programs/fnvalueabi and sectionconstabi are built with
+// How: tests/programs/fnvalueabi, sectionconstabi and ioentryabi are built with
 // --backend=native and run; each module's packs must go to the backend
 // the program's comments name (lib and app natively, the others to LLVM
 // for the named reason), and stdout must be the program's .out file.
@@ -31,6 +31,7 @@ func TestNativeBackendFnValuesAcrossBackends(t *testing.T) {
 	}{
 		{"fnvalueabi", map[string]string{"lib": "", "app": "", "glue": "inline asm"}},
 		{"sectionconstabi", map[string]string{"lib": "", "app": "tail call", "tab": "custom section const"}},
+		{"ioentryabi", map[string]string{"lib": "", "app": "tail call"}},
 	}
 	for _, c := range cases {
 		t.Run(c.prog, func(t *testing.T) {

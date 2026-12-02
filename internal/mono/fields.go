@@ -190,7 +190,7 @@ func (bl *builder) copyRange(l mir.LoopID, latch, dst, next mir.BlockID, f loopF
 		}
 	}
 	rc := &rangeCopy{bl: bl, b: b, l: l, h: lp.Header, e: lp.Exit, latch: latch, dst: dst, next: next, f: f,
-		inPlace: inPlace, s: substituter{tab: bl.tab, args: args, fold: bl.sizeOf, memo: map[types.TypeID]types.TypeID{}},
+		inPlace: inPlace, s: substituter{tab: bl.tab, args: args, fold: bl.sizeOf, memo: map[types.TypeID]types.TypeID{}, items: bl.env.Items()},
 		locals: map[mir.LocalID]mir.LocalID{}, loops: map[mir.LoopID]mir.LoopID{}, dead: map[mir.LoopID]bool{},
 		doneProj: map[mir.Range]bool{}, doneOps: map[mir.Range]bool{}, doneArgs: map[mir.Range]bool{}}
 	for _, j := range nested {

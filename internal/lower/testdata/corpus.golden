@@ -35480,6 +35480,204 @@ body m.UseMut generics=1 params=1 {
     return normal
 }
 == reference.md, ok block 131
+body m#impl(std.core.Format for m.A):Format generics=0 params=2 {
+  let _0: WriteError!void // return
+  let _1: &A // param 1 self
+  let _2: mut Writer // param 2 w
+  let _3: WriteError // temp
+  let _4: void // temp
+  bb0:
+    _4 = call std.core.Writer:Str(reborrow copy _2, const str "A") -> bb2 err try _3 -> bb1
+  bb1:
+    _0 = err(copy _3)
+    scope_end _4
+    scope_end _3
+    return try
+  bb2:
+    scope_end _4
+    scope_end _3
+    _0 = ok()
+    return normal
+}
+body m#impl(std.core.Format for m.B):Format generics=0 params=2 {
+  let _0: WriteError!void // return
+  let _1: &B // param 1 self
+  let _2: mut Writer // param 2 w
+  let _3: WriteError // temp
+  let _4: void // temp
+  bb0:
+    _4 = call std.core.Writer:Str(reborrow copy _2, const str "B") -> bb2 err try _3 -> bb1
+  bb1:
+    _0 = err(copy _3)
+    scope_end _4
+    scope_end _3
+    return try
+  bb2:
+    scope_end _4
+    scope_end _3
+    _0 = ok()
+    return normal
+}
+body m.Covers generics=1 params=1 {
+  let _0: int // return
+  let _1: &$0 // param 1 x
+  let _2: &($0|A) // x
+  bb0:
+    typetest $0 is $0|A -> bb1, bb2
+  bb1:
+    _2 = Narrow[&($0|A)](copy _1)
+    _0 = int 1
+    scope_end _2
+    return normal
+  bb2:
+    goto bb3
+  bb3:
+    _0 = int 0
+    return normal
+}
+body m.Main generics=0 params=1 {
+  let _0: WriteError!void // return
+  let _1: &System // param 1 sys
+  let _2: A // a
+  let _3: B // b
+  let _4: &A // temp
+  let _5: int // temp
+  let _6: int // r
+  let _7: &B // temp
+  let _8: int // temp
+  let _9: int // s
+  let _10: WriteError // temp
+  let _11: (r: int, s: int) // temp
+  let _12: void // temp
+  bb0:
+    _2 = m.A()
+    _3 = m.B()
+    _4 = &_2
+    _5 = call m.Covers[A](copy _4) -> bb1
+  bb1:
+    _6 = copy _5
+    scope_end _5
+    scope_end _4
+    _7 = &_3
+    _8 = call m.Covers[B](copy _7) -> bb2
+  bb2:
+    _9 = copy _8
+    scope_end _8
+    scope_end _7
+    _11 = (r: int, s: int)(copy _6, copy _9)
+    _12 = call std.core.System:Print[(r: int, s: int)](copy _1, const str "{r} {s}\n", copy _11) -> bb4 err try _10 -> bb3
+  bb3:
+    _0 = err(copy _10)
+    scope_end _12
+    scope_end _11
+    scope_end _10
+    scope_end _9
+    scope_end _6
+    scope_end _3
+    scope_end _2
+    return try
+  bb4:
+    scope_end _12
+    scope_end _11
+    scope_end _10
+    _0 = ok()
+    scope_end _9
+    scope_end _6
+    scope_end _3
+    scope_end _2
+    return normal
+}
+body m.Use generics=1 params=1 {
+  let _0: void // return
+  let _1: &$0 // param 1 x
+  bb0:
+    return normal
+}
+body m.UseMut generics=1 params=1 {
+  let _0: void // return
+  let _1: mut $0 // param 1 x
+  bb0:
+    return normal
+}
+== reference.md, ok block 132
+body m#impl(m.Get for m.Num):Value generics=0 params=1 {
+  let _0: int // return
+  let _1: &Num // param 1 self
+  bb0:
+    _0 = copy (*_1).0
+    return normal
+}
+body m.Main generics=0 params=1 {
+  let _0: WriteError!void // return
+  let _1: &System // param 1 sys
+  let _2: Num // num
+  let _3: &Num // temp
+  let _4: int // temp
+  let _5: int // a
+  let _6: WriteError // temp
+  let _7: (a: int) // temp
+  let _8: void // temp
+  bb0:
+    _2 = m.Num(int 41)
+    _3 = &_2
+    _4 = call m.Next[int, Num](copy _3) -> bb1
+  bb1:
+    _5 = copy _4
+    scope_end _4
+    scope_end _3
+    _7 = (a: int)(copy _5)
+    _8 = call std.core.System:Print[(a: int)](copy _1, const str "{a}\n", copy _7) -> bb3 err try _6 -> bb2
+  bb2:
+    _0 = err(copy _6)
+    scope_end _8
+    scope_end _7
+    scope_end _6
+    scope_end _5
+    scope_end _2
+    return try
+  bb3:
+    scope_end _8
+    scope_end _7
+    scope_end _6
+    _0 = ok()
+    scope_end _5
+    scope_end _2
+    return normal
+}
+body m.Next generics=2 params=1 {
+  let _0: int // return
+  let _1: &$1 // param 1 u
+  let _2: int // temp
+  let _3: int // temp
+  bb0:
+    typetest $0 is int -> bb1, bb2
+  bb1:
+    _2 = call m.Get.method0[$1](copy _1) -> bb4
+  bb2:
+    goto bb3
+  bb3:
+    _0 = int 0
+    return normal
+  bb4:
+    _3 = Add(copy _2, int 1)
+    _0 = copy _3
+    scope_end _3
+    scope_end _2
+    return normal
+}
+body m.Use generics=1 params=1 {
+  let _0: void // return
+  let _1: &$0 // param 1 x
+  bb0:
+    return normal
+}
+body m.UseMut generics=1 params=1 {
+  let _0: void // return
+  let _1: mut $0 // param 1 x
+  bb0:
+    return normal
+}
+== reference.md, ok block 133
 body m.Apply generics=0 params=2 {
   let _0: i32 // return
   let _1: fn(i32): i32 // param 1 f
@@ -35562,7 +35760,7 @@ body m.UseMut generics=1 params=1 {
   bb0:
     return normal
 }
-== reference.md, ok block 132
+== reference.md, ok block 134
 body m.Default generics=0 params=0 {
   let _0: Opts // return
   let _1: Opts // temp
@@ -35735,7 +35933,7 @@ body m.Width generics=0 params=1 {
     _0 = copy _1
     return normal
 }
-== reference.md, ok block 133
+== reference.md, ok block 135
 body m.Count generics=0 params=2 {
   let _0: int // return
   let _1: []i32 // param 1 xs
@@ -35869,7 +36067,7 @@ body m.UseMut generics=1 params=1 {
   bb0:
     return normal
 }
-== reference.md, ok block 134
+== reference.md, ok block 136
 body m.First generics=2 params=1 {
   let _0: $0 // return
   let _1: [$1]$0 // param 1 xs
@@ -36018,7 +36216,7 @@ body m.UseMut generics=1 params=1 {
   bb0:
     return normal
 }
-== reference.md, ok block 135
+== reference.md, ok block 137
 body m.Forward generics=0 params=1 {
   let _0: int // return
   let _1: int // param 1 k
@@ -36132,7 +36330,7 @@ body m.UseMut generics=1 params=1 {
   bb0:
     return normal
 }
-== reference.md, ok block 136
+== reference.md, ok block 138
 body m.Lane generics=1 params=0 {
   let _0: int // return
   let _1: bool // temp
@@ -36223,7 +36421,7 @@ body m.UseMut generics=1 params=1 {
   bb0:
     return normal
 }
-== reference.md, ok block 137
+== reference.md, ok block 139
 body m.Main generics=0 params=1 {
   let _0: WriteError!void // return
   let _1: &System // param 1 sys
@@ -36310,7 +36508,7 @@ body m.UseMut generics=1 params=1 {
   bb0:
     return normal
 }
-== reference.md, ok block 138
+== reference.md, ok block 140
 body m.Main generics=0 params=1 {
   let _0: WriteError!void // return
   let _1: &System // param 1 sys
@@ -36470,7 +36668,7 @@ body m.UseMut generics=1 params=1 {
   bb0:
     return normal
 }
-== reference.md, ok block 139
+== reference.md, ok block 141
 body m.Answer generics=0 params=0 {
   let _0: int // return
   let _1: int // temp
@@ -36581,7 +36779,7 @@ body m.UseMut generics=1 params=1 {
   bb0:
     return normal
 }
-== reference.md, ok block 140
+== reference.md, ok block 142
 body m.Four generics=0 params=0 {
   let _0: i32 // return
   let _1: i32 // temp
@@ -36614,7 +36812,7 @@ body m.UseMut generics=1 params=1 {
   bb0:
     return normal
 }
-== reference.md, ok block 141
+== reference.md, ok block 143
 body m.Main generics=0 params=1 {
   let _0: WriteError!void // return
   let _1: &System // param 1 sys
@@ -36696,7 +36894,7 @@ body m.UseMut generics=1 params=1 {
   bb0:
     return normal
 }
-== reference.md, ok block 142
+== reference.md, ok block 144
 body m.Main generics=0 params=1 {
   let _0: WriteError!void // return
   let _1: &System // param 1 sys
@@ -36906,7 +37104,254 @@ body m.UseMut generics=1 params=1 {
   bb0:
     return normal
 }
-== reference.md, ok block 143
+== reference.md, ok block 145
+body m.Counters generics=0 params=2 {
+  let _0: OutOfMemory![]Atomic[u64] // return
+  let _1: &Arena // param 1 a
+  let _2: int // param 2 n
+  let _3: List[Atomic[u64]] // temp
+  let _4: List[Atomic[u64]] // var xs
+  let _5: int // temp
+  let _6: int // temp
+  let _7: bool // temp
+  let _8: OutOfMemory // temp
+  let _9: Atomic[u64] // temp
+  let _10: mut List[Atomic[u64]] // temp
+  let _11: void // temp
+  let _12: mut []Atomic[u64] // temp
+  let _13: []Atomic[u64] // temp
+  bb0:
+    _3 = call std.core.List:New[Atomic[u64]](copy _1) -> bb1
+  bb1:
+    _4 = move _3
+    scope_end _3
+    _5 = copy _2
+    _6 = int 0
+    goto bb2
+  bb2:
+    _7 = Lt(copy _6, copy _5)
+    switch copy _7 [0: bb5, _: bb3]
+  bb3:
+    _9 = call std.atomic.Atomic:New[u64](u64 0) -> bb7
+  bb4:
+    _6 = AddNoWrap(copy _6, int 1)
+    goto bb2
+  bb5:
+    scope_end _6
+    scope_end _5
+    _12 = call std.core.List:Done[Atomic[u64]](move _4) -> bb9
+  bb6:
+    _0 = err(copy _8)
+    scope_end _11
+    scope_end _10
+    scope_end _9
+    scope_end _8
+    scope_end _6
+    scope_end _5
+    scope_end _4
+    return try
+  bb7:
+    _10 = mut _4
+    _11 = call std.core.List:Push[Atomic[u64]](move _10, copy _9) -> bb8 err try _8 -> bb6
+  bb8:
+    scope_end _11
+    scope_end _10
+    scope_end _9
+    scope_end _8
+    goto bb4
+  bb9:
+    _13 = &_12[..]
+    _0 = ok(copy _13)
+    scope_end _13
+    scope_end _12
+    scope_end _4
+    return normal
+}
+body m.Hits generics=0 params=0 {
+  let _0: []Atomic[u64] // return
+  let _1: OutOfMemory // temp
+  let _2: &Arena // temp
+  let _3: []Atomic[u64] // temp
+  bb0:
+    _2 = call builtin EvalArena() -> bb2
+  bb1:
+    panic must copy _1
+  bb2:
+    _3 = call m.Counters(copy _2, int 4) -> bb3 err must _1 -> bb1
+  bb3:
+    _0 = copy _3
+    scope_end _3
+    scope_end _2
+    scope_end _1
+    return normal
+}
+body m.Main generics=0 params=1 {
+  let _0: WriteError!void // return
+  let _1: &System // param 1 sys
+  let _2: Order // temp
+  let _3: &[]Atomic[u64] // temp
+  let _4: int // temp
+  let _5: uint // temp
+  let _6: int // temp
+  let _7: uint // temp
+  let _8: bool // temp
+  let _9: &Atomic[u64] // temp
+  let _10: u64 // temp
+  let _11: WriteError // temp
+  let _12: Order // temp
+  let _13: &[]Atomic[u64] // temp
+  let _14: int // temp
+  let _15: uint // temp
+  let _16: int // temp
+  let _17: uint // temp
+  let _18: bool // temp
+  let _19: &Atomic[u64] // temp
+  let _20: u64 // temp
+  let _21: Order // temp
+  let _22: &[]Atomic[u64] // temp
+  let _23: int // temp
+  let _24: uint // temp
+  let _25: int // temp
+  let _26: uint // temp
+  let _27: bool // temp
+  let _28: &Atomic[u64] // temp
+  let _29: u64 // temp
+  let _30: (h: u64, m: u64) // temp
+  let _31: void // temp
+  bb0:
+    _2 = const std.atomic.Relaxed
+    _3 = &global m.Hits
+    _4 = int 2
+    _5 = Trunc[uint](copy _4)
+    _6 = Len((*_3))
+    _7 = Trunc[uint](copy _6)
+    _8 = Lt(copy _5, copy _7)
+    switch copy _8 [0: bb1, _: bb2]
+  bb1:
+    panic bounds
+  bb2:
+    _9 = &(*_3)[_4]
+    _10 = call std.atomic.Atomic:FetchAdd[u64](copy _9, u64 1, copy _2) -> bb3
+  bb3:
+    scope_end _10
+    scope_end _9
+    scope_end _8
+    scope_end _7
+    scope_end _6
+    scope_end _5
+    scope_end _4
+    scope_end _3
+    scope_end _2
+    _12 = const std.atomic.Relaxed
+    _13 = &global m.Hits
+    _14 = int 2
+    _15 = Trunc[uint](copy _14)
+    _16 = Len((*_13))
+    _17 = Trunc[uint](copy _16)
+    _18 = Lt(copy _15, copy _17)
+    switch copy _18 [0: bb5, _: bb6]
+  bb4:
+    _0 = err(copy _11)
+    scope_end _31
+    scope_end _30
+    scope_end _29
+    scope_end _28
+    scope_end _27
+    scope_end _26
+    scope_end _25
+    scope_end _24
+    scope_end _23
+    scope_end _22
+    scope_end _21
+    scope_end _20
+    scope_end _19
+    scope_end _18
+    scope_end _17
+    scope_end _16
+    scope_end _15
+    scope_end _14
+    scope_end _13
+    scope_end _12
+    scope_end _11
+    return try
+  bb5:
+    panic bounds
+  bb6:
+    _19 = &(*_13)[_14]
+    _20 = call std.atomic.Atomic:Load[u64](copy _19, copy _12) -> bb7
+  bb7:
+    _21 = const std.atomic.Relaxed
+    _22 = &global m.Misses
+    _23 = int 2
+    _24 = Trunc[uint](copy _23)
+    _25 = Len((*_22))
+    _26 = Trunc[uint](copy _25)
+    _27 = Lt(copy _24, copy _26)
+    switch copy _27 [0: bb8, _: bb9]
+  bb8:
+    panic bounds
+  bb9:
+    _28 = &(*_22)[_23]
+    _29 = call std.atomic.Atomic:Load[u64](copy _28, copy _21) -> bb10
+  bb10:
+    _30 = (h: u64, m: u64)(copy _20, copy _29)
+    _31 = call std.core.System:Print[(h: u64, m: u64)](copy _1, const str "{h} {m}\n", copy _30) -> bb11 err try _11 -> bb4
+  bb11:
+    scope_end _31
+    scope_end _30
+    scope_end _29
+    scope_end _28
+    scope_end _27
+    scope_end _26
+    scope_end _25
+    scope_end _24
+    scope_end _23
+    scope_end _22
+    scope_end _21
+    scope_end _20
+    scope_end _19
+    scope_end _18
+    scope_end _17
+    scope_end _16
+    scope_end _15
+    scope_end _14
+    scope_end _13
+    scope_end _12
+    scope_end _11
+    _0 = ok()
+    return normal
+}
+body m.Misses generics=0 params=0 {
+  let _0: []Atomic[u64] // return
+  let _1: OutOfMemory // temp
+  let _2: &Arena // temp
+  let _3: []Atomic[u64] // temp
+  bb0:
+    _2 = call builtin EvalArena() -> bb2
+  bb1:
+    panic must copy _1
+  bb2:
+    _3 = call m.Counters(copy _2, int 4) -> bb3 err must _1 -> bb1
+  bb3:
+    _0 = copy _3
+    scope_end _3
+    scope_end _2
+    scope_end _1
+    return normal
+}
+body m.Use generics=1 params=1 {
+  let _0: void // return
+  let _1: &$0 // param 1 x
+  bb0:
+    return normal
+}
+body m.UseMut generics=1 params=1 {
+  let _0: void // return
+  let _1: mut $0 // param 1 x
+  bb0:
+    return normal
+}
+== reference.md, ok block 146
 body m.Routes generics=0 params=0 {
   let _0: []Route // return
   let _1: []str // temp
@@ -36974,7 +37419,7 @@ body m.UseMut generics=1 params=1 {
   bb0:
     return normal
 }
-== reference.md, ok block 144
+== reference.md, ok block 147
 body m.HasOs generics=0 params=0 {
   let _0: bool // return
   let _1: TargetInfo // temp
@@ -37091,7 +37536,7 @@ body m.Wide generics=0 params=0 {
     scope_end _1
     return normal
 }
-== reference.md, ok block 145
+== reference.md, ok block 148
 body m.BumpAll generics=0 params=2 {
   let _0: void // return
   let _1: mut Pair // param 1 p
@@ -37295,7 +37740,7 @@ body m.UseMut generics=1 params=1 {
   bb0:
     return normal
 }
-== reference.md, ok block 149
+== reference.md, ok block 152
 body m.Main generics=0 params=1 {
   let _0: WriteError!void // return
   let _1: &System // param 1 sys
@@ -37450,7 +37895,7 @@ body m.UseMut generics=1 params=1 {
   bb0:
     return normal
 }
-== reference.md, ok block 150
+== reference.md, ok block 153
 body m.Count generics=0 params=1 {
   let _0: int // return
   let _1: []int // param 1 xs
@@ -37549,7 +37994,7 @@ body m.UseMut generics=1 params=1 {
   bb0:
     return normal
 }
-== reference.md, ok block 151
+== reference.md, ok block 154
 body m.Fill generics=0 params=2 {
   let _0: void // return
   let _1: mut int // param 1 out
@@ -37632,7 +38077,7 @@ body m.UseMut generics=1 params=1 {
   bb0:
     return normal
 }
-== reference.md, ok block 152
+== reference.md, ok block 155
 body m.Main generics=0 params=1 {
   let _0: WriteError!void // return
   let _1: &System // param 1 sys
@@ -37727,7 +38172,7 @@ body m.UseMut generics=1 params=1 {
   bb0:
     return normal
 }
-== reference.md, ok block 153
+== reference.md, ok block 156
 body m#impl(std.core.Format for m.Bad):Format generics=0 params=2 {
   let _0: WriteError!void // return
   let _1: &Bad // param 1 self
@@ -37920,7 +38365,7 @@ body m.UseMut generics=1 params=1 {
   bb0:
     return normal
 }
-== reference.md, ok block 154
+== reference.md, ok block 157
 body m.Leaf generics=0 params=2 {
   let _0: void // return
   let _1: int // param 1 n
@@ -38033,7 +38478,7 @@ body m.UseMut generics=1 params=1 {
   bb0:
     return normal
 }
-== reference.md, ok block 155
+== reference.md, ok block 158
 body m#impl(std.core.Format for m.Bad):Format generics=0 params=2 {
   let _0: WriteError!void // return
   let _1: &Bad // param 1 self
@@ -38264,7 +38709,7 @@ body m.Work generics=0 params=0 {
     scope_end _1
     return fail new-error
 }
-== reference.md, ok block 156
+== reference.md, ok block 159
 body m.Each generics=1 params=2 {
   let _0: void // return
   let _1: Io // param 1 io
@@ -38381,7 +38826,7 @@ body m.UseMut generics=1 params=1 {
   bb0:
     return normal
 }
-== reference.md, ok block 157
+== reference.md, ok block 160
 body m.Main generics=0 params=1 {
   let _0: OutOfMemory|WriteError!void // return
   let _1: &System // param 1 sys
@@ -38661,7 +39106,7 @@ body m.Workers generics=0 params=3 {
     scope_end _7
     goto bb4
 }
-== reference.md, ok block 158
+== reference.md, ok block 161
 body m.Add generics=0 params=2 {
   let _0: void // return
   let _1: Io // param 1 io
@@ -38796,7 +39241,7 @@ body m.UseMut generics=1 params=1 {
   bb0:
     return normal
 }
-== reference.md, ok block 159
+== reference.md, ok block 162
 body m.Main generics=0 params=1 {
   let _0: WriteError!void // return
   let _1: &System // param 1 sys
@@ -38937,7 +39382,7 @@ body m.UseMut generics=1 params=1 {
   bb0:
     return normal
 }
-== reference.md, ok block 160
+== reference.md, ok block 163
 body m.Use generics=1 params=1 {
   let _0: void // return
   let _1: &$0 // param 1 x
@@ -38950,7 +39395,7 @@ body m.UseMut generics=1 params=1 {
   bb0:
     return normal
 }
-== reference.md, ok block 161
+== reference.md, ok block 164
 body m.Main generics=0 params=1 {
   let _0: WriteError!void // return
   let _1: &System // param 1 sys
@@ -39056,7 +39501,7 @@ body m.UseMut generics=1 params=1 {
   bb0:
     return normal
 }
-== reference.md, ok block 162
+== reference.md, ok block 165
 body m.Enter generics=0 params=2 {
   let _0: void // return
   let _1: Io // param 1 io
@@ -39256,7 +39701,7 @@ body m.UseMut generics=1 params=1 {
   bb0:
     return normal
 }
-== reference.md, ok block 163
+== reference.md, ok block 166
 body m.Deep generics=0 params=1 {
   let _0: int // return
   let _1: int // param 1 n
@@ -39406,7 +39851,7 @@ body m.UseMut generics=1 params=1 {
   bb0:
     return normal
 }
-== reference.md, ok block 164
+== reference.md, ok block 167
 body m.Get generics=0 params=3 {
   let _0: void // return
   let _1: []int // param 1 xs
@@ -39495,7 +39940,7 @@ body m.UseMut generics=1 params=1 {
   bb0:
     return normal
 }
-== reference.md, ok block 165
+== reference.md, ok block 168
 body m.Kind generics=0 params=1 {
   let _0: str // return
   let _1: NotFound|Other // param 1 e
@@ -39542,7 +39987,7 @@ body m.Width generics=0 params=1 {
     scope_end _2
     return normal
 }
-== reference.md, ok block 166
+== reference.md, ok block 169
 body m.MkEntry generics=0 params=0 {
   let _0: never // return
   let _1: int // var n
@@ -39596,7 +40041,7 @@ body m.UseMut generics=1 params=1 {
   bb0:
     return normal
 }
-== reference.md, ok block 167
+== reference.md, ok block 170
 body m.Clear generics=0 params=2 {
   let _0: void // return
   let _1: *int // param 1 p
@@ -39754,7 +40199,7 @@ body m.UseMut generics=1 params=1 {
   bb0:
     return normal
 }
-== reference.md, ok block 168
+== reference.md, ok block 171
 body m.Main generics=0 params=1 {
   let _0: WriteError!void // return
   let _1: &System // param 1 sys
@@ -39847,7 +40292,7 @@ body m.UseMut generics=1 params=1 {
   bb0:
     return normal
 }
-== reference.md, ok block 169
+== reference.md, ok block 172
 body m.Check generics=0 params=0 {
   let _0: bool // return
   let _1: *u8 // temp
@@ -39911,7 +40356,7 @@ body m.UseMut generics=1 params=1 {
   bb0:
     return normal
 }
-== reference.md, ok block 170
+== reference.md, ok block 173
 body m.Main generics=0 params=1 {
   let _0: WriteError!void // return
   let _1: &System // param 1 sys
@@ -40008,7 +40453,7 @@ body m.UseMut generics=1 params=1 {
   bb0:
     return normal
 }
-== reference.md, ok block 171
+== reference.md, ok block 174
 body m.Main generics=0 params=1 {
   let _0: WriteError!void // return
   let _1: &System // param 1 sys
@@ -40056,7 +40501,7 @@ body m.UseMut generics=1 params=1 {
   bb0:
     return normal
 }
-== reference.md, ok block 172
+== reference.md, ok block 175
 body m.Main generics=0 params=1 {
   let _0: WriteError!void // return
   let _1: &System // param 1 sys
@@ -40109,7 +40554,7 @@ body m.UseMut generics=1 params=1 {
   bb0:
     return normal
 }
-== reference.md, ok block 173
+== reference.md, ok block 176
 body m.SharedLoad generics=0 params=1 {
   let _0: u32 // return
   let _1: *u32 // param 1 p
@@ -40136,7 +40581,7 @@ body m.UseMut generics=1 params=1 {
   bb0:
     return normal
 }
-== reference.md, ok block 174
+== reference.md, ok block 177
 body m.Main generics=0 params=1 {
   let _0: WriteError!void // return
   let _1: &System // param 1 sys
@@ -40296,7 +40741,7 @@ body m.UseMut generics=1 params=1 {
   bb0:
     return normal
 }
-== reference.md, ok block 175
+== reference.md, ok block 178
 body m.Add generics=0 params=2 {
   let _0: u64 // return
   let _1: u64 // param 1 a
@@ -40386,7 +40831,7 @@ body m.UseMut generics=1 params=1 {
   bb0:
     return normal
 }
-== reference.md, ok block 176
+== reference.md, ok block 179
 body m.Forms generics=0 params=3 {
   let _0: u64 // return
   let _1: u64 // param 1 a
@@ -40441,7 +40886,7 @@ body m.UseMut generics=1 params=1 {
   bb0:
     return normal
 }
-== reference.md, ok block 177
+== reference.md, ok block 180
 body m.KernelMain generics=0 params=0 {
   let _0: never // return
   bb0:
@@ -40471,7 +40916,7 @@ body m.UseMut generics=1 params=1 {
   bb0:
     return normal
 }
-== reference.md, ok block 178
+== reference.md, ok block 181
 body m.Boot generics=0 params=0 {
   let _0: [2]u32 // return
   let _1: [2]u32 // temp
@@ -40556,7 +41001,7 @@ body m.UseMut generics=1 params=1 {
   bb0:
     return normal
 }
-== reference.md, ok block 179
+== reference.md, ok block 182
 body m.ApicVersion generics=0 params=0 {
   let _0: u32 // return
   let _1: Reg[u32] // temp
@@ -40619,7 +41064,7 @@ body m.UseMut generics=1 params=1 {
   bb0:
     return normal
 }
-== reference.md, ok block 180
+== reference.md, ok block 183
 body m#test("len") generics=0 params=0 {
   let _0: void // return
   let _1: Span // temp
@@ -40796,7 +41241,7 @@ body m.UseMut generics=1 params=1 {
   bb0:
     return normal
 }
-== reference.md, ok block 181
+== reference.md, ok block 184
 body m.Main generics=0 params=1 {
   let _0: WriteError!void // return
   let _1: &System // param 1 sys
@@ -40904,7 +41349,7 @@ body m.UseMut generics=1 params=1 {
   bb0:
     return normal
 }
-== reference.md, ok block 182
+== reference.md, ok block 185
 body m.Abs generics=0 params=1 {
   let _0: int // return
   let _1: int // param 1 n
@@ -41037,7 +41482,7 @@ body m.UseMut generics=1 params=1 {
   bb0:
     return normal
 }
-== reference.md, ok block 183
+== reference.md, ok block 186
 body m.Main generics=0 params=1 {
   let _0: WriteError!void // return
   let _1: &System // param 1 sys
@@ -41146,7 +41591,7 @@ body m.UseMut generics=1 params=1 {
   bb0:
     return normal
 }
-== reference.md, ok block 184
+== reference.md, ok block 187
 body m#test("clamp above") generics=0 params=0 {
   let _0: void // return
   let _1: int // temp
@@ -41269,7 +41714,7 @@ body m.UseMut generics=1 params=1 {
   bb0:
     return normal
 }
-== reference.md, ok block 185
+== reference.md, ok block 188
 body m.SafeDiv generics=0 params=2 {
   let _0: i32 // return
   let _1: i32 // param 1 a
@@ -41358,7 +41803,7 @@ body m.UseMut generics=1 params=1 {
   bb0:
     return normal
 }
-== reference.md, ok block 186
+== reference.md, ok block 189
 body m.Sum generics=0 params=1 {
   let _0: int // return
   let _1: []int // param 1 xs
@@ -41405,7 +41850,7 @@ body m.UseMut generics=1 params=1 {
   bb0:
     return normal
 }
-== reference.md, ok block 187
+== reference.md, ok block 190
 body m.Area generics=0 params=1 {
   let _0: int // return
   let _1: &Rect // param 1 r
@@ -41653,7 +42098,7 @@ body m.UseMut generics=1 params=1 {
   bb0:
     return normal
 }
-== reference.md, ok block 188
+== reference.md, ok block 191
 body m.Main generics=0 params=1 {
   let _0: OutOfMemory|WriteError!void // return
   let _1: &System // param 1 sys
@@ -41746,7 +42191,7 @@ body m.UseMut generics=1 params=1 {
   bb0:
     return normal
 }
-== reference.md, ok block 189
+== reference.md, ok block 192
 body m#impl(m.Shape for m.Square):Area generics=0 params=1 {
   let _0: int // return
   let _1: &Square // param 1 self
@@ -42233,7 +42678,7 @@ body m.UseMut generics=1 params=1 {
   bb0:
     return normal
 }
-== reference.md, ok block 191
+== reference.md, ok block 194
 body m#impl(std.core.Format for m.Empty):Format generics=0 params=2 {
   let _0: WriteError!void // return
   let _1: &Empty // param 1 self

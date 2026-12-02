@@ -110,6 +110,12 @@ type Result struct {
 	// HasLocalEscape reports whether InferBoundary observed any LOCAL origin in
 	// a return or externally visible write row.
 	HasLocalEscape bool
+	// Coarsened reports that InferBoundary's summary went over the row
+	// budget and was merged to one return row and one write row per
+	// parameter. A coarse summary may lose rows a finer input would not,
+	// so callers solving a fixpoint over summaries cannot treat the step
+	// as monotone.
+	Coarsened bool
 }
 
 // Facts is what eval, codegen and the driver read from a checked body. It

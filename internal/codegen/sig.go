@@ -481,9 +481,9 @@ func abiSlotEqual(a, b abi.Slot) bool {
 // valueFns is the set of Funcs whose address some pack's IR takes: every
 // function a const reloc, an RvFnRef or an asm sym operand of any pack
 // names (walkPackConsts, the walk PackFacts keys a pack's relocs by).
-// mono marks most of them AddrTaken, but not all: a section const or var
-// is emitted whether or not a body reads it, and an IoTable entry no body
-// reads waits in mono unmarked while a direct call brings its function in.
+// mono marks most of them AddrTaken (a section const's or var's functions
+// too, as roots), but not all: an IoTable entry no body reads waits in mono
+// unmarked while a direct call brings its function in.
 // Memoized under idxMu while Funcs keeps its length.
 func (g *packGen) valueFns() map[int]bool {
 	u := g.u

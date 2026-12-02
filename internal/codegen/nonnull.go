@@ -5,7 +5,7 @@
 // return some(v.value) } }; return none` lost its loop exit, because
 // `.Or("")` on the none result reached the poison load.
 //
-// What: constInit (a const's initializer), nonnullBytes, the nnWalk over a
+// What: constInit and constInitWith (a const's initializer), nonnullBytes, the nnWalk over a
 // layout's nonnull words, and holdsNonnull.
 //
 // How: every nonnull word of a constant that is zero with no relocation is
@@ -22,16 +22,22 @@ import (
 	"mk/internal/types"
 )
 
-// constInit is the initializer of const value cv (a private const or a var
-// global's value): byte runs and relocated pointers, packed, with every
-// nonnull word checked by nonnullBytes.
+// constInit is the initializer of const value cv (a private const or a
+// section const's value): byte runs and relocated pointers, packed, with
+// every nonnull word checked by nonnullBytes.
 func (g *packGen) constInit(cv *types.ConstValue) llvm.Value {
+	return g.constInitWith(cv, func(_ int, rl types.Reloc) llvm.Value { return g.relocValue(rl) })
+}
+
+// constInitWith is constInit with the pointer of cv's i-th relocation rl
+// given by reloc (a var global's value points some at copies, vardata.go).
+func (g *packGen) constInitWith(cv *types.ConstValue, reloc func(i int, rl types.Reloc) llvm.Value) llvm.Value {
 	m := g.m
 	b := g.nonnullBytes(cv)
 	var vals []llvm.Value
 	at := uint32(0)
 	io := g.isIoTable(cv.Type)
-	for _, rl := range cv.Relocs {
+	for i, rl := range cv.Relocs {
 		if rl.Offset > at {
 			vals = append(vals, m.Bytes(b[at:rl.Offset]))
 		}
@@ -40,7 +46,7 @@ func (g *packGen) constInit(cv *types.ConstValue) llvm.Value {
 			at = rl.Offset + 8
 			continue
 		}
-		vals = append(vals, g.relocValue(rl))
+		vals = append(vals, reloc(i, rl))
 		at = rl.Offset + 8
 	}
 	if int(at) < len(b) {
