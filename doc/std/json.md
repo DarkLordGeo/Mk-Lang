@@ -14,6 +14,7 @@ import std.json
 - [The main pieces](#the-main-pieces)
 - [Parsing](#parsing)
 - [Values](#values)
+- [The WTF-8 mode](#the-wtf-8-mode)
 - [Typed JSON with the codec](#typed-json-with-the-codec)
 - [Field and variant directives](#field-and-variant-directives)
 - [Errors](#errors)
@@ -31,6 +32,7 @@ import std.json
 | Write a `Value` as JSON | `{v}` in a `Print`, or `Value.Format` |
 | Read and write your own type | `gen json.Codec(T)`, then `T.FromJson` and `T.FormatJson` |
 | Encode any codec type from generic code | the `Json` interface |
+| Keep lone surrogates, as ECMAScript's `JSON.parse` does | `ParseWtf8`, which returns a `Wtf8Value`; `WriteWtf8` for one string |
 
 ## Parsing
 
@@ -38,7 +40,7 @@ import std.json
 
 - Numbers keep their text, so `Parse` never rounds. Read one with `Int` or `Float` when you need it.
 - A string without an escape is a view of `text`, not a copy. The signature says so with `text: str into a`: the text must live as long as the arena.
-- A string with an escape is decoded into `a`. An escape that decodes to a lone surrogate (`"\ud800"`) is `Syntax`. `text` is a `str`, so it is UTF-8 already and the error set has no `Utf8Error`.
+- A string with an escape is decoded into `a`. An escape that decodes to a lone surrogate (`"\ud800"`) is `Syntax`; [the WTF-8 mode](#the-wtf-8-mode) keeps it. `text` is a `str`, so it is UTF-8 already and the error set has no `Utf8Error`.
 - Nesting deeper than 512 arrays and objects fails with `Depth`.
 - Duplicate member names are kept in the `Value`; `Get` and the codec take the last one.
 
@@ -61,6 +63,46 @@ A `Value` is one of six variants:
 - `Str` is a `Text`'s string. `Int` is a `Number` whose text is an integer that fits `i64`, so `"1.0"` and `"1e2"` give `none`. `Float` is a `Number` as the nearest `f64`, `none` past `f64`'s range. Each gives `none` for any other variant.
 - `Value` has no `Bool` method, since the variant owns the name: read one with a `match` on `.Bool(b)`.
 - A `Value` formats as compact JSON, so `{v}` in a `Print` writes it. It fails with `WriteError` on a `Number` whose text is not a JSON number, which only a `Value` you built by hand can hold.
+
+## The WTF-8 mode
+
+ECMAScript's `JSON.parse` keeps a `\u` escape of a lone surrogate (U+D800 to U+DFFF) as a code unit of its string, and its `JSON.stringify` writes one back as `\uXXXX`. A `str` cannot hold a lone surrogate, so `Parse` refuses one. `ParseWtf8(a, text)` is the mode that keeps it: it returns a `Wtf8Value`, a `Value` whose strings and keys are [`wtf8.Wtf8`](text.md#wtf-8-and-lone-surrogates) views.
+
+- A high surrogate escape right before a low one (`"\ud83d\ude00"`) is one scalar, as in `Parse`. Any other surrogate escape is kept, in WTF-8: `"\ud800"`, `"\udc00"`, a low before a high, a high before a letter.
+- The grammar, the depth limit and the errors are `Parse`'s, and a text `Parse` accepts gives the same strings. The escape after a lone high surrogate is checked on its own, so `"\ud800\uZZZZ"` is `Syntax` at the second backslash.
+- `Get`, `Int`, `Float` and `Str` work as `Value`'s. `Get` takes a `str` key, so a key that holds a lone surrogate is found by walking the members. `Str` returns the `Wtf8`; its own `Str` gives a `str` when the string holds no lone surrogate.
+- A `Wtf8Value` formats as compact JSON, each lone surrogate written as `\u` and four lower-case hex digits, so the output is UTF-8 and parses back to the same strings. `WriteWtf8(w, s)` writes one `Wtf8` string the same way.
+- The codec reads and writes `Value` alone: it stays strict.
+
+```mk
+// verdict: ok
+import std.json
+
+export Main(sys: &System): json.Error|WriteError!void {
+    text := "{\"lone\": \"\\ud800x\", \"pair\": \"\\ud83d\\ude00\"}"
+
+    // Parse refuses the lone surrogate escape at its backslash.
+    _ = json.Parse(sys.arena, text) else e {
+        try sys.Print("Parse: {e}\n", (e))
+    }
+
+    // ParseWtf8 keeps it: the string is WTF-8, 4 bytes, and not a str.
+    v := try json.ParseWtf8(sys.arena, text)
+    lone := v.Get("lone") else { return }
+    s := lone.Str() else { return }
+    try sys.Print("lone: {n} bytes, a str: {u}\n", (n: s.Len(), u: s.Str().IsSome()))
+
+    // Format writes the lone surrogate back as an escape, the pair as its scalar.
+    try sys.Print("{v}\n", (v: &v))
+}
+```
+
+```text
+$ mk run wtf8.mk
+Parse: Syntax(offset: 10)
+lone: 4 bytes, a str: false
+{"lone":"\ud800x","pair":"😀"}
+```
 
 ## Typed JSON with the codec
 
@@ -105,7 +147,7 @@ An enum variant may also carry `/// json: "custom-tag"` on the `///` lines direc
 
 ## Errors
 
-`json.Error` is every way `Parse` and `FromJson` fail:
+`json.Error` is every way `Parse`, `ParseWtf8` and `FromJson` fail:
 
 | Member | Meaning |
 |---|---|
@@ -118,7 +160,7 @@ An enum variant may also carry `/// json: "custom-tag"` on the `///` lines direc
 
 ## Memory and cost
 
-`Parse` is O(n) in the text. It allocates the lists of arrays and objects and the decoded copy of each escaped string in `a`, and nothing for a string without an escape. `Get` scans an object's members from the end, O(members); `Int` and `Float` read the number's text. `FormatJson` and `Value.Format` allocate nothing. The codec runs when the program builds; the written `FromJson` allocates in its arena.
+`Parse` and `ParseWtf8` are O(n) in the text. Each allocates the lists of arrays and objects and the decoded copy of each escaped string in `a`, and nothing for a string without an escape. `Get` scans an object's members from the end, O(members); `Int` and `Float` read the number's text. `FormatJson`, `Value.Format`, `Wtf8Value.Format` and `WriteWtf8` allocate nothing. The codec runs when the program builds; the written `FromJson` allocates in its arena.
 
 `Parse` and `FromJson` take no `Io` and are never cancelled. `FormatJson` and `Value.Format` write through their `Writer`: a cancel or a write failure is `WriteError`, and the writer may then hold part of the JSON.
 
@@ -354,9 +396,10 @@ opening bracket of the 513th.
 export open type Error = Syntax | Mismatch | Depth | OutOfMemory
 ```
 
-Every way Parse and FromJson fail. Parse takes a str, which is valid
-UTF-8, and refuses an escape that decodes to a lone surrogate with
-Syntax at the escape, so the set has no Utf8Error.
+Every way Parse, ParseWtf8 and FromJson fail. Parse and ParseWtf8 take a
+str, which is valid UTF-8, so the set has no Utf8Error; Parse refuses an
+escape that decodes to a lone surrogate with Syntax at the escape, and
+ParseWtf8 keeps it.
 
 ### `Json`
 
@@ -415,6 +458,28 @@ larger, so on a task's default stack a dev build reaches the stack limit
 (measured in a dev-built server on x86-64 Windows: 400 levels parse, a
 512-deep body panics).
 Parse untrusted text in a release build, or bound its depth first.
+
+### `ParseWtf8`
+
+```
+export ParseWtf8(a: &Arena, text: str into a): Error!Wtf8Value from a, text
+```
+
+- Flows: The result borrows from a and text.
+- Errors: Error (OutOfMemory, Depth(offset: int), Mismatch(offset: int), Syntax(offset: int))
+
+Parses RFC 8259 text into a Wtf8Value in a, the WTF-8 mode of Parse: a
+\u escape of a surrogate that is not the high half of a high-low pair of
+escapes is kept as that lone surrogate, in WTF-8, as ECMAScript's
+JSON.parse keeps it. Everything else is Parse's: the same grammar, Syntax
+at the first byte that cannot continue the text, Depth past 512 levels
+of nesting, OutOfMemory from a, and a string without an escape a view of
+text. A text Parse accepts parses to the same strings here. O(text);
+allocates the List buffers of arrays and objects and the decoded copy of
+each escaped string in a.
+
+Each level of nesting is a recursive call, as in Parse: parse untrusted
+text in a release build, or bound its depth first.
 
 ### `Syntax`
 
@@ -488,5 +553,97 @@ export Value.Str(&self): ?str
 
 Str is a Text's string, a view of the parsed text or of the arena; none
 for any other variant. O(1); allocates nothing.
+
+### `WriteWtf8`
+
+```
+export WriteWtf8(w: mut Writer, s: wtf8.Wtf8): WriteError!void
+```
+
+- Errors: WriteError
+
+WriteWtf8 writes s as a JSON string, quotes included: each lone
+surrogate as \u and four lower-case hex digits, '"' and '\' with a
+backslash, the control characters below 0x20 as \b \f \n \r \t or
+\u00XX, and everything else as is, so the output is UTF-8. O(s.Len());
+allocates nothing.
+
+### `Wtf8Member`
+
+```
+export struct Wtf8Member
+```
+
+One member of a Wtf8Value Object: its key and its value.
+
+Fields:
+
+- `key: wtf8.Wtf8`: The member's key; it may hold lone surrogates.
+- `value: Wtf8Value`: The member's value.
+
+### `Wtf8Value`
+
+```
+export enum Wtf8Value
+```
+
+A JSON value parsed in the WTF-8 mode, a tree in the caller's arena: as
+Value, but a string or a key is a Wtf8 view, which may hold lone
+surrogates. A Wtf8Value formats as compact JSON with each lone surrogate
+written as a \uXXXX escape; a Number whose text is not a JSON number
+fails with WriteError.
+
+Variants:
+
+- `Null`: null.
+- `Bool(b: bool)`: true or false.
+- `Number(text: str)`: A number, kept as its text.
+- `Text(s: wtf8.Wtf8)`: A string, its escapes decoded; it may hold lone surrogates.
+- `Array(items: List[Wtf8Value])`: An array of values.
+- `Object(members: List[Wtf8Member])`: An object's members.
+
+### `Wtf8Value.Float`
+
+```
+export Wtf8Value.Float(&self): ?f64
+```
+
+Float is a Number's value as the nearest f64, as Value.Float. None for
+any other variant. O(text); allocates nothing.
+
+### `Wtf8Value.Get`
+
+```
+export Wtf8Value.Get(&self, key: str): ?&Wtf8Value
+```
+
+- Flows: The result borrows from self.
+
+Get is the value of the last member whose key is key, when self is an
+Object; none when there is no such member or self is not an Object. A
+key holding a lone surrogate is no str, so only a walk of the members
+finds it. O(members), a scan from the end; allocates nothing.
+
+### `Wtf8Value.Int`
+
+```
+export Wtf8Value.Int(&self): ?i64
+```
+
+Int is a Number whose text is an integer (no fraction or exponent) that
+fits i64, as Value.Int. None for any other variant. O(text); allocates
+nothing.
+
+### `Wtf8Value.Str`
+
+```
+export Wtf8Value.Str(&self): ?wtf8.Wtf8
+```
+
+- Flows: The result borrows from self.
+
+Str is a Text's string, a view of the parsed text or of the arena; none
+for any other variant. Wtf8.Str gives it as a str when it holds no lone
+surrogate. O(1); allocates nothing.
 
 <!-- api:end -->
