@@ -21,7 +21,7 @@
 // set and functions whose every TermTailCall stays inside the set (either
 // direct to another member or a pure-tail load from an eligible table). Each
 // member gets a preserve_nonecc body <sym>$pnone lowered under abi.LowerTail
-// (with probe-stack dropped only on small leaf frames) while its original symbol
+// (with probe-stack stripped on small static frames) while its original symbol
 // <sym> stays a C ABI wrapper that calls <sym>$pnone once, so ordinary calls
 // and entry dispatches through the C ABI table work unchanged while every inner
 // `become` dispatches through a private companion table <table_sym>$pnone via
@@ -237,8 +237,8 @@ func pnonePackFacts(ag *packGen, p int, h *source.Hasher) {
 // body: a concrete, non-extern, non-naked, non-variadic, non-section,
 // non-runtime-hook, non-constant-time Mk function whose lowered tail signature
 // (abi.LowerTail) on this target has no byval parameter (byval functions belong
-// to tailbody.go) and, on x86_64, uses at most pnoneX64MaxGPRegs GP argument
-// register slots (10, or 11 on Windows).
+// to tailbody.go) and, on non-Windows x86_64, uses at most 11 GP argument
+// register slots when stack probes are stripped (else 10).
 func (g *packGen) pnoneFuncEligible(fi int) bool {
 	if fi < 0 || fi >= len(g.u.Funcs) {
 		return false
@@ -267,19 +267,21 @@ func (g *packGen) pnoneFuncEligible(fi int) bool {
 			return false
 		}
 	}
-	// rax (Win64's __chkstk size, System V's indirect musttail target) and,
-	// off Windows, r11 (the inline stack probe's scratch) never carry an
-	// argument: see pnoneX64MaxGPRegs.
-	if g.cfg.Target.Arch == types.ArchX64 && pnoneX64SysVGPRegs(as) > pnoneX64MaxGPRegs(g.cfg.Target.OS) {
+	// On non-Windows x86_64, preserve_nonecc assigns up to 12 GP argument
+	// registers (r12..r15, rdi, rsi, rdx, rcx, r8, r9, r11, rax). Inline-asm
+	// stack probing hardcodes r11 without saving it, so clones keeping
+	// probe-stack cap at 10 GP slots; small static-frame clones (< 4096 bytes)
+	// strip probe-stack and unlock r11 (11 GP slots), while keeping rax free
+	// (< 12 GP slots) avoids LLVM 21 GR64_TC register-allocator exhaustion.
+	if g.cfg.Target.Arch == types.ArchX64 && g.cfg.Target.OS != types.OSWindows && pnoneX64SysVGPRegs(as) > g.pnoneX64SysVMaxGPRegs(fi) {
 		return false
 	}
 	return true
 }
 
 // pnoneX64SysVGPRegs counts the 64-bit general-purpose argument register slots
-// occupied by lowered signature as on x86_64 (including a hidden sret pointer
-// and two slots per 128-bit integer); preserve_nonecc assigns them alike on
-// System V and Win64.
+// occupied by lowered signature as on non-Windows x86_64 (including a hidden
+// sret pointer and two slots per 128-bit integer).
 func pnoneX64SysVGPRegs(as abi.Sig) int {
 	n := 0
 	if as.Ret.Kind == abi.Indirect {

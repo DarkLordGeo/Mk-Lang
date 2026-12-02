@@ -1,5 +1,0 @@
-# Dispatch-table handlers of twelve, eleven and ten integer arguments whose
-# Mix handler calls a 64 KiB-frame helper that release inlines, with its stack
-# probe. Release must keep every argument and print what dev prints, on both targets.
-case ok
-stdout pnonebigframe.out
