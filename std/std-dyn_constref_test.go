@@ -3,16 +3,20 @@
 // and at run time, and judged as T by the read-only rule (E1002).
 //
 // What: TestSTDDYN_ConstSharedRefKeepsType (built and run in dev, release
-// and on the native backend) and TestSTDDYN_ConstSharedRefJudgedAsType.
+// and on the native backend), TestSTDDYN_ConstSharedRefAcrossModules and
+// TestSTDDYN_ConstSharedRefJudgedAsType.
 //
-// How: consts erase a u64, a field inside arena memory, arena memory, a zero-size
-// value, a SharedRef by value in a struct and a gen dyn.OfShared object, and
-// the program prints what Get gives back; then consts that erase a value
-// holding an atomic must each be E1002 at their name.
+// How: consts erase a u64, a field inside arena memory, arena memory, a
+// zero-size value, a SharedRef by value in a struct and a gen dyn.OfShared
+// object, and the program prints what Get gives back, also for another
+// module's const and a var global; then consts that erase a value holding an
+// atomic must each be E1002 at their name.
 
 package std
 
 import (
+	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -192,5 +196,62 @@ func TestSTDDYN_ConstSharedRefJudgedAsType(t *testing.T) {
 				t.Errorf("want one E1002 at line %s, got %q\n%s", line, got, out)
 			}
 		})
+	}
+}
+
+// constRefLib is a module whose exported const erases another.
+const constRefLib = `import std.dyn
+
+export const Big: u64 = 0x0102030405060708
+
+export const R: dyn.SharedRef = dyn.SharedRef.Of(&Big)
+`
+
+// constRefApp reads constRefLib's SharedRef into its own const, at compile
+// time, and through a var global's SharedRef; tail varies the module so a
+// second build reuses lib from the cache.
+func constRefApp(tail string) string {
+	return `import std.dyn
+import lib
+
+const R2: dyn.SharedRef = lib.R
+const Back: u64 = *lib.R.Get[u64]()
+
+var G: dyn.SharedRef = dyn.SharedRef.Of(&lib.Big)
+
+export Main(sys: &System): WriteError!void {
+    r := R2
+    g := G
+    x := *r.Get[u64]()
+    gx := *g.Get[u64]()
+    try sys.Print("{x} {Back} {gx}\n", (x, Back, gx))
+}
+` + tail
+}
+
+// TestSTDDYN_ConstSharedRefAcrossModules: a SharedRef const of another
+// module, copied into a const and read at compile time, and a var global's
+// SharedRef, give back the whole u64, cold and from a warm cache.
+func TestSTDDYN_ConstSharedRefAcrossModules(t *testing.T) {
+	t.Parallel()
+	big := strconv.FormatUint(0x0102030405060708, 10)
+	want := big + " " + big + " " + big + "\n"
+	r := newDynRoot(t, nil)
+	r.write(t, "pkg.mk", strings.Replace(dynPkg, `root: "app"`, `root: "."`, 1))
+	r.write(t, "lib/lib.mk", constRefLib)
+	exe := filepath.Join(r.dir, "app-out")
+	if runtime.GOOS == "windows" {
+		exe += ".exe"
+	}
+	for i, tail := range []string{"", "\nconst Unused: int = 1\n"} {
+		r.write(t, "main.mk", constRefApp(tail))
+		out, status := r.mk(t, "build", "-o", exe, ".")
+		if status != 0 && strings.Contains(out, "no usable LLVM") {
+			t.Skipf("needs the LLVM toolchain: %s", out)
+		}
+		if status != 0 {
+			t.Fatalf("mk build %d: exit %d\n%s", i, status, out)
+		}
+		wantRun(t, runNative(t, exe, ""), 0, want)
 	}
 }

@@ -168,8 +168,9 @@ func (e *typeKeyEnc) constValue(id types.ConstID) {
 }
 
 // keyOf runs Key[T](): the type key of the call's one type argument, which
-// mono substituted (an instance body), as a u64.
+// mono substituted (an instance body), as a u64, noted for the
+// serialization of a SharedRef made under it (noteKey).
 func keyOf(m *Machine, f *frame, t *mir.Terminator, fn types.FnRef) {
 	m.targ(f, fn, 0)
-	m.store(m.dest(f, t), typeKey(m.tab(), fn.Args[0].Type))
+	m.store(m.dest(f, t), m.noteKey(fn.Args[0].Type))
 }
