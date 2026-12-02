@@ -492,8 +492,8 @@ class R
 file internal/borrow/subplace.go
 anchor \treturn c.optionalPayload(pi.typ()) == c.optionalPayload(base)\n
 replace \treturn true\n
-note a loan of the whole split local is read at the path's level although the reference points inside it (&ro.inner, a result held from Sub(&o) or o.SubM()): at the call site Get's B(1, [0]) names o.a, not o.inner.r, and in the body si.r reads o's field 0
-witness fieldbehind-subplace-local.mk fieldbehind-subplace-store.mk fieldbehind-subplace-read.mk
+note a loan of the whole split local is read at the path's level although the reference points inside it (&ro.inner, a result held from Sub(&o) or o.SubM()): at the call site Get's B(1, [0]) names o.a, not o.inner.r, and in the body si.r reads o's field 0; so is a loan of a split ?Outer local through a reference into its payload's sub-struct (&o.inner of a some(o) arm), and ri.r and Get(&o.inner) read mo's field 0
+witness fieldbehind-subplace-local.mk fieldbehind-subplace-store.mk fieldbehind-subplace-read.mk fieldbehind-subplace-payload.mk
 end
 
 mutant M-FBP-param-base
@@ -512,8 +512,8 @@ class R
 file internal/borrow/subplace.go
 anchor \t\tif pr := c.paramReferent(lo.param); pr != types.NoType && c.optionalPayload(pr) != base {\n
 replace \t\tif pr := c.paramReferent(lo.param); false && pr != types.NoType && c.optionalPayload(pr) != base {\n
-note a body read through a reference into its parameter's sub-struct (&q.inner, Sub(q), self.inner, a reference kept in a local struct) tags q's inner loan with the path read from Inner, so ri.r becomes q's field 0 (q.a) and the result leaves out what q.inner holds
-witness fieldbehind-subplace-body.mk
+note a body read through a reference into its parameter's sub-struct (&q.inner, Sub(q), self.inner, a reference kept in a local struct) tags q's inner loan with the path read from Inner, so ri.r becomes q's field 0 (q.a) and the result leaves out what q.inner holds; so does &o.inner of a some(o) arm through a &?Outer parameter
+witness fieldbehind-subplace-body.mk fieldbehind-subplace-payload-param.mk
 end
 
 mutant M-FBP-whole-exact
@@ -534,6 +534,26 @@ anchor \t\tif pr := c.paramReferent(lo.param); pr != types.NoType && c.optionalP
 replace \t\tif pr := c.paramReferent(lo.param); pr != types.NoType {\n
 note a precision row: a body read through a reference to its parameter's whole referent (a forwarded q, Self(q), self.SelfM(), a reference kept in a local struct) leaves q's inner loan untagged, so the result is B(1, *) and holds what o.inner holds
 witness fieldbehind-subplace-body-ok.mk
+end
+
+mutant M-FBP-payload-place
+rule R11
+class P
+file internal/borrow/subplace.go
+anchor \treturn c.optionalPayload(pi.typ()) == c.optionalPayload(base)\n
+replace \treturn pi.typ() == base\n
+note a precision row: a reference to the payload of a split ?H local (a some(h) arm of a match on &mh) is read whole, since ?H is not H: h.a in the body and A(h) at a call site hold what mh's field b holds, the loan on y, and y may not end first
+witness fieldbehind-subplace-payload-ok.mk
+end
+
+mutant M-FBP-payload-tag
+rule R11
+class P
+file internal/borrow/subplace.go
+anchor \t\tif pr := c.paramReferent(lo.param); pr != types.NoType && c.optionalPayload(pr) != base {\n
+replace \t\tif pr := c.paramReferent(lo.param); pr != types.NoType && pr != base {\n
+note a precision row: a body read through a reference to the payload of its &?H parameter (ReadA's some(h) arm) leaves q's inner loan untagged, since ?H is not H, so ReadA's result is B(1, *) and holds the loan on y that mh's field b holds
+witness fieldbehind-subplace-payload-ok.mk
 end
 
 mutant M-FBP-alloc-keep
