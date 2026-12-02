@@ -91,6 +91,10 @@ import (
 //     in three, in a function of its own.
 //   - 16: S88's Gy and Gb (soundholes.go) carry `export` so private flow
 //     inference leaves their public-boundary E0608/E0602 contracts intact.
+//
+// Profile gen (S90 to S93, soundgen_forms.go) is new at version 16: no
+// other profile draws its shapes, so every other profile's text is version
+// 16's.
 const GenVersion = 16
 
 // Profile selects the shapes a program may use.
@@ -108,10 +112,11 @@ const (
 	ProfileReject7                // reject with the S55 to S69 shapes (the rejection sample on that language)
 	ProfileFields                 // field-level loan sets: m7 with the per-field stratum (soundfields.go)
 	ProfileRejectF                // reject7 with the per-field stratum (the rejection sample with the stratum included)
+	ProfileGen                    // full's S01 to S43 with S90 to S93: module-private fn values, their composites and spawns, const SharedRefs (soundgen_forms.go)
 	nProfiles
 )
 
-var profileNames = [nProfiles]string{"full", "core", "tasks", "reject", "oracle", "lang", "vec", "m7", "reject7", "fields", "rejectf"}
+var profileNames = [nProfiles]string{"full", "core", "tasks", "reject", "oracle", "lang", "vec", "m7", "reject7", "fields", "rejectf", "gen"}
 
 // String is the profile's name as MK_SOUND_PROFILE spells it.
 func (p Profile) String() string {
@@ -320,6 +325,7 @@ type sgen struct {
 	capMisuse              bool // S47 wrote a types-group E0609 form
 	simd                   bool // a vec shape was written: import std.simd
 	mem                    bool // a pool shape was written: import std.mem
+	sharedRef              bool // S93 wrote a const SharedRef: import std.dyn
 	// armDepth is the value arms being written around the current draw
 	// (GenVersion 8): ref and ival write a value arm only below 2.
 	armDepth int
@@ -361,6 +367,9 @@ func generateSound(p Profile, seed uint64, twin bool) SoundProgram {
 	}
 	if g.mem {
 		out.WriteString("\nimport std.mem\n")
+	}
+	if g.sharedRef {
+		out.WriteString("\nimport std.dyn\n")
 	}
 	for i := range nItems {
 		if g.items[i] {
