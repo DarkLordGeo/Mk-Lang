@@ -30,7 +30,8 @@ type tclass uint8
 const (
 	// cVoid: size 0, nothing moves.
 	cVoid tclass = iota
-	// cInt: an integer, or the tag of a payload-free enum (unsigned).
+	// cInt: an integer, or the tag of a payload-free enum (signed when
+	// its declared tag type is).
 	cInt
 	cFloat
 	cBool
@@ -111,8 +112,15 @@ func (e *Evaluator) buildTinfo(t types.TypeID) *tinfo {
 			ti.class, ti.width = cPtr, 8
 		}
 	case types.KNamed:
-		if e.cfg.Items.Get(ty.Item).Kind == types.KindEnum && l.HasTag && payloadFree(l) {
+		if it := e.cfg.Items.Get(ty.Item); it.Kind == types.KindEnum && l.HasTag && payloadFree(l) {
 			ti.class, ti.width, ti.enum = cInt, int(l.Tag.Size), true
+			// A declared signed tag type (enum E: i8) makes the tag
+			// signed, as in native code: int(e) sign-extends it and
+			// Cast[E] tests the tag type's signed bounds. The
+			// discriminants stay the tag's bit patterns.
+			if d, ok := it.Decl.(*types.EnumDecl); ok && d.Tag != types.NoType {
+				ti.signed = tab.Get(d.Tag).Signed
+			}
 		}
 	}
 	if ti.class != cMem && ti.class != cVoid {
