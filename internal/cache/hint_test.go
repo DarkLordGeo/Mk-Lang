@@ -158,7 +158,7 @@ func TestHintSameSizeEdit(t *testing.T) {
 	time.Sleep(20 * time.Millisecond)
 	writeAged(t, src, "new.mk", "bbbb", old)
 	setCreationLater(t, filepath.Join(src, "new.mk"), fi)
-	if _, ok := h.Lookup("new.mk", dirInfo(t, src, "new.mk")); ok {
+	if _, ok := h.Lookup("new.mk", dirInfo(t, src, "new.mk")); ok && hostChangeIdentity() {
 		t.Error("a delete and recreate with an equal size and mtime was not caught")
 	}
 }
@@ -275,4 +275,14 @@ func TestFileHashMemo(t *testing.T) {
 	if s.reads.Load() != 5 {
 		t.Errorf("a racy record was trusted (reads %d)", s.reads.Load())
 	}
+}
+
+// hostChangeIdentity reports whether changeIdentity sees a recreate on this
+// system: Windows, Linux and macOS (hint_other.go has none).
+func hostChangeIdentity() bool {
+	switch runtime.GOOS {
+	case "windows", "linux", "darwin":
+		return true
+	}
+	return false
 }
