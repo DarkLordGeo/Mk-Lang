@@ -5,7 +5,8 @@
 //
 // What: contractForm (E0101 for `try` or a call taking Io in a requires,
 // ensures or invariant predicate), takesIo and holdsIo (a parameter whose
-// type holds an Io, however wrapped), predicateLocals, predicateParam,
+// type holds an Io, however wrapped), takesIoArgs (the same at a generic
+// call's instance), predicateLocals, predicateParam,
 // predicateLocal, predDeref and invariantField (how a predicate reads its
 // owner's names), onerrValues (E0807).
 //
@@ -43,6 +44,24 @@ func (u *unit) takesIo(s *types.Signature) bool {
 	seen := map[types.ItemID]bool{}
 	for _, p := range s.Params {
 		if u.holdsIo(p.Type, io, seen) {
+			return true
+		}
+	}
+	return false
+}
+
+// takesIoArgs reports whether a generic signature's instance at args has a
+// parameter whose type, with args put for the type parameters, holds an Io:
+// Ready[T](x: &T) called with an &Io, or a method of Holder[T] called on a
+// Holder[Io]. An argument no parameter carries is not looked at.
+func (u *unit) takesIoArgs(s *types.Signature, args []types.GenericArg) bool {
+	io := u.c.known.Io
+	if io == types.NoItem || len(args) == 0 {
+		return false
+	}
+	seen := map[types.ItemID]bool{}
+	for _, p := range s.Params {
+		if u.holdsIo(u.c.subst(p.Type, args, types.NoType), io, seen) {
 			return true
 		}
 	}

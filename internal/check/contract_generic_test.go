@@ -35,6 +35,7 @@ func TestContractIoGenericInstance(t *testing.T) {
 		{"a generic struct's method", ioPred(holder, "h: &Holder[Io]", "h.Ready()"), "E0101@10:11"},
 		{"a generic struct's method, namespace form", ioPred(holder, "h: &Holder[Io]", "Holder.Ready(h)"), "E0101@10:11"},
 		{"a generic struct's method over a struct", ioPred(ctx+holder, "h: &Holder[Ctx]", "h.Ready()"), "E0101@14:11"},
+		{"a generic type's argument, as for any callee", ioPred("struct Tag[T] {\n\tn: int\n}\n\nReady3[T](x: &Tag[T]): bool"+ready, "g: &Tag[Io]", "Ready3(g)"), "E0101@10:11"},
 		{"a generic method's own argument", ioPred("struct P {\n\tn: int\n}\n\nP.Ready[T](&self, x: &T): bool"+ready, "p: &P, io: &Io", "p.Ready(io)"), "E0101@10:11"},
 		{"an ensures", ready2 + "F(io: &Io, a: int): int\n\tensures Ready2(io)\n{\n\treturn a\n}\n", "E0101@6:10"},
 		{"an invariant", "struct Ctx {\n\tio: Io\n\tinvariant Ready2(self)\n}\n\n" + ready2, "E0101@3:12"},
@@ -42,7 +43,6 @@ func TestContractIoGenericInstance(t *testing.T) {
 		{"a plain argument", ioPred(ready2, "n: &int", "Ready2(n)"), ""},
 		{"a plain generic struct's method", ioPred(holder, "h: &Holder[int]", "h.Ready()"), ""},
 		{"Io as an argument no parameter carries", ioPred("Size[T](): bool"+ready, "io: &Io", "Size[Io]()"), ""},
-		{"Io in a phantom generic struct", ioPred("struct Tag[T] {\n\tn: int\n}\n\nReady3[T](x: &Tag[T]): bool"+ready, "g: &Tag[Io]", "Ready3(g)"), ""},
 	})
 }
 
@@ -171,7 +171,7 @@ func TestBoundMethodAmbiguousFacts(t *testing.T) {
 			t.Fatalf("%s: message %q", bounds, d.Message)
 		}
 		got := fact(d, "candidates")
-		if got != "[m/00.mk:1:11 m/00.mk:5:11]" && first == "" {
+		if strings.Count(got, "@") != 2 {
 			t.Fatalf("%s: candidates %s, want the two interfaces", bounds, got)
 		}
 		if first == "" {

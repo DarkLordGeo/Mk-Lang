@@ -6868,7 +6868,7 @@ export Main(sys: &System): WriteError!void {
 - An interface may take type parameters, `Source[T]`.
 - A method may have type parameters of its own, `Each[T: Format](&self, x: T)`, and `const` parameters.
 - A member without a receiver, `New(): Self`, is called on a concrete type, `Count.New()`. A type parameter is not a value, so `T.New()` is E0301.
-- An interface has no default method bodies (E0101), no associated types and no inheritance. To require two interfaces, bound by both: `T: Source[int] + Merge`.
+- An interface has no default method bodies (E0101), no associated types and no inheritance. To require two interfaces, bound by both: `T: Source[int] + Merge`. When two of the bounds declare a method of one name, `x.M()` on a value of `T` is E0206 (`ambiguous-member`) whatever the order of the bounds: rename one of the methods, or keep one of the bounds.
 
 An interface is a bound, never the type of a value. `&Shape` is E0301; take a type parameter `[T: Shape]`, or see [values of an interface](#values-of-an-interface-dynof):
 
@@ -10930,7 +10930,7 @@ A function of the struct's module that returns the struct, and a `mut self` meth
 
 ### What a contract may contain
 
-A contract is a `bool` expression with no side effects. It may read the parameters, `result` and the fields, and call functions that take no `Io`. A parameter takes an `Io` when its type holds one: `Io` itself, or a reference, optional, slice, array, error union or record over such a type, a struct or enum with such a field (a private one included), or a generic type with such an argument, as `Box[Io]`. A raw pointer is not followed.
+A contract is a `bool` expression with no side effects. It may read the parameters, `result` and the fields, and call functions that take no `Io`. A parameter takes an `Io` when its type holds one: `Io` itself, or a reference, optional, slice, array, error union or record over such a type, a struct or enum with such a field (a private one included), or a generic type with such an argument, as `Box[Io]`. A raw pointer is not followed. A generic function's or a generic type's method's parameters are judged at the call's type arguments: `Ready[T](x: &T)` called with an `&Io`, or a method of `Holder[T]` called on a `Holder[Io]`, takes an `Io`.
 
 | Not allowed in a contract | Error |
 |---|---|
