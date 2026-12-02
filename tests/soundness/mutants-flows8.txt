@@ -386,3 +386,25 @@ also-replace \t\t\t_ = id\n
 note E0608 for a read of an exact local stored as a value (an array element): the read is checked as an expression, and the walk at the end of the unit is the second net for it; without both the stored copy is called by its type, which declares no flow
 witness PFC-array-local.mk
 end
+
+# Inferred result rows: every field row covers every return exit.
+
+mutant M-A5-ret-whole-into-fields
+rule R9
+class R
+file internal/borrow/returnrows.go
+anchor \t\tif !c.inferSum.Returns[i].Whole {\n\t\t\tc.inferSum.Returns[i].Union(pair)\n
+replace \t\tif false && !c.inferSum.Returns[i].Whole {\n\t\t\tc.inferSum.Returns[i].Union(pair)\n
+note a whole return exit's origins reach the whole result row only, not the field rows an earlier split exit made; a caller reads a field's row in place of the whole one, so the field loses the loans the whole exit returns (`return *s`). RETW-whole-then-split.mk has its whole exit first, before any field row exists: M-A5-ret-seed-fields flips it
+witness RETW-split-then-whole.mk RETW-caller-block.mk RETW-field-access.mk RETW-match.mk RETW-record.mk RETW-optional.mk RETW-generic.mk RETW-method.mk
+end
+
+mutant M-A5-ret-seed-fields
+rule R9
+class R
+file internal/borrow/returnrows.go
+anchor \tif !c.fieldReturnRows() {\n
+replace \tif false && !c.fieldReturnRows() {\n
+note the field rows the first split exit makes do not start from what the whole exits before it return; a caller reads a field's row in place of the whole one and loses those loans. Only a whole exit before every split one needs the seed; the other RETW witnesses have their split exit first (M-A5-ret-whole-into-fields)
+witness RETW-whole-then-split.mk
+end
