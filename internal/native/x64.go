@@ -777,8 +777,9 @@ func (a *x64Asm) callReg(r Reg) {
 }
 
 // Atomics: lock xchg / lock cmpxchg / lock xadd / lock and / atomic load & store.
+// bytes is the operand size in bytes (1, 2, 4 or 8); 2 takes the 0x66 prefix.
 func (a *x64Asm) xchgMem(bytes int, base Reg, disp int32, reg Reg) {
-	if bytes == 16 {
+	if bytes == 2 {
 		a.u8(0x66)
 	}
 	a.rexMem(bytes == 8, bytes == 1 && needByteREX(reg), uint8(reg), base, RegNone)
@@ -792,7 +793,7 @@ func (a *x64Asm) xchgMem(bytes int, base Reg, disp int32, reg Reg) {
 
 func (a *x64Asm) lockXaddMem(bytes int, base Reg, disp int32, reg Reg) {
 	a.u8(0xF0)
-	if bytes == 16 {
+	if bytes == 2 {
 		a.u8(0x66)
 	}
 	a.rexMem(bytes == 8, bytes == 1 && needByteREX(reg), uint8(reg), base, RegNone)
@@ -807,7 +808,7 @@ func (a *x64Asm) lockXaddMem(bytes int, base Reg, disp int32, reg Reg) {
 
 func (a *x64Asm) lockAndMem(bytes int, base Reg, disp int32, reg Reg) {
 	a.u8(0xF0)
-	if bytes == 16 {
+	if bytes == 2 {
 		a.u8(0x66)
 	}
 	a.rexMem(bytes == 8, bytes == 1 && needByteREX(reg), uint8(reg), base, RegNone)
@@ -821,7 +822,7 @@ func (a *x64Asm) lockAndMem(bytes int, base Reg, disp int32, reg Reg) {
 
 func (a *x64Asm) lockCmpxchgMem(bytes int, base Reg, disp int32, reg Reg) {
 	a.u8(0xF0)
-	if bytes == 16 {
+	if bytes == 2 {
 		a.u8(0x66)
 	}
 	a.rexMem(bytes == 8, bytes == 1 && needByteREX(reg), uint8(reg), base, RegNone)
