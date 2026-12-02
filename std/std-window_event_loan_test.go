@@ -113,6 +113,16 @@ CloseWhileHeld(w: window.Window): int {
     return 0
 }
 
+Look(w: &window.Window) {
+    _ = w.Size()
+}
+
+ShareAcrossTasks(io: Io, w: &window.Window) {
+    scope s := io.Scope() {
+        s.go Look(w) // <- E1002
+    }
+}
+
 export Main(sys: &System) {
     _ = sys
 }
@@ -193,7 +203,9 @@ Spawn(io: Io, w: window.Window) {
 }
 
 export Main(sys: &System) {
-    _ = sys
+    var w := window.Open(sys.io, window.DefaultWindowOptions) else { return }
+    _ = PumpTwice(mut w)
+    w.Close()
 }
 `
 
