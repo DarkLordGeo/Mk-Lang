@@ -1,7 +1,8 @@
 // Why: some link mistakes produce a program that links clean and then
 // misbehaves: an extern var bound to a code thunk, an archive member whose
-// constructors or thread-local storage no Mk runtime sets up, an import
-// library named as a static archive.
+// constructors or thread-local storage no Mk runtime sets up (unless the
+// link is "static-crt", links_crt.go), an import library named as a static
+// archive.
 //
 // What: checks on the linking half of FFI: externVars, externVarFaults and
 // varLibrary for extern vars on Windows, memberFault for archive members,
@@ -121,7 +122,8 @@ func varLibrary(name string, plan *linkPlan, libs []importLib) string {
 // memberFault reports what a pulled archive member holds that an Mk
 // program never sets up: static constructors or destructors,
 // which no C runtime runs, and thread-local storage, which the runtime
-// never gives a thread (no TLS directory on Windows, no FS base on Linux).
+// never gives a thread (no FS base on Linux). A COFF member is
+// coffMemberFault's (links_crt.go), whose hint names kind "static-crt".
 // It returns what the member has and the hint, or "" when nothing.
 func memberFault(b []byte) (what, hint string) {
 	const (
@@ -153,27 +155,7 @@ func memberFault(b []byte) (what, hint string) {
 		}
 		return "", ""
 	}
-	if len(b) >= 4 && binary.LittleEndian.Uint16(b) == 0 && binary.LittleEndian.Uint16(b[2:]) == 0xFFFF {
-		return "", "" // a short import member, or an anonymous object
-	}
-	f, err := pe.NewFile(bytes.NewReader(b))
-	if err != nil {
-		return "", ""
-	}
-	for _, s := range f.Sections {
-		switch {
-		case strings.HasPrefix(s.Name, ".tls") || strings.HasPrefix(s.Name, ".CRT$XL"):
-			return "thread-local storage (" + s.Name + ")", tlsHint
-		case strings.HasPrefix(s.Name, ".CRT$X"):
-			return "static constructors or destructors (" + s.Name + ")", ctorHint
-		}
-	}
-	for _, s := range f.Symbols {
-		if s.SectionNumber == 0 && (s.Name == "_tls_index" || s.Name == "_tls_used") {
-			return "thread-local storage (" + s.Name + ")", tlsHint
-		}
-	}
-	return "", ""
+	return coffMemberFault(b, false) // links_crt.go
 }
 
 // hasAnyPrefix reports whether s starts with one of the prefixes.

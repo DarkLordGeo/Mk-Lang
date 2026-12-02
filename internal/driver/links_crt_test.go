@@ -4,8 +4,9 @@
 // "static" it must still be refused with a diagnostic that names the opt-in.
 //
 // What: TestLinkCRT_Validate, TestLinkCRT_Runs, TestLinkCRT_Dependency,
-// TestLinkCRT_Refused, TestLinkCRT_Terminators, TestLinkCRT_Library and
-// TestLinkCRT_LinkLine, with the C texts crtCtor and crtTLS.
+// TestLinkCRT_Refused, TestLinkCRT_Terminators, TestLinkCRT_Atexit,
+// TestLinkCRT_Library and TestLinkCRT_LinkLine, with the C texts crtCtor,
+// crtTLS, crtPlainReady and crtPlainBump.
 //
 // How: the archives are built with the discovered clang and llvm-lib in
 // t.TempDir(); the executables run on a Windows host only.
@@ -219,10 +220,13 @@ func TestLinkCRT_Refused(t *testing.T) {
 // (.CRT$XD*) is E0001: the init runs constructors and thread-local storage
 // only.
 func TestLinkCRT_Terminators(t *testing.T) {
-	for _, sec := range []string{".CRT$XTU", ".CRT$XPU", ".CRT$XDU"} {
+	for _, sec := range []string{".CRT$XTU", ".CRT$XPU", ".CRT$XDU", ".CRT$XTX"} {
 		t.Run(sec, func(t *testing.T) {
 			t.Parallel()
 			src := "static void Fini(void) {}\n__attribute__((section(\"" + sec + "\"), used)) static void (*const fini)(void) = Fini;\n"
+			if sec == ".CRT$XTX" { // where clang puts a C destructor
+				src = "__attribute__((destructor)) static void Fini(void) {}\n"
+			}
 			root := crtRoot(t, "static-crt", crtCtor+src, crtTLS)
 			r, _ := ffiBuild(t, root, types.X86_64Windows, types.Dev, TestHooks{})
 			got := lines(r)
@@ -233,6 +237,23 @@ func TestLinkCRT_Terminators(t *testing.T) {
 				t.Errorf("%s (member %q)", d.Message, fact(d, "member"))
 			}
 		})
+	}
+}
+
+// TestLinkCRT_Atexit: opted in, a constructor that registers a function
+// to run at exit, as a C++ static object with a destructor does, is E0001
+// for atexit, with a hint: an Mk program runs nothing at exit.
+func TestLinkCRT_Atexit(t *testing.T) {
+	src := "int atexit(void (*f)(void));\nstatic void Fini(void) {}\n" +
+		"__attribute__((constructor)) static void Register(void) { atexit(Fini); }\n"
+	root := crtRoot(t, "static-crt", crtCtor+src, crtTLS)
+	r, _ := ffiBuild(t, root, types.X86_64Windows, types.Dev, TestHooks{})
+	got := lines(r)
+	if len(got) != 1 || !strings.HasSuffix(got[0], ":E0001") {
+		t.Fatalf("want one E0001, got %q\n%s", got, r.Report.Text(r.Sources))
+	}
+	if d := r.Report.Diags[0].Diag; fact(d, "symbol") != "atexit" || fact(d, "archive") != "crt (links[0])" || !strings.Contains(d.Message, "at exit") {
+		t.Errorf("%s (symbol %q archive %q)", d.Message, fact(d, "symbol"), fact(d, "archive"))
 	}
 }
 

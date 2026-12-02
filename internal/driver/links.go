@@ -71,6 +71,13 @@ func validateLinks(m *Manifest, t *srcTree) []*diag.Diagnostic {
 	}
 	for _, l := range m.Links {
 		f := l.Field
+		if l.Kind == linkStaticCRT { // an archive with the C runtime's startup (links_crt.go)
+			if msg := crtKindFault(l); msg != "" {
+				fail(f+".kind", "%s", msg)
+				continue
+			}
+			l.Kind = linkStatic
+		}
 		switch {
 		case l.Name == "":
 			fail(f+".name", "link name is empty")
@@ -80,7 +87,7 @@ func validateLinks(m *Manifest, t *srcTree) []*diag.Diagnostic {
 			fail(f+".name", "%s link name %q is not a DLL file name an import table can hold (letters, digits, _, - and .)", l.Kind, l.Name)
 		}
 		if l.Kind != linkDynamic && l.Kind != linkStatic && l.Kind != linkLazy && l.Kind != linkFramework {
-			fail(f+".kind", "link %s: kind %q is not \"dynamic\", \"lazy\", \"static\" or \"framework\"", l.Name, l.Kind)
+			fail(f+".kind", "link %s: kind %q is not \"dynamic\", \"lazy\", \"static\", \"static-crt\" or \"framework\"", l.Name, l.Kind)
 			continue
 		}
 		if l.Kind == linkLazy && l.Target != types.X86_64Windows.Name {
@@ -229,6 +236,7 @@ type pkgLink struct {
 	pkg string // "" for the root package, else the dependency's name
 	dir string
 	man *Manifest
+	crt bool // kind "static-crt": linked "static", with the C runtime's startup (links_crt.go)
 }
 
 // label names the link in a message: its name and field, and the
@@ -252,7 +260,7 @@ func (s *Session) collectLinks(pkgMan *Manifest, rootDir string) ([]pkgLink, []*
 	var out []pkgLink
 	if pkgMan != nil {
 		for _, l := range pkgMan.Links {
-			out = append(out, pkgLink{Link: l, dir: rootDir, man: pkgMan})
+			out = append(out, newPkgLink(l, "", rootDir, pkgMan))
 		}
 	}
 	for _, dp := range s.deps {
@@ -268,7 +276,7 @@ func (s *Session) collectLinks(pkgMan *Manifest, rootDir string) ([]pkgLink, []*
 				}
 				dir = d
 			}
-			out = append(out, pkgLink{Link: l, pkg: dp.name, dir: dir, man: dp.man})
+			out = append(out, newPkgLink(l, dp.name, dir, dp.man))
 		}
 	}
 	return out, nil
@@ -294,7 +302,7 @@ func (s *Session) hasStaticLink() bool {
 			return false
 		}
 		for _, l := range m.Links {
-			if l.Kind == linkStatic && l.Target == target {
+			if (l.Kind == linkStatic || l.Kind == linkStaticCRT) && l.Target == target {
 				return true
 			}
 		}
@@ -368,8 +376,10 @@ type linkPlan struct {
 	arch   types.Arch
 	// machos are the libraries of a macOS bin's dynamic and framework
 	// links, in the graph's order (links_macos.go); macos is the target.
-	machos []*machoLib
-	macos  bool
+	machos  []*machoLib
+	macos   bool
+	crt     map[string]bool // the "static-crt" links' archives by path (links_crt.go)
+	crtLink *pkgLink        // the first "static-crt" link
 }
 
 // empty reports whether the plan changes nothing in the link.
@@ -419,6 +429,9 @@ func (w *world) linkPlanFor(insts *mono.Instances, globals []codegen.Global, cob
 			abs, _ := filepath.Abs(l.file())
 			p.archives, p.archiveKeys, p.archiveData = append(p.archives, abs), append(p.archiveKeys, h.Sum()), append(p.archiveData, b)
 			p.labels[abs] = l.label()
+			if l.crt {
+				p.addCRT(abs, l)
+			}
 			p.searched = append(p.searched, "archive "+l.label())
 			continue
 		}
@@ -542,7 +555,7 @@ func (w *world) linkPlanFor(insts *mono.Instances, globals []codegen.Global, cob
 	// A pulled member whose constructors or thread-local storage the
 	// runtime would never set up.
 	for _, m := range pulled {
-		if what, hint := memberFault(m.data); what != "" {
+		if what, hint := p.pulledFault(m); what != "" {
 			label := p.labels[m.archive]
 			ds = append(ds, diag.New(diag.E0001, source.Span{}, fmt.Sprintf("archive %s, member %s, has %s; %s", label, m.name, what, hint)).
 				Text("tool", "mk").Text("archive", label).Text("member", m.name))
@@ -841,6 +854,8 @@ func archiveHint(sym string, imported bool) string {
 		return "the archive needs a C runtime, which an Mk program does not link"
 	case imported:
 		return "the member imports it from a DLL (__declspec(dllimport)) that no link supplies: if it is the C runtime's, the archive needs a C runtime, which an Mk program does not link; otherwise name its DLL in links"
+	case sym == "atexit" || sym == "_onexit" || sym == "__cxa_atexit":
+		return "the member registers a function to run at exit, as a C++ static object with a destructor does, and an Mk program runs none: give such objects no destructors"
 	case sym == "___chkstk_ms" || sym == "__main":
 		return "this is a MinGW object, which mk does not link: rebuild it with clang or MSVC for the target"
 	}
