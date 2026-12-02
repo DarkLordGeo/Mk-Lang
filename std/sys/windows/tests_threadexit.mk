@@ -2,8 +2,8 @@
 // returns; on Windows that is its thread handle, so a process that starts
 // and ends many threads keeps its handle count bounded.
 // What: test blocks of std.sys on Windows: the handle count across many
-// detached and joined threads, and ThreadInterrupt on a started thread's
-// value while it runs and after it has ended.
+// detached and joined threads, ThreadInterrupt on a started thread's value
+// while it runs and after it has ended, and what the values are.
 // How: each block starts threads whose entry bumps a counter, waits until
 // every entry has run, then polls HandleCount until it is back near the
 // sample taken before (or a deadline passes). Run by `mk test
@@ -15,9 +15,16 @@ import std.raw
 struct TeState {
     done: raw.Atomic[u64]
     hold: raw.Atomic[u64]
+    id: raw.Atomic[u64]
 }
 
-var Te: TeState = TeState(done: raw.Atomic[u64].New(0), hold: raw.Atomic[u64].New(0))
+var Te: TeState = TeState(done: raw.Atomic[u64].New(0), hold: raw.Atomic[u64].New(0), id: raw.Atomic[u64].New(0))
+
+// TeId records the calling thread's id, then counts its run.
+TeId(arg: *u8) {
+    Te.id.Store(ThreadId())
+    _ = Te.done.Add(1)
+}
 
 // TeBump is a thread entry that counts its run and ends.
 TeBump(arg: *u8) {
@@ -122,4 +129,17 @@ test "ThreadExit 64 threads alive at once hold their handles only while they run
         Assert(ThreadInterrupt(Trunc[uint](vals[i])))
     }
     Assert(HandleCount() <= before + 16)
+}
+
+test "ThreadExit a started thread's value is its id, and a joined thread's an open handle" {
+    base := Te.done.Load()
+    r := ThreadStart(TeId, raw.Null[u8](), 65536)
+    Assert(r.err == core.SysErr.None)
+    Assert(TeAwait(base, 1))
+    Assert(Cast[u64](r.value) == Te.id.Load())
+    j := ThreadStartJoin(TeId, raw.Null[u8](), 65536)
+    Assert(j.err == core.SysErr.None)
+    ThreadJoin(j.value)
+    Assert(Te.id.Load() != Cast[u64](r.value) && Te.id.Load() != 0)
+    Assert(Te.done.Load() - base == 2)
 }

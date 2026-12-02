@@ -8,9 +8,12 @@
 // How: CreateThread with a stack reservation, a stack guarantee set per
 // thread for the overflow report, and kernel semaphores whose timed waits
 // wait again until a deadline by Now() has passed, since a millisecond
-// wait can end early. Tasks never block a thread here. Each thread
-// ThreadStart made holds its id in a table while its entry runs, for the
-// fault handler's test of whose thread faulted (ThreadMade).
+// wait can end early. Tasks never block a thread here. ThreadStart closes
+// the HANDLE CreateThread gives (ThreadStartJoin keeps it); each thread
+// holds a handle to itself and its id in a table while its entry runs,
+// and closes that handle when the entry returns, so a thread that has
+// ended holds no handle. The table answers the fault handler's test of
+// whose thread faulted (ThreadMade) and ThreadInterrupt's lookup by id.
 
 import std.raw
 
@@ -26,9 +29,13 @@ const MaxI64: i64 = 0x7FFF_FFFF_FFFF_FFFF
 // targets): far above any stack std asks for, and far below the sizes at
 // which stack + the guard page would overflow.
 const MaxThreadStack: int = 1 << 40
+// CurrentThread is GetCurrentThread's pseudo-handle, (HANDLE)-2.
+const CurrentThread: uint = 0xFFFF_FFFF_FFFF_FFFE
 
 /// ThreadStart runs entry(arg) on a new thread with a stack reservation of
-/// stack bytes. value is the thread HANDLE, kept open. stack is 1 to
+/// stack bytes. value is the thread's id (as on Linux), the value
+/// ThreadInterrupt takes; no handle is left open: the thread holds its own
+/// while its entry runs and closes it when the entry returns. stack is 1 to
 /// MaxThreadStack bytes (CreateThread rounds it up to whole pages, as the
 /// Linux variant does); anything else is refused with
 /// ERROR_INVALID_PARAMETER (Other) before anything is made, as on Linux (0
@@ -37,6 +44,13 @@ const MaxThreadStack: int = 1 << 40
 /// O(1) system calls; reserves the thread's stack, kept for its life, and
 /// commits one page for the start record, which the new thread frees.
 export ThreadStart(entry: fn(*u8), arg: *u8, stack: int): OsResult {
+    return Start(entry, arg, stack, false)
+}
+
+// Start is ThreadStart and ThreadStartJoin: keep gives the CreateThread
+// HANDLE as value, open, for ThreadJoin; otherwise it is closed and value
+// is the thread's id.
+Start(entry: fn(*u8), arg: *u8, stack: int, keep: bool): OsResult {
     if stack <= 0 || stack > MaxThreadStack {
         return Fail(87)
     }
@@ -54,7 +68,12 @@ export ThreadStart(entry: fn(*u8), arg: *u8, stack: int): OsResult {
             _ = VirtualFree(raw.PtrCast[ThreadRec, u8](rec), 0, MemRelease)
             return r
         }
-        return Ok(Trunc[i64](h))
+        if keep {
+            return Ok(Trunc[i64](h))
+        }
+        // Closing a thread's handle does not end the thread.
+        _ = CloseHandle(h)
+        return Ok(i64(tid))
     }
 }
 
@@ -64,34 +83,47 @@ struct ThreadRec {
 }
 
 // MkThreadStart is the LPTHREAD_START_ROUTINE of every thread std starts.
-// The thread's id is in the table (MadeEnter) while its entry runs.
+// The thread's id and a handle to itself are in the table (MadeEnter)
+// while its entry runs; MadeLeave closes the handle.
 MkThreadStart(p: *u8): u32 {
     unsafe "p is the ThreadRec ThreadStart wrote" {
         rec := raw.Read(raw.PtrCast[u8, ThreadRec](p))
         _ = VirtualFree(p, 0, MemRelease)
         _ = ThreadInit()
-        k := MadeEnter()
+        var self: uint = 0
+        me := GetCurrentProcess()
+        if DuplicateHandle(me, CurrentThread, me, raw.OfMut(mut self), 0, 0, DuplicateSameAccess) == 0 {
+            self = 0
+        }
+        k := MadeEnter(self)
         f := rec.entry
         f(rec.arg)
-        MadeLeave(k)
+        MadeLeave(k, self)
     }
     return 0
 }
-
 // MadeSlots is how many live threads ThreadStart made the table holds:
 // more than std runs at once (256 carriers, the blocking pool's 1,024
 // threads and a few of its own).
 const MadeSlots: int = 2048
 
 // MadeTable holds the ids of the live threads ThreadStart made, one word
-// each, 0 for a free word (no thread's id is 0). Only a thread itself
-// stores its id, and it clears the word before it ends: std ends no thread
-// it made but by its entry's return.
+// each, 0 for a free word (no thread's id is 0), MadeClaiming while a
+// thread fills its entry; hs holds each thread's handle to itself, and
+// users counts the ThreadInterrupt calls reading an entry's handle. Only a
+// thread itself stores its id, and it clears the word before it ends: std
+// ends no thread it made but by its entry's return.
 struct MadeTable {
     ids: [2048]u32
+    hs: [2048]u64
+    users: [2048]u32
 }
 
-var Made: MadeTable = MadeTable(ids: [0; 2048])
+var Made: MadeTable = MadeTable(ids: [0; 2048], hs: [0; 2048], users: [0; 2048])
+
+// MadeClaiming marks an id word whose entry is being filled: thread ids
+// are multiples of four, so no thread's id is 1.
+const MadeClaiming: u32 = 1
 
 // MadeWord is word k of the table, as an atomic.
 MadeWord(k: int): &raw.Atomic[u32] {
@@ -100,25 +132,57 @@ MadeWord(k: int): &raw.Atomic[u32] {
     }
 }
 
-// MadeEnter stores the calling thread's id in a free word of the table and
-// gives its index, or -1 when every word is held (ThreadMade then answers
-// false for the thread). O(MadeSlots); allocates nothing.
-MadeEnter(): int {
+// MadeHandle is entry k's handle word, as an atomic.
+MadeHandle(k: int): &raw.Atomic[u64] {
+    unsafe "Made is static; a u64 has raw.Atomic[u64]'s layout, and every access to these words is atomic" {
+        return &*raw.PtrCast[u64, raw.Atomic[u64]](raw.Of(&Made.hs[k]))
+    }
+}
+
+// MadeUsers is entry k's count of readers of its handle, as an atomic.
+MadeUsers(k: int): &raw.Atomic[u32] {
+    unsafe "Made is static; a u32 has raw.Atomic[u32]'s layout, and every access to these words is atomic" {
+        return &*raw.PtrCast[u32, raw.Atomic[u32]](raw.Of(&Made.users[k]))
+    }
+}
+
+// MadeEnter stores the calling thread's id and h, its handle to itself,
+// in a free entry of the table and gives its index, or -1 when every
+// entry is held (ThreadMade then answers false for the thread, and
+// ThreadInterrupt does not find it). The handle is stored before the id,
+// so a reader that finds the id finds this thread's handle.
+// O(MadeSlots); allocates nothing.
+MadeEnter(h: uint): int {
     me := Trunc[u32](ThreadId())
     for k in 0..MadeSlots {
-        // Edge: seq_cst; the Cas from 0 gives the word to this thread.
-        if MadeWord(k).Load() == 0 && MadeWord(k).Cas(0, me) {
+        // Edge: seq_cst; the Cas from 0 gives the entry to this thread,
+        // and the Store of the id after the handle publishes both.
+        if MadeWord(k).Load() == 0 && MadeWord(k).Cas(0, MadeClaiming) {
+            MadeHandle(k).Store(u64(h))
+            MadeWord(k).Store(me)
             return k
         }
     }
     return -1
 }
 
-// MadeLeave frees the word MadeEnter gave (nothing for -1).
-MadeLeave(k: int) {
+// MadeLeave frees the entry MadeEnter gave (nothing for -1) and closes h,
+// the thread's handle to itself (nothing for 0). The id is cleared first;
+// a ThreadInterrupt that counted itself in users before that clear may
+// still use the handle, so the close waits until users is 0.
+MadeLeave(k: int, h: uint) {
     if k >= 0 {
-        // Edge: seq_cst; the word is free for any thread after this store.
+        // Edge: seq_cst; this store and ThreadInterrupt's Add then Load
+        // of the id: either it sees 0, or this Load of users sees it.
         MadeWord(k).Store(0)
+        for MadeUsers(k).Load() != 0 {
+            ThreadYield()
+        }
+    }
+    if h != 0 {
+        unsafe "h is this thread's own handle, used by no one now" {
+            _ = CloseHandle(h)
+        }
     }
 }
 
@@ -141,7 +205,6 @@ ThreadMade(): bool {
     }
     return false
 }
-
 /// ThreadInit sets the stack guarantee the overflow report runs in, as a
 /// thread starts; false when Windows refuses it.
 /// The vectored handler is process-wide and installed by FaultHook.
@@ -250,16 +313,40 @@ Millis(ns: i64): u32 {
     return if ms >= 0xFFFF_FFFE { 0xFFFF_FFFE } else { Trunc[u32](ms) }
 }
 
-/// ThreadInterrupt ends a blocking synchronous call of thread (the HANDLE
-/// ThreadStart returned, never a pseudo-handle) with CancelSynchronousIo:
-/// the call fails with ERROR_OPERATION_ABORTED, Canceled.
+/// ThreadInterrupt ends a blocking synchronous call of thread (the id
+/// ThreadStart returned) with CancelSynchronousIo: the call fails with
+/// ERROR_OPERATION_ABORTED, Canceled.
 /// A thread with no such call in progress (ERROR_NOT_FOUND: the call has
-/// not started to block, or has returned) is interrupted by nothing; the
-/// caller re-sends (the early window). false only when the handle is
-/// not a thread this process can cancel.
-/// O(1): one system call; allocates nothing.
+/// not started to block, or has returned), and a thread whose entry is not
+/// running (not yet started, or ended), is interrupted by nothing and
+/// answers true; the caller re-sends (the early window). false only when
+/// the thread's handle cannot be cancelled. The handle is read from the
+/// thread's entry (MadeEnter), counted in its users while in use, so the
+/// thread does not close it meanwhile.
+/// O(MadeSlots) loads, one system call; allocates nothing.
 export ThreadInterrupt(thread: uint): bool {
-    unsafe "a kernel32 call that passes no memory, only values and handles" {
-        return if CancelSynchronousIo(thread) != 0 { true } else { GetLastError() == 1168 }
+    if thread == 0 || thread > 0xFFFF_FFFF {
+        return true
     }
+    id := Trunc[u32](thread)
+    if id == MadeClaiming {
+        return true
+    }
+    for k in 0..MadeSlots {
+        // Edge: seq_cst; the Add, then the second Load of the id, against
+        // MadeLeave's Store of 0, then its Load of users.
+        if MadeWord(k).Load() == id {
+            _ = MadeUsers(k).Add(1)
+            var ok := true
+            if MadeWord(k).Load() == id {
+                h := Trunc[uint](MadeHandle(k).Load())
+                unsafe "a kernel32 call that passes no memory, only values and handles" {
+                    ok = CancelSynchronousIo(h) != 0 || GetLastError() == 1168
+                }
+            }
+            _ = MadeUsers(k).Add(0xFFFF_FFFF)
+            return ok
+        }
+    }
+    return true
 }

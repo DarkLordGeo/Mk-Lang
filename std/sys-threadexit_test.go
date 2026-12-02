@@ -32,8 +32,8 @@ func TestSysThreadExit_WindowsBlocks(t *testing.T) {
 		if strings.Contains(out, "no usable LLVM") {
 			t.Skipf("needs the LLVM toolchain: %s", out)
 		}
-		if status != 0 || !strings.Contains(out, "\n3 passed, 0 failed") {
-			t.Errorf("mk %s: status %d, want 3 passed\n%s", strings.Join(args, " "), status, out)
+		if status != 0 || !strings.Contains(out, "\n4 passed, 0 failed") {
+			t.Errorf("mk %s: status %d, want 4 passed\n%s", strings.Join(args, " "), status, out)
 		}
 	}
 }
