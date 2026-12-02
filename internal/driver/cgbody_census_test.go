@@ -1,6 +1,6 @@
 // Why: a warm release build can revisit instance bodies even when it needs
 // no new object code.
-// What: TestCGBodyCensus_WarmRelease and TestCGBodyCensus_IdentityThreshold.
+// What: TestCGBodyCensus_WarmRelease and the attribution and threshold tests.
 // How: build two workloads in fresh sessions over private caches and count
 // the work done on whole-build hits, pack hits and after a local body edit.
 
@@ -13,8 +13,12 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
+	"mk/internal/lower"
+	"mk/internal/mir"
+	"mk/internal/mono"
 	"mk/internal/source"
 	"mk/internal/types"
 )
@@ -78,6 +82,11 @@ type cgBodyTotals struct {
 	runs, rewritten int
 }
 
+type cgBodySample struct {
+	cgBodyTotals
+	inline, version, clean int
+}
+
 func (c cgBodyTotals) recommendation() string {
 	if c.runs == 0 {
 		return "no decision (no body visits)"
@@ -114,6 +123,138 @@ func TestCGBodyCensus_IdentityThreshold(t *testing.T) {
 	}
 }
 
+const cgBodyPassSource = `// Why: expose leaf inlining and loop versioning separately.
+// What: Twice is a leaf, Inline calls it, and Sum has a checked reduction.
+// How: use runtime parameters and keep the leaf in the caller's file.
+
+Twice(n: int): int {
+    return n + n
+}
+
+Inline(n: int): int {
+    return Twice(n & 1023) +% n
+}
+
+Sum(xs: []i64, from: int): i64 {
+    var total: i64 = 0
+    for i in from..xs.Len() {
+        total += xs[i]
+    }
+    return total
+}
+
+const CompileTime: int = Twice(3)
+`
+
+func TestCGBodyCensus_PassAttribution(t *testing.T) {
+	root := filepath.Join(writeTree(t, map[string]string{"main.mk": cgBodyPassSource}), "main.mk")
+	for _, target := range []types.Target{types.X86_64Windows, types.X86_64Linux, types.Aarch64Linux, types.X86_64Macos, types.Aarch64Macos} {
+		t.Run(target.Name, func(t *testing.T) {
+			var mu sync.Mutex
+			var masks []cgBodyPass
+			hooks := TestHooks{onCGBodyRewrite: func(pass cgBodyPass) {
+				mu.Lock()
+				masks = append(masks, pass)
+				mu.Unlock()
+			}}
+			s, err := NewSession(Config{Root: root, Target: target, Profile: types.Release, NoCache: true, LazyStd: true, Jobs: 2, TestHooks: hooks})
+			if err != nil {
+				t.Fatal(err)
+			}
+			clean(t, s.Check())
+			if v, ok := constValue(t, s, "main.CompileTime"); !ok || s.w.tab.ConstString(v) != "6" || len(masks) != 0 {
+				t.Fatalf("compile-time evaluation: value=%v masks=%03b", v, masks)
+			}
+			w := s.w
+			var roots []mono.Root
+			for _, name := range []string{"Inline", "Sum"} {
+				id, ok := w.items.ByKey(types.ItemKey("main", name))
+				if !ok {
+					t.Fatalf("missing %s", name)
+				}
+				roots = append(roots, mono.Root{Kind: mono.RootExport, Item: id})
+			}
+			in, ds := mono.Collect(w.sem5.monoEnv(w), roots, w.monoOptions())
+			if len(ds) > 0 {
+				t.Fatalf("collect: %s", ds[0].Message)
+			}
+			packOf := make([]int, len(in.List)) // put the same-file leaf in its caller's pack
+			for _, tc := range []struct {
+				name, fn string
+				debug    bool
+				want     cgBodyPass
+			}{
+				{"identity", "Twice", false, 0},
+				{"inline-and-clean", "Inline", false, cgBodyInlineLeaves | cgBodyCleanMIR},
+				{"debug-skips-inline", "Inline", true, 0},
+				{"version-only", "Sum", false, cgBodyVersionLoops},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					index := slices.IndexFunc(in.List, func(inst mono.Instance) bool { return inst.Key.Text == "main."+tc.fn })
+					if index < 0 || in.List[index].Body == nil {
+						t.Fatalf("missing body for %s", tc.fn)
+					}
+					w.cfg.Debug = tc.debug
+					masks = nil
+					rewrites := w.packs.cgBodyRewritten.Load()
+					before := in.List[index].Body
+					after := w.codegenBody(in, index, packOf)
+					if len(masks) > 1 || int64(len(masks)) != w.packs.cgBodyRewritten.Load()-rewrites || (before != after) != (len(masks) == 1) {
+						t.Fatalf("rewrite and observation disagree: changed=%v masks=%03b", before != after, masks)
+					}
+					var mask cgBodyPass
+					if len(masks) == 1 {
+						mask = masks[0]
+					}
+					if mask != tc.want {
+						t.Errorf("mask=%03b, want %03b", mask, tc.want)
+					}
+				})
+			}
+		})
+	}
+}
+
+func TestCGBodyCensus_CleanupAndBypasses(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		profile types.Profile
+		backend BackendMode
+		want    []cgBodyPass
+	}{
+		{"dev-llvm", types.Dev, BackendLLVM, nil},
+		{"dev-native", types.Dev, BackendNative, nil},
+		{"release", types.Release, BackendLLVM, []cgBodyPass{cgBodyCleanMIR}},
+		{"checked", types.Checked, BackendLLVM, []cgBodyPass{cgBodyCleanMIR}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var mu sync.Mutex
+			var masks []cgBodyPass
+			w := newWorld(Config{Profile: tc.profile, Backend: tc.backend, Jobs: 2, TestHooks: TestHooks{
+				onCGBodyRewrite: func(pass cgBodyPass) {
+					mu.Lock()
+					masks = append(masks, pass)
+					mu.Unlock()
+				},
+			}})
+			w.sem5 = &semantics{lcfg: &lower.Config{Types: w.tab}}
+			b := mir.NewBody(types.NoItem, source.Span{File: 1, End: 1}, types.Void)
+			i := b.AddBlock(mir.OriginBody, mir.NoDefer)
+			b.Blocks[i].Term = mir.Terminator{Kind: mir.TermReturn}
+			i = b.AddBlock(mir.OriginBody, mir.NoDefer)
+			b.Blocks[i].Term = mir.Terminator{Kind: mir.TermPanic, Panic: types.PanicBounds}
+			in := &mono.Instances{List: []mono.Instance{{Body: b}, {Body: b, ShareOf: 1}, {}}}
+			out := w.unitOf(in, nil, nil)
+			if !slices.Equal(masks, tc.want) || w.packs.cgBodyRuns.Load() != int64(len(tc.want)) {
+				t.Errorf("masks=%03b runs=%d, want masks=%03b runs=%d", masks, w.packs.cgBodyRuns.Load(), tc.want, len(tc.want))
+			}
+			if (out.Funcs[0].Body != b) != (len(tc.want) != 0) || out.Funcs[1].Body != nil || out.Funcs[2].Body != nil || len(b.Blocks) != 2 {
+				t.Error("cleanup did not preserve the input bodies or handled the wrong entries")
+			}
+		})
+	}
+}
+
 func TestCGBodyCensus_WarmRelease(t *testing.T) {
 	if os.Getenv("MK_CENSUS") != "1" {
 		t.Skip("set MK_CENSUS=1 to count the warm release workloads")
@@ -138,16 +279,37 @@ func TestCGBodyCensus_WarmRelease(t *testing.T) {
 			cfg := Config{Root: filepath.Join(dir, tc.root), Tools: tools, Target: types.X86_64Windows,
 				Profile: types.Release, CacheDir: t.TempDir(), Jobs: 2,
 				BuildID: source.HashString("test", "cgbody-census")}
-			build := func(label string, packObserver bool) (processCountRun, cgBodyTotals) {
+			build := func(label string, packObserver bool) (processCountRun, cgBodySample) {
 				t.Helper()
-				r := buildProcessCount(t, cfg, true, packObserver)
-				trace := r.r.Trace
-				c := cgBodyTotals{trace.CGBodyRuns, trace.CGBodyRewritten}
-				if c.rewritten < 0 || c.rewritten > c.runs {
-					t.Fatalf("%s: invalid body counts %+v", label, c)
+				var c cgBodySample
+				var mu sync.Mutex
+				observed := 0
+				runCfg := cfg
+				runCfg.TestHooks.onCGBodyRewrite = func(pass cgBodyPass) {
+					if pass == 0 || pass & ^(cgBodyInlineLeaves|cgBodyVersionLoops|cgBodyCleanMIR) != 0 {
+						t.Errorf("%s: invalid body rewrite mask %03b", label, pass)
+					}
+					mu.Lock()
+					defer mu.Unlock()
+					observed++
+					if pass&cgBodyInlineLeaves != 0 {
+						c.inline++
+					}
+					if pass&cgBodyVersionLoops != 0 {
+						c.version++
+					}
+					if pass&cgBodyCleanMIR != 0 {
+						c.clean++
+					}
 				}
-				t.Logf("%s: body-runs=%d rewritten=%d identity=%s packs-cached=%d emitted=%d compiled=%d linked=%v",
-					label, c.runs, c.rewritten, c.identity(), len(trace.PacksFromCache), len(trace.PacksEmitted), len(trace.PacksCompiled), trace.Linked)
+				r := buildProcessCount(t, runCfg, true, packObserver)
+				trace := r.r.Trace
+				c.cgBodyTotals = cgBodyTotals{trace.CGBodyRuns, trace.CGBodyRewritten}
+				if observed != c.rewritten || c.rewritten > c.runs {
+					t.Fatalf("%s: invalid body counts %+v (hook observed %d distinct bodies)", label, c, observed)
+				}
+				t.Logf("%s: body-runs=%d rewritten=%d InlineLeaves=%d VersionLoops=%d CleanMIR=%d identity=%s packs-cached=%d emitted=%d compiled=%d linked=%v",
+					label, c.runs, c.rewritten, c.inline, c.version, c.clean, c.identity(), len(trace.PacksFromCache), len(trace.PacksEmitted), len(trace.PacksCompiled), trace.Linked)
 				return r, c
 			}
 			cold, coldCounts := build("cold", false)
@@ -164,7 +326,7 @@ func TestCGBodyCensus_WarmRelease(t *testing.T) {
 			}
 			fast, fastCounts := build("whole-build hit", false)
 			warm, warmCounts := build("pack-cache warm", true)
-			if fastCounts != (cgBodyTotals{}) || warmCounts != coldCounts {
+			if fastCounts != (cgBodySample{}) || warmCounts != coldCounts {
 				t.Errorf("unexpected body counts: cold=%+v fast=%+v pack-warm=%+v", coldCounts, fastCounts, warmCounts)
 			}
 			if len(fast.counts) != 0 || len(warm.counts) != 0 || len(warm.r.Trace.PacksFromCache) == 0 ||

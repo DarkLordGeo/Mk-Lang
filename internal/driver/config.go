@@ -299,6 +299,9 @@ type TestHooks struct {
 	// OnProcess observes toolchain child processes. Calls may come from
 	// discovery or pack workers concurrently. It changes no build result.
 	OnProcess func(tool, class string)
+	// onCGBodyRewrite observes the passes that changed one codegen body.
+	// Calls may be concurrent. It changes no build result or cache lookup.
+	onCGBodyRewrite func(cgBodyPass)
 	// NoTrapForm builds an x86_64-windows release executable with every
 	// failing check in the call form (trapform.go), so a test compares the
 	// two forms' output. The packs differ, so their keys do too.

@@ -35,6 +35,15 @@ func isCTKey(key string) bool {
 // (loopversion_test.go). Never set elsewhere.
 var noLoopVersions, noLeafInline bool
 
+// cgBodyPass is a bit in the set of passes that rewrote one body.
+type cgBodyPass uint8
+
+const (
+	cgBodyInlineLeaves cgBodyPass = 1 << iota
+	cgBodyVersionLoops
+	cgBodyCleanMIR
+)
+
 // codegenBody is the body codegen emits for instance i of in: in a release
 // build, its body with lower.InlineLeaves' inlined leaves and then
 // lower.VersionLoops' versions, validated as mono validates an instance (a
@@ -54,8 +63,12 @@ func (w *world) codegenBody(in *mono.Instances, i int, packOf []int) *mir.Body {
 	}
 	w.packs.cgBodyRuns.Add(1)
 	nb := b
+	var changed cgBodyPass
 	if !noLeafInline && !w.cfg.Debug {
 		nb = lower.InlineLeaves(w.sem5.lcfg, b, func(id types.ItemID, args []types.GenericArg) *mir.Body { return w.leafOf(in, i, packOf, id, args) })
+		if nb != b {
+			changed |= cgBodyInlineLeaves
+		}
 	}
 	if !noLoopVersions {
 		opt := lower.VersionOptions{
@@ -63,9 +76,15 @@ func (w *world) codegenBody(in *mono.Instances, i int, packOf []int) *mir.Body {
 			NoReduce:   w.cfg.TestHooks.NoOverflowChecks,
 			NoZeroTrip: isCTKey(in.List[i].Key.Text),
 		}
-		nb = lower.VersionLoops(w.sem5.lcfg, nb, opt)
+		if next := lower.VersionLoops(w.sem5.lcfg, nb, opt); next != nb {
+			nb = next
+			changed |= cgBodyVersionLoops
+		}
 	}
-	nb = lower.CleanMIR(w.sem5.lcfg, nb)
+	if next := lower.CleanMIR(w.sem5.lcfg, nb); next != nb {
+		nb = next
+		changed |= cgBodyCleanMIR
+	}
 	if nb == b {
 		return b
 	}
@@ -79,6 +98,9 @@ func (w *world) codegenBody(in *mono.Instances, i int, packOf []int) *mir.Body {
 		source.ICEf(source.Span{}, "codegen-only rewrites of %s: %v", w.items.Get(b.Item).Key, err)
 	}
 	w.packs.cgBodyRewritten.Add(1)
+	if observe := w.cfg.TestHooks.onCGBodyRewrite; observe != nil {
+		observe(changed)
+	}
 	return nb
 }
 
