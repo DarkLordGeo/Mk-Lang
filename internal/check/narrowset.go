@@ -37,10 +37,13 @@ func (c *Checker) setMember(t types.TypeID, i uint32) bool {
 }
 
 // setWalk is one setMember query; seen holds the (item, parameter) pairs
-// whose fields are being read, so a recursive type ends.
+// whose fields are being read, so a recursive type ends. incomplete is set
+// when it reads the fields of a struct or enum still being declared, whose
+// fields may not all be there yet.
 type setWalk struct {
-	c    *Checker
-	seen map[[2]uint32]bool
+	c          *Checker
+	seen       map[[2]uint32]bool
+	incomplete bool
 }
 
 func (w *setWalk) member(t types.TypeID, i uint32) bool {
@@ -104,8 +107,12 @@ func (w *setWalk) fieldSet(item types.ItemID, k uint32) bool {
 		w.seen = map[[2]uint32]bool{}
 	}
 	w.seen[key] = true
+	it := w.c.cfg.Items.Get(item)
+	if m := w.c.module(it.Module); m != nil && m.d != nil && !m.final && m.d.state[it.ID] == declBusy {
+		w.incomplete = true
+	}
 	var fields []types.FieldDecl
-	switch d := w.c.declOfItem(w.c.cfg.Items.Get(item)).(type) {
+	switch d := w.c.declOfItem(it).(type) {
 	case *types.StructDecl:
 		fields = d.Fields
 	case *types.EnumDecl:

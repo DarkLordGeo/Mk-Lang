@@ -6915,7 +6915,7 @@ export Main(sys: &System): WriteError!void {
 - An interface may take type parameters, `Source[T]`.
 - A method may have type parameters of its own, `Each[T: Format](&self, x: T)`, and `const` parameters.
 - A member without a receiver, `New(): Self`, is called on a concrete type, `Count.New()`. A type parameter is not a value, so `T.New()` is E0301.
-- An interface has no default method bodies (E0101), no associated types and no inheritance. To require two interfaces, bound by both: `T: Source[int] + Merge`. When two of the bounds declare a method of one name, `x.M()` on a value of `T` is E0206 (`ambiguous-member`) whatever the order of the bounds: rename one of the methods, or keep one of the bounds.
+- An interface has no default method bodies (E0101), no associated types and no inheritance. To require two interfaces, bound by both: `T: Source[int] + Merge`. When two of the bounds declare a method of one name, `x.M()` on a value of `T` is E0206 (`ambiguous-member`) whatever the order of the bounds, and so is `for v in x` when the method is `Next`: rename one of the methods, or keep one of the bounds.
 
 An interface is a bound, never the type of a value. `&Shape` is E0301; take a type parameter `[T: Shape]`, or see [values of an interface](#values-of-an-interface-dynof):
 
@@ -7260,7 +7260,107 @@ export Main(sys: &System): WriteError!void {
 - A type written `T` inside the branch is `X` as well, in every type position: a type argument (`Id[T](x)` is `Id[u32](x)`), a local's declared type, a conversion `T(n)` or `Cast[T](n)`, the arguments of a nested generic or a generic owner (`Box[T]`), and the signature and body of a `fn` literal written in the branch (`fn(y: T): T { .. }` there is a `fn(u32): u32`, and a value of type `T` it captures is a `u32`). `T` written as a value is not `X`: `T.Make()` is E0301, and so is `T(x: 1)` for a struct `X`; write `X`. The `else` branch keeps `T` opaque.
 - A branch that narrows `T` to another parameter follows that parameter's own narrowing: inside `if T is U { if U is u32 { ... } }` `T` is `u32`, its values and the types written `T` alike. Between the two tests `T` is `U`.
 - A value whose type is plain inside the branch needs no consuming there: it ends at the branch's end.
+- A bound that names a narrowed parameter is read narrowed too: inside `if T is int`, `U: Get[T]` is `Get[int]`, for a method of `U`, a call that asks `U` for a bound, a `for` loop over `U` and a `fields` visit.
+- `if T is T` always holds and narrows nothing: `T` keeps its own bounds there.
+- An `X` that holds `T` inside another type (`?T`, `[]T`, `Box[T]`, `fn(T)`, `E!int` for an `E`, `fn(): T!void`), directly or through an enclosing branch, is E0701 at `is`: no type is its own optional or its own error. A bare error set that lists `T` among its members (`if E is E | A`) is a set like any other.
+- A parameter written as an error (`E!int`, `A | E`) in the signature, a bound, the body, or a field of a struct or enum it fills, is an error set: `if E is X` with an `X` that is neither an error set nor a type parameter is E0701.
+- Such a parameter's argument is an error set or a type parameter. Any other type is E0701. When the signature, a bound, a field, an alias or an interface's method signature writes the parameter as an error (an impl's header or a bound naming the interface gives the argument), it is reported at the type or the call that gives the argument. When only the body does (`if E is E | A`, or `W[T]` for a `W` whose field writes its parameter as an error), it is reported at the call a non-generic function makes into the instance, with the chain of instances, whether or not the branch that writes it runs. A const or global initializer's call of a generic of its own module is reported at the call either way.
+- The subject of `is` is a type parameter: a `const` parameter is E0201.
 - `if T is` names one type and takes `else` and `else if T is` like any `if`; `||` and `&&` are E0101.
+
+```mk
+// verdict: reject E0701
+Depth[T: Plain](x: T): int {
+    if T is ?T { // <- E0701
+        return 1
+    }
+    return 0
+}
+
+Attempt[E](f: fn(): E!int): int {
+    if E is int { // <- E0701
+        return 1
+    }
+    return 0
+}
+```
+
+```mk
+// verdict: reject E0701
+// Attempt writes E as an error, so its argument is an error set
+Attempt[E](f: fn(): E!int): int {
+    return 0
+}
+
+Two(): int {
+    return 2
+}
+
+Run(): int {
+    return Attempt[int](Two) // <- E0701
+}
+```
+
+```mk
+// verdict: ok
+// `if E is E | A` makes E an error set: the call gives it one
+error A
+error B
+
+Covers[E](x: &E): int {
+    if E is E | A {
+        return 1
+    }
+    return 0
+}
+
+export Main(sys: &System): WriteError!void {
+    a := A
+    b := B
+    r := Covers(&a)
+    s := Covers(&b)
+    try sys.Print("{r} {s}\n", (r, s))
+}
+```
+
+```text
+1 0
+```
+
+```mk
+// verdict: ok
+// U: Get[T] is Get[int] inside `if T is int`
+interface Get[T] {
+    Value(&self): T
+}
+
+struct Num {
+    n: int
+}
+
+impl Get[int] for Num {
+    Value(&self): int {
+        return self.n
+    }
+}
+
+Next[T, U: Get[T]](u: &U): int {
+    if T is int {
+        return u.Value() + 1
+    }
+    return 0
+}
+
+export Main(sys: &System): WriteError!void {
+    num := Num(n: 41)
+    a := Next[int, Num](&num)
+    try sys.Print("{a}\n", (a))
+}
+```
+
+```text
+42
+```
 
 ### Generic functions as values
 
@@ -7663,6 +7763,7 @@ Start(): int {
 | Code | Name | Reported for |
 |---|---|---|
 | E0101 | syntax | A method body inside an `interface`, a `where` clause ([interfaces](#interfaces)), a bound in a method's type prefix ([generic types](#generic-types)) |
+| E0206 | duplicate-name | A method two bounds of a type parameter declare, called on a value of it, or `Next` reached by `for v in x` over one ([interfaces](#interfaces)) |
 | E0301 | type-mismatch | An interface used as a type, `T.New()` on a type parameter ([interfaces](#interfaces)) |
 | E0402 | not-consumed | A value of an unbounded `T` dropped ([built-in bounds](#built-in-bounds)) |
 | E0608 | flow-mismatch | An `impl` method that borrows or stores more than its interface says ([ownership](#ownership-in-interface-methods)) |
@@ -10284,7 +10385,7 @@ How C declarations appear in Mk:
 | A COM interface (`lpVtbl`) | `struct IDemo { lp_vtbl: *IDemoVtbl }` plus methods (`d.Query(...)`); calling or naming a method needs `unsafe` (E1101) |
 | A typedef | A type alias: `typedef int32_t` is `Int32T = i32` |
 | `#define NAME 3` | `const Name: i32 = 3`; integer-cast pointer macros (`(HANDLE)-1`) as `uint`; wide strings (`L"hi"`) as `[]u16` |
-| `static const` and `INITGUID` `DEFINE_GUID` | `export const` (`VkPipelineStage2CopyBit`, `IidIdxgiFactory6: windows.Guid`) when initialized by a constant expression, needing no `dxguid.lib` |
+| `static const` and `INITGUID` `DEFINE_GUID` | `export const` (`VkPipelineStage2CopyBit`, `IidIdxgiFactory6: windows.Guid`) when initialized by a constant expression, needing no `dxguid.lib`; a variable that a `#define` of its name hides still binds its own value: in its own import the macro keeps the name and the variable takes the next free one, with `Const` added (`SAME` is `SameConst`) |
 | A `static inline` function | An `extern` that a generated shim defines in the same build, if the program uses it |
 | A function-like macro | Bound only when `macros` declares its prototype, also through a shim |
 | A function-pointer field | `?fn(...)`. Reading it needs `unsafe` (E1101): calling it runs C code. A pattern or destructure that binds it, or matches it with anything but `_`, and a `fields` loop over the struct read it too. Such a struct meets no `Fields[B]` (E0701), since a generic `fields` loop cannot tell it holds C code |

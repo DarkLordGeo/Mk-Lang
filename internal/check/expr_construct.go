@@ -50,6 +50,7 @@ func (u *unit) construct(e *ast.CallExpr, h head, variant int, name ast.Node, wa
 	}
 	u.x.rec.fields(it.Key, true)
 	in := u.newInfer(gens, types.NoType)
+	in.item = it.ID
 	if ty := u.tab.Get(h.t); !h.open && ty.Kind == types.KNamed {
 		in.preset(0, ty.Args)
 		for i := range in.bound {

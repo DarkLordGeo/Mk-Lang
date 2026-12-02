@@ -58,6 +58,10 @@ type substituter struct {
 	// type of a Slice[T] namespace function, &Slice[X] or mut Slice[X], into
 	// []X or mut []X (see slice.go).
 	sliceSelf bool
+	// items, set by an instance builder (never by Subst), has a struct or
+	// enum argument that becomes no set where the type's fields name the
+	// parameter in an error set refused (setmiss.go).
+	items *types.Items
 }
 
 func (s *substituter) typ(t types.TypeID) types.TypeID {
@@ -136,7 +140,11 @@ func (s *substituter) typ1(t types.TypeID) types.TypeID {
 		if len(ty.Args) == 0 {
 			return t
 		}
-		return tab.Named(ty.Item, s.genericArgs(ty.Args))
+		args := s.genericArgs(ty.Args)
+		if s.items != nil {
+			s.namedArgs(ty.Item, ty.Args, args) // setmiss.go
+		}
+		return tab.Named(ty.Item, args)
 	case types.KFn:
 		fn := *ty.Fn
 		fn.Params = make([]types.FnParam, len(ty.Fn.Params))
@@ -274,7 +282,7 @@ func (s *substituter) errors(es types.ErrorSetID) types.ErrorSetID {
 		case types.KParam:
 			out = append(out, types.ErrorMember{IsParam: true, Param: at.Index})
 		default:
-			ice("Subst: error-set parameter %d given a %v", m.Param, at.Kind)
+			panic(&setMiss{param: m.Param, arg: s.args[m.Param].Type, kind: at.Kind}) // setmiss.go
 		}
 	}
 	return tab.ErrorSet(out)

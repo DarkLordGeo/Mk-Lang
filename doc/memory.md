@@ -338,6 +338,35 @@ Eager(a: &Alloc, list: mut HeapList[Res], r: Res, room: bool): Full|OutOfMemory!
 
 Fix: check first and move last, as `Guarded` does, or split the function in two. A plain parameter is a copy, and the rule does not apply to it. The rule costs nothing at run time: the callee works on its own copy of the argument's bytes, so the caller's bytes stay untouched until the call succeeds.
 
+Unsafe code that moves a value that is not plain in or out through `&self` must hold its raw pointer or atomic word as a direct field of the type that holds the value, so that the type is a cell. The rule reads only a type's own declared fields: a word inside a nested header struct that also holds other bytes, as in `TokCell { h: Hdr, v: ?Tok }` with `struct Hdr { a: raw.Atomic[u32], n: int }`, makes `TokCell` no cell. A shared borrow of a by-value `TokCell` before a failure is then accepted, and the caller's `onerr` meets a value the callee already moved out. The rule cannot tell that header from one beside a plain cell, `Srv { h: Hdr, stats: Mutex[i32] }`, which stays accepted. With the word as a direct field, the same borrow is E0411:
+
+```mk
+// verdict: reject E0411
+import std.atomic
+
+error Full
+
+struct Slot {
+    busy: atomic.AtomicBool // the word is Slot's own field
+    v: ?Res
+}
+
+Slot.Busy(&self): bool {
+    return self.busy.Load()
+}
+
+Hand(s: Slot, room: bool): Full!void {
+    _ = s.Busy() // <- E0411
+    if !room {
+        fail Full
+    }
+    Slot(busy: _, v) := s
+    if r := v {
+        r.Close()
+    }
+}
+```
+
 ### R3. Assignment before use
 
 A local may be declared with no value, as `x: i32`. Every path must assign it before it is read, and a local that is not `var` is assigned exactly once. Why: reading memory that was never written is undefined behaviour in C, and Mk has no zero default to hide it.
