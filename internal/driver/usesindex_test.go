@@ -7,6 +7,9 @@
 package driver
 
 import (
+	goast "go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"path/filepath"
 	"slices"
@@ -165,6 +168,96 @@ func TestUsesOf_PreservesSites(t *testing.T) {
 		"lib/data.mk:5:8", "lib/data.mk:5:29", "lib/data.mk:6:12", "lib/data.mk:9:8", "lib/data.mk:13:8",
 		"lib/data.mk:17:1", "lib/data.mk:21:1")
 	expectUseSites(t, s, "lib.Sample.New", "app/b.mk:4:28")
+}
+
+func TestUsesOf_GenericChainSpanWork(t *testing.T) {
+	const prefix = `struct Token {}
+
+struct Wrap {}
+
+Token.Wrap[T](self): Token {
+    _ = SizeOf[T]()
+    return self
+}
+
+Token.Pin(self): int {
+    return 1
+}
+
+Probe(p: Token): int {
+    return p.Pin()
+}
+
+Chain(p: Token): Token {
+    return p`
+	const path = "app/chain.mk"
+	for _, arg := range []string{"int", "Wrap"} {
+		t.Run(arg, func(t *testing.T) {
+			step := ".Wrap[" + arg + "]()"
+			shortVisits := 0
+			for _, calls := range []int{80, 160} {
+				t.Run(itoaQ(calls), func(t *testing.T) {
+					cfg := Config{
+						StdDir: fakeStd(t), KeepSyntax: true, NoCache: true, CacheDir: t.TempDir(),
+						Root: writeTree(t, map[string]string{
+							"pkg.mk": manifest(nil),
+							path:     prefix + strings.Repeat(step, calls) + "\n}\n",
+						}),
+					}
+					s, res := newUsesTestSession(t, cfg)
+					visits := 0
+					s.memo().onUseSpanVisit = func() { visits++ }
+					expectUseSites(t, s, "Token.Pin", "app/chain.mk:15:14")
+					if visits != 0 {
+						t.Errorf("unrelated query visited %d nodes for %d calls, want 0", visits, calls)
+					}
+
+					f, ok := res.Sources.ByPath(path)
+					if !ok {
+						t.Fatalf("Check omitted %s", path)
+					}
+					var want []string
+					for i := range calls {
+						off := len(prefix) + i*len(step) + 1
+						want = append(want, f.Position(uint32(off)).String())
+						if arg == "Wrap" {
+							// The fallback picks the last matching spelling in the callee.
+							want = append(want, f.Position(uint32(off+len("Wrap["))).String())
+						}
+					}
+					// Measure the chained member as the first query as well.
+					s.lsp = nil
+					s.memo().onUseSpanVisit = func() { visits++ }
+					visits = 0
+					expectUseSites(t, s, "Token.Wrap", want...)
+					t.Logf("%d calls, %d recursive visits for Token.Wrap", calls, visits)
+					if visits > 8*calls || calls == 160 && visits > 2*shortVisits {
+						t.Errorf("%d recursive visits for %d calls exceed linear work (80 calls: %d)", visits, calls, shortVisits)
+					}
+					shortVisits = visits
+				})
+			}
+		})
+	}
+}
+
+func TestLSPMemo_UsesSerialSessionOwnership(t *testing.T) {
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, "lspapi.go", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, imp := range f.Imports {
+		if imp.Path.Value == `"sync"` {
+			t.Errorf("%s: the LSP memo is owned by a single-goroutine Session and needs no lock", fset.Position(imp.Pos()))
+		}
+	}
+	goast.Inspect(f, func(n goast.Node) bool {
+		if sel, ok := n.(*goast.SelectorExpr); ok && sel.Sel.Name == "siteMu" {
+			t.Errorf("%s: the world source-site lock must not guard Session queries", fset.Position(sel.Pos()))
+		}
+		return true
+	})
 }
 
 func TestUsesOf_ConcurrentFirstQueries(t *testing.T) {

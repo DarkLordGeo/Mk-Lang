@@ -67,6 +67,8 @@ type lspMemo struct {
 
 	// onUseIndexBuild, when set in a test, observes the start of a build.
 	onUseIndexBuild func()
+	// onUseSpanVisit observes recursive span lookup, when set in a test.
+	onUseSpanVisit func()
 }
 
 // memo is the memo of the last Check, nil before any. The world's
@@ -430,7 +432,7 @@ func (s *Session) walkResolvedUses(mm *lspMemo, m *modNode, only types.ItemID, a
 				continue
 			}
 			it := s.w.items.Get(id)
-			if sp, ok := useSpan(nodes[nid], it.Name, int(r.Segs)); ok {
+			if sp, ok := useSpanWithVisit(nodes[nid], it.Name, int(r.Segs), mm.onUseSpanVisit); ok {
 				add(it, sp)
 			}
 		}
@@ -457,12 +459,12 @@ func (s *Session) indexBodyUses(mm *lspMemo, idx *useIndex, b *checker.Body) {
 			if !ownedItem(it) {
 				continue
 			}
-			if sp, ok := useSpan(n, it.Name, 0); ok {
+			if sp, ok := useSpanWithVisit(n, it.Name, 0, mm.onUseSpanVisit); ok {
 				idx.addItem(it, sp)
 			}
 		case checker.UseBuiltin:
 			if k, ok := s.builtinUseKey(b, n); ok {
-				if sp, ok := useSpan(n, k.name, 0); ok && sp.File != source.NoFile {
+				if sp, ok := useSpanWithVisit(n, k.name, 0, mm.onUseSpanVisit); ok && sp.File != source.NoFile {
 					idx.builtins[k] = append(idx.builtins[k], sp)
 				}
 			}
@@ -499,6 +501,10 @@ func (s *Session) builtinUseKey(b *checker.Body, n ast.Node) (primKey, bool) {
 // name, else the last identifier inside spelling sym. False for a
 // declaring node.
 func useSpan(n ast.Node, sym source.Symbol, segs int) (source.Span, bool) {
+	return useSpanWithVisit(n, sym, segs, nil)
+}
+
+func useSpanWithVisit(n ast.Node, sym source.Symbol, segs int, visit func()) (source.Span, bool) {
 	switch n := n.(type) {
 	case *ast.Ident:
 		return n.Span(), true
@@ -506,36 +512,39 @@ func useSpan(n ast.Node, sym source.Symbol, segs int) (source.Span, bool) {
 		if segs >= 1 && segs <= len(n.Names) {
 			return n.Names[segs-1].Span(), true
 		}
-		return lastIdent(n, sym)
+		return lastIdent(n, sym, visit)
 	case *ast.PathType:
-		return useSpan(n.Path, sym, segs)
+		return useSpanWithVisit(n.Path, sym, segs, visit)
 	case *ast.PathPattern:
-		return useSpan(n.Path, sym, segs)
+		return useSpanWithVisit(n.Path, sym, segs, visit)
 	case *ast.NamePattern:
 		return n.Name.Span(), true
 	case *ast.FieldExpr:
 		return n.Name.Span(), true
 	case *ast.CallExpr:
 		if n.Fun != nil {
-			return useSpan(n.Fun, sym, 0)
+			return useSpanWithVisit(n.Fun, sym, 0, visit)
 		}
 	}
 	if _, ok := n.(ast.Expr); ok {
-		return lastIdent(n, sym)
+		return lastIdent(n, sym, visit)
 	}
 	if _, ok := n.(ast.Pattern); ok {
-		return lastIdent(n, sym)
+		return lastIdent(n, sym, visit)
 	}
 	return source.Span{}, false
 }
 
 // lastIdent is the span of the last identifier under n spelling sym, or
 // n's own span when there is none.
-func lastIdent(n ast.Node, sym source.Symbol) (source.Span, bool) {
+func lastIdent(n ast.Node, sym source.Symbol, visit func()) (source.Span, bool) {
 	sp := n.Span()
 	ast.Inspect(n, func(c ast.Node) bool {
 		if c == nil {
 			return false
+		}
+		if visit != nil {
+			visit()
 		}
 		if id, ok := c.(*ast.Ident); ok && id.Name == sym {
 			sp = id.Span()
