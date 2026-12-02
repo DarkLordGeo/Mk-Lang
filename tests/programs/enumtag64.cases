@@ -1,0 +1,5 @@
+# Payload-free enums with 64-bit tag types (u64, i64 with negative tags, int,
+# uint) in matches, casts and consts. Both profiles, both targets: the same
+# lines everywhere.
+case ok
+stdout enumtag64.out
