@@ -133,6 +133,7 @@ func (c *checker) noteTaskFlows(st *state, ctx *stmtCtx, t *mir.Terminator, fv *
 		if nq, np := c.sets.unite(f.q, q), c.sets.unite(f.p, p); nq != f.q || np != f.p {
 			f.q, f.p = nq, np
 			c.taskFlowGrew = true
+			c.grewFlow(j)
 		}
 		touched = append(touched, j)
 	}
@@ -167,6 +168,7 @@ func (c *checker) noteTaskFlows(st *state, ctx *stmtCtx, t *mir.Terminator, fv *
 			if nq, np := c.sets.unite(f.q, q), c.sets.unite(f.p, pl); nq != f.q || np != f.p {
 				f.q, f.p = nq, np
 				c.taskFlowGrew = true
+				c.grewFlow(j)
 			}
 			touched = append(touched, j)
 		}
@@ -216,6 +218,7 @@ func (c *checker) indexFlow(r rootID, j int) {
 	}
 	c.flowAtSeen[k] = true
 	c.flowAt[r] = append(c.flowAt[r], j)
+	c.grewFlowAt(r)
 }
 
 // followTaskFlows is storeInto's hook: after a store into root t, the
@@ -259,6 +262,7 @@ func (c *checker) closeFlows(st *state, ctx *stmtCtx, seed []int) {
 		work = work[1:]
 		f := &c.taskFlows[j]
 		f.queued = false
+		c.readFlow(j)
 		if c.flowCall == f.b+1 || !c.flowOpen(st, f) {
 			continue
 		}
@@ -295,6 +299,8 @@ func (c *checker) closeFlows(st *state, ctx *stmtCtx, seed []int) {
 			}
 			if after := st.get(r); c.held(st, r) != bh || after.fv != before.fv {
 				c.taskGrew = true
+				// flowStore stored into r, so solve recorded this read of
+				// flowAt[r] (storeInto).
 				for _, k := range c.flowAt[r] {
 					if k != j {
 						push(k) // not j: what it stored is its own value's memory
@@ -326,6 +332,7 @@ type flowWalk struct {
 // walk, whose roots index the
 // flow.
 func (c *checker) flowWalkOf(st *state, f *taskFlow, j int) *flowWalk {
+	c.readFlowWalk()
 	if w := f.walk; w != nil && w.p == f.p && w.allocGen == c.allocGen {
 		same := true
 		for i, r := range w.reads {

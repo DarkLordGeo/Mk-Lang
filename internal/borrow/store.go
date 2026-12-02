@@ -346,6 +346,7 @@ func (c *checker) allocOf(t rootID) rootID {
 // While a spawned task may run, its `*q into p` clauses are applied again
 // after the store (followTaskFlows).
 func (c *checker) storeInto(st *state, ctx *stmtCtx, t rootID, S setID, fld int) {
+	c.readFlowAt(t)
 	if len(c.taskFlows) != 0 {
 		defer c.followTaskFlows(st, ctx, t)
 	}
@@ -398,7 +399,7 @@ func (c *checker) storeInto(st *state, ctx *stmtCtx, t rootID, S setID, fld int)
 // grow-only for the body, so a loan an arena holds because
 // something was stored into its memory is told apart from the loans it holds
 // by provenance (its heap's, a sub-arena's parent's), which reach it only
-// by assignment. solve runs another round when it grows.
+// by assignment. solve runs again the blocks that read it when it grows.
 func (c *checker) noteAllocContent(t rootID, S setID) {
 	if c.allocStored == nil {
 		c.allocStored = map[rootID]setID{}
@@ -407,12 +408,14 @@ func (c *checker) noteAllocContent(t rootID, S setID) {
 		c.allocStored[t] = u
 		c.allocGrew = true
 		c.allocGen++
+		c.grewAlloc(t)
 	}
 }
 
 // allocContent reports whether loan l was stored into allocator root t's
 // contents. An abstract node holds only p.inner, by provenance.
 func (c *checker) allocContent(t rootID, l loanID) bool {
+	c.readAlloc(t)
 	s, ok := c.allocStored[t]
 	return ok && c.sets.has(s, uint32(l))
 }
