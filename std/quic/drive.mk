@@ -71,8 +71,8 @@ ApplyRecoveryEvent(e: mut Engine, now: time.Instant, unblocked: bool): OutOfMemo
     res := if unblocked { e.rec.OnDatagramReceived(now, lost.ItemsMut()) } else { e.rec.OnTimeout(now, lost.ItemsMut()) }
     if res.lost > 0 {
         HandleLostFrames(e, lost.Items()[0..res.lost])
-        FailOnRangeOom(e, now)
     }
+    FailOnRangeOom(e, now)
     if res.probes > 0 {
         e.probe_owed_space = some(e.rec.PtoSpace())
         e.probe_owed_count = res.probes

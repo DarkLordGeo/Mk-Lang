@@ -326,4 +326,16 @@ test "a CRYPTO or STREAM range that could not be recorded fails the connection w
         // Both reports are taken.
         Assert(!e.crypto.TakeRangeOom() && !e.streams.TakeRangeOom())
     }
+    // A recovery event checks for a report after it handles lost frames.
+    for which in 0..2 {
+        var e := try Engine.New(h, io, false, &ecfg, &odcid, &odcid, &scid, no_cid, no_cid, peer, true, 0, "h3", no_sk, 0, 0)
+        defer e.Free()
+        if which == 0 {
+            e.crypto.range_oom = true
+        } else {
+            e.streams.range_oom = true
+        }
+        try ApplyRecoveryEvent(mut e, now, true)
+        Assert(e.close.phase == ClosePhase.Closing)
+    }
 }

@@ -142,6 +142,7 @@ test "stream reassembly stays within a 64 KiB budget under repeated, overlapping
         for i in 0..rounds {
             rg := TRbRange(p, i)
             try TRbStream(mut r, a, mut cf, rg.off, rg.len)
+            Assert(r.ooo.buf.Len() <= 2 * r.ooo.Live())
             if i == 600 {
                 at_600 = lim.Bytes()
             }
@@ -166,6 +167,8 @@ test "CRYPTO reassembly stays within a 64 KiB budget under repeated, overlapping
         for i in 0..rounds {
             rg := TRbRange(p, i)
             try TRbCrypto(mut cs, a, Space.Handshake, rg.off, rg.len)
+            ooo := &cs.levels[SpaceIndex(Space.Handshake)].rx_ooo
+            Assert(ooo.buf.Len() <= 2 * ooo.Live())
             if i == 600 {
                 at_600 = lim.Bytes()
             }
@@ -228,6 +231,7 @@ test "draining in-order stream data past a held far segment frees the drained by
     for _ in 0..300 {
         try TRbStream(mut r, a, mut cf, base + 1, 1000)
         try TRbStream(mut r, a, mut cf, base, 1)
+        Assert(r.ooo.buf.Len() <= 2 * r.ooo.Live())
         Assert((try TRbDrainStream(mut r, base)) == 1001)
         base += 1001
     }
