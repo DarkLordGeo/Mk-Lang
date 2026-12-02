@@ -4,15 +4,15 @@
 # A case runs in llvm-dev, native-dev and llvm-release, and each mode that
 # reads the same case files is compared with the first of them. A line
 #
-#   <dogfood>/<case> <target> <mode compared with>,<mode that differs> <kinds> <exits> [<streams>]
+#   <dogfood>/<case> <target> <mode compared with>,<mode that differs> <kinds> <exits> [<digest>]
 #
 # tolerates that difference, and the differing mode's own failures of the
 # case, while it reproduces exactly. kinds are what differed (exit, stdout,
 # stderr); exits are the ends of the differing runs, <compared with>/<differs>
 # (an exit code, timeout, norun, or unreached for a seed the mode did not
-# get to); streams, present when stdout or stderr
-# differs, is a digest of the differing streams of both modes. A mismatch no
-# line lists prints the line that lists it. A listed difference that
+# get to); digest, present when stdout or stderr differs or the differing
+# runs had seeds, is a digest of the differing runs (seeds, ends, streams).
+# A mismatch no line lists prints the line that lists it. A listed difference that
 # reproduces otherwise or no longer does fails the run, and so does a line
 # for two modes the run never compares (the case is compared with its first
 # mode, and is not compared where the modes read different case files or a
@@ -22,16 +22,16 @@
 # native-dev: scene's ParseObj (src/obj/obj.mk) panics with "invalid memory
 # access at 0xffffffffffffffff at std/core/coll_list.mk:55:16" (exit 101) on
 # every scene it loads; llvm-dev and llvm-release pass.
-scene/bench x86_64-windows llvm-dev,native-dev exit,stdout,stderr 0/101 15685c0098c937b5
-scene/check-bad-scene x86_64-windows llvm-dev,native-dev exit,stderr 1/101 4a3adf0a91322f35
-scene/check-cube x86_64-windows llvm-dev,native-dev exit,stdout,stderr 0/101 fa1601c4b86e67f8
-scene/render-cube-d3d12-hw x86_64-windows llvm-dev,native-dev exit,stdout,stderr 0/101 8b0c66bd45c84d35
-scene/render-cube-vulkan x86_64-windows llvm-dev,native-dev exit,stdout,stderr 0/101 8b0c66bd45c84d35
-scene/render-cube-warp x86_64-windows llvm-dev,native-dev exit,stdout,stderr 0/101 8b0c66bd45c84d35
-scene/render-instanced-warp x86_64-windows llvm-dev,native-dev exit,stdout,stderr 0/101 53dffe97e73a3314
-scene/render-msaa-warp x86_64-windows llvm-dev,native-dev exit,stdout,stderr 0/101 359cb63f583710ba
-scene/render-post-warp x86_64-windows llvm-dev,native-dev exit,stdout,stderr 0/101 ffe6980a2cb165a5
-scene/render-shadow-warp x86_64-windows llvm-dev,native-dev exit,stdout,stderr 0/101 c7170c5bd59e826c
+scene/bench x86_64-windows llvm-dev,native-dev exit,stdout,stderr 0/101 2f1c9feab2edc8c4
+scene/check-bad-scene x86_64-windows llvm-dev,native-dev exit,stderr 1/101 ad12fdbaf0964058
+scene/check-cube x86_64-windows llvm-dev,native-dev exit,stdout,stderr 0/101 6cf3ad9f55c54274
+scene/render-cube-d3d12-hw x86_64-windows llvm-dev,native-dev exit,stdout,stderr 0/101 93cb2793f3734b73
+scene/render-cube-vulkan x86_64-windows llvm-dev,native-dev exit,stdout,stderr 0/101 93cb2793f3734b73
+scene/render-cube-warp x86_64-windows llvm-dev,native-dev exit,stdout,stderr 0/101 93cb2793f3734b73
+scene/render-instanced-warp x86_64-windows llvm-dev,native-dev exit,stdout,stderr 0/101 91f545ad47a05cd1
+scene/render-msaa-warp x86_64-windows llvm-dev,native-dev exit,stdout,stderr 0/101 0d8d2a05bbaa40a7
+scene/render-post-warp x86_64-windows llvm-dev,native-dev exit,stdout,stderr 0/101 d0f4f7d3fab2c1b3
+scene/render-shadow-warp x86_64-windows llvm-dev,native-dev exit,stdout,stderr 0/101 4fd962ccdf66305a
 
 # native-dev: raft sim --seeds 1..1000 --partitions --loss 5 runs about six
 # times as long as in llvm-dev and passes the 30 s case limit.

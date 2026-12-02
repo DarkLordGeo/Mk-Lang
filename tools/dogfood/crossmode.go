@@ -14,7 +14,7 @@
 // first such mode, seed by seed. A mode that differs fails the case there,
 // with a diff naming both modes and the line that would list it; a
 // difference the known-mismatch list names exactly (what differed, both
-// sides' exits and a digest of the differing streams) is tolerated, the
+// sides' exits and a digest of the differing runs) is tolerated, the
 // mode's own failures of the case included, and a listed difference that
 // reproduces otherwise, or not at all, fails.
 
@@ -154,7 +154,7 @@ func (h *harness) crossModes(d *Dogfood, dr *DogReport, cases []*Case) {
 
 // settle records the comparison of case cas in mode with refMode: a
 // difference fails cr unless the known-mismatch list names it exactly (its
-// kinds, both sides' exits and the digest of the differing streams), and
+// kinds, both sides' exits and the digest of the differing runs), and
 // an entry for the pair whose difference did not reproduce as listed fails
 // cr too. A difference no entry tolerates suggests the line that lists it.
 func (h *harness) settle(d *Dogfood, dr *DogReport, target, cas, refMode, mode string, cr *CaseReport, x crossDiff) {
@@ -163,7 +163,7 @@ func (h *harness) settle(d *Dogfood, dr *DogReport, target, cas, refMode, mode s
 		e = h.known.find(d.Name, cas, target, refMode, mode)
 	}
 	rep := &CrossReport{Target: target, Case: cas, Modes: []string{refMode, mode}, Kinds: x.kinds, Diffs: x.diffs}
-	listed := knownEntry{dogfood: d.Name, cas: cas, target: target, ref: refMode, mode: mode, kinds: x.kinds, exits: x.exits, streams: x.streams}
+	listed := knownEntry{dogfood: d.Name, cas: cas, target: target, ref: refMode, mode: mode, kinds: x.kinds, exits: x.exits, digest: x.digest}
 	suggest := func() {
 		if len(x.kinds) > 0 {
 			cr.Diffs = append(cr.Diffs, suggestion+listed.written())
@@ -224,9 +224,10 @@ type crossDiff struct {
 	diffs []string // one for each difference, naming both modes
 	// exits are the ends of the runs that differed, as the two modes'
 	// endTokens, "<ref>/<mode>", each pair once in seed order and joined by
-	// commas; streams is the streamDigest of the streams that differed, ""
-	// when none did.
-	exits, streams string
+	// commas; digest is the digest of the differing runs (each one's seed,
+	// both ends and the streams that differed), "" unless a stream differed
+	// or a differing run had a seed, as exits alone then say it all.
+	exits, digest string
 }
 
 // endToken is how a run ended, in a known-mismatch entry: its exit code,
@@ -244,9 +245,9 @@ func (o observation) endToken() string {
 	return strconv.Itoa(o.code)
 }
 
-// streamDigestLen is the length of a known-mismatch entry's stream digest:
-// the first hex digits of the SHA-256 of the differing streams.
-const streamDigestLen = 16
+// digestLen is the length of a known-mismatch entry's digest: the first
+// hex digits of the SHA-256 of the differing runs.
+const digestLen = 16
 
 // compareRuns compares the runs of other (in mode) with those of ref (in
 // refMode), seed by seed: what differed, in diffKinds' order, a diff for
@@ -280,11 +281,19 @@ func compareRuns(ref, other *CaseReport, refMode, mode string) crossDiff {
 			}
 			seen[s.kind], differs = true, true
 			x.diffs = append(x.diffs, tag+modeDiff(s.kind, refMode, s.a, mode, s.b))
-			x.streams = "differ"
+			x.digest = "differ"
 			fmt.Fprintf(sum, "seed %q %s %d:%s %d:%s\n", a.seed, s.kind, len(s.a), s.a, len(s.b), s.b)
 		}
-		if e := a.endToken() + "/" + b.endToken(); differs && !slices.Contains(exits, e) {
+		if !differs {
+			continue
+		}
+		e := a.endToken() + "/" + b.endToken()
+		if !slices.Contains(exits, e) {
 			exits = append(exits, e)
+		}
+		fmt.Fprintf(sum, "seed %q ends %s\n", a.seed, e)
+		if a.seed != "" {
+			x.digest = "differ"
 		}
 	}
 	for _, k := range diffKinds {
@@ -293,8 +302,8 @@ func compareRuns(ref, other *CaseReport, refMode, mode string) crossDiff {
 		}
 	}
 	x.exits = strings.Join(exits, ",")
-	if x.streams != "" {
-		x.streams = hex.EncodeToString(sum.Sum(nil))[:streamDigestLen]
+	if x.digest != "" {
+		x.digest = hex.EncodeToString(sum.Sum(nil))[:digestLen]
 	}
 	return x
 }

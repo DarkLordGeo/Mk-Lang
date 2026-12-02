@@ -425,9 +425,9 @@ func TestCrossModeKnownList(t *testing.T) {
 		{"no exits", "x/m " + host + " llvm-dev,native-dev stdout\n", "", nil, 2, "", "", ""},
 		{"bad exits", "x/m " + host + " llvm-dev,native-dev exit 0-3\n", "", nil, 2, "", "", ""},
 		{"bad exit", "x/m " + host + " llvm-dev,native-dev exit 0/crashed\n", "", nil, 2, "", "", ""},
-		{"no stream digest", "x/m " + host + " llvm-dev,native-dev stdout 0/0\n", "", nil, 2, "", "", ""},
-		{"stream digest without a stream", "x/m " + host + " llvm-dev,native-dev exit 0/3 0123456789abcdef\n", "", nil, 2, "", "", ""},
-		{"bad stream digest", "x/m " + host + " llvm-dev,native-dev stdout 0/0 0123\n", "", nil, 2, "", "", ""},
+		{"no digest", "x/m " + host + " llvm-dev,native-dev stdout 0/0\n", "", nil, 2, "", "", ""},
+		{"exit line with a digest", "x/m " + host + " llvm-dev,native-dev exit 0/3 0123456789abcdef\n", "native-dev=code", nil, 1, "fail", "stale", "lists exit 0/3 0123456789abcdef, and the modes now differ in exit 0/3:"},
+		{"bad digest", "x/m " + host + " llvm-dev,native-dev stdout 0/0 0123\n", "", nil, 2, "", "", ""},
 		{"too many fields", "x/m " + host + " llvm-dev,native-dev stdout" + strings.TrimSuffix(digest, "\n") + " extra\n", "", nil, 2, "", "", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

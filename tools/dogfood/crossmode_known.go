@@ -10,10 +10,11 @@
 //
 // How: an entry records what was observed, not only what kind of thing
 // differed: the kinds, the ends of the differing runs on both sides
-// (exit code, timeout or norun) and, when a stream differed, the first hex
-// digits of the SHA-256 of the differing streams of both sides, seed by
-// seed. settle (crossmode.go) tolerates a difference only when all of it
-// matches; the line it suggests for a new difference is that entry.
+// (exit code, timeout, norun or unreached) and, when a stream differed or
+// the differing runs had seeds, the first hex digits of the SHA-256 of the
+// differing runs (each one's seed, both ends and its differing streams of
+// both sides). settle (crossmode.go) tolerates a difference only when all
+// of it matches; the line it suggests for a new difference is that entry.
 
 package main
 
@@ -43,18 +44,20 @@ type knownList struct {
 
 // knownEntry is one line of the list:
 //
-//	<dogfood>/<case> <target> <mode compared with>,<mode that differs> <kinds> <exits> [<streams>]
+//	<dogfood>/<case> <target> <mode compared with>,<mode that differs> <kinds> <exits> [<digest>]
 //
 // kinds are some of exit, stdout and stderr, joined by commas; exits are
 // the ends of the runs that differed, "<compared with>/<differs>" (an exit
 // code, timeout, norun, or unreached for a seed the mode did not get to),
-// one pair for each distinct pair in seed order, joined by commas;
-// streams, given exactly when stdout or stderr is among the kinds, is the
-// 16-hex-digit digest of the differing streams. # starts a comment.
+// one pair for each distinct pair in seed order, joined by commas; digest,
+// required when stdout or stderr is among the kinds and given too when the
+// differing runs had seeds, is the 16-hex-digit digest of the differing
+// runs: which seeds differed, how, and their differing streams. # starts a
+// comment.
 type knownEntry struct {
 	dogfood, cas, target, ref, mode string
 	kinds                           []string
-	exits, streams                  string
+	exits, digest                   string
 	line                            int
 }
 
@@ -64,11 +67,11 @@ func (e *knownEntry) text() string {
 }
 
 // observed is what the entry lists as differing: its kinds, exits and
-// stream digest.
+// digest.
 func (e *knownEntry) observed() string {
 	s := strings.Join(e.kinds, ",") + " " + e.exits
-	if e.streams != "" {
-		s += " " + e.streams
+	if e.digest != "" {
+		s += " " + e.digest
 	}
 	return s
 }
@@ -108,8 +111,8 @@ func pairKey(cas, target, ref, mode string) string {
 }
 
 var (
-	endToken     = regexp.MustCompile(`^(-?[0-9]+|timeout|norun|unreached)$`)
-	streamDigest = regexp.MustCompile(fmt.Sprintf(`^[0-9a-f]{%d}$`, streamDigestLen))
+	endToken  = regexp.MustCompile(`^(-?[0-9]+|timeout|norun|unreached)$`)
+	runDigest = regexp.MustCompile(fmt.Sprintf(`^[0-9a-f]{%d}$`, digestLen))
 )
 
 // readKnown reads the known-mismatch list at path ("" for none); every
@@ -134,7 +137,7 @@ func readKnown(path, dir string) (*knownList, error) {
 			continue
 		}
 		if len(f) != 5 && len(f) != 6 {
-			return nil, bad("want <dogfood>/<case> <target> <mode>,<mode> <kind>[,<kind>...] <exit>/<exit>[,...] [<stream digest>], got %q", l)
+			return nil, bad("want <dogfood>/<case> <target> <mode>,<mode> <kind>[,<kind>...] <exit>/<exit>[,...] [<digest>], got %q", l)
 		}
 		e := &knownEntry{target: f[1], line: n}
 		var ok bool
@@ -175,13 +178,11 @@ func readKnown(path, dir string) (*knownList, error) {
 		streams := contains(e.kinds, "stdout") || contains(e.kinds, "stderr")
 		switch {
 		case streams && len(f) != 6:
-			return nil, bad("stdout or stderr differs, so the line ends with the digest of the differing streams, as the harness suggests it")
-		case !streams && len(f) == 6:
-			return nil, bad("%q: only a line whose kinds name stdout or stderr has a stream digest", f[5])
-		case streams && !streamDigest.MatchString(f[5]):
-			return nil, bad("stream digest %q: want %d lowercase hex digits", f[5], streamDigestLen)
-		case streams:
-			e.streams = f[5]
+			return nil, bad("stdout or stderr differs, so the line ends with the digest of the differing runs, as the harness suggests it")
+		case len(f) == 6 && !runDigest.MatchString(f[5]):
+			return nil, bad("digest %q: want %d lowercase hex digits", f[5], digestLen)
+		case len(f) == 6:
+			e.digest = f[5]
 		}
 		if old := k.find(e.dogfood, e.cas, e.target, e.ref, e.mode); old != nil {
 			return nil, bad("%s is listed twice (line %d)", e.text(), old.line)
