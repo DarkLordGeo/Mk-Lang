@@ -124,39 +124,41 @@ export Nursery.Collect(mut self, rs: &runtime.RootScope) {
     moved := Cell[int].New(0)
     old_lo := u64(old_addr)
     new_lo := u64(new_addr)
-    rs.Visit(fn(slot: mut u64) {
-        h := *slot
-        if h < old_lo || h >= old_lo + Cast[u64](old_used) {
-            return
-        }
-        unsafe "old_addr and new_addr are committed vm.Region semispaces; RootScope holds live handles" {
-            new_ptr := raw.FromAddr[u8](new_addr)
-            hp := raw.FromAddr[u8](Trunc[uint](h))
-            fwd := raw.Read(raw.PtrCast[u8, u64](raw.Offset(hp, 16)))
-            if fwd != 0 {
-                *slot = fwd
+    unsafe "every live slot of rs holds a nursery handle or a word outside from-space; the visitor writes only relocated handles" {
+        rs.Visit(fn(slot: mut u64) {
+            h := *slot
+            if h < old_lo || h >= old_lo + Cast[u64](old_used) {
                 return
             }
-            magic := raw.Read(raw.PtrCast[u8, u32](hp))
-            if magic != ObjMagic {
-                raw.Fail(8, "crucible_jsvm: corrupt or poisoned nursery object during GC")
+            unsafe "old_addr and new_addr are committed vm.Region semispaces; RootScope holds live handles" {
+                new_ptr := raw.FromAddr[u8](new_addr)
+                hp := raw.FromAddr[u8](Trunc[uint](h))
+                fwd := raw.Read(raw.PtrCast[u8, u64](raw.Offset(hp, 16)))
+                if fwd != 0 {
+                    *slot = fwd
+                    return
+                }
+                magic := raw.Read(raw.PtrCast[u8, u32](hp))
+                if magic != ObjMagic {
+                    raw.Fail(8, "crucible_jsvm: corrupt or poisoned nursery object during GC")
+                }
+                len := Cast[int](raw.Read(raw.PtrCast[u8, u32](raw.Offset(hp, 8))))
+                total := Align8(HdrBytes + len)
+                cur := cursor.Load()
+                if cur + total > NurseryCap {
+                    raw.Fail(8, "crucible_jsvm: nursery to-space overflow")
+                }
+                dst := raw.Offset(new_ptr, cur)
+                raw.Copy(dst, hp, total)
+                raw.Write(raw.PtrCast[u8, u64](raw.Offset(dst, 16)), 0)
+                reloc := new_lo + Cast[u64](cur)
+                raw.Write(raw.PtrCast[u8, u64](raw.Offset(hp, 16)), reloc)
+                *slot = reloc
+                cursor.Store(cur + total)
+                moved.Store(moved.Load() + 1)
             }
-            len := Cast[int](raw.Read(raw.PtrCast[u8, u32](raw.Offset(hp, 8))))
-            total := Align8(HdrBytes + len)
-            cur := cursor.Load()
-            if cur + total > NurseryCap {
-                raw.Fail(8, "crucible_jsvm: nursery to-space overflow")
-            }
-            dst := raw.Offset(new_ptr, cur)
-            raw.Copy(dst, hp, total)
-            raw.Write(raw.PtrCast[u8, u64](raw.Offset(dst, 16)), 0)
-            reloc := new_lo + Cast[u64](cur)
-            raw.Write(raw.PtrCast[u8, u64](raw.Offset(hp, 16)), reloc)
-            *slot = reloc
-            cursor.Store(cur + total)
-            moved.Store(moved.Load() + 1)
-        }
-    })
+        })
+    }
     if old_used > 0 {
         PoisonRange(old_addr, Align8(old_used))
     } else {
