@@ -162,9 +162,9 @@ func TestSretMayBeCaptured(t *testing.T) {
 						t.Errorf("%s passes no sret slot:\n%s", sym, fnText(ll, sym))
 					}
 				}
-				for _, d := range []string{"@SretKeep(", "@SretKeepV("} {
-					if !strings.Contains(ll, "declare void "+d) {
-						t.Errorf("no declaration %s", d)
+				for _, d := range []string{"SretKeep", "SretKeepV"} {
+					if !regexp.MustCompile(`(?m)^declare [^@\n]*void @` + d + `\(ptr sret`).MatchString(ll) {
+						t.Errorf("no declaration of %s with an sret slot", d)
 					}
 				}
 				clangC(t, target, t.TempDir(), "sret", ll, "-O2")
