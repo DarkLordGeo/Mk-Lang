@@ -1045,7 +1045,7 @@ func (u *unit) callIfaceMethod(e *ast.CallExpr, fe *ast.FieldExpr, v types.TypeI
 	if int(pi) < len(u.env.gen) {
 		ms := u.boundMethods(u.env.gen[pi].Bounds, fe.Name.Name)
 		if len(ms) > 1 {
-			u.boundAmbiguous(v, fe.Name, ms)
+			u.boundAmbiguous(v, fe.Name.Span(), fe.Name.Name, ms)
 			u.walkArgs(e)
 			return types.Poison
 		}

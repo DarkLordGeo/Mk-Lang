@@ -4,8 +4,9 @@
 // meaning, whichever bound is listed first.
 // What: TestContractIoGenericInstance, TestContractIoGenericCrossModule,
 // TestContractIoGenericLoaded (E0101 through an instance's arguments),
-// TestBoundMethodAmbiguous, TestBoundMethodAmbiguousCrossModule and
-// TestBoundMethodLoaded (E0206 ambiguous-member across bounds).
+// TestBoundMethodAmbiguous, TestBoundMethodAmbiguousFacts,
+// TestBoundMethodAmbiguousCrossModule and TestBoundMethodLoaded (E0206
+// ambiguous-member across bounds).
 // How: small modules through runBodyCases, two-module worlds whose read
 // sets are inspected, and callers checked against callees from source and
 // loaded from their interfaces, whose diagnostics and bodies must agree.
@@ -149,6 +150,8 @@ func TestBoundMethodAmbiguous(t *testing.T) {
 		// One bound declares it: no ambiguity.
 		{"one bound declares it", boundCall(a+n, "A + N"), ""},
 		{"one bound", boundCall(a, "A"), ""},
+		{"one interface listed twice", boundCall(a, "A + A"), ""},
+		{"one generic interface listed twice", conv + "F[T: Conv[int] + Conv[int]](x: &T): int {\n\treturn x.M()\n}\n", ""},
 		{"one generic interface, one argument", conv + "F[T: Conv[int]](x: &T): int {\n\treturn x.M()\n}\n", ""},
 		{"no bound declares it", boundCall(n, "N"), "E0703@6:11"},
 	})

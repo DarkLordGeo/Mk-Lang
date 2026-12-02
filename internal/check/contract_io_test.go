@@ -2,7 +2,8 @@
 // Io; an Io wrapped in a struct, an optional, a record, an array or a
 // generic argument reaches it as surely as a bare one.
 // What: TestContractIoWrapped (E0101 for each wrapping, clean for types
-// that hold none) and TestContractIoReads (the fields read is recorded).
+// that hold none) and TestContractIoCrossModule (the fields read is
+// recorded).
 // How: checks small modules with runBodyCases, and one two-module build
 // whose caller's read set is inspected.
 

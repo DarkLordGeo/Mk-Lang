@@ -11,6 +11,6 @@ G[T: ifb.B + ifa.A](x: &T): int {
     return x.M() // <- E0206
 }
 
-Main(): int {
+export Main(sys: &System): int {
     return F(&5) + G(&5)
 }

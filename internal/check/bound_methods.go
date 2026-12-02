@@ -15,7 +15,6 @@ package check
 import (
 	"sort"
 
-	"mk/internal/ast"
 	"mk/internal/diag"
 	"mk/internal/source"
 	"mk/internal/types"
@@ -79,11 +78,11 @@ func sameBoundListed(ms []boundMethod, b types.Bound) bool {
 	return false
 }
 
-// boundAmbiguous is E0206 ambiguous-member for a method that two or more
-// bounds of the type parameter v declare. Candidates are the interfaces,
+// boundAmbiguous is E0206 ambiguous-member at a use of a method that two
+// or more bounds of the type parameter v declare. Candidates are the interfaces,
 // sorted by (module path, item key), so the message is the same whatever
 // the bound order.
-func (u *unit) boundAmbiguous(v types.TypeID, name *ast.Ident, ms []boundMethod) {
+func (u *unit) boundAmbiguous(v types.TypeID, at source.Span, name source.Symbol, ms []boundMethod) {
 	items := u.c.cfg.Items
 	its := make([]*types.Item, len(ms))
 	for i, m := range ms {
@@ -96,8 +95,8 @@ func (u *unit) boundAmbiguous(v types.TypeID, name *ast.Ident, ms []boundMethod)
 		}
 		return its[a].Key.String() < its[b].Key.String()
 	})
-	nm := u.c.cfg.Interner.Str(name.Name)
-	d := u.err(diag.E0206, name.Span(), "`"+nm+"` names a method of more than one bound of `"+u.str(v)+"`").In(diag.PhaseTypes).
+	nm := u.c.cfg.Interner.Str(name)
+	d := u.err(diag.E0206, at, "`"+nm+"` names a method of more than one bound of `"+u.str(v)+"`").In(diag.PhaseTypes).
 		Text("reason", "ambiguous-member")
 	locs := make([]diag.Fact, len(its))
 	for i, it := range its {
