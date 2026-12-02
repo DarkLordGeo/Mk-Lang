@@ -8,7 +8,10 @@
 //
 // How: FilterRemoveWith is given an allocator that always fails; the filter
 // words a lease sees are read back through FilterLeaseBegin, FilterSnapLen
-// and FilterSnapFn, as std.runtime's fault hook reads them.
+// and FilterSnapFn, as std.runtime's fault hook reads them. The concurrent
+// block starts its rounds once the reader has taken a lease and keeps them
+// going until the reader has held enough leases across in-place removals,
+// so the check never depends on how the two threads are scheduled.
 
 import std.core
 import std.raw
@@ -105,52 +108,89 @@ test "RT-FaultFilter-LeaseView a lease keeps its filters through a removal with 
     Assert(FfNow() == 0)
 }
 
-// The concurrent block's reader: FfStop ends it, FfLeases counts its
-// leases, FfDone is set when it has returned.
+// The concurrent block's reader: FfStop ends it and FfDone is set when it
+// has returned. FfLeases counts its leases, FfTomb those that began on a
+// slab with an entry tombstoned in place, and FfMoved those during which a
+// removal tombstoned another entry of the leased slab before the lease read
+// its list a second time.
 var FfStop: raw.Atomic[u32] = raw.Atomic[u32].New(0)
 var FfLeases: raw.Atomic[u64] = raw.Atomic[u64].New(0)
+var FfTomb: raw.Atomic[u64] = raw.Atomic[u64].New(0)
+var FfMoved: raw.Atomic[u64] = raw.Atomic[u64].New(0)
 var FfDone: raw.Atomic[u32] = raw.Atomic[u32].New(0)
 
+// FfTombMin and FfMovedMin are how many leases of each kind the block waits
+// for, so the removals it checks ran while the reader held leases.
+const FfTombMin: u64 = 64
+const FfMovedMin: u64 = 64
+
+// FfPatience bounds each wait on the reader: past it the block fails rather
+// than hang (nanoseconds).
+const FfPatience: i64 = 60_000_000_000
+
 // FfReader leases without pause and checks each lease's list: every word
-// non-zero and each above the one before, as the words were added.
+// non-zero and each above the one before, as the words were added, and the
+// same list when the lease reads it a second time.
 FfReader(p: *u8) {
+    var seen: [8]u64 = [0; 8]
     for FfStop.Load() == 0 {
         l := FilterLeaseBegin()
         n := FilterSnapLen(l.snap)
+        Assert(n <= 8)
         var last: u64 = 0
         for i in 0..n {
             w := FilterSnapFn(l.snap, i)
             Assert(w > last)
+            seen[i] = w
             last = w
         }
         Assert(FilterSnapFn(l.snap, n) == 0)
+        var e: u64 = 0
+        var moved := false
+        if l.snap != 0 {
+            e = LeaseEpoch(l.snap)
+            moved = HdrDead(l.snap & ~SnapTagMask).Load() > e
+        }
+        Assert(FilterSnapLen(l.snap) == n)
+        for i in 0..n {
+            Assert(FilterSnapFn(l.snap, i) == seen[i])
+        }
+        Assert(FilterSnapFn(l.snap, n) == 0)
         FilterLeaseEnd(l.slot)
+        if e > 0 {
+            _ = FfTomb.Add(1)
+        }
+        if moved {
+            _ = FfMoved.Add(1)
+        }
         _ = FfLeases.Add(1)
     }
     FfDone.Store(1)
 }
 
-// FfStart starts FfReader's thread (a test block's sys names its System).
+// FfStart starts FfReader's thread (a test block's sys names its System)
+// and waits until it has taken a lease.
 FfStart() {
     unsafe "the thread reads only globals and the filter table" {
         Assert(sys.ThreadStart(FfReader, raw.Null[u8](), 1 << 20).err == core.SysErr.None)
     }
-}
-
-// FfFinish stops the reader and waits until it has returned.
-FfFinish() {
-    FfStop.Store(1)
-    for FfDone.Load() == 0 {
+    t0 := sys.Now()
+    for FfLeases.Load() == 0 {
+        Assert(sys.Now() - t0 < FfPatience)
         sys.ThreadYield()
     }
-    Assert(FfLeases.Load() > 0)
 }
 
-test "RT-FaultFilter-Concurrent leases see whole lists while removals tombstone in place" {
-    FfStart()
+// FfRounds registers eight filters a round and removes them, seven in place,
+// for at least 500 rounds and until the reader has taken FfTombMin leases
+// on tombstoned slabs and FfMovedMin leases that a removal ran under.
+FfRounds() {
     var w: u64 = 1
     var ids: [8]u64 = [0; 8]
-    for round in 0..500 {
+    var round: int = 0
+    t0 := sys.Now()
+    for round < 500 || FfTomb.Load() < FfTombMin || FfMoved.Load() < FfMovedMin {
+        Assert(sys.Now() - t0 < FfPatience)
         for k in 0..8 {
             ids[k] = FfAdd(w)
             w += 1
@@ -162,6 +202,22 @@ test "RT-FaultFilter-Concurrent leases see whole lists while removals tombstone 
             FfRemoveNoMemory(ids[(k * 3 + round) % 8])
         }
         FilterRemove(ids[(21 + round) % 8])
+        round += 1
     }
+}
+
+// FfFinish stops the reader and waits until it has returned.
+FfFinish() {
+    FfStop.Store(1)
+    for FfDone.Load() == 0 {
+        sys.ThreadYield()
+    }
+    Assert(FfLeases.Load() > 0)
+    Assert(FfTomb.Load() >= FfTombMin && FfMoved.Load() >= FfMovedMin)
+}
+
+test "RT-FaultFilter-Concurrent leases see whole lists while removals tombstone in place" {
+    FfStart()
+    FfRounds()
     FfFinish()
 }
