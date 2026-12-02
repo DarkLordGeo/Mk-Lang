@@ -517,3 +517,174 @@ func TestCoalescePacks_SmallStdBuckets(t *testing.T) {
 		t.Errorf("globals %v, want %d defined in pack %d", g, global, merged)
 	}
 }
+
+func TestCoalescePacks_COFFThinLTOBudget(t *testing.T) {
+	const tierSize = 64
+	paths := make([]string, 2*tierSize, 2*tierSize+1)
+	specs := make([]struct {
+		mod   string
+		count int
+		ops   uint32
+	}, len(paths))
+	for i := range paths {
+		paths[i] = fmt.Sprintf("m%03d", i)
+		specs[i].mod, specs[i].count, specs[i].ops = paths[i], 1, 10
+	}
+	paths = append(paths, "wide")
+	for _, tc := range []struct {
+		name        string
+		target      types.Target
+		profile     types.Profile
+		backend     BackendMode
+		size, off   bool
+		static, fat bool
+		buckets     int // zero means the distributed ThinLTO budget
+	}{
+		{name: "release", target: types.X86_64Windows, profile: types.Release},
+		{name: "checked", target: types.X86_64Windows, profile: types.Checked},
+		{name: "size", target: types.X86_64Windows, profile: types.Release, size: true},
+		{name: "dev", target: types.X86_64Windows, profile: types.Dev, buckets: 32},
+		{name: "test", target: types.X86_64Windows, profile: types.TestProfile, buckets: 32},
+		{name: "native-dev", target: types.X86_64Windows, profile: types.Dev, backend: BackendNative, buckets: 32},
+		{name: "native-release", target: types.X86_64Windows, profile: types.Release, backend: BackendNative, buckets: 16},
+		{name: "lto-off", target: types.X86_64Windows, profile: types.Release, off: true, buckets: 16},
+		{name: "static", target: types.X86_64Windows, profile: types.Release, static: true, buckets: 16},
+		{name: "full-lto", target: types.X86_64Windows, profile: types.Release, fat: true, buckets: 16},
+		{name: "x64-linux", target: types.X86_64Linux, profile: types.Release, buckets: 16},
+		{name: "arm64-linux", target: types.Aarch64Linux, profile: types.Release, buckets: 16},
+		{name: "x64-macos", target: types.X86_64Macos, profile: types.Release, buckets: 16},
+		{name: "arm64-macos", target: types.Aarch64Macos, profile: types.Release, buckets: 16},
+		{name: "freestanding", target: types.X86_64Freestanding, profile: types.Release, buckets: 16},
+		{name: "x64-nutshell", target: types.X86_64Nutshell, profile: types.Release, buckets: 16},
+		{name: "arm64-nutshell", target: types.Aarch64Nutshell, profile: types.Release, buckets: 16},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w, mods := makeTestWorldWithProfile(paths, tc.profile)
+			w.cfg.Target, w.cfg.Backend = tc.target, tc.backend
+			w.cfg.Size, w.cfg.LTOOff = tc.size, tc.off
+			w.nativeObjects, w.cfg.Tune.FatLTO = tc.static, tc.fat
+			for i := range tierSize {
+				w.items.Module(mods[paths[tierSize+i]]).Imports = []types.ModuleID{mods[paths[i]]}
+			}
+			in, raw := makeSynthInstances(mods, specs)
+			w.cfg.Jobs = 2
+			got := w.coalescePacks(in, raw)
+			checkCoalescedMembers(t, w, in, got)
+			w.cfg.Jobs = 8
+			if other := w.coalescePacks(in, raw); !slices.Equal(coalescedKeys(got), coalescedKeys(other)) {
+				t.Error("pack keys or order depend on Jobs")
+			}
+
+			wide, wideRaw := coalesceInput(w, mods["wide"], []coalesceMember{
+				{32, 1000}, {256, 1000}, {512, 1000}, {768, 1000}, {1024, 1000}, {1056, 1000},
+			})
+			wantAnchors := "32,256,512 | 768,1024 | 1056"
+			switch {
+			case tc.buckets == 0:
+				wantAnchors = "32,256,512,768,1024 | 1056"
+			case !tc.profile.Optimized():
+				wantAnchors = "32,256 | 512 | 768 | 1024 | 1056"
+			}
+			if names := coalescedNames(w.coalescePacks(wide, wideRaw)); names != wantAnchors {
+				t.Errorf("wide packs: %s, want %s", names, wantAnchors)
+			}
+
+			budget := tc.buckets
+			if budget == 0 {
+				budget = len(got)
+				if budget < 2 || budget >= 16 || budget%2 != 0 {
+					t.Fatalf("distributed ThinLTO used %d buckets, want a positive even budget below 16", budget)
+				}
+				wide, raw := coalesceInput(w, mods["wide"], []coalesceMember{{1, 12_000}, {2, 12_000}, {3, 1}})
+				if names := coalescedNames(w.coalescePacks(wide, raw)); names != "1,2 | 3" {
+					t.Errorf("wide packs with capped ops: %s, want 1,2 | 3", names)
+				}
+			}
+			want := make([][]int, budget)
+			for i := range 2 * tierSize {
+				// Both tiers hash the shared module's path, into separate buckets.
+				bucket := i/tierSize*(budget/2) + int(modBucket(paths[i%tierSize], uint64(budget/2)))
+				want[bucket] = append(want[bucket], i)
+			}
+			want = slices.DeleteFunc(want, func(m []int) bool { return len(m) == 0 })
+			slices.SortFunc(want, func(a, b []int) int { return cmp.Compare(a[0], b[0]) })
+			var members [][]int
+			for _, pack := range got {
+				members = append(members, pack.Members)
+			}
+			if !slices.EqualFunc(members, want, slices.Equal[[]int]) {
+				t.Errorf("buckets: %v, want %v", members, want)
+			}
+		})
+	}
+}
+
+func TestCoalescePacks_COFFThinLTOCapSpill(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		shared         bool
+		fourthOps      uint32
+		wantWide, want int
+	}{
+		{"leaf-spill", false, 3600, 9, 9},
+		{"shared-spill", true, 3600, 6, 6},
+		{"exact-cap-tie", false, 2800, 9, 9},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			modules := coffCapSpillLeaves()
+			modules[3].ops = tc.fourthOps
+			if tc.shared {
+				// With two equally sized tiers the wide shared tier has eight
+				// buckets. Interleave buckets 4 and 0 so they collide at four.
+				const libs = "lib0000 lib0004 lib0017 lib0022 lib0026 lib0031 lib0039 lib0043 lib0050 " +
+					"lib0055 lib0060 lib0067 lib0070 lib0072 lib0077 lib0078 lib0087"
+				for i, lib := range strings.Fields(libs) {
+					modules[i].path = lib
+				}
+				// Leaves share the same first import and hash to the same
+				// path bucket at either budget, so only the shared tier spills.
+				for i := 0; len(modules) < 34; i++ {
+					path := fmt.Sprintf("z%03d", i)
+					if modBucket(path, 8) == 0 {
+						modules = append(modules, coffSpillModule{path, 8})
+					}
+				}
+			}
+			paths := make([]string, len(modules))
+			specs := make([]struct {
+				mod   string
+				count int
+				ops   uint32
+			}, len(modules))
+			for i, m := range modules {
+				paths[i] = m.path
+				specs[i].mod, specs[i].count, specs[i].ops = m.path, 1, m.ops
+			}
+			w, mods := makeTestWorldWithProfile(paths, types.Release)
+			w.cfg.Target = types.X86_64Windows
+			if tc.shared {
+				var imports []types.ModuleID
+				for _, p := range paths[:17] {
+					imports = append(imports, mods[p])
+				}
+				for _, p := range paths[17:] {
+					w.items.Module(mods[p]).Imports = imports
+				}
+			}
+			in, raw := makeSynthInstances(mods, specs)
+			w.cfg.LTOOff = true
+			wide := w.coalescePacks(in, raw)
+			if len(wide) != tc.wantWide {
+				t.Fatalf("16-bucket layout has %d packs, want %d", len(wide), tc.wantWide)
+			}
+			w.cfg.LTOOff = false
+			got := w.coalescePacks(in, raw)
+			checkCoalescedMembers(t, w, in, got)
+			if len(got) != tc.want {
+				t.Errorf("ThinLTO layout has %d packs, want %d", len(got), tc.want)
+			} else if tc.want == tc.wantWide && !slices.Equal(coalescedKeys(got), coalescedKeys(wide)) {
+				t.Error("ThinLTO did not keep the 16-bucket layout")
+			}
+		})
+	}
+}

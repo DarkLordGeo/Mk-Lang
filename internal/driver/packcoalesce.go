@@ -59,9 +59,8 @@ const (
 	// this count keep mono.Partition's exact packs.
 	userCoalesceThreshold = 16
 
-	// userPackBuckets is the target bucket count across small user modules in
-	// optimized (ThinLTO) multi-module builds: keeps ThinLTO backend spawns low
-	// while preserving balanced 8-core scheduling.
+	// userPackBuckets is the default budget for optimized builds, outside the
+	// smaller budget for distributed COFF ThinLTO.
 	userPackBuckets = 16
 
 	// devUserPackBuckets is the target bucket count for dev (non-LTO) builds:
@@ -110,6 +109,7 @@ func (w *world) coalescePacks(in *mono.Instances, packs []mono.Pack) []mono.Pack
 	var small []modGroup
 	userPackCount := 0
 	optimized := w.cfg.Profile.Optimized()
+	coffLTO := w.useCOFFThinLTOPacks()
 	isolateAsm := !optimized && w.cfg.Backend == BackendNative && w.cfg.Target.Arch == types.ArchX64 &&
 		(w.cfg.Target.OS == types.OSWindows || w.cfg.Target.OS == types.OSLinux)
 	// mono.Partition sorts packs by owning module, so each module is one run.
@@ -136,9 +136,9 @@ func (w *world) coalescePacks(in *mono.Instances, packs []mono.Pack) []mono.Pack
 			if isolateAsm {
 				var asm []mono.Pack
 				ps, asm = splitAsmPacks(in, ps, path)
-				out = append(out, superPacks(in, asm, path, optimized)...)
+				out = append(out, superPacks(in, asm, path, optimized, coffLTO)...)
 			}
-			out = append(out, superPacks(in, ps, path, optimized)...)
+			out = append(out, superPacks(in, ps, path, optimized, coffLTO)...)
 		} else {
 			small = append(small, modGroup{path: path, owner: owner, packs: ps, ops: ops})
 		}
@@ -155,7 +155,9 @@ func (w *world) coalescePacks(in *mono.Instances, packs []mono.Pack) []mono.Pack
 		}
 	} else {
 		targetBuckets := userPackBuckets
-		if !optimized {
+		if coffLTO {
+			targetBuckets = coffThinLTOBuckets
+		} else if !optimized {
 			targetBuckets = devUserPackBuckets
 		}
 		if len(small) <= targetBuckets {
@@ -187,18 +189,12 @@ func (w *world) coalescePacks(in *mono.Instances, packs []mono.Pack) []mono.Pack
 				}
 			}
 
-			// Split targetBuckets proportionally between shared and leaf tiers.
-			sharedB, leafB := splitBuckets(len(shared), len(leaves), targetBuckets)
-
-			emitTier := func(tier []modGroup, nb int, byParent bool) {
-				if len(tier) == 0 {
-					return
-				}
+			cappedTier := func(groups [][]modGroup, tier []modGroup, nb int, byParent bool) [][]modGroup {
 				if nb <= 0 || len(tier) <= nb {
-					for _, g := range tier {
-						out = append(out, mergePacks(g.packs))
+					for i := range tier {
+						groups = append(groups, tier[i:i+1])
 					}
-					return
+					return groups
 				}
 				// For leaves, optionally key by first non-std dependency when
 				// dependencies are diverse enough to spread evenly across nb buckets.
@@ -234,23 +230,43 @@ func (w *world) coalescePacks(in *mono.Instances, packs []mono.Pack) []mono.Pack
 					}
 					// Split oversized buckets along module boundaries so hash
 					// collisions never form a giant straggler pack.
-					var cur []mono.Pack
+					start := 0
 					var curOps uint64
-					for _, g := range gs {
-						if len(cur) > 0 && curOps+g.ops > maxCoalescedBucketOps {
-							out = append(out, mergePacks(cur))
-							cur, curOps = nil, 0
+					for i, g := range gs {
+						if i > start && curOps+g.ops > maxCoalescedBucketOps {
+							groups = append(groups, gs[start:i])
+							start, curOps = i, 0
 						}
-						cur = append(cur, g.packs...)
 						curOps += g.ops
 					}
-					if len(cur) > 0 {
-						out = append(out, mergePacks(cur))
-					}
+					groups = append(groups, gs[start:])
+				}
+				return groups
+			}
+			cappedLayout := func(budget int) [][]modGroup {
+				sharedB, leafB := splitBuckets(len(shared), len(leaves), budget)
+				groups := cappedTier(nil, shared, sharedB, false)
+				return cappedTier(groups, leaves, leafB, true)
+			}
+
+			groups := cappedLayout(targetBuckets)
+			// Fewer hash buckets can spill into more packs. Compare the
+			// capped layouts, keeping the default on ties. At or below the
+			// default budget, the default is already one pack per module,
+			// which the narrower layout cannot exceed.
+			if coffLTO && len(small) > userPackBuckets {
+				if wide := cappedLayout(userPackBuckets); len(wide) <= len(groups) {
+					groups = wide
 				}
 			}
-			emitTier(shared, sharedB, false)
-			emitTier(leaves, leafB, true)
+			var pending []mono.Pack
+			for _, group := range groups {
+				pending = pending[:0]
+				for _, g := range group {
+					pending = append(pending, g.packs...)
+				}
+				out = append(out, mergePacks(pending))
+			}
 		}
 	}
 
@@ -321,10 +337,13 @@ func packFragment(in *mono.Instances, pk mono.Pack, path string, start, end int)
 // a member that would exceed the ops cap. An indivisible oversized member
 // stays alone. Cap-driven cuts can shift until the next unchanged name cut
 // (or the end of the module), but cannot affect packs beyond it.
-func superPacks(in *mono.Instances, packs []mono.Pack, path string, optimized bool) []mono.Pack {
+func superPacks(in *mono.Instances, packs []mono.Pack, path string, optimized, coffLTO bool) []mono.Pack {
 	modulus, maxOps := uint64(iface.PackCutModulus*8), uint64(16_000)
 	if optimized {
 		modulus, maxOps = iface.PackCutModulus*16, 24_000
+		if coffLTO {
+			modulus = iface.PackCutModulus * coffThinLTOCutFactor
+		}
 	}
 	var out, pending []mono.Pack
 	var ops uint64
