@@ -29,7 +29,10 @@ CheckMatchStr(a: &Arena, pat: str, flags: str, input: str, want: str): bool {
     }) else {
         return false
     }
-    got := m.SliceWtf8(w).Str() else {
+    sl := m.SliceWtf8(a, w) else {
+        return false
+    }
+    got := sl.Str() else {
         return false
     }
     return got == want

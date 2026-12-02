@@ -10,6 +10,7 @@
 // each slice is compared with a literal expectation and with
 // wtf8.FromUtf16 over the spanned units.
 
+import std.mem
 import std.text.wtf8
 
 // HexUnits parses space-separated hexadecimal UTF-16 code units.
@@ -48,7 +49,9 @@ SliceHoldsSpan(a: &Arena, m: &Match, w: wtf8.Wtf8, units: []u16): bool {
     if m.start < 0 || m.end > units.Len() || m.start > m.end {
         return false
     }
-    got := m.SliceWtf8(w)
+    got := m.SliceWtf8(a, w) else {
+        return false
+    }
     want := wtf8.FromUtf16(a, units[m.start..m.end]) else {
         return false
     }
@@ -63,7 +66,9 @@ SliceIsUnits(a: &Arena, m: &Match, w: wtf8.Wtf8, want: str): bool {
     ww := wtf8.FromUtf16(a, wu) else {
         return false
     }
-    got := m.SliceWtf8(w)
+    got := m.SliceWtf8(a, w) else {
+        return false
+    }
     return got.Eq(&ww)
 }
 
@@ -186,5 +191,49 @@ test "SliceWtf8 of an out-of-range span is empty" (sys: &System) {
     m := re.ExecWtf8(a, long, 2).Must().Must()
     Assert(m.start == 2 && m.end == 5)
     short := wtf8.Wtf8.FromStr("ab")
-    Assert(m.SliceWtf8(short).IsEmpty())
+    Assert(m.SliceWtf8(a, short).Must().IsEmpty())
+}
+
+test "byte_start and byte_end of a match that splits a pair" (sys: &System) {
+    a := sys.arena
+    w := wtf8.Wtf8.FromStr("x\u{1F600}y")
+    m_hi := Compile(a, "x.", "").Must().ExecWtf8(a, w, 0).Must().Must()
+    Assert(m_hi.start == 0 && m_hi.end == 2 && m_hi.byte_start == 0 && m_hi.byte_end == 5)
+    m_lo := Compile(a, "\\uDE00y", "").Must().ExecWtf8(a, w, 0).Must().Must()
+    Assert(m_lo.start == 2 && m_lo.end == 4 && m_lo.byte_start == 5 && m_lo.byte_end == 6)
+    m_u := Compile(a, ".y", "u").Must().ExecWtf8(a, w, 0).Must().Must()
+    Assert(m_u.start == 1 && m_u.end == 4 && m_u.byte_start == 1 && m_u.byte_end == 6)
+}
+
+// SliceOverFullArena slices m of w in an arena that cannot take another byte, and
+// reports whether the slice succeeded and, when it did, holds want.
+SliceOverFullArena(sys: &System, m: &Match, w: wtf8.Wtf8, want: str): OutOfMemory!(ok: bool, same: bool) {
+    f := mem.Failing.NewFrom(sys.heap.Alloc(), 1)
+    var ar := try Arena.NewIn(f.Alloc())
+    defer ar.Free()
+    var n := 0
+    for n < 1000 {
+        _ = ar.Slice[u8](64) else {
+            break
+        }
+        n += 1
+    }
+    Assert(n < 1000 && f.Failed() == 1)
+    got := m.SliceWtf8(&ar, w) else {
+        return (ok: false, same: false)
+    }
+    return (ok: true, same: got.Eq(&wtf8.Wtf8.FromStr(want)))
+}
+
+test "SliceWtf8 allocates nothing for an aligned span and fails cleanly for a split one" (sys: &System) {
+    a := sys.arena
+    s := "\u{1F600}aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\u{1F600}"
+    w := wtf8.Wtf8.FromStr(s)
+    m_al := Compile(a, "a+", "").Must().ExecWtf8(a, w, 0).Must().Must()
+    r_al := SliceOverFullArena(sys, &m_al, w, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa").Must()
+    Assert(r_al.ok && r_al.same)
+    m_sp := Compile(a, "\\uDE00a+\\uD83D", "").Must().ExecWtf8(a, w, 0).Must().Must()
+    Assert(m_sp.start == 1 && m_sp.end == 103)
+    r_sp := SliceOverFullArena(sys, &m_sp, w, "").Must()
+    Assert(!r_sp.ok)
 }

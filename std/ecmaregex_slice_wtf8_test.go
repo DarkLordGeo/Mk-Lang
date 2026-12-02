@@ -79,7 +79,7 @@ export Main(sys: &System): WriteError|ReadError|OutOfMemory!void {
         }
         if m := res {
             try Print(mut out, "match:{s}:{e}:", (s: m.start, e: m.end))
-            try PrintHex(mut out, a, m.SliceWtf8(w))
+            try PrintHex(mut out, a, try m.SliceWtf8(a, w))
             for g in 1..re.CaptureCount() + 1 {
                 if c := try m.CaptureWtf8(a, units, g) {
                     try Print(mut out, "|")
