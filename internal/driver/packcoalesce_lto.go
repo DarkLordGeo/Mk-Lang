@@ -9,7 +9,7 @@ package driver
 import "mk/internal/types"
 
 const (
-	// Eight buckets limit cold clang launches while retaining cache hits after a leaf edit.
+	// Eight buckets can reduce clang launches when they emit fewer capped packs.
 	coffThinLTOBuckets   = 8
 	coffThinLTOCutFactor = 32
 )

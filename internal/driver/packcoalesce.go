@@ -189,18 +189,12 @@ func (w *world) coalescePacks(in *mono.Instances, packs []mono.Pack) []mono.Pack
 				}
 			}
 
-			// Split targetBuckets proportionally between shared and leaf tiers.
-			sharedB, leafB := splitBuckets(len(shared), len(leaves), targetBuckets)
-
-			emitTier := func(tier []modGroup, nb int, byParent bool) {
-				if len(tier) == 0 {
-					return
-				}
+			cappedTier := func(groups [][]modGroup, tier []modGroup, nb int, byParent bool) [][]modGroup {
 				if nb <= 0 || len(tier) <= nb {
-					for _, g := range tier {
-						out = append(out, mergePacks(g.packs))
+					for i := range tier {
+						groups = append(groups, tier[i:i+1])
 					}
-					return
+					return groups
 				}
 				// For leaves, optionally key by first non-std dependency when
 				// dependencies are diverse enough to spread evenly across nb buckets.
@@ -236,23 +230,43 @@ func (w *world) coalescePacks(in *mono.Instances, packs []mono.Pack) []mono.Pack
 					}
 					// Split oversized buckets along module boundaries so hash
 					// collisions never form a giant straggler pack.
-					var cur []mono.Pack
+					start := 0
 					var curOps uint64
-					for _, g := range gs {
-						if len(cur) > 0 && curOps+g.ops > maxCoalescedBucketOps {
-							out = append(out, mergePacks(cur))
-							cur, curOps = nil, 0
+					for i, g := range gs {
+						if i > start && curOps+g.ops > maxCoalescedBucketOps {
+							groups = append(groups, gs[start:i])
+							start, curOps = i, 0
 						}
-						cur = append(cur, g.packs...)
 						curOps += g.ops
 					}
-					if len(cur) > 0 {
-						out = append(out, mergePacks(cur))
-					}
+					groups = append(groups, gs[start:])
+				}
+				return groups
+			}
+			cappedLayout := func(budget int) [][]modGroup {
+				sharedB, leafB := splitBuckets(len(shared), len(leaves), budget)
+				groups := cappedTier(nil, shared, sharedB, false)
+				return cappedTier(groups, leaves, leafB, true)
+			}
+
+			groups := cappedLayout(targetBuckets)
+			// Fewer hash buckets can spill into more packs. Compare the
+			// capped layouts, keeping the default on ties. At or below the
+			// default budget, the default is already one pack per module,
+			// which the narrower layout cannot exceed.
+			if coffLTO && len(small) > userPackBuckets {
+				if wide := cappedLayout(userPackBuckets); len(wide) <= len(groups) {
+					groups = wide
 				}
 			}
-			emitTier(shared, sharedB, false)
-			emitTier(leaves, leafB, true)
+			var pending []mono.Pack
+			for _, group := range groups {
+				pending = pending[:0]
+				for _, g := range group {
+					pending = append(pending, g.packs...)
+				}
+				out = append(out, mergePacks(pending))
+			}
 		}
 	}
 
