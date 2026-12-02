@@ -14,8 +14,10 @@
 // the item table, never its AST, so a module Load decoded answers as a
 // checked one does; each lookup is a recorded read. The caller's side is its
 // own clause's AST with resolve's refs. A module-qualified name of an
-// imported callee's clause (`lim.Lim`) is still matched by text: its file
-// binding is not in the contract (calleeName).
+// imported callee's clause (`lim.Lim`) means the item of that name in the
+// one import of the callee's module that has one; its file binding is not
+// in the contract, so with two such imports it cannot be judged
+// (calleeName).
 
 package check
 
@@ -166,39 +168,66 @@ func (u *unit) calleeName(callee *types.Module, w, member string, isOwn bool, im
 		u.x.rec.noItem(types.ModuleKey(callee.Path), w)
 		if member != "" {
 			// `lim.Lim` or `Target.os` of an imported callee: an import
-			// binding of its file or a prelude item, which its contract
-			// does not tell apart, so the name is kept as the callee
-			// writes it and matched by text (id "").
-			// Known hole: a caller that binds another module to the same
-			// word meets it; resolved keys for such names are a contract
-			// change.
-			return "", w, u.hiddenHere(w, true)
+			// binding of its file or a prelude item. Which module its
+			// file binds w to is not in its contract, but the module is
+			// one of its imports (types.Module.Imports, in its
+			// interface): when exactly one of them has an item named
+			// member, w.member means that item; when none has, w is the
+			// prelude's; when several have, no caller can show which.
+			var hits []types.ModuleID
+			for _, mid := range callee.Imports {
+				mp := c.cfg.Items.Module(mid).Path
+				if _, ok := c.cfg.Items.ByKey(types.ItemKey(mp, member)); ok {
+					hits = append(hits, mid)
+				} else {
+					u.x.rec.noItem(types.ModuleKey(mp), member)
+				}
+			}
+			switch len(hits) {
+			case 0:
+				return "f:" + w, w, u.hiddenHere(w, true)
+			case 1:
+				return u.importedMember(hits[0], w, member)
+			}
+			for _, mid := range hits {
+				u.x.rec.signature(types.ItemKey(c.cfg.Items.Module(mid).Path, member))
+			}
+			return "", w, "it names `" + w + "." + member + "`, and more than one module " + callee.Path + " imports has a `" + member + "`"
 		}
 	}
 	if mid, ok := imported(w); ok && member != "" {
 		// An import binding of the callee's file and its member.
-		mp := c.cfg.Items.Module(mid).Path
-		mk := types.ItemKey(mp, member)
-		if mi, ok := c.cfg.Items.ByKey(mk); ok {
-			it := c.cfg.Items.Get(mi)
-			if mid != u.m.ID {
-				u.x.rec.signature(it.Key)
-			}
-			id = "i:" + mk.String()
-			if !it.Exported && mid != u.m.ID {
-				return id, w, "`" + w + "." + member + "` is private to " + mp
-			}
-			if mid == u.m.ID {
-				return id, w, "it names this module through an import of the callee's"
-			}
-			b := u.bindingOf(mid)
-			if b == "" {
-				return id, w, "it names `" + w + "." + member + "` of " + mp + ", which this file does not import"
-			}
-			return id, b, u.hiddenHere(b, false)
+		if _, ok := c.cfg.Items.ByKey(types.ItemKey(c.cfg.Items.Module(mid).Path, member)); ok {
+			return u.importedMember(mid, w, member)
 		}
 	}
 	return "f:" + w, w, u.hiddenHere(w, true)
+}
+
+// importedMember is calleeName for `w.member` of the callee's clause where
+// w binds module mid, which has an item named member: its id, spelled
+// through this file's binding of mid, with why when this file cannot.
+func (u *unit) importedMember(mid types.ModuleID, w, member string) (id, spell, why string) {
+	c := u.c
+	mp := c.cfg.Items.Module(mid).Path
+	mk := types.ItemKey(mp, member)
+	mi, _ := c.cfg.Items.ByKey(mk)
+	it := c.cfg.Items.Get(mi)
+	if mid != u.m.ID {
+		u.x.rec.signature(it.Key)
+	}
+	id = "i:" + mk.String()
+	if !it.Exported && mid != u.m.ID {
+		return id, w, "`" + w + "." + member + "` is private to " + mp
+	}
+	if mid == u.m.ID {
+		return id, w, "it names this module through an import of the callee's"
+	}
+	b := u.bindingOf(mid)
+	if b == "" {
+		return id, w, "it names `" + w + "." + member + "` of " + mp + ", which this file does not import"
+	}
+	return id, b, u.hiddenHere(b, false)
 }
 
 // hiddenHere is why name w, spelled bare in the caller's clause, would not

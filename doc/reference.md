@@ -6923,7 +6923,7 @@ box(7) 2.25
 ```
 
 - A type has at most one `impl` of each interface, whatever the arguments: `impl Shape for Box[int]` with `impl Shape for Box[f64]`, or `impl Source[int]` with `impl Source[str]` for one type, are E0704.
-- An `impl` lives in the module that declares the interface or the one that declares the type (E0704 elsewhere). So `impl Format for int` is possible only in the library.
+- An `impl` lives in the module that declares the interface or the one that declares the type (E0704 elsewhere). An `impl` for a built-in type, such as `int`, `str`, `[]T`, `?T` or `&T`, lives in the interface's module. So `impl Format for int` is possible only in the library.
 - `impl[T: Eq] I for Box[T]` implements `I` for each `Box[T]` whose `T` meets the bound. An `impl` for a bare type parameter, `impl[T] I for T`, is E0704.
 - A missing method, an extra one, or a signature that differs from the interface's, such as `mut self` for `&self`, is E0707.
 - Calling an interface's method on a type with no `impl` of it is E0702, and the message names the `impl` to write.
@@ -10840,7 +10840,7 @@ backtrace:
 
 - The report points at the clause that failed; the backtrace shows the caller.
 - A function may have several `requires` clauses. Each is checked in order, and the report names the one that failed.
-- A clause may call functions, such as `requires Sorted(xs)`, if they take no `Io`.
+- A clause may call functions, such as `requires Sorted(xs)`, if they take no `Io`, even inside another value ([what a contract may contain](#what-a-contract-may-contain)).
 - A clause that reads only const parameters, consts and literals is checked at compile time, at each call, in every build: a false clause is E0706 at the call. See [compile-time requirements](#compile-time-requirements).
 - A clause whose value is fixed by each instance of a generic function (over type or `const` parameters) is computed once for that instance. That works when it uses only the instance's const arguments, literals, `SizeOf`, `AlignOf` and operators, with no call and no named const. A clause that holds for the instance is not checked again on entry, in any build. A compile-time evaluation of a generic function's instance skips it too, so it costs no fuel there; a function whose only const arguments are `const` value parameters does not have per-value instances, so it still runs its clauses on entry in dev builds and at compile time. A clause that is false or would panic is still checked on entry, as is one the compiler cannot compute this way, such as a clause that [only the entry check judges](#checked-only-on-entry).
 - In a release build a run-time clause is not checked. With `--release`, the program above divides by zero instead.
@@ -10930,12 +10930,12 @@ A function of the struct's module that returns the struct, and a `mut self` meth
 
 ### What a contract may contain
 
-A contract is a `bool` expression with no side effects. It may read the parameters, `result` and the fields, and call functions that take no `Io`.
+A contract is a `bool` expression with no side effects. It may read the parameters, `result` and the fields, and call functions that take no `Io`. A parameter takes an `Io` when its type holds one: `Io` itself, or a reference, optional, slice, array, error union or record over such a type, a struct or enum with such a field (a private one included), or a generic type with such an argument, as `Box[Io]`. A raw pointer is not followed.
 
 | Not allowed in a contract | Error |
 |---|---|
 | `try` | E0101 |
-| A call of a function that takes `Io` | E0101 |
+| A call of a function that takes `Io`, or a value that holds one | E0101 |
 | An assignment | E0101 (an assignment is a statement, not an expression) |
 | A contract on an interface method | E0101: put it on the functions of each `impl` |
 
@@ -10947,6 +10947,24 @@ Now(io: Io): int {
 
 After(io: Io, n: int): int
     requires Now(io) > 0 // <- E0101
+{
+    return n
+}
+```
+
+```mk
+// verdict: reject E0101
+struct Clock {
+    io: Io
+    ticks: int
+}
+
+Now(c: &Clock): int {
+    return c.ticks
+}
+
+After(c: &Clock, n: int): int
+    requires Now(c) > 0 // <- E0101: c holds an Io
 {
     return n
 }
@@ -11100,7 +11118,7 @@ See also: [write a test and a property](cookbook.md#write-a-test-and-a-property)
 
 | Code | Name | Reported for |
 |---|---|---|
-| E0101 | syntax | `try`, an `Io` call or an assignment in a contract; a contract on an interface method; a second test parameter ([what a contract may contain](#what-a-contract-may-contain), [tests](#tests)) |
+| E0101 | syntax | `try`, a call taking an `Io` (or a value that holds one) or an assignment in a contract; a contract on an interface method; a second test parameter ([what a contract may contain](#what-a-contract-may-contain), [tests](#tests)) |
 | E0201 | unknown-name | `result` outside an `ensures` |
 | E0206 | duplicate-name | Two tests of one module with the same name ([tests](#tests)) |
 | E0301 | type-mismatch | A test parameter whose type is not `&System` ([tests](#tests)) |
