@@ -471,7 +471,7 @@ func TestMacOSLinkArchiveFaults(t *testing.T) {
 	t.Parallel()
 	tools := needTools(t)
 	for _, tc := range []struct{ name, src, symbol, text string }{
-		{"constructor", "__attribute__((constructor)) static void mkinit(void) {}\nint MkTwice(int a) { return a * 2; }\n", "", "constructors"},
+		{"constructor", "static volatile int mkstate;\n__attribute__((constructor)) static void mkinit(void) { mkstate = 2; }\nint MkTwice(int a) { return a * mkstate; }\n", "", "constructors"},
 		{"thread-local", "_Thread_local int mkcount;\nint MkTwice(int a) { mkcount += a; return mkcount; }\n", "", "thread-local"},
 		{"undefined", "extern int MkNothere(int);\nint MkTwice(int a) { return MkNothere(a) * 2; }\n", "MkNothere", "member m0.o, calls MkNothere"},
 	} {
@@ -514,5 +514,89 @@ func TestMacOSLinkUndefined(t *testing.T) {
 	d := r.Report.Diags[0].Diag
 	if fact(d, "symbol") != "MkMissing" || !strings.Contains(d.Message, "searched") || !strings.Contains(d.Message, "Metal (links[0])") {
 		t.Errorf("symbol %q: %s", fact(d, "symbol"), d.Message)
+	}
+}
+
+// TestMacOSLinkOrder: extern resolution on macOS. Of two libraries
+// exporting one name the first in manifest order is loaded, and the other
+// is left off the line; a library whose only used name std's libSystem
+// list holds (write) is left off; two links whose stubs record one install
+// name load it once; a universal dylib links for either architecture and is
+// copied beside the executable; a dependency's framework link applies to
+// the root's bin, after the root's own libraries.
+func TestMacOSLinkOrder(t *testing.T) {
+	t.Parallel()
+	tools := needTools(t)
+	ws := t.TempDir()
+	dir := t.TempDir()
+	var thins []string
+	for _, tg := range macosTargets {
+		p := filepath.Join(dir, tg.Name, "libmkfat.dylib")
+		machoDylib(t, tools, p, tg, "@executable_path/libmkfat.dylib", "int MkFat(void) { return 5; }\n")
+		thins = append(thins, p)
+	}
+	fat := filepath.Join(ws, "app", "lib", "libmkfat.dylib")
+	if err := os.MkdirAll(filepath.Dir(fat), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	fatDylib(t, fat, thins...)
+	metal := machoTBD("/System/Library/Frameworks/Metal.framework/Versions/A/Metal", "_MTLCreateSystemDefaultDevice")
+	var links, depLinks []string
+	for _, tg := range macosTargets {
+		links = append(links,
+			linkLit("libmkfirst.dylib", "dynamic", "sdk/first.tbd", tg.Name),
+			linkLit("libmksecond.dylib", "dynamic", "sdk/second.tbd", tg.Name),
+			linkLit("libmkwrite.dylib", "dynamic", "sdk/write.tbd", tg.Name),
+			linkLit("Metal", "framework", "sdk/Metal.tbd", tg.Name),
+			linkLit("Metal", "framework", "sdk/Metal-copy.tbd", tg.Name),
+			linkLit("libmkfat.dylib", "dynamic", "lib/libmkfat.dylib", tg.Name))
+		depLinks = append(depLinks, linkLit("CoreText", "framework", "sdk/CoreText.tbd", tg.Name))
+	}
+	writeFiles(t, ws, map[string]string{
+		"app/pkg.mk": manifest(map[string]string{"name": `"ffi"`,
+			"bins":           `[pkg.Bin(name: "ffi", root: "app", link_script: "", cpu: "", subsystem: "console")]`,
+			"unsafe_modules": `["app"]`, "deps": "[" + pathDep("dep", "../dep") + "]", "links": "[" + strings.Join(links, ", ") + "]"}),
+		"app/app/main.mk": ffiMain("import dep.src\n\nextern Pick(): i32\nextern MTLCreateSystemDefaultDevice(): i64\nextern MkFat(): i32",
+			"i64(Pick()) + MTLCreateSystemDefaultDevice() + i64(MkFat()) + i64(src.Dep())"),
+		"app/sdk/first.tbd":      machoTBD("/usr/lib/libmkfirst.dylib", "_Pick"),
+		"app/sdk/second.tbd":     machoTBD("/usr/lib/libmksecond.dylib", "_Pick"),
+		"app/sdk/write.tbd":      machoTBD("/usr/lib/libmkwrite.dylib", "_write"),
+		"app/sdk/Metal.tbd":      metal,
+		"app/sdk/Metal-copy.tbd": metal,
+		"dep/pkg.mk": manifest(map[string]string{"name": `"dep"`, "unsafe_modules": `["src"]`,
+			"links": "[" + strings.Join(depLinks, ", ") + "]"}),
+		"dep/sdk/CoreText.tbd": machoTBD("/System/Library/Frameworks/CoreText.framework/Versions/A/CoreText", "_CTFontCreateWithName"),
+		"dep/src/d.mk":         "extern CTFontCreateWithName(): i64\n\nexport Dep(): int {\n    var n := 0\n    unsafe \"a C function\" {\n        n = int(CTFontCreateWithName())\n    }\n    return n\n}\n",
+	})
+	root := filepath.Join(ws, "app")
+	for _, tc := range []struct {
+		target types.Target
+		prof   types.Profile
+	}{{types.Aarch64Macos, types.Dev}, {types.X86_64Macos, types.Dev}, {types.Aarch64Macos, types.Release}} {
+		t.Run(tc.target.Name+"/"+tc.prof.String(), func(t *testing.T) {
+			exe, job, r := macosBuild(t, root, tc.target, tc.prof, filepath.Join(t.TempDir(), "cache"))
+			if exe == "" {
+				t.Fatalf("build:\n%s", r.Report.Text(r.Sources))
+			}
+			want := []string{filepath.Join(root, "sdk", "first.tbd"), filepath.Join(root, "sdk", "Metal.tbd"), fat,
+				filepath.Join(ws, "dep", "sdk", "CoreText.tbd")}
+			if len(job.Libs) < 1 || !slices.Equal(job.Libs[1:], want) {
+				t.Errorf("link inputs %q, want libSystem's stub then %q", job.Libs, want)
+			}
+			f, err := macho.Open(exe)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer f.Close()
+			libs, _ := loadDylibs(t, f)
+			wantLibs := []string{toolchain.LibSystemPath, "/usr/lib/libmkfirst.dylib", "/System/Library/Frameworks/Metal.framework/Versions/A/Metal",
+				"@executable_path/libmkfat.dylib", "/System/Library/Frameworks/CoreText.framework/Versions/A/CoreText"}
+			if !slices.Equal(libs, wantLibs) {
+				t.Errorf("LC_LOAD_DYLIB %q, want %q", libs, wantLibs)
+			}
+			if b, err := os.ReadFile(filepath.Join(filepath.Dir(exe), "libmkfat.dylib")); err != nil || len(b) == 0 {
+				t.Errorf("libmkfat.dylib not beside the executable: %v", err)
+			}
+		})
 	}
 }

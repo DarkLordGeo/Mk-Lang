@@ -13,8 +13,9 @@
 // named DLLs, then the implicit system set (syslibs.go). Each used DLL gets
 // one import library holding only the used names, a named .dll is copied
 // beside every executable that uses it, and static archives go on the link
-// line after the objects. With no link that applies to the target, the link
-// line, the import libraries and every key are the same as without links.
+// line after the objects. A macOS bin's libraries are links_macos.go's. With
+// no link that applies to the target, the link line, the import libraries
+// and every key are the same as without links.
 
 package driver
 
@@ -52,8 +53,10 @@ const (
 )
 
 // linkTargets are the targets a pkg.Link may name: one per link, never
-// ""; a freestanding, Nutshell or macOS link is refused.
-var linkTargets = []string{types.X86_64Windows.Name, types.X86_64Linux.Name, types.Aarch64Linux.Name}
+// ""; a freestanding or Nutshell link is refused. The macOS links are
+// links_macos.go's.
+var linkTargets = []string{types.X86_64Windows.Name, types.X86_64Linux.Name, types.Aarch64Linux.Name,
+	types.Aarch64Macos.Name, types.X86_64Macos.Name}
 
 // validateLinks checks the manifest's links against pkg.Link's table of
 // kinds and targets: each fault is E0202 at the field with reason link. A
@@ -71,13 +74,13 @@ func validateLinks(m *Manifest, t *srcTree) []*diag.Diagnostic {
 		switch {
 		case l.Name == "":
 			fail(f+".name", "link name is empty")
-		case (l.Kind == linkDynamic || l.Kind == linkLazy) && strings.ContainsAny(l.Name, `/\`):
+		case (l.Kind == linkDynamic || l.Kind == linkLazy || l.Kind == linkFramework) && strings.ContainsAny(l.Name, `/\`):
 			fail(f+".name", "%s link name %q holds a path separator; name the file the loader looks up, and put its location in path", l.Kind, l.Name)
 		case (l.Kind == linkDynamic || l.Kind == linkLazy) && l.Target == types.X86_64Windows.Name && !validDLLName(l.Name):
 			fail(f+".name", "%s link name %q is not a DLL file name an import table can hold (letters, digits, _, - and .)", l.Kind, l.Name)
 		}
-		if l.Kind != linkDynamic && l.Kind != linkStatic && l.Kind != linkLazy {
-			fail(f+".kind", "link %s: kind %q is not \"dynamic\", \"lazy\" or \"static\"", l.Name, l.Kind)
+		if l.Kind != linkDynamic && l.Kind != linkStatic && l.Kind != linkLazy && l.Kind != linkFramework {
+			fail(f+".kind", "link %s: kind %q is not \"dynamic\", \"lazy\", \"static\" or \"framework\"", l.Name, l.Kind)
 			continue
 		}
 		if l.Kind == linkLazy && l.Target != types.X86_64Windows.Name {
@@ -85,7 +88,11 @@ func validateLinks(m *Manifest, t *srcTree) []*diag.Diagnostic {
 			continue
 		}
 		if !slices.Contains(linkTargets, l.Target) {
-			fail(f+".target", "link %s: target %q is not \"x86_64-windows\", \"x86_64-linux\" or \"aarch64-linux\" (one target per link, never \"\")", l.Name, l.Target)
+			fail(f+".target", "link %s: target %q is not \"x86_64-windows\", \"x86_64-linux\", \"aarch64-linux\", \"aarch64-macos\" or \"x86_64-macos\" (one target per link, never \"\")", l.Name, l.Target)
+			continue
+		}
+		if l.Kind == linkFramework || macosLinkTarget(l.Target) {
+			validateMacosLink(l, t, fail)
 			continue
 		}
 		ext := strings.ToLower(path.Ext(l.Path))
@@ -358,11 +365,15 @@ type linkPlan struct {
 	triple string
 	libc   libcSpec
 	arch   types.Arch
+	// machos are the libraries of a macOS bin's dynamic and framework
+	// links, in the graph's order (links_macos.go); macos is the target.
+	machos []*machoLib
+	macos  bool
 }
 
 // empty reports whether the plan changes nothing in the link.
 func (p *linkPlan) empty() bool {
-	return p == nil || len(p.archives) == 0 && len(p.dlls) == 0 && len(p.sos) == 0
+	return p == nil || len(p.archives) == 0 && len(p.dlls) == 0 && len(p.sos) == 0 && len(p.machos) == 0
 }
 
 // otherKind is the Windows DLL kind that is not k.
@@ -384,7 +395,8 @@ func (w *world) linkPlanFor(insts *mono.Instances, globals []codegen.Global, cob
 	if len(links) == 0 && len(posix) == 0 && mode != posixSelected {
 		return nil, nil
 	}
-	p := &linkPlan{labels: map[string]string{}, windows: w.cfg.Target.OS == types.OSWindows, triple: w.cfg.Target.LLVMTriple}
+	p := &linkPlan{labels: map[string]string{}, windows: w.cfg.Target.OS == types.OSWindows, triple: w.cfg.Target.LLVMTriple,
+		macos: w.cfg.Target.OS == types.OSMacos}
 	var ds []*diag.Diagnostic
 	byFile := map[string]*dynLib{}
 	for _, l := range links {
@@ -400,6 +412,12 @@ func (w *world) linkPlanFor(insts *mono.Instances, globals []codegen.Global, cob
 			p.archives, p.archiveKeys = append(p.archives, abs), append(p.archiveKeys, h.Sum())
 			p.labels[abs] = l.label()
 			p.searched = append(p.searched, "archive "+l.label())
+			continue
+		}
+		if p.macos {
+			if d := p.addMacho(l); d != nil {
+				ds = append(ds, d)
+			}
 			continue
 		}
 		if w.cfg.Target.OS != types.OSWindows {
@@ -507,6 +525,7 @@ func (w *world) linkPlanFor(insts *mono.Instances, globals []codegen.Global, cob
 	if mode == posixDiscover {
 		return p, nil
 	}
+	ds = append(ds, p.finishMacho(w, w.externVars(globals))...)
 	if len(p.sos) > 0 {
 		ds = append(ds, p.soVarFaults(w, w.externVars(globals))...)
 		ds = append(ds, p.soDefFaults(w, insts, cobjs)...)
@@ -727,6 +746,9 @@ func (p *linkPlan) linkErrWith(err error, work string) []*diag.Diagnostic {
 	other := ""
 	for _, raw := range undefinedSymbols(te.Stderr) {
 		sym, imported := strings.CutPrefix(raw, dllimportPrefix)
+		if c := cName(sym); p.macos && c != "" {
+			sym = c // ld64.lld names the Mach-O symbol
+		}
 		arch, member := archiveReferrer(te.Stderr, raw)
 		if arch == "" {
 			if other == "" {
@@ -738,6 +760,8 @@ func (p *linkPlan) linkErrWith(err error, work string) []*diag.Diagnostic {
 		lib := "std.libc"
 		if len(p.sos) > 0 {
 			lib = "std's " + libcSoname + " list" // system-libc mode links no std.libc
+		} else if p.macos {
+			lib = "std.libc, std's libSystem list"
 		}
 		msg := fmt.Sprintf("the link failed: archive %s, member %s, calls %s, which %s and this bin's libraries do not provide",
 			label, member, sym, lib)
@@ -755,6 +779,9 @@ func (p *linkPlan) linkErrWith(err error, work string) []*diag.Diagnostic {
 		return out
 	}
 	msg := "the link failed: undefined symbol " + other + "; searched " + strings.Join(p.searched, ", ")
+	if p.macos {
+		msg = "the link failed: undefined symbol " + other + "; searched std's libSystem list, " + strings.Join(p.searched, ", ")
+	}
 	if h := p.libcModeHint(other); h != "" {
 		msg += "; " + h
 	}
@@ -947,8 +974,9 @@ func peFuncExports(file string) (funcs, data []string, err error) {
 }
 
 // objectSymbols lists an object file's defined and undefined external
-// symbols, COFF or ELF; a file mk cannot read gives none (the linker
-// reports what matters). COFF's dllimport prefix __imp_ is removed.
+// symbols, COFF, ELF or Mach-O; a file mk cannot read gives none (the
+// linker reports what matters). COFF's dllimport prefix __imp_ and Mach-O's
+// leading '_' are removed.
 func objectSymbols(file string) (defined, undefined []string) {
 	b, err := os.ReadFile(file)
 	if err != nil {
@@ -959,6 +987,9 @@ func objectSymbols(file string) (defined, undefined []string) {
 
 // memberSymbols is objectSymbols over an object's bytes.
 func memberSymbols(b []byte) (defined, undefined []string) {
+	if isMachO(b) {
+		return machoMemberSymbols(b)
+	}
 	if bytes.HasPrefix(b, []byte("\x7fELF")) {
 		f, err := elf.NewFile(bytes.NewReader(b))
 		if err != nil {

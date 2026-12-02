@@ -257,7 +257,8 @@ func (p *linkPlan) soVarFaults(w *world, vars []externVar) []*diag.Diagnostic {
 // apply puts the plan into the link job. The archives follow the
 // objects. On Windows, a graph that holds a dynamic link (used or not:
 // "holds", not "uses") gets the safe DLL search load configuration. On
-// Linux in system-libc mode, the stubs are written and linked in a mklibc-
+// macOS, the used libraries follow libSystem's stub. On Linux in
+// system-libc mode, the stubs are written and linked in a mklibc-
 // directory of work, the entry is assembled (codegen.LibcEntryAsm), and the
 // job becomes the dynamic line. A nil plan changes nothing, so a bin with
 // no link keeps the plain line (with /osversion and the dev /opt:noicf on
@@ -269,6 +270,10 @@ func (p *linkPlan) apply(ctx context.Context, tools *toolchain.Tools, work strin
 	job.Archives = p.archives
 	if p.windows && len(p.dlls) > 0 {
 		job.DependentLoadFlags = safeDLLSearch
+	}
+	// A macOS bin's used libraries follow libSystem's stub (links_macos.go).
+	if libs := p.machoInputs(); len(libs) > 0 {
+		job.Libs = append(append([]string(nil), job.Libs...), libs...)
 	}
 	if len(p.sos) == 0 {
 		return nil
@@ -365,8 +370,9 @@ func (s *soLib) versionScript() string {
 
 // optionKeys are the link options the plan adds, for the link key: the safe
 // DLL search flag, which a .def link nothing uses would otherwise leave out
-// of the key (its file is read for names, not hashed), and in system-libc
-// mode every shared object's name and list and the entry's text.
+// of the key (its file is read for names, not hashed), in system-libc
+// mode every shared object's name and list and the entry's text, and a
+// macOS bin's libraries (machoKeys).
 func (p *linkPlan) optionKeys() []source.Hash {
 	if p == nil {
 		return nil
@@ -391,7 +397,7 @@ func (p *linkPlan) optionKeys() []source.Hash {
 		}
 		out = append(out, h.Sum())
 	}
-	return out
+	return append(out, p.machoKeys()...)
 }
 
 // soDefFaults checks what the executable itself defines in system-libc
