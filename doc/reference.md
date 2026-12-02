@@ -12005,12 +12005,18 @@ Map[K, V].Set(mut self, k: K into self, v: V into self): OutOfMemory!void
 Map[K, V].Replace(mut self, k: K into self, v: V into self): OutOfMemory!?V
 Map[K, V].Ensure(mut self, k: K into self, v: V into self): OutOfMemory!mut V from self
 Map[K, V].Has(&self, k: &K): bool
+Map[K, V].Entry(mut self, k: &K): MapEntry[K, V] from self, k
+Map[K, V].KeyHash(&self, k: &K): u64
+Map[K, V].GetHashed(&self, hash: u64, k: &K): ?&V
 Map[K, V].Remove(mut self, k: &K): ?V
 Map[K, V].Len(&self): int
 Map[K, V].Iter(&self): MapIter[K, V]
 Map[K, V].IterMut(mut self): MapIterMut[K, V] from self
 MapIter[K, V].Next(mut self): ?(key: &K, value: &V) from self.map
 MapIterMut[K, V].Next(mut self): ?(key: &K, value: mut V) from self.map
+MapEntry[K, V].Found(&self): bool
+MapEntry[K, V].Value(mut self): ?mut V from self
+MapEntry[K, V].Insert(mut self, k: K into self, v: V into self): OutOfMemory!mut V from self
 
 Set[T].New(a: &Arena): Set[T]
 Set[T].NewKeyed(a: &Arena, key: HashKey): Set[T]
@@ -12034,6 +12040,8 @@ HeapList[T].Push(mut self, a: &Alloc, x: T into self): OutOfMemory!void
 HeapList[T].Pop(mut self): ?T
 HeapList[T].Len(&self): int
 HeapList[T].Remove(mut self, i: int): T
+HeapList[T].SwapRemove(mut self, i: int): T
+HeapList[T].Truncate(mut self, n: int)
 HeapList[T].Insert(mut self, a: &Alloc, i: int, x: T into self): OutOfMemory!void
 HeapList[T].Extend(mut self, a: &Alloc, xs: []T): OutOfMemory!void *xs into self
 HeapList[T].Clear(mut self)
@@ -12047,6 +12055,13 @@ HeapMap[K, V].GetMut(mut self, k: &K): ?mut V
 HeapMap[K, V].Set(mut self, a: &Alloc, k: K into self, v: V into self): OutOfMemory!void
 HeapMap[K, V].Replace(mut self, a: &Alloc, k: K into self, v: V into self): OutOfMemory!?V
 HeapMap[K, V].Ensure(mut self, a: &Alloc, k: K into self, v: V into self): OutOfMemory!mut V from self
+HeapMap[K, V].Has(&self, k: &K): bool
+HeapMap[K, V].Entry(mut self, k: &K): HeapMapEntry[K, V] from self, k
+HeapMap[K, V].KeyHash(&self, k: &K): u64
+HeapMap[K, V].GetHashed(&self, hash: u64, k: &K): ?&V
+HeapMapEntry[K, V].Found(&self): bool
+HeapMapEntry[K, V].Value(mut self): ?mut V from self
+HeapMapEntry[K, V].Insert(mut self, a: &Alloc, k: K into self, v: V into self): OutOfMemory!mut V from self
 HeapMap[K, V].Remove(mut self, k: &K): ?V
 HeapMap[K, V].Len(&self): int
 HeapMap[K, V].Iter(&self): MapIter[K, V]
@@ -12061,6 +12076,13 @@ TextMap[V].GetMut(mut self, k: str): ?mut V
 TextMap[V].Set(mut self, a: &Alloc, k: str, v: V into self): OutOfMemory!void
 TextMap[V].Replace(mut self, a: &Alloc, k: str, v: V into self): OutOfMemory!?V
 TextMap[V].Ensure(mut self, a: &Alloc, k: str, v: V into self): OutOfMemory!mut V from self
+TextMap[V].Has(&self, k: str): bool
+TextMap[V].Entry(mut self, k: str): TextMapEntry[V] from self, k
+TextMap[V].KeyHash(&self, k: str): u64
+TextMap[V].GetHashed(&self, hash: u64, k: str): ?&V
+TextMapEntry[V].Found(&self): bool
+TextMapEntry[V].Value(mut self): ?mut V from self
+TextMapEntry[V].Insert(mut self, a: &Alloc, v: V into self): OutOfMemory!mut V from self
 TextMap[V].Remove(mut self, a: &Alloc, k: str): ?V
 TextMap[V].Len(&self): int
 TextMap[V].Iter(&self): TextMapIter[V]
