@@ -13,12 +13,22 @@ import std.dl
 import std.raw
 import std.text
 
+export LinuxGetpid(): i64 {
+    return -1
+}
+
 export LinuxSetNoNewPrivs(): i64 {
     return -1
 }
 
-export LinuxInstallSeccomp(prog_bytes: []u8): i64 {
+export LinuxInstallSeccomp(prog_bytes: []u8, flags: u32): i64 {
     _ = prog_bytes
+    _ = flags
+    return -1
+}
+
+export LinuxReadProcSelfStat(buf: mut []u8): i64 {
+    _ = buf
     return -1
 }
 
