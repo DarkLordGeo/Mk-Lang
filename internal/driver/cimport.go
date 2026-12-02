@@ -163,6 +163,10 @@ type cImports struct {
 	// the package's; treePrefix is its SourceMap prefix.
 	dep        string
 	treePrefix string
+	// unlinked: the package's code is not linked by this command
+	// (depPkg.linkedIn), so its C imports are translated for the check
+	// only and compile no objects (cObjects).
+	unlinked bool
 	// vendoredShim are the externs (c.<name>.<item>) only a shim defines
 	// in vendored views read in place of a translation.
 	vendoredShim []string
@@ -578,11 +582,16 @@ func (s *Session) resourceDir(ctx context.Context, tools *toolchain.Tools) (stri
 // the package for triple into work, each object kept in the store by its
 // command line and its input's content (kind cobj). It returns the
 // objects in link order (shim, C sources, assembly sources, as the
-// manifest lists them) and their keys.
+// manifest lists them) and their keys. A package whose code the command
+// does not link (cImports.unlinked) adds none; the others keep their
+// directory c<i>, i their index in allCImports.
 func (w *world) cObjects(ctx context.Context, tools *toolchain.Tools, st *cache.Store, triple string, release bool, work string, cflags []string) ([]string, []source.Hash, []*diag.Diagnostic) {
 	var objs []string
 	var keys []source.Hash
 	for i, ci := range w.allCImports() {
+		if ci.unlinked {
+			continue
+		}
 		o, k, ds := w.cObjectsOf(ctx, ci, filepath.Join(work, "c"+strconv.Itoa(i)), tools, st, triple, release, work, cflags)
 		if len(ds) > 0 {
 			return nil, nil, ds

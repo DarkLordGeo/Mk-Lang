@@ -52,6 +52,10 @@ type Session struct {
 	// depBs their builds, in the same order.
 	deps  []*depPkg
 	depBs []*build
+	// unlinked are the builds of depBs (a dependency's and its C build)
+	// whose code this command never links (depPkg.linkedIn): checked, but
+	// no link roots (linkedMods).
+	unlinked map[*build]bool
 	// depRoot maps the root manifest's local names to their packages
 	// (deps_walk.go).
 	depRoot map[string]*depPkg
@@ -337,7 +341,7 @@ func (s *Session) runCheck() Result {
 	w := newWorld(s.cfg)
 	s.w = w
 	p := &pipeline{w: w, deferWalk: s.deferWalk}
-	s.p, s.pkgB, s.pkgMan, s.deps, s.depBs = p, nil, nil, nil, nil
+	s.p, s.pkgB, s.pkgMan, s.deps, s.depBs, s.unlinked = p, nil, nil, nil, nil, nil
 	p.guard("check "+s.root.name, func() {
 		if s.preStore != nil {
 			w.seedStore(s.preStore, s.preBuildID)
@@ -458,6 +462,13 @@ func (s *Session) run(p *pipeline, stdT, pkgT *srcTree, stdMan, pkgMan *Manifest
 		w.depCImports = nil
 		var withC []*build
 		for i, dp := range s.deps {
+			linked := dp.linkedIn(s.testing || s.prop)
+			if !linked {
+				if s.unlinked == nil {
+					s.unlinked = map[*build]bool{}
+				}
+				s.unlinked[depBs[i]] = true
+			}
 			if hasC(dp.man) {
 				dir, d := s.depCDir(dp)
 				if d != nil {
@@ -469,10 +480,14 @@ func (s *Session) run(p *pipeline, stdT, pkgT *srcTree, stdMan, pkgMan *Manifest
 					p.diags = append(p.diags, ds...)
 					return
 				}
+				ci.unlinked = !linked
 				w.depCImports = append(w.depCImports, ci)
 				if ci.b != nil {
 					depBs[i].cBuild = ci.b
 					withC = append(withC, ci.b)
+					if !linked {
+						s.unlinked[ci.b] = true
+					}
 				}
 			}
 			withC = append(withC, depBs[i])
