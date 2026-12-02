@@ -276,7 +276,7 @@ func TestOracle_Become(t *testing.T) {
 					}
 				}
 				if allowed != "" && !fell {
-					t.Errorf("%s: no pack fell back for %q: the native backend emits the program whole now, so drop its sysv", nt, allowed)
+					t.Errorf("%s: no pack fell back for %q: the native backend emits the program whole, so drop its sysv", nt, allowed)
 				}
 			}
 		})
