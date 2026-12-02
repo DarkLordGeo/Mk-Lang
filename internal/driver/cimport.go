@@ -5,9 +5,10 @@
 // What: validateC (the manifest's C fields), cIncludeDirs (the -I
 // directories of a package's C), cImports and cImportsOf (the
 // translated imports of one package), prune, translateC and vendoredViews,
-// the C object builds (cObjects, cObjectsOf, asmSourcesFor) with their
-// cache keys (cobjObjKey, cobjCandidate, cobjKey, cobjSearchDirs,
-// plainFlag), and Session.CImports for the tools.
+// the C object builds (cObjects and asmSourcesFor; cObjectsOf is in
+// cobj_build.go) with their cache keys (cobjObjKey, cobjCandidate,
+// cobjKeyIn, cobjSearchDirs, plainFlag), and Session.CImports for the
+// tools.
 //
 // How: the package's C imports are translated once per target
 // (internal/cimport) into one memory build whose modules are c.<name>; the
@@ -17,8 +18,12 @@
 // and its candidate (cimport.Cand, the translation's shape) the negative
 // lookups: a header added earlier on the search path, the source's own
 // flags' directories included, or beside an includer, or one a
-// __has_include asked for, is a miss. An object whose flags or lookups
-// this does not model is not cached, and the link's key takes its bytes. The translation, the shim and the C sources search
+// __has_include asked for, is a miss; the key names the source's
+// package-relative path too. An object whose flags or lookups this does
+// not model is not cached, nor is an assembly source's, nor one whose
+// source, command line or dependency spells an assembler .include or
+// .incbin (cobjAsmFree: the files they read are in no dependency file),
+// and the link's key takes its bytes. The translation, the shim and the C sources search
 // the same -I directories: the package root, then every C import's
 // include_dirs (the package's C imports are one translation unit, so they
 // share one path).
@@ -602,160 +607,6 @@ func (w *world) allCImports() []*cImports {
 	return append(out, w.depCImports...)
 }
 
-// cObjectsOf compiles one package's C objects into dir (cObjects).
-func (w *world) cObjectsOf(ctx context.Context, ci *cImports, dir string, tools *toolchain.Tools, st *cache.Store, triple string, release bool, work string, cflags []string) ([]string, []source.Hash, []*diag.Diagnostic) {
-	if ci == nil || ci.man == nil {
-		return nil, nil, nil
-	}
-	if d := ci.missingShim(); d != nil {
-		return nil, nil, []*diag.Diagnostic{d}
-	}
-	rd, err := tools.ResourceDir(ctx)
-	if err != nil {
-		return nil, nil, []*diag.Diagnostic{toolErr(err, "clang did not report its resource directory")}
-	}
-	opt := toolchain.O0
-	if release {
-		opt = toolchain.O3
-	}
-	type job struct {
-		in    string
-		asm   bool
-		shim  bool
-		flags []string
-		name  string
-	}
-	var jobs []job
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return nil, nil, []*diag.Diagnostic{diag.Toolchain("fs", "mkdir", err.Error(), "cannot make the C work directory")}
-	}
-	if ci.shim != "" {
-		p := filepath.Join(dir, "mk_shim.c")
-		if err := os.WriteFile(p, []byte(ci.shim), 0o644); err != nil {
-			return nil, nil, []*diag.Diagnostic{diag.Toolchain("fs", "write", err.Error(), "cannot write the C shim")}
-		}
-		jobs = append(jobs, job{in: p, shim: true, name: "mk_shim"})
-	}
-	for i, cs := range ci.man.CSources {
-		jobs = append(jobs, job{in: filepath.Join(ci.root, filepath.FromSlash(cs.Path)), flags: cs.Flags, name: "c" + strconv.Itoa(i)})
-	}
-	for _, i := range asmSourcesFor(ci.man, w.cfg.Target.Name) {
-		jobs = append(jobs, job{in: filepath.Join(ci.root, filepath.FromSlash(ci.man.AsmSources[i].Path)), asm: true, name: "s" + strconv.Itoa(i)})
-	}
-	var sysroot string
-	if len(ci.sysdir) > 0 {
-		sysroot = ci.sysdir[0] // as the translation's --sysroot
-	}
-	// std.libc's generated headers, for the package's own C. They
-	// come after the package root's -I and before a sysroot's -isystem:
-	// the program links std.libc, not the sysroot's C library, so its
-	// declarations are the ones a C source must see. The shim reads the
-	// headers as the binding did and the assembly sources include
-	// nothing of C, so neither gets them.
-	var libcDir string
-	if len(ci.man.CSources) > 0 {
-		d, err := w.writeLibcHeaders(st, work)
-		if err != nil {
-			return nil, nil, []*diag.Diagnostic{diag.Toolchain("fs", "write", err.Error(), "cannot write std.libc's C headers")}
-		}
-		libcDir = d
-	}
-	include := cIncludeDirs(ci.man, ci.root)
-	dh := cimport.NewDepHasher(st)
-	defer dh.Save()
-	var objs []string
-	var keys []source.Hash
-	for _, j := range jobs {
-		out := filepath.Join(dir, j.name+".o")
-		system := ci.sysdir
-		if libcDir != "" && !j.shim && !j.asm {
-			system = append([]string{libcDir}, ci.sysdir...)
-		}
-		cj := toolchain.CJob{Triple: triple, Input: j.in, Output: out, Opt: opt, ResourceDir: rd,
-			Include: include, System: system, Sysroot: sysroot, Flags: j.flags, Hosted: j.shim}
-		if !j.asm {
-			// The bin's target flags (cTargetFlags), then those the headers'
-			// triple fixes, come before the manifest's own.
-			cj.Flags = append(append(append([]string{}, cflags...), ci.sysFlags...), j.flags...)
-		}
-		src, err := os.ReadFile(j.in)
-		if err != nil {
-			return nil, nil, []*diag.Diagnostic{diag.Toolchain("fs", "read "+filepath.Base(j.in), pathErrText(err), "cannot read "+filepath.Base(j.in))}
-		}
-		if !j.asm || strings.HasSuffix(j.in, ".S") {
-			// The object depends on every header the compile reads.
-			cj.DepFile = filepath.Join(dir, j.name+".d")
-		}
-		args, _ := toolchain.CArgs(cj, j.asm)
-		h := source.NewHasher("mk.driver.cobj.v2")
-		h.Hash(tools.Identity())
-		for _, a := range args {
-			if a == j.in || a == out || a == cj.DepFile {
-				continue
-			}
-			h.String(a)
-		}
-		h.Bytes(src)
-		base := h.Sum()
-		// A flag cobjSearchDirs does not model leaves the object uncached: a
-		// miss, never a stale hit.
-		dirs, modelled := cobjSearchDirs(cj)
-		if st != nil && modelled {
-			if key, ok := cobjCandidate(dh, cimport.Cands(st, cobjListKey(base)), base); ok {
-				if p, ok, _ := st.FilePath(cache.KindCObj, key); ok {
-					if data, err := os.ReadFile(p); err == nil && os.WriteFile(out, data, 0o644) == nil {
-						objs, keys = append(objs, out), append(keys, key)
-						continue
-					}
-				}
-			}
-		}
-		var cerr error
-		if j.asm {
-			cerr = tools.CompileAsm(ctx, cj)
-		} else {
-			cerr = tools.CompileC(ctx, cj)
-		}
-		if cerr != nil {
-			what := "the C source " + filepath.Base(j.in)
-			if j.asm {
-				what = "the assembly source " + filepath.Base(j.in)
-			} else if j.shim {
-				what = "the C import shim"
-			}
-			return nil, nil, []*diag.Diagnostic{toolErrIn(cerr, "clang", what+" did not compile", work)}
-		}
-		// A quoted include may search beside the source, but the shim is in
-		// this build's own work directory, where no header can appear.
-		var roots []string
-		if !j.shim {
-			roots = []string{j.in}
-		}
-		// The lookups of text no dependency holds: the command line's
-		// macros, and the shim, which is no root.
-		texts := defineLines(args)
-		if j.shim {
-			texts = append(texts, string(src))
-		}
-		key, cand, ok := cobjKey(dh, base, cj.DepFile, j.in, dirs, roots, texts...)
-		if !ok || !modelled {
-			// An object not cached may have read what its key does not name
-			// (a file a flag names, a header the -MD list leaves out or names
-			// by a path this cannot read), so the link's key takes its bytes.
-			data, err := os.ReadFile(out)
-			if err != nil {
-				return nil, nil, []*diag.Diagnostic{diag.Toolchain("fs", "read "+filepath.Base(out), pathErrText(err), "cannot read the object of "+filepath.Base(j.in))}
-			}
-			key = source.HashBytes("mk.driver.cobj.bytes.v1", data)
-		} else if st != nil {
-			cimport.PutCand(st, cobjListKey(base), cand)
-			storeFile(st, cache.KindCObj, key, out)
-		}
-		objs, keys = append(objs, out), append(keys, key)
-	}
-	return objs, keys, nil
-}
-
 // asmSourcesFor are the indexes of man's assembly sources that a build for
 // target assembles: those with no target and those naming exactly it
 // (another architecture of the same OS is not the target).
@@ -787,8 +638,9 @@ func cobjObjKey(base source.Hash, c cimport.Cand) source.Hash {
 // (cimport.Cand, the translation's shape).
 func cobjListKey(base source.Hash) source.Hash {
 	// The domain names the candidates' format and what their negatives
-	// cover: a list written by another rule is never read.
-	h := source.NewHasher("mk.driver.cobj.cands.v4")
+	// cover and which units are stored: a list written by another rule is
+	// never read.
+	h := source.NewHasher("mk.driver.cobj.cands.v5")
 	h.Hash(base)
 	return h.Sum()
 }
@@ -804,15 +656,15 @@ func cobjCandidate(dh *cimport.DepHasher, cands []cimport.Cand, base source.Hash
 	return source.Hash{}, false
 }
 
-// cobjKey reads the dependency file a compile wrote (none for a plain .s
-// file, whose only input is the source) and returns the object's key and
-// its candidate, with the negative lookups of dirs, the compile's ordered
-// header search path (cobjSearchDirs), and of the directories of roots,
-// with texts the lookups' text no dependency holds (cimport.Negatives);
-// false when a dependency cannot be read or the
+// cobjKeyIn reads the dependency file a compile wrote and returns the
+// object's key and its candidate, with the negative lookups of dirs, the
+// compile's ordered header search path (cobjSearchDirs), and of the
+// directories of roots, with texts the lookups' text no dependency holds
+// (cimport.Negatives); false when a dependency cannot be read or the
 // compile reads in a way Negatives does not model (the object is then not
-// stored).
-func cobjKey(dh *cimport.DepHasher, base source.Hash, depFile, input string, dirs, roots []string, texts ...string) (source.Hash, cimport.Cand, bool) {
+// stored). A relative path in the dependency file is under cwd, the
+// compile's working directory.
+func cobjKeyIn(dh *cimport.DepHasher, base source.Hash, depFile, cwd, input string, dirs, roots []string, texts ...string) (source.Hash, cimport.Cand, bool) {
 	var c cimport.Cand
 	if depFile != "" {
 		var deps []string
@@ -824,7 +676,7 @@ func cobjKey(dh *cimport.DepHasher, base source.Hash, depFile, input string, dir
 			if !filepath.IsAbs(raw) {
 				// Clang's working directory; not joined, which would clean
 				// away a ".." spelling Negatives reads.
-				raw = filepath.Dir(depFile) + string(filepath.Separator) + raw
+				raw = cwd + string(filepath.Separator) + raw
 			}
 			p := filepath.Clean(raw)
 			if p == filepath.Clean(input) {
@@ -844,6 +696,11 @@ func cobjKey(dh *cimport.DepHasher, base source.Hash, depFile, input string, dir
 		c.Neg = neg
 	}
 	return cobjObjKey(base, c), c, true
+}
+
+// cobjKey is cobjKeyIn for a compile run in the dependency file's directory.
+func cobjKey(dh *cimport.DepHasher, base source.Hash, depFile, input string, dirs, roots []string, texts ...string) (source.Hash, cimport.Cand, bool) {
+	return cobjKeyIn(dh, base, depFile, filepath.Dir(depFile), input, dirs, roots, texts...)
 }
 
 // defineLines are the macros a command line defines (-DNAME, -DNAME=VALUE,
@@ -877,12 +734,12 @@ func defineLines(args []string) []string {
 // which only adds misses), every -I (cj.Include, then the flags'), the
 // -isystem directories (the resource headers, cj.System, then the
 // flags'), then the -idirafter ones. A flag's relative directory is
-// Clang's, under its working directory, the output's (CompileC). False
+// Clang's, under its working directory (CJob.WorkDir). False
 // when a flag is neither one of these nor plain (plainFlag): the object
 // is then not cached.
 func cobjSearchDirs(cj toolchain.CJob) ([]string, bool) {
 	var quote, inc, sys, after []string
-	cwd := filepath.Dir(cj.Output)
+	cwd := cj.WorkDir()
 	for _, f := range cj.Flags {
 		// A response file, which Clang expands wherever it stands, an
 		// option's operand too (-D @f, -I @f).
