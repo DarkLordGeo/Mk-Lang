@@ -7912,6 +7912,34 @@ export Main(sys: &System): WriteError!void {
 10 primes
 ```
 
+A `const`'s static data is read-only, so it holds no `Cell`, `Mutex`, `Chan`, `Arena`, atomic, `Scope` or raw pointer (E1002). A `var` global's static data may: the parts of it that can change through a shared reference (an atomic, a `Mutex`), and the elements a `mut []T` or `mut T` in it points at, are writable at run time. Each slice or reference in a `var`'s value to such data has its own copy of it, so two slices never share elements, even when they were built from one list.
+
+```mk
+// verdict: ok
+import std.atomic
+
+// Counters is n atomic words, all 0, in a.
+Counters(a: &Arena, n: int): OutOfMemory![]atomic.Atomic[u64] {
+    var xs := List[atomic.Atomic[u64]].New(a)
+    for _ in 0..n {
+        try xs.Push(atomic.Atomic[u64].New(0))
+    }
+    return xs.Done()[..]
+}
+
+var Hits: []atomic.Atomic[u64] = Counters(EvalArena(), 4).Must()
+var Misses: []atomic.Atomic[u64] = Counters(EvalArena(), 4).Must()
+
+export Main(sys: &System): WriteError!void {
+    _ = Hits[2].FetchAdd(1, atomic.Relaxed)
+    try sys.Print("{h} {m}\n", (h: Hits[2].Load(atomic.Relaxed), m: Misses[2].Load(atomic.Relaxed)))
+}
+```
+
+```text
+1 0
+```
+
 `EvalArena()` exists only at compile time: in a `const` or global initializer, a compile-time `requires` or a generator. Anywhere else it is E0705.
 
 ```mk

@@ -12,8 +12,9 @@
 // cmpxchg16b on x86-64, which is SeqCst whatever the order, and an
 // exclusive pair loop on aarch64 (ldxp and stxp for Relaxed, ldaxp and
 // stlxp for any other order). So every operation is at least as strong as
-// its order. A Load writes back the pair it read, so, as a Store, it needs
-// the word in writable memory. Each operation first checks that the word
+// its order. A Load writes back the pair it read; every Atomic128 is in
+// writable memory, a `var` global's static data included (a const cannot
+// hold one, E1002). Each operation first checks that the word
 // is one aligned 16-byte block (a packed struct can hold it below its
 // alignment) and panics with code 1 otherwise. Unordered is lowered as
 // Relaxed.
@@ -41,9 +42,9 @@ export Atomic128.New(lo: u64, hi: u64): Atomic128 {
 }
 
 /// Returns the pair the word holds, read whole. o is Relaxed, Acquire,
-/// SeqCst or Unordered (E0706 otherwise). The read writes the pair back,
-/// so, as Store, it needs the word in writable memory: an element of a
-/// static slice built with EvalArena is not. O(1); it allocates nothing.
+/// SeqCst or Unordered (E0706 otherwise). The read writes the same pair
+/// back, so the word's cache line is written as by a Store. O(1); it
+/// allocates nothing.
 export Atomic128.Load(&self, const o: Order): (lo: u64, hi: u64)
     requires o.CanLoad() {
     // Edge: the caller's order o or stronger (an Acquire or SeqCst load

@@ -103,6 +103,10 @@ type packEmit struct {
 	funcs   []*FuncSym
 	data    []*DataSym
 	nconst  int
+
+	// varNeed memoizes varNeeds and mutHold holdsMutWord (vardata.go).
+	varNeed map[types.ConstID]bool
+	mutHold map[types.TypeID]bool
 }
 
 type siteKey struct {
@@ -673,10 +677,11 @@ func (pe *packEmit) defineVarGlobal(sym string, d *types.GlobalDecl) {
 	raw := make([]byte, sz)
 	copy(raw, pe.nonnullBytes(cv))
 	var rels []Reloc
+	muts := pe.mutWords(cv)
 	for _, rl := range cv.Relocs {
 		switch rl.Kind {
-		case types.RelocData:
-			rels = append(rels, Reloc{Off: rl.Offset, Sym: pe.constSym(rl.Data), Kind: RelocAbs64})
+		case types.RelocData: // a pointee that may be written gets a copy (vardata.go)
+			rels = append(rels, Reloc{Off: rl.Offset, Sym: pe.varRelocSym(rl, muts), Kind: RelocAbs64})
 		case types.RelocFn:
 			fi := pe.funcIndex(rl.Fn.Item, rl.Fn.Args)
 			tgt := pe.unit.Funcs[fi].Symbol
