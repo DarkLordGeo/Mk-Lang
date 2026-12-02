@@ -5,8 +5,9 @@
 // lines, which converts between byte offsets and LSP positions.
 //
 // How: texts are kept as the client sent them and normalised as
-// source.Normalize does, so a span of a check maps line for line. Positions
-// are UTF-8 when the client offers it, else UTF-16.
+// source.Normalize does, so a span of a check maps line for line. The open
+// snapshot records the BOM omitted from normalized text. Positions are UTF-8
+// when the client offers it, else UTF-16.
 
 package lsp
 
@@ -22,13 +23,16 @@ import (
 	"mk/internal/source"
 )
 
+const utf8BOM = "\ufeff"
+
 // document is one open buffer.
 type document struct {
 	uri     string
 	path    string // absolute OS path
 	version int
 	raw     string // as the client sent it
-	text    lines  // normalized
+	bom     bool
+	text    lines // normalized
 	toks    []token
 	decls   []decl
 	scanned sync.Once
@@ -93,8 +97,12 @@ func pathKey(p string) string {
 }
 
 func (s *store) open(uri, path string, version int, text string) *document {
-	d := &document{uri: uri, path: path, version: version, raw: text, text: newLines(source.Normalize([]byte(text)))}
+	d := &document{
+		uri: uri, path: path, version: version, raw: text,
+		bom: strings.HasPrefix(text, utf8BOM), text: newLines(source.Normalize([]byte(text))),
+	}
 	d.text.doc = d
+	d.text.bom0 = d.bom
 	s.mu.Lock()
 	s.docs[pathKey(path)] = d
 	s.mu.Unlock()
@@ -157,11 +165,12 @@ func pathURI(p string) string {
 	return (&url.URL{Scheme: "file", Path: s}).String()
 }
 
-// lines is a normalized text with its line starts.
+// lines is text with its line starts.
 type lines struct {
 	s      string
 	starts []int
 	doc    *document // the open snapshot, if any, carried with the text
+	bom0   bool      // a BOM omitted from line zero of an open snapshot
 }
 
 func newLines(s string) lines {
@@ -186,6 +195,13 @@ func (l lines) line(n int) string {
 	return l.s[l.starts[n]:end]
 }
 
+func bomWidth(utf8Enc bool) int {
+	if utf8Enc {
+		return len(utf8BOM)
+	}
+	return 1
+}
+
 // pos converts a byte offset to a Position in the encoding.
 func (l lines) pos(off int, utf8Enc bool) Position {
 	off = min(max(off, 0), len(l.s))
@@ -200,10 +216,13 @@ func (l lines) pos(off int, utf8Enc bool) Position {
 	}
 	n := lo - 1
 	col := off - l.starts[n]
-	if utf8Enc {
-		return Position{Line: n, Character: col}
+	if !utf8Enc {
+		col = utf16Len(l.s[l.starts[n]:off])
 	}
-	return Position{Line: n, Character: utf16Len(l.line(n)[:min(col, len(l.line(n)))])}
+	if n == 0 && l.bom0 {
+		col += bomWidth(utf8Enc)
+	}
+	return Position{Line: n, Character: col}
 }
 
 // off converts a Position to a byte offset, clamped to the line.
@@ -213,6 +232,10 @@ func (l lines) off(p Position, utf8Enc bool) int {
 	}
 	if p.Line >= len(l.starts) {
 		return len(l.s)
+	}
+	if p.Line == 0 && l.bom0 {
+		width := bomWidth(utf8Enc)
+		p.Character = max(p.Character, width) - width
 	}
 	text := l.line(p.Line)
 	base := l.starts[p.Line]
@@ -227,6 +250,15 @@ func (l lines) off(p Position, utf8Enc bool) int {
 		units += max(1, utf16.RuneLen(r))
 	}
 	return base + len(text)
+}
+
+// rawOff clamps positions before the CR of a CRLF pair. A lone CR is content.
+func (l lines) rawOff(p Position, utf8Enc bool) int {
+	off := l.off(p, utf8Enc)
+	if off > 0 && off < len(l.s) && l.s[off-1] == '\r' && l.s[off] == '\n' {
+		return off - 1
+	}
+	return off
 }
 
 func (l lines) span(start, end int, utf8Enc bool) Range {
