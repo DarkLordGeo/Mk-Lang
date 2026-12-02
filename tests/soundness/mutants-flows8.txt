@@ -588,3 +588,23 @@ replace \t_ = base\n\treturn c.sets.unite(whole, fs[f])\n
 note a precision row: every loan of a split local, of the whole or of one field, also reads the root's field path[0], so Get(&o.inner) and PutW(mut s, &h.w) hold what o.a or h.a holds, the loan on y, and y may not end first
 witness fieldbehind-split-field-ok.mk fieldbehind-variants-ok.mk
 end
+
+mutant M-FBP-write-inside
+rule R11
+class R
+file internal/borrow/writetarget_field.go
+anchor \tb, ok := c.paramPathType(t, nil)\n\treturn !ok || b != c.unwrapStepContainer(ref)\n
+replace \treturn false\n
+note a body's write through a loan of all of its parameter's struct keeps the loan's field path followed by the write's fields although the reference points inside the struct (mut q.inner, InnerOf(q), mut self.inner, a Holder's field, mut q.mid.inner): ri.r = v is recorded as B(1, [0]), q.a, and the caller's o.inner.r keeps the loan on y
+witness fieldbehind-subplace-write.mk
+end
+
+mutant M-FBP-write-exact
+rule R11
+class P
+file internal/borrow/writetarget_field.go
+anchor \tb, ok := c.paramPathType(t, nil)\n\treturn !ok || b != c.unwrapStepContainer(ref)\n
+replace \treturn true\n
+note a precision row: every write through a loan of all of a parameter's struct lands in all of it, even through a reference to the whole struct (q.a = v, SelfOf(q), a receiver), so SetA(mut o, &y) stores the loan on y into o.inner too and keep := o.inner.r is refused
+witness fieldbehind-subplace-write-ok.mk
+end
