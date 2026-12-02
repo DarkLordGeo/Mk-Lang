@@ -6,9 +6,11 @@
 // recompute anyway; a C object is compared byte for byte by verifyFile,
 // which replaces a differing entry, and a translation by the JSON of what
 // the store keeps of it (Modules, Shim, ShimFuncs, Stats, FuncLike, Merged,
-// FunctionRedirects). Both mismatches are E0000 where "cache verify",
-// reported with the build's diagnostics (packLog.verified) while the build
-// goes on with the recomputed result.
+// FunctionRedirects); a differing translation is saved through the store's
+// Replacing view, so the stale entry of the same files is written over. Both
+// mismatches are E0000 where "cache verify", reported with the build's
+// diagnostics (packLog.verified) while the build goes on with the recomputed
+// result.
 
 package driver
 

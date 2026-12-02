@@ -469,10 +469,14 @@ func (s *Session) translateC(imports []cimport.Import, man *Manifest, osRoot, ta
 			}
 			return nil, "", []*diag.Diagnostic{toolErrIn(err, "clang", "C import failed: "+err.Error(), work)}
 		}
+		save := st
 		if stored != nil {
-			w.packs.verified(cimportVerify(key, stored, res))
+			if d := cimportVerify(key, stored, res); d != nil {
+				w.packs.verified(d)
+				save = st.Replacing() // the stale entry of the same files is replaced
+			}
 		}
-		cimport.Save(st, key, res)
+		cimport.Save(save, key, res)
 	}
 	hit = hit || stored != nil
 	ci.hit, ci.stats, ci.funcLike, ci.merged = hit, res.Stats, res.FuncLike, res.Merged

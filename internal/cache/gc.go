@@ -562,7 +562,7 @@ func (s *Store) MaybeGC() error {
 	st, ok := s.readStamp()
 	if ok {
 		now := s.now()
-		if now.Sub(st.last) < GCInterval && (st.total+s.put.Load() <= s.opts.Budget || now.Before(st.blocked)) {
+		if now.Sub(st.last) < GCInterval && (st.total+s.acct().put.Load() <= s.opts.Budget || now.Before(st.blocked)) {
 			s.carryPut(st)
 			return nil
 		}
@@ -572,7 +572,7 @@ func (s *Store) MaybeGC() error {
 		return nil
 	}
 	if err == nil {
-		s.put.Store(0) // counted in the stamp now
+		s.acct().put.Store(0) // counted in the stamp now
 	}
 	return err
 }
@@ -680,7 +680,7 @@ func removeDirs(dir string) bool {
 // last GC's time). A busy lock or a failed write leaves the bytes counted
 // in this Store only.
 func (s *Store) carryPut(st gcStamp) {
-	p := s.put.Load()
+	p := s.acct().put.Load()
 	if p <= 0 {
 		return
 	}
@@ -694,5 +694,5 @@ func (s *Store) carryPut(st gcStamp) {
 		return
 	}
 	s.writeStamp(cur.last, cur.total+p, cur.blocked)
-	s.put.Add(-p)
+	s.acct().put.Add(-p)
 }

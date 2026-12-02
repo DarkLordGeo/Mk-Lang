@@ -9,8 +9,10 @@
 // How: entries live under <root>/v1/<kind>/<hh>/ named by a 128-bit prefix of
 // their key; a write goes to tmp/ and is renamed into place, and every read
 // verifies the frame and the full key. Every kind but KindManifest is
-// content-addressed and never rewritten. A failed write is dropped and
-// logged: it costs a later miss, never a wrong hit.
+// content-addressed: a Put over an entry that verifies keeps it, except
+// through a Replacing view (replace.go), whose Put replaces an entry that
+// holds another payload. A failed write is dropped and logged: it costs a
+// later miss, never a wrong hit.
 
 // Package cache is the content-addressed store on disk: named entries of
 // opaque bytes, written atomically by rename, verified on every read, marked on
@@ -116,6 +118,13 @@ type Store struct {
 	root string // <root>/v1
 	opts Options
 
+	// replace and base make a Replacing view (replace.go): its Put replaces
+	// a verified content-addressed entry that holds another payload, and
+	// its put and dropped counts are base's (acct). An opened Store has
+	// neither.
+	replace bool
+	base    *Store
+
 	put     atomic.Int64 // bytes this process wrote into the store
 	dropped atomic.Int64 // writes given up (after renameAttempts, or a sidecar rolled back)
 	walks   atomic.Int64 // full walks (Stats, GC); read by tests
@@ -184,7 +193,7 @@ func (s *Store) TmpDir() string { return filepath.Join(s.root, tmpDir) }
 // still collects once the store's estimate passes the budget.
 func (s *Store) Account(n int64) {
 	if n > 0 && !s.opts.ReadOnly {
-		s.put.Add(n)
+		s.acct().put.Add(n)
 	}
 }
 
@@ -209,7 +218,7 @@ func Mutable(kind Kind) bool { return kind == KindManifest }
 
 // Dropped is the number of writes this Store gave up (each was passed to
 // Options.Logf); a dropped write costs a later miss, never a wrong hit.
-func (s *Store) Dropped() int64 { return s.dropped.Load() }
+func (s *Store) Dropped() int64 { return s.acct().dropped.Load() }
 
 func (s *Store) now() time.Time {
 	if s.opts.Now != nil {
@@ -292,7 +301,9 @@ func (s *Store) Get(kind Kind, key source.Hash) ([]byte, bool, error) {
 // Put stores payload under (kind, key) atomically: write to tmp, then rename.
 // Every kind but KindManifest is content-addressed: if an entry with that
 // name already exists and verifies, Put succeeds without writing, and marks
-// the entry used as a Get hit does. KindManifest is mutable: Put always
+// the entry used as a Get hit does; through a Replacing view an entry of key
+// that holds another payload is written over instead (stands). A colliding
+// key's entry is kept either way. KindManifest is mutable: Put always
 // writes and renames over the existing entry, so the last rename wins. A
 // rename that fails on a sharing error (Windows: another handle holds the old
 // entry open) is retried up to 3 times, then dropped and logged through
@@ -305,8 +316,8 @@ func (s *Store) Put(kind Kind, key source.Hash, payload []byte) error {
 	dst := s.entryPath(kind, key)
 	var stands func() bool
 	if !Mutable(kind) {
-		stands = func() bool { _, ok := s.verifies(dst, kind, key); return ok }
-		if mtime, ok := s.verifies(dst, kind, key); ok {
+		stands = func() bool { _, ok := s.stands(dst, kind, key, payload); return ok }
+		if mtime, ok := s.stands(dst, kind, key, payload); ok {
 			// The driver re-produced this entry and is about to name it from a
 			// new manifest candidate: mark it as a Get hit would, or the next
 			// GC evicts it first and the next build misses again.
@@ -326,7 +337,7 @@ func (s *Store) Put(kind Kind, key source.Hash, payload []byte) error {
 		return s.drop(dst, err)
 	}
 	if wrote {
-		s.put.Add(int64(len(data)))
+		s.acct().put.Add(int64(len(data)))
 	}
 	return nil
 }
@@ -495,7 +506,7 @@ func (s *Store) place(tmp, dst string, rewrite func() (string, error), stands fu
 func (s *Store) drop(dst string, err error) error {
 	var d *droppedError
 	if errors.As(err, &d) {
-		s.dropped.Add(1)
+		s.acct().dropped.Add(1)
 		s.logf("%v", d)
 		return nil
 	}
