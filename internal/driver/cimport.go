@@ -442,6 +442,11 @@ func (s *Session) translateC(imports []cimport.Import, man *Manifest, osRoot, ta
 	id.Hash(w.buildID())
 	key := cimport.Key(id.Sum(), rd, req)
 	res, hit := cimport.Load(st, key)
+	// MK_CACHE_VERIFY translates a hit again and compares (cimportVerify).
+	var stored *cimport.Result
+	if hit && w.cfg.CacheVerify {
+		stored, hit = res, false
+	}
 	if !hit {
 		work, err := os.MkdirTemp(tempRoot(st), "mk-cimport-")
 		if err != nil {
@@ -464,8 +469,12 @@ func (s *Session) translateC(imports []cimport.Import, man *Manifest, osRoot, ta
 			}
 			return nil, "", []*diag.Diagnostic{toolErrIn(err, "clang", "C import failed: "+err.Error(), work)}
 		}
+		if stored != nil {
+			w.packs.verified(cimportVerify(key, stored, res))
+		}
 		cimport.Save(st, key, res)
 	}
+	hit = hit || stored != nil
 	ci.hit, ci.stats, ci.funcLike, ci.merged = hit, res.Stats, res.FuncLike, res.Merged
 	ci.imports, ci.shimFuncs = imports, res.ShimFuncs
 	for i := range imports {
@@ -713,10 +722,14 @@ func (w *world) cObjectsOf(ctx context.Context, ci *cImports, dir string, tools 
 		// .incbin read are in no dependency file.
 		dirs, modelled := cobjSearchDirs(cj)
 		modelled = modelled && !j.asm && cobjAsmFree(src, args)
+		// MK_CACHE_VERIFY compiles a hit again and compares (verifyFile).
+		var found cobjHit
 		if st != nil && modelled {
 			if key, ok := cobjCandidate(dh, cimport.Cands(st, cobjListKey(base)), base); ok {
 				if p, ok, _ := st.FilePath(cache.KindCObj, key); ok {
-					if data, err := os.ReadFile(p); err == nil && os.WriteFile(out, data, 0o644) == nil {
+					if w.cfg.CacheVerify {
+						found = cobjHit{key: key, path: p}
+					} else if data, err := os.ReadFile(p); err == nil && os.WriteFile(out, data, 0o644) == nil {
 						objs, keys = append(objs, out), append(keys, key)
 						continue
 					}
@@ -737,6 +750,9 @@ func (w *world) cObjectsOf(ctx context.Context, ci *cImports, dir string, tools 
 				what = "the C import shim"
 			}
 			return nil, nil, []*diag.Diagnostic{toolErrIn(cerr, "clang", what+" did not compile", work)}
+		}
+		if found.path != "" {
+			w.packs.verified(verifyFile(st, cache.KindCObj, found.key, found.path, out))
 		}
 		// A quoted include may search beside the source, but the shim is in
 		// this build's own work directory, where no header can appear.
