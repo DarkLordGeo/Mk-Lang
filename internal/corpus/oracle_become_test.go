@@ -9,15 +9,18 @@
 // It runs, alone, on the evaluator, LLVM dev, LLVM release and
 // --backend=native (shapeRunSides), on three run seeds; every side must
 // build and run it and every call must give one value on all four. Its
-// native build must emit every pack of its module natively, so the native
-// side's value is the native backend's. The chains run 2,000 to 3,000
-// steps: the evaluator's tagged run keeps a frame per become, within its
-// 1 MiB frame limit. Chains too deep for a frame per step are
-// internal/driver's TestNativeBackendBecome.
+// native builds for the host and x86_64-linux (built, not run) must emit
+// every pack of its module natively, so the native side's value is the
+// native backend's; for x86_64-linux a program that names a reason (sysv)
+// must have a pack that falls back for it and for nothing else. The chains
+// run 2,000 to 3,000 steps: the evaluator's tagged run keeps a frame per
+// become, within its 1 MiB frame limit. Chains too deep for a frame per
+// step are internal/driver's TestNativeBackendBecome.
 
 package corpus
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -25,9 +28,16 @@ import (
 )
 
 // becomePrograms are the programs TestOracle_Become runs, by name.
-var becomePrograms = []struct{ name, text string }{
+var becomePrograms = []struct {
+	name string
+	// sysv is the reason the native backend gives for leaving a pack of the
+	// program to LLVM on a System V target, "" for none: it leaves a function
+	// whose become passes on a byval copy (a struct over 16 bytes) to LLVM.
+	sysv string
+	text string
+}{
 	// A function becoming itself, and two becoming each other.
-	{"self-mutual", `Down(n: i64, acc: i64): i64 {
+	{"self-mutual", "", `Down(n: i64, acc: i64): i64 {
     if n <= 0 {
         return acc
     }
@@ -59,7 +69,7 @@ export Run(k: i64): i64 {
 	// registers, integers and floats rotated through their positions, an
 	// 8-byte struct by value; by name, through a const table of fn values
 	// and through a local fn value.
-	{"stack-args", `struct Pt {
+	{"stack-args", "", `struct Pt {
     x: i32
     y: i32
 }
@@ -100,7 +110,7 @@ export Run(k: i64): i64 {
 	// register (8 bytes), a result returned through the hidden pointer, and a
 	// parameter whose counter changes through a shared reference before it
 	// is passed on.
-	{"aggregates", `import std.atomic
+	{"aggregates", "tail-call byval split", `import std.atomic
 
 struct Big {
     a: i64
@@ -165,7 +175,7 @@ export Run(k: i64): i64 {
 `},
 	// A tail call into std by name, generic and not, from a chain; calls
 	// into std from its frames; an error set in the result.
-	{"std-errors", `import std.math
+	{"std-errors", "", `import std.math
 
 error Odd(at: i64)
 
@@ -216,7 +226,8 @@ export Run(k: i64): i64 {
 
 // TestOracle_Become: every program of becomePrograms, alone, gives one
 // value per call on the evaluator, LLVM dev, LLVM release and the native
-// backend, which emits every pack of the program's module itself.
+// backend, which emits every pack of the program's module itself, but for
+// the System V packs its sysv names.
 func TestOracle_Become(t *testing.T) {
 	t.Parallel()
 	s := soundSess(t)
@@ -246,13 +257,26 @@ func TestOracle_Become(t *testing.T) {
 				}
 				t.Logf("k %#x: %d on all four sides", k, cmp[0].Val)
 			}
-			packs := shapeNativePacks(t, "nat", []OracleShapeProgram{{SoundProgram: p}}, target)
-			if len(packs[0]) == 0 {
-				t.Fatalf("no pack of the program's module in the native build")
-			}
-			for _, e := range packs[0] {
-				if !e.Native {
-					t.Errorf("pack %s (%s) fell back to LLVM: %s", e.Name, e.First, e.FallbackReason)
+			for ti, nt := range shapeNativeTargets() {
+				packs := shapeNativePacks(t, fmt.Sprintf("nat%d", ti), []OracleShapeProgram{{SoundProgram: p}}, nt)
+				if len(packs[0]) == 0 {
+					t.Fatalf("%s: no pack of the program's module in the native build", nt)
+				}
+				allowed, fell := "", false
+				if nt != "x86_64-windows" {
+					allowed = bp.sysv
+				}
+				for _, e := range packs[0] {
+					switch {
+					case e.Native:
+					case allowed != "" && e.FallbackReason == allowed:
+						fell = true
+					default:
+						t.Errorf("%s: pack %s (%s) fell back to LLVM: %s", nt, e.Name, e.First, e.FallbackReason)
+					}
+				}
+				if allowed != "" && !fell {
+					t.Errorf("%s: no pack fell back for %q: the native backend emits the program whole now, so drop its sysv", nt, allowed)
 				}
 			}
 		})
