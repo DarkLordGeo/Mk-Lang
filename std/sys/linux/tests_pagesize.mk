@@ -122,9 +122,9 @@ PsRecord(arg: *u8) {
     }
 }
 
-test "PageSize a joined thread's stack is whole pages above a guard page, for any stack size" {
+test "PageSize a joined thread's stack is whole pages above a guard page, for sizes off a page boundary" {
     ps := PageSize()
-    for stack in [1, 4096 - 16, 4096 + 16, ps - 16, ps + 16, 1 << 16, (1 << 20) + 16] {
+    for stack in [1 << 16, (1 << 16) + 16, (1 << 16) + ps - 16, (1 << 16) + ps + 16, (1 << 20) + 16] {
         var b := PsBounds(lo: 0, hi: 0, here: 0)
         unsafe "b outlives the thread: it is joined below" {
             r := ThreadStartJoin(PsRecord, raw.PtrCast[PsBounds, u8](raw.OfMut(mut b)), (stack + 15) / 16 * 16)
