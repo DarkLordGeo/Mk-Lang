@@ -2472,26 +2472,6 @@ else a growth checks that a is the list's allocator (code 12 otherwise),
 allocates from a, copies Len() elements when the buffer moves and frees
 the old one.
 
-### `HeapList.Resize`
-
-```
-export HeapList[T].Resize(mut self, a: &Alloc, n: int, x: T into self): OutOfMemory!void
-```
-
-- Errors: OutOfMemory
-
-Makes the length n: keeps the first n elements and appends copies of x
-up to n, growing at most once. The elements are copies, so T must be
-plain: a call with any other T is E0701. The call stores x once, so a
-body generic in T can fill a list with one value; there a second Push of
-the same value is E0604, since it would store it through the copies
-already in the list.
-Panics (code 2) when n < 0. OutOfMemory when the buffer cannot grow, and
-then the list is unchanged. O(n - Len()) for n above Len(), else O(1),
-plus a copy of Len() elements when it grows; a growth checks that a is
-the list's allocator (code 12), allocates from a and frees the old
-buffer. A Resize that does not grow does not look at a.
-
 ### `HeapList.ShrinkToFit`
 
 ```
@@ -2504,20 +2484,6 @@ empty list frees its buffer. When a cannot give the new buffer the list
 keeps its own, unchanged. A list that already fits does not look at a;
 otherwise a must be the list's allocator (code 12 otherwise). O(1) when
 it fits or shrinks in place, else a copy of Len() elements.
-
-### `HeapList.WithCapacity`
-
-```
-export HeapList[T].WithCapacity(a: &Alloc, n: int): OutOfMemory!HeapList[T]
-```
-
-- Flows: The result borrows from a.
-- Errors: OutOfMemory
-
-An empty list on a with room for exactly n elements, so n pushes take no
-growth. Panics (code 2) when n < 0. OutOfMemory when a cannot give the
-buffer, and then nothing is allocated. O(1); allocates n elements' bytes
-from a when n > 0.
 
 ### `HeapList.WithCapacity`
 
