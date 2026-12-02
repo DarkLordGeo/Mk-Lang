@@ -463,6 +463,19 @@ note a path's later steps step behind the loans the first field holds instead of
 witness fieldbehind-split-depth.mk
 end
 
+mutant M-FBP-split-last
+rule R11
+class R
+file internal/borrow/fieldbehind.go
+anchor \t\treturn c.splitBehindPath(st, l, whole, path[0], base)\n
+replace \t\treturn c.splitBehindPath(st, l, whole, path[len(path)-1], base)\n
+also-file internal/borrow/fieldbehind.go
+also-anchor \tif !c.wholePlaceLoan(l, base) {\n\t\treturn whole\n\t}\n\treturn c.sets.meet(whole, c.sets.add(fs[f], uint32(l)))\n
+also-replace \t_ = base\n\treturn fs[f]\n
+note a path's last step indexes the split root, and a loan of one of its fields is read as the root: h.w.Get() and PutW(mut s, &h.w) read h's field 0 (h.a), and Put(mut s, &h)'s B(2, [1, 0]) reads h's field 0 too, so no result or store holds the loan on y that h.w holds
+witness fieldbehind-variants.mk
+end
+
 mutant M-FBP-static-keep
 rule R11
 class R
@@ -554,4 +567,24 @@ anchor \t\tif c.paramReferent(ri.param) != base {\n
 replace \t\tif base != types.NoType {\n
 note a precision row: the loan of a reference parameter's referent is never re-tagged with the path, even when the argument points at the whole referent (a forwarded o, self.A()), so Fwd's result is B(1, *) and holds what o.inner holds
 witness fieldbehind-subplace-ok.mk
+end
+
+mutant M-FBP-narrow-off
+rule R11
+class P
+file internal/borrow/fieldbehind.go
+anchor \tif narrowed := c.fieldBehindPath(st, src, path, alloc, base); narrowed != emptySet {\n
+replace \tif narrowed := c.fieldBehindPath(st, src, path, alloc, base); false && narrowed != emptySet {\n
+note a precision row: B(i, path) is read as behindKeep's whole set, never at the path's level, so Mid(&h)'s result and Put(mut s, &h)'s store hold what h.a holds too, the loan on y, and y may not end first
+witness fieldbehind-abstract-depth-ok.mk fieldbehind-variants-ok.mk
+end
+
+mutant M-FBP-field-wide
+rule R11
+class P
+file internal/borrow/fieldbehind.go
+anchor \tif !c.wholePlaceLoan(l, base) {\n\t\treturn whole\n\t}\n\treturn c.sets.meet(whole, c.sets.add(fs[f], uint32(l)))\n
+replace \t_ = base\n\treturn c.sets.unite(whole, fs[f])\n
+note a precision row: every loan of a split local, of the whole or of one field, also reads the root's field path[0], so Get(&o.inner) and PutW(mut s, &h.w) hold what o.a or h.a holds, the loan on y, and y may not end first
+witness fieldbehind-split-field-ok.mk fieldbehind-variants-ok.mk
 end
