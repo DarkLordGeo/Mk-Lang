@@ -3,11 +3,15 @@
 // handle owned by a WinJob or WinRestrictedToken must be closed exactly once;
 // Landlock must count the process's threads before it restricts one.
 //
-// What: tests of the x32 guard, the runtime base allowlist, handle ownership,
+// What: tests of the x32 guard, the runtime base allowlist (tgkill to the
+// process's own threads only, clone3 ENOSYS, no other signal call), rules on
+// the process's own id (AddSelfArgRule, Build, BuildFor), handle ownership,
 // the Win32 error codes the plat layer reports, and ParseStatThreads.
 //
 // How: runs compiled programs through EvalSeccompBpf (tests_sandbox.mk) for
 // both architectures, and live Job Object and token calls on Windows.
+
+import plat
 
 // X32Bit is the x86_64 kernel's __X32_SYSCALL_BIT.
 const X32Bit: u32 = 0x40000000
@@ -91,7 +95,9 @@ test "the compute preset allows what the Mk runtime calls and nothing that escap
     a := sys.arena
     f := MinimalComputeSeccomp(a, 1).Must()
     insns := f.Build(a).Must()
-    CheckRuntimeBase(insns, HostAuditArch(), RetErrno(1))
+    CheckRuntimeBase(insns, HostAuditArch(), RetErrno(1), 0)
+    pid_insns := f.BuildFor(a, 4242).Must()
+    CheckRuntimeBase(pid_insns, HostAuditArch(), RetErrno(1), 4242)
 }
 
 test "the runtime base is exact on x86_64 and aarch64 under any default" (sys: &System) {
@@ -103,7 +109,9 @@ test "the runtime base is exact on x86_64 and aarch64 under any default" (sys: &
             var f := NewSeccompFilter(a, arch, d)
             f.AllowRuntimeBase().Must()
             insns := f.Build(a).Must()
-            CheckRuntimeBase(insns, arch, d)
+            CheckRuntimeBase(insns, arch, d, 0)
+            pid_insns := f.BuildFor(a, 77).Must()
+            CheckRuntimeBase(pid_insns, arch, d, 77)
             // A rule added after the base still applies.
             var g := NewSeccompFilter(a, arch, d)
             g.AllowRuntimeBase().Must()
@@ -128,11 +136,11 @@ test "the runtime base is exact on x86_64 and aarch64 under any default" (sys: &
 }
 
 // CheckRuntimeBase checks a program built from AllowRuntimeBase on arch whose
-// default action is deny.
-CheckRuntimeBase(insns: []SockFilter, arch: u32, deny: u32) {
+// default action is deny, for the process pid (0: for none).
+CheckRuntimeBase(insns: []SockFilter, arch: u32, deny: u32, pid: u32) {
     args := NoArgs()
     // The runtime's own calls: memory, threads, scheduling, time, signals, the epoll poller.
-    allowed: [30]u32 = [
+    allowed: [29]u32 = [
         ArchNr(arch, 0, 63),    // read
         ArchNr(arch, 1, 64),    // write
         ArchNr(arch, 3, 57),    // close
@@ -152,7 +160,6 @@ CheckRuntimeBase(insns: []SockFilter, arch: u32, deny: u32) {
         ArchNr(arch, 228, 113), // clock_gettime
         ArchNr(arch, 39, 172),  // getpid
         ArchNr(arch, 186, 178), // gettid
-        ArchNr(arch, 234, 131), // tgkill
         ArchNr(arch, 202, 98),  // futex
         ArchNr(arch, 60, 93),   // exit
         ArchNr(arch, 231, 94),  // exit_group
@@ -179,7 +186,16 @@ CheckRuntimeBase(insns: []SockFilter, arch: u32, deny: u32) {
     vfork_args[0] = 0x100 | 0x4000 | 0x1000 | 17 // CLONE_VM | CLONE_VFORK | CLONE_PIDFD | SIGCHLD
     Assert(EvalSeccompBpf(insns, arch, clone, vfork_args) == deny)
 
-    denied: [12]u32 = [
+    // tgkill reaches this process's threads only, and none without a process.
+    tgkill := ArchNr(arch, 234, 131)
+    own: u64 = u64(pid)
+    own_result := if pid == 0 { deny } else { SeccompRetAllow }
+    Assert(EvalSeccompBpf(insns, arch, tgkill, SignalArgs(own, own + 1, 23)) == own_result)
+    Assert(EvalSeccompBpf(insns, arch, tgkill, SignalArgs(own + 1, own + 1, 23)) == deny)
+    Assert(EvalSeccompBpf(insns, arch, tgkill, SignalArgs(1, 1, 9)) == if pid == 1 { own_result } else { deny })
+    Assert(EvalSeccompBpf(insns, arch, Clone3Nr, args) == RetErrno(38))
+
+    denied: [11]u32 = [
         ArchNr(arch, 59, 221),  // execve
         ArchNr(arch, 257, 56),  // openat
         437,                    // openat2
@@ -189,7 +205,6 @@ CheckRuntimeBase(insns: []SockFilter, arch: u32, deny: u32) {
         425,                    // io_uring_setup
         426,                    // io_uring_enter
         427,                    // io_uring_register
-        435,                    // clone3
         ArchNr(arch, 62, 129),  // kill
         ArchNr(arch, 157, 167), // prctl
     ]
@@ -255,9 +270,6 @@ test "the runtime base signals no other process on x86_64 and aarch64 under any 
     }
 }
 
-// Clone3Nr is clone3's number on both architectures.
-const Clone3Nr: u32 = 435
-
 test "clone3 fails with ENOSYS under the runtime base so libc falls back to clone" (sys: &System) {
     a := sys.arena
     // glibc's thread creation retries with clone only when clone3 fails with ENOSYS.
@@ -277,6 +289,144 @@ test "clone3 fails with ENOSYS under the runtime base so libc falls back to clon
     preset := MinimalComputeSeccomp(a, 1).Must()
     p_insns := preset.Build(a).Must()
     Assert(EvalSeccompBpf(p_insns, HostAuditArch(), Clone3Nr, size_args) == RetErrno(38))
+}
+
+test "the runtime base lets tgkill name only the process it is built for" (sys: &System) {
+    a := sys.arena
+    archs: [2]u32 = [AuditArchX8664, AuditArchAarch64]
+    defaults: [3]u32 = [RetErrno(1), SeccompRetKillProcess, SeccompRetTrap]
+    pids: [4]u32 = [1, 2, 4242, 0x7FFFFFFF]
+    tids_off: [3]u64 = [0, 1, 1000]
+    sigs: [4]u64 = [0, 6, 9, 23]
+    for arch in archs {
+        tgkill := ArchNr(arch, 234, 131)
+        for d in defaults {
+            var f := NewSeccompFilter(a, arch, d)
+            f.AllowRuntimeBase().Must()
+            for pid in pids {
+                insns := f.BuildFor(a, pid).Must()
+                own: u64 = u64(pid)
+                // Any of its own threads, any signal.
+                for off in tids_off {
+                    for sig in sigs {
+                        Assert(EvalSeccompBpf(insns, arch, tgkill, SignalArgs(own, own + off, sig)) == SeccompRetAllow)
+                    }
+                }
+                // Another process, no process, or its own id with high bits set.
+                others: [6]u64 = [
+                    own + 1,
+                    own - 1,
+                    0,
+                    0x1_0000_0000 | own,
+                    0xFFFFFFFF_00000000 | own,
+                    0xFFFFFFFF_FFFFFFFF,
+                ]
+                for o in others {
+                    Assert(EvalSeccompBpf(insns, arch, tgkill, SignalArgs(o, own, 9)) == d)
+                }
+                // Its own id opens no other signal call.
+                for nr in SignalNrs(arch) {
+                    if nr != tgkill {
+                        Assert(EvalSeccompBpf(insns, arch, nr, SignalArgs(own, own, 9)) == d)
+                    }
+                }
+                // The rule compares the low word of args[0] with pid.
+                var lo_cmp := false
+                for i in 1..insns.Len() {
+                    ins := insns[i]
+                    if ins.code == (BpfJmp | BpfJeq | BpfK) && ins.k == pid && insns[i - 1].k == SeccompDataArgsOff {
+                        lo_cmp = true
+                    }
+                }
+                Assert(lo_cmp)
+            }
+        }
+    }
+}
+
+test "Build is BuildFor no process: deterministic, and self rules match no call" (sys: &System) {
+    a := sys.arena
+    archs: [2]u32 = [AuditArchX8664, AuditArchAarch64]
+    for arch in archs {
+        var f := NewSeccompFilter(a, arch, RetErrno(1))
+        f.AllowRuntimeBase().Must()
+        b1 := SerializeBpf(a, f.Build(a).Must()).Must()
+        b2 := SerializeBpf(a, f.Build(a).Must()).Must()
+        b0 := SerializeBpf(a, f.BuildFor(a, 0).Must()).Must()
+        bp := SerializeBpf(a, f.BuildFor(a, 4242).Must()).Must()
+        Assert(b1.Len() == b2.Len() && b1.Len() == b0.Len())
+        for i in 0..b1.Len() {
+            Assert(b1[i] == b2[i] && b1[i] == b0[i])
+        }
+        Assert(bp.Len() > b1.Len())
+    }
+}
+
+test "AddSelfArgRule binds the process id wherever it stands among the rules" (sys: &System) {
+    a := sys.arena
+    archs: [2]u32 = [AuditArchX8664, AuditArchAarch64]
+    for arch in archs {
+        kill := ArchNr(arch, 62, 129)
+        write := ArchNr(arch, 1, 64)
+        read := ArchNr(arch, 0, 63)
+        // A self rule first, then a plain and an argument rule.
+        var f := NewSeccompFilter(a, arch, RetErrno(13))
+        f.AddSelfArgRule(kill, 0, SeccompRetAllow).Must()
+        f.Allow(write).Must()
+        f.AddArgRule(read, 0, ArgCmpOp.Eq, 5, 0, SeccompRetAllow).Must()
+        var fd5 := NoArgs()
+        fd5[0] = 5
+        pids: [2]u32 = [0, 900]
+        for pid in pids {
+            insns := f.BuildFor(a, pid).Must()
+            want_own := if pid == 0 { RetErrno(13) } else { SeccompRetAllow }
+            Assert(EvalSeccompBpf(insns, arch, kill, SignalArgs(900, 9, 0)) == want_own)
+            Assert(EvalSeccompBpf(insns, arch, kill, SignalArgs(901, 9, 0)) == RetErrno(13))
+            Assert(EvalSeccompBpf(insns, arch, write, NoArgs()) == SeccompRetAllow)
+            Assert(EvalSeccompBpf(insns, arch, read, fd5) == SeccompRetAllow)
+            Assert(EvalSeccompBpf(insns, arch, read, NoArgs()) == RetErrno(13))
+            Assert(EvalSeccompBpf(insns, arch, ArchNr(arch, 59, 221), NoArgs()) == RetErrno(13))
+        }
+        // A self rule last, after the runtime base, on another argument.
+        var g := NewSeccompFilter(a, arch, SeccompRetKillProcess)
+        g.AllowRuntimeBase().Must()
+        g.AddSelfArgRule(kill, 1, SeccompRetTrap).Must()
+        g_insns := g.BuildFor(a, 31).Must()
+        var second := NoArgs()
+        second[1] = 31
+        Assert(EvalSeccompBpf(g_insns, arch, kill, second) == SeccompRetTrap)
+        Assert(EvalSeccompBpf(g_insns, arch, kill, SignalArgs(31, 0, 0)) == SeccompRetKillProcess)
+        Assert(EvalSeccompBpf(g_insns, arch, write, NoArgs()) == SeccompRetAllow)
+        // A later rule does not change a call the base names.
+        g.DenyErrno(Clone3Nr, 1).Must()
+        g2 := g.BuildFor(a, 31).Must()
+        Assert(EvalSeccompBpf(g2, arch, Clone3Nr, NoArgs()) == RetErrno(38))
+    }
+    var bad := NewSeccompFilter(a, AuditArchX8664, RetErrno(1))
+    var refused_lo := false
+    _ = bad.AddSelfArgRule(62, -1, SeccompRetAllow) else err {
+        refused_lo = IsInvalidRuleErr(err)
+    }
+    var refused_hi := false
+    _ = bad.AddSelfArgRule(62, 6, SeccompRetAllow) else err {
+        refused_hi = IsInvalidRuleErr(err)
+    }
+    Assert(refused_lo && refused_hi)
+}
+
+test "InstallSeccomp is Linux only, and getpid reports no process elsewhere" (sys: &System) {
+    a := sys.arena
+    if Target.os == Os.Linux {
+        Assert(plat.LinuxGetpid() > 0)
+        return
+    }
+    Assert(plat.LinuxGetpid() < 0)
+    f := MinimalComputeSeccomp(a, 1).Must()
+    var unsup := false
+    _ = InstallSeccomp(a, &f) else err {
+        unsup = IsUnsupportedTargetErr(err)
+    }
+    Assert(unsup)
 }
 
 IsOsFailedCode(err: Error, want: i64): bool {

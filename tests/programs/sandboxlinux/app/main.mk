@@ -5,7 +5,8 @@
 // What: a parent that runs this program twice with MK_IO=epoll, and the two
 // child modes: "threads" (a thread started before a filter is filtered too;
 // the compute preset keeps tasks, timers and output working and denies
-// openat and new processes; Landlock refuses a process with several
+// openat, new processes, clone3 (ENOSYS) and tgkill to another process,
+// and allows tgkill to its own threads; Landlock refuses a process with several
 // threads) and "one" (Landlock is not refused on the only thread).
 //
 // How: getppid, which the runtime never calls, is denied with EOPNOTSUPP
@@ -36,6 +37,39 @@ GetppidErrno(): i64 {
         v := linux.Syscall(Cast[uint](GetppidNr()), 0, 0, 0, 0, 0, 0)
         return i64(v.errno)
     }
+}
+
+// RawErrno is the errno of system call nr with arguments a0..a2 (0 when it
+// succeeds); every call here passes only numbers.
+RawErrno(nr: u32, a0: u64, a1: u64, a2: u64): i64 {
+    unsafe "tgkill, getpid, gettid and clone3 with a null argument touch no memory of this program" {
+        v := linux.Syscall(Cast[uint](nr), Cast[uint](a0), Cast[uint](a1), Cast[uint](a2), 0, 0, 0)
+        return i64(v.errno)
+    }
+}
+
+// RawValue is system call nr's result with no arguments (getpid, gettid).
+RawValue(nr: u32): u64 {
+    unsafe "getpid and gettid take no argument and touch no memory" {
+        v := linux.Syscall(Cast[uint](nr), 0, 0, 0, 0, 0, 0)
+        return Cast[u64](v.r)
+    }
+}
+
+// SignalLines reports, under the compute preset, tgkill with signal 0 to
+// this process's own thread (allowed), to a thread group id above the
+// kernel's pid limit (the filter's EPERM, where the kernel would say ESRCH),
+// and clone3 with no arguments (ENOSYS, where the kernel would say EINVAL).
+SignalLines(): (own: i64, other: i64, clone3: i64) {
+    arm := Target.arch == Arch.Arm64
+    tgkill: u32 = if arm { 131 } else { 234 }
+    pid := RawValue(if arm { 172 } else { 39 })
+    tid := RawValue(if arm { 178 } else { 186 })
+    return (
+        own: RawErrno(tgkill, pid, tid, 0),
+        other: RawErrno(tgkill, 0x3FFFFFF0, 0x3FFFFFF0, 0),
+        clone3: RawErrno(435, 0, 0, 0),
+    )
 }
 
 // Waiter runs on a thread of its own, started before the filter, and calls
@@ -125,6 +159,10 @@ Threads(sys: &System): WriteError|OutOfMemory!int {
     try out.Flush()
     try Print(mut out, "compute preset: openat {v}\n", (v: if CanRead(a, io) { "allowed" } else { "denied" }))
     try Print(mut out, "compute preset: new process {v}\n", (v: if CanSpawn(a, io, sys.args[0]) { "allowed" } else { "denied" }))
+    sig := SignalLines()
+    try Print(mut out, "compute preset: tgkill this process errno {e}\n", (e: sig.own))
+    try Print(mut out, "compute preset: tgkill another process errno {e}\n", (e: sig.other))
+    try Print(mut out, "compute preset: clone3 errno {e}\n", (e: sig.clone3))
     try out.Flush()
     return 0
 }

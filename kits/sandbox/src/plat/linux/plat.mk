@@ -2,7 +2,8 @@
 // x86_64 and aarch64 architectures without external C headers or std.linux
 // x86_64-only restrictions, while matching sandbox.plat's cross-OS signatures.
 //
-// What: Linux syscall implementations for seccomp, Landlock and reading\n// /proc/self/stat, plus Windows stubs.
+// What: Linux syscall implementations for seccomp, Landlock, getpid and
+// reading /proc/self/stat, plus Windows stubs.
 //
 // How: target-folded inline asm (`syscall` on x86_64, `svc #0` on aarch64) with
 // packed kernel attribute serialization inside scoped unsafe blocks.
@@ -80,6 +81,15 @@ NrPrctl(): i64 {
 
 NrSeccomp(): i64 {
     return if Target.arch == Arch.Arm64 { 277 } else { 317 }
+}
+
+NrGetpid(): i64 {
+    return if Target.arch == Arch.Arm64 { 172 } else { 39 }
+}
+
+/// LinuxGetpid returns getpid(): the calling process's id (its thread group id).
+export LinuxGetpid(): i64 {
+    return Syscall6(NrGetpid(), 0, 0, 0, 0, 0, 0)
 }
 
 /// LinuxSetNoNewPrivs calls prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0).

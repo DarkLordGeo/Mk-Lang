@@ -13,6 +13,10 @@ import std.dl
 import std.raw
 import std.text
 
+export LinuxGetpid(): i64 {
+    return -1
+}
+
 export LinuxSetNoNewPrivs(): i64 {
     return -1
 }
