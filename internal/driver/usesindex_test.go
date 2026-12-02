@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"mk/internal/source"
@@ -117,6 +118,8 @@ func TestUsesOf_IndexesBodiesOnce(t *testing.T) {
 	if len(mm.bodies) != 0 {
 		t.Fatal("top-level query checked typed bodies")
 	}
+	builds := 0
+	mm.onUseIndexBuild = func() { builds++ }
 	queries := []struct {
 		name string
 		want []string
@@ -138,6 +141,9 @@ func TestUsesOf_IndexesBodiesOnce(t *testing.T) {
 	}
 	if sweeps != 1 {
 		t.Errorf("%d owned queries requested typed bodies in %d sweeps, want 1", len(queries), sweeps)
+	}
+	if builds != 1 {
+		t.Errorf("%d owned queries started %d index builds, want 1", len(queries), builds)
 	}
 }
 
@@ -163,8 +169,11 @@ func TestUsesOf_PreservesSites(t *testing.T) {
 
 func TestUsesOf_ConcurrentFirstQueries(t *testing.T) {
 	s, _ := newUsesTestSession(t, usesTestConfig(t))
+	var builds atomic.Int32
 	const n = 12
 	var got [n][]source.Position
+	var memos [n]*lspMemo
+	var hook sync.Once
 	ready := make(chan struct{}, n)
 	start := make(chan struct{})
 	var wg sync.WaitGroup
@@ -175,6 +184,9 @@ func TestUsesOf_ConcurrentFirstQueries(t *testing.T) {
 			if err := source.Guard("concurrent use query", source.Span{}, func() {
 				ready <- struct{}{}
 				<-start
+				mm := s.memo()
+				memos[i] = mm
+				hook.Do(func() { mm.onUseIndexBuild = func() { builds.Add(1) } })
 				got[i] = s.UsesOf("str.Len")
 			}); err != nil {
 				t.Errorf("query %d: %v", i, err)
@@ -186,10 +198,16 @@ func TestUsesOf_ConcurrentFirstQueries(t *testing.T) {
 	}
 	close(start)
 	wg.Wait()
+	if count := builds.Load(); count != 1 {
+		t.Errorf("%d concurrent queries started %d index builds, want 1", n, count)
+	}
 	if len(got[0]) != 3 {
 		t.Fatalf("first result has %d sites, want 3: %v", len(got[0]), got[0])
 	}
 	for i, uses := range got[1:] {
+		if memos[i+1] != memos[0] {
+			t.Errorf("query %d did not share the first memo", i+1)
+		}
 		if !slices.Equal(uses, got[0]) {
 			t.Errorf("query %d = %v, want %v", i+1, uses, got[0])
 		}

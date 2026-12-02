@@ -28,6 +28,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 
 	"mk/internal/ast"
 	checker "mk/internal/check"
@@ -55,21 +56,37 @@ type ItemInfo struct {
 
 // lspMemo is what the answers computed over one world (one Check).
 type lspMemo struct {
+	useIdx *useIndex
+	mu     sync.Mutex // guards the memo's query data
 	w      *world
 	qx     *queryIndex
 	nodes  map[*ast.File][]ast.Node
 	bodies map[types.ItemID]*checker.Body
 	early  map[types.ItemID]*checker.Body
 	uses   map[types.ItemID][]source.Position
+
+	// onUseIndexBuild, when set in a test, observes the start of a build.
+	onUseIndexBuild func()
 }
 
-// memo is the memo of the last Check, nil before any.
+// memo is the memo of the last Check, nil before any. The world's
+// source-site lock guards publication, and the memo has its own lock
+// for the query data.
 func (s *Session) memo() *lspMemo {
-	if s.w == nil || s.p == nil {
+	w := s.w
+	if w == nil || s.p == nil {
 		return nil
 	}
-	if s.lsp == nil || s.lsp.w != s.w {
-		s.lsp = &lspMemo{w: s.w, nodes: map[*ast.File][]ast.Node{}, bodies: map[types.ItemID]*checker.Body{},
+	w.siteMu.RLock()
+	mm := s.lsp
+	w.siteMu.RUnlock()
+	if mm != nil && mm.w == w {
+		return mm
+	}
+	w.siteMu.Lock()
+	defer w.siteMu.Unlock()
+	if s.lsp == nil || s.lsp.w != w {
+		s.lsp = &lspMemo{w: w, nodes: map[*ast.File][]ast.Node{}, bodies: map[types.ItemID]*checker.Body{},
 			uses: map[types.ItemID][]source.Position{}}
 	}
 	return s.lsp
@@ -82,6 +99,8 @@ func (s *Session) index() *queryIndex {
 	if mm == nil || s.w.sem5 == nil || s.stdB == nil {
 		return nil
 	}
+	mm.mu.Lock()
+	defer mm.mu.Unlock()
 	if mm.qx == nil {
 		mm.qx = newQueryIndexOf(s, true) // with dependency items
 	}
@@ -292,7 +311,9 @@ func (s *Session) LookupExact(name string) (ItemInfo, bool) {
 // ReadText). A name resolve binds (a type, a function, a const, a
 // module-qualified name) is read from resolve's side tables; a method, which
 // check resolves (x.Sum(), Point.New()), from the Uses of every checked
-// body. Nil when the name is unknown or before a Check.
+// body. The first query for a member indexes those sites once per Check.
+// Nil when the name is unknown or before a Check. Concurrent queries may
+// use the same completed Check.
 func (s *Session) UsesOf(name string) []source.Position {
 	qx := s.index()
 	if qx == nil {
@@ -303,101 +324,165 @@ func (s *Session) UsesOf(name string) []source.Position {
 		return nil
 	}
 	mm := s.memo()
+	mm.mu.Lock()
+	defer mm.mu.Unlock()
 	if out, ok := mm.uses[e.id]; ok {
 		return out
 	}
 	it := s.w.items.Get(e.id)
-	seen := map[source.Pos]bool{}
-	var found []source.Pos
-	add := func(sp source.Span) {
-		p := sp.StartPos()
-		if sp.File != source.NoFile && !seen[p] && sp != it.Span {
+	if mm.useIdx == nil && ownedItem(it) {
+		mm.useIdx = s.buildUseIndex(mm)
+	}
+	var sites []source.Pos
+	var builtin []source.Span
+	if idx := mm.useIdx; idx != nil {
+		sites = idx.items[e.id]
+		if it.OwnerPrim != types.NoType {
+			builtin = idx.builtins[primKey{it.OwnerPrim, it.Name}]
+		}
+	} else {
+		for _, m := range s.useModules() {
+			s.walkResolvedUses(mm, m, e.id, func(_ *types.Item, sp source.Span) {
+				if sp.File != source.NoFile && sp != it.Span {
+					sites = append(sites, sp.StartPos())
+				}
+			})
+		}
+	}
+	out := make([]source.Position, 0, len(sites)+len(builtin))
+	seen := make(map[source.Pos]bool, len(sites)+len(builtin))
+	add := func(p source.Pos) {
+		if !seen[p] {
 			seen[p] = true
-			found = append(found, p)
+			out = append(out, s.w.sm.Position(p))
 		}
 	}
-	owned := it.Owner != types.NoItem || it.OwnerPrim != types.NoType
-	mods := s.pkgMods()
-	if s.cfg.BrowseStd && s.stdB != nil {
-		// std is the code being read: its uses count.
-		mods = append(append([]*modNode(nil), mods...), s.stdB.mods...)
+	for _, p := range sites {
+		add(p)
 	}
-	for _, m := range mods {
-		if m.info == nil {
-			continue
-		}
-		for _, fi := range m.info.Files {
-			nodes := mm.nodesOf(fi.File)
-			for nid, r := range fi.Refs {
-				if r.Kind != resolve.RefItem || types.ItemID(r.A) != e.id || nid >= len(nodes) || nodes[nid] == nil {
-					continue
-				}
-				if sp, ok := useSpan(nodes[nid], it.Name, int(r.Segs)); ok {
-					add(sp)
-				}
-			}
-		}
-		if !owned || m.cmod == nil {
-			continue
-		}
-		for _, id := range s.unitsOf(m) {
-			b := s.body(m, id)
-			if b == nil || b.File == nil {
-				continue
-			}
-			nodes := mm.nodesOf(b.File)
-			for i, u := range b.Uses {
-				nid := int(b.Base) + i
-				if nid >= len(nodes) || nodes[nid] == nil {
-					continue
-				}
-				switch {
-				case (u.Kind == checker.UseMethod || u.Kind == checker.UseItem) && u.Item == e.id:
-				case u.Kind == checker.UseBuiltin && s.builtinIs(b, nodes[nid], it):
-				default:
-					continue
-				}
-				if sp, ok := useSpan(nodes[nid], it.Name, 0); ok {
-					add(sp)
-				}
-			}
+	for _, sp := range builtin {
+		if sp != it.Span {
+			add(sp.StartPos())
 		}
 	}
-	out := make([]source.Position, len(found))
-	for i, p := range found {
-		out[i] = s.w.sm.Position(p)
-	}
-	slices.SortFunc(out, func(a, b source.Position) int {
-		if c := cmp.Compare(a.Path, b.Path); c != 0 {
-			return c
-		}
-		if c := cmp.Compare(a.Line, b.Line); c != 0 {
-			return c
-		}
-		return cmp.Compare(a.Col, b.Col)
-	})
+	slices.SortFunc(out, comparePos)
 	mm.uses[e.id] = out
 	return out
 }
 
-// builtinIs reports whether a builtin use node of b is a call of the
-// primitive's method it (str.Len: check resolves s.Len() to its builtin,
-// not to std.core's item): the member's name is it's, and the receiver's
-// type, references removed, is it's primitive.
-func (s *Session) builtinIs(b *checker.Body, n ast.Node, it *types.Item) bool {
-	if it.OwnerPrim == types.NoType {
-		return false
+// useIndex holds compact source sites until the next Check. A builtin
+// member use names its receiver type and member, not a declaration item.
+type useIndex struct {
+	items    map[types.ItemID][]source.Pos
+	builtins map[primKey][]source.Span
+}
+
+func ownedItem(it *types.Item) bool {
+	return it.Owner != types.NoItem || it.OwnerPrim != types.NoType
+}
+
+func (s *Session) useModules() []*modNode {
+	mods := s.pkgMods()
+	if s.cfg.BrowseStd && s.stdB != nil {
+		return append(slices.Clone(mods), s.stdB.mods...)
 	}
+	return mods
+}
+
+// buildUseIndex walks the selected modules while the memo is locked.
+func (s *Session) buildUseIndex(mm *lspMemo) *useIndex {
+	if h := mm.onUseIndexBuild; h != nil {
+		h()
+	}
+	idx := &useIndex{items: map[types.ItemID][]source.Pos{}, builtins: map[primKey][]source.Span{}}
+	for _, m := range s.useModules() {
+		if m.info == nil {
+			continue
+		}
+		s.walkResolvedUses(mm, m, types.NoItem, idx.addItem)
+		if m.cmod == nil {
+			continue
+		}
+		for _, id := range s.unitsOf(m) {
+			s.indexBodyUses(mm, idx, s.bodyLocked(mm, m, id))
+		}
+	}
+	return idx
+}
+
+func (idx *useIndex) addItem(it *types.Item, sp source.Span) {
+	if sp.File != source.NoFile && sp != it.Span {
+		idx.items[it.ID] = append(idx.items[it.ID], sp.StartPos())
+	}
+}
+
+// walkResolvedUses visits the resolver's sites for only, or for every item
+// when only is NoItem. The caller holds the memo lock.
+func (s *Session) walkResolvedUses(mm *lspMemo, m *modNode, only types.ItemID, add func(*types.Item, source.Span)) {
+	if m.info == nil {
+		return
+	}
+	for _, fi := range m.info.Files {
+		nodes := mm.nodesOfLocked(fi.File)
+		for nid, r := range fi.Refs {
+			id := types.ItemID(r.A)
+			if r.Kind != resolve.RefItem || id == types.NoItem || only != types.NoItem && only != id || nid >= len(nodes) || nodes[nid] == nil {
+				continue
+			}
+			it := s.w.items.Get(id)
+			if sp, ok := useSpan(nodes[nid], it.Name, int(r.Segs)); ok {
+				add(it, sp)
+			}
+		}
+	}
+}
+
+func (s *Session) indexBodyUses(mm *lspMemo, idx *useIndex, b *checker.Body) {
+	if b == nil || b.File == nil {
+		return
+	}
+	nodes := mm.nodesOfLocked(b.File)
+	for i, u := range b.Uses {
+		nid := int(b.Base) + i
+		if nid >= len(nodes) || nodes[nid] == nil {
+			continue
+		}
+		n := nodes[nid]
+		switch u.Kind {
+		case checker.UseMethod, checker.UseItem:
+			if u.Item == types.NoItem {
+				continue
+			}
+			it := s.w.items.Get(u.Item)
+			if !ownedItem(it) {
+				continue
+			}
+			if sp, ok := useSpan(n, it.Name, 0); ok {
+				idx.addItem(it, sp)
+			}
+		case checker.UseBuiltin:
+			if k, ok := s.builtinUseKey(b, n); ok {
+				if sp, ok := useSpan(n, k.name, 0); ok && sp.File != source.NoFile {
+					idx.builtins[k] = append(idx.builtins[k], sp)
+				}
+			}
+		}
+	}
+}
+
+// builtinUseKey is the name and unwrapped receiver type of a builtin
+// member use, such as s.Len().
+func (s *Session) builtinUseKey(b *checker.Body, n ast.Node) (primKey, bool) {
 	if c, ok := n.(*ast.CallExpr); ok {
 		n = c.Fun
 	}
 	fe, ok := n.(*ast.FieldExpr)
-	if !ok || fe.Name == nil || fe.Name.Name != it.Name || fe.X == nil {
-		return false
+	if !ok || fe.Name == nil || fe.X == nil {
+		return primKey{}, false
 	}
 	i := int(fe.X.ID()) - int(b.Base)
 	if i < 0 || i >= len(b.Types) {
-		return false
+		return primKey{}, false
 	}
 	t := b.Types[i]
 	for k := 0; k < 8 && t != types.NoType && t != types.Poison; k++ {
@@ -406,7 +491,7 @@ func (s *Session) builtinIs(b *checker.Body, n ast.Node, it *types.Item) bool {
 		}
 		t = s.w.tab.Get(t).Elem
 	}
-	return t == it.OwnerPrim
+	return primKey{t, fe.Name.Name}, t >= types.Void && t <= types.Str
 }
 
 // useSpan is the span of the name a use node spells: the segs-th segment
@@ -462,6 +547,12 @@ func lastIdent(n ast.Node, sym source.Symbol) (source.Span, bool) {
 
 // nodesOf is f's nodes by NodeID.
 func (mm *lspMemo) nodesOf(f *ast.File) []ast.Node {
+	mm.mu.Lock()
+	defer mm.mu.Unlock()
+	return mm.nodesOfLocked(f)
+}
+
+func (mm *lspMemo) nodesOfLocked(f *ast.File) []ast.Node {
 	if f == nil {
 		return nil
 	}
@@ -498,6 +589,12 @@ func (s *Session) unitsOf(m *modNode) []types.ItemID {
 // its check never waits. Nil when the check faults.
 func (s *Session) body(m *modNode, id types.ItemID) *checker.Body {
 	mm := s.memo()
+	mm.mu.Lock()
+	defer mm.mu.Unlock()
+	return s.bodyLocked(mm, m, id)
+}
+
+func (s *Session) bodyLocked(mm *lspMemo, m *modNode, id types.ItemID) *checker.Body {
 	if b, ok := mm.bodies[id]; ok {
 		return b
 	}
@@ -517,7 +614,7 @@ func (s *Session) body(m *modNode, id types.ItemID) *checker.Body {
 	}
 	it := s.w.items.Get(id)
 	if it.Kind == types.KindLiteral && it.Owner != types.NoItem {
-		s.body(m, it.Owner)
+		s.bodyLocked(mm, m, it.Owner)
 	}
 	var b *checker.Body
 	if ie := source.Guard("lsp check "+it.Key.String(), it.Span, func() { b = s.w.sem5.chk.Check(m.cmod, id) }); ie != nil {
