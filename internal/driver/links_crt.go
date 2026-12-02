@@ -160,8 +160,9 @@ func crtBracketed(n string) bool {
 
 // crtNode is one C input of a bin with a "static-crt" link, for
 // crtFaults: a pulled archive member or a C object, with its defined and
-// undefined names and, for a "static-crt" member, the first section of
-// code the startup or the loader runs before the Mk runtime starts.
+// undefined names and, for a "static-crt" member or a C object, the first
+// section of code the startup or the loader runs before the Mk runtime
+// starts.
 type crtNode struct {
 	archive, member string // the archive's label and the member, or "" and the C object's file name
 	defs, undefs    []string
@@ -207,7 +208,7 @@ func (p *linkPlan) crtNodes(cobjs []string, pulled []pulledMember) []*crtNode {
 	}
 	for _, o := range cobjs {
 		if b, err := os.ReadFile(o); err == nil {
-			add(&crtNode{member: filepath.Base(o)}, b, false)
+			add(&crtNode{member: filepath.Base(o)}, b, true) // the startup runs a C source's tables too
 		}
 	}
 	return out
@@ -217,10 +218,12 @@ func (p *linkPlan) crtNodes(cobjs []string, pulled []pulledMember) []*crtNode {
 // startup makes possible: an extern var bound to a C thread-local variable,
 // which would read the image's initial copy, not the calling thread's, at
 // the var; and a member whose initializers, constructors or TLS callbacks
-// reach an export extern of the program, through any chain of the C
+// reference an export extern of the program, through any chain of the C
 // inputs' names, since that code runs before the Mk runtime starts and the
-// export's entry onto a task needs the runtime. insts are the bin's
-// instances and globals its var globals.
+// export's entry onto a task needs the runtime. A static library bin
+// (w.nativeObjects) takes only the first: the host's C runtime runs its
+// members' startup code, and the library's runtime starts on its first
+// call. insts are the bin's instances and globals its var globals.
 func (p *linkPlan) crtFaults(w *world, insts *mono.Instances, globals []codegen.Global, cobjs []string, pulled []pulledMember) []*diag.Diagnostic {
 	if p.crtLink == nil {
 		return nil
@@ -246,6 +249,9 @@ func (p *linkPlan) crtFaults(w *world, insts *mono.Instances, globals []codegen.
 				v.name, n.where())).Text("tool", "mk").Text("symbol", v.name))
 		}
 	}
+	if w.nativeObjects {
+		return ds
+	}
 	exports := map[string]bool{}
 	for i := range insts.List {
 		it := w.items.Get(insts.List[i].Item)
@@ -267,9 +273,13 @@ func (p *linkPlan) crtFaults(w *world, insts *mono.Instances, globals []codegen.
 		if via != n {
 			through = " through " + via.where()
 		}
-		ds = append(ds, diag.New(diag.E0001, source.Span{}, fmt.Sprintf(
-			"%s, has startup code (%s), which runs before the Mk runtime starts, and it reaches the export extern %s%s; an export extern called before the runtime starts ends the program: call it once Main has started, from a function Main calls",
-			n.where(), n.start, sym, through)).Text("tool", "mk").Text("archive", n.archive).Text("member", n.member).Text("symbol", sym))
+		d := diag.New(diag.E0001, source.Span{}, fmt.Sprintf(
+			"%s, has startup code (%s), which runs before the Mk runtime starts, and it references the export extern %s%s; an export extern called before the runtime starts ends the program: call it once Main has started, from a function Main calls",
+			n.where(), n.start, sym, through)).Text("tool", "mk")
+		if n.archive != "" {
+			d = d.Text("archive", n.archive)
+		}
+		ds = append(ds, d.Text("member", n.member).Text("symbol", sym))
 	}
 	return ds
 }

@@ -6,8 +6,9 @@
 // executable.
 //
 // What: TestLinkCRT_ExternVarTLS, TestLinkCRT_EarlyMkCall,
-// TestLinkCRT_MkCallInMain, TestLinkCRT_Priority and TestLinkCRT_Cache,
-// with the Mk text crtHookMain.
+// TestLinkCRT_LibraryEarlyCall, TestLinkCRT_MkCallInMain,
+// TestLinkCRT_Priority and TestLinkCRT_Cache, with the Mk text crtHookMain
+// and the helper pkgCSource.
 //
 // How: the archives and C sources are built with the discovered clang and
 // llvm-lib in t.TempDir(); the executables run on a Windows host only.
@@ -98,6 +99,8 @@ func TestLinkCRT_EarlyMkCall(t *testing.T) {
 			"int MkHook(int);\nint Helper(int n) { return MkHook(n); }\n"}, ""},
 		{"through a c source", []string{"int Helper(int);\n" + ready + "__attribute__((constructor)) static void Init(void) { ready = Helper(41); }\n"},
 			"int MkHook(int);\nint Helper(int n) { return MkHook(n); }\n"},
+		{"c source constructor", []string{crtPlainBump},
+			"int MkHook(int);\n" + ready + "__attribute__((constructor)) static void Init(void) { ready = MkHook(41); }\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -114,10 +117,36 @@ func TestLinkCRT_EarlyMkCall(t *testing.T) {
 				t.Fatalf("want one E0001, got %q\n%s", got, r.Report.Text(r.Sources))
 			}
 			d := r.Report.Diags[0].Diag
-			if fact(d, "symbol") != "MkHook" || fact(d, "archive") != "crt (links[0])" || fact(d, "member") == "" || !strings.Contains(d.Message, "before the Mk runtime starts") {
+			archive := "crt (links[0])"
+			if tc.name == "c source constructor" {
+				archive = ""
+			}
+			if fact(d, "symbol") != "MkHook" || fact(d, "archive") != archive || fact(d, "member") == "" || !strings.Contains(d.Message, "before the Mk runtime starts") {
 				t.Errorf("%s (symbol %q archive %q member %q)", d.Message, fact(d, "symbol"), fact(d, "archive"), fact(d, "member"))
 			}
 		})
+	}
+}
+
+// TestLinkCRT_LibraryEarlyCall: a static library bin whose "static-crt"
+// member's constructor calls the library's export extern builds: the
+// host's C runtime runs the constructor, and the library's runtime starts
+// on its first call.
+func TestLinkCRT_LibraryEarlyCall(t *testing.T) {
+	tools := needTools(t)
+	root := writeTree(t, map[string]string{
+		"pkg.mk": manifest(map[string]string{"name": `"sl"`, "bins": "[" + libBin("sl", ".", "static", "") + "]",
+			"unsafe_modules": `["."]`, "links": "[" + linkLit("crt", "static-crt", "lib/crt.lib", types.X86_64Windows.Name) + "]"}),
+		"lib.mk": "extern Ready(): i32\n\nexport extern Use(n: i32): i32 {\n    unsafe \"Ready is pure\" {\n        return Ready() + n\n    }\n}\n",
+	})
+	cArchive(t, tools, filepath.Join(root, "lib", "crt.lib"), types.X86_64Windows,
+		[]string{"int Use(int);\nstatic int ready;\n__attribute__((constructor)) static void Init(void) { ready = Use(0) + 1; }\nint Ready(void) { return ready; }\n"})
+	b := libBuildIn(t, root, types.X86_64Windows, types.Dev, t.TempDir(), t.TempDir(), false)
+	if b.err != nil {
+		t.Fatal(b.err)
+	}
+	if got := lines(b.r); len(got) != 0 || len(b.paths) == 0 {
+		t.Fatalf("static library: %q\n%s", got, b.r.Report.Text(b.r.Sources))
 	}
 }
 
