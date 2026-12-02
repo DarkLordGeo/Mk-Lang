@@ -44,9 +44,10 @@ type releaseRow struct {
 // HeapList and the last Shared.Free check at run time and are not here;
 // Pool.Free is judged by poolFree. An arena container is never linear and
 // ends with its arena, so it must never hold a linear value: the stores
-// rows, with the arena Map's Set and Ensure, BTree.Set and Set.Add (which
-// also drop), are every call that moves a value into arena memory; each
-// names the heap container that holds one, where std has one.
+// rows (MapEntry.Insert among them), with the arena Map's Set and Ensure,
+// BTree.Set and Set.Add (which also drop), are every call that moves a value
+// into arena memory; each names the heap container that holds one, where std
+// has one.
 var releaseRows = []releaseRow{
 	{"std.core", "List", "Push", []int{0}, "T", false, []string{"HeapList"}, true},
 	{"std.core", "List", "Insert", []int{0}, "T", false, []string{"HeapList"}, true},
@@ -81,6 +82,7 @@ var releaseRows = []releaseRow{
 	{"std.core", "Map", "Set", []int{0, 1}, "K V", false, []string{"HeapMap"}, false},
 	{"std.core", "Map", "Ensure", []int{0, 1}, "K V", false, []string{"HeapMap"}, false},
 	{"std.core", "Map", "Replace", []int{0, 1}, "K V", false, []string{"HeapMap"}, true},
+	{"std.core", "MapEntry", "Insert", []int{0, 1}, "K V", false, []string{"HeapMap"}, true},
 	{"std.core", "Map", "Remove", []int{0}, "K", false, nil, false},
 	{"std.coll", "BTree", "Set", []int{0, 1}, "K V", false, []string{"HeapBTree"}, false},
 	{"std.coll", "BTree", "Replace", []int{0, 1}, "K V", false, []string{"HeapBTree"}, true},
