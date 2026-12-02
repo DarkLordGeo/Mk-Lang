@@ -1,5 +1,7 @@
 // verdict: reject E0505
-// note: a reference into the sub-struct inner of a split ?Outer local's payload holds the loan of all of mo: &o.inner of a payload reference o read in the body (ri.r) and passed to Get. Inner is neither ?Outer nor its payload Outer, so ri.r is Inner's field r, never mo's field 0 (o.a, the loan on x). Accepted, keep reads y's dead slot
+// Why: a reference into a sub-struct of a split ?Outer local's payload holds the loan of all of mo, so a field read through it is not read at mo's level.
+// What: ri := &o.inner in a some(o) arm of a match on &mo, read in the body (ri.r) and passed to Get, holds the loan on y that o.inner holds.
+// How: Inner is neither ?Outer nor its payload Outer, so mo's loan is read whole. Read at mo's level, ri.r is mo's field 0 (o.a, the loan on x), and keep reads y's dead slot.
 struct Inner {
     r: &i32
 }

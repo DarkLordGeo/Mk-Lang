@@ -1,5 +1,7 @@
 // verdict: reject E0505
-// note: a body reads through a reference into the sub-struct inner of the payload of its &?Outer parameter (ri := &o.inner in the some(o) arm). Inner is neither ?Outer nor its payload Outer, so q's inner loan stays untagged and the result is what all of q holds (the loan on y). Tagged with the path at Outer's level it was B(1, [0]), mo's field a, the loan on x. Accepted, keep reads y's dead slot
+// Why: a body read through a reference into a sub-struct of its &?Outer parameter's payload is not tagged with a path read from the parameter's referent.
+// What: ReadR's ri := &o.inner in a some(o) arm returns ri.r, what q.inner holds: the caller's loan on y.
+// How: Inner is neither ?Outer nor its payload Outer, so q's inner loan stays untagged and the result is B(1, *). Tagged with the path it was B(1, [0]), mo's field a, the loan on x, and keep reads y's dead slot.
 struct Inner {
     r: &i32
 }
