@@ -1,6 +1,9 @@
-// Why: direct stack-slot consumers must report a bad SSA classification.
-// What: TestSSATempEmission_DirectSlotGuards covers the paths that bypass placeAddr.
-// How: give each consumer a normal emitter with its requested slot omitted.
+// Why: the emitter must diagnose incorrect SSA temporary classifications.
+// What: tests for missing slots in lifetime markers, debug declarations, call
+// error destinations, task scopes and array indices, and for invalid SSA reads
+// and definitions.
+// How: simulate an emitter with one wrongly promoted local. A Direct parameter
+// store cannot reach the missing-slot guard because parameters are not candidates.
 
 package codegen
 
@@ -15,19 +18,27 @@ import (
 )
 
 func TestSSATempEmission_DirectSlotGuards(t *testing.T) {
-	for _, test := range []string{"lifetime start", "lifetime end", "edge lifetime start", "debug declaration", "call error", "scope record", "scope reference"} {
+	for _, test := range []string{"lifetime start", "lifetime end", "edge lifetime start", "debug declaration", "call error", "scope record", "scope reference", "index"} {
 		t.Run(test, func(t *testing.T) {
 			e := newTestEnv()
 			bad := e.errItem("Bad", types.I32)
 			errs := e.tt.ErrorSet([]types.ErrorMember{{Item: bad}})
 			callee := e.fn("MayFail", nil, types.Void, errs)
-			f := e.body(e.fn("Caller", nil, types.Void, 0))
+			var params []types.TypeID
+			if test == "index" {
+				n := types.ConstArg{Kind: types.CAValue, Value: e.intConst(types.Int, 2), Type: types.Int}
+				params = []types.TypeID{e.tt.Array(n, types.I32)}
+			}
+			f := e.body(e.fn("Caller", params, types.Void, 0))
 			errLocal := f.local(e.tt.ErrorSetType(errs))
 			ty := types.I32
-			if test == "scope record" {
+			switch test {
+			case "scope record":
 				ty = e.structT("Scope", types.I32)
-			} else if test == "scope reference" {
+			case "scope reference":
 				ty = e.tt.Ref(e.structT("Scope", types.I32))
+			case "index":
+				ty = types.Int
 			}
 			local := f.local(ty)
 			ok, fail := f.newBlock(), f.newBlock()
@@ -74,9 +85,55 @@ func TestSSATempEmission_DirectSlotGuards(t *testing.T) {
 					fg.callTerm(&f.b.Blocks[0].Term)
 				case "scope record", "scope reference":
 					fg.scopePtr(local)
+				case "index":
+					fg.placeAddr(f.b.Place(1, mir.Projection{Kind: mir.ProjIndex, A: uint32(local), Type: types.I32}))
 				}
 			})
 			want := fmt.Sprintf("codegen: local _%d has no stack slot or address", local)
+			if ie == nil || ie.Runtime || ie.What != want {
+				t.Fatalf("raised %v, want typed ICE %q", ie, want)
+			}
+		})
+	}
+}
+
+func TestSSATempEmission_InvalidSSAValues(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		want string
+	}{
+		{"read before definition", "codegen: SSA temporary _%d read before definition"},
+		{"duplicate definition", "codegen: invalid definition of SSA temporary _%d"},
+		{"aggregate definition", "codegen: invalid definition of SSA temporary _%d"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			e := newTestEnv()
+			pair := e.structT("Pair", types.Int, types.Int)
+			f := e.body(e.fn("Assign", []types.TypeID{pair}, types.Void, 0))
+			local := f.local(types.Int)
+			f.ret(0)
+			u := unitOf(e, []*mir.Body{f.b})
+			cfg := Config{Target: types.X86_64Windows, Profile: types.Dev}
+			m := llvm.NewModule("temps", cfg.Target.LLVMTriple, "")
+			fg := fnGen{g: newPackGen(u, 0, e, &cfg, m), b: f.b,
+				locals: make([]addr, len(f.b.Locals)), ssaLocal: make([]bool, len(f.b.Locals)), ssaVal: make([]llvm.Value, len(f.b.Locals))}
+			fg.locals[1] = addr{v: m.ConstIntToPtr(8), align: 8}
+			fg.ssaLocal[local] = true
+			dst := place(local)
+			ie := source.Guard(test.name, source.Span{}, func() {
+				switch test.name {
+				case "read before definition":
+					fg.operand(mir.Copy(dst))
+				case "duplicate definition":
+					rv := use(mir.Imm(types.Int, 1))
+					fg.assign(dst, &rv)
+					fg.assign(dst, &rv)
+				case "aggregate definition":
+					rv := use(mir.Copy(place(1)))
+					fg.assign(dst, &rv)
+				}
+			})
+			want := fmt.Sprintf(test.want, local)
 			if ie == nil || ie.Runtime || ie.What != want {
 				t.Fatalf("raised %v, want typed ICE %q", ie, want)
 			}
