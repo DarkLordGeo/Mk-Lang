@@ -163,7 +163,8 @@ test "slow clients' Retry tokens stay valid under 1,000 redemptions a second pas
         RlRedeemOnce(io, mut key, &fast_cli, &odcid, now, now + 20 * ms)
         Assert(key.seen_n <= RetryRedeemCap)
     }
-    Assert(slow_ok == (steps - 300) / 100 + 1)
+    // Slow tokens come back at 300 ms, 400 ms, ..., 11,900 ms.
+    Assert(slow_ok == 117)
     Assert(key.seen_n == RetryRedeemCap)
 }
 

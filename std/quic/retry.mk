@@ -12,9 +12,12 @@
 // ciphertext binding client IP, port, issue timestamp (10 s lifetime), and
 // original DCID. No token is made when the nonce cannot be drawn. Redeem
 // records each accepted token's nonce in a fixed table of RetryRedeemCap
-// entries; when it is full the entry issued first leaves and the issue time
-// at or below which every token is refused rises to it, so a token that left
-// the table still cannot be redeemed again.
+// entries, at least the handshakes the default Config keeps in flight; when
+// it is full the entry issued first leaves (an expired one, if any is) and
+// the issue time at or below which every token is refused rises to it, so a
+// token that left the table still cannot be redeemed again. A token that was
+// never redeemed is refused only once more than RetryRedeemCap others issued
+// no earlier than it have been redeemed.
 
 import std.crypto
 import std.net
@@ -36,8 +39,10 @@ enum RetryTokenResult {
     NotRetry
 }
 
-// Number of redeemed Retry tokens a RetryTokenKey remembers.
-const RetryRedeemCap: int = 256
+// Number of redeemed Retry tokens a RetryTokenKey remembers: no fewer than
+// the handshakes DefaultConfig keeps in flight (half_open), so redemptions
+// during one client's round trip do not crowd out its token.
+const RetryRedeemCap: int = 1024
 
 // A redeemed Retry token: its nonce and the time it was issued.
 struct RetrySeen {
@@ -112,7 +117,10 @@ VerifyRetryToken(key: &RetryTokenKey, token: []u8, client: &net.Addr, now_ns: i6
 // Validates token as VerifyRetryToken does and, when it is valid, records it so
 // it is never valid again: a token already redeemed, or issued at or before the
 // table's floor, is InvalidRetry. A token that is not valid is not recorded, so
-// a presentation from another address cannot spend it. O(token.Len() +
+// a presentation from another address cannot spend it. A valid token that was
+// never redeemed is refused only after more than RetryRedeemCap tokens issued
+// no earlier than it were redeemed: a full table loses its earliest-issued
+// entry and refuses everything issued up to it. O(token.Len() +
 // RetryRedeemCap); it allocates nothing.
 RetryTokenKey.Redeem(mut self, token: []u8, client: &net.Addr, now_ns: i64, max_age_ns: i64): RetryTokenResult {
     opened := OpenRetryToken(&*self, token, client, now_ns, max_age_ns)
