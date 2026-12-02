@@ -39,8 +39,9 @@ TRbRange(p: int, i: int): (off: u64, len: int) {
         return (off: Cast[u64](1 + i), len: 1000)
     }
     if p == 3 {
-        // Growing superset, then contained once it reaches its widest.
-        k := i % 500
+        // Growing superset down to offset 1, then contained once it reaches
+        // its widest.
+        k := i % 600
         return (off: Cast[u64](600 - k), len: 2 * k + 10)
     }
     if p == 4 {
@@ -334,6 +335,111 @@ TRbCryptoOomRun(inner: &Alloc, at: int): int {
     }
     Assert(TRbDrainCrypto(mut cs, Space.Handshake, 0) == 3000)
     return f.Failed()
+}
+
+// Holds [100, 6100) out of order, then sends the in-order frame [0, 100) with
+// request number at failing, resending it once on OutOfMemory as a peer would.
+// Draining 6,000 bytes grows the in-order ring past its first 4,096 bytes, so
+// one of the requests is the drain's. kind 0 drives a stream, 1 a CRYPTO
+// level. Returns the bytes readable right after (-1 when an out-of-order frame
+// failed) and the requests failed.
+TRbResumeRun(inner: &Alloc, kind: int, at: int): (got: int, failed: int) {
+    f := mem.Failing.New(inner, at)
+    a := f.Alloc()
+    var cf := ConnFlow.New(1 << 20, 0)
+    var r := StreamRecv.New(a, 1 << 20, true)
+    defer r.Free(a)
+    var cs := CryptoStreams.New(a)
+    defer cs.Free(a)
+    if kind == 0 {
+        for k in 0..3 {
+            TRbStream(mut r, a, mut cf, Cast[u64](100 + 2000 * k), 2000) else { return (got: -1, failed: f.Failed()) }
+        }
+        TRbStream(mut r, a, mut cf, 0, 100) else {
+            TRbStream(mut r, a, mut cf, 0, 100) else {
+                Assert(false)
+            }
+        }
+        got := TRbDrainStream(mut r, 0) else { -2 }
+        return (got: got, failed: f.Failed())
+    }
+    for k in 0..3 {
+        TRbCrypto(mut cs, a, Space.Handshake, Cast[u64](100 + 2000 * k), 2000) else { return (got: -1, failed: f.Failed()) }
+    }
+    TRbCrypto(mut cs, a, Space.Handshake, 0, 100) else {
+        TRbCrypto(mut cs, a, Space.Handshake, 0, 100) else {
+            Assert(false)
+        }
+    }
+    return (got: TRbDrainCrypto(mut cs, Space.Handshake, 0), failed: f.Failed())
+}
+
+test "an in-order frame resent after an allocation failure delivers the out-of-order bytes it reaches" (sys: &System) {
+    for kind in 0..2 {
+        var at := 0
+        for {
+            res := TRbResumeRun(sys.heap.Alloc(), kind, at)
+            Assert(res.got == -1 || res.got == 6100)
+            if res.failed == 0 {
+                break
+            }
+            at += 1
+        }
+        Assert(at > 1)
+    }
+}
+
+// Pushes the TRbPat bytes [off, off + n) to ring.
+TRbRingPush(ring: mut ByteRing, a: &Alloc, off: int, n: int): OutOfMemory!void {
+    var tmp: [2048]u8 = [0; 2048]
+    for j in 0..n {
+        tmp[j] = TRbPat(Cast[u64](off + j))
+    }
+    try ring.Push(a, tmp[0..n])
+}
+
+// Leaves 3,000 live bytes wrapped around the end of a ring's first 4,096, then
+// pushes 2,000 more with request number at failing, resending them once on
+// OutOfMemory. Returns whether the ring reads back exactly bytes 2,000 to
+// 7,000, and the requests failed.
+TRbRingRun(inner: &Alloc, at: int): (ok: bool, failed: int) {
+    f := mem.Failing.New(inner, at)
+    a := f.Alloc()
+    var ring := ByteRing.New(a)
+    defer ring.Free(a)
+    for k in 0..2 {
+        TRbRingPush(mut ring, a, 1500 * k, 1500) else { return (ok: true, failed: f.Failed()) }
+    }
+    var sink: [8192]u8 = [0; 8192]
+    Assert(ring.PopInto(mut sink[0..2000]) == 2000)
+    // No growth: the ring wraps.
+    TRbRingPush(mut ring, a, 3000, 2000) else { return (ok: true, failed: f.Failed()) }
+    TRbRingPush(mut ring, a, 5000, 2000) else {
+        TRbRingPush(mut ring, a, 5000, 2000) else {
+            Assert(false)
+        }
+    }
+    n := ring.PopInto(mut sink[..])
+    var ok := n == 5000
+    for j in 0..n {
+        if sink[j] != TRbPat(Cast[u64](2000 + j)) {
+            ok = false
+        }
+    }
+    return (ok: ok, failed: f.Failed())
+}
+
+test "a ring growth that cannot allocate leaves the buffered bytes intact" (sys: &System) {
+    var at := 0
+    for {
+        res := TRbRingRun(sys.heap.Alloc(), at)
+        Assert(res.ok)
+        if res.failed == 0 {
+            break
+        }
+        at += 1
+    }
+    Assert(at > 2)
 }
 
 test "every allocation failure in stream reassembly is a clean OutOfMemory, frees everything, and resends correctly" (sys: &System) {
