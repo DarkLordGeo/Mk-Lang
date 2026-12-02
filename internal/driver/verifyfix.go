@@ -297,7 +297,7 @@ func (v *verifier) split(cands []vcand) [][]vcand {
 }
 
 // overlaps reports whether an edit of eds touches one of the spans taken
-// (fix.go's nonOverlapping rule).
+// (the nonOverlapping rule).
 func overlaps(taken [][2]uint32, eds []diag.Edit) bool {
 	for _, e := range eds {
 		for _, r := range taken {
