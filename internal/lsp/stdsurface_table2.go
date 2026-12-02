@@ -4,6 +4,8 @@
 package lsp
 
 var surfaceDocs2 = map[string]surfaceDoc{
+	"RenderPass.SetImmediates":          {Module: "std.gpu", Lines: []string{"RenderPass.SetImmediates(mut self, offset: int, data: []u8)"}},
+	"RenderPass.SetIndexBuffer":         {Module: "std.gpu", Lines: []string{"RenderPass.SetIndexBuffer(mut self, b: &Buffer, format: IndexFormat, offset: int)"}},
 	"RenderPass.SetPipeline":            {Module: "std.gpu", Lines: []string{"RenderPass.SetPipeline(mut self, p: &RenderPipeline)"}},
 	"RenderPass.SetVertexBuffer":        {Module: "std.gpu", Lines: []string{"RenderPass.SetVertexBuffer(mut self, slot: int, b: &Buffer, offset: int)"}},
 	"RenderPipeline.Close":              {Module: "std.gpu", Lines: []string{"RenderPipeline.Close(self, dev: mut Device)"}},
@@ -70,6 +72,8 @@ var surfaceDocs2 = map[string]surfaceDoc{
 	"Semaphore.Release":                 {Module: "std.sync", Lines: []string{"Semaphore.Release(&self, n: int)"}},
 	"Semaphore.TryAcquire":              {Module: "std.sync", Lines: []string{"Semaphore.TryAcquire(&self, n: int): bool"}},
 	"ServerOptions":                     {Module: "std.http", Lines: []string{"struct ServerOptions"}},
+	"Session.Empty":                     {Module: "std.tls", Lines: []string{"Session.Empty(): Session"}},
+	"Session.Wipe":                      {Module: "std.tls", Lines: []string{"Session.Wipe(mut self)"}},
 	"Set.Add":                           {Module: "", Lines: []string{"Set[T].Add(mut self, x: T into self): OutOfMemory!bool"}},
 	"Set.Cap":                           {Module: "", Lines: []string{"Set[T].Cap(&self): int"}},
 	"Set.Clear":                         {Module: "", Lines: []string{"Set[T].Clear(mut self)"}},
@@ -276,6 +280,8 @@ var surfaceDocs2 = map[string]surfaceDoc{
 	"TextMapIterMut.Next":               {Module: "", Lines: []string{"TextMapIterMut[V].Next(mut self): ?(key: str, value: mut V) from self.map"}},
 	"Texture.Close":                     {Module: "std.gpu", Lines: []string{"Texture.Close(self, dev: mut Device)"}},
 	"TextureView.Close":                 {Module: "std.gpu", Lines: []string{"TextureView.Close(self, dev: mut Device)"}},
+	"TicketKey.New":                     {Module: "std.tls", Lines: []string{"TicketKey.New(io: Io): Canceled!TicketKey"}},
+	"TicketKey.Wipe":                    {Module: "std.tls", Lines: []string{"TicketKey.Wipe(mut self)"}},
 	"Time.Add":                          {Module: "std.time", Lines: []string{"Time.Add(self, d: Duration): Time"}},
 	"Time.Format":                       {Module: "std.time", Lines: []string{"Time.Format(&self, w: mut Writer): WriteError!void"}},
 	"Time.In":                           {Module: "std.time", Lines: []string{"Time.In(self, z: &Zone): Date"}},
@@ -898,10 +904,4 @@ var surfaceDocs2 = map[string]surfaceDoc{
 	"encoding.Unsupported":              {Module: "std.encoding", Lines: []string{"error Unsupported"}},
 	"erased.Key":                        {Module: "std.dyn.erased", Lines: []string{"Key[T](): u64"}},
 	"f32.Bits":                          {Module: "", Lines: []string{"f32.Bits(self): u32"}},
-	"f32.FromBits":                      {Module: "", Lines: []string{"f32.FromBits(b: u32): f32"}},
-	"f64.Bits":                          {Module: "", Lines: []string{"f64.Bits(self): u64"}},
-	"f64.FromBits":                      {Module: "", Lines: []string{"f64.FromBits(b: u64): f64"}},
-	"free.Heap":                         {Module: "std.free", Lines: []string{"free.Heap(): &Heap"}},
-	"free.PanicInfo":                    {Module: "std.free", Lines: []string{"struct PanicInfo"}},
-	"fs.Absolute":                       {Module: "std.fs", Lines: []string{"fs.Absolute(a: &Arena, io: Io, p: str): fs.Error|OutOfMemory!str from a"}},
 }
