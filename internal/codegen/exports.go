@@ -3,8 +3,8 @@
 // exported function needs a way onto a task.
 //
 // What: LibEntryNames and libEntries (<name>_mk_start, <name>_mk_stop and
-// the image base the runtime reads), thunked, addThunk, emitThunk, callBody
-// and imageBaseStub.
+// the image base the runtime reads), thunked, addThunk, emitThunk, callBody,
+// frameLayout (the thunk frame's cells) and imageBaseStub.
 //
 // How: the thunk of every export extern called from C runs the function as
 // a task when the calling thread is off one (std.task.FromCNeeded, then
@@ -160,9 +160,13 @@ func (g *packGen) emitThunk(fi int, body *llvm.Function, lk llvm.Linkage, vis ll
 	sig := th.Sig()
 	g.extraFns = append(g.extraFns, th)
 	// The frame: each parameter, then the result (none for void), each in
-	// a 16-byte cell (frameCell).
+	// a cell of its own (frameLayout).
 	hasRet := sig.Ret != m.Void()
-	cells := len(sig.Params) + 1
+	cellTs := append([]llvm.Type(nil), sig.Params...)
+	if hasRet {
+		cellTs = append(cellTs, sig.Ret)
+	}
+	offs, frameSize := frameLayout(cellTs)
 	// @sym.fromc(frame)
 	fc := m.AddFunction(f.Symbol+".fromc", llvm.FuncSig{Linkage: llvm.Internal, Ret: m.Void(), Params: []llvm.Type{m.Ptr()},
 		ParamAttrs: []llvm.Attrs{llvm.Attrs{}.Flag("noundef")}, FnAttrs: g.fnAttrs(types.Void)})
@@ -170,11 +174,11 @@ func (g *packGen) emitThunk(fi int, body *llvm.Function, lk llvm.Linkage, vis ll
 	fb := fc.NewBlock("entry")
 	var args []llvm.Value
 	for i, t := range sig.Params {
-		args = append(args, fb.Load(t, fb.GEP8(fc.Param(0), m.ConstInt(m.I(64), frameCell(i)), 0), 1))
+		args = append(args, fb.Load(t, fb.GEP8(fc.Param(0), m.ConstInt(m.I(64), offs[i]), 0), 1))
 	}
 	r := callBody(fb, body, args)
 	if hasRet {
-		fb.Store(r, fb.GEP8(fc.Param(0), m.ConstInt(m.I(64), frameCell(len(sig.Params))), 0), 1)
+		fb.Store(r, fb.GEP8(fc.Param(0), m.ConstInt(m.I(64), offs[len(sig.Params)]), 0), 1)
 	}
 	fb.Ret(nil)
 	// The thunk.
@@ -198,13 +202,13 @@ func (g *packGen) emitThunk(fi int, body *llvm.Function, lk llvm.Linkage, vis ll
 	} else {
 		direct.Ret(nil)
 	}
-	frame := slow.Alloca(m.Array(uint64(cells*16), m.I(8)), 16)
+	frame := slow.Alloca(m.Array(frameSize, m.I(8)), 16)
 	for i := range sig.Params {
-		slow.Store(th.Param(i), slow.GEP8(frame, m.ConstInt(m.I(64), frameCell(i)), 0), 1)
+		slow.Store(th.Param(i), slow.GEP8(frame, m.ConstInt(m.I(64), offs[i]), 0), 1)
 	}
 	slow.CallFunc(runF, []llvm.Value{m.FuncRef(fc), frame})
 	if hasRet {
-		v := slow.Load(sig.Ret, slow.GEP8(frame, m.ConstInt(m.I(64), frameCell(len(sig.Params))), 0), 1)
+		v := slow.Load(sig.Ret, slow.GEP8(frame, m.ConstInt(m.I(64), offs[len(sig.Params)]), 0), 1)
 		slow.Ret(&v)
 	} else {
 		slow.Ret(nil)
@@ -226,10 +230,68 @@ func callBody(b *llvm.Block, body *llvm.Function, args []llvm.Value) llvm.Value 
 	return b.Call(body.Type(), body.Ref(), args, argAttrs, sig.RetAttrs, sig.FnAttrs.Without("alwaysinline", "inlinehint").Flag("noinline"))
 }
 
-// frameCell is cell i's offset in a thunk's frame: each lowered value in a
-// 16-byte cell, which holds any value the C ABI passes in registers or by
-// pointer on x86_64 (at most two eightbytes) without asking the layout.
-func frameCell(i int) uint64 { return uint64(i) * 16 }
+// frameLayout is the offset of each cell of a thunk's frame, one per
+// lowered value of types ts, and the frame's size: each cell starts at a
+// multiple of 16 and spans its value's llTypeSize rounded up to 16 (at least
+// 16), so an AArch64 HFA of three or four doubles ([3 x double],
+// [4 x double]) gets 32 bytes where an x86_64 value (at most two
+// eightbytes) gets 16.
+func frameLayout(ts []llvm.Type) (offs []uint64, size uint64) {
+	offs = make([]uint64, len(ts))
+	for i, t := range ts {
+		offs[i] = size
+		size += max(16, (llTypeSize(t)+15)&^15)
+	}
+	return offs, max(size, 16)
+}
+
+// llTypeSize is the bytes a value of LLVM type t takes in memory under natural
+// alignment (its alloc size): iN rounded up to a power-of-two byte count,
+// float 4, double and ptr 8, an array or vector its elements (a vector
+// rounded up to a power of two), a struct its fields with padding unless
+// packed.
+func llTypeSize(t llvm.Type) uint64 {
+	n, _ := llTypeLayout(t)
+	return n
+}
+
+// llTypeLayout is llTypeSize's size and t's natural alignment (at most 16).
+func llTypeLayout(t llvm.Type) (size, align uint64) {
+	switch {
+	case t.IsInt():
+		n := uint64(1)
+		for n*8 < uint64(t.Bits()) {
+			n *= 2
+		}
+		return n, min(n, 16)
+	case t.IsPtr(), t.IsFloat():
+		n := uint64(t.Bits() / 8)
+		return n, n
+	case t.IsVector():
+		es, _ := llTypeLayout(t.Elem(0))
+		n := uint64(1)
+		for n < t.Len()*es {
+			n *= 2
+		}
+		return n, min(n, 16)
+	case t.IsAggregate() && strings.HasPrefix(t.String(), "["):
+		es, ea := llTypeLayout(t.Elem(0))
+		return t.Len() * es, ea
+	case t.IsAggregate():
+		packed := strings.HasPrefix(t.String(), "<")
+		var off, al uint64 = 0, 1
+		for i := 0; i < int(t.Len()); i++ {
+			fs, fa := llTypeLayout(t.Elem(i))
+			if packed {
+				fa = 1
+			}
+			off = (off+fa-1)/fa*fa + fs
+			al = max(al, fa)
+		}
+		return (off + al - 1) / al * al, al
+	}
+	return 0, 1
+}
 
 // mustKey is the item of a runtime key the unit holds (fromCFuncs checked).
 func mustKey(g *packGen, k types.Key) types.ItemID {

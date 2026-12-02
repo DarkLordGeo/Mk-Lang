@@ -53,6 +53,8 @@ ByteRing.Clear(mut self) {
 }
 
 // Ensures capacity for at least need bytes, linearizing wrapped bytes on grow.
+// The live bytes are copied out before the buffer grows, and a growth that
+// fails is undone, so on OutOfMemory the ring is unchanged.
 ByteRing.Ensure(mut self, a: &Alloc, need: int): OutOfMemory!void {
     cap := self.buf.Len()
     if need <= cap {
@@ -62,28 +64,31 @@ ByteRing.Ensure(mut self, a: &Alloc, need: int): OutOfMemory!void {
     for new_cap < need {
         new_cap *= 2
     }
+    var tmp := HeapList[u8].New(a)
+    defer tmp.Free(a)
+    if self.len > 0 && self.head > 0 {
+        if self.head + self.len > cap {
+            first := cap - self.head
+            try tmp.Extend(a, self.buf.Items()[self.head..cap])
+            try tmp.Extend(a, self.buf.Items()[0..self.len - first])
+        } else {
+            try tmp.Extend(a, self.buf.Items()[self.head..self.head + self.len])
+        }
+    }
     var zeros: [64]u8 = [0; 64]
     for self.buf.Len() < new_cap {
         k := if new_cap - self.buf.Len() < 64 { new_cap - self.buf.Len() } else { 64 }
-        try self.buf.Extend(a, zeros[0..k])
+        self.buf.Extend(a, zeros[0..k]) else {
+            for self.buf.Len() > cap {
+                _ = self.buf.Pop()
+            }
+            fail OutOfMemory
+        }
     }
-    if cap > 0 && self.head + self.len > cap {
-        var tmp := HeapList[u8].New(a)
-        defer tmp.Free(a)
-        first := cap - self.head
-        try tmp.Extend(a, self.buf.Items()[self.head..cap])
-        try tmp.Extend(a, self.buf.Items()[0..self.len - first])
+    if tmp.Len() > 0 {
         (mut self.buf.ItemsMut()[0..self.len]).CopyFrom(tmp.Items())
-        self.head = 0
-    } else if cap > 0 && self.head > 0 && self.len > 0 {
-        var tmp := HeapList[u8].New(a)
-        defer tmp.Free(a)
-        try tmp.Extend(a, self.buf.Items()[self.head..self.head + self.len])
-        (mut self.buf.ItemsMut()[0..self.len]).CopyFrom(tmp.Items())
-        self.head = 0
-    } else if self.len == 0 {
-        self.head = 0
     }
+    self.head = 0
 }
 
 // Appends src to the tail of the ring. Amortized O(src.Len()).
@@ -151,6 +156,7 @@ ByteRing.DropFront(mut self, n: int) {
 }
 
 // Merges [lo, hi) into a sorted list of non-overlapping, non-adjacent ByteRanges.
+// On OutOfMemory the list is unchanged.
 MergeRange(a: &Alloc, list: mut HeapList[ByteRange], lo: u64, hi: u64): OutOfMemory!void {
     if lo >= hi {
         return
@@ -183,7 +189,8 @@ MergeRange(a: &Alloc, list: mut HeapList[ByteRange], lo: u64, hi: u64): OutOfMem
     }
 }
 
-// Removes [lo, hi) from a sorted list of disjoint ByteRanges.
+// Removes [lo, hi) from a sorted list of disjoint ByteRanges. Only splitting
+// one range in two allocates, and on OutOfMemory the list is unchanged.
 SubtractRange(a: &Alloc, list: mut HeapList[ByteRange], lo: u64, hi: u64): OutOfMemory!void {
     if lo >= hi {
         return
@@ -199,9 +206,10 @@ SubtractRange(a: &Alloc, list: mut HeapList[ByteRange], lo: u64, hi: u64): OutOf
             break
         }
         if r.lo < lo && r.hi > hi {
+            // Insert the upper half first, so a failed insert changes nothing.
+            try list.Insert(a, i + 1, ByteRange(lo: hi, hi: r.hi))
             items := list.ItemsMut()
             items[i].hi = lo
-            try list.Insert(a, i + 1, ByteRange(lo: hi, hi: r.hi))
             break
         }
         if r.lo < lo {
@@ -214,6 +222,19 @@ SubtractRange(a: &Alloc, list: mut HeapList[ByteRange], lo: u64, hi: u64): OutOf
             break
         } else {
             _ = list.Remove(i)
+        }
+    }
+}
+
+// Removes every byte below base from a sorted list of disjoint ByteRanges.
+// Allocates nothing. O(ranges removed).
+DropBelow(list: mut HeapList[ByteRange], base: u64) {
+    for list.Len() > 0 && list[0].lo < base {
+        if list[0].hi <= base {
+            _ = list.Remove(0)
+        } else {
+            items := list.ItemsMut()
+            items[0].lo = base
         }
     }
 }
@@ -389,24 +410,31 @@ StreamSend.OnBlockedLost(mut self, limit: u64) {
 }
 
 // Processes acknowledgment of a STREAM frame [offset, offset + len) + fin.
-StreamSend.OnStreamAcked(mut self, a: &Alloc, offset: u64, len: int, fin: bool) {
+// OutOfMemory when the range cannot be recorded: the ack is then not recorded,
+// or it is recorded but its bytes stay queued as lost and are resent, and the
+// lost ranges never reach below base_offset either way.
+StreamSend.OnStreamAcked(mut self, a: &Alloc, offset: u64, len: int, fin: bool): OutOfMemory!void {
     if self.state == SendState.ResetSent || self.state == SendState.ResetRecvd || self.state == SendState.DataRecvd {
         return
     }
     end := offset + Cast[u64](len)
+    var failed := false
     if end > self.base_offset {
         lo := if offset > self.base_offset { offset } else { self.base_offset }
-        SubtractRange(a, mut self.lost_ranges, lo, end) else {
-            Assert(false)
-        }
         MergeRange(a, mut self.acked_ranges, lo, end) else {
-            Assert(false)
+            failed = true
+        }
+        if !failed {
+            SubtractRange(a, mut self.lost_ranges, lo, end) else {
+                failed = true
+            }
         }
         if self.acked_ranges.Len() > 0 && self.acked_ranges[0].lo == self.base_offset {
             front := self.acked_ranges.Remove(0)
             advance := Cast[int](front.hi - self.base_offset)
             self.ring.DropFront(advance)
             self.base_offset = front.hi
+            DropBelow(mut self.lost_ranges, self.base_offset)
         }
     }
     if fin {
@@ -416,29 +444,31 @@ StreamSend.OnStreamAcked(mut self, a: &Alloc, offset: u64, len: int, fin: bool) 
     if self.fin_acked && self.base_offset == self.write_offset {
         self.state = SendState.DataRecvd
     }
+    if failed {
+        fail OutOfMemory
+    }
 }
 
 // Processes loss of a STREAM frame [offset, offset + len) + fin.
 // Ignores loss once in ResetSent or terminal state (RFC 9000 3.3).
-StreamSend.OnStreamLost(mut self, a: &Alloc, offset: u64, len: int, fin: bool) {
+// OutOfMemory when the range cannot be recorded: the loss is then not
+// recorded, or it is recorded with some acknowledged bytes in it, which are
+// resent.
+StreamSend.OnStreamLost(mut self, a: &Alloc, offset: u64, len: int, fin: bool): OutOfMemory!void {
     if self.state == SendState.ResetSent || self.state == SendState.ResetRecvd || self.state == SendState.DataRecvd {
         return
+    }
+    if fin && !self.fin_acked {
+        self.fin_lost = true
     }
     end := offset + Cast[u64](len)
     if end > self.base_offset {
         lo := if offset > self.base_offset { offset } else { self.base_offset }
-        MergeRange(a, mut self.lost_ranges, lo, end) else {
-            Assert(false)
-        }
+        try MergeRange(a, mut self.lost_ranges, lo, end)
         for i in 0..self.acked_ranges.Len() {
             ar := self.acked_ranges[i]
-            SubtractRange(a, mut self.lost_ranges, ar.lo, ar.hi) else {
-                Assert(false)
-            }
+            try SubtractRange(a, mut self.lost_ranges, ar.lo, ar.hi)
         }
-    }
-    if fin && !self.fin_acked {
-        self.fin_lost = true
     }
 }
 

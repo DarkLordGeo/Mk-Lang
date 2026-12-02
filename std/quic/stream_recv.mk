@@ -9,7 +9,9 @@
 // How: in-order bytes append directly to a ByteRing for O(1) streaming;
 // out-of-order bytes sit in OooBuf (one backing HeapList[u8] and a fixed
 // 32-slot OooSeg table), validated for gap count before mutating stream or
-// connection flow state.
+// connection flow state. OooBuf ignores a range it already holds without
+// allocating and compacts its buffer so it never holds more than twice the
+// bytes its segments do, however the peer repeats or overlaps ranges.
 
 import std.net
 
@@ -73,8 +75,52 @@ OooBuf.ProjectedGaps(&self, lo: u64, hi: u64): int {
     return before + 1 + after
 }
 
+// The bytes the segments hold. O(count) <= O(32).
+OooBuf.Live(&self): int {
+    var n := 0
+    for i in 0..self.count {
+        n += self.segs[i].len
+    }
+    return n
+}
+
+// Moves every segment's bytes to the front of buf, in buf order, and drops
+// the bytes no segment holds. Allocates nothing. O(buf.Len()).
+OooBuf.Compact(mut self) {
+    var w := 0
+    var prev := -1
+    for _ in 0..self.count {
+        // The segment with the lowest start not yet moved: a moved segment
+        // starts below w, and w never passes the start of one not yet moved.
+        var pick := -1
+        for i in 0..self.count {
+            st := self.segs[i].start
+            if st > prev && (pick < 0 || st < self.segs[pick].start) {
+                pick = i
+            }
+        }
+        s := self.segs[pick]
+        prev = s.start
+        if w != s.start {
+            items := self.buf.ItemsMut()
+            for p in 0..s.len {
+                items[w + p] = items[s.start + p]
+            }
+            self.segs[pick].start = w
+        }
+        w += s.len
+    }
+    for self.buf.Len() > w {
+        _ = self.buf.Pop()
+    }
+}
+
 // Inserts [ins_lo, ins_lo + payload.Len()) into self, merging any overlapping
-// or adjacent segments. Caller must check ProjectedGaps <= MaxRecvGaps first.
+// or adjacent segments. A range one segment already holds changes nothing and
+// allocates nothing. buf never holds more than twice the bytes the segments
+// hold: before appending, Compact drops the dead bytes when the append would
+// pass that. On OutOfMemory the segments are unchanged. Caller must check
+// ProjectedGaps <= MaxRecvGaps first. O(buf.Len()).
 OooBuf.Insert(mut self, a: &Alloc, ins_lo: u64, payload: []u8): OutOfMemory!void {
     if payload.Len() == 0 {
         return
@@ -92,6 +138,32 @@ OooBuf.Insert(mut self, a: &Alloc, ins_lo: u64, payload: []u8): OutOfMemory!void
     var last := first
     for last < self.count && self.segs[last].offset <= ins_hi {
         last += 1
+    }
+    if last - first == 1 {
+        s := self.segs[first]
+        if s.offset <= ins_lo && s.offset + Cast[u64](s.len) >= ins_hi {
+            return
+        }
+    }
+    // need is what the append takes at buf's tail; live_after what the
+    // segments hold once it is done.
+    var need := payload.Len()
+    var live_after := self.Live() + payload.Len()
+    if first < last {
+        lo0 := self.segs[first].offset
+        lo := if lo0 < ins_lo { lo0 } else { ins_lo }
+        tail := self.segs[last - 1]
+        tail_end := tail.offset + Cast[u64](tail.len)
+        hi := if tail_end > ins_hi { tail_end } else { ins_hi }
+        var old := 0
+        for idx in first..last {
+            old += self.segs[idx].len
+        }
+        need = Cast[int](hi - lo)
+        live_after = live_after - payload.Len() - old + need
+    }
+    if self.buf.Len() + need > 2 * live_after {
+        self.Compact()
     }
     if first == last {
         Assert(self.count < MaxRecvGaps)
@@ -142,19 +214,25 @@ OooBuf.Insert(mut self, a: &Alloc, ins_lo: u64, payload: []u8): OutOfMemory!void
     }
 }
 
-// Drains any leading segments in OooBuf that now touch or overlap contig_offset
-// into contig, advancing contig_offset. Compacts buf when empty.
-OooBuf.DrainContig(mut self, a: &Alloc, contig: mut ByteRing, contig_offset: u64): OutOfMemory!u64 {
-    var cur := contig_offset
+// Moves the leading segments that touch or overlap *cur into contig and
+// advances *cur past them. Empties buf when no segment is left and compacts it
+// when its dead bytes pass its live ones. On OutOfMemory from contig, the
+// segments already moved are gone from self and *cur covers them, so a later
+// call resumes where this one stopped. O(bytes moved + buf.Len()).
+OooBuf.DrainContig(mut self, a: &Alloc, contig: mut ByteRing, cur: mut u64): OutOfMemory!void {
     var i := 0
-    for i < self.count && self.segs[i].offset <= cur {
+    var failed := false
+    for i < self.count && self.segs[i].offset <= *cur {
         s := self.segs[i]
         seg_end := s.offset + Cast[u64](s.len)
-        if seg_end > cur {
-            skip := Cast[int](cur - s.offset)
+        if seg_end > *cur {
+            skip := Cast[int](*cur - s.offset)
             slice := self.buf.Items()[s.start + skip..s.start + s.len]
-            try contig.Push(a, slice)
-            cur = seg_end
+            contig.Push(a, slice) else {
+                failed = true
+                break
+            }
+            *cur = seg_end
         }
         i += 1
     }
@@ -166,9 +244,13 @@ OooBuf.DrainContig(mut self, a: &Alloc, contig: mut ByteRing, contig_offset: u64
         self.count = rem
         if self.count == 0 {
             self.buf.Clear()
+        } else if self.buf.Len() > 2 * self.Live() {
+            self.Compact()
         }
     }
-    return cur
+    if failed {
+        fail OutOfMemory
+    }
 }
 
 // Receiving half of one QUIC stream (RFC 9000 3.2). Linear: owns ByteRing and
@@ -306,8 +388,9 @@ StreamRecv.OnStream(mut self, a: &Alloc, conn_flow: mut ConnFlow, offset: u64, d
         slice := data[Cast[int](ins_lo - offset)..]
         try self.contig.Push(a, slice)
         self.contig_offset = end
-        self.contig_offset = try self.ooo.DrainContig(a, mut self.contig, self.contig_offset)
     }
+    // Also resumes a drain an earlier OutOfMemory cut short.
+    try self.ooo.DrainContig(a, mut self.contig, mut self.contig_offset)
 
     try conn_flow.AccountRecv(new_bytes)
     if end > self.largest_rcvd {
