@@ -109,6 +109,9 @@ func TestCrossModeKnownObservation(t *testing.T) {
 		{"other output", cases, "m", "native-dev=stdout", "native-dev=stdout2", 1, "fail", "stale", []string{"now differ in stdout 0/0 ", "\"another\\n\"", listAs}},
 		{"another seed", seeded, "s", "native-dev=stdout@2", "native-dev=stdout@3", 1, "fail", "stale", []string{"now differ in stdout 0/0 ", "seed 3: differs from llvm-dev"}},
 		{"another seed too", seeded, "s", "native-dev=stdout@2", "native-dev=stdout@2,native-dev=stdout@3", 1, "fail", "stale", nil},
+		{"same seed, exit only", seeded, "s", "native-dev=code@2", "native-dev=code@2", 0, "known", "known", nil},
+		{"another seed, exit only", seeded, "s", "native-dev=code@2", "native-dev=code@3", 1, "fail", "stale", []string{"now differ in exit 0/3 ", "seed 3: differs from llvm-dev: exit"}},
+		{"another seed too, exit only", seeded, "s", "native-dev=code@2", "native-dev=code@2,native-dev=code@3", 1, "fail", "stale", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			entry := suggestedEntry(t, tc.cases, tc.listed, tc.cas, "llvm-dev,native-dev", "-modes", "llvm-dev,native-dev")
