@@ -50,10 +50,10 @@ const IxMaxCap: int = 0x40000000
 /// A hash map in an arena that iterates in insertion order: Set of a new key
 /// puts it last, Set of a present key keeps its place, and Remove keeps the
 /// order of the rest, so a removed key set again comes last. Lookup, Set and
-/// Remove take expected O(1). The keys hash with the fixed function of
-/// NewHasher, so whoever picks them can make them collide and each operation
-/// O(n). The arena frees the entries unconsumed, so the map holds no linear
-/// key or value: a call that would store one panics (code 8). A
+/// Remove take expected O(1). The keys hash with the fixed function that
+/// Map.New uses, so whoever picks the keys can make them collide and each
+/// operation O(n). The arena frees the entries unconsumed, so the map holds
+/// no linear key or value: a call that would store one panics (code 8). A
 /// HeapIndexMap holds them.
 export view struct IndexMap[K: Hash + Eq, V] {
     t: IxTable[K, V]
@@ -97,7 +97,8 @@ IxEmpty[K, V](): IxTable[K, V] {
     return IxTable[K, V](hashes: Dangling[u64](), slots: Dangling[IxSlot[K, V]](), idx: Dangling[u32](), n: 0, live: 0, first: 0, cap: 0)
 }
 
-// IxHash is k's hash under NewHasher, with IxLive set.
+// IxHash is k's hash under the fixed fold hasher (core.NewHasher), with
+// IxLive set.
 IxHash[K: Hash](k: &K): u64 {
     var h := core.NewHasher()
     k.Hash(mut h)

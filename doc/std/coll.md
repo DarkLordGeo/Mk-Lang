@@ -1811,10 +1811,10 @@ export view struct IndexMap[K: Hash + Eq, V]
 A hash map in an arena that iterates in insertion order: Set of a new key
 puts it last, Set of a present key keeps its place, and Remove keeps the
 order of the rest, so a removed key set again comes last. Lookup, Set and
-Remove take expected O(1). The keys hash with the fixed function of
-NewHasher, so whoever picks them can make them collide and each operation
-O(n). The arena frees the entries unconsumed, so the map holds no linear
-key or value: a call that would store one panics (code 8). A
+Remove take expected O(1). The keys hash with the fixed function that
+Map.New uses, so whoever picks the keys can make them collide and each
+operation O(n). The arena frees the entries unconsumed, so the map holds
+no linear key or value: a call that would store one panics (code 8). A
 HeapIndexMap holds them.
 
 ### `IndexMap.Ensure`
