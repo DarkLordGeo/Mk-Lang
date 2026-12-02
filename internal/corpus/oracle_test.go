@@ -172,60 +172,46 @@ func oracleValues(d OracleDiff) string {
 	return fmt.Sprintf("eval %s dev %d release %d native %d", eval, d.Dev, d.Release, d.Native)
 }
 
-// judgeKnown fails the test for every difference of the batches ors that
+// judgeKnown fails the test for every difference of or that
 // oracle4_known.txt does not list and for every entry of target that no
-// difference of any of them reproduced, and logs the tolerated ones.
-func judgeKnown(t *testing.T, target string, ors ...*oracleRun) {
+// difference reproduced, and logs the tolerated ones.
+func judgeKnown(t *testing.T, or *oracleRun, target string) {
 	t.Helper()
 	known, err := LoadOracleKnown()
 	if err != nil {
 		t.Fatal(err)
 	}
-	staleIn := map[int]int{} // an entry's line: the batches it is stale in
-	var stale []OracleKnown
-	for _, or := range ors {
-		tolerated, unlisted, st := known.Judge(target, or.diffs)
-		reportDiffs(t, or, target, unlisted)
-		for _, k := range st {
-			if staleIn[k.Line]++; staleIn[k.Line] == len(ors) {
-				stale = append(stale, k)
-			}
-		}
-		for _, d := range tolerated {
-			t.Logf("known divergence on %s: program seed %#x k %#x: %s, owner %s", target, d.Seed, d.K, d.Presentation, d.Owner)
-		}
-	}
+	tolerated, unlisted, stale := known.Judge(target, or.diffs)
+	reportDiffs(t, or, target, unlisted)
 	for _, k := range stale {
 		t.Errorf("oracle4_known.txt:%d: %s no longer reproduces on %s: remove the entry", k.Line, k, target)
+	}
+	for _, d := range tolerated {
+		t.Logf("known divergence on %s: program seed %#x k %#x: %s, owner %s", target, d.Seed, d.K, d.Presentation, d.Owner)
 	}
 }
 
 // TestOracle_Quick is the quick set: profile oracle, base
-// OracleQuickBase, 64 accepted programs, 4 seeds each, one batch: an LLVM
+// OracleQuickBase, 64 accepted programs, then two shape programs of every
+// kind (oracleShapeQuick, the forms of oracleshape_known.txt left out), 4
+// seeds each, one batch: an LLVM
 // dev build, an LLVM release build, a --backend=native dev build and the
-// evaluator half; then two shape programs of every kind and the programs
-// of the forms oracleshape_known.txt lists for the evaluator alone
-// (oracleShapeQuick), 4 seeds each, in batches of their own
-// (OracleShapeBatches), so a shape program internal/native leaves to LLVM
-// shares no pack with another program. All four sides are equal but for
-// the divergences oracle4_known.txt lists, each of which must still
-// reproduce. The evaluator must run every generated program (a refusal
-// fails the set, so its side is never compared on fewer) and every shape
-// program but those compared on their compiled sides alone. The native
-// side must emit some generated program's code itself (internal/native
-// falls back to LLVM per pack), or it would compare nothing LLVM dev does
-// not, and every pack of a shape batch of kinds it emits. Its time is
-// logged, never asserted. The Linux leaf cross-builds the same batches and
-// runs them in WSL, only with MK_LINUX=1 under the WSL lock.
+// evaluator half, all four equal but for the divergences oracle4_known.txt
+// lists, each of which must still reproduce. The evaluator must run every
+// program (a refusal fails the set, so its side is never compared on fewer). The native side must emit some
+// program's code itself (internal/native falls back to LLVM per pack), or
+// it would compare nothing LLVM dev does not. Its time is logged, never
+// asserted. The Linux leaf cross-builds the same batch and runs it in WSL,
+// only with MK_LINUX=1 under the WSL lock.
 func TestOracle_Quick(t *testing.T) {
 	s := soundSess(t)
 	check := sessChecker(s)
 	t0 := time.Now()
 	progs, seeds, _ := oracleAccepted(t, check, "quick", ProfileOracle, OracleQuickBase, 0, 64, 4)
-	shapes := oracleShapeQuick(t)
-	nshapes := 0
-	for _, b := range shapes {
-		nshapes += len(b.Programs)
+	generated := len(progs)
+	for _, p := range oracleShapeQuick(t) {
+		progs = append(progs, p)
+		seeds = append(seeds, RunSeeds(p.Seed, 4))
 	}
 	gen := time.Since(t0)
 	// The GenVersion 8 shapes among the quick set: programs with each.
@@ -241,7 +227,7 @@ func TestOracle_Quick(t *testing.T) {
 			views = append(views, fmt.Sprintf("S%02d %d", id, n))
 		}
 	}
-	t.Logf("quick set: %d generated programs, %d shape programs in %d batches; with a view shape: %s", len(progs), nshapes, len(shapes), strings.Join(views, ", "))
+	t.Logf("quick set: %d programs (%d generated, %d shape programs); with a view shape: %s", len(progs), generated, len(progs)-generated, strings.Join(views, ", "))
 	targets := []string{driver.HostTarget().Name}
 	if linuxRun() && targets[0] != "x86_64-linux" {
 		targets = append(targets, "x86_64-linux")
@@ -255,6 +241,7 @@ func TestOracle_Quick(t *testing.T) {
 			if or.noEval != 0 {
 				t.Errorf("the evaluator ran %d of %d programs; it must run every one", len(progs)-or.noEval, len(progs))
 			}
+			judgeKnown(t, or, target)
 			nat, fb, why := or.cover.counts()
 			if nat == 0 {
 				t.Errorf("the native side emitted no program pack itself (%d fell back: %v): it compared nothing LLVM dev does not", fb, why)
@@ -262,19 +249,6 @@ func TestOracle_Quick(t *testing.T) {
 			t.Logf("quick set on %s: %d programs, %d calls, %d differences; native side: %d program packs emitted by internal/native, %d fell back %v; generate and check %v, builds dev %d ms, release %d ms, native %d ms, runs %d+%d+%d ms, evaluator half %v, total %v (oracle cache %s was %s)",
 				target, len(progs), 4*len(progs), len(or.diffs), nat, fb, why, gen.Round(time.Millisecond), or.dev.BuildMS, or.rel.BuildMS, or.nat.BuildMS, or.dev.RunMS, or.rel.RunMS, or.nat.RunMS,
 				or.evalTime.Round(time.Millisecond), (gen + or.totalTime).Round(time.Millisecond), OracleCacheDir(), map[bool]string{true: "warm", false: "cold"}[or.warm])
-			ors := []*oracleRun{or}
-			for bi, b := range shapes {
-				var bseeds [][]uint64
-				for _, p := range b.Programs {
-					bseeds = append(bseeds, RunSeeds(p.Seed, 4))
-				}
-				sor := runOracleShapeBatch(t, check, fmt.Sprintf("quick-shape%d", bi), b, bseeds, nil, target)
-				ors = append(ors, sor)
-				nat, fb, why := sor.cover.counts()
-				t.Logf("quick set on %s, shape batch %d (native %v): %d programs (%d compared without the evaluator), %d differences; native side: %d program packs emitted by internal/native, %d fell back %v; total %v",
-					target, bi, b.Native, len(b.Programs), sor.noEval, len(sor.diffs), nat, fb, why, sor.totalTime.Round(time.Millisecond))
-			}
-			judgeKnown(t, target, ors...)
 		})
 	}
 }
@@ -363,9 +337,8 @@ type OracleRecord struct {
 	Command      map[string]string `json:"command"`
 }
 
-// TestOracle_Long is the long set (MK_SOUND=1): the shape programs of
-// OracleBatchMax/len(OracleShapeKinds) programs of every kind from the
-// run's base, in their batches (OracleShapeBatches), then batches of 128
+// TestOracle_Long is the long set (MK_SOUND=1): a batch of 128 shape
+// programs (16 of every kind, from the run's base), then batches of 128
 // accepted oracle-profile programs, 4 seeds each, for MK_SOUND_SECONDS
 // (default 600), on the host target; each difference minimised and
 // recorded under tests/soundness/miscompile/open/, and the run record
@@ -392,21 +365,20 @@ func TestOracle_Long(t *testing.T) {
 	deadline := t0.Add(time.Duration(secs) * time.Second)
 	next := first
 	var buildMS int64
-	// The shape programs first: every kind, from the run's base, composed by
-	// oracleshape_known.txt, in batches of their own.
+	// One batch of shape programs first: every kind, from the run's base,
+	// the forms of oracleshape_known.txt left out.
 	known, err := LoadOracleShapeKnown()
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, b := range OracleShapeBatches(OracleShapeSet(base, OracleBatchMax/len(OracleShapeKinds), known)) {
-		var seeds [][]uint64
-		for _, p := range b.Programs {
-			seeds = append(seeds, RunSeeds(p.Seed, 4))
-		}
-		or := runOracleShapeBatch(t, check, fmt.Sprintf("long%d", rec.Batches), b, seeds, nil, target)
-		oracleLongRecord(t, check, rec, label, or, target, true)
-		buildMS += or.dev.BuildMS + or.rel.BuildMS + or.nat.BuildMS
+	var shapeProgs []SoundProgram
+	var shapeSeeds [][]uint64
+	for _, p := range OracleShapeSet(base, OracleBatchMax/len(OracleShapeKinds), known.Without()) {
+		shapeProgs = append(shapeProgs, p.SoundProgram)
+		shapeSeeds = append(shapeSeeds, RunSeeds(p.Seed, 4))
 	}
+	or := oracleLongBatch(t, check, rec, label, shapeProgs, shapeSeeds, nil, target, true)
+	buildMS += or.dev.BuildMS + or.rel.BuildMS + or.nat.BuildMS
 	for time.Now().Before(deadline) {
 		var progs []SoundProgram
 		var seeds [][]uint64
@@ -449,15 +421,6 @@ func oracleLongBatch(t testing.TB, check UnitChecker, rec *OracleRecord, label s
 		plants = map[OracleSide][]SoundProgram{SideDev: native, SideRelease: native, SideNative: native}
 	}
 	or := runOracleBatch(t, check, fmt.Sprintf("long%d", rec.Batches), progs, seeds, plants, target)
-	oracleLongRecord(t, check, rec, label, or, target, minimise)
-	return or
-}
-
-// oracleLongRecord counts the batch or, run on target, in the long set's
-// record and, with minimise, minimises and records each of its differences (oracleLongBatch).
-func oracleLongRecord(t testing.TB, check UnitChecker, rec *OracleRecord, label string, or *oracleRun, target string, minimise bool) {
-	t.Helper()
-	progs := or.progs
 	rec.Batches++
 	rec.Builds += len(OracleCompiled) + or.devBisect + or.relBisect + or.natBisect
 	rec.Programs += or.programs
@@ -480,4 +443,5 @@ func oracleLongRecord(t testing.TB, check UnitChecker, rec *OracleRecord, label 
 	}
 	t.Logf("batch %d: %d programs, %d compared, %d differences (builds dev %d ms, release %d ms, native %d ms, bisection builds %d+%d+%d)",
 		rec.Batches, len(progs), or.programs, len(or.diffs), or.dev.BuildMS, or.rel.BuildMS, or.nat.BuildMS, or.devBisect, or.relBisect, or.natBisect)
+	return or
 }

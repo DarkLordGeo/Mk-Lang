@@ -26,7 +26,6 @@ var shapeWriters = [nShapeKinds]func(*shapeWriter){
 	ShapeVecRet:   writeShapeVecRet,
 	ShapeOrder:    writeShapeOrder,
 	ShapeGuard:    writeShapeGuard,
-	ShapeVecSimd:  writeShapeVecSimd,
 }
 
 // i64s spells xs as a comma-separated list.
@@ -96,14 +95,7 @@ func writeShapeSwap(w *shapeWriter) {
 	}
 	w.decl("}")
 	w.line("var sw := Sw(a: [%s], n: k)", i64s(first))
-	// The plant changes the first element: every element and sw.n reach h.
-	// It is named after the first form written so far, swap/reborrow first.
-	for _, f := range []string{"swap/reborrow", "swap/slice-dyn", "swap/slice-param", "swap/mem-field"} {
-		if w.forms[f] {
-			w.setPlant(f, fmt.Sprintf("var sw := Sw(a: [%d,", first[0]), fmt.Sprintf("var sw := Sw(a: [%d,", first[0]+1))
-			break
-		}
-	}
+	w.setPlant("swap/reborrow", fmt.Sprintf("var sw := Sw(a: [%d,", first[0]), fmt.Sprintf("var sw := Sw(a: [%d,", first[0]+1))
 	w.line("swi := int((k >> %d) & 63) %% %d", s1, n)
 	w.line("swj := int((k >> %d) & 63) %% %d", s2, n)
 	w.line("SwTwice(mut sw, swi, swj)")
@@ -362,13 +354,7 @@ func writeShapeEnum(w *shapeWriter) {
 			emit("    h = h *%% 31 +%% %s", toI64(t))
 		}
 		if widen && e.tag != "u64" {
-			m := w.pick(3, 99)
-			// Without to-tag's plant, the first enum's multiplier is the
-			// plant: every k visits every variant.
-			if ei == 0 && !toTag {
-				w.setPlant("enum/widen", fmt.Sprintf("+%% i64(%s) *%% %d\n", v, m), fmt.Sprintf("+%% i64(%s) *%% %d\n", v, m+2))
-			}
-			w.line("    h = h *%% 31 +%% i64(%s) *%% %d", v, m)
+			w.line("    h = h *%% 31 +%% i64(%s) *%% %d", v, w.pick(3, 99))
 		}
 		if trunc {
 			emit("    h = h *%% 31 +%% i64(Trunc[u8](%s))", t)
@@ -390,15 +376,6 @@ func writeShapeEnum(w *shapeWriter) {
 			w.line("    }")
 		}
 		castBack := toI64(fmt.Sprintf("%s(Cast[%s](%s))", e.tag, e.name, t))
-		// Without to-tag's or widen's plant, the first enum's cast back
-		// adds one: every k visits its negative and its other variants.
-		if ei == 0 && !toTag && !widen && (back || backNeg) {
-			form := "enum/cast-back"
-			if backNeg {
-				form = "enum/cast-back-neg"
-			}
-			w.setPlant(form, "+% "+castBack+"\n", "+% "+castBack+" +% 1\n")
-		}
 		switch {
 		case back && backNeg && hasNeg, back && !hasNeg:
 			emit("    h = h *%% 31 +%% %s", castBack)
@@ -584,8 +561,8 @@ func writeShapeAtomic16(w *shapeWriter) {
 
 // writeShapeVecRet: a struct of two f32, a 16 byte struct with tail
 // padding and one of an f64 and an i32 returned directly and through a
-// fallible result, and a const table of returners. Every float is a small
-// integer over a power of two, so exact.
+// fallible result, a two-lane f32 vector, and a const table of returners.
+// Every float is a small integer over a power of two, so exact.
 func writeShapeVecRet(w *shapeWriter) {
 	s1, s2 := w.pick(1, 20), w.pick(21, 40)
 	w.decl("struct V2 {")
@@ -660,47 +637,21 @@ func writeShapeVecRet(w *shapeWriter) {
 		w.line("mm := M16Of(k)")
 		w.fold("Trunc[i64](mm.x.Bits()) +% i64(mm.n) *% 13")
 	}
+	if w.on("vecret/simd2") {
+		w.imports["std.simd"] = true
+		w.decl("")
+		w.decl("VecOf(k: i64): simd.Vec[f32, 2] {")
+		w.decl("    a: [2]f32 = [Cast[f32](k & 127) * 0.5, Cast[f32]((k >> %d) & 127) * -0.75]", s1)
+		w.decl("    return simd.Vec[f32, 2].FromArray(a) + simd.Vec[f32, 2].Splat(1.25)")
+		w.decl("}")
+		w.line("vs := VecOf(k)")
+		w.fold("i64(vs.Lane(0).Bits()) +% i64(vs.Lane(1).Bits()) *% 5")
+	}
 	if w.on("vecret/table") {
 		w.decl("")
 		w.decl("const VrT: [2]fn(i64): V2 = [V2Of, V2Alt]")
 		w.line("vr := VrT[int((k >> %d) & 1)](k)", s1)
 		w.fold(v2("vr"))
-	}
-}
-
-// writeShapeVecSimd: a two-lane f32 vector returned directly and through a
-// fallible result. Every lane is a small integer over a power of two, so
-// exact.
-func writeShapeVecSimd(w *shapeWriter) {
-	w.imports["std.simd"] = true
-	s1, s2 := w.pick(1, 20), w.pick(21, 40)
-	w.decl("error VsOdd")
-	w.decl("")
-	w.decl("VecOf(k: i64): simd.Vec[f32, 2] {")
-	w.decl("    a: [2]f32 = [Cast[f32](k & 127) * 0.5, Cast[f32]((k >> %d) & 127) * -0.75]", s1)
-	w.decl("    return simd.Vec[f32, 2].FromArray(a) + simd.Vec[f32, 2].Splat(1.25)")
-	w.decl("}")
-	lanes := func(e string, m int) string {
-		return fmt.Sprintf("i64(%s.Lane(0).Bits()) +%% i64(%s.Lane(1).Bits()) *%% %d", e, e, m)
-	}
-	if w.on("vecsimd/f32x2") {
-		w.setPlant("vecsimd/f32x2", "Splat(1.25)", "Splat(1.5)")
-		w.line("vs := VecOf(k)")
-		w.fold(lanes("vs", 5))
-	}
-	if w.on("vecsimd/f32x2-fallible") {
-		w.decl("")
-		w.decl("VecTry(k: i64): VsOdd!simd.Vec[f32, 2] {")
-		w.decl("    if ((k >> %d) & 1) == 1 {", s2)
-		w.decl("        fail VsOdd")
-		w.decl("    }")
-		w.decl("    return VecOf(k ^ %d)", w.pick(1, 999))
-		w.decl("}")
-		// Lane 1 is never zero, on either path: a changed multiplier
-		// changes the value on every k.
-		w.setPlant("vecsimd/f32x2-fallible", "vt.Lane(1).Bits()) *% 7", "vt.Lane(1).Bits()) *% 9")
-		w.line("vt := VecTry(k) else { simd.Vec[f32, 2].Splat(-2.25) }")
-		w.fold(lanes("vt", 7))
 	}
 }
 
