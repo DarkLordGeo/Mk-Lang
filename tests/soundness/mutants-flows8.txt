@@ -386,3 +386,48 @@ also-replace \t\t\t_ = id\n
 note E0608 for a read of an exact local stored as a value (an array element): the read is checked as an expression, and the walk at the end of the unit is the second net for it; without both the stored copy is called by its type, which declares no flow
 witness PFC-array-local.mk
 end
+
+# Inferred result rows: every field row covers every return exit.
+
+mutant M-A5-ret-whole-into-fields
+rule R9
+class R
+file internal/borrow/returnrows.go
+anchor \t\tif !c.inferSum.Returns[i].Whole {\n\t\t\tc.inferSum.Returns[i].Union(pair)\n
+replace \t\tif false && !c.inferSum.Returns[i].Whole {\n\t\t\tc.inferSum.Returns[i].Union(pair)\n
+note a whole return exit's origins reach the whole result row only, not the field rows an earlier split exit made; a caller reads a field's row in place of the whole one, so the field loses the loans the whole exit returns (`return *s`). RETW-whole-then-split.mk has its whole exit first, before any field row exists: M-A5-ret-seed-fields flips it
+witness RETW-split-then-whole.mk RETW-caller-block.mk RETW-field-access.mk RETW-match.mk RETW-record.mk RETW-optional.mk RETW-generic.mk RETW-method.mk RETW-error-union.mk
+end
+
+mutant M-A5-ret-seed-fields
+rule R9
+class R
+file internal/borrow/returnrows.go
+anchor \tif !c.fieldReturnRows() {\n
+replace \tif false && !c.fieldReturnRows() {\n
+note the field rows the first split exit makes do not start from what the whole exits before it return; a caller reads a field's row in place of the whole one and loses those loans. Only a whole exit before every split one needs the seed; the other RETW witnesses have their split exit first (M-A5-ret-whole-into-fields)
+witness RETW-whole-then-split.mk
+end
+
+# A shared whole borrow of a type writable by type makes a split local whole,
+# and a field store keeps it whole while that borrow may live.
+
+mutant M-A5-shared-store-reach
+rule R7
+class R
+file internal/borrow/sharedwhole.go
+anchor \treturn m, false\n
+replace \treturn nil, false\n
+note while a shared loan on the whole of a local with a Cell inline is held, a store into one field through a field loan lands in that field alone; a callee given the whole loan moves it into another field unseen
+witness SWB-cell-held.mk SWB-cell-method.mk SWB-cell-fnvalue.mk SWB-cell-fieldref-first.mk SWB-cell-record.mk SWB-cell-nested.mk SWB-cell-returned-self.mk SWB-cell-dead-then-live.mk SWB-cell-compatible-live.mk SWB-cell-many-loans.mk
+end
+
+mutant M-A5-shared-held
+rule R7
+class R
+file internal/borrow/sharedwhole.go
+anchor \t\t\tif c.sets.has(c.held(st, h), uint32(l)) {\n\t\t\t\treturn true\n
+replace \t\t\tif c.sets.has(c.held(st, h), uint32(l)) {\n\t\t\t\treturn false\n
+note a shared loan on the whole of a local that some root holds does not count as held: a store into one field lands in that field alone while the whole loan lives, and a callee given it moves the loan into another field unseen
+witness SWB-cell-held.mk SWB-cell-method.mk SWB-cell-fnvalue.mk SWB-cell-fieldref-first.mk SWB-cell-record.mk SWB-cell-nested.mk SWB-cell-returned-self.mk SWB-cell-dead-then-live.mk SWB-cell-compatible-live.mk SWB-cell-many-loans.mk
+end
