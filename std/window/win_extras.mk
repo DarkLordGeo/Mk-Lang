@@ -2,11 +2,9 @@
 // pointer/touch IDs and monitor DPI/refresh metrics alongside core input.
 // What: shared UTF-8/UTF-16/IME payload helpers plus Win32 IME, clipboard,
 // WM_POINTER/WM_TOUCH and monitor RPC handlers.
-// How: EmitImeBytes clones UTF-8 payloads into the process heap and
-// EmitImeCopy pushes them (counting the event lost when the copy could not
-// be allocated), freed on ring drop; Win32 handlers translate IMM32,
-// CF_UNICODETEXT, GetPointerInfo/GetTouchInputInfo and
-// MonitorFromWindow/EnumDisplaySettingsW on the thread.
+// How: EmitImeBytes clones UTF-8 payloads into the process heap and frees on
+// ring drop; Win32 handlers translate IMM32, CF_UNICODETEXT, GetPointerInfo/
+// GetTouchInputInfo and MonitorFromWindow/EnumDisplaySettingsW on the thread.
 
 import c.windows
 import std.core
@@ -17,27 +15,13 @@ import std.rt
 // EmitImeBytes allocates a heap copy of utf8 and pushes an IME RawEvent.
 EmitImeBytes(r: *WindowRec, at_nanos: i64, tag: u8, utf8: []u8, cstart: int, cend: int) {
     n := utf8.Len()
-    var buf := raw.Null[u8]()
-    if n > 0 {
-        unsafe "the process heap outlives every window" {
-            buf = rt.ProcessHeap().Alloc().Bytes(n, 1)
-        }
-    }
-    EmitImeCopy(r, at_nanos, tag, buf, utf8, cstart, cend)
-}
-
-// EmitImeCopy copies utf8 into buf, the process-heap block EmitImeBytes
-// allocated for it (null when that failed or utf8 is empty), and pushes an
-// IME RawEvent owning buf; a failed allocation counts the event as lost,
-// after any pending coalesced event, which is older.
-EmitImeCopy(r: *WindowRec, at_nanos: i64, tag: u8, buf: *u8, utf8: []u8, cstart: int, cend: int) {
-    n := utf8.Len()
     unsafe "r is a live WindowRec owned by the active window thread" {
         h := rt.ProcessHeap()
         var p0: u64 = 0
         if n > 0 {
+            buf := h.Alloc().Bytes(n, 1)
             if raw.IsNull(buf) {
-                (*r).acc.Drop(&(*r).ring, at_nanos)
+                (*r).acc.dropped += 1
                 _ = (*r).acc.Flush(&(*r).ring)
                 (*r).event_waker.Wake()
                 return

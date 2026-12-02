@@ -45,15 +45,11 @@ export RegExp.CaptureCount(&self): int {
 }
 
 /// ExecUtf16 matches against UTF-16 code units from start_index using DefaultStepBudget.
-/// Under the u or v flag a start_index on the second unit of a surrogate pair
-/// starts the search, and so the earliest match, at the pair's first unit.
 export RegExp.ExecUtf16(&self, a: &Arena, units: []u16, start_index: int): Error!?Match from a {
     return try self.ExecUtf16WithBudget(a, units, start_index, DefaultStepBudget)
 }
 
 /// ExecUtf16WithBudget matches against UTF-16 code units from start_index with a hard step budget.
-/// Under the u or v flag a start_index on the second unit of a surrogate pair
-/// starts the search, and so the earliest match, at the pair's first unit.
 export RegExp.ExecUtf16WithBudget(
     &self,
     a: &Arena,
@@ -65,16 +61,12 @@ export RegExp.ExecUtf16WithBudget(
 }
 
 /// ExecWtf8 matches against a WTF-8 string from UTF-16 code unit index start_index.
-/// Under the u or v flag a start_index on the second unit of a surrogate pair
-/// starts the search, and so the earliest match, at the pair's first unit.
 export RegExp.ExecWtf8(&self, a: &Arena, input: wtf8.Wtf8, start_index: int): Error!?Match from a {
     return try self.ExecWtf8WithBudget(a, input, start_index, DefaultStepBudget)
 }
 
 /// ExecWtf8WithBudget matches against a WTF-8 string from UTF-16 code unit start_index
 /// using budget backtracking steps, filling byte_start and byte_end in WTF-8 bytes.
-/// Under the u or v flag a start_index on the second unit of a surrogate pair
-/// starts the search, and so the earliest match, at the pair's first unit.
 export RegExp.ExecWtf8WithBudget(
     &self,
     a: &Arena,
@@ -94,16 +86,11 @@ export RegExp.ExecWtf8WithBudget(
 }
 
 /// Exec matches against a UTF-8 str starting at UTF-16 code unit index start_index.
-/// Under the u or v flag a start_index on the second unit of a surrogate pair
-/// starts the search, and so the earliest match, at the pair's first unit.
 export RegExp.Exec(&self, a: &Arena, input: str, start_index: int): Error!?Match from a {
     return try self.ExecWtf8(a, wtf8.Wtf8.FromStr(input), start_index)
 }
 
-/// ExecWithBudget matches against a UTF-8 str from UTF-16 code unit index start_index
-/// with a backtracking step budget.
-/// Under the u or v flag a start_index on the second unit of a surrogate pair
-/// starts the search, and so the earliest match, at the pair's first unit.
+/// ExecWithBudget matches against a UTF-8 str with a backtracking step budget.
 export RegExp.ExecWithBudget(
     &self,
     a: &Arena,
@@ -114,17 +101,13 @@ export RegExp.ExecWithBudget(
     return try self.ExecWtf8WithBudget(a, wtf8.Wtf8.FromStr(input), start_index, budget)
 }
 
-/// TestUtf16 reports whether units match starting at or after start_index, or
-/// under the u or v flag at the pair's first unit when start_index is on the
-/// second unit of a surrogate pair.
+/// TestUtf16 reports whether units match starting at or after start_index.
 export RegExp.TestUtf16(&self, a: &Arena, units: []u16, start_index: int): Error!bool {
     m := try self.ExecUtf16WithBudget(a, units, start_index, DefaultStepBudget)
     return m.IsSome()
 }
 
-/// TestWtf8 reports whether input matches starting at or after UTF-16 unit
-/// start_index, or under the u or v flag at the pair's first unit when
-/// start_index is on the second unit of a surrogate pair.
+/// TestWtf8 reports whether input matches starting at or after UTF-16 unit start_index.
 export RegExp.TestWtf8(&self, a: &Arena, input: wtf8.Wtf8, start_index: int): Error!bool {
     m := try self.ExecWtf8WithBudget(a, input, start_index, DefaultStepBudget)
     return m.IsSome()

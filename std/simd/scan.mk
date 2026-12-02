@@ -381,15 +381,10 @@ AsciiCasePrefixN[const N: int, const upper: bool](dst: mut []u8, src: []u8, n: i
     zero := Vec[u8, N].Zero()
     high := Vec[u8, N].Splat(0x80)
     var i := 0
-    // Whether the vector loops met no byte from 0x80 on. Only then are the
-    // bytes before i all copied, so one block over the last N bytes can
-    // finish the copy; otherwise the bytes from i on go one at a time.
-    var whole := true
     for i + 2 * N <= n {
         v0 := Vec[u8, N].FromSlice(src, i)
         v1 := Vec[u8, N].FromSlice(src, i + N)
         if ((v0 | v1) >= high).Any() {
-            whole = false
             break
         }
         m0 := (v0 -% lo) < span
@@ -401,14 +396,13 @@ AsciiCasePrefixN[const N: int, const upper: bool](dst: mut []u8, src: []u8, n: i
     for i + N <= n {
         v := Vec[u8, N].FromSlice(src, i)
         if (v >= high).Any() {
-            whole = false
             break
         }
         m := (v -% lo) < span
         (v ^ m.Select(bit, zero)).CopyTo(dst, i)
         i += N
     }
-    if whole && i < n && n >= N {
+    if i < n && n >= N {
         vt := Vec[u8, N].FromSlice(src, n - N)
         if !(vt >= high).Any() {
             mt := (vt -% lo) < span

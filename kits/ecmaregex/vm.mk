@@ -61,8 +61,6 @@ export AdvanceStringIndex(units: []u16, index: int, unicode_mode: bool): int {
 
 /// VmExecUtf16 runs compiled prog against UTF-16 units starting at start_index
 /// with at most budget VM steps before returning StepBudgetExceeded.
-/// Under the u or v flag a start_index on the second unit of a surrogate pair
-/// starts the search, and so the earliest match, at the pair's first unit.
 export VmExecUtf16(
     a: &Arena,
     prog: &Prog,
@@ -73,15 +71,6 @@ export VmExecUtf16(
     var start := if start_index < 0 { 0 } else { start_index }
     if start > units.Len() {
         return none
-    }
-    // Under u and v the input is a list of code points, and the search
-    // starts at the one the unit at start_index belongs to (ECMA-262
-    // RegExpBuiltinExec, as V8 does): from the second unit of a pair, at
-    // the pair's first unit, which is also the match's start.
-    if prog.flags.IsUnicode() && start > 0 && start < units.Len() {
-        if units[start] >= 0xDC00 && units[start] <= 0xDFFF && units[start - 1] >= 0xD800 && units[start - 1] <= 0xDBFF {
-            start -= 1
-        }
     }
     eff_budget := if budget <= 0 { DefaultStepBudget } else { budget }
     cap_len := prog.cap_count + 1
