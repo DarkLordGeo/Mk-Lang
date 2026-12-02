@@ -7,9 +7,9 @@
 //
 // What: memberRows (the edits TestNoItemCache_PrivateNameEdits runs: a
 // private field, a folded one, an interface declaring the name, private or
-// exported, in the type's module, in a module reached through it, or for a
-// type of the reader's own), TestNoItemCache_UnrelatedMemberReused and
-// TestNoItemCache_OwnInterfaceHits.
+// exported, in the type's module, in a module reached through it, in the
+// reader, or for a type of the reader's own),
+// TestNoItemCache_UnrelatedMemberReused and TestNoItemCache_OwnInterfaceHits.
 //
 // How: the rows reuse noItemRow; the reuse test edits the imported module
 // with a name that does not fold to the missed one and asserts the unit
@@ -58,7 +58,14 @@ func memberRows() []noItemRow {
 	const bTcc = "import cc\n\nexport struct T {\n    export n: int\n}\n\nexport NewT(): T {\n    return T(n: cc.F())\n}\n"
 	transIface := noItemRow{name: "TransitiveIface", path: "cc/cc.mk", after: fn + iface,
 		files: map[string]string{"cc/cc.mk": fn, "b/b.mk": bTcc, "a/a.mk": methodMiss}}
+	const ownY = "\ninterface I {\n    Y(&self): int\n}\n"
+	const ownYZ = "\ninterface I {\n    Y(&self): int\n    Z(&self): int\n}\n"
+	readerRow := func(name, a0, a1 string) noItemRow {
+		return noItemRow{name: name, files: map[string]string{"a/a.mk": a0, "b/b.mk": bT}, path: "a/a.mk", after: a1}
+	}
 	return []noItemRow{
+		readerRow("ReaderIfaceMethod", methodMiss+ownY, methodMiss+ownYZ),
+		readerRow("ReaderIface", methodMiss, methodMiss+iface),
 		row("Field", fieldMiss, bT, bTz),
 		row("FoldedField", foldMiss, bT, bTzz),
 		row("GenericField", genFieldMiss, bG, bGz),
