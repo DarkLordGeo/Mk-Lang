@@ -6,8 +6,10 @@
 // narrowOrIdentity (the narrowing), constArgs, constParamFnValue, notConst
 // and callNotConst (the `const` parameter rules).
 //
-// How: `if T is X` is E0701 at the `is` when X cannot meet T's bounds; the
-// then-branch is checked with T narrowed to X, the else-branch with T opaque.
+// How: `if T is X` is E0701 at the `is` when X cannot meet T's bounds or
+// holds T inside a constructor (narrowcycle.go); `if T is T` narrows
+// nothing. The then-branch is checked with T narrowed to X, the
+// else-branch with T opaque.
 // Every argument of a `const` parameter must be a compile-time constant, else
 // E0705 at the argument.
 
@@ -52,7 +54,13 @@ func (u *unit) isBranch(s *ast.IfStmt, c *ast.IsCond, v *valueCtx) bool {
 		// decides only when no other arm does.
 		els, elsDone = u.elseArm(s, v), true
 	}
+	same, bad := false, false
 	if idx >= 0 && x != types.Poison {
+		same, bad = u.selfNarrowing(c, idx, x)
+	}
+	if same {
+		then = u.armBlock(s.Then, v) // T is T: holds, narrows nothing
+	} else if idx >= 0 && x != types.Poison && !bad {
 		ok := true
 		g := u.env.gen[idx]
 		for _, b := range u.c.substBounds(g.Bounds, u.narrowOrIdentity(), types.NoType) {

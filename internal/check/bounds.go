@@ -39,13 +39,21 @@ func (c *Checker) satisfiesDepth(env *Env, t types.TypeID, b types.Bound, rec re
 	}
 	ty := tab.Get(t)
 	if ty.Kind == types.KParam && env != nil && int(ty.Index) < len(env.gen) {
-		if n := env.narrow[ty.Index]; n != types.NoType {
-			return c.satisfiesDepth(env, n, b, rec, depth)
+		if n := env.narrow[ty.Index]; n != types.NoType && n != t {
+			// A narrowing never names its own parameter (narrowcycle.go);
+			// the cap keeps a cycle through several finite all the same.
+			if depth > maxImplDepth {
+				return false
+			}
+			return c.satisfiesDepth(env, n, b, rec, depth+1)
 		}
 		if b.Kind == types.BoundInterface || b.Kind == types.BoundFields {
 			// A parameter meets an interface or Fields bound only through a
-			// bound of its own that is the same one.
-			for _, own := range env.gen[ty.Index].Bounds {
+			// bound of its own that is the same one, both read under the
+			// narrowing in force (`U: Get[T]` is `Get[int]` inside
+			// `if T is int`).
+			b = c.narrowedBounds(env, []types.Bound{b})[0]
+			for _, own := range c.narrowedBounds(env, env.gen[ty.Index].Bounds) {
 				if boundEq(own, b) {
 					return true
 				}
