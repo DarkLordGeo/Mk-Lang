@@ -130,6 +130,7 @@ func TestDiscoverOrder(t *testing.T) {
 // for example). llvm-lib is not needed: the linker's /lib mode writes the
 // same import libraries.
 func TestDiscoverPrefersCompleteDir(t *testing.T) {
+	t.Parallel()
 	win1 := fakeDir(t, "windows", NameClang, NameLLVMLib) // no linker
 	win2 := fakeDir(t, "windows", allTools...)
 	tl, err := Discover(fakeOpts("windows", map[string]string{"PATH": win1 + ";" + win2}, []string{}))
@@ -192,6 +193,7 @@ func TestDiscoverMissingNamesSearched(t *testing.T) {
 }
 
 func TestVersionParse(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		in   string
 		want Version
@@ -223,6 +225,7 @@ func TestVersionParse(t *testing.T) {
 // TestVersionBelow21Refused: the LLVM floor is 21; 20 is refused,
 // 21 is accepted.
 func TestVersionBelow21Refused(t *testing.T) {
+	t.Parallel()
 	d := fakeDir(t, "linux", NameClang, NameLDLLD)
 	o := fakeOpts("linux", map[string]string{}, []string{d})
 	o.VersionLine = func(string) (string, error) { return "Ubuntu clang version 20.1.2 (0ubuntu1)\n", nil }
@@ -267,6 +270,7 @@ func TestIdentity(t *testing.T) {
 }
 
 func TestTripleParts(t *testing.T) {
+	t.Parallel()
 	cases := []struct{ triple, os, arch string }{
 		{"x86_64-pc-windows-msvc", "windows", "amd64"},
 		{"x86_64-pc-windows-msvc19.33.0", "windows", "amd64"},

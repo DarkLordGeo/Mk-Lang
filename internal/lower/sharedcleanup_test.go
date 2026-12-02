@@ -43,6 +43,7 @@ func countCleanupEntries(b *mir.Body) (entries int, switches int) {
 }
 
 func TestSharedCleanups_ThresholdAndShape(t *testing.T) {
+	t.Parallel()
 	// D = 2, K = 3 -> D*K = 6 <= 6: no shared dispatcher switches needed.
 	small := lowerSrc(t, `Step() {}
 Small(a: bool, b: bool): int {
@@ -105,6 +106,7 @@ Large(x: int): int {
 }
 
 func TestSharedCleanups_InterleavedOnerrAndLoops(t *testing.T) {
+	t.Parallel()
 	// Exercise interleaved defer + onerr + multiple try/return + guarded linear
 	// onerr + loop break/continue with D*K > 6; lowerSrc validates M1..M9 (M7).
 	_ = lowerSrc(t, `error E

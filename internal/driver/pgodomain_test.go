@@ -17,6 +17,7 @@ import (
 // declares itself, is the one iface's domain table registers (iface's
 // TestDomainsUnique checks the table).
 func TestPGODomainRegistered(t *testing.T) {
+	t.Parallel()
 	if pgo.HashDomain != iface.DomPGO {
 		t.Fatalf("pgo.HashDomain = %q, iface.DomPGO = %q", pgo.HashDomain, iface.DomPGO)
 	}

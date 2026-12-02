@@ -39,6 +39,7 @@ func valueParents(f *ast.File) []string {
 }
 
 func TestValuePositions(t *testing.T) {
+	t.Parallel()
 	cases := []struct{ name, body, want string }{
 		{"bind", "x := if c { 1 } else { 2 }", "*ast.BindStmt<-*ast.IfStmt"},
 		{"var bind", "var x := match c { .A { 1 } }", "*ast.BindStmt<-*ast.MatchStmt"},
@@ -73,6 +74,7 @@ func TestValuePositions(t *testing.T) {
 // stand wherever an expression does, with suffixes and operators after its
 // closing brace.
 func TestOperandPositions(t *testing.T) {
+	t.Parallel()
 	cases := []struct{ name, body, want string }{
 		{"binary operand", "x := 1 + if c { 2 } else { 3 }", "*ast.BinaryExpr<-*ast.IfStmt"},
 		{"operator after value", "x := if c { 1 } else { 2 } + 3", "*ast.BinaryExpr<-*ast.IfStmt"},
@@ -108,6 +110,7 @@ func TestOperandPositions(t *testing.T) {
 // TestStatementIfIsNoOperand: at the start of a statement an if is the
 // statement, so nothing may follow its closing brace on the line.
 func TestStatementIfIsNoOperand(t *testing.T) {
+	t.Parallel()
 	for _, body := range []string{"if c { 1 } else { 2 }.F()", "match c { .A { 1 } } + 1"} {
 		r := parse(t, "F() {\n    "+body+"\n}\n", Options{})
 		if len(r.diags) == 0 || r.diags[0].Code.String() != "E0101" {
@@ -118,6 +121,7 @@ func TestStatementIfIsNoOperand(t *testing.T) {
 
 // TestNoE1218: if and match used as values or operands get no habit code.
 func TestNoE1218(t *testing.T) {
+	t.Parallel()
 	for _, src := range []string{"F() {\n    x := if c { 1 } else { 2 }\n}\n", "F() {\n    x := 1 + if c { 1 } else { 2 }\n}\n"} {
 		if r := parse(t, src, Options{}); len(r.diags) != 0 {
 			t.Errorf("%q: %v", src, r.codes())
@@ -126,6 +130,7 @@ func TestNoE1218(t *testing.T) {
 }
 
 func TestForPatternHeads(t *testing.T) {
+	t.Parallel()
 	cases := []struct{ name, head, key, value, pat string }{
 		{"pair", "(key, value) in m.Iter()", "", "", "key value"},
 		{"renamed", "(a: x, b: y) in it", "", "", "a b"},
@@ -175,6 +180,7 @@ func TestForPatternHeads(t *testing.T) {
 }
 
 func TestForPatternRefused(t *testing.T) {
+	t.Parallel()
 	cases := []struct{ name, head, msg string }{
 		{"path", "Point(a, b) in ps", "no type name"},
 		{"rest", "(a, ..) in ps", "names every field"},
@@ -195,6 +201,7 @@ func TestForPatternRefused(t *testing.T) {
 }
 
 func TestAssertHabit(t *testing.T) {
+	t.Parallel()
 	runHabits(t, []hcase{
 		{name: "assert e", src: "F() {\n    assert x == 1\n}\n", code: "E1223", habits: "[E1223]", target: "    Assert(x == 1)"},
 		{name: "assert(e)", src: "F() {\n    assert(x == 1)\n}\n", code: "E1223", habits: "[E1223]", target: "    Assert(x == 1)"},
@@ -215,6 +222,7 @@ func TestAssertHabit(t *testing.T) {
 // `assert !(c)` is still a negation, and `assert (a) && b` still asserts the
 // whole conjunction.
 func TestAssertFixKeepsMeaning(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		src string
 		op  ast.TokenKind

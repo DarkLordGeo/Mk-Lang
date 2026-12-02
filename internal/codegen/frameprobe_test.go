@@ -40,6 +40,7 @@ func alignedLocalUnit(e *testEnv, n uint32) *Unit {
 // prologue calls it; a page or less, and every other target, keeps the
 // default probe.
 func TestFrameProbeOverPage(t *testing.T) {
+	t.Parallel()
 	const attr = `"probe-stack"="mk_chkstk_65536"`
 	for _, n := range []uint32{4096, 8192, 65536} {
 		for _, prof := range []types.Profile{types.Dev, types.Release} {
@@ -79,6 +80,7 @@ func TestFrameProbeOverPage(t *testing.T) {
 // its loop; no other target defines it. TestFuncTableRows checks its
 // kind-1 row, as __chkstk's (the caller's return address at [sp + 16]).
 func TestAlignedProbeRoutine(t *testing.T) {
+	t.Parallel()
 	const add = "\npushq %rcx\npushq %rax\nleaq 24(%rsp), %rcx\nsubq %rax, %rcx\nandq $0xffff, %rcx\naddq %rcx, %rax\n"
 	for _, target := range types.Targets() {
 		ll := supportLL(t, target)
@@ -129,6 +131,7 @@ define void @caller() "probe-stack"="mk_chkstk_65536" {
 // caller's rsp less rax, at or above the probe's (R - rax) & -65536. At -O0
 // and -O2 (clang 21.1.8), f8 rounds to 8192 and f64 and caller to 65536.
 func TestPrologueShape(t *testing.T) {
+	t.Parallel()
 	want := map[string]string{"f8": "$-0x2000", "f64": "$-0x10000", "caller": "$-0x10000"}
 	for _, opt := range []string{"-O0", "-O2"} {
 		t.Run(opt, func(t *testing.T) {

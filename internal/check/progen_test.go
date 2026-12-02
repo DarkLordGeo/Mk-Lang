@@ -345,6 +345,7 @@ func writeProgram(dir string, p *genProgram) error {
 // TestWriteBenchProgram writes the generated program to $MK_GEN100K_DIR
 // (which must not exist yet) for `mk check --timings`; skipped otherwise.
 func TestWriteBenchProgram(t *testing.T) {
+	t.Parallel()
 	dir := os.Getenv("MK_GEN100K_DIR")
 	if dir == "" {
 		t.Skip("set MK_GEN100K_DIR to write the generated program")

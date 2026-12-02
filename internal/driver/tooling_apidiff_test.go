@@ -61,9 +61,10 @@ export H(io: Io): OutOfMemory!void {
 // are breaking, a size change is recompile, a const value is reported, an
 // added item is compatible, and an unchanged item is not listed.
 func TestAPIDiffSeverities(t *testing.T) {
+	t.Parallel()
 	a := testPkg(t, map[string]string{"p.mk": apiV1})
 	b := testPkg(t, map[string]string{"p.mk": apiV2})
-	res, err := APIDiff(Config{Root: filepath.Join(a, "p.mk"), CacheDir: t.TempDir()}, Config{Root: filepath.Join(b, "p.mk"), CacheDir: t.TempDir()})
+	res, err := APIDiff(Config{Root: filepath.Join(a, "p.mk")}, Config{Root: filepath.Join(b, "p.mk")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,7 +85,7 @@ func TestAPIDiffSeverities(t *testing.T) {
 	if strings.Contains(text, "main.H ") || res.ExitStatus() != 1 {
 		t.Errorf("exit %d:\n%s", res.ExitStatus(), text)
 	}
-	same, err := APIDiff(Config{Root: filepath.Join(a, "p.mk"), CacheDir: t.TempDir()}, Config{Root: filepath.Join(a, "p.mk"), CacheDir: t.TempDir()})
+	same, err := APIDiff(Config{Root: filepath.Join(a, "p.mk")}, Config{Root: filepath.Join(a, "p.mk")})
 	if err != nil || len(same.Changes) != 0 || same.ExitStatus() != 0 {
 		t.Errorf("same root: %v %s", err, same.Text())
 	}
@@ -95,6 +96,7 @@ func TestAPIDiffSeverities(t *testing.T) {
 // earlier) is not compared: half-checked signatures would make a changed
 // signature look unchanged. The result is Incomplete, with no change, exit 1.
 func TestAPIDiffIncompleteRoot(t *testing.T) {
+	t.Parallel()
 	a := testPkg(t, map[string]string{"p.mk": apiV1})
 	b := testPkg(t, map[string]string{"p.mk": apiV2})
 	bad := testPkg(t, map[string]string{"p.mk": "export F(a: int): int {\n    return a +\n"})
@@ -102,7 +104,7 @@ func TestAPIDiffIncompleteRoot(t *testing.T) {
 		{"directories without Main", a, b},
 		{"parse error", filepath.Join(a, "p.mk"), filepath.Join(bad, "p.mk")},
 	} {
-		res, err := APIDiff(Config{Root: c.a, CacheDir: t.TempDir()}, Config{Root: c.b, CacheDir: t.TempDir()})
+		res, err := APIDiff(Config{Root: c.a}, Config{Root: c.b})
 		if err != nil {
 			t.Fatalf("%s: %v", c.name, err)
 		}
@@ -117,7 +119,7 @@ func apiDiffFiles(t *testing.T, v1, v2 string) *APIDiffResult {
 	t.Helper()
 	a := testPkg(t, map[string]string{"p.mk": v1})
 	b := testPkg(t, map[string]string{"p.mk": v2})
-	res, err := APIDiff(Config{Root: filepath.Join(a, "p.mk"), CacheDir: t.TempDir()}, Config{Root: filepath.Join(b, "p.mk"), CacheDir: t.TempDir()})
+	res, err := APIDiff(Config{Root: filepath.Join(a, "p.mk")}, Config{Root: filepath.Join(b, "p.mk")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,6 +138,7 @@ const apiIface = `export interface Shape {
 // interface, or a method's result type changed, breaks every implementer
 // outside the module, so it is a breaking change on the interface.
 func TestAPIDiffInterfaceMethods(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct{ name, v2, want string }{
 		{"added", "export interface Shape {\n    Area(&self): f64\n    Perimeter(&self): f64\n}\n", "Perimeter(&self): f64"},
 		{"result", "export interface Shape {\n    Area(&self): i64\n}\n", "Area(&self): i64"},
@@ -151,6 +154,7 @@ func TestAPIDiffInterfaceMethods(t *testing.T) {
 // TestAPIDiffErrorPayload: a changed payload of an exported error
 // breaks every match on it.
 func TestAPIDiffErrorPayload(t *testing.T) {
+	t.Parallel()
 	res := apiDiffFiles(t, "export error NotFound(id: i64)\n", "export error NotFound(id: i64, name: i32)\n")
 	text := res.Text()
 	if !strings.Contains(text, "breaking  main.NotFound  fields: export id: i64  ->  export id: i64; export name: i32") || res.ExitStatus() != 1 {
@@ -165,6 +169,7 @@ const apiEnumV1 = "export enum Color {\n    Red\n    Blue\n}\n"
 // methods are not listed after the variants), while a variant added still
 // breaks every match.
 func TestAPIDiffEnumMethodAdded(t *testing.T) {
+	t.Parallel()
 	method := apiEnumV1 + "\nexport Color.Warm(self): bool {\n    return match self {\n        .Red { true }\n        .Blue { false }\n    }\n}\n"
 	res := apiDiffFiles(t, apiEnumV1, method)
 	text := res.Text()
@@ -308,6 +313,7 @@ export Larger[T: Shape](a: &T, b: &T): bool {
 // removing impl Shape for Square breaks a caller's Larger(&sq, &sq); adding
 // it back is compatible, and a changed bound of a generic impl is breaking.
 func TestAPIDiffImplRemoved(t *testing.T) {
+	t.Parallel()
 	v2 := strings.Replace(apiImplV1, "impl Shape for Square {\n    Area(&self): f64 {\n        return self.side * self.side\n    }\n}\n", "", 1)
 	if v2 == apiImplV1 {
 		t.Fatal("v2 still has the impl")
@@ -350,6 +356,7 @@ impl[T: Named] Named for Box[T] {
 // compatible change of the field; the same field over a set with no open
 // mark is still breaking.
 func TestAPIDiffStructFieldGrowsWithOpenSet(t *testing.T) {
+	t.Parallel()
 	const v1 = "export error Bad\nexport error Late\n\n/// May gain members.\nexport type Error = Bad | Late\n\n" +
 		"export struct Route {\n    export handler: fn(x: int): Error!void\n}\n"
 	v2 := strings.Replace(strings.Replace(v1, "export error Late\n", "export error Late\nexport error Proxy\n", 1), "= Bad | Late", "= Bad | Late | Proxy", 1)

@@ -51,6 +51,7 @@ func hasRead(rs []types.Read, kind types.ReadKind, key types.Key) bool {
 // reads even when its reader touched the type, the body or the call site
 // first.
 func TestNestedSegmentReadsIndependentOfOrder(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	sItem, st := w.structType("lib", "S", types.Int)
 	agg := func(x *bb, l mir.LocalID) {
@@ -118,6 +119,7 @@ func TestNestedSegmentReadsIndependentOfOrder(t *testing.T) {
 // was already in its slot or T's tree built it, and fuel = Steps suffices in
 // both orders (a segment has its own steps).
 func TestArenaPerSegment(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	rec, _ := w.arenaWorld()
 	build := w.buildStr(rec)
@@ -160,6 +162,7 @@ func TestArenaPerSegment(t *testing.T) {
 // in a local and as a const's value, finishes at once: the repeat and the
 // serialization skip zero-size elements.
 func TestRepeatZeroSizeElement(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	eItem, et := w.structType("lib", "E")
 	n := w.intVal(types.Int, 1<<40)
@@ -197,6 +200,7 @@ func TestRepeatZeroSizeElement(t *testing.T) {
 // TestRepeatCopiesEveryElement: the doubling repeat writes every
 // element, pointers with their tags, for a count that is not a power of two.
 func TestRepeatCopiesEveryElement(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	ref := w.tab.Ref(types.Int)
 	pItem, pt := w.structType("lib", "P", types.Int, ref)
@@ -225,6 +229,7 @@ func TestRepeatCopiesEveryElement(t *testing.T) {
 // it walks each node once, not each of its 2^40 paths, and the shared
 // pointee interns once.
 func TestSerializeSharedPointeesOnce(t *testing.T) {
+	t.Parallel()
 	const n = 40
 	w := newWorld(t)
 	w.arenaWorld()
@@ -286,6 +291,7 @@ func TestSerializeSharedPointeesOnce(t *testing.T) {
 // again on a second evaluation in the same Evaluator and through another
 // caller.
 func TestHugeFrameIsStackLimit(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	big := w.tab.Array(types.ConstArg{Kind: types.CAValue, Value: w.intVal(types.Int, 1<<33)}, types.U8)
 	f := w.fn("lib", "Huge", types.Int)
@@ -321,6 +327,7 @@ func TestHugeFrameIsStackLimit(t *testing.T) {
 // are s[(1<<32)+3..], raw.Offset[u64](p, ±1<<61) and raw.Copy[u64] of
 // 1<<61+1 elements, whose products wrap.
 func TestIndexOffsetWraps(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	w.arenaWorld()
 	pu8, pu64 := w.tab.RawPtr(types.U8), w.tab.RawPtr(types.U64)
@@ -499,6 +506,7 @@ func BenchmarkCallAfterManyBodies(b *testing.B) {
 // shorter operand has, charged c(n), so its steps grow with the
 // strs and fuel bounds its time.
 func TestStrCompareCharged(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	long := make([]byte, 1<<20)
 	for i := range long {
@@ -528,6 +536,7 @@ func TestStrCompareCharged(t *testing.T) {
 // pointer word in the middle of the str's allocation is not read, and one
 // under a boundary is refused as pointer bytes.
 func TestStrSliceReadsBoundariesOnly(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	w.arenaWorld()
 	pu8 := w.tab.RawPtr(types.U8)
@@ -562,6 +571,7 @@ func TestStrSliceReadsBoundariesOnly(t *testing.T) {
 // gives the same one (one run has one arena). A failure while making
 // it ends the evaluation with the arena's frames in the trace.
 func TestHostArenaFirstUse(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	rec, mk := w.arenaWorld()
 	ref := w.tab.Ref(rec)

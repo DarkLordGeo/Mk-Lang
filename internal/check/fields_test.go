@@ -21,6 +21,7 @@ const dumpSrc = "Dump[A: Fields[Format] + Plain](var w: Writer, args: A): WriteE
 // TestFieldsLoop: the reference's Dump checks; fields(x) without & and a
 // fields loop over an int are E0301 reason fields-of.
 func TestFieldsLoop(t *testing.T) {
+	t.Parallel()
 	runBodyCases(t, []bodyCase{
 		{"dump", dumpSrc, ""},
 		{"no reference", "F(p: (a: int)) {\n\tfor n, v in fields(p) {\n\t}\n}\n", "E0301@2:21"},
@@ -33,6 +34,7 @@ func TestFieldsLoop(t *testing.T) {
 // &F with F the unit's hidden generic bounded by Format alone: a Format
 // call is UseIfaceMethod, any other operation E0703.
 func TestFieldsLoop_GenericHiddenParam(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, true)
 	b := checkBody(t, w, "E0703@5:17", strings.Replace(dumpSrc, "\t}\n}\n", "\t\tx := *value + 1\n\t}\n}\n", 1))
 	body := w.c.Check(b.m, b.item("Dump"))
@@ -55,6 +57,7 @@ func TestFieldsLoop_GenericHiddenParam(t *testing.T) {
 // main tables hold NoType for the body; an error in one field's copy is
 // reported once with fact field.
 func TestFieldsLoop_ConcreteHeterogeneous(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, true)
 	src := "struct P {\n\tn: int\n\ts: str\n}\nF(var w: Writer, p: P): WriteError!void {\n\tfor name, value in fields(&p) {\n\t\ttry value.Format(mut w)\n\t\tx := *value + 1\n\t}\n}\n"
 	b := checkBody(t, w, "E0301@8:17", src)
@@ -155,6 +158,7 @@ func TestFieldsLoopLocalsDeterministic(t *testing.T) {
 // of a local declared in the inner body names the local its own copy binds
 // (the inner copy's fresh local, not the outer copy's).
 func TestFieldsLoop_NestedLocals(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, true)
 	src := "struct P {\n\tx: int\n\ty: int\n}\n\nF(p: &P) {\n\tfor n1, v1 in fields(&p) {\n\t\tfor n2, v2 in fields(&p) {\n\t\t\ta := 1\n\t\t\t_ = a\n\t\t}\n\t}\n}\n"
 	b := checkBody(t, w, "", src)
@@ -252,6 +256,7 @@ func BenchmarkFieldsUnrollLargeUnit(b *testing.B) {
 }
 
 func TestFieldsMut(t *testing.T) {
+	t.Parallel()
 	runBodyCases(t, []bodyCase{
 		{"concrete struct mut", "struct P {\n\tx: int\n\ty: int\n}\nF(p: mut P) {\n\tfor _, v in fields(mut p) {\n\t\t*v += 1\n\t}\n}\n", ""},
 		{"concrete record mut", "F(var r: (a: int, b: int)) {\n\tfor n, v in fields(mut r) {\n\t\t*v += n.Len()\n\t}\n}\n", ""},
@@ -262,6 +267,7 @@ func TestFieldsMut(t *testing.T) {
 }
 
 func TestFieldsLockstep(t *testing.T) {
+	t.Parallel()
 	runBodyCases(t, []bodyCase{
 		{"lockstep shared", "struct P {\n\ta: int\n\tb: str\n}\nSame(x: &P, y: &P): bool {\n\tfor _, xf, yf in fields(&x, &y) {\n\t\t_ = xf\n\t\t_ = yf\n\t}\n\treturn true\n}\n", ""},
 		{"lockstep mut and shared", "struct P {\n\ta: int\n\tb: int\n}\nAddTo(dst: mut P, src: &P) {\n\tfor _, d, s in fields(mut dst, &src) {\n\t\t*d += *s\n\t}\n}\n", ""},
@@ -276,6 +282,7 @@ func TestFieldsLockstep(t *testing.T) {
 }
 
 func TestFieldsLockstepCapture(t *testing.T) {
+	t.Parallel()
 	runCapCases(t, []bodyCase{
 		{"capture lockstep binders", "Apply(const f: fn(int): int): int {\n\treturn f(1)\n}\nstruct P {\n\tx: int\n}\nF(a: &P, b: &P): int {\n\tfor _, af, bf in fields(&a, &b) {\n\t\t_ = Apply(fn(k: int): int { return k + *af })\n\t\t_ = Apply(fn(k: int): int { return k + *bf })\n\t}\n\treturn 0\n}\n", "E0609@10:43 E0609@9:43"},
 	})

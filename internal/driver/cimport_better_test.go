@@ -103,7 +103,7 @@ export Main(sys: &System): WriteError!void {
 `,
 	}
 	dir := writeTree(t, files)
-	s, err := NewSession(Config{Root: dir, Target: target, Profile: types.Dev, Tools: tools, CacheDir: t.TempDir()})
+	s, err := NewSession(Config{Root: dir, Target: target, Profile: types.Dev, Tools: tools})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -155,7 +155,7 @@ export Main(sys: &System): WriteError!void {
 `,
 	}
 	dir := writeTree(t, files)
-	s, err := NewSession(Config{Root: dir, Target: target, Profile: types.Dev, Tools: tools, CacheDir: t.TempDir()})
+	s, err := NewSession(Config{Root: dir, Target: target, Profile: types.Dev, Tools: tools})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -191,7 +191,7 @@ export Main(sys: &System): WriteError!void {
 }
 `,
 	}
-	s2, err := NewSession(Config{Root: writeTree(t, comFiles), Target: target, Profile: types.Dev, Tools: tools, CacheDir: t.TempDir()})
+	s2, err := NewSession(Config{Root: writeTree(t, comFiles), Target: target, Profile: types.Dev, Tools: tools})
 	if err != nil {
 		t.Fatal(err)
 	}

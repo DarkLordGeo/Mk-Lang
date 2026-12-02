@@ -17,6 +17,7 @@ import (
 // fn-parameter callee of the caller's signature, a parameter passed on at
 // its position whatever its size, a fallible callee, flows forwarded.
 func TestLangBecomeAccepted(t *testing.T) {
+	t.Parallel()
 	runBodyCases(t, []bodyCase{
 		{"direct", "Count(n: int, acc: int): int {\n\tif n == 0 {\n\t\treturn acc\n\t}\n\tbecome Count(n - 1, acc + 1)\n}\n", ""},
 		{"generic callee", "G[T](x: T, n: int): T {\n\tif n == 0 {\n\t\treturn x\n\t}\n\tbecome G[T](x, n - 1)\n}\nH[U](x: U, n: int): U {\n\tbecome G(x, n)\n}\n", ""},
@@ -32,6 +33,7 @@ func TestLangBecomeAccepted(t *testing.T) {
 
 // TestLangE0312: the callee's signature differs from the caller's.
 func TestLangE0312(t *testing.T) {
+	t.Parallel()
 	runBodyCases(t, []bodyCase{
 		{"parameters", "Add(a: int, b: int): int {\n\treturn a + b\n}\nF(n: int): int {\n\tbecome Add(n, 1)\n}\n", "E0312@5:9"},
 		{"result", "G(n: int): i32 {\n\treturn 0\n}\nF(n: int): int {\n\tbecome G(n)\n}\n", "E0312@5:9"},
@@ -47,6 +49,7 @@ func TestLangE0312(t *testing.T) {
 
 // TestLangE0313: an argument some target passes in memory.
 func TestLangE0313(t *testing.T) {
+	t.Parallel()
 	runBodyCases(t, []bodyCase{
 		{"a new big struct", "struct Big {\n\ta: int\n\tb: int\n\tc: int\n}\nF(b: Big, n: int): int {\n\tbecome F(Big(a: 1, b: 2, c: 3), n - 1)\n}\n", "E0313@7:11"},
 		{"a parameter at another position", "struct Big {\n\ta: int\n\tb: int\n\tc: int\n}\nF(x: Big, y: Big): int {\n\tbecome F(y, x)\n}\n", "E0313@7:11 E0313@7:14"},
@@ -60,6 +63,7 @@ func TestLangE0313(t *testing.T) {
 
 // TestLangE0314: targets a tail call cannot reach.
 func TestLangE0314(t *testing.T) {
+	t.Parallel()
 	runBodyCases(t, []bodyCase{
 		{"bound", "interface Shape {\n\tArea(&self): f64\n}\nM[T: Shape](s: &T): f64 {\n\tbecome s.Area()\n}\n", "E0314@5:9"},
 		{"cpu", "Fast(x: int): int\n\tcpu \"avx2\"\n{\n\treturn x\n}\nSlow(x: int): int {\n\tunsafe \"t\" {\n\t\tbecome Fast(x)\n\t}\n}\n", "E0314@8:10"},
@@ -71,6 +75,7 @@ func TestLangE0314(t *testing.T) {
 
 // TestLangE0406AndE0806: something left to run after the callee.
 func TestLangE0406AndE0806(t *testing.T) {
+	t.Parallel()
 	runBodyCases(t, []bodyCase{
 		{"defer", "Nop() {\n}\nF(n: int): int {\n\tdefer Nop()\n\tbecome F(n)\n}\n", "E0406@5:2"},
 		{"defer in an outer block", "Nop() {\n}\nF(n: int): int {\n\tdefer Nop()\n\tif n > 0 {\n\t\tbecome F(n - 1)\n\t}\n\treturn 0\n}\n", "E0406@6:3"},
@@ -84,6 +89,7 @@ func TestLangE0406AndE0806(t *testing.T) {
 // empty range, E0303 for an end outside the type, E0301 for a range on a
 // type with no order or an end of the other kind.
 func TestLangRangePatternTyping(t *testing.T) {
+	t.Parallel()
 	runBodyCases(t, []bodyCase{
 		{"ints", "F(x: i8): int {\n\treturn match x {\n\t\t-128..0 { 1 }\n\t\t0.. { 2 }\n\t}\n}\n", ""},
 		{"chars", "F(c: char): int {\n\treturn match c {\n\t\t..'a' { 1 }\n\t\t'a'..'{' { 2 }\n\t\t'{'.. { 3 }\n\t}\n}\n", ""},
@@ -102,6 +108,7 @@ func TestLangRangePatternTyping(t *testing.T) {
 // (whose surrogates no range needs to cover); one value short is E0306
 // naming it.
 func TestLangRangeExhaustiveness(t *testing.T) {
+	t.Parallel()
 	type width struct {
 		ty       string
 		min, max string
@@ -142,6 +149,7 @@ func TestLangRangeExhaustiveness(t *testing.T) {
 // exhaustive (it was E0306); 255 of them are not, and E0306 names
 // the one left out.
 func TestLangU8LiteralMatchExhaustive(t *testing.T) {
+	t.Parallel()
 	arms := func(skip int) string {
 		var b strings.Builder
 		for v := 0; v < 256; v++ {
@@ -167,6 +175,7 @@ func TestLangU8LiteralMatchExhaustive(t *testing.T) {
 // E0312 for a `mut self` method of a struct with invariants (lower checks
 // them before every exit).
 func TestLangE0314Forms(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		o    opt
@@ -193,6 +202,7 @@ func TestLangE0314Forms(t *testing.T) {
 // written in the branch is G[int], whose signature is not the generic's
 // (E0312, as G[int] written so).
 func TestLangBecomeNarrowedAndInLoops(t *testing.T) {
+	t.Parallel()
 	runBodyCases(t, []bodyCase{
 		{"in a narrowing branch", "H[T](n: int): int {\n\tif T is int {\n\t\tif n > 0 {\n\t\t\tbecome H[T](n - 1)\n\t\t}\n\t}\n\treturn n\n}\n", ""},
 		{"T written in the branch is int", "G[T](x: T, n: int): T {\n\tif T is int {\n\t\tbecome G[T](x, n - 1)\n\t}\n\treturn x\n}\n", "E0312@3:10"},

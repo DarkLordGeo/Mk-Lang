@@ -86,6 +86,7 @@ func time2WinGenerate(t testing.TB) string {
 }
 
 func TestStdTime_WindowsZonesUpToDate(t *testing.T) {
+	t.Parallel()
 	want := time2WinGenerate(t)
 	p := filepath.Join("time", "windows_zones.mk")
 	if *update {

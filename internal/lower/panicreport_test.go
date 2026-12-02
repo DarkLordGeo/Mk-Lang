@@ -20,6 +20,7 @@ import (
 // stored by a binding or a direct assignment now carries the value's span;
 // any other rvalue keeps the statement's (borrow anchors at it).
 func TestTrapSiteIsCheckedExpression(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `F(n: int, s: str): int {
 	b := Cast[u8](n + 1)
 	var c: u8 = 0
@@ -72,6 +73,7 @@ func TestTrapSiteIsCheckedExpression(t *testing.T) {
 // `panic: contract: requires at ...` (tests/programs/panics/contract.mk;
 // before, the panic had no message and printed `panic: contract`).
 func TestContracts_PanicNamesClause(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `struct Span {
 	lo: int
 	hi: int

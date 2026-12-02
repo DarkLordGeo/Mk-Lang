@@ -32,7 +32,7 @@ func canonicalFix(t *testing.T, src string) (string, []FixRound) {
 		t.Fatal(err)
 	}
 	run := func() *FixResult {
-		s, err := NewSession(Config{Root: file, CacheDir: t.TempDir()})
+		s, err := NewSession(Config{Root: file})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -363,7 +363,14 @@ func TestCanonicalIdempotentOnTree(t *testing.T) {
 		units = append(units, unit{name: rel, top: top, rel: inner})
 	}
 	slices.SortFunc(units, func(a, b unit) int { return strings.Compare(a.name, b.name) })
-	cache := t.TempDir()
+	// Pre-warm the shared cache once before fanning out across parallel subtests.
+	warmFile := filepath.Join(t.TempDir(), "warm.mk")
+	if err := os.WriteFile(warmFile, []byte("export Main(sys: &System) {\n}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if ws, err := NewSession(Config{Root: warmFile, LazyStd: true}); err == nil {
+		_ = ws.Check()
+	}
 	var mu sync.Mutex
 	checked, rewritten, pkgs := 0, 0, 0
 	t.Run("units", func(t *testing.T) {
@@ -387,7 +394,7 @@ func TestCanonicalIdempotentOnTree(t *testing.T) {
 				}
 				file := place()
 				tryFix := func() (*FixResult, error) {
-					s, err := NewSession(Config{Root: file, CacheDir: cache})
+					s, err := NewSession(Config{Root: file})
 					if err != nil {
 						return nil, err
 					}
@@ -415,7 +422,7 @@ func TestCanonicalIdempotentOnTree(t *testing.T) {
 					}
 				}
 				if !fixedPoint {
-					s, serr := NewSession(Config{Root: place(), CacheDir: cache})
+					s, serr := NewSession(Config{Root: place(), LazyStd: true})
 					if serr != nil {
 						t.Fatal(serr)
 					}

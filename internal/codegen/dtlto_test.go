@@ -97,6 +97,7 @@ const dtSupport = `target triple = "x86_64-pc-windows-msvc"
 // the program runs, that a second link hits the backend cache and gives the
 // same bytes, and that the cache is pruned to its size bound.
 func TestDTLTOVectorizesSLP(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS != "windows" {
 		t.Skip("a COFF link that runs: Windows hosts only")
 	}
@@ -252,6 +253,7 @@ attributes #0 = { nounwind "target-cpu"="x86-64-v2" }
 // ELF through ld.lld; nothing runs, so no WSL is needed) and checks that the
 // loop was unrolled fully: every backend runs with toolchain's ltoUnroll.
 func TestLTOUnrollThreshold(t *testing.T) {
+	t.Parallel()
 	bin := needLLVM(t)
 	tools, err := toolchain.Discover(toolchain.Options{LLVMDir: bin})
 	if err != nil {
@@ -314,6 +316,7 @@ func TestLTOUnrollThreshold(t *testing.T) {
 // file gives, absolute or not), and fails on an imported module it cannot
 // read rather than leaving it out of the key.
 func TestDTLTOCacheKey(t *testing.T) {
+	t.Parallel()
 	const ver = "clang version 21.1.8"
 	files := map[string][]byte{"m0000.o": []byte("main bitcode"), "m0000.o.thinlto.bc": []byte("main index"),
 		"m0001.o": []byte("kern bitcode"), `C:\w\m0002.o`: []byte("lib bitcode")}
@@ -423,6 +426,7 @@ attributes #0 = { nounwind "target-cpu"="x86-64-v2" }
 // The backend arguments are fixed by link.go, so their part of the key is
 // TestDTLTOCacheKey's.
 func TestDTLTOImportedModuleChanges(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS != "windows" {
 		t.Skip("a COFF link that runs: Windows hosts only")
 	}

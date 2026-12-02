@@ -13,6 +13,7 @@ import (
 )
 
 func TestSB_ProjectedEnumNarrow(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	ticket, tt := w.shaped("Ticket", types.Linear)
 	choice, ct := w.enumType("lib", "Choice", []types.TypeID{tt}, nil)
@@ -101,6 +102,7 @@ func TestSB_ProjectedEnumNarrow(t *testing.T) {
 }
 
 func TestSB_EmptyLinearLocal(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	token, tt := w.structType("lib", "Token")
 	w.layoutLocked(tt).Shape.Kind = types.Linear
@@ -157,6 +159,7 @@ func TestSB_EmptyLinearLocal(t *testing.T) {
 }
 
 func TestSB_ZeroByteFieldTake(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	marker, mt := w.structType("lib", "Marker")
 	token, tt := w.structType("lib", "Token", mt)
@@ -197,6 +200,7 @@ func TestSB_ZeroByteFieldTake(t *testing.T) {
 }
 
 func TestSB_EmptyLinearErrorEdge(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	token, tt := w.structType("lib", "Token")
 	w.layoutLocked(tt).Shape.Kind = types.Linear

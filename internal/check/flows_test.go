@@ -94,6 +94,7 @@ func codesOf(ds []*diag.Diagnostic) string {
 }
 
 func TestSources(t *testing.T) {
+	t.Parallel()
 	h := newHand(t)
 	tab := h.tab
 	list := h.strct("List", 1, "view", tab.RawPtr(tab.Param(0)), types.Int)
@@ -139,6 +140,7 @@ func TestSources(t *testing.T) {
 }
 
 func TestE0601_SourceRequired(t *testing.T) {
+	t.Parallel()
 	h := newHand(t)
 	longer := h.sig(false, types.Str, 0, prm{"a", types.Str}, prm{"b", types.Str})
 	fl, ds := h.flows(longer, &flowClauses{})
@@ -180,6 +182,7 @@ func dumpFacts(ds []*diag.Diagnostic) string {
 }
 
 func TestModes(t *testing.T) {
+	t.Parallel()
 	h := newHand(t)
 	tab := h.tab
 	lexer := h.record("Lexer", "", h.fd("src", types.Str, false), h.fd("pos", types.Int, false))
@@ -205,6 +208,7 @@ func TestModes(t *testing.T) {
 }
 
 func TestE0607_FromOwnBytes(t *testing.T) {
+	t.Parallel()
 	h := newHand(t)
 	tab := h.tab
 	list := h.strct("List", 1, "view", tab.RawPtr(tab.Param(0)), types.Int)
@@ -259,6 +263,7 @@ func TestE0607_FromOwnBytes(t *testing.T) {
 }
 
 func TestStoreClauseShape(t *testing.T) {
+	t.Parallel()
 	h := newHand(t)
 	tab := h.tab
 	cellRef := h.named(h.c.known.Cell, tab.Ref(types.I32))
@@ -307,6 +312,7 @@ func TestStoreClauseShape(t *testing.T) {
 }
 
 func TestE0608_FlowMismatch(t *testing.T) {
+	t.Parallel()
 	h := newHand(t)
 	tab := h.tab
 	// Id(x: &i32): &i32 has H(x); fn(&i32): T declares none.
@@ -338,6 +344,7 @@ func TestE0608_FlowMismatch(t *testing.T) {
 }
 
 func TestE0507_EnumReachesInterior(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, true)
 	checkCodes(t, w, "m", opt{}, "E0507@11:34", `enum CarrierEnum {
 	A(c: &Cell[&i32])
@@ -362,6 +369,7 @@ Good(e: &CarrierEnum, x: &i32) *x into e {
 }
 
 func TestPlainView_InvariantB(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, true)
 	checkCodes(t, w, "m", opt{unsafe: true}, "E0507@17:24 E0507@21:25 E0507@25:34 E0507@29:35 E0507@33:49 E0507@38:24 E0507@41:28 E0507@44:25", `plain view struct Ref[T] {
 	idx: u32

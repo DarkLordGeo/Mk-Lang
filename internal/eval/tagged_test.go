@@ -90,6 +90,7 @@ func refRead(w *world, name string, popFirst bool) (types.ItemID, *bb, mir.SpanI
 }
 
 func TestSB_RemovedTag(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	f, x, made, removed := refRead(w, "Bad", true)
 	v := wantViolation(t, w.tcall(w.evaluator(0), f, nil), VRemovedTag)
@@ -106,6 +107,7 @@ func TestSB_RemovedTag(t *testing.T) {
 // TestSB_OwnerWritePopsShared: an owner write pops the shared item above
 // it; the fixed twin reads through the reference first.
 func TestSB_OwnerWritePopsShared(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	f, _, _, _ := refRead(w, "Bad", true)
 	wantViolation(t, w.tcall(w.evaluator(0), f, nil), VRemovedTag)
@@ -120,6 +122,7 @@ func TestSB_OwnerWritePopsShared(t *testing.T) {
 // TestSB_OwnerReadKeepsShared: an owner read keeps a shared item and
 // removes a Unique one.
 func TestSB_OwnerReadKeepsShared(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	mk := func(name string, unique bool) types.ItemID {
 		f := w.fn("lib", name, types.I64)
@@ -164,6 +167,7 @@ func (w *world) rawFns() (of, ofMut, write, read types.ItemID) {
 // reference keeps its tag; writing through it on frozen bytes is
 // VSharedWrite with Std false in a test body, and on interior bytes clean.
 func TestSB_SharedWrite(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	of, _, write, _ := w.rawFns()
 	f := w.fn("lib", "Bad", types.I64)
@@ -183,6 +187,7 @@ func TestSB_SharedWrite(t *testing.T) {
 }
 
 func TestSB_RawInheritsTag(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	of, _, write, _ := w.rawFns()
 	cell, cellT := w.structType("std.core", "Cell", types.I64)
@@ -210,6 +215,7 @@ func TestSB_RawInheritsTag(t *testing.T) {
 // outer tag, and a write through the outer one then a use of the inner one is
 // VRemovedTag.
 func TestSB_UniqueReborrowChain(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	mk := func(name string, useInner bool) types.ItemID {
 		f := w.fn("lib", name, types.I64)
@@ -243,6 +249,7 @@ func TestSB_UniqueReborrowChain(t *testing.T) {
 // VDead with the callee's return as Removed; a reference the callee was
 // given is clean.
 func TestSB_DeadFrame(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	ri := w.tab.Ref(types.I64)
 	g := w.fn("lib", "Escape", ri)
@@ -288,6 +295,7 @@ func TestSB_DeadFrame(t *testing.T) {
 
 // TestSB_ScopeEnd: a use after StScopeEnd is VDeadScope.
 func TestSB_ScopeEnd(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	mk := func(name string, end bool) types.ItemID {
 		f := w.fn("lib", name, types.I64)
@@ -311,6 +319,7 @@ func TestSB_ScopeEnd(t *testing.T) {
 // after the local is written again, is VDeadScope; a tag of activation 2 is
 // clean.
 func TestSB_LoopActivation(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	mk := func(name string, stale bool) types.ItemID {
 		f := w.fn("lib", name, types.I64)
@@ -338,6 +347,7 @@ func TestSB_LoopActivation(t *testing.T) {
 
 // TestSB_Uninit: a read of a never-written local is VUninit.
 func TestSB_Uninit(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	f := w.fn("lib", "Bad", types.I64)
 	x := w.body(f, types.I64)
@@ -360,6 +370,7 @@ func (w *world) shaped(name string, k types.Kind) (types.ItemID, types.TypeID) {
 // TestSB_MovedOut: a read of a moved-out non-plain local is VUninit; a
 // plain one stays readable.
 func TestSB_MovedOut(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	mk := func(name string, k types.Kind) types.ItemID {
 		s, st := w.shaped("S"+name, k)
@@ -381,6 +392,7 @@ func TestSB_MovedOut(t *testing.T) {
 // TestSB_SelfMove: `a = a` on a non-plain local moves the value into its
 // own place, so a is still written afterwards and a read of it is clean.
 func TestSB_SelfMove(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	s, st := w.shaped("SSelf", types.Unique)
 	f := w.fn("lib", "SelfMove", types.I64)
@@ -397,6 +409,7 @@ func TestSB_SelfMove(t *testing.T) {
 // TestSB_Linear: a linear local still owned at its scope end is VLinear;
 // consumed (raw.Forget of a move) it is clean.
 func TestSB_Linear(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	tp := w.tab.Param(0)
 	forget := w.raw("Forget", types.Void, tp)
@@ -422,6 +435,7 @@ func TestSB_Linear(t *testing.T) {
 // TestSB_ConsumeFields checks that consuming an empty struct field neither
 // consumes another field nor requires the empty field to have any bytes.
 func TestSB_ConsumeFields(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	empty, et := w.structType("lib", "Empty")
 	w.layoutLocked(et).Shape.Kind = types.Linear
@@ -463,6 +477,7 @@ func TestSB_ConsumeFields(t *testing.T) {
 // TestSB_LinearEnumNarrow checks both sides of a discriminant switch: only
 // the variant with a plain payload can leave the temporary unowned.
 func TestSB_LinearEnumNarrow(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	ticket, tt := w.shaped("Ticket", types.Linear)
 	enum, et := w.enumType("lib", "Choice", []types.TypeID{tt}, []types.TypeID{types.I64})
@@ -511,6 +526,7 @@ func TestSB_LinearEnumNarrow(t *testing.T) {
 // item is VProtected naming the call; the same access after the call
 // returns is clean (lazy).
 func TestSB_ProtectorMut(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	_, ofMut, write, _ := w.rawFns()
 	mi, pi := w.tab.Mut(types.I64), w.tab.RawPtr(types.I64)
@@ -554,6 +570,7 @@ func TestSB_ProtectorMut(t *testing.T) {
 }
 
 func TestSB_ProtectorShared(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	_, ofMut, write, _ := w.rawFns()
 	ri, mi, pi := w.tab.Ref(types.I64), w.tab.Mut(types.I64), w.tab.RawPtr(types.I64)
@@ -593,6 +610,7 @@ func arrayLocal(w *world, x *bb) (mir.LocalID, types.TypeID) {
 // across iterations are disjoint; a borrow of the whole array while
 // one is kept is VRemovedTag.
 func TestSB_ForMutDisjoint(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	mk := func(name string, whole bool) types.ItemID {
 		f := w.fn("lib", name, types.I64)
@@ -629,6 +647,7 @@ func TestSB_ForMutDisjoint(t *testing.T) {
 // TestSB_SliceRanges: two live mut sub-slices of disjoint ranges are clean;
 // overlapping ones are VRemovedTag (the dynamic twin of the static check).
 func TestSB_SliceRanges(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	mk := func(name string, split int64) types.ItemID {
 		f := w.fn("lib", name, types.I64)
@@ -660,6 +679,7 @@ func TestSB_SliceRanges(t *testing.T) {
 // cover it); a stored reference into a dead local read through the cell is
 // VDeadScope.
 func TestSB_CellInterior(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	ri := w.tab.Ref(types.I64)
 	cell, cellT := w.structType("std.core", "Cell", ri)
@@ -702,6 +722,7 @@ func TestSB_CellInterior(t *testing.T) {
 // TestSB_FactsDisagree: a type with a Cell field whose layout says Freeze is
 // VFacts when it is borrowed.
 func TestSB_FactsDisagree(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	cell, cellT := w.structType("std.core", "Cell", types.I64)
 	w.known.Cell = cell
@@ -725,6 +746,7 @@ func TestSB_FactsDisagree(t *testing.T) {
 // a bogus Freeze=true layout reports VFacts, and Freeze=false permits raw
 // writes through a shared reference without VSharedWrite.
 func TestSB_MutViewInterior(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	_, of, write, _ := w.rawFns()
 	mv, mvt := w.structType("lib", "MV", types.I64)
@@ -764,6 +786,7 @@ func TestSB_MutViewInterior(t *testing.T) {
 // TestSB_PageMemoryOwner: memory from the page override accessed through
 // its own pointer after other tags is clean; freed then read is VDead.
 func TestSB_PageMemoryOwner(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	_, _, write, read := w.rawFns()
 	pu8 := w.tab.RawPtr(types.U8)
@@ -801,6 +824,7 @@ func TestSB_PageMemoryOwner(t *testing.T) {
 // TestSB_StepsEqual: the tagged mode charges exactly the plain mode's steps
 // and gives the same values on every evaluation of the step golden.
 func TestSB_StepsEqual(t *testing.T) {
+	t.Parallel()
 	for _, c := range goldenCases {
 		w := newWorld(t)
 		f, args := c.mk(w)
@@ -820,6 +844,7 @@ func TestSB_StepsEqual(t *testing.T) {
 // shared flat code; tagged runs use their own compiled form, and a plain run
 // after a tagged one is still the same.
 func TestSB_PlainModeUnchanged(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	f := w.loopFn("lib", "Loop")
 	e := w.evaluator(0)
@@ -850,6 +875,7 @@ func TestSB_PlainModeUnchanged(t *testing.T) {
 // TestSB_RejectedOnerrGuard: under Rejected, an onerr guard with no
 // decision ends the run Skipped, never an ICE.
 func TestSB_RejectedOnerrGuard(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	f := w.fn("lib", "Guarded", types.I64)
 	x := w.body(f, types.I64)
@@ -868,6 +894,7 @@ func TestSB_RejectedOnerrGuard(t *testing.T) {
 
 // TestSB_ViolationKindNames pins the record spellings.
 func TestSB_ViolationKindNames(t *testing.T) {
+	t.Parallel()
 	for k := VDead; k <= VFacts; k++ {
 		back, ok := ParseViolationKind(k.String())
 		if !ok || back != k {

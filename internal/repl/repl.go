@@ -114,6 +114,9 @@ const scratchHeader = "// mk repl scratch file, removed when its session ends; n
 func New(opt Options) (*Session, error) {
 	s := &Session{opt: opt, cfg: opt.Config, fuel: opt.Fuel}
 	s.cfg.GenView = false // the REPL writes nothing into the tree but its scratch file
+	if s.cfg.StdDir == "" {
+		s.cfg.LazyStd = true
+	}
 	root := opt.Root
 	if root == "" {
 		wd, err := os.Getwd()

@@ -194,6 +194,7 @@ func stmtCount(b *mir.Body) int {
 // bodies pass Validate (an invalid one is skipped, not checked), and every
 // shape occurs in some valid body.
 func TestGenBodyValidates(t *testing.T) {
+	t.Parallel()
 	var shapes uint32
 	valid, all := 0, 0
 	for _, data := range genSeeds(400) {
@@ -238,6 +239,7 @@ func FuzzCheckNoICE(f *testing.F) {
 // non-plain local; the contract's Validate rejects it, and Check itself raises
 // an ICE rather than a diagnostic if such a body ever arrives.
 func TestCopyWholeNonPlainIsICE(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	m := k.body(k.sig("F", nil, types.Void, types.EmptyErrors))
 	a := m.user("a", k.Res, false)

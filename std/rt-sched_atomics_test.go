@@ -190,6 +190,7 @@ func rtsAtomicScan(files []string, text map[string][]string) (int, []string) {
 // TestRtSched_AtomicsNameTheirEdge: every atomic site of std/rt and std/task
 // has an edge comment.
 func TestRtSched_AtomicsNameTheirEdge(t *testing.T) {
+	t.Parallel()
 	files := rtsAtomicFiles(t)
 	if len(files) == 0 {
 		t.Fatal("no runtime files found")
@@ -214,6 +215,7 @@ func TestRtSched_AtomicsNameTheirEdge(t *testing.T) {
 // an ordered form (LoadOrd) among them,
 // and an "Edge:" comment within the window clears it.
 func TestRtSched_AtomicsScanSeesMissing(t *testing.T) {
+	t.Parallel()
 	plant := []string{
 		"struct S {",
 		"    a: raw.Atomic[u32]",

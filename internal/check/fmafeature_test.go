@@ -28,6 +28,7 @@ import (
 // a fake evaluator answering it for N; the method-call forms are
 // TestFeatureNeeds's, over the std overlay.
 func TestFmaNeedsFeature(t *testing.T) {
+	t.Parallel()
 	const fmaVal = `Use(v: simd.Vec[f32, 4]): simd.Vec[f32, 4] {
 	f := simd.Vec[f32, 4].Fma
 	return f(v, v, v)
@@ -115,6 +116,7 @@ func laneCountEval(w *world) {
 // E0703 until types.ConstArg has a symbolic form (the rule that allows it
 // waits for that contract kind).
 func TestLanesConstInGeneric(t *testing.T) {
+	t.Parallel()
 	t.Run("body constants", func(t *testing.T) {
 		t.Parallel()
 		w := simdWorld(t)

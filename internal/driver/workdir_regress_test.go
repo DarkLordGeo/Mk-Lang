@@ -90,6 +90,7 @@ func TestRelativeCacheDir(t *testing.T) {
 // <work> instead of its random name, and a non-ToolError keeps
 // the tool the caller ran.
 func TestWorkDirScrubbed(t *testing.T) {
+	t.Parallel()
 	work := filepath.Join(t.TempDir(), "tmp", "mk-123456")
 	err := errors.New(`toolchain: compile paths must be absolute: "` + strings.ReplaceAll(work, `\`, `\\`) + `\\p0000.ll"`)
 	d := toolErrIn(err, "clang", "clang could not run in "+work, work)
@@ -148,6 +149,7 @@ func TestReleaseLinkThinLTO(t *testing.T) {
 // TestTimingsStageNamesUnique: --timings has one line per stage;
 // the import step has its own line, "imports", never a second "parse".
 func TestTimingsStageNamesUnique(t *testing.T) {
+	t.Parallel()
 	dir := writeTree(t, map[string]string{"t.mk": "G() {\n}\n"})
 	r := check(t, Config{Root: filepath.Join(dir, "t.mk"), StdDir: fakeStd(t), Timings: io.Discard})
 	clean(t, r)

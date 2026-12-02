@@ -12,6 +12,7 @@ package lower
 import "testing"
 
 func TestDestructureAllWildcardNonPlain(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `linear view struct Enc {
 	s: mut []u8
 	hist: mut []u8
@@ -30,6 +31,7 @@ Enc.Abandon(self) {
 // TestTracerIndexBeforeItemsMut: the index of an implementer runs
 // before ItemsMut borrows it (left-to-right evaluation), as over an array.
 func TestTracerIndexBeforeItemsMut(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `struct Counts {
 	slots: List[int]
 	slot: int

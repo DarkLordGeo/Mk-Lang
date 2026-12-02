@@ -65,6 +65,7 @@ func conflictMemcmp(e *testEnv, swap bool) ([]*mir.Body, []types.ItemID) {
 }
 
 func TestExternSymbolConflict(t *testing.T) {
+	t.Parallel()
 	declares := regexp.MustCompile(`(?m)^declare .*@(Sleep|memcmp)\(`)
 	for _, target := range types.Targets() {
 		t.Run(target.Name+"/sleep", func(t *testing.T) {
@@ -109,6 +110,7 @@ func TestExternSymbolConflict(t *testing.T) {
 // -O2, against the support pack's memcmp: First is "ab" < "ac" (1), Second
 // "ac" < "ab" (0), Third memcmp(0, 0, 0) through the Mk extern (0).
 func TestExternSymbolConflictRun(t *testing.T) {
+	t.Parallel()
 	for _, target := range runTargets {
 		for _, swap := range []bool{false, true} {
 			for _, opt := range []string{"-O0", "-O2"} {
@@ -170,6 +172,7 @@ define void @"mk.std.task.Start"(ptr %sp) noreturn nounwind {
 // such a Sleep program with "AddFunction: symbol @mk.cs.Sleep already
 // defined").
 func TestSharedSymbolAdaptersAndThunks(t *testing.T) {
+	t.Parallel()
 	for _, target := range types.Targets() {
 		t.Run(target.Name, func(t *testing.T) {
 			e := newTestEnv()

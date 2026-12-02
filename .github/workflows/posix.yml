@@ -28,35 +28,57 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-          cache: false
+          cache: true
+          cache-dependency-path: go.mod
+
+      - name: Cache LLVM archive (x86-64)
+        if: runner.arch == 'X64'
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: ${{ runner.temp }}/llvm-archive
+          key: llvm-linux-x64-${{ env.LLVM_VERSION }}-b3b7f2801d15d50736acea3c73982994d025b01c2f035b91ae3b49d1b575732b
 
       - name: LLVM (x86-64)
         if: runner.arch == 'X64'
         run: |
-          . /etc/os-release
-          major=${LLVM_VERSION%%.*}
-          curl -fsSL --retry 3 -o "$RUNNER_TEMP/llvm.asc" https://apt.llvm.org/llvm-snapshot.gpg.key
-          fpr=$(gpg --show-keys --with-colons "$RUNNER_TEMP/llvm.asc" | awk -F: '$1 == "fpr" { print $10; exit }')
-          test "$fpr" = 6084F3CF814B57C1CF12EFD515CF4D18AF4F7421
-          gpg --dearmor < "$RUNNER_TEMP/llvm.asc" | sudo tee /usr/share/keyrings/mk-posix-llvm.gpg >/dev/null
-          echo "deb [signed-by=/usr/share/keyrings/mk-posix-llvm.gpg] https://apt.llvm.org/$VERSION_CODENAME/ llvm-toolchain-$VERSION_CODENAME-$major main" |
-            sudo tee /etc/apt/sources.list.d/mk-posix-llvm.list
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends "clang-$major" "lld-$major" "llvm-$major"
-          echo "MK_LLVM=/usr/lib/llvm-$major/bin" >> "$GITHUB_ENV"
+          arch_dir="$RUNNER_TEMP/llvm-archive"
+          mkdir -p "$arch_dir"
+          name="LLVM-$LLVM_VERSION-Linux-X64"
+          archive="$arch_dir/$name.tar.xz"
+          sum="b3b7f2801d15d50736acea3c73982994d025b01c2f035b91ae3b49d1b575732b"
+          if [ ! -f "$archive" ] || ! echo "$sum  $archive" | sha256sum -c -; then
+            rm -f "$archive"
+            curl -fsSL --retry 3 -o "$archive" "https://github.com/llvm/llvm-project/releases/download/llvmorg-$LLVM_VERSION/$name.tar.xz"
+            echo "$sum  $archive" | sha256sum -c -
+          fi
+          tar -xJf "$archive" -C "$RUNNER_TEMP"
+          echo "MK_LLVM=$RUNNER_TEMP/$name/bin" >> "$GITHUB_ENV"
+
+      - name: Cache LLVM archive (ARM64)
+        if: runner.arch == 'ARM64'
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: ${{ runner.temp }}/llvm-archive
+          key: llvm-linux-arm64-${{ env.LLVM_VERSION }}-65ce0b329514e5643407db2d02a5bd34bf33d159055dafa82825c8385bd01993
 
       - name: LLVM (ARM64)
         if: runner.arch == 'ARM64'
         run: |
-          cd "$RUNNER_TEMP"
+          arch_dir="$RUNNER_TEMP/llvm-archive"
+          mkdir -p "$arch_dir"
           name="LLVM-$LLVM_VERSION-Linux-ARM64"
-          curl -fsSL --retry 3 -o llvm.tar.xz "https://github.com/llvm/llvm-project/releases/download/llvmorg-$LLVM_VERSION/$name.tar.xz"
-          echo '65ce0b329514e5643407db2d02a5bd34bf33d159055dafa82825c8385bd01993  llvm.tar.xz' | sha256sum -c -
-          tar -xJf llvm.tar.xz
+          archive="$arch_dir/$name.tar.xz"
+          sum="65ce0b329514e5643407db2d02a5bd34bf33d159055dafa82825c8385bd01993"
+          if [ ! -f "$archive" ] || ! echo "$sum  $archive" | sha256sum -c -; then
+            rm -f "$archive"
+            curl -fsSL --retry 3 -o "$archive" "https://github.com/llvm/llvm-project/releases/download/llvmorg-$LLVM_VERSION/$name.tar.xz"
+            echo "$sum  $archive" | sha256sum -c -
+          fi
+          tar -xJf "$archive" -C "$RUNNER_TEMP"
           echo "MK_LLVM=$RUNNER_TEMP/$name/bin" >> "$GITHUB_ENV"
 
       - name: Build both ELF targets and run on the native host
         run: |
           set -o pipefail
-          go test -p 1 -timeout 5m -v ./internal/driver -run '^TestSysView_EmbeddedPOSIX$' | tee "$RUNNER_TEMP/posix.log"
+          go test -count=1 -p 1 -timeout 5m -v ./internal/driver -run '^TestSysView_EmbeddedPOSIX$' | tee "$RUNNER_TEMP/posix.log"
           test "$(grep -c 'ran against host glibc' "$RUNNER_TEMP/posix.log")" = 2

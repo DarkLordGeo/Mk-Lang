@@ -107,6 +107,7 @@ func (h *hostWorld) scopeRun(name string, readA bool) types.ItemID {
 // of a mut argument before the join is VRemovedTag or VProtected under some
 // seed.
 func TestSBHost_ScopeJoin(t *testing.T) {
+	t.Parallel()
 	h := newHostWorld(t)
 	good, bad := h.scopeRun("Good", false), h.scopeRun("Bad", true)
 	e := h.evaluator(0)
@@ -137,6 +138,7 @@ func TestSBHost_ScopeJoin(t *testing.T) {
 // TestSBHost_Schedules: over 1,000 seeds a spawn's start covers now, a
 // later yield point and the join (the host's three choices).
 func TestSBHost_Schedules(t *testing.T) {
+	t.Parallel()
 	h := newHostWorld(t)
 	f := h.scopeRun("Two", false)
 	e := h.evaluator(0)
@@ -160,6 +162,7 @@ func TestSBHost_Schedules(t *testing.T) {
 // TestSBHost_IoRefused: an Io entry the host does not serve is Skipped "io
 // <entry>"; IoSleep is served as a yield point.
 func TestSBHost_IoRefused(t *testing.T) {
+	t.Parallel()
 	h := newHostWorld(t)
 	w := h.world
 	f := w.fn("main", "Now", types.I64, h.ioT)
@@ -188,6 +191,7 @@ func TestSBHost_IoRefused(t *testing.T) {
 // TestSBHost_Prelude: Cond() forced by TagOptions.Cond and drawn from the
 // seed otherwise.
 func TestSBHost_Prelude(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	cond := w.fn("main", "Cond", types.Bool)
 	w.items.Get(cond).Decl.(*types.FuncDecl).Bodiless = true
@@ -295,6 +299,7 @@ func BenchmarkTaggedRun(b *testing.B) {
 // add one both see the initial value); a std var global makes the run
 // Skipped; plain mode still refuses both.
 func TestSBHost_Globals(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	g := w.item("main", "G", types.KindGlobal, &types.GlobalDecl{Type: types.I64, Value: w.intVal(types.I64, 5), HasValue: true})
 	core := w.module("std.core")
@@ -333,6 +338,7 @@ func TestSBHost_Globals(t *testing.T) {
 // SysErr.Canceled from a host Io entry; a task that started before gets
 // SysErr.None (a task of a cancelled scope still starts).
 func TestSBHost_Cancel(t *testing.T) {
+	t.Parallel()
 	h := newHostWorld(t)
 	w := h.world
 	sysErr, sysErrT := w.enumType("std.core", "SysErr", nil, nil, nil)

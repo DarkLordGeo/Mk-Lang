@@ -67,6 +67,7 @@ func deepBody(e *testEnv) *mir.Body {
 // status 42 that follows the call. A recursion turned into a loop would
 // hang until runExe's deadline; one folded away would exit 42.
 func TestStackOverflowPanics(t *testing.T) {
+	t.Parallel()
 	for _, target := range runTargets {
 		for _, p := range []struct {
 			profile types.Profile

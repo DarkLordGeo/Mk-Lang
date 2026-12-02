@@ -15,6 +15,7 @@ import (
 // generic call and a call through a fn value; any other operand, or a call
 // followed by more of an expression, is E0101 and a BadStmt.
 func TestLangBecomeParses(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct{ src, want string }{
 		{"become G(a, 1)", "BecomeStmt"},
 		{"become t[a](a)", "BecomeStmt"},
@@ -46,6 +47,7 @@ func TestLangBecomeParses(t *testing.T) {
 // and Char ends; another literal kind is E0101; "..=" is the habit E1220
 // with the next value as its fix.
 func TestLangRangePatternsParse(t *testing.T) {
+	t.Parallel()
 	src := "F(x: i8): int {\n    return match x {\n        0..10 { 1 }\n        100.. { 2 }\n        ..-3 { 3 }\n        -5..-4 | 'a'..'{' { 4 }\n        _ { 0 }\n    }\n}\n"
 	r := parse(t, src, Options{})
 	if len(r.diags) != 0 {
@@ -86,6 +88,7 @@ func TestLangRangePatternsParse(t *testing.T) {
 // PatField is read as a RangePattern, not as an expression, so check refuses
 // it as refutable (E0306); in a call it stays E0101.
 func TestLangRangeInABindIsAPattern(t *testing.T) {
+	t.Parallel()
 	for _, src := range []string{"(x: 1..5) := e", "P(x: ..-5, y) := e", "(x: 'a'..) := e"} {
 		r := parse(t, "F() {\n    "+src+"\n}\n", Options{})
 		if len(r.diags) != 0 || !strings.Contains(r.tree(), "DestructureStmt") || !strings.Contains(r.tree(), "RangePattern") {

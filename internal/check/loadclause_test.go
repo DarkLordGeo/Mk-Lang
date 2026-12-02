@@ -25,6 +25,7 @@ import (
 // accepted what a cold one rejected. The restated caller stays clean both
 // ways.
 func TestRestatedClauseFromLoad(t *testing.T) {
+	t.Parallel()
 	w, lib := loadWorld(t)
 	bad := w.add("bad", opt{stopBefore: true}, "import lib\n\nH[const M: int](): int {\n\treturn lib.F[M]()\n}\n")
 	good := w.add("good", opt{stopBefore: true}, "import lib\n\nH[const M: int](): int\n\trequires M > 0 {\n\treturn lib.F[M]()\n}\n")
@@ -46,6 +47,7 @@ func TestRestatedClauseFromLoad(t *testing.T) {
 // TestSubstClause: the text substitution the restated rule now runs
 // over Contract.Text replaces names, not fields, numbers or literal text.
 func TestSubstClause(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, true)
 	n := w.in.Intern("N")
 	sub := map[source.Symbol]string{n: "M", w.in.Intern("x"): "7", w.in.Intern("r"): "R2", w.in.Intern("b"): "B2"}
@@ -77,6 +79,7 @@ func TestSubstClause(t *testing.T) {
 // so a by-value Arena parameter is E0301 and a &Arena one is
 // clean.
 func TestEvalArenaIsRef(t *testing.T) {
+	t.Parallel()
 	runBodyCases(t, []bodyCase{
 		{"by reference", "Build(a: &Arena): int {\n\treturn 1\n}\nconst K: int = Build(EvalArena())\n", ""},
 		{"by value", "Build(a: Arena): int {\n\treturn 1\n}\nconst K: int = Build(EvalArena())\n", "E0301@4:22"},
@@ -88,6 +91,7 @@ func TestEvalArenaIsRef(t *testing.T) {
 // could not index or iterate v (the driver's implHash needs it), and
 // ReadImpl when it has one.
 func TestIncrSliceNoImplRead(t *testing.T) {
+	t.Parallel()
 	const lib = "export struct Q {\n\texport b: []u8\n}\n\nexport struct B {\n\texport b: []u8\n}\n\nimpl Slice[u8] for B {\n}\n"
 	for _, tc := range []struct {
 		name, src string
@@ -119,6 +123,7 @@ func TestIncrSliceNoImplRead(t *testing.T) {
 // type over int could declare it); at &int it keeps `from #1`, which a
 // target's `from y` does not cover.
 func TestGenericInstanceFnFlows(t *testing.T) {
+	t.Parallel()
 	const id = "Id[T](x: T): T {\n\treturn x\n}\n\nPk[T](a: T, b: T): T from a {\n\treturn a\n}\n\n"
 	runBodyCases(t, []bodyCase{
 		// A generic named as a value takes its type arguments,
@@ -143,6 +148,7 @@ func TestGenericInstanceFnFlows(t *testing.T) {
 // Box[int] binds A to int; a type the target does not match, and an impl
 // whose parameter the target leaves unbound, are refused.
 func TestImplArgs(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, true)
 	b := w.add("m", opt{}, `interface Get {
 	Val(&self): int
@@ -186,6 +192,7 @@ impl[A] Get for Box[A] {
 // in release, and a Windows --release build of the same shape with the old
 // form faulted ("invalid memory access") where the tree prints its count.
 func TestEmptyStrConstIsNonNull(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, true)
 	slice := w.tab.Slice(types.U8)
 	for _, tc := range []struct {

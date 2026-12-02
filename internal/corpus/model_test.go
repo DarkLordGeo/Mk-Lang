@@ -59,6 +59,7 @@ func modelProblem(u UnitResult, avail driver.StageSet, through diag.Phase) strin
 }
 
 func TestModelProblem(t *testing.T) {
+	t.Parallel()
 	u := &Unit{Key: "tests/conformance/model/R1.Moves.mk", Verdict: VerdictReject}
 	at := func(st Status, reason string) UnitResult {
 		return UnitResult{Unit: u, Judgement: Judgement{Status: st, Reason: reason}}
@@ -92,6 +93,7 @@ func TestModelProblem(t *testing.T) {
 }
 
 func TestModelCases(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	r, err := Run(Options{Conformance: true, Only: conformanceDir + "/model/*"})
 	if err != nil {

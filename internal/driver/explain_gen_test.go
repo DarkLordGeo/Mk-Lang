@@ -335,6 +335,7 @@ func contains(xs []string, s string) bool {
 
 // TestExplainTable rewrites explain_table.go under -update.
 func TestExplainTable(t *testing.T) {
+	t.Parallel()
 	if !*update {
 		t.Skip("run with -update to regenerate explain_table.go")
 	}
@@ -347,6 +348,7 @@ func TestExplainTable(t *testing.T) {
 // tests/conformance generate now. It is red after an edit of doc/ until a
 // -update run regenerates the table.
 func TestExplainTableMatchesDesign(t *testing.T) {
+	t.Parallel()
 	if *update {
 		t.Skip("regenerating")
 	}
@@ -374,6 +376,7 @@ var codeExemptPath = filepath.Join("..", "corpus", "presence_test.go")
 // phase, trigger and fix class; most have a rejecting example; a string that
 // is no code does not answer.
 func TestExplainEveryCatalogueCode(t *testing.T) {
+	t.Parallel()
 	exempt, err := os.ReadFile(codeExemptPath)
 	if err != nil {
 		t.Fatal(err)

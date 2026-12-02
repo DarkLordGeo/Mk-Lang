@@ -15,6 +15,7 @@ import (
 )
 
 func TestSliceNamespaceSources(t *testing.T) {
+	t.Parallel()
 	core := fakePrelude() +
 		"export Slice[T].Len(&self): int\n" +
 		"export Slice[T].Get(&self, i: int): ?&T\n" +

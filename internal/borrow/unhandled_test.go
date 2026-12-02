@@ -17,6 +17,7 @@ import (
 )
 
 func TestUnhandledUnion(t *testing.T) {
+	t.Parallel()
 	type built struct {
 		m    *mb
 		want []any

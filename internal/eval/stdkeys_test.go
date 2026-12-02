@@ -23,6 +23,7 @@ import (
 // (std.raw.Name, std.raw.Owner:Name), so no compile-time evaluation of std
 // code reaches the ICE "intrinsic ... has no evaluator implementation".
 func TestSTDRaw_EveryDeclarationHasKey(t *testing.T) {
+	t.Parallel()
 	// Every file of std/raw: the crypto intrinsics live in a file per unit
 	// (aes.mk, sha256.mk), so removing a unit deletes a file.
 	files, err := filepath.Glob("../../std/raw/*.mk")
@@ -60,6 +61,7 @@ func TestSTDRaw_EveryDeclarationHasKey(t *testing.T) {
 // length word of the slice its argument points at (a []int here); a
 // null receiver is refused, never a host fault.
 func TestSTDCore_SliceLen(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	sl := w.tab.Slice(types.Int)
 	slen := w.method("std.core", "Slice", "Len", 1, types.Int, w.tab.Ref(w.tab.Slice(w.tab.Param(0))))
@@ -126,6 +128,7 @@ var runtimeRefusals = map[string]string{
 // variant declares Linux's Syscall again). An unrefused one would be the
 // E0000 of an unknown intrinsic.
 func TestRuntimeIntrinsicsRefused(t *testing.T) {
+	t.Parallel()
 	rows := runtimeRefusals
 	for key, want := range rows {
 		r, ok := refusals[key]
@@ -181,6 +184,7 @@ func TestRuntimeIntrinsicsRefused(t *testing.T) {
 // ICE of an unknown intrinsic: StackPointer reads a pointer's bytes, the
 // rest are extern-like.
 func TestRuntimeIntrinsicRefusalsRun(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		mod, name string
 		want      types.Refusal

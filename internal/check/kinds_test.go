@@ -135,6 +135,7 @@ func (h *hand) assert(ctor types.ItemID, bound types.BoundKind, gens int, bounds
 func (h *hand) str(t types.TypeID) string { return h.tab.TypeString(t, nil) }
 
 func TestKinds(t *testing.T) {
+	t.Parallel()
 	h := newHand(t)
 	tab, k := h.tab, &h.c.known
 	lin := h.strct("Stream", 0, "linear", types.Int)
@@ -198,6 +199,7 @@ func TestKinds(t *testing.T) {
 }
 
 func TestSendShare(t *testing.T) {
+	t.Parallel()
 	h := newHand(t)
 	tab, k := h.tab, &h.c.known
 	cellInt := h.named(k.Cell, types.Int)
@@ -266,6 +268,7 @@ func TestSendShare(t *testing.T) {
 }
 
 func TestFreeze(t *testing.T) {
+	t.Parallel()
 	h := newHand(t)
 	tab, k := h.tab, &h.c.known
 	cellInt := h.named(k.Cell, types.Int)
@@ -296,6 +299,7 @@ func TestFreeze(t *testing.T) {
 }
 
 func TestFreeze_ReferenceView(t *testing.T) {
+	t.Parallel()
 	h := newHand(t)
 	words := h.strct("Words2", 0, "view", types.Str, types.Int)
 	if f := h.c.Facts(h.named(words)); !f.Freeze || !f.View || !f.Carrier {
@@ -307,6 +311,7 @@ func TestFreeze_ReferenceView(t *testing.T) {
 }
 
 func TestLoanInteriorAndMutView(t *testing.T) {
+	t.Parallel()
 	h := newHand(t)
 	k, tab := &h.c.known, h.tab
 	refInt := tab.Ref(types.Int)
@@ -350,6 +355,7 @@ func TestLoanInteriorAndMutView(t *testing.T) {
 }
 
 func TestLoanInterior_RecursivePlainView(t *testing.T) {
+	t.Parallel()
 	// struct Node { next: RoList[Node]; c: Cell[?&int] }
 	// Asking Facts(Node) first must not memoize RoList[Node].LoanInterior=false
 	// while Node is assumed false on the cycle stack.
@@ -377,6 +383,7 @@ func TestLoanInterior_RecursivePlainView(t *testing.T) {
 }
 
 func TestPlainViewFacts(t *testing.T) {
+	t.Parallel()
 	h := newHand(t)
 	k, tab := &h.c.known, h.tab
 	linRes := h.strct("Res", 0, "linear", types.Int)
@@ -412,6 +419,7 @@ func TestPlainViewFacts(t *testing.T) {
 }
 
 func TestFactsMemoConcurrent(t *testing.T) {
+	t.Parallel()
 	h := newHand(t)
 	pair := h.strct("Pair", 2, "", h.tab.Param(0), h.tab.Param(1))
 	var ts []types.TypeID
@@ -448,6 +456,7 @@ func TestFactsMemoConcurrent(t *testing.T) {
 }
 
 func TestFacts_ParamNotSharedAcrossGenerics(t *testing.T) {
+	t.Parallel()
 	h := newHand(t)
 	p0 := h.tab.Param(0)
 	envF := h.c.NewEnv([]types.GenericParam{{Name: h.in.Intern("T"), Bounds: []types.Bound{{Kind: types.BoundPlain}}}})
@@ -473,6 +482,7 @@ func TestFacts_ParamNotSharedAcrossGenerics(t *testing.T) {
 }
 
 func TestNotFinalIsICE(t *testing.T) {
+	t.Parallel()
 	h := newHand(t)
 	p := h.strct("P", 0, "", types.Int)
 	h.m.final = false

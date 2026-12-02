@@ -40,6 +40,7 @@ func (w *world) squares(mod string) types.ItemID {
 }
 
 func TestTableSquares(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	sq := w.squares("main")
 	arr := w.array(4, types.I32)
@@ -66,6 +67,7 @@ func TestTableSquares(t *testing.T) {
 }
 
 func TestCanonicalValue(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	p, pt := w.structType("lib", "Pad", types.U8, types.F64, types.Bool, types.I16)
 	_, et := w.enumType("lib", "E", []types.TypeID{types.I64, types.I64}, []types.TypeID{types.U8})
@@ -124,6 +126,7 @@ func le64(x uint64) []byte {
 }
 
 func TestRefToConstKeepsIdentity(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	limit := w.constItem("main", "Limit", types.Int, 0)
 	x := w.body(limit, types.Int)
@@ -159,6 +162,7 @@ func TestRefToConstKeepsIdentity(t *testing.T) {
 }
 
 func TestFrameSliceBecomesStatic(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	arr := w.array(5, types.I64)
 	sl := w.tab.Slice(types.I64)
@@ -208,6 +212,7 @@ func TestFrameSliceBecomesStatic(t *testing.T) {
 }
 
 func TestConstOut_Cycle(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	// struct Node { next: ?&Node }; the result points at itself.
 	node := w.item("lib", "Node", types.KindStruct, &types.StructDecl{})
@@ -229,6 +234,7 @@ func TestConstOut_Cycle(t *testing.T) {
 }
 
 func TestFloatConstsOut(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	f := w.fn("lib", "Q", types.F32)
 	x := w.body(f, types.F32)

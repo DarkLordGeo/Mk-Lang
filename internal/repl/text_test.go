@@ -17,6 +17,7 @@ import (
 // strings, chars and comments do not count; blank lines between entries are
 // skipped; an entry left open at the end of input is still returned.
 func TestReaderEntries(t *testing.T) {
+	t.Parallel()
 	in := "1 + 2\n\nF(x: int): int {\n    return x // }\n}\n\"(\" + \"[\"\n'{'\n1 +\n    2\nG(a,\n  b)\n\"\"\"\nx {\n\"\"\"\nr\"a\\\" + \")\"\n(open\n"
 	r := newReader(bufio.NewScanner(strings.NewReader(in)))
 	var got []string
@@ -55,6 +56,7 @@ func TestReaderEntries(t *testing.T) {
 // function (no keyword) is not classified here (the session tries it as an
 // expression first); declName finds what a later entry replaces.
 func TestClassify(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		entry string
 		decl  bool
@@ -85,6 +87,7 @@ func TestClassify(t *testing.T) {
 // TestImportNames: the name an import binds, and the use test that
 // decides whether the import is written into the scratch file.
 func TestImportNames(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct{ entry, name string }{
 		{"import std.coll", "coll"},
 		{"import c = std.coll", "c"},
@@ -122,6 +125,7 @@ func TestImportNames(t *testing.T) {
 // whatever directory precedes the file name; a line the REPL wrote for the
 // entry loses its line and column; other files are untouched.
 func TestLocationRewrite(t *testing.T) {
+	t.Parallel()
 	orig := []origin{{}, {3, 1}, {3, 2}, {4, 0}, {4, 1}}
 	lr := newLocRewriter(".mk-repl-9.mk", orig)
 	in := ".mk-repl-9.mk:2:5: E0201 x\nC:/tmp/d/.mk-repl-9.mk:3:1 and .mk-repl-9.mk:5\nat (.mk-repl-9.mk:4:7) main.mk:2:9"
@@ -135,6 +139,7 @@ func TestLocationRewrite(t *testing.T) {
 // trailing comment, never inside it or inside a string; looksLikeFunc
 // tells a function head from a call.
 func TestClauseBeforeComment(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct{ line, want string }{
 		{"F(1)", "F(1) fuel 9"},
 		{"F(1) // c", "F(1) fuel 9 // c"},

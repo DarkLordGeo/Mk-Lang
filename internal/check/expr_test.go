@@ -63,6 +63,7 @@ func runBodyCases(t *testing.T, cases []bodyCase) {
 }
 
 func TestLiteralAdapts(t *testing.T) {
+	t.Parallel()
 	runBodyCases(t, []bodyCase{
 		{"adapts", "F() {\n\tx: i8 = -128\n\tvar s: i64 = 0\n\ty: u64 = 18446744073709551615\n\tz: f32 = 1.5\n\tw := 1.5 * 2.0\n\tb: u8 = b'a'\n\ts = 1 + s\n}\n", ""},
 		{"int does not adapt to a float", "F() {\n\tx: f64 = 1\n}\n", "E0301@2:11"},
@@ -72,6 +73,7 @@ func TestLiteralAdapts(t *testing.T) {
 }
 
 func TestE0303_LiteralRange(t *testing.T) {
+	t.Parallel()
 	runBodyCases(t, []bodyCase{
 		{"u8", "F() {\n\tx: u8 = 300\n}\n", "E0303@2:10"},
 		{"i8 low", "F() {\n\tx: i8 = -129\n}\n", "E0303@2:11"},
@@ -88,6 +90,7 @@ func TestE0303_LiteralRange(t *testing.T) {
 // TestFloatLiteralConsts: every accepted float literal has its
 // value in Body.Consts, f32 and f64 alike.
 func TestFloatLiteralConsts(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, true)
 	b := checkBody(t, w, "", "F(): f32 {\n\tx: f32 = 3.4e38\n\ty: f64 = 1e300\n\t_ = y\n\treturn x + 1e-50\n}\n")
 	body := w.c.Check(b.m, b.item("F"))
@@ -107,6 +110,7 @@ func TestFloatLiteralConsts(t *testing.T) {
 }
 
 func TestE0303_Lossy(t *testing.T) {
+	t.Parallel()
 	runBodyCases(t, []bodyCase{
 		{"widen", "Widen(x: i32): i64 {\n\treturn i64(x)\n}\n\nW2(x: u32): i64 {\n\treturn i64(x)\n}\n\nW3(x: i16): f32 {\n\treturn f32(x)\n}\n\nW4(c: char): u32 {\n\treturn u32(c)\n}\n\nW5(b: u8): char {\n\treturn char(b)\n}\n", ""},
 		{"narrow", "Narrow(x: i64): i32 {\n\treturn i32(x)\n}\n", "E0303@2:9"},
@@ -127,6 +131,7 @@ func TestE0303_Lossy(t *testing.T) {
 // TestConstConversion: a constant operand is
 // judged by its value, a run-time one by its type on the 64-bit targets.
 func TestConstConversion(t *testing.T) {
+	t.Parallel()
 	runBodyCases(t, []bodyCase{
 		{"named const", "const PageCount: int = 256\n\nF(): u64 {\n\treturn u64(PageCount)\n}\n", ""},
 		{"untyped const", "const Small = 200\n\nF(): u8 {\n\treturn u8(Small)\n}\n", ""},
@@ -146,6 +151,7 @@ func TestConstConversion(t *testing.T) {
 }
 
 func TestE0302_NoConversion(t *testing.T) {
+	t.Parallel()
 	runBodyCases(t, []bodyCase{
 		{"bool from int", "F(): bool {\n\treturn bool(1)\n}\n", "E0302@2:9"},
 		{"int from bool", "F(b: bool): int {\n\treturn int(b)\n}\n", "E0302@2:9"},
@@ -157,6 +163,7 @@ func TestE0302_NoConversion(t *testing.T) {
 }
 
 func TestCastTrunc(t *testing.T) {
+	t.Parallel()
 	runBodyCases(t, []bodyCase{
 		{"accepts", "F(n: i64): f64 {\n\treturn Cast[f64](n)\n}\n\nG(): u64 {\n\treturn Trunc[u64](-1)\n}\n\nH(x: f64): u8 {\n\treturn Cast[u8](x)\n}\n", ""},
 		{"Trunc on a float", "F(x: f64): f32 {\n\treturn Trunc[f32](x)\n}\n", "E0302@2:9"},
@@ -165,6 +172,7 @@ func TestCastTrunc(t *testing.T) {
 }
 
 func TestE0308_NoOperator(t *testing.T) {
+	t.Parallel()
 	runBodyCases(t, []bodyCase{
 		{"accepts", "F(a: str, b: str, x: i32, c: char): bool {\n\ty := x + 1\n\tz := 1 + x\n\tq := x << 3\n\tw := ~x\n\treturn a < b && c == 'a' && y == z && q != w\n}\n", ""},
 		{"str plus", "F(s: str, t: str): bool {\n\treturn s + t == s\n}\n", "E0308@2:9"},
@@ -180,6 +188,7 @@ func TestE0308_NoOperator(t *testing.T) {
 }
 
 func TestE0301_TypeMismatch(t *testing.T) {
+	t.Parallel()
 	runBodyCases(t, []bodyCase{
 		{"Sign", "Sign(x: i32): i32 {\n\ts: i32 = 1.0\n\treturn s\n}\n", "E0301@2:11"},
 		{"return", "F(): int {\n\treturn true\n}\n", "E0301@2:9"},
@@ -190,6 +199,7 @@ func TestE0301_TypeMismatch(t *testing.T) {
 }
 
 func TestNegativeLiteralConstOnUnary(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, true)
 	b := checkBody(t, w, "E0301@7:11", "F() {\n\tx: i8 = -128\n}\n\ntest \"t\" (sys: &System) {\n\ty: int = 1\n\tz: int = sys\n}\n")
 	body := w.c.Check(b.m, b.item("F"))
@@ -202,6 +212,7 @@ func TestNegativeLiteralConstOnUnary(t *testing.T) {
 }
 
 func TestUntypedConstType(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, true)
 	b := checkBody(t, w, "E0301@6:11", "const N = 3\nconst H = 1.5\nconst M = N\n\nF() {\n\tx: i64 = N\n\ty: f64 = H\n}\n")
 	for _, k := range []string{"N", "M"} {

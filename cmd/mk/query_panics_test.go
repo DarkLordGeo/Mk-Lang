@@ -209,6 +209,7 @@ func mkh146Workspace(t *testing.T) string {
 // full; a second (warm) run prints the same bytes; the text form has one
 // line per site, from the member's own directory too.
 func TestMemberPanicSites(t *testing.T) {
+	t.Parallel()
 	ws := mkh146Workspace(t)
 	st, out, errOut := mk("query", "panics", "--member", "eng", "--root", ws, "--json")
 	if st != 0 {
@@ -256,6 +257,7 @@ func TestMemberPanicSites(t *testing.T) {
 // --member with another query, or with an F, is a usage error; `panics F`
 // is unchanged.
 func TestMemberUsage(t *testing.T) {
+	t.Parallel()
 	ws := mkh146Workspace(t)
 	if st, _, errOut := mk("query", "panics", "--member", "nope", "--root", ws); st != 2 || !strings.Contains(errOut, "the workspace's members are eng") {
 		t.Errorf("unknown member: status %d stderr %q", st, errOut)
@@ -274,6 +276,7 @@ func TestMemberUsage(t *testing.T) {
 // TestSchemaDocumented: the "Member-wide panic sites" section of
 // doc/tools.md names every field of the document and every kind.
 func TestSchemaDocumented(t *testing.T) {
+	t.Parallel()
 	sec := toolsSection(t, "Member-wide panic sites")
 	names := append(driver.PanicSiteKinds(), "version", "query", "member", "functions", "complete", "missing", "sites",
 		"file", "line", "col", "kind", "code", "explicit", "function", "module", "generic", "test")
@@ -289,6 +292,7 @@ func TestSchemaDocumented(t *testing.T) {
 // where codegen turns it into Panic's trap (code 8); the listing names it
 // at the call.
 func TestEvalArenaSite(t *testing.T) {
+	t.Parallel()
 	ws := t.TempDir()
 	for name, text := range map[string]string{
 		"pkg.mk": "const Package = pkg.Package(\n    name: \"ea\",\n)\n",

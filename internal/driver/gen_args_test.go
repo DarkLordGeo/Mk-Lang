@@ -722,7 +722,11 @@ func TestGen_WalkMarkerReads(t *testing.T) {
 		"lib/lib.mk": lib,
 		"app/app.mk": "import lib\n\nexport Use(x: int): int {\n    return lib.G(lib.H(x))\n}\n",
 	})
-	cfg := Config{Root: dir, CacheDir: t.TempDir(), Target: types.X86_64Windows, BuildID: source.HashString("test", "mk")}
+	base := Config{Target: types.X86_64Windows, BuildID: source.HashString("test", "mk"), LazyStd: true}
+	seed := stdSeedCheck(t, base)
+	cfg := base
+	cfg.Root = dir
+	cfg.CacheDir = seededCache(t, seed)
 	cold := frontCheck(t, cfg)
 	clean(t, cold)
 	if got := pkgOnly(frontCheck(t, cfg).Trace.ModulesWalked); len(got) != 0 {
@@ -746,7 +750,7 @@ func TestGen_WalkMarkerReads(t *testing.T) {
 			t.Errorf("%s body edit walked %q, want %q", c.name, got, c.walked)
 		}
 		fresh := cfg
-		fresh.CacheDir = t.TempDir()
+		fresh.CacheDir = seededCache(t, seed)
 		if w, cj := jsonOf(t, warm), jsonOf(t, frontCheck(t, fresh)); !bytes.Equal(w, cj) {
 			t.Errorf("%s: warm --json %s, cold %s", c.name, w, cj)
 		}

@@ -157,9 +157,12 @@ func (h *harness) selectChanged(dogs []*Dogfood) []*Dogfood {
 // files of every std module it reaches, each as "path\x00sha256\n" in path
 // order.
 func (h *harness) digest(d *Dogfood) string {
+	h.mu.Lock()
 	if v, ok := h.digests[d.Name]; ok {
+		h.mu.Unlock()
 		return v
 	}
+	h.mu.Unlock()
 	var files []string
 	walk := func(dir string) {
 		filepath.WalkDir(dir, func(p string, e fs.DirEntry, err error) error {
@@ -201,7 +204,9 @@ func (h *harness) digest(d *Dogfood) string {
 		fmt.Fprintf(sum, "%s\x00%s\n", filepath.ToSlash(rel), s)
 	}
 	v := hex.EncodeToString(sum.Sum(nil))
+	h.mu.Lock()
 	h.digests[d.Name] = v
+	h.mu.Unlock()
 	return v
 }
 

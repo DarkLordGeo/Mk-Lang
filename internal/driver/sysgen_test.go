@@ -45,6 +45,7 @@ func fakeKits(t *testing.T) string {
 }
 
 func TestSysGen_SDKVersion(t *testing.T) {
+	t.Parallel()
 	root := fakeKits(t)
 	dir, v, err := windowsSDKInclude(root)
 	if err != nil || v != "10.0.1.0" || dir != filepath.Join(root, "Include", "10.0.1.0") {
@@ -64,6 +65,7 @@ func TestSysGen_SDKVersion(t *testing.T) {
 }
 
 func TestSysGen_FakeSDK(t *testing.T) {
+	t.Parallel()
 	tools := needTools(t)
 	root := fakeKits(t)
 	gen := func() *SysGenResult {
@@ -121,6 +123,7 @@ func TestSysGen_FakeSDK(t *testing.T) {
 // TestSysGen_DropsWhatDoesNotCheck: an item whose Mk does not check, and an
 // item that needs it, are reported by the whole check; the rest is clean.
 func TestSysGen_DropsWhatDoesNotCheck(t *testing.T) {
+	t.Parallel()
 	tools := needTools(t)
 	v := sysview.View{Meta: sysview.Meta{Name: "base", Target: "x86_64-windows"}, Items: []sysview.Item{
 		{Name: "Good", Kind: "type", Defs: []string{"Good"}, Text: "// C: typedef int GOOD\nexport type Good = i32"},
@@ -151,6 +154,7 @@ func TestSysGen_DropsWhatDoesNotCheck(t *testing.T) {
 // DLLs eager, everything else Lazy: true), functions in no library stay
 // empty, and still-ambiguous functions stay unlinked and are listed.
 func TestSysGen_ImplibLinks(t *testing.T) {
+	t.Parallel()
 	tools := needTools(t)
 	inc := "Include/10.0.1.0/"
 	libDir := "Lib/10.0.1.0/um/x64/"

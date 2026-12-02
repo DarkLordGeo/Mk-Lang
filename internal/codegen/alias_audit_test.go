@@ -87,6 +87,7 @@ func assertNoScopedOrInvariantMD(t *testing.T, name, fnIR string) {
 }
 
 func TestAliasAuditSoundnessNegative(t *testing.T) {
+	t.Parallel()
 	ae := newAuditFactsEnv()
 	e := ae.testEnv
 
@@ -190,6 +191,7 @@ func TestAliasAuditSoundnessNegative(t *testing.T) {
 }
 
 func TestAliasAuditAdversarialRuntimeO3(t *testing.T) {
+	t.Parallel()
 	// Deliberately pass aliased &MutViewRaw + &Cell64 and aliased []Cell64 + []Cell64
 	// sharing backing memory under clang -O3 and ThinLTO; verify interior writes via
 	// raw.Write are observed cleanly without hoisted reload or readonly/noalias/invariant!
@@ -327,6 +329,7 @@ fail:
 }
 
 func TestKeepRefSharedBoundsAudit(t *testing.T) {
+	t.Parallel()
 	// Canonical Funcs[0] is KeepRef[u64] (size 8, align 8); siblings KeepRef[bool] (size 1, align 1)
 	// and KeepRef[Empty] (size 0, align 1) share Alias = 1!
 	// Signature & body pointer loads MUST weaken align -> 1 and drop dereferenceable(8)!
@@ -444,6 +447,7 @@ fail:
 }
 
 func TestNicheOptionalAndBothVariantOrdersAudit(t *testing.T) {
+	t.Parallel()
 	// Proves 16B ?str, ?[]u8 (`some("")`, `some([])`, Zeroed == none, const empty)
 	// AND 2-variant pointer niche enums in BOTH variant orders (Empty first vs Empty second)
 	// never confuse empty slice (nonnull ptr, len 0) with Empty/none (null ptr)!

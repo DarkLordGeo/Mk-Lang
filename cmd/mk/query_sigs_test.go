@@ -144,6 +144,7 @@ type sigListDoc struct {
 // or test is; each sig is the line `sig Name` answers first; a warm run
 // prints the same bytes; the text form works from the member's directory.
 func TestMemberSignatures(t *testing.T) {
+	t.Parallel()
 	ws := sigsWorkspace(t)
 	st, out, errOut := mk("query", "sig", "--member", "eng", "--root", ws, "--target", sigsTarget, "--json")
 	if st != 0 {
@@ -250,6 +251,7 @@ func TestMemberSignatures(t *testing.T) {
 // and the contracts; and an impl method of a generic type is named after the
 // type alone, as its inherent methods are.
 func TestMemberSignaturesDeps(t *testing.T) {
+	t.Parallel()
 	ws := t.TempDir()
 	for name, text := range map[string]string{
 		"pkg.mk":    "const Package = pkg.Package(\n    name: \"ws\",\n    members: [\"hp\", \"eng\"],\n)\n",
@@ -302,6 +304,7 @@ func TestMemberSignaturesDeps(t *testing.T) {
 // TestMemberSignaturesUsage: a name with --member, an unknown member and
 // two names are usage errors (exit 2).
 func TestMemberSignaturesUsage(t *testing.T) {
+	t.Parallel()
 	ws := sigsWorkspace(t)
 	if st, _, errOut := mk("query", "sig", "Collect", "--member", "eng", "--root", ws); st != 2 || !strings.Contains(errOut, "--member goes with panics or sig alone") {
 		t.Errorf("sig Name --member: status %d stderr %q", st, errOut)
@@ -317,6 +320,7 @@ func TestMemberSignaturesUsage(t *testing.T) {
 // TestSigSchemaDocumented: the "Member-wide signatures" section of
 // doc/tools.md names every field of the document.
 func TestSigSchemaDocumented(t *testing.T) {
+	t.Parallel()
 	sec := toolsSection(t, "Member-wide signatures")
 	for _, n := range []string{"version", "query", "member", "complete", "missing", "functions",
 		"name", "module", "file", "line", "col", "sig", "contracts", "exported", "impl", "generated", "gen",

@@ -59,6 +59,7 @@ Go(sys: &System, out: &Chan[&i32]): OutOfMemory!void {
 // whose region a store touched), far below the cubic count of applying every
 // flow to a fixpoint after every store.
 func TestTaskFlowWork(t *testing.T) {
+	t.Parallel()
 	const n = 200
 	before := borrow.FlowApplications()
 	r := checkText(t, taskChain(n))

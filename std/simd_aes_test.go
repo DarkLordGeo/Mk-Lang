@@ -216,6 +216,7 @@ func s8GcmTag(key, iv, aad, ct []byte) []byte {
 // specification's test cases 2 to 4 (McGrew and Viega, 2005) and
 // crypto/cipher's tags for random messages.
 func TestSimd_GhashReferenceChecked(t *testing.T) {
+	t.Parallel()
 	dec := func(s string) []byte { b, _ := hex.DecodeString(s); return b }
 	k3 := dec("feffe9928665731c6d6a8f9467308308")
 	iv3 := dec("cafebabefacedbaddecaf888")

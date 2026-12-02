@@ -60,7 +60,7 @@ export Main(sys: &System): WriteError!void {
 		files["cl/"+name] = text
 	}
 	ws := writeTree(t, files)
-	s, err := NewSession(Config{Root: filepath.Join(ws, "app"), Target: types.X86_64Windows, Tools: tools, CacheDir: t.TempDir()})
+	s, err := NewSession(Config{Root: filepath.Join(ws, "app"), Target: types.X86_64Windows, Tools: tools})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,6 +80,7 @@ export Main(sys: &System): WriteError!void {
 // TestCImport_FetchedDependency: a url dependency's C import is translated
 // from its archive, unpacked once under the cache directory, and checks.
 func TestCImport_FetchedDependency(t *testing.T) {
+	t.Parallel()
 	tools := needTools(t)
 	arch := tarGzOf(t, "cl-1", cDepFiles())
 	srv, _ := archiveServer(t, map[string][]byte{"/cl-1.tar.gz": arch})
@@ -130,7 +131,7 @@ export Main(sys: &System): WriteError!void {
 }
 `,
 	})
-	s, err := NewSession(Config{Root: dir, Target: types.X86_64Windows, Tools: tools, CacheDir: t.TempDir()})
+	s, err := NewSession(Config{Root: dir, Target: types.X86_64Windows, Tools: tools})
 	if err != nil {
 		t.Fatal(err)
 	}

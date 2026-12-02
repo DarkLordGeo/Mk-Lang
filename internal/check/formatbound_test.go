@@ -69,6 +69,7 @@ func formatBoundCall(call string) string {
 }
 
 func TestPathsThroughAStructWithNoFormat(t *testing.T) {
+	t.Parallel()
 	type form struct{ name, pre, mid, post string }
 	forms := []form{
 		{"Print", "try Print(mut out, ", ", ", ")"},
@@ -104,6 +105,7 @@ func TestPathsThroughAStructWithNoFormat(t *testing.T) {
 // Fields[Format]; anything else is E0705 at the definition, so a call's
 // acceptance never depends on a body.
 func TestPrintShapedBody(t *testing.T) {
+	t.Parallel()
 	head := "Bad[A: Fields[Format] + Plain](w: mut Writer, const f: str, args: A): WriteError!void {\n"
 	dump := "Dump[A: Fields[Format] + Plain](w: mut Writer, args: A): WriteError!void {\n\tfor name, value in fields(&args) {\n\t\ttry w.Str(name)\n\t\ttry value.Format(w)\n\t}\n}\n\n"
 	other := "Other(const s: str): int {\n\treturn 0\n}\n\n"
@@ -136,6 +138,7 @@ func TestPrintShapedBody(t *testing.T) {
 // is formed with a struct of no Format), and its text is judged per
 // instance; a forwarder of another shape needs the bound as written.
 func TestFormatBoundCases(t *testing.T) {
+	t.Parallel()
 	owner := "struct L[A: Fields[Format] + Plain] {\n\texport n: int\n}\n\nL[A].P(&self, w: mut Writer, const f: str, args: A): WriteError!void {\n\ttry Print(w, f, args)\n}\n\n"
 	at := itoa(formatBoundLine+8) + ":"
 	runBodyCases(t, []bodyCase{

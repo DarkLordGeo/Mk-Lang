@@ -17,6 +17,7 @@ import (
 )
 
 func TestAtomicClausesImplyRaw(t *testing.T) {
+	t.Parallel()
 	read := func(p string) string {
 		b, err := os.ReadFile(filepath.Join("..", "..", "std", filepath.FromSlash(p)))
 		if err != nil {

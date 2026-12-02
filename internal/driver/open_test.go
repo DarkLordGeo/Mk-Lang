@@ -24,6 +24,7 @@ import (
 // open sets stay additions; and a release that turns the doc line into the word
 // breaks nothing.
 func TestAPIDiffReadsBothMarks(t *testing.T) {
+	t.Parallel()
 	got := stdChanges(t, apiStd(t, "doc", apiFsV1, apiTlsV1), apiStd(t, "word", apiFsV2, apiTlsV1))
 	for _, k := range []string{"std.fs.Error members added", "std.fs.Kind members added", "std.fs.Open signature: errors added to an open set"} {
 		if got[k] != Compatible {
@@ -42,6 +43,7 @@ func TestAPIDiffReadsBothMarks(t *testing.T) {
 // removing it is reported. Both directions, for an alias and an enum; and mk
 // query sig spells the word.
 func TestAPIDiffWordChange(t *testing.T) {
+	t.Parallel()
 	closed, open := apiStd(t, "", apiFsV1, apiTlsV1), apiStd(t, "word", apiFsV1, apiTlsV1)
 	opened := stdChanges(t, closed, open)
 	shut := stdChanges(t, open, closed)
@@ -101,6 +103,7 @@ func TestAPIDiffWordChange(t *testing.T) {
 // fact with their kind; the declaration's line says so, breaking, and no
 // "open added" or "open removed" line is printed.
 func TestAPIDiffKindChangeHasNoOpenLine(t *testing.T) {
+	t.Parallel()
 	a := apiStd(t, "word", apiFsV1+"\n@open\nexport type Set = NotFound | Denied\n\n@open\nexport enum Shape {\n    Round\n}\n", apiTlsV1)
 	b := apiStd(t, "word", apiFsV1+"\nexport error Set\n\nexport struct Shape {\n    n: int\n}\n", apiTlsV1)
 	got := stdChanges(t, a, b)
@@ -121,6 +124,7 @@ func TestAPIDiffKindChangeHasNoOpenLine(t *testing.T) {
 // which panics, in value position and where every arm returns; the package
 // then checks clean.
 func TestFixAddsFutureArm(t *testing.T) {
+	t.Parallel()
 	std := apiStd(t, "word", apiFsV1, apiTlsV1)
 	src := `import std.fs
 
@@ -190,6 +194,7 @@ Name(k: fs.Kind): str {
 // applies: the brace moves to a line of its own, and the package checks
 // clean.
 func TestFixArmBraceOnArmLine(t *testing.T) {
+	t.Parallel()
 	std := apiStd(t, "word", apiFsV1, apiTlsV1)
 	src := "import std.fs\n\nS(k: fs.Kind): int {\n    var n := 0\n    match k {\n        .File { n = 1 }\n        .Dir { n = 2 } }\n    return n\n}\n"
 	want := "import std.fs\n\nS(k: fs.Kind): int {\n    var n := 0\n    match k {\n        .File { n = 1 }\n        .Dir { n = 2 }\n        _ {\n            Panic(\"fs.Kind gained a member this match does not handle\")\n        }\n    }\n    return n\n}\n"
@@ -215,6 +220,7 @@ func TestFixArmBraceOnArmLine(t *testing.T) {
 // rechecks the dependent package: its match, clean against the closed set,
 // is E0306 reason open against the open one, with one cache directory.
 func TestWordRechecksDependents(t *testing.T) {
+	t.Parallel()
 	std := apiStd(t, "", apiFsV1, apiTlsV1)
 	src := "import std.fs\n\nName(k: fs.Kind): int {\n    return match k {\n        .File { 1 }\n        .Dir { 2 }\n    }\n}\n"
 	dir := testPkg(t, map[string]string{"main.mk": src})
@@ -249,6 +255,7 @@ func TestWordRechecksDependents(t *testing.T) {
 // accepted. Each cached verdict is compared with a fresh cache's. Code
 // matches through mid only; Direct names lib.QErr in its signature.
 func TestSetHoldingAliasRechecks(t *testing.T) {
+	t.Parallel()
 	mid := "import lib\n\nexport error Mine\n\nexport type PErr = lib.QErr | Mine\n"
 	ext := "import lib\n\nexport open type X = lib.A | lib.B\n"
 	src := "import mid\nimport lib\n\nCode(e: mid.PErr): int {\n    return match e {\n        lib.A { 1 }\n        lib.B { 2 }\n        mid.Mine { 3 }\n    }\n}\n\nDirect(e: lib.QErr): int {\n    return match e {\n        lib.A { 1 }\n        lib.B { 2 }\n    }\n}\n"
@@ -324,6 +331,7 @@ func TestSetHoldingAliasRechecks(t *testing.T) {
 // under different top directories (so the match is foreign), where only
 // the declaring module's interface hash can tell the dependent to recheck.
 func TestWordInInterfaceHash(t *testing.T) {
+	t.Parallel()
 	lib := "export enum Color {\n    Red\n    Blue\n}\n"
 	src := "import lib\n\nName(c: lib.Color): int {\n    return match c {\n        .Red { 1 }\n        .Blue { 2 }\n    }\n}\n"
 	dir := testPkg(t, map[string]string{"pkg.mk": depManifest("app"), "src/main.mk": src, "lib/lib.mk": lib})
@@ -360,6 +368,7 @@ func TestWordInInterfaceHash(t *testing.T) {
 // the word and opens nothing. Each cached verdict is compared with a fresh
 // cache's.
 func TestPackageOpenSetRechecks(t *testing.T) {
+	t.Parallel()
 	lib := "export error A\nexport error B\n\nexport type QErr = A | B\n"
 	sets := "import lib\n\nexport open type QOpen = lib.A | lib.B\n"
 	ac := "import lib\n\nexport error C\n\nexport type AC = lib.A | C\n"
@@ -447,6 +456,7 @@ func TestPackageOpenSetRechecks(t *testing.T) {
 // which the older release has, Named, which names W, and W1 grown into the
 // open OB are additions.
 func TestAPIDiffOpenTwinAdded(t *testing.T) {
+	t.Parallel()
 	fsA := apiFsV1 + "\nexport error Busy\n\nexport type NB = NotFound | Busy\n"
 	tlsA := apiTlsV1 + "\nexport error Bad\n\nexport error Worse\n\nexport type Closed = Bad | Worse\n"
 	a := apiStd(t, "word", fsA, tlsA)

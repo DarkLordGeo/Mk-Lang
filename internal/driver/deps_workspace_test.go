@@ -103,6 +103,7 @@ func TestWorkspace_RootGrantsAndReplace(t *testing.T) {
 }
 
 func TestWorkspace_Nested(t *testing.T) {
+	t.Parallel()
 	ws := writeTree(t, map[string]string{
 		"pkg.mk":     "const Package = pkg.Package(\n    name: \"ws\",\n    members: [\"a\", \"b\"],\n)\n",
 		"a/pkg.mk":   "const Package = pkg.Package(\n    name: \"a\",\n)\n",

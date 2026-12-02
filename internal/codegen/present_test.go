@@ -36,6 +36,7 @@ func presentUnit(e *testEnv) *Unit {
 // TestPresentLowering: with MkPk eager the call stores true; lazy, it
 // calls MkLazyPresent with MkPk's descriptor, the slot __imp_MkPk.
 func TestPresentLowering(t *testing.T) {
+	t.Parallel()
 	for _, lazy := range []bool{false, true} {
 		e := newTestEnv()
 		u := presentUnit(e)
@@ -58,6 +59,7 @@ func TestPresentLowering(t *testing.T) {
 // TestPresentFacts: the pack's facts move when MkPk's lazy bit does, and
 // not for another name's.
 func TestPresentFacts(t *testing.T) {
+	t.Parallel()
 	e := newTestEnv()
 	u := presentUnit(e)
 	cfg := Config{Target: types.X86_64Windows, Profile: types.Dev}

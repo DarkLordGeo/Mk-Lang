@@ -21,6 +21,7 @@ const genViewSrc = "import lib\n\nerror Bad\n\nenum Tag {\n\tA\n\tB(x: int)\n}\n
 	"export interface Shape {\n\tArea(&self): f64\n\tGrow(mut self, k: f64): Bad!void\n}\n\nPair[T] {\n}\n"
 
 func TestGenView_SameModuleFromAST(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, true)
 	lib := w.add("lib", opt{}, genViewLib)
 	b := w.add("m", opt{stopBefore: true, parseErrors: true}, genViewSrc)
@@ -120,6 +121,7 @@ func TestGenView_SameModuleFromAST(t *testing.T) {
 // written E!T, parenthesized or not, fails; an alias of one is the union
 // held as a value, with no errors, in a fn type and in a method alike.
 func TestGenView_ValueResult(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, true)
 	b := w.add("m", opt{stopBefore: true}, "error Bad\n\ntype R = Bad!int\n\n"+
 		"struct S {\n\tf: fn(&R): R\n\tg: fn(): (Bad!int)\n\th: fn(): Bad!int\n}\n\n"+

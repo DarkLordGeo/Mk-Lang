@@ -53,6 +53,7 @@ func stubBodies(e *testEnv) ([]*mir.Body, []types.ItemID) {
 // -O3, the level release compiles packs at, turns it into a direct call or
 // tail jump to Stub with no mk_call_system and no indirect call.
 func TestSystemStackFnValue(t *testing.T) {
+	t.Parallel()
 	for _, target := range []types.Target{types.X86_64Windows, types.X86_64Linux} {
 		for _, prof := range []types.Profile{types.Dev, types.Release} {
 			t.Run(fmt.Sprintf("%s/%s", target.Name, prof), func(t *testing.T) {

@@ -14,6 +14,7 @@ import (
 )
 
 func TestHostSDK_Order(t *testing.T) {
+	t.Parallel()
 	kits := fakeKits(t)
 	inc := filepath.Join(kits, "Include", "10.0.1.0")
 	usr := writeTree(t, map[string]string{"stdio.h": "", "x86_64-linux-gnu/bits.h": ""})
@@ -64,6 +65,7 @@ func TestHostSDK_Order(t *testing.T) {
 }
 
 func TestSDKText(t *testing.T) {
+	t.Parallel()
 	kits := fakeKits(t)
 	e := hostEnv{getenv: func(string) string { return "" }, goos: "windows", kitsRoots: func() []string { return []string{kits} }}
 	text := sdkText(false, e)

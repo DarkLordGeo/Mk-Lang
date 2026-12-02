@@ -11,6 +11,7 @@ import (
 )
 
 func TestProfileSizeCompileFlag(t *testing.T) {
+	t.Parallel()
 	in, out := filepath.Join(t.TempDir(), "a.ll"), filepath.Join(t.TempDir(), "a.o")
 	args, err := compileArgs(CompileJob{Triple: "x86_64-pc-windows-msvc", Input: in, Output: out, Opt: Oz})
 	if err != nil {

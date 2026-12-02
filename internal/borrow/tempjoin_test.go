@@ -19,6 +19,7 @@ import (
 // value `else`). A user local keeps the stricter rule (TestR2_JoinUM),
 // and a temporary left live on one edge ({U, I}) is still E0402.
 func TestProcmanTempJoinUM(t *testing.T) {
+	t.Parallel()
 	for _, live := range []bool{false, true} {
 		k := newKit(t)
 		m := k.body(k.sig("F", []types.Param{k.param("c", types.Bool)}, types.Void, types.EmptyErrors))

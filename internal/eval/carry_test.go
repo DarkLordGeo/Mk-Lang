@@ -17,6 +17,7 @@ import (
 var carryEdges = []uint64{0, 1, 2, 1<<63 - 1, 1 << 63, 1<<63 + 1, ^uint64(0) - 1, ^uint64(0)}
 
 func TestEvalCarry(t *testing.T) {
+	t.Parallel()
 	two64 := new(big.Int).Lsh(big.NewInt(1), 64)
 	check := func(x, y, c uint64) {
 		bx, by, bc := new(big.Int).SetUint64(x), new(big.Int).SetUint64(y), new(big.Int).SetUint64(c)

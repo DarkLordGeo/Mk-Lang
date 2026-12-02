@@ -105,6 +105,7 @@ func parseIndexTree() map[string]string {
 // entry, every module's index holds a summary for each of its files, and a
 // warm check parses nothing.
 func TestOneParseIndexPerModule(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	cfg := Config{Root: writeTree(t, parseIndexTree()), CacheDir: dir, Target: types.X86_64Windows,
 		BuildID: source.HashString("test", "d789")}
@@ -140,7 +141,7 @@ func TestOneParseIndexPerModule(t *testing.T) {
 	if mods < 10 || len(xs) != mods {
 		t.Errorf("%d indexes for %d modules with files", len(xs), mods)
 	}
-	warm := frontCheck(t, cfg)
+	_, warm := checkSession(t, cfg)
 	clean(t, warm)
 	if len(warm.Trace.FilesParsed) > 0 {
 		t.Errorf("warm check parsed %q", warm.Trace.FilesParsed)
@@ -152,6 +153,7 @@ func TestOneParseIndexPerModule(t *testing.T) {
 // stage 3 because the module misses), and the edit undone hits: the
 // previous generation is kept.
 func TestEditParsesOnlyTheEditedFileAndUndoHits(t *testing.T) {
+	t.Parallel()
 	files := parseIndexTree()
 	root := writeTree(t, files)
 	cfg := Config{Root: root, CacheDir: t.TempDir(), Target: types.X86_64Windows, BuildID: source.HashString("test", "d789")}
@@ -182,6 +184,7 @@ func TestEditParsesOnlyTheEditedFileAndUndoHits(t *testing.T) {
 // than that come in between, past that one misses, and neither ever reads
 // the other's summary.
 func TestSameModulePathTwoPrograms(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	id := source.HashString("test", "d789")
 	a := Config{Root: writeTree(t, parseIndexTree()), CacheDir: dir, Target: types.X86_64Windows, BuildID: id}
@@ -251,14 +254,16 @@ func TestSameModulePathTwoPrograms(t *testing.T) {
 // missing check dropped the oldest program's summaries, and every warm check
 // reparsed.
 func TestThreePrograms(t *testing.T) {
-	dir := t.TempDir()
+	t.Parallel()
 	id := source.HashString("test", "d789")
+	base := Config{Target: types.X86_64Windows, BuildID: id, LazyStd: true}
+	dir := seededCache(t, stdSeedCheck(t, base))
 	var cfgs []Config
 	for i := range 3 {
 		files := parseIndexTree()
 		files["lib/l.mk"] = "export Helper(): int {\n    return " + strconv.Itoa(10+i) + "\n}\n"
 		files["app/a.mk"] = "import lib\n\nexport G(): int {\n    return lib.Helper() * " + strconv.Itoa(2+i) + " + lib.Other()\n}\n"
-		cfgs = append(cfgs, Config{Root: writeTree(t, files), CacheDir: dir, Target: types.X86_64Windows, BuildID: id})
+		cfgs = append(cfgs, Config{Root: writeTree(t, files), CacheDir: dir, Target: types.X86_64Windows, BuildID: id, LazyStd: true})
 	}
 	for _, c := range cfgs {
 		clean(t, frontCheck(t, c))
@@ -278,6 +283,7 @@ func TestThreePrograms(t *testing.T) {
 // first target's check stored. A module whose files are the same in both
 // builds is not rewritten, so none of its files missed in the parse step.
 func TestTargetFree(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	win := Config{Root: writeTree(t, parseIndexTree()), CacheDir: dir, Target: types.X86_64Windows,
 		BuildID: source.HashString("test", "d789")}
@@ -320,10 +326,11 @@ func TestTargetFree(t *testing.T) {
 // TestParseErrorNotStored: a file with a parse diagnostic gets no
 // summary, and its module's other files keep theirs.
 func TestParseErrorNotStored(t *testing.T) {
+	t.Parallel()
 	files := parseIndexTree()
 	files["lib/bad.mk"] = "export Bad(: int {\n"
 	dir := t.TempDir()
-	cfg := Config{Root: writeTree(t, files), CacheDir: dir, Target: types.X86_64Windows, BuildID: source.HashString("test", "d789")}
+	cfg := Config{Root: writeTree(t, files), CacheDir: dir, Target: types.X86_64Windows, BuildID: source.HashString("test", "d789"), LazyStd: true}
 	s, r := checkSession(t, cfg)
 	if len(r.Report.Diags) == 0 {
 		t.Fatal("no parse diagnostic")
@@ -351,6 +358,7 @@ func TestParseErrorNotStored(t *testing.T) {
 // TestIndexRoundTrips: the index encoding decodes to itself, and a
 // truncated or foreign payload is refused (an empty index on read).
 func TestIndexRoundTrips(t *testing.T) {
+	t.Parallel()
 	x := &parseIndex{gen: 7, entries: map[source.Hash]parseEntry{
 		source.HashString("t", "a"): {gen: 7, enc: []byte("one")},
 		source.HashString("t", "b"): {gen: 6, enc: nil},
@@ -416,6 +424,7 @@ func ownIndexOnly(t *testing.T, s *Session, prefix, label string) {
 // directory's index holds its own files only, and after the first round no
 // check parses a std file.
 func TestTargetRotation(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	root := writeTree(t, parseIndexTree())
 	id := source.HashString("test", "d789")
@@ -445,6 +454,7 @@ func TestTargetRotation(t *testing.T) {
 // the parse step is done, so the encodings do not live through the later
 // stages, and a second check in the same session parses nothing.
 func TestIndexReleasedAfterParse(t *testing.T) {
+	t.Parallel()
 	cfg := Config{Root: writeTree(t, parseIndexTree()), CacheDir: t.TempDir(), Target: types.X86_64Windows, BuildID: source.HashString("test", "d789")}
 	s, r := checkSession(t, cfg)
 	clean(t, r)
@@ -469,6 +479,7 @@ func TestIndexReleasedAfterParse(t *testing.T) {
 // rewrite; the rewrite reads the index again, so the other process's entry
 // survives, beside this build's files at the new generation.
 func TestUpdateMergesAConcurrentRewrite(t *testing.T) {
+	t.Parallel()
 	cfg := Config{Root: writeTree(t, parseIndexTree()), CacheDir: t.TempDir(), Target: types.X86_64Windows, BuildID: source.HashString("test", "d789")}
 	s, r := checkSession(t, cfg)
 	clean(t, r)
@@ -507,6 +518,7 @@ func TestUpdateMergesAConcurrentRewrite(t *testing.T) {
 // under a file's key is not used: loadSummary compares the stored summary's
 // content hash with the file's.
 func TestSummaryCheckedAgainstContent(t *testing.T) {
+	t.Parallel()
 	files := parseIndexTree()
 	root := writeTree(t, files)
 	cfg := Config{Root: root, CacheDir: t.TempDir(), Target: types.X86_64Windows, BuildID: source.HashString("test", "d789")}
@@ -553,6 +565,7 @@ func TestSummaryCheckedAgainstContent(t *testing.T) {
 // cache parses no C import file after the first round (it fails if the
 // directory is hashed into the key for std modules only).
 func TestCImportRotation(t *testing.T) {
+	t.Parallel()
 	tools := needTools(t)
 	dir := t.TempDir()
 	root := writeTree(t, map[string]string{
@@ -592,9 +605,10 @@ func TestCImportRotation(t *testing.T) {
 // differs", and is replaced, so a plain check after it is clean and parses
 // nothing. Without the comparison, verify would drop it without a word.
 func TestVerifyReportsMisfiledSummary(t *testing.T) {
+	t.Parallel()
 	cfg := Config{Root: writeTree(t, map[string]string{"pkg.mk": manifest(nil),
 		"lib/l.mk": "export Helper(): int {\n    return 1\n}\n"}), CacheDir: t.TempDir(), Target: types.X86_64Windows,
-		BuildID: source.HashString("test", "d789")}
+		BuildID: source.HashString("test", "d789"), LazyStd: true}
 	s, r := checkSession(t, cfg)
 	clean(t, r)
 	lib := s.pkgB.byName["lib"]
@@ -633,6 +647,7 @@ func TestVerifyReportsMisfiledSummary(t *testing.T) {
 // v1/manifest, deferWrites active) still populates parse indexes so the very
 // first subsequent check parses zero files.
 func TestParseIndexPopulatedOnColdBuild(t *testing.T) {
+	t.Parallel()
 	tools := needTools(t)
 	dir := writeTree(t, incPkg("x + 1"))
 	cdir := t.TempDir()

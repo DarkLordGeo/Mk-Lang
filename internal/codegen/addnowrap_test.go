@@ -81,6 +81,7 @@ var nowrapWant = map[string]string{
 // its type's signedness, never both, and no with.overflow call; for every
 // target, dev and release, compiled by clang at -O2.
 func TestAddNoWrap(t *testing.T) {
+	t.Parallel()
 	both := regexp.MustCompile(`add (nuw nsw|nsw nuw) `)
 	for _, target := range types.Targets() {
 		for _, prof := range []types.Profile{types.Dev, types.Release} {
@@ -121,6 +122,7 @@ define internal void @h_pn(i64 %v) nounwind {
 // overflow), i64 from -1 to 5, and u64 from 2^63-2 to 2^63 (crossing the
 // signed boundary), at -O0 and -O2 on Windows and WSL Linux.
 func TestAddNoWrapRun(t *testing.T) {
+	t.Parallel()
 	body := pn(0, "@mk.main.CountI8(i64 -3, i64 2)") + pn(1, "@mk.main.CountU8(i64 0, i64 255)") +
 		pn(2, "@mk.main.CountI64(i64 -1, i64 5)") +
 		pn(3, "@mk.main.CountU64(i64 9223372036854775806, i64 -9223372036854775808)") +

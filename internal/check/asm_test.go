@@ -39,6 +39,7 @@ func asmCase(stmt string) string {
 }
 
 func TestAsmOperandTypes(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, stmt, want string }{
 		{"integers floats pointers", `asm("{a} {b} {p} {f}", inout(reg) a, in(reg_byte) b, in(reg) p, in(xmm_reg) f)`, ""},
 		{"bool in", `asm("{c}", in(reg_byte) c)`, ""},
@@ -60,6 +61,7 @@ func TestAsmOperandTypes(t *testing.T) {
 // TestE1104_MaskOutput: a bool or a simd.Mask is refused as an asm output
 // or inout (E1104); a Mask as an input is accepted.
 func TestE1104_MaskOutput(t *testing.T) {
+	t.Parallel()
 	simdCases(t, []bodyCase{
 		{"mask inout", "Ones(z: simd.Mask[u8, 16]): simd.Mask[u8, 16] {\n\tvar m := z\n\tunsafe \"r\" {\n\t\tasm(\"pcmpeqb {m}, {m}\", m: inout(xmm_reg) m)\n\t}\n\treturn m\n}\n", "E1104@6:45"},
 		{"mask in", "F(m: simd.Mask[u8, 16]) {\n\tunsafe \"r\" {\n\t\tasm(\"pmovmskb eax, {m}\", m: in(xmm_reg) m, out(\"eax\") _)\n\t}\n}\n", ""},
@@ -68,6 +70,7 @@ func TestE1104_MaskOutput(t *testing.T) {
 }
 
 func TestAsmGenericOperandE1104(t *testing.T) {
+	t.Parallel()
 	runBodyCases(t, []bodyCase{
 		{"type parameter", "F[T: Plain](x: T) {\n\tunsafe \"r\" {\n\t\tasm(\"{x}\", x: in(reg) x)\n\t}\n}\n", "E1104@3:25"},
 		{"pointer to T", "F[T](p: *T) {\n\tunsafe \"r\" {\n\t\tasm(\"{p}\", p: in(reg) p)\n\t}\n}\n", "E1104@3:25"},
@@ -76,6 +79,7 @@ func TestAsmGenericOperandE1104(t *testing.T) {
 }
 
 func TestAsmOutsideUnsafe(t *testing.T) {
+	t.Parallel()
 	runBodyCases(t, []bodyCase{
 		{"pause", "Pause() {\n\tasm(\"pause\", options(nomem, nostack, preserves_flags))\n}\n", "E1101@2:2"},
 		{"in unsafe", "Pause() {\n\tunsafe \"pause touches nothing\" {\n\t\tasm(\"pause\", options(nomem, nostack, preserves_flags))\n\t}\n}\n", ""},
@@ -83,6 +87,7 @@ func TestAsmOutsideUnsafe(t *testing.T) {
 }
 
 func TestClobberAbiOnlyC(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, stmt, want string }{
 		{"C", `asm("call {g}", g: sym G, clobber_abi("C"))`, ""},
 		{"sysv64", `asm("call {g}", g: sym G, clobber_abi("sysv64"))`, "E1104@12:41"},
@@ -94,6 +99,7 @@ func TestClobberAbiOnlyC(t *testing.T) {
 }
 
 func TestAsmOptions(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, stmt, want string }{
 		{"all known", `asm("lea {a}, [rip]", a: out(reg) a, options(pure, nomem, nostack, preserves_flags, att))`, ""},
 		{"unknown", `asm("nop", options(volatile))`, "E1104@12:22"},
@@ -112,6 +118,7 @@ func TestAsmOptions(t *testing.T) {
 }
 
 func TestAsmHoles(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, stmt, want string }{
 		{"label and local", `asm("add {a}, {x}", inout(reg) a, x: in(reg) p)`, ""},
 		{"braces", `asm("vaddps {a}{{k1}}, {a}", inout(reg) a)`, ""},
@@ -131,6 +138,7 @@ func TestAsmHoles(t *testing.T) {
 }
 
 func TestAsmSymAndConst(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, stmt, want string }{
 		{"function", `asm("call {g}", g: sym G)`, ""},
 		{"global", `asm("lea {a}, [rip + {v}]", a: out(reg) a, v: sym Global)`, ""},
@@ -161,6 +169,7 @@ func TestAsmSymAndConst(t *testing.T) {
 }
 
 func TestNakedBody(t *testing.T) {
+	t.Parallel()
 	runBodyCases(t, []bodyCase{
 		{"entry", "Main2() {\n}\n\nexport extern naked Entry() {\n\tunsafe \"the loader jumps here\" {\n\t\tasm(\"call {k}\\nhlt\", k: sym Main2)\n\t}\n}\n", ""},
 		{"options att raw", "naked Halt() {\n\tunsafe \"r\" {\n\t\tasm(\"hlt\", options(att, raw))\n\t}\n}\n", ""},
@@ -182,6 +191,7 @@ func TestNakedBody(t *testing.T) {
 }
 
 func TestAlignLayout(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, true)
 	b := w.add("m", opt{}, "align(64) struct Line {\n\tx: u8\n}\n\nalign(4096) struct Page {\n\texport entries: [512]u64\n}\n\nalign(2) struct Small {\n\tx: u64\n}\n\nstruct Holds {\n\tb: u8\n\tl: Line\n}\n")
 	b.wantClean(t)
@@ -211,6 +221,7 @@ func TestAlignLayout(t *testing.T) {
 }
 
 func TestSectionNeedsUnsafeModule(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, src, want string
 		unsafe          bool
@@ -244,6 +255,7 @@ func TestSectionNeedsUnsafeModule(t *testing.T) {
 }
 
 func TestExternVarAccess(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, src, want string
 		unsafe          bool
@@ -266,6 +278,7 @@ func TestExternVarAccess(t *testing.T) {
 
 // An extern var's type is plain (E0701 with bound Plain).
 func TestExternVarPlain(t *testing.T) {
+	t.Parallel()
 	checkBodyIn(t, newWorld(t, true), opt{unsafe: true}, "", "extern var A: [16]u64\n\nextern var B: *u8\n")
 	b := checkBodyIn(t, newWorld(t, true), opt{unsafe: true}, "E0701@1:15", "extern var R: &u8\n")
 	if d := b.w.items.Get(b.item("R")).Decl.(*types.GlobalDecl); !d.Extern {
@@ -281,6 +294,7 @@ func TestExternVarPlain(t *testing.T) {
 // as `Ticks = 0` is in its own module; it was also E0301 (not a place),
 // the one a report showed.
 func TestExternVarOtherModule(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, src, want string }{
 		{"address", "import k\n\nEnd(): *u64 {\n\tunsafe \"r\" {\n\t\treturn &k.Ticks\n\t}\n}\n", ""},
 		{"write through the address", "import k\n\nReset() {\n\tunsafe \"r\" {\n\t\t*(&k.Ticks) = 0\n\t}\n}\n", ""},

@@ -25,6 +25,7 @@ import (
 )
 
 func TestStaticE0604WinsAndDropsItsE0605(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	text, err := readText(filepath.Join(root, "internal", "corpus", "testdata", "r5", "r5b.mk"))
 	if err != nil {

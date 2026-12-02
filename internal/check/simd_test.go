@@ -51,6 +51,7 @@ func simdCases(t *testing.T, cases []bodyCase) {
 // TestVecFileInstalled: std/simd/vec.mk, when present, is this
 // testdata file byte for byte.
 func TestVecFileInstalled(t *testing.T) {
+	t.Parallel()
 	inst, err := os.ReadFile("../../std/simd/vec.mk")
 	if errors.Is(err, fs.ErrNotExist) {
 		t.Skip("std/simd/vec.mk is not installed yet")
@@ -67,6 +68,7 @@ func TestVecFileInstalled(t *testing.T) {
 // f64; bool, char, a struct and a reference are no lanes (E0701);
 // an impl of Lane is E0704 reason computed.
 func TestLaneComputed(t *testing.T) {
+	t.Parallel()
 	var ok string
 	for _, l := range []string{"i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "int", "uint", "f32", "f64"} {
 		ok += "\tvar v" + l + ": simd.Vec[" + l + ", 4]\n\tvar m" + l + ": simd.Mask[" + l + ", 4]\n"
@@ -131,6 +133,7 @@ func TestLaneCountRequires(t *testing.T) {
 // every lane type and every lane count of the rule; Mask[T, N] has Vec[T,
 // N]'s size and alignment.
 func TestVecLayoutTable(t *testing.T) {
+	t.Parallel()
 	w := simdWorld(t)
 	vec, mask := w.mods["std.simd"].item("Vec"), w.mods["std.simd"].item("Mask")
 	lanes := map[types.TypeID]uint64{types.I8: 1, types.I16: 2, types.I32: 4, types.I64: 8, types.U8: 1, types.U16: 2,
@@ -151,6 +154,7 @@ func TestVecLayoutTable(t *testing.T) {
 // TestVecKinds: Vec and Mask are Plain, Freeze, Send and Share, and
 // neither carriers nor views.
 func TestVecKinds(t *testing.T) {
+	t.Parallel()
 	w := simdWorld(t)
 	vec, mask := w.mods["std.simd"].item("Vec"), w.mods["std.simd"].item("Mask")
 	args := []types.GenericArg{types.TypeArg(types.F32), types.ConstGenericArg(types.ConstArg{Kind: types.CAValue, Value: w.c.intConst(8)})}
@@ -167,6 +171,7 @@ func TestVecKinds(t *testing.T) {
 // each accepted operator is recorded as a call of its std.simd intrinsic,
 // and each refused one is E0308 (with its mapping) or E0301.
 func TestOperatorTable(t *testing.T) {
+	t.Parallel()
 	pre := "F(a: simd.Vec[i32, 4], b: simd.Vec[i32, 4], f: simd.Vec[f32, 4], g: simd.Vec[f32, 4], k: u8) {\n"
 	simdCases(t, []bodyCase{
 		{"integer wrapping, bitwise, shifts, compares", pre + "\tc := a +% b -% a *% b\n\td := (c & b) | (c ^ ~a)\n\te := d << k >> 2\n\tm := e == a\n\tn := e != a\n\to := e < a\n\tp := e <= a\n\tq := e > a\n\tr := e >= a\n}\n", ""},
@@ -216,6 +221,7 @@ func TestOperatorTable(t *testing.T) {
 // TestMaskOperators: a Mask takes & | ^ and !; arithmetic and && on a
 // mask are E0308; a mask as a condition is E0301.
 func TestMaskOperators(t *testing.T) {
+	t.Parallel()
 	pre := "F(m: simd.Mask[f64, 2], n: simd.Mask[f64, 2]) {\n"
 	simdCases(t, []bodyCase{
 		{"bitwise and not", pre + "\tc := (m & n) | (m ^ !n)\n}\n", ""},
@@ -291,6 +297,7 @@ func TestLaneClasses(t *testing.T) {
 // extern is E1107 at it; a raw pointer to a Vec, and a Vec in a plain Mk
 // function, are accepted.
 func TestVecInExternE1107(t *testing.T) {
+	t.Parallel()
 	simdCases(t, []bodyCase{
 		{"export extern parameter", "export extern Total(v: simd.Vec[f32, 4]): f32 {\n\treturn 0.0\n}\n", "E1107@3:21"},
 		{"bodiless extern result", "extern Make(): simd.Mask[u8, 16]\n", "E1107@3:16"},
@@ -306,6 +313,7 @@ func TestVecInExternE1107(t *testing.T) {
 // at the index, judged by check over the literal; the
 // indices in range check clean and are recorded as one const.
 func TestShuffleIndexE0706(t *testing.T) {
+	t.Parallel()
 	pre := "import std.simd\n\nF(a: simd.Vec[u32, 4]): simd.Vec[u32, 4] {\n"
 	for _, tc := range []struct{ name, idx, want string }{
 		{"in range", "[0, 7, 2, 4]", ""},
@@ -313,6 +321,7 @@ func TestShuffleIndexE0706(t *testing.T) {
 		{"negative", "[0, -1, 2, 3]", "main.mk:4:26: E0706"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			out, code := mkOverlay(t, pre+"\treturn a.Shuffle(a, "+tc.idx+")\n}\n", "check")
 			if tc.want == "" {
 				if code != 0 {
@@ -332,6 +341,7 @@ func TestShuffleIndexE0706(t *testing.T) {
 // `no-body`, an impl method's E1106 `impl`; the closure is the signature's
 // CPU, sorted.
 func TestCpuClause(t *testing.T) {
+	t.Parallel()
 	simdCases(t, []bodyCase{
 		{"known names", "F(x: int): int cpu \"avx2, fma\" {\n\treturn x\n}\n", ""},
 		{"a level name", "F(x: int): int cpu \"x86-64-v3\" {\n\treturn x\n}\n", ""},
@@ -359,6 +369,7 @@ func TestCpuClause(t *testing.T) {
 // clause) lacks is E1101 outside unsafe; inside unsafe, from a function
 // with the features, or below the baseline, it is accepted.
 func TestCpuCallNeedsUnsafe(t *testing.T) {
+	t.Parallel()
 	pre := "Double8(v: simd.Vec[f32, 8]): simd.Vec[f32, 8] cpu \"avx2\" {\n\treturn v + v\n}\n\n"
 	simdCases(t, []bodyCase{
 		{"call", pre + "Call(v: simd.Vec[f32, 8]): simd.Vec[f32, 8] {\n\treturn Double8(v)\n}\n", "E1101@8:9"},
@@ -374,12 +385,14 @@ func TestCpuCallNeedsUnsafe(t *testing.T) {
 // rounding methods sse4.1 (E1106 `needs`; the hosted baseline holds
 // sse4.1); CpuFeatures.Of and Has take names of the table (E1106).
 func TestFeatureNeeds(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, src, want string }{
 		{"Fma at the baseline", "F(a: simd.Vec[f32, 4]): simd.Vec[f32, 4] {\n\treturn a.Fma(a, a)\n}\n", "main.mk:4:11: E1106"},
 		{"Fma with fma", "F(a: simd.Vec[f32, 4]): simd.Vec[f32, 4] cpu \"fma\" {\n\treturn a.Fma(a, a)\n}\n", ""},
 		{"Floor at the hosted baseline", "F(a: simd.Vec[f32, 4]): simd.Vec[f32, 4] {\n\treturn a.Floor()\n}\n", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			out, code := mkOverlay(t, "import std.simd\n\n"+tc.src, "check")
 			if tc.want == "" && code != 0 || tc.want != "" && (code == 0 || !strings.Contains(out, tc.want)) {
 				t.Fatalf("want %q, got exit %d:\n%s", tc.want, code, out)
@@ -399,6 +412,7 @@ func TestFeatureNeeds(t *testing.T) {
 // struct); inside unsafe, in a module unsafe_modules lists, a register
 // read and a load check clean.
 func TestMmio(t *testing.T) {
+	t.Parallel()
 	mmio, err := os.ReadFile("../../std/mmio/mmio.mk")
 	if err != nil {
 		t.Fatal(err)
@@ -425,6 +439,7 @@ func TestMmio(t *testing.T) {
 // operator's intrinsic; rejected ones are E0308 naming the compound
 // operator.
 func TestCompoundAssign(t *testing.T) {
+	t.Parallel()
 	pre := "F(a: simd.Vec[i32, 4], f: simd.Vec[f32, 4], m: simd.Mask[i32, 4], k: u8) {\n\tvar x := a\n\tvar y := f\n\tvar z := m\n"
 	simdCases(t, []bodyCase{
 		{"integer wrapping, bitwise, shifts", pre + "\tx +%= a\n\tx -%= a\n\tx *%= a\n\tx &= a\n\tx |= a\n\tx ^= a\n\tx <<= k\n\tx >>= 1\n}\n", ""},

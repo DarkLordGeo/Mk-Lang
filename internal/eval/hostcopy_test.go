@@ -18,6 +18,7 @@ import (
 // Machine.Arena() into its result with Copy: the copied pointer is the
 // arena's (its tag survives), and the copy is charged.
 func TestHost_CopyKeepsPointerTag(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	rec, _ := w.arenaWorld()
 	ref := w.tab.Ref(rec)
@@ -62,6 +63,7 @@ func TestHost_CopyKeepsPointerTag(t *testing.T) {
 // TestHost_SetUint: G(): u8 { return gen.Seven() }, where the host writes
 // 0x107 with SetUint: the value is truncated to the type's width.
 func TestHost_SetUint(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	u8 := w.tab.IntType(8, false)
 	seven := w.hostFn("Seven", u8)

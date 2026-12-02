@@ -75,6 +75,7 @@ func r1Bodies(w *world) (intFree, mainRelease, mainHas types.ItemID) {
 // runs it with both arguments (y becomes 7), HasFree is true, and each
 // lookup's ReadImpl is in the read set.
 func TestEvalReleaseCallsImplFree(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	intFree, mainRelease, mainHas := r1Bodies(w)
 	p := &freeProgram{world: w, impls: map[types.TypeID]types.FnRef{types.Int: {Item: intFree}}}
@@ -100,6 +101,7 @@ func TestEvalReleaseCallsImplFree(t *testing.T) {
 // HasFree is false, and ReadNoImpl is recorded, so adding the impl
 // invalidates a cached evaluation.
 func TestEvalReleaseForgets(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	_, mainRelease, mainHas := r1Bodies(w)
 	p := &freeProgram{world: w, impls: map[types.TypeID]types.FnRef{}}
@@ -121,6 +123,7 @@ func TestEvalReleaseForgets(t *testing.T) {
 // Release or HasFree call an internal error naming the missing
 // std.core.Free, never a silent drop.
 func TestEvalWithoutFreeImplsICE(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	_, mainRelease, mainHas := r1Bodies(w)
 	e := w.evaluator(0)
@@ -152,6 +155,7 @@ func (p *readsProgram) Body(fn types.ItemID, args []types.GenericArg) Body {
 // shared, so a ReadNoImpl of std.core.Free behind a folded HasFree reaches the
 // cache.
 func TestIncEvalBodyReads(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	callee := w.fn("main", "Callee", types.Int)
 	c := &seq{bb: w.body(callee, types.Int)}

@@ -82,6 +82,7 @@ func trapUnitOf(e *testEnv) *Unit {
 }
 
 func TestTrapForm_NeverCall(t *testing.T) {
+	t.Parallel()
 	const trap = "call void @llvm.ubsantrap(i8 127) nomerge"
 	const pf = "call void @llvm.prefetch.p0(ptr @mk.main.Fail, i32 0, i32 0, i32 1)"
 	for _, c := range []struct {

@@ -15,6 +15,7 @@ import (
 )
 
 func TestBrowseStd(t *testing.T) {
+	t.Parallel()
 	std, err := filepath.Abs(filepath.Join("..", "..", "std"))
 	if err != nil {
 		t.Fatal(err)

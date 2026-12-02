@@ -696,6 +696,7 @@ func TestStdLog_CutMatchesModel(t *testing.T) {
 // TestStdLog_StdlogFinishModel pins the model itself at its edges, so the
 // differential test cannot pass on a model that drifted with the code.
 func TestStdLog_StdlogFinishModel(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		rec  string
 		want string
@@ -817,6 +818,7 @@ func stdLogCookbookBlock(t *testing.T) string {
 
 // TestStdLog_NoUnsafe: std/log holds no unsafe.
 func TestStdLog_NoUnsafe(t *testing.T) {
+	t.Parallel()
 	for _, f := range mkFiles(t, "log") {
 		for i, l := range strings.Split(f.text, "\n") {
 			if strings.Contains(l, "unsafe") && !strings.HasPrefix(strings.TrimSpace(l), "//") {

@@ -21,6 +21,7 @@ import (
 )
 
 func TestSummaryPickAndCallerReconstruction(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	ri := refI32(k)
 	s := k.fn("Pick", []types.Param{k.param("a", ri), k.param("b", ri), k.param("first", types.Bool)}, ri, types.EmptyErrors)
@@ -76,6 +77,7 @@ func TestSummaryPickAndCallerReconstruction(t *testing.T) {
 }
 
 func TestSummarySetWritePathAndCallerLifetime(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	ri := refI32(k)
 	mri := k.tab.Mut(ri)
@@ -126,6 +128,7 @@ func TestSummarySetWritePathAndCallerLifetime(t *testing.T) {
 }
 
 func TestSummaryDictionaryWideArityAndPathBudget(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	ri := refI32(k)
 	// 70 parameters (>64) test multi-word OriginBits round-trip and projection.
@@ -160,6 +163,7 @@ func TestSummaryDictionaryWideArityAndPathBudget(t *testing.T) {
 }
 
 func TestSummaryLocalEscapePreservedAndMustEndGrounded(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	ri := refI32(k)
 	// Returning a local stack reference keeps OriginIDLocal and triggers E0603.
@@ -207,6 +211,7 @@ func TestSummaryLocalEscapePreservedAndMustEndGrounded(t *testing.T) {
 }
 
 func TestBoundaryCoversFnType(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	ri := refI32(k)
 	sig := k.fn("Helper", []types.Param{k.param("a", ri), k.param("b", ri)}, ri, types.EmptyErrors)
@@ -232,6 +237,7 @@ func TestBoundaryCoversFnType(t *testing.T) {
 }
 
 func TestSummaryRawViewGlobalAndSelfReachInference(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	ri := refI32(k)
 	mtxOpt := k.tab.Named(k.known.Mutex, []types.GenericArg{types.TypeArg(k.tab.Optional(ri))})

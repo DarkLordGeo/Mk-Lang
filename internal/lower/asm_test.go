@@ -21,6 +21,7 @@ import (
 // text, inout reads then writes its place, "_" writes nothing, a sym names
 // its item, and the options and ABI are the Asm's.
 func TestAsmLowers(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, true)
 	b := w.add("m", opt{unsafe: true}, `const Shift: int = 3
 
@@ -64,6 +65,7 @@ Ops(x: u64): u64 {
 // statement before unreachable, and nothing after it is lowered; a function
 // with a result needs no return after it.
 func TestNoreturnEndsBlock(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, true)
 	b := w.add("m", opt{unsafe: true}, `Halt(code: u32): int {
 	unsafe "test" {
@@ -81,6 +83,7 @@ func TestNoreturnEndsBlock(t *testing.T) {
 // TestRawTemplateVerbatim: with options(raw) the template is the
 // literal as written: no hole is read and no brace is rewritten.
 func TestRawTemplateVerbatim(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, true)
 	b := w.add("m", opt{unsafe: true}, `Raw() {
 	unsafe "test" {
@@ -99,6 +102,7 @@ func TestRawTemplateVerbatim(t *testing.T) {
 // noreturn) and unreachable, with no local beyond the parameters and no
 // entry check.
 func TestNakedBodyIsAsmAndUnreachable(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, true)
 	b := w.add("m", opt{unsafe: true}, `Handler() {
 }
@@ -125,6 +129,7 @@ naked Stub(a: u64, b: u64): u64 {
 // reference retyped as *T, and a read goes through *(&name); the extern var
 // itself is no unit.
 func TestExternVarAddress(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, true)
 	b := w.add("m", opt{unsafe: true}, `extern var End: u8
 

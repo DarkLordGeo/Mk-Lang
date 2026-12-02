@@ -313,6 +313,7 @@ const text3BenchDir = "../tests/bench-lanes/std-text3/bounds"
 // TestSTDTEXT_MixedShare: the row's mixed text has 5 of 16 scalars
 // outside ASCII (k = 11 to 15 of x % 16), and the row says so.
 func TestSTDTEXT_MixedShare(t *testing.T) {
+	t.Parallel()
 	s := text3Mixed(1<<20, 1)
 	var all, wide int
 	for _, c := range s {
@@ -354,6 +355,7 @@ var text3PerPass = map[string]float64{
 // the text's length times reps, and a publish size whose kernel runs at
 // least 1.2 s at the fastest measured speed.
 func TestSTDTEXT_BenchRowSizes(t *testing.T) {
+	t.Parallel()
 	raw, err := os.ReadFile(filepath.Join(text3BenchDir, "bench.json"))
 	if err != nil {
 		t.Fatal(err)

@@ -17,6 +17,7 @@ import (
 // diagnostic, never stage 4's ICE "types.Table.Get: unknown type 0"
 // (check stage4.go method read the type before testing NoType).
 func TestStage4UnknownMethodResultNoICE(t *testing.T) {
+	t.Parallel()
 	dir := writeTree(t, map[string]string{
 		"pkg.mk": libManifest(),
 		"g/g.mk": "export Make(g: mut Gen) {\n    g.Emit(quote {\n        export Helper(): int {\n            return 1\n        }\n    })\n}\n",
@@ -35,6 +36,7 @@ func TestStage4UnknownMethodResultNoICE(t *testing.T) {
 // clause's own E0204 and no E0000 of the walk ("iface: no body for
 // a.Ld#requires0, which a hash requires").
 func TestFailedContractIsWalkLeaf(t *testing.T) {
+	t.Parallel()
 	dir := writeTree(t, map[string]string{
 		"pkg.mk": libManifest(),
 		"a/a.mk": "import std.atomic\n\nLd(a: &atomic.Atomic[i64], const o: atomic.Order): i64\n    requires o.v != 2 && o.v != 3 {\n    return a.Load(o)\n}\n\n" +

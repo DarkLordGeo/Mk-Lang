@@ -23,6 +23,7 @@ import (
 // verdict-ok block whose body the harness's fakes broke (PageSize, E0203 on
 // a TargetInfo with no fields) left TestCorpusLowersAndValidates green.
 func TestHarnessCountsRejectedBodies(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, true)
 	b := w.add("m", opt{}, "Ok(): int {\n\treturn 1\n}\nBad(): int {\n\treturn true\n}\n")
 	bodies, ices, rejected := lowerUnitsJudged(w, b, false)
@@ -46,6 +47,7 @@ func TestHarnessCountsRejectedBodies(t *testing.T) {
 // RvConstRef of std.core.Target (the driver's synthesized item), and
 // validates. It fails if either fake loses what PageSize needs.
 func TestTargetFieldLowers(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, "PointerBytes(): int {\n\treturn Target.pointer_bytes\n}\nIsArch(): bool {\n\treturn Target.arch == Arch.A\n}\n")
 	for _, k := range []string{"PointerBytes", "IsArch"} {
 		f := l.print(k)
@@ -64,6 +66,7 @@ func TestTargetFieldLowers(t *testing.T) {
 // type silently; check reports E0308 there, so the seed stops before
 // stage 6 and this test calls facts directly.
 func TestFactsOfPoisonIsCheckGap(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, true)
 	b := w.add("m", opt{}, "F(): int {\n\treturn 1\n}\n")
 	b.wantClean(t)
@@ -87,6 +90,7 @@ func TestFactsOfPoisonIsCheckGap(t *testing.T) {
 // with no diagnostic is the tagged check-gap ICE at the parameter, reported
 // as E0000 with a position, never a panic.
 func TestPoisonParamIsCheckGap(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, true)
 	b := w.add("m", opt{}, "F(x: int): int {\n\treturn x\n}\n")
 	b.wantClean(t)

@@ -67,6 +67,7 @@ func makeCallCxEnv(t *testing.T, inlineHeap bool, allocHeap bool) (*kit, types.T
 }
 
 func TestBundledCtx_MutHeapAndRootsTwice(t *testing.T) {
+	t.Parallel()
 	for _, allocHeap := range []bool{false, true} {
 		k, cx, gcHeap, roots, _, lref := makeCallCxEnv(t, false, allocHeap)
 		rRoots := k.tab.Ref(roots)
@@ -110,6 +111,7 @@ func TestBundledCtx_MutHeapAndRootsTwice(t *testing.T) {
 }
 
 func TestBundledCtx_InlineHeapAndRootsTwice(t *testing.T) {
+	t.Parallel()
 	k, cx, gcHeap, roots, _, lref := makeCallCxEnv(t, true, false)
 	rRoots := k.tab.Ref(roots)
 	mHeap := k.tab.Mut(gcHeap)
@@ -150,6 +152,7 @@ func TestBundledCtx_InlineHeapAndRootsTwice(t *testing.T) {
 }
 
 func TestBundledCtx_StoreIntoHeapDoesNotPoisonRealm(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	i32 := types.I32
 	k.structItem(k.main, "Extra", 0, false, false, field("x", i32))
@@ -215,6 +218,7 @@ func TestBundledCtx_StoreIntoHeapDoesNotPoisonRealm(t *testing.T) {
 }
 
 func TestBundledCtx_LocalSplitBehindSourceTwice(t *testing.T) {
+	t.Parallel()
 	k, cx, gcHeap, roots, realm, lref := makeCallCxEnv(t, true, false)
 	rRoots := k.tab.Ref(roots)
 	rRealm := k.tab.Ref(realm)
@@ -265,6 +269,7 @@ func TestBundledCtx_LocalSplitBehindSourceTwice(t *testing.T) {
 }
 
 func TestBundledCtx_SoundnessNegatives(t *testing.T) {
+	t.Parallel()
 	t.Run("AliasCx store into a leaks to reading b", func(t *testing.T) {
 		k := newKit(t)
 		ri := k.tab.Ref(types.I32)

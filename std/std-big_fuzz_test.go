@@ -16,9 +16,7 @@ package std
 import (
 	"fmt"
 	"math/big"
-	"os"
 	"strings"
-	"sync"
 	"testing"
 	"unicode/utf8"
 )
@@ -87,20 +85,17 @@ func FuzzBig_Parse(f *testing.F) {
 	f.Add([]byte("123456"), int16(10), int32(5))
 	f.Add([]byte("1"), int16(37), int32(5))
 	f.Add([]byte("1"), int16(-1), int32(-5))
-	dir, err := os.MkdirTemp("", "mk-big-fuzz")
-	if err != nil {
-		f.Fatal(err)
-	}
-	f.Cleanup(func() { os.RemoveAll(dir) })
-	var once sync.Once
-	var exe string
 	f.Fuzz(func(t *testing.T, data []byte, base int16, max int32) {
-		once.Do(func() {
+		exe := fuzzCachedExe(t, "BIG", func(tb testing.TB) (string, string, string) {
+			dir, err := packageTempDir("mk-big-fuzz")
+			if err != nil {
+				tb.Fatal(err)
+			}
 			e, out, status := bigBuildIn(t, dir, bigDriver, "--release")
 			if status != 0 {
-				t.Fatalf("mk build: exit %d\n%s", status, out)
+				return "", "", fmt.Sprintf("mk build: exit %d\n%s", status, out)
 			}
-			exe = e
+			return e, "", ""
 		})
 		if exe == "" {
 			t.Skip("the driver did not build")

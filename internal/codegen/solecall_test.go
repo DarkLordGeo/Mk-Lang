@@ -51,6 +51,7 @@ func soleCallUnit(e *testEnv) *Unit {
 // writes Inner's result straight into Outer's own sret: at -O2 Outer has no
 // memcpy and no alloca left.
 func TestSretWritable(t *testing.T) {
+	t.Parallel()
 	e := newTestEnv()
 	u := cCallable(soleCallUnit(e)) // C's sret (internalabi_test.go)
 	// Dev: no alwaysinline mark (TestSoleCallInlines), so the call
@@ -82,6 +83,7 @@ func TestSretWritable(t *testing.T) {
 // site in the unit) carries alwaysinline; the two calls of Shared and every
 // dev call carry none; and a call in a function to itself never does.
 func TestSoleCallInlines(t *testing.T) {
+	t.Parallel()
 	e := newTestEnv()
 	u := soleCallUnit(e)
 	rel := emit(t, e, u, types.X86_64Linux, types.Release)
@@ -148,6 +150,7 @@ func TestSoleCallInlines(t *testing.T) {
 // LLVM cannot turn its loop into a call of the C name it defines; a
 // function elsewhere carries none.
 func TestLibcNoBuiltins(t *testing.T) {
+	t.Parallel()
 	e := newTestEnv()
 	lib := e.itemIn("std.libc", types.ItemKey("std.libc", "Len"), "Len", types.KindFunc,
 		&types.FuncDecl{Sig: types.Signature{Name: e.in.Intern("Len"), Result: types.Int,
@@ -172,6 +175,7 @@ func TestLibcNoBuiltins(t *testing.T) {
 // one flag of the operand type's signedness, no overflow intrinsic, on
 // every target, and clang accepts the module.
 func TestSubMulNoWrap(t *testing.T) {
+	t.Parallel()
 	for _, target := range types.Targets() {
 		t.Run(target.Name, func(t *testing.T) {
 			e := newTestEnv()
@@ -208,6 +212,7 @@ func TestSubMulNoWrap(t *testing.T) {
 // its caller lacks (an alwaysinline call skips LLVM's own check), and keeps
 // general-regs-only's negative features equal.
 func TestSoleCallFeatures(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		callee, caller string
 		ok             bool
@@ -232,6 +237,7 @@ func TestSoleCallFeatures(t *testing.T) {
 // import the small caller there: the hash-sip13-short row,
 // tests/bench-lanes/std-hashmod/sip13-short).
 func TestSoleCallKeepsImportedCallerSmall(t *testing.T) {
+	t.Parallel()
 	e := newTestEnv()
 	in := e.fn("Leaf", []types.TypeID{types.I64}, types.I64, 0)
 	l := e.body(in)
@@ -295,6 +301,7 @@ func TestSoleCallKeepsImportedCallerSmall(t *testing.T) {
 // imports Disp whatever its size, so its call of Short is marked although
 // another pack calls Disp; its call of Long is not.
 func TestCrossSoleDispatcherIntoLoop(t *testing.T) {
+	t.Parallel()
 	e := newTestEnv()
 	short, sh := soleLeaf(e, "Short", smallOps+8, false)
 	long, lo := soleLeaf(e, "Long", 1, true)
@@ -421,6 +428,7 @@ func soleCaller(e *testEnv, name string, callee types.ItemID, loop bool, extra i
 // the thin Step, but Step then carries Advance's loop and stays a call in
 // Main's loop: the nbody shape the thin-caller condition exists for.
 func TestWrapperOfLoopStaysOutOfLoop(t *testing.T) {
+	t.Parallel()
 	e := newTestEnv()
 	adv, a := soleLeaf(e, "Advance", 1, true)
 	s := soleCaller(e, "Step", adv, false, 0)
@@ -440,6 +448,7 @@ func TestWrapperOfLoopStaysOutOfLoop(t *testing.T) {
 // effect's: Outer -> Mid -> Big2 -> Big3, with Big2 and Big3 each over
 // half the cap, marks only Big2's call of Big3.
 func TestSoleCallSizeCap(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		ops  int
 		want bool
@@ -475,6 +484,7 @@ func TestSoleCallSizeCap(t *testing.T) {
 // conditions, alone, keeps the one call unmarked; the same unit without it
 // marks the call.
 func TestSoleCallExclusions(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name       string
 		loopCallee bool
@@ -522,6 +532,7 @@ func TestSoleCallExclusions(t *testing.T) {
 // looping callee, and a callee taking a large mutable state reference stay out
 // of line.
 func TestSoleCallFlatLoopGuards(t *testing.T) {
+	t.Parallel()
 	t.Run("conditional-branch-in-loop", func(t *testing.T) {
 		e := newTestEnv()
 		leaf, l := soleLeaf(e, "Leaf", smallOps, true)

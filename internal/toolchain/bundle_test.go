@@ -146,6 +146,7 @@ func TestIdentityNamesTheRule(t *testing.T) {
 // among the executable's components is resolved, so the bundle rule looks
 // beside the real file.
 func TestRealPathResolvesLinks(t *testing.T) {
+	t.Parallel()
 	exe, _ := bundleTree(t, runtime.GOOS, NameClang, NameLLD)
 	root := filepath.Dir(filepath.Dir(exe))
 	want := RealPath(exe)
@@ -204,6 +205,7 @@ func flavourTools(t *testing.T, tl *Tools) *Tools {
 // one lld-link or ld.lld writes, for each smoke variant (plain, O3, the
 // ThinLTO route), and the flavour command lines carry -flavor.
 func TestLLDFlavoursMatchNamedTools(t *testing.T) {
+	t.Parallel()
 	tl := realTools(t)
 	flav := flavourTools(t, tl)
 	for _, c := range []struct{ triple, file string }{
@@ -241,6 +243,7 @@ func TestLLDFlavoursMatchNamedTools(t *testing.T) {
 // PDB names the linker that ran, so it is not byte-identical), and the ELF
 // stub library gives the same bytes under the flavour as under ld.lld.
 func TestLLDFlavourDebugAndStub(t *testing.T) {
+	t.Parallel()
 	tl := realTools(t)
 	flav := flavourTools(t, tl)
 	ctx := context.Background()
@@ -320,6 +323,7 @@ func TestLLDFlavourDebugAndStub(t *testing.T) {
 // /lib` (or `lld-link /lib`), and the import library is byte for byte
 // llvm-lib's, for std's kernel32.def and for a package's list.
 func TestImportLibByLinker(t *testing.T) {
+	t.Parallel()
 	tl := realTools(t)
 	if tl.LLVMLib == "" {
 		t.Skipf("SKIP: %s has no llvm-lib to compare with", tl.Dir)
@@ -367,6 +371,7 @@ func TestImportLibByLinker(t *testing.T) {
 // TestInstallAdvice: the advice names MinMajor and MaxTestedMajor (no
 // literal range) and the bundle.
 func TestInstallAdvice(t *testing.T) {
+	t.Parallel()
 	want := fmt.Sprintf("install LLVM %d or newer (tested on %d) with clang and lld, and put its bin directory on PATH, "+
 		"or install the Mk toolchain bundle, which carries its own LLVM", MinMajor, MaxTestedMajor)
 	if InstallAdvice != want {
@@ -383,6 +388,7 @@ func TestInstallAdvice(t *testing.T) {
 // to the default locations, and a too-old clang in a directory that is not a
 // bundle never stops discovery.
 func TestDiscoverStrayBundle(t *testing.T) {
+	t.Parallel()
 	type layout struct {
 		exeDir  string   // the executable's directory under the root
 		release bool     // RELEASE.txt in the root

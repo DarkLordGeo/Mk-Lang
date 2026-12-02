@@ -306,10 +306,11 @@ func TestCompileTimeForwardedPrint(t *testing.T) {
 // Logger formats each line into a Writer over a WritePortMut, whose Writer
 // method and entries take one.
 func TestCompileTimeLoggerRefused(t *testing.T) {
+	t.Parallel()
 	src := "import std.log\nimport std.text\n" + ctPrintFns +
 		"const CS8: u64 = S8()\n\nexport Main(sys: &System): WriteError!void {\n    try sys.Print(\"{CS8}\\n\", (CS8))\n}\n"
 	dir := writeTree(t, map[string]string{"main.mk": src})
-	s, err := NewSession(Config{Root: filepath.Join(dir, "main.mk"), Target: types.X86_64Windows, Profile: types.Dev, Tools: needTools(t), CacheDir: t.TempDir()})
+	s, err := NewSession(Config{Root: filepath.Join(dir, "main.mk"), Target: types.X86_64Windows, Profile: types.Dev, Tools: needTools(t)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -367,7 +368,7 @@ export Main(sys: &System): WriteError!void {
 }
 `,
 	})
-	s, err := NewSession(Config{Root: root, Profile: types.Dev, Tools: tools, CacheDir: t.TempDir()})
+	s, err := NewSession(Config{Root: root, Profile: types.Dev, Tools: tools})
 	if err != nil {
 		t.Fatal(err)
 	}

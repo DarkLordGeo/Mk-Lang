@@ -257,6 +257,7 @@ func simdModule(t *testing.T, target types.Target) (string, map[string]bool) {
 }
 
 func TestEveryIntrinsicCompiles(t *testing.T) {
+	t.Parallel()
 	for _, target := range []types.Target{types.X86_64Windows, types.X86_64Linux} {
 		t.Run(target.Name, func(t *testing.T) {
 			ll, _ := simdModule(t, target)
@@ -277,6 +278,7 @@ func TestEveryIntrinsicCompiles(t *testing.T) {
 // align of its lane (never the vector's natural alignment), and no alloca
 // or global has a vector type.
 func TestVectorIRMemoryForm(t *testing.T) {
+	t.Parallel()
 	ll, _ := simdModule(t, types.X86_64Windows)
 	mem := regexp.MustCompile(`(load|store) <(\d+) x (i\d+|float|double)>.*, align (\d+)`)
 	seen := 0
@@ -302,6 +304,7 @@ func TestVectorIRMemoryForm(t *testing.T) {
 // TestNoFastMathFlags: no instruction of the vector lowering carries a
 // fast-math flag, so evaluator, dev and release agree.
 func TestNoFastMathFlags(t *testing.T) {
+	t.Parallel()
 	ll, _ := simdModule(t, types.X86_64Windows)
 	flag := regexp.MustCompile(`= (fadd|fsub|fmul|fdiv|fneg|fcmp|call)( [a-z]+)*? (fast|nnan|ninf|nsz|arcp|contract|afn|reassoc)\b`)
 	for _, line := range strings.Split(ll, "\n") {
@@ -315,6 +318,7 @@ func TestNoFastMathFlags(t *testing.T) {
 // std/simd/vec.mk is called by simdModule's bodies (so emitted and compiled
 // above), and none of those calls is a key vec.mk does not declare.
 func TestEveryDeclaredIntrinsicLowered(t *testing.T) {
+	t.Parallel()
 	f, err := os.Open(filepath.Join("..", "..", "std", "simd", "vec.mk"))
 	if err != nil {
 		t.Skipf("std/simd/vec.mk: %v", err)
@@ -362,6 +366,7 @@ func TestEveryDeclaredIntrinsicLowered(t *testing.T) {
 // cpu set gets "target-features" with the LLVM spellings of its closure,
 // sorted; a function without one gets none.
 func TestTargetFeaturesAttribute(t *testing.T) {
+	t.Parallel()
 	e := newTestEnv()
 	fast := e.fn("Fast", []types.TypeID{types.Int}, types.Int, 0)
 	set, _ := types.CPUClosure(types.ArchX64, []string{"avx2", "bmi2"})
@@ -387,6 +392,7 @@ func TestTargetFeaturesAttribute(t *testing.T) {
 // exactly T's type with align AlignOf[T] and no load facts, fence seq_cst,
 // and inttoptr for Reg.New; the IR compiles.
 func TestVolatileIR(t *testing.T) {
+	t.Parallel()
 	e := newTestEnv()
 	p0 := e.tt.Param(0)
 	pu32 := e.tt.RawPtr(types.U32)
@@ -434,6 +440,7 @@ func TestVolatileIR(t *testing.T) {
 // active mask: vextractf128, vpackssdw, vpslld, vtestps, then vpmovsxdq
 // for Select, against one vptest on the words).
 func TestMaskLogicOnLaneWords(t *testing.T) {
+	t.Parallel()
 	e := newTestEnv()
 	k := newSimdKit(e)
 	var bodies []*mir.Body

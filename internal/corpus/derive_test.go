@@ -51,6 +51,7 @@ func referenceUser(t *testing.T) string {
 }
 
 func TestDeriveEqReadsLikeHandwritten(t *testing.T) {
+	t.Parallel()
 	target, ok := types.TargetByName("x86_64-windows") // the golden's header names it
 	if !ok {
 		t.Fatal("no target x86_64-windows")

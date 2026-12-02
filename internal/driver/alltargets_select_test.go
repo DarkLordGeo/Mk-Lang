@@ -57,6 +57,7 @@ func mkmf(fields map[string]string) string {
 // sizes, and exported const values differ per OS, and without --all-targets a
 // broken unselected target is not checked on the host.
 func TestAllTargetsSelect_MatchAllowedDiffs(t *testing.T) {
+	t.Parallel()
 	win := `export const Flag: u32 = 1
 
 export error Failed
@@ -109,7 +110,7 @@ export BorrowStr(h: &Holder): Failed!str from h {
 }
 `
 	dir := writeTree(t, selectTestPkg(win, lin, nil))
-	cfg := Config{Root: dir, Target: types.X86_64Windows, CacheDir: t.TempDir(), AllTargets: true, LazyStd: true}
+	cfg := Config{Root: dir, Target: types.X86_64Windows, AllTargets: true, LazyStd: true}
 	r := frontCheck(t, cfg)
 	if len(r.Report.Diags) != 0 {
 		t.Fatalf("matching pkg.Select with allowed diffs failed:\n%s", r.Report.Text(r.Sources))
@@ -120,6 +121,7 @@ export BorrowStr(h: &Holder): Failed!str from h {
 // missing export, int vs i64, flow mismatch, error set mismatch, plain view vs
 // view, and type/borrow error on the unselected target.
 func TestAllTargetsSelect_MismatchAndErrorCases(t *testing.T) {
+	t.Parallel()
 	baseWin := `export const Flag: u32 = 1
 
 export error Bad
@@ -208,12 +210,12 @@ DangleLinux(): &i32 {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := writeTree(t, selectTestPkg(baseWin, tc.lin, nil))
 			// Without --all-targets, host check passes.
-			hostCfg := Config{Root: dir, Target: types.X86_64Windows, CacheDir: t.TempDir(), AllTargets: false, LazyStd: true}
+			hostCfg := Config{Root: dir, Target: types.X86_64Windows, AllTargets: false, LazyStd: true}
 			if hr := frontCheck(t, hostCfg); len(hr.Report.Diags) != 0 {
 				t.Fatalf("host check without --all-targets failed unexpectedly:\n%s", hr.Report.Text(hr.Sources))
 			}
 			// With --all-targets, E0213 fires.
-			allCfg := Config{Root: dir, Target: types.X86_64Windows, CacheDir: t.TempDir(), AllTargets: true, LazyStd: true}
+			allCfg := Config{Root: dir, Target: types.X86_64Windows, AllTargets: true, LazyStd: true}
 			r := frontCheck(t, allCfg)
 			if len(r.Report.Diags) == 0 || r.Report.Diags[0].Diag.Code != tc.wantCode {
 				t.Fatalf("want %s, got:\n%s", tc.wantCode, r.Report.Text(r.Sources))
@@ -246,7 +248,7 @@ export Main(sys: &System) {
 		"os/windows/native.mk": "export const Flag: u32 = 1\n",
 	})
 	_ = os.MkdirAll(filepath.Join(dir, "os", "linux"), 0o755)
-	cfg := Config{Root: dir, Target: types.X86_64Windows, CacheDir: t.TempDir(), AllTargets: true, LazyStd: true}
+	cfg := Config{Root: dir, Target: types.X86_64Windows, AllTargets: true, LazyStd: true}
 	r := frontCheck(t, cfg)
 	if len(r.Report.Diags) == 0 || r.Report.Diags[0].Diag.Code != diag.E0213 {
 		t.Fatalf("want E0213 for missing linux pkg.Select, got:\n%s", r.Report.Text(r.Sources))
@@ -259,6 +261,7 @@ export Main(sys: &System) {
 // TestAllTargetsSelect_CrossArchClearsCPU checks that forwarding an aarch64 CPU
 // flag under --all-targets does not poison an x86_64 pkg.Select target.
 func TestAllTargetsSelect_CrossArchClearsCPU(t *testing.T) {
+	t.Parallel()
 	win := "export const Flag: u32 = 1\n"
 	mac := "export const Flag: u32 = 2\n"
 	dir := writeTree(t, map[string]string{
@@ -279,7 +282,7 @@ export Main(sys: &System) {
 		"os/windows/native.mk": win,
 		"os/macos/native.mk":   mac,
 	})
-	cfg := Config{Root: dir, Target: types.Aarch64Macos, CPU: "apple-m1", CacheDir: t.TempDir(), AllTargets: true, LazyStd: true}
+	cfg := Config{Root: dir, Target: types.Aarch64Macos, CPU: "apple-m1", AllTargets: true, LazyStd: true}
 	r := frontCheck(t, cfg)
 	if len(r.Report.Diags) != 0 {
 		t.Fatalf("cross-arch --all-targets with host CPU failed:\n%s", r.Report.Text(r.Sources))
@@ -290,6 +293,7 @@ export Main(sys: &System) {
 // targets omits the host OS, --all-targets still compares selected targets
 // against one another rather than against empty host facts.
 func TestAllTargetsSelect_NonHostBaselineSeedsFirstTarget(t *testing.T) {
+	t.Parallel()
 	makePkg := func(macSrc string) string {
 		return writeTree(t, map[string]string{
 			"pkg.mk": manifest(map[string]string{
@@ -310,7 +314,7 @@ func TestAllTargetsSelect_NonHostBaselineSeedsFirstTarget(t *testing.T) {
 	}
 
 	t.Run("matching non-host targets produce no bogus missing-on-host API diff", func(t *testing.T) {
-		r := frontCheck(t, Config{Root: makePkg("export Val(): i32 {\n    return 2\n}\n"), Target: types.X86_64Windows, CacheDir: t.TempDir(), AllTargets: true, LazyStd: true})
+		r := frontCheck(t, Config{Root: makePkg("export Val(): i32 {\n    return 2\n}\n"), Target: types.X86_64Windows, AllTargets: true, LazyStd: true})
 		text := r.Report.Text(r.Sources)
 		if strings.Contains(text, "selected module os.native differs") {
 			t.Fatalf("unexpected bogus selected-module diff against host:\n%s", text)
@@ -321,7 +325,7 @@ func TestAllTargetsSelect_NonHostBaselineSeedsFirstTarget(t *testing.T) {
 	})
 
 	t.Run("differing non-host targets report diff between selected targets", func(t *testing.T) {
-		r := frontCheck(t, Config{Root: makePkg("export Val(): i64 {\n    return 2\n}\n"), Target: types.X86_64Windows, CacheDir: t.TempDir(), AllTargets: true, LazyStd: true})
+		r := frontCheck(t, Config{Root: makePkg("export Val(): i64 {\n    return 2\n}\n"), Target: types.X86_64Windows, AllTargets: true, LazyStd: true})
 		text := r.Report.Text(r.Sources)
 		if !strings.Contains(text, "x86_64-linux") || !strings.Contains(text, "x86_64-macos") || !strings.Contains(text, "Val") {
 			t.Fatalf("expected diff between x86_64-linux and x86_64-macos for Val, got:\n%s", text)

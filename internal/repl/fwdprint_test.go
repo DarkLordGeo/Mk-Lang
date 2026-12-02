@@ -16,6 +16,7 @@ import (
 // EvalArena(), and one through an Arena.Fmt forwarder, give the bytes the
 // compiled program would.
 func TestForwardedPrintEntry(t *testing.T) {
+	t.Parallel()
 	script := `Say[A: Fields[Format] + Plain](w: mut Writer, const f: str, args: A): WriteError!void {
     try Print(w, f, args)
 }

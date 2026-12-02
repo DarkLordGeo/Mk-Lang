@@ -19,6 +19,7 @@ import (
 // loans are not stored into m too, so `mut m` after the block is not E0502
 // against a loan m holds on itself.
 func TestSpawnLoansEndWithTheScope(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	k.taskLib()
 	mt := k.tab.Named(k.known.Mutex, []types.GenericArg{types.TypeArg(refI32(k))})

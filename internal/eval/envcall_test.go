@@ -64,6 +64,7 @@ func envCallWorld(t *testing.T, w *world, kOp func(x *bb) mir.Operand) (call, g 
 // arguments to lib.G, which has 2 parameters"), with the const operand as an
 // immediate or as an interned constant.
 func TestEnvCallRunsInstance(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name string
 		op   func(w *world) func(x *bb) mir.Operand
@@ -95,6 +96,7 @@ func TestEnvCallRunsInstance(t *testing.T) {
 // environment argument (a const argument that captures nothing) still runs
 // the lowered body by its FnRef alone (5 + 7).
 func TestPlainConstCallKeepsGenericBody(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	_, g := envCallWorld(t, w, func(*bb) mir.Operand { return imm(types.I64, 7) })
 	plain := w.fn("main", "Plain", types.I64)
@@ -116,6 +118,7 @@ func TestPlainConstCallKeepsGenericBody(t *testing.T) {
 // TestTypeKeyDistinctAndStable pins (encoding mk.typekey.v1), so eval's copy
 // of the encoder and codegen's agree.
 func TestTypeKey_MatchesCodegen(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	_, point := w.structType("geo", "Point", types.I32, types.I32)
 	for _, c := range []struct {
@@ -131,6 +134,7 @@ func TestTypeKey_MatchesCodegen(t *testing.T) {
 // TestTypeKey_Intrinsic: Key[T]() (std.dyn.erased.Key, bodiless intrinsic)
 // evaluates to T's type key, distinct for two T.
 func TestTypeKey_Intrinsic(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	_, point := w.structType("geo", "Point", types.I32, types.I32)
 	key := w.genericFn("std.dyn.erased", "Key", 1, types.U64)
@@ -206,6 +210,7 @@ func forwardWorld(t *testing.T, w *world, temp bool) types.ItemID {
 // expanded, not the lowered body (5 + 7), whose forwarded Print the
 // evaluator cannot run. Both the direct and the slotted forms.
 func TestForwardingCallRunsInstance(t *testing.T) {
+	t.Parallel()
 	for _, temp := range []bool{false, true} {
 		w := newWorld(t)
 		call := forwardWorld(t, w, temp)
@@ -225,6 +230,7 @@ func TestForwardingCallRunsInstance(t *testing.T) {
 // form does, not the lowered body with its forwarded Print (the driver's
 // ctprint_test.go shape S10).
 func TestForwardingConstInATemporary(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	forwardWorld(t, w, false)
 	f, _ := w.items.ByKey(types.ItemKey("lib", "F"))
@@ -248,6 +254,7 @@ func TestForwardingConstInATemporary(t *testing.T) {
 // reached: forwardsConst answers false and resolve stops on the state, as
 // for any callee.
 func TestForwardingCalleeNotReady(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	call := forwardWorld(t, w, false)
 	f, _ := w.items.ByKey(types.ItemKey("lib", "F"))

@@ -105,6 +105,7 @@ func mirBoundsPanics(b *mir.Body) int {
 // loop body of SumAll compares nothing but the loop condition. Every
 // module compiles with clang -O2.
 func TestBoundsCheckEmittedOnce(t *testing.T) {
+	t.Parallel()
 	want := map[string]int{"SumAll": 0, "At": 1, "Mid": 1}
 	hook := fmt.Sprintf("@mk.std.rt.PanicAt(i32 noundef %d,", types.PanicBounds)
 	for _, target := range types.Targets() {

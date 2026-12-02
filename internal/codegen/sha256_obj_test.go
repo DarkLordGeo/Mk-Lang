@@ -31,6 +31,7 @@ var shaIntrs = []objIntr{
 // for x86_64-linux, x86_64-windows and aarch64-linux (sha2), and the -O2
 // object holds its instructions.
 func TestShaIntrinsicsObject(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		target types.Target
 		want   map[string]int

@@ -19,6 +19,7 @@ import (
 )
 
 func TestImpliedConstSet(t *testing.T) {
+	t.Parallel()
 	// S is a lane line: its clause lists K. S2 relates two lane counts, as
 	// std.simd's WidenLo does (`M * 2 == N`).
 	const lane = "S[const K: int]()\n\trequires K == 2 || K == 4 || K == 8 {\n}\n"
@@ -102,6 +103,7 @@ func TestImpliedConstSet(t *testing.T) {
 // tests/conformance/codes/E0706_forward_imported (this harness evaluates no
 // imported contract).
 func TestSameModuleFoldPanics(t *testing.T) {
+	t.Parallel()
 	const at = "At[const N: int, const K: int](): int\n\trequires K * 2 == N && K < 4 {\n\treturn K\n}\n" // lines 1-4
 	const f = "F[const N: int](): int\n\trequires N == 0 || 8 / N > 1 {\n\treturn N\n}\n"
 	const g = "G[const N: int](): int\n\trequires N != 0 && 8 / N > 1 {\n\treturn N\n}\n"
@@ -134,6 +136,7 @@ func TestSameModuleFoldPanics(t *testing.T) {
 //     one generic (`M == 3 || M == 24` beside `M < 4`; the imported callee
 //     is conformance E0706_forward_skip_one). One E0706 per call or value.
 func TestForwardingCall(t *testing.T) {
+	t.Parallel()
 	const m = "enum Mode {\n\tA\n\tB\n}\n\nconst MA: Mode = Mode.A\n"                                                                // lines 1-6
 	const at = m + "At[const K: int, const D: Mode](): int\n\trequires K >= 0 && K < 4 && D == Mode.A {\n\treturn K\n}\n"            // lines 7-10
 	const w = "struct W[T] {\n\ta: T\n\tb: T\n\tc: T\n}\nAt[const K: int](): int\n\trequires K >= 0 && K < 4 {\n\treturn K\n}\n"     // lines 1-9

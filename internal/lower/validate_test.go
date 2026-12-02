@@ -20,6 +20,7 @@ import (
 // then runs mir.(*Body).Validate itself with the full Env (Types, Sig,
 // Callee, Facts, Known), with and without the trim pass.
 func TestValidateEveryGolden(t *testing.T) {
+	t.Parallel()
 	core, pre := corpusPrelude(t), testPrelude(t)
 	n := 0
 	for _, u := range corpusUnits(t) {
@@ -57,6 +58,7 @@ func TestValidateEveryGolden(t *testing.T) {
 }
 
 func TestTrimKeepsBorrowedAndNonPlain(t *testing.T) {
+	t.Parallel()
 	src := resSrc + `F(r: Res): int {
 	a := 1
 	b := 2

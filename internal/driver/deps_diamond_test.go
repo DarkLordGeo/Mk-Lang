@@ -82,7 +82,7 @@ func testDiamondWorkspace(t *testing.T, target types.Target) {
 	if _, err := os.Stat(filepath.Join(app, "vendor", vendorIndexFile)); err != nil {
 		t.Fatal(err)
 	}
-	run("offline from vendor/", Config{CacheDir: t.TempDir(), Offline: true})
+	run("offline from vendor/", Config{Offline: true})
 }
 
 func TestDep_DiamondWorkspaceWindows(t *testing.T) { testDiamondWorkspace(t, types.X86_64Windows) }

@@ -20,6 +20,7 @@ import (
 // TestAddSystemLibs: a name no std .def list holds goes to the system DLL
 // that exports it, a std DLL's list gaining it; an unknown name stays out.
 func TestAddSystemLibs(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS != "windows" {
 		t.Skip("the system DLLs are read from the host's System32")
 	}
@@ -73,7 +74,7 @@ export Main(sys: &System): WriteError!void {
 		}
 	}
 	build := func(withC bool) (Result, []string) {
-		s, err := NewSession(Config{Root: writeTree(t, pkg(withC)), Target: types.X86_64Windows, Tools: tools, CacheDir: t.TempDir()})
+		s, err := NewSession(Config{Root: writeTree(t, pkg(withC)), Target: types.X86_64Windows, Tools: tools})
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -225,11 +225,27 @@ func (t *Tools) getCC1Template(ctx context.Context, canonicalDriver []string, ha
 	return tmpl
 }
 
+var (
+	cc1ProcMu    sync.Mutex
+	cc1ProcCache = map[source.Hash]*cc1Template{}
+)
+
 // probeCC1 runs `clang <args> -###` over an empty temporary input file and
 // parses its single -cc1 command line into a normalized template (using bare
 // cc1SentIn / cc1SentOut / cc1SentIdx placeholders), returning nil on any
 // unexpected shape.
 func (t *Tools) probeCC1(ctx context.Context, canonicalDriver []string, hasIdx bool) *cc1Template {
+	canCache := t != nil && t.Clang != "" && t.Version.Line != ""
+	var pkey source.Hash
+	if canCache {
+		pkey = t.cc1TemplateKey(canonicalDriver)
+		cc1ProcMu.Lock()
+		cached, ok := cc1ProcCache[pkey]
+		cc1ProcMu.Unlock()
+		if ok {
+			return cached
+		}
+	}
 	dir, err := os.MkdirTemp("", "mk-cc1-")
 	if err != nil {
 		return nil
@@ -262,7 +278,13 @@ func (t *Tools) probeCC1(ctx context.Context, canonicalDriver []string, hasIdx b
 	if err != nil {
 		return nil
 	}
-	return parseCC1Probe(string(stderr), inPath, outPath, idxPath)
+	tmpl := parseCC1Probe(string(stderr), inPath, outPath, idxPath)
+	if canCache && ctx.Err() == nil && tmpl != nil {
+		cc1ProcMu.Lock()
+		cc1ProcCache[pkey] = tmpl
+		cc1ProcMu.Unlock()
+	}
+	return tmpl
 }
 
 // parseCC1Probe extracts a single -cc1 command line from `clang -###` stderr

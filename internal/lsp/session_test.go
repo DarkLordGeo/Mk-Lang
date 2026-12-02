@@ -19,6 +19,7 @@ import (
 )
 
 func TestLSPInitializeShutdownExit(t *testing.T) {
+	t.Parallel()
 	c := start(t)
 	res := c.init(true)
 	caps, _ := res["capabilities"].(map[string]any)
@@ -35,6 +36,7 @@ func TestLSPInitializeShutdownExit(t *testing.T) {
 }
 
 func TestLSPExitWithoutShutdown(t *testing.T) {
+	t.Parallel()
 	c := start(t)
 	c.init(false)
 	c.notify("exit", nil)
@@ -50,6 +52,7 @@ func TestLSPExitWithoutShutdown(t *testing.T) {
 }
 
 func TestLSPDiagnosticsOnOpenAndChange(t *testing.T) {
+	t.Parallel()
 	_, mainURI, _ := writeFixture(t)
 	c := start(t)
 	c.init(true)
@@ -91,6 +94,7 @@ func TestLSPDiagnosticsOnOpenAndChange(t *testing.T) {
 // editor's answer with the command's: hover shows `mk query sig` (with the
 // `///` lines) and, for a type, `kind`.
 func TestLSPHoverMatchesQuerySig(t *testing.T) {
+	t.Parallel()
 	dir, mainURI, _ := writeFixture(t)
 	c := start(t)
 	c.init(true)
@@ -149,6 +153,7 @@ func TestLSPHoverMatchesQuerySig(t *testing.T) {
 }
 
 func TestLSPDefinition(t *testing.T) {
+	t.Parallel()
 	_, mainURI, utilURI := writeFixture(t)
 	c := start(t)
 	c.init(true)
@@ -184,6 +189,7 @@ func TestLSPDefinition(t *testing.T) {
 }
 
 func TestLSPReferences(t *testing.T) {
+	t.Parallel()
 	_, mainURI, utilURI := writeFixture(t)
 	c := start(t)
 	c.init(true)
@@ -228,6 +234,7 @@ func mustPath(t *testing.T, uri string) string {
 }
 
 func TestLSPDocumentSymbols(t *testing.T) {
+	t.Parallel()
 	_, mainURI, _ := writeFixture(t)
 	c := start(t)
 	c.init(true)
@@ -254,6 +261,7 @@ func TestLSPDocumentSymbols(t *testing.T) {
 }
 
 func TestLSPFormatting(t *testing.T) {
+	t.Parallel()
 	_, mainURI, _ := writeFixture(t)
 	c := start(t)
 	c.init(true)
@@ -287,6 +295,7 @@ func TestLSPFormatting(t *testing.T) {
 }
 
 func TestLSPCompletionMembers(t *testing.T) {
+	t.Parallel()
 	_, mainURI, _ := writeFixture(t)
 	c := start(t)
 	c.init(true)
@@ -322,6 +331,7 @@ func TestLSPCompletionMembers(t *testing.T) {
 }
 
 func TestLSPCompletionImport(t *testing.T) {
+	t.Parallel()
 	_, mainURI, _ := writeFixture(t)
 	c := start(t)
 	c.init(true)
@@ -340,6 +350,7 @@ func TestLSPCompletionImport(t *testing.T) {
 }
 
 func TestLSPSemanticTokens(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "s.mk")
 	text := "export Id(x: &str): &str from x { // c\n    return \"\"\"\n    a\n    \"\"\"\n}\n"
@@ -370,6 +381,7 @@ func TestLSPSemanticTokens(t *testing.T) {
 }
 
 func TestLSPCodeAction(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "h.mk")
 	uri := pathURI(path)
@@ -428,6 +440,7 @@ func TestLSPCodeAction(t *testing.T) {
 }
 
 func TestLSPMalformedInput(t *testing.T) {
+	t.Parallel()
 	pre := start(t)
 	// Before initialize: a request is refused, a notification dropped.
 	if m := pre.call("textDocument/hover", at("file:///x.mk", 0, 0)); m.Error == nil || m.Error.Code != codeServerNotInitialized {
@@ -474,6 +487,7 @@ func TestLSPMalformedInput(t *testing.T) {
 }
 
 func TestLSPBrokenFraming(t *testing.T) {
+	t.Parallel()
 	for _, frame := range []string{
 		"Content-Length: abc\r\n\r\n{}",
 		"X-Other: 1\r\n\r\n{}",
@@ -543,6 +557,7 @@ func TestLSPCancellation(t *testing.T) {
 // TestLSPLargeFile opens, checks, edits, lists and formats a 20,000-line
 // single-file program; the times are logged, never asserted.
 func TestLSPLargeFile(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "big.mk")
 	uri := pathURI(path)
@@ -589,6 +604,7 @@ func TestLSPLargeFile(t *testing.T) {
 
 // TestLSPUTF16Positions: without utf-8 offered, columns count UTF-16 units.
 func TestLSPUTF16Positions(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "u.mk")
 	uri := pathURI(path)
@@ -625,6 +641,7 @@ func TestLSPUTF16Positions(t *testing.T) {
 // `MK_GEN100K_DIR=<dir> go test ./internal/check -run TestWriteBenchProgram`.
 // Set MK_LSP_100K=<dir>. Logged, never asserted.
 func TestLSPLatency100K(t *testing.T) {
+	t.Parallel()
 	dir := os.Getenv("MK_LSP_100K")
 	if dir == "" {
 		t.Skip("set MK_LSP_100K to the generated 100 KLOC program")

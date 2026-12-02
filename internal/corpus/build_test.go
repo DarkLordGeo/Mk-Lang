@@ -20,6 +20,7 @@ import (
 
 // JudgeBuild's rules on synthetic outcomes, for every mode.
 func TestJudgeBuild(t *testing.T) {
+	t.Parallel()
 	f := newFixture(src)
 	ok := BlockUnit(block(VerdictOK, src, nil))
 	rej := BlockUnit(block(VerdictReject, src, []diag.Code{diag.E0501}, Marker{Line: 2, Code: diag.E0501}))
@@ -70,6 +71,7 @@ func TestJudgeBuild(t *testing.T) {
 // JudgeUnit rule 1b: an E0001 (spanless, from the build) fails the unit with
 // its own reason, not rule 2's "diagnostic with no position".
 func TestJudgeE0001HasItsOwnReason(t *testing.T) {
+	t.Parallel()
 	f := newFixture(src)
 	ok := block(VerdictOK, src, nil)
 	e := diag.Toolchain("lld-link", "lld-link /out:x.exe a.o", "undefined symbol: Foo", "the link failed")
@@ -104,7 +106,7 @@ func runUnitThroughCorpus(t *testing.T, body string) UnitResult {
 	}
 	root := unitRoot(t, body)
 	r, err := Run(Options{Root: root, Only: "doc/reference.md:4", Build: true, Jobs: 1,
-		Driver: driver.Config{CacheDir: t.TempDir()}})
+		Driver: driver.Config{CacheDir: corpusCache(t)}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -162,6 +164,7 @@ func TestCorpusRunExitZeroPasses(t *testing.T) {
 // The report prints the build counts under --build only, in text and in
 // the JSON summary object; without it both are as before.
 func TestReportBuildCounts(t *testing.T) {
+	t.Parallel()
 	u := BlockUnit(block(VerdictOK, src, nil))
 	r := &Result{Units: []UnitResult{
 		{Unit: u, Judgement: Judgement{Status: StatusPass}, Built: true, Ran: true},
@@ -197,6 +200,7 @@ func TestReportBuildCounts(t *testing.T) {
 // past Through (flow); internal/driver's TestCheckUnitKeepsBuildE0001
 // pins that side. Should the E0001 be dropped again, this test fails.
 func TestBuildE0001ReachesTheJudge(t *testing.T) {
+	t.Parallel()
 	root := unitRoot(t, "F(): int {\n    return 1\n}\n")
 	r, err := Run(Options{Root: root, Only: "doc/reference.md:4", Build: true, Jobs: 1,
 		Driver: driver.Config{LLVMDir: t.TempDir(), CacheDir: t.TempDir()}})

@@ -109,6 +109,7 @@ func TestReplace_TwoIdentitiesRefused(t *testing.T) {
 }
 
 func TestDep_CDefinitionsScan(t *testing.T) {
+	t.Parallel()
 	src := `#include <stdio.h>
 #define X(a) \
     (a)

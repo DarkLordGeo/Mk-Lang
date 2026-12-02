@@ -22,6 +22,7 @@ import (
 // __llvm_memcpy_element_unordered_atomic_<n> calls no Mk link provides; and
 // the IR compiles.
 func TestUnorderedLoadStore(t *testing.T) {
+	t.Parallel()
 	e := newTestEnv()
 	at := e.structIn("std.raw", "Atomic", types.I64)
 	ref := e.tt.Ref(at)
@@ -49,6 +50,7 @@ func TestUnorderedLoadStore(t *testing.T) {
 // and on aarch64, whose DivWide is the shift-subtract form and Pause
 // `yield`; the native runs are std/math's and std/mem's intrinsic test blocks.
 func TestLoweringsCompile(t *testing.T) {
+	t.Parallel()
 	for _, target := range []types.Target{types.X86_64Linux, types.X86_64Windows, types.Aarch64Linux} {
 		t.Run(target.Name, func(t *testing.T) {
 			e := newTestEnv()
@@ -114,6 +116,7 @@ func TestLoweringsCompile(t *testing.T) {
 // minsize and optsize; and each setting changes the pack key (PackFacts)
 // only when on.
 func TestFramePointerPrologue(t *testing.T) {
+	t.Parallel()
 	for _, target := range []types.Target{types.X86_64Linux, types.X86_64Windows} {
 		t.Run(target.Name, func(t *testing.T) {
 			e := newTestEnv()
@@ -191,6 +194,7 @@ func TestFramePointerPrologue(t *testing.T) {
 // .mkcc$M and .mkcv$M in its comdat), and the objects compile with those
 // sections. Without Cover nothing is added.
 func TestCoverCounters(t *testing.T) {
+	t.Parallel()
 	for _, target := range []types.Target{types.X86_64Linux, types.X86_64Windows} {
 		t.Run(target.Name, func(t *testing.T) {
 			e := newTestEnv()
@@ -248,6 +252,7 @@ func TestCoverCounters(t *testing.T) {
 // and on aarch64, and the IR compiles at -O0 and -O2; the bit-identity is
 // std/math's and std/mem's intrinsic test blocks, natively.
 func TestHardwareMathIR(t *testing.T) {
+	t.Parallel()
 	for _, target := range []types.Target{types.X86_64Linux, types.X86_64Windows, types.Aarch64Linux} {
 		t.Run(target.Name, func(t *testing.T) {
 			e := newTestEnv()

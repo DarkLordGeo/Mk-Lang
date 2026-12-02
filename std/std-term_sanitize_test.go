@@ -101,23 +101,25 @@ func termSanAsk(t *testing.T, b []byte) (string, bool) {
 	termSan.Lock()
 	defer termSan.Unlock()
 	if termSan.cmd == nil {
-		dir, err := packageTempDir("mktermsan")
-		if err != nil {
-			t.Fatal(err)
-		}
-		stdDir := termStd(t, dir, nil)
-		if err := os.WriteFile(filepath.Join(dir, "main.mk"), []byte(termSanMain), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		exe := termExe(dir, "termsan")
-		t.Setenv("MK_CACHE", filepath.Join(dir, "cache"))
-		out, status := mkCmd(t, dir, stdDir, termBuildArgs(exe)...)
-		if status != 0 {
-			if strings.Contains(out, "no usable LLVM") {
-				t.Skipf("needs the LLVM toolchain: %s", out)
+		exe := fuzzCachedExe(t, "TERMSAN", func(tb testing.TB) (string, string, string) {
+			dir, err := packageTempDir("mktermsan")
+			if err != nil {
+				tb.Fatal(err)
 			}
-			t.Fatalf("mk build: exit %d\n%s", status, out)
-		}
+			stdDir := termStd(t, dir, nil)
+			if err := os.WriteFile(filepath.Join(dir, "main.mk"), []byte(termSanMain), 0o644); err != nil {
+				tb.Fatal(err)
+			}
+			exe := termExe(dir, "termsan")
+			out, status := mkCmd(tb, dir, stdDir, termBuildArgs(exe)...)
+			if status != 0 {
+				if strings.Contains(out, "no usable LLVM") {
+					return "", "needs the LLVM toolchain: " + out, ""
+				}
+				return "", "", fmt.Sprintf("mk build: exit %d\n%s", status, out)
+			}
+			return exe, "", ""
+		})
 		cmd := termDriverCmd(t, exe)
 		stdin, err := cmd.StdinPipe()
 		if err != nil {

@@ -594,6 +594,7 @@ func TestFFI_LazyKinds(t *testing.T) {
 // are each E0705 reason present-argument, and so is Present named as a
 // value; the direct names check clean without unsafe.
 func TestFFI_LazyPresentArgument(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, body string }{
 		{"local", "unsafe \"x\" {\n        f := MkAdd\n        _ = dl.Present(sys.io, f)\n    }"},
 		{"body", "_ = dl.Present(sys.io, Summed)"},
@@ -640,7 +641,7 @@ func TestFFI_LazyPresentKey(t *testing.T) {
 	lazyWrite(t, filepath.Join(root, "pkg.mk"), lazyManifest(linkLit("mkpk.dll", "lazy", "mkpk.def", w), linkLit("mkpk2.dll", "dynamic", "mkpk2.dll", w)))
 	main := "import std.dl\n\nextern MkPk(): i32\n\nexport Main(sys: &System): WriteError!void {\n    p := dl.Present(sys.io, MkPk)\n    try sys.Print(\"{p}\\n\", (p))\n}\n"
 	lazyWrite(t, filepath.Join(root, "app", "main.mk"), main)
-	cfg := Config{Root: root, Target: types.X86_64Windows, Profile: types.Dev, Tools: tools, CacheDir: t.TempDir(), Jobs: 4}
+	cfg := Config{Root: root, Target: types.X86_64Windows, Profile: types.Dev, Tools: tools, Jobs: 4}
 	out := filepath.Join(t.TempDir(), "ffi.exe")
 	var runs []pkRun
 	for _, def := range []string{"MkPk\n", "Other\n"} {

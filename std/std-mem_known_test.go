@@ -115,6 +115,7 @@ func declares(text, owner, name string) bool {
 // exported declaration in std.core (the prelude), std.raw, std.simd or
 // std.target.
 func TestStdKnownItemsResolve(t *testing.T) {
+	t.Parallel()
 	fields := knownItemsFields(t)
 	keys := knownTableKeys(t)
 	if len(fields) < 40 || len(keys) < 40 {
@@ -167,6 +168,7 @@ func TestStdKnownItemsResolve(t *testing.T) {
 
 // TestStdKnownItemsResolve_SeesMissing: the scan finds a planted absence.
 func TestStdKnownItemsResolve_SeesMissing(t *testing.T) {
+	t.Parallel()
 	core := moduleText(t, "core")
 	for _, c := range []struct{ owner, name string }{{"", "Arena"}, {"", "Scope"}, {"Arena", "Fmt"}, {"str", "FromC"}, {"", "OutOfMemory"}, {"", "Print"}, {"", "Slice"}} {
 		if !declares(core, c.owner, c.name) {

@@ -170,6 +170,7 @@ exit:
 // remainder modulo 2^128 for every pair of tiPairs, MIN / -1 (MIN) and
 // MIN % -1 (0) included, on each run target.
 func TestTiAgainstGo(t *testing.T) {
+	t.Parallel()
 	ps := tiPairs()
 	var ops, want []byte
 	for _, p := range ps {
@@ -217,6 +218,7 @@ func TestTiAgainstGo(t *testing.T) {
 // TestTiDivideByZeroTraps: each routine traps on a zero divisor
 // (llvm.trap, ud2): STATUS_ILLEGAL_INSTRUCTION on Windows, SIGILL on Linux.
 func TestTiDivideByZeroTraps(t *testing.T) {
+	t.Parallel()
 	for _, op := range []string{"udiv", "urem", "sdiv", "srem"} {
 		h := fmt.Sprintf(`
 @z = internal global i128 0, align 16
@@ -258,6 +260,7 @@ var tiCall = regexp.MustCompile(`(?m)^\s*(call|callq|jmp|jmpq|bl|b)\s+(_*|_?mk\.
 // aarch64 has no run target, so this is its whole cover; x86_64-nutshell
 // and x86_64-freestanding (general-regs-only, as its bins are) too.
 func TestTiNoSelfCall(t *testing.T) {
+	t.Parallel()
 	bin := needLLVM(t)
 	cfgs := []Config{{Target: types.X86_64Nutshell}, {Target: types.X86_64Freestanding, GeneralRegsOnly: true}}
 	for _, target := range types.Targets() {
@@ -318,6 +321,7 @@ func TestTiNoSelfCall(t *testing.T) {
 // that divides no i128 keeps none of them (the release hello's bytes are
 // unchanged).
 func TestTiRowsDiscardable(t *testing.T) {
+	t.Parallel()
 	for _, target := range []types.Target{types.X86_64Windows, types.X86_64Linux, types.Aarch64Linux} {
 		t.Run(target.Name, func(t *testing.T) {
 			e := newTestEnv()

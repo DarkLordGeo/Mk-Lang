@@ -61,7 +61,7 @@ export Main(sys: &System): WriteError!void {
 func ffiBuild(t *testing.T, root string, target types.Target, prof types.Profile, hooks TestHooks) (Result, string) {
 	t.Helper()
 	tools := needTools(t)
-	s, err := NewSession(Config{Root: root, StdDir: ffiStd(), Target: target, Profile: prof, Tools: tools, CacheDir: t.TempDir(), Jobs: 4, TestHooks: hooks})
+	s, err := NewSession(Config{Root: root, StdDir: ffiStd(), Target: target, Profile: prof, Tools: tools, Jobs: 4, TestHooks: hooks})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -231,6 +231,7 @@ func runOut(t *testing.T, exe string, args ...string) string {
 // TestFFIM_Validate: each fault of a Link's fields is E0202 reason link at
 // the Link's field; good links check clean.
 func TestFFIM_Validate(t *testing.T) {
+	t.Parallel()
 	const w, l = "x86_64-windows", "x86_64-linux"
 	for _, tc := range []struct {
 		name, link, field string
@@ -370,6 +371,7 @@ func helloRoot(t *testing.T) string {
 // named DLLs add nothing to a link that has none, and std.libc is not
 // linked.
 func TestFFIM_NoLink(t *testing.T) {
+	t.Parallel()
 	for _, tg := range []types.Target{types.X86_64Windows, types.X86_64Linux} {
 		for _, prof := range []types.Profile{types.Dev, types.Release} {
 			key := tg.Name + " " + prof.String()
@@ -407,6 +409,7 @@ func TestFFIM_NoLink(t *testing.T) {
 // helloImportsRelease exactly; a Linux hello world is static, with no PT_INTERP and no
 // PT_DYNAMIC. Its size is TestHelloWorldWithinBudget's.
 func TestFFIM_Hello(t *testing.T) {
+	t.Parallel()
 	for _, prof := range []types.Profile{types.Dev, types.Release} {
 		t.Run("windows "+prof.String(), func(t *testing.T) {
 			exe := mustBuild(t, helloRoot(t), types.X86_64Windows, prof)
@@ -538,7 +541,7 @@ func TestFFI_Dll(t *testing.T) {
 			t.Errorf("%v: stdout %q", prof, out)
 		}
 	}
-	s, err := NewSession(Config{Root: root, StdDir: ffiStd(), Target: types.X86_64Windows, Tools: tools, CacheDir: t.TempDir()})
+	s, err := NewSession(Config{Root: root, StdDir: ffiStd(), Target: types.X86_64Windows, Tools: tools})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -641,6 +644,7 @@ func TestFFI_Order(t *testing.T) {
 // TestFFI_Unused: a link nothing uses adds no import, no import library
 // and no archive; the link line is hello's.
 func TestFFI_Unused(t *testing.T) {
+	t.Parallel()
 	needWindows(t)
 	root := writeTree(t, map[string]string{
 		"pkg.mk":        ffiManifest([]string{linkLit("version.dll", "dynamic", "", "x86_64-windows"), linkLit("winmm.dll", "dynamic", "lib/winmm.def", "x86_64-windows")}),
@@ -666,6 +670,7 @@ func TestFFI_Unused(t *testing.T) {
 // functions resolve to a library); an extern no library supplies is
 // E0001 naming the symbol and the libraries searched.
 func TestFFI_Errors(t *testing.T) {
+	t.Parallel()
 	needWindows(t)
 	root := writeTree(t, map[string]string{
 		"pkg.mk":       ffiManifest([]string{linkLit("data.dll", "dynamic", "lib/data.def", "x86_64-windows")}),
@@ -745,7 +750,7 @@ func TestFFI_Good(t *testing.T) {
 		}
 	}
 	// --debug: pdbLink stages the archives beside the objects.
-	s, err := NewSession(Config{Root: root, StdDir: ffiStd(), Target: types.X86_64Windows, Tools: needTools(t), CacheDir: t.TempDir(), Debug: true})
+	s, err := NewSession(Config{Root: root, StdDir: ffiStd(), Target: types.X86_64Windows, Tools: needTools(t), Debug: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -882,6 +887,7 @@ func TestFFI_Wins(t *testing.T) {
 // E0202 reason link when the bin is built, never a dynamic binary on the
 // static entry; mk check accepts it either way.
 func TestFFI_LinuxDynamicRefused(t *testing.T) {
+	t.Parallel()
 	root := writeTree(t, map[string]string{
 		"pkg.mk":      ffiManifest([]string{linkLit("libm.so.6", "dynamic", "", "x86_64-linux")}),
 		"app/main.mk": ffiMain("extern ilogb(x: f64): i32", "ilogb(8.0)"),

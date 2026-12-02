@@ -17,6 +17,7 @@ import (
 )
 
 func TestErmsIR(t *testing.T) {
+	t.Parallel()
 	targets := append(types.Targets(), types.X86_64Freestanding, types.X86_64Nutshell)
 	for _, target := range targets {
 		ll := supportLL(t, target)
@@ -47,6 +48,7 @@ func TestErmsIR(t *testing.T) {
 }
 
 func TestErmsRun(t *testing.T) {
+	t.Parallel()
 	work := make([]byte, 16384)
 	rand.New(rand.NewSource(11)).Read(work)
 	var ops []memOp

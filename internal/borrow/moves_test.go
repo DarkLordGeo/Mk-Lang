@@ -18,6 +18,7 @@ import (
 
 // Copies() { a := Point(x: 1, y: 2); b := a; Use(&a); Use(&b) }: ok.
 func TestR1_Copies(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	m := k.body(k.sig("Copies", nil, types.Void, types.EmptyErrors))
 	a := m.user("a", k.Point, false)
@@ -33,6 +34,7 @@ func TestR1_Copies(t *testing.T) {
 
 // Moves() { f := Acquire("a"); g := f; f.Close() // <- E0401; g.Close() }.
 func TestR1_Moves(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	m := k.body(k.sig("Moves", nil, types.Void, types.EmptyErrors))
 	f := m.user("f", k.Res, false)
@@ -49,6 +51,7 @@ func TestR1_Moves(t *testing.T) {
 // Reads() { f := Acquire("a"); defer f.Close(); Use(&f) }: ok. The defer
 // copy is a block of origin defer on the exit edge.
 func TestR2_Reads(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	m := k.body(k.sig("Reads", nil, types.Void, types.EmptyErrors))
 	f := m.user("f", k.Res, false)
@@ -67,6 +70,7 @@ func TestR2_Reads(t *testing.T) {
 
 // Partly(c: bool) { f := Acquire("a") // <- E0402; if c { f.Close() } }.
 func TestR2_Partly(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	m := k.body(k.sig("Partly", []types.Param{k.param("c", types.Bool)}, types.Void, types.EmptyErrors))
 	f := m.user("f", k.Res, false)
@@ -84,6 +88,7 @@ func TestR2_Partly(t *testing.T) {
 
 // Over() { var f := Acquire("a"); f = Acquire("b") // <- E0402; f.Close() }.
 func TestR2_Over(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	m := k.body(k.sig("Over", nil, types.Void, types.EmptyErrors))
 	f := m.user("f", k.Res, true)
@@ -118,6 +123,7 @@ func lateBody(t *testing.T, withElse bool) (*mb, mir.SpanID) {
 }
 
 func TestR3_Late(t *testing.T) {
+	t.Parallel()
 	m, _ := lateBody(t, true)
 	m.expect(t, m.check(t))
 }
@@ -125,6 +131,7 @@ func TestR3_Late(t *testing.T) {
 // TooLate(c: bool): i32 { x: i32; if c { x = 1 }; return x // <- E0403 }:
 // the absent entry on the else path joins as {U, I}.
 func TestR3_TooLate(t *testing.T) {
+	t.Parallel()
 	m, r := lateBody(t, false)
 	m.expect(t, m.check(t), diag.E0403, r)
 }
@@ -132,6 +139,7 @@ func TestR3_TooLate(t *testing.T) {
 // F() { x := 1; Use(&x) }: the first binding finds the zero entry {U}, so
 // no E0404.
 func TestInitZeroEntryIsUnassigned(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	m := k.body(k.sig("F", nil, types.Void, types.EmptyErrors))
 	x := m.user("x", types.I32, false)
@@ -145,6 +153,7 @@ func TestInitZeroEntryIsUnassigned(t *testing.T) {
 // for i in 0..2 { y := i; Use(&y) }: y, purged at the end of one
 // iteration, is {U} again at its binding in the next.
 func TestLoopLocalRebindAfterPurge(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	m := k.body(k.sig("F", nil, types.Void, types.EmptyErrors))
 	i := m.user("i", types.Int, true)
@@ -171,6 +180,7 @@ func TestLoopLocalRebindAfterPurge(t *testing.T) {
 
 // x := Acquire("a"); Take(x); x = Acquire("b") // <- E0404.
 func TestE0404_SecondAssignAfterMove(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	m := k.body(k.sig("F", nil, types.Void, types.EmptyErrors))
 	x := m.user("x", k.Res, false)
@@ -185,6 +195,7 @@ func TestE0404_SecondAssignAfterMove(t *testing.T) {
 
 // n := 1; r := mut n // <- E0508; UseMut(r).
 func TestE0508_MutOfNonVar(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	m := k.body(k.sig("F", nil, types.Void, types.EmptyErrors))
 	n := m.user("n", types.I32, false)
@@ -205,6 +216,7 @@ func (k *kit) both() types.TypeID {
 
 // Leak(p: Both): Res { return p.a // <- E0409 }.
 func TestR4_Leak(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	bt := k.both()
 	m := k.body(k.sig("Leak", []types.Param{k.param("p", bt)}, k.Res, types.EmptyErrors))
@@ -216,6 +228,7 @@ func TestR4_Leak(t *testing.T) {
 // Release(p: Both) { Both(a, b) := p; a.Close(); b.Close() }: ok (lowered
 // as t = move p; a = move t.a; b = move t.b).
 func TestR4_DestructureConsumes(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	bt := k.both()
 	m := k.body(k.sig("Release", []types.Param{k.param("p", bt)}, types.Void, types.EmptyErrors))
@@ -235,6 +248,7 @@ func TestR4_DestructureConsumes(t *testing.T) {
 // Disjoint() { var p := Point(x: 1, y: 2); a := mut p.x; b := mut p.y;
 // *a += 1; *b += 1 }: ok.
 func TestR4_Fields(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	m := k.body(k.sig("Disjoint", nil, types.Void, types.EmptyErrors))
 	p := m.user("p", k.Point, true)
@@ -254,6 +268,7 @@ func TestR4_Fields(t *testing.T) {
 // Indexes(xs: mut []i32) { a := mut xs[0]; b := mut xs[1] // <- E0501;
 // *a += *b }.
 func TestR4_Indexes(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	m := k.body(k.sig("Indexes", []types.Param{k.param("xs", k.tab.MutSlice(types.I32))}, types.Void, types.EmptyErrors))
 	mi := k.tab.Mut(types.I32)

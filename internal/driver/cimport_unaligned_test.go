@@ -174,7 +174,7 @@ func TestCImport_UnalignedAccessorsLinux(t *testing.T) {
 	files["src/a.mk"] = "import c.u\n\nexport F(p: mut u.P, b: mut u.B, q: mut u.Q) {\n    p.SetValue(p.Value() + 1)\n    p.SetWide(p.Wide())\n" +
 		"    b.SetTop(b.Top())\n    q.SetF(q.F())\n    q.SetD(q.D())\n    q.SetPtr(q.Ptr())\n    q.SetFn(q.Fn())\n    q.SetIn(q.In())\n    q.SetArr(q.Arr())\n}\n"
 	dir := writeTree(t, files)
-	cfg := Config{Root: dir, Target: types.X86_64Linux, Tools: tools, CacheDir: t.TempDir()}
+	cfg := Config{Root: dir, Target: types.X86_64Linux, Tools: tools}
 	cfg.TestHooks.CImportWhole = true
 	s, err := NewSession(cfg)
 	if err != nil {

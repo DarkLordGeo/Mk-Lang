@@ -13,14 +13,15 @@ import (
 	"unicode/utf8"
 )
 
-// encFuzzOne runs one record through the release driver and compares.
+var encFuzzPipe fuzzPipe
+
+// encFuzzOne runs one record through the persistent release driver and compares.
 func encFuzzOne(t *testing.T, c encCase) {
 	t.Helper()
 	exe := encExe(t, "release")
-	r := runNative(t, exe, c.in+"\n")
-	got := strings.TrimSuffix(strings.ReplaceAll(r.stdout, "\r\n", "\n"), "\n")
-	if r.code != 0 || got != c.want {
-		t.Fatalf("%s\n got  %s (exit %d, stderr %s)\n want %s", encShort(c.in), encShort(got), r.code, r.stderr, encShort(c.want))
+	got := encFuzzPipe.AskLines(t, exe, []string{"--line"}, c.in)[0]
+	if got != c.want {
+		t.Fatalf("%s\n got  %s\n want %s", encShort(c.in), encShort(got), encShort(c.want))
 	}
 }
 
@@ -31,6 +32,7 @@ func FuzzStdEncoding_Base64(f *testing.F) {
 			f.Add(cryptoUnhexF(parts[2]), uint8(i))
 		}
 	}
+	encExe(f, "release")
 	f.Fuzz(func(t *testing.T, s []byte, alph uint8) {
 		if len(s) > 4096 || !utf8.Valid(s) {
 			return
@@ -44,6 +46,7 @@ func FuzzStdEncoding_Hex(f *testing.F) {
 	for _, s := range []string{"", "0", "00", "0g", "deadBEEF", "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff0", "zz"} {
 		f.Add([]byte(s))
 	}
+	encExe(f, "release")
 	f.Fuzz(func(t *testing.T, s []byte) {
 		if len(s) > 4096 || !utf8.Valid(s) {
 			return
@@ -83,6 +86,7 @@ func FuzzStdEncoding_Decode(f *testing.F) {
 		f.Add(b, uint8(1+k%2), uint8(r.next()))
 	}
 	var models []encModel
+	encExe(f, "release")
 	f.Fuzz(func(t *testing.T, b []byte, which uint8, cut uint8) {
 		if models == nil {
 			models = encModels(t)
@@ -105,6 +109,7 @@ func FuzzStdEncoding_Der(f *testing.F) {
 	// The pinned certificates, so the fuzzer starts from
 	// the elements ReadTlv's short form reads (std-encoding_derfast_test.go).
 	derPinnedSeeds(f)
+	encExe(f, "release")
 	f.Fuzz(func(t *testing.T, b []byte) {
 		if len(b) > 4096 {
 			return
@@ -119,6 +124,7 @@ func FuzzStdEncoding_Pem(f *testing.F) {
 	f.Add([]byte("-----BEGIN X-----\nK: v\n\nQQ==\n-----END X-----\n"))
 	f.Add(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: []byte("0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnop")}))
 	f.Add(pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: nil}))
+	encExe(f, "release")
 	f.Fuzz(func(t *testing.T, b []byte) {
 		if len(b) > 4096 || !utf8.Valid(b) {
 			return
@@ -145,6 +151,7 @@ func FuzzStdEncoding_Percent(f *testing.F) {
 		}
 		f.Add(s, uint8(k))
 	}
+	encExe(f, "release")
 	f.Fuzz(func(t *testing.T, s []byte, set uint8) {
 		if len(s) > 4096 {
 			return

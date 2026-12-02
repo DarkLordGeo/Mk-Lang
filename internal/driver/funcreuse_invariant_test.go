@@ -19,13 +19,14 @@ import (
 // struct must therefore cover its invariants, or the warm check reuses the
 // stale accept.
 func TestFuncReuseInvariantAdded(t *testing.T) {
+	t.Parallel()
 	files := map[string]string{
 		"pkg.mk":     manifest(nil),
 		"lib/lib.mk": "export struct Inner {\n    export n: int\n}\n\nexport struct R {\n    export i: Inner\n}\n",
 		"a/a.mk": "import lib\n\nexport F(a: &Arena): OutOfMemory!void {\n    _ = try a.Slice[lib.R](1)\n}\n\n" +
 			"export Other(): int {\n    return 1\n}\n",
 	}
-	first := frontCheck(t, Config{Root: writeTree(t, files), CacheDir: t.TempDir()})
+	first := frontCheck(t, Config{Root: writeTree(t, files), LazyStd: true})
 	clean(t, first)
 	warm, cold := warmAfter(t, files, "lib/lib.mk",
 		replace("    export n: int\n}\n\nexport struct R", "    export n: int\n    invariant n > 0\n}\n\nexport struct R"))

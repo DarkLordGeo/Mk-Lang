@@ -46,7 +46,7 @@ func pgoBuild(t *testing.T, tools *toolchain.Tools, target string, mode driver.P
 	var mu sync.Mutex
 	var lls []string
 	cfg := driver.Config{
-		Root: filepath.Join(repoRoot(t), filepath.FromSlash(skewProgram)), CacheDir: t.TempDir(), Tools: tools,
+		Root: filepath.Join(repoRoot(t), filepath.FromSlash(skewProgram)), CacheDir: corpusCache(t), Tools: tools,
 		Target: tg, Profile: driver.ProfileRelease, PGO: mode, PGOFile: file,
 		TestHooks: driver.TestHooks{OnLL: func(_, ll string) {
 			mu.Lock()

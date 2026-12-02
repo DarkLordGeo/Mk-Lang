@@ -15,6 +15,7 @@ import "testing"
 // field, a written clause, a return that is no field path, or two fields,
 // gets none.
 func TestE0501_FieldClauseRecorded(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, true)
 	b := w.add("m", opt{}, `view struct Pager {
     text: []u8
@@ -95,6 +96,7 @@ Out.Dest(mut self): mut []u8 {
 // FieldClause reads as an exported function's: borrow offers it as
 // compiles, never proven.
 func TestE0501_FieldClauseImplMethodNotProven(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, true)
 	b := w.add("m", opt{}, `view struct Pager {
     text: []u8

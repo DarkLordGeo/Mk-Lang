@@ -17,6 +17,7 @@ import (
 // statement runs, and a call of a naked function is refused at the call,
 // before its body would run.
 func TestAsmRefused(t *testing.T) {
+	t.Parallel()
 	t.Run("asm statement", func(t *testing.T) {
 		v := newVWorld(t)
 		g := v.fn("main", "G", types.Void)
@@ -52,6 +53,7 @@ func TestAsmRefused(t *testing.T) {
 // (the linker defines it): a read through its address, as lower writes
 // `name` (*(&name)), is refused as a global's is (RefuseGlobal).
 func TestExternVarRefused(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	g := w.item("main", "KernelEnd", types.KindGlobal, &types.GlobalDecl{Type: types.U8, Extern: true})
 	ref := w.tab.Ref(types.U8)

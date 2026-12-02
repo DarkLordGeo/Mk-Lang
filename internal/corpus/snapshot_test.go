@@ -159,6 +159,7 @@ func TestE0000_Snapshot(t *testing.T) {
 // virtual root removed from file paths and location facts, a subdirectory
 // module named as mk check names it, and the root module main.
 func TestSnapshotPathsAreUnitRelative(t *testing.T) {
+	t.Parallel()
 	sm := source.NewSourceMap()
 	name := SnapshotDir + "/E0205"
 	a := sm.Add(name+"/a/a.mk", []byte("import b\n"))
@@ -181,6 +182,7 @@ func TestSnapshotPathsAreUnitRelative(t *testing.T) {
 // SnapshotName: codes/<code>.mk and codes/<code>/ have one; extra triggers,
 // other suites and doc blocks do not.
 func TestSnapshotName(t *testing.T) {
+	t.Parallel()
 	for key, want := range map[string]string{
 		SnapshotDir + "/E0501.mk":          "E0501.json",
 		SnapshotDir + "/E0204":             "E0204.json",
@@ -205,6 +207,7 @@ func TestSnapshotName(t *testing.T) {
 // WriteSnapshots writes exactly the missing and differing files, under the
 // directory it is given (here a temporary one, never the tree).
 func TestWriteSnapshotsWritesOnlyChanges(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	same := SnapshotCheck{Key: "a", File: SnapshotDir + "/E0101.json", Got: []byte("x\n"), Want: []byte("x\n")}
 	diff := SnapshotCheck{Key: "b", File: SnapshotDir + "/E0102.json", Got: []byte("y\n"), Want: []byte("z\n")}
@@ -230,6 +233,7 @@ func TestWriteSnapshotsWritesOnlyChanges(t *testing.T) {
 // The snapshots of the codes/ units are the same bytes at -j 1 and
 // -j 8, on two sessions.
 func TestSnapshotsDeterministic(t *testing.T) {
+	t.Parallel()
 	var runs [2][]SnapshotCheck
 	for i, jobs := range []int{1, 8} {
 		r, err := Run(Options{Conformance: true, Only: SnapshotDir + "/*", Jobs: jobs})
@@ -332,10 +336,21 @@ var snapshotUnitsNeedingPkgMk []string
 // `prelude: yes` is not compared: mk check never adds the test prelude, so
 // its snapshot is the corpus session's.
 func TestSnapshotsMatchMkCheck(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	units, err := Units(root)
 	if err != nil {
 		t.Fatal(err)
+	}
+	// Warm std once in a shared cache; every unit then checks with LazyStd
+	// (matching cmd/mk's `mk check`) and hits the cached std modules.
+	cacheDir := t.TempDir()
+	warmFile := filepath.Join(t.TempDir(), "warm.mk")
+	if err := os.WriteFile(warmFile, []byte("export Main(sys: &System) {\n}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if ws, err := driver.NewSession(driver.Config{Root: warmFile, CacheDir: cacheDir, LazyStd: true}); err == nil {
+		ws.Check()
 	}
 	var compared, prelude int
 	for i := range units {
@@ -356,7 +371,7 @@ func TestSnapshotsMatchMkCheck(t *testing.T) {
 		t.Run(u.Key, func(t *testing.T) {
 			t.Parallel()
 			p := filepath.Join(root, filepath.FromSlash(u.Key))
-			s, err := driver.NewSession(driver.Config{Root: p, NoCache: true})
+			s, err := driver.NewSession(driver.Config{Root: p, CacheDir: cacheDir, LazyStd: true})
 			if err != nil {
 				t.Fatal(err)
 			}

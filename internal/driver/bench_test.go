@@ -47,6 +47,9 @@ test "commented" {
 // against: the empty body calibrates to 2^40, whose spec Decimal cuts, and
 // is reported "not a benchmark"; the commented test is selected and fails.
 func TestBenchEmptyBodyAndMentions(t *testing.T) {
+	if !linuxRun() {
+		t.Parallel()
+	}
 	root := testPkg(t, map[string]string{"main.mk": benchEdgeSource})
 	rep := mkTest(t, Config{Root: root}, TestOptions{Bench: true, BenchLimit: 3 * time.Second})
 	if len(rep.Tests) != 1 || rep.Tests[0].Name != "empty" || rep.Tests[0].Result != "pass" {
@@ -61,6 +64,7 @@ func TestBenchEmptyBodyAndMentions(t *testing.T) {
 }
 
 func TestBenchCodeOnly(t *testing.T) {
+	t.Parallel()
 	src := "a(\"x // y\") // testing.Bench(\nb'\\'' c \"testing.Bench(\"\n"
 	got := codeOnly(src, false)
 	if len(got) != len(src) || strings.Contains(got, "testing.Bench(") || !strings.Contains(got, "a(") || !strings.Contains(got, " c ") {
@@ -131,6 +135,9 @@ test "plain" {
 // BenchSys that skips f in a plain run, or does not calibrate n, still
 // passes.
 func TestBenchSys(t *testing.T) {
+	if !linuxRun() {
+		t.Parallel()
+	}
 	root := testPkg(t, map[string]string{"main.mk": benchSysSource})
 	rep := mkTest(t, Config{Root: root}, TestOptions{})
 	if got, want := results(rep), "main alloc pass\nmain once panic\nmain plain pass"; got != want {

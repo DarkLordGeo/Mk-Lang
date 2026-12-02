@@ -54,6 +54,9 @@ func (g *gate) dogfoodPlan(goos string) []dfStep {
 	}
 	base := []string{g.goExe, "run", "./tools/dogfood"}
 	common := []string{"-work", g.work}
+	if g.mkExe != "" {
+		common = append(common, "-mk", g.mkExe)
+	}
 	var set []string
 	if g.lock != nil {
 		set = append(set, "MK_MACHINE_LOCKED=1") // the harness must not wait for the gate's own lock

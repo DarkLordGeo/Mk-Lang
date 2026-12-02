@@ -45,6 +45,7 @@ func cmdSession(t *testing.T, cfg Config, root string) *Session {
 }
 
 func TestPkgCmd_EditKeepsComments(t *testing.T) {
+	t.Parallel()
 	ws := writeTree(t, map[string]string{
 		"app/pkg.mk":    commented,
 		"app/a.mk":      "export A(): int {\n    return 1\n}\n",
@@ -112,6 +113,7 @@ func TestPkgCmd_EditKeepsComments(t *testing.T) {
 }
 
 func TestPkgCmd_New(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	root, err := NewPackage(dir, "hello", MinorOf(Release))
 	if err != nil {
@@ -121,7 +123,7 @@ func TestPkgCmd_New(t *testing.T) {
 	if !strings.Contains(string(man), `mk: "`+MinorOf(Release)+`"`) || !strings.Contains(string(man), `pkg.Bin(name: "hello"`) {
 		t.Errorf("pkg.mk:\n%s", man)
 	}
-	clean(t, check(t, Config{Root: root, CacheDir: t.TempDir()}))
+	clean(t, check(t, Config{Root: root}))
 	if _, err := NewPackage(dir, "hello", "0.1"); err == nil {
 		t.Error("mk new over an existing directory")
 	}

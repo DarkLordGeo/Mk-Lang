@@ -16,6 +16,7 @@ import (
 )
 
 func TestGateDogfoodPlan(t *testing.T) {
+	t.Parallel()
 	type want struct {
 		name     string
 		skip     string // a substring of the skip reason, or ""

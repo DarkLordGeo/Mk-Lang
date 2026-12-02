@@ -104,6 +104,7 @@ func stdChanges(t *testing.T, a, b string) map[string]Severity {
 // options type is an addition, to another struct breaking (fs.Info); an
 // Experimental module's change is reported, not breaking.
 func TestAPIDiffOpenSetAddition(t *testing.T) {
+	t.Parallel()
 	v1 := apiStd(t, "word", apiFsV1, apiTlsV1)
 	v2 := apiStd(t, "word", apiFsV2, apiTlsV2)
 	got := stdChanges(t, v1, v2)
@@ -134,6 +135,7 @@ func TestAPIDiffOpenSetAddition(t *testing.T) {
 // sets the older release did not declare open (1.2's additions to 1.1's
 // sets) are breaking.
 func TestAPIDiffSetsOpenedInThisRelease(t *testing.T) {
+	t.Parallel()
 	v1 := apiStd(t, "", apiFsV1, apiTlsV1)
 	v2 := apiStd(t, "word", apiFsV2, apiTlsV1)
 	got := stdChanges(t, v1, v2)
@@ -151,10 +153,11 @@ func TestAPIDiffSetsOpenedInThisRelease(t *testing.T) {
 // std set that misses a member: the `_` arm is an alternative, never a
 // proven fix, and the report left carries it with the open-set note.
 func TestFixOffersWildcardArm(t *testing.T) {
+	t.Parallel()
 	std := apiStd(t, "word", apiFsV1, apiTlsV1)
 	src := "import std.fs\n\nCode(e: fs.Error): int {\n    return match e {\n        fs.NotFound { 1 }\n    }\n}\n"
 	dir := testPkg(t, map[string]string{"main.mk": src})
-	s, err := NewSession(Config{Root: filepath.Join(dir, "main.mk"), StdDir: std, CacheDir: t.TempDir()})
+	s, err := NewSession(Config{Root: filepath.Join(dir, "main.mk"), StdDir: std})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -179,6 +182,7 @@ func TestFixOffersWildcardArm(t *testing.T) {
 // names every field), Link is an addition, and nothing else of std.pkg
 // changes.
 func TestFFI_APIDiffStdPkg(t *testing.T) {
+	t.Parallel()
 	cur := stdPkgText()
 	old := strings.Replace(cur, "    export links: []Link\n", "", 1)
 	// Cut from the doc comment of struct Link (the "///" lines above it) to
@@ -224,6 +228,7 @@ func TestFFI_APIDiffStdPkg(t *testing.T) {
 // no doc line that gained the same member still breaks, beside the open one
 // too, though both flatten to the same text.
 func TestAPIDiffOpenSetInParameter(t *testing.T) {
+	t.Parallel()
 	const fns = `
 export Serve(n: int, handle: fn(n: int): Error!void): Error!void {
     return

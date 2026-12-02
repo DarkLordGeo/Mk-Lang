@@ -16,10 +16,12 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -54,50 +56,98 @@ func dagName(dir string) string {
 	return dir
 }
 
+var (
+	filesOnce sync.Once
+	filesList []goFile
+	filesErr  error
+)
+
 func files(t *testing.T) []goFile {
 	t.Helper()
-	r := root(t)
-	var out []goFile
-	fset := token.NewFileSet()
-	err := filepath.WalkDir(r, func(path string, d fs.DirEntry, err error) error {
+	filesOnce.Do(func() {
+		r, err := filepath.Abs(filepath.Join("..", ".."))
 		if err != nil {
-			return err
+			filesErr = err
+			return
 		}
-		name := d.Name()
-		if d.IsDir() {
-			if path != r && (strings.HasPrefix(name, ".") || name == "testdata") {
-				return filepath.SkipDir
+		if _, err := os.Stat(filepath.Join(r, "go.mod")); err != nil {
+			filesErr = err
+			return
+		}
+		var paths []string
+		err = filepath.WalkDir(r, func(path string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			name := d.Name()
+			if d.IsDir() {
+				if path != r && (strings.HasPrefix(name, ".") || name == "testdata") {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			if strings.HasSuffix(name, ".go") {
+				paths = append(paths, path)
 			}
 			return nil
-		}
-		if !strings.HasSuffix(name, ".go") {
-			return nil
-		}
-		src, err := os.ReadFile(path)
+		})
 		if err != nil {
-			return err
+			filesErr = err
+			return
 		}
-		f, err := parser.ParseFile(fset, path, src, parser.ImportsOnly)
-		if err != nil {
-			return err
+		out := make([]goFile, len(paths))
+		errs := make([]error, len(paths))
+		workers := min(max(runtime.NumCPU(), 1), max(len(paths), 1))
+		work := make(chan int, len(paths))
+		for i := range paths {
+			work <- i
 		}
-		rel, _ := filepath.Rel(r, path)
-		rel = filepath.ToSlash(rel)
-		g := goFile{rel: rel, pkg: dagName(filepath.ToSlash(filepath.Dir(rel))), test: strings.HasSuffix(name, "_test.go"), src: src}
-		for _, im := range f.Imports {
-			p, _ := strconv.Unquote(im.Path.Value)
-			g.imports = append(g.imports, p)
+		close(work)
+		var wg sync.WaitGroup
+		for range workers {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				fset := token.NewFileSet()
+				for i := range work {
+					p := paths[i]
+					src, err := os.ReadFile(p)
+					if err != nil {
+						errs[i] = err
+						continue
+					}
+					f, err := parser.ParseFile(fset, p, src, parser.ImportsOnly)
+					if err != nil {
+						errs[i] = err
+						continue
+					}
+					rel, _ := filepath.Rel(r, p)
+					rel = filepath.ToSlash(rel)
+					g := goFile{rel: rel, pkg: dagName(filepath.ToSlash(filepath.Dir(rel))), test: strings.HasSuffix(p, "_test.go"), src: src}
+					for _, im := range f.Imports {
+						imPath, _ := strconv.Unquote(im.Path.Value)
+						g.imports = append(g.imports, imPath)
+					}
+					out[i] = g
+				}
+			}()
 		}
-		out = append(out, g)
-		return nil
+		wg.Wait()
+		for _, err := range errs {
+			if err != nil {
+				filesErr = err
+				return
+			}
+		}
+		filesList = out
 	})
-	if err != nil {
-		t.Fatal(err)
+	if filesErr != nil {
+		t.Fatal(filesErr)
 	}
-	if len(out) == 0 {
+	if len(filesList) == 0 {
 		t.Fatal("no Go files found")
 	}
-	return out
+	return filesList
 }
 
 func dagTable() (map[string][]string, map[string]map[string]bool) {
@@ -126,6 +176,7 @@ func dagTable() (map[string][]string, map[string]map[string]bool) {
 
 // TestDAGIsAcyclic: no package reaches itself, and every edge names a package.
 func TestDAGIsAcyclic(t *testing.T) {
+	t.Parallel()
 	direct, closure := dagTable()
 	for p, s := range closure {
 		if s[p] {
@@ -146,6 +197,7 @@ func TestDAGIsAcyclic(t *testing.T) {
 // its package reaches (which cannot form a cycle). Imports outside the module
 // must be the standard library.
 func TestPackageDAG(t *testing.T) {
+	t.Parallel()
 	direct, closure := dagTable()
 	for _, f := range files(t) {
 		if _, ok := direct[f.pkg]; !ok {
@@ -183,6 +235,7 @@ func testEdge(p, q string) bool {
 // a DAG edge, and its target does not reach its source, so a test import can
 // never close a cycle.
 func TestTestEdgesAreSafe(t *testing.T) {
+	t.Parallel()
 	direct, closure := dagTable()
 	for _, e := range TestEdges {
 		if _, ok := direct[e.Pkg]; !ok {
@@ -204,6 +257,7 @@ func TestTestEdgesAreSafe(t *testing.T) {
 
 // TestStandardLibraryOnly: no third-party module, no cgo.
 func TestStandardLibraryOnly(t *testing.T) {
+	t.Parallel()
 	for _, f := range files(t) {
 		for _, im := range f.imports {
 			if im == "C" {
@@ -230,6 +284,7 @@ func TestStandardLibraryOnly(t *testing.T) {
 
 // TestNoUnsafe: no file under the module imports unsafe.
 func TestNoUnsafe(t *testing.T) {
+	t.Parallel()
 	for _, f := range files(t) {
 		if slices.Contains(f.imports, "unsafe") {
 			t.Errorf("%s imports unsafe", f.rel)
@@ -240,6 +295,7 @@ func TestNoUnsafe(t *testing.T) {
 // TestNoReflectInPasses: compiler code does not use reflection; tests
 // may.
 func TestNoReflectInPasses(t *testing.T) {
+	t.Parallel()
 	for _, f := range files(t) {
 		if !f.test && slices.Contains(f.imports, "reflect") {
 			t.Errorf("%s imports reflect", f.rel)
@@ -250,20 +306,49 @@ func TestNoReflectInPasses(t *testing.T) {
 // TestFilesAreSmallAndFormatted: at most MaxFileLines lines, and gofmt
 // leaves every file unchanged.
 func TestFilesAreSmallAndFormatted(t *testing.T) {
+	t.Parallel()
+	all := files(t)
+	var mu sync.Mutex
 	var unformatted []string
-	for _, f := range files(t) {
-		if n := bytes.Count(f.src, []byte("\n")); n > MaxFileLines {
-			t.Errorf("%s has %d lines, over %d", f.rel, n, MaxFileLines)
-		}
-		out, err := format.Source(f.src)
-		if err != nil {
-			t.Errorf("%s: %v", f.rel, err)
-			continue
-		}
-		// Strict, as gofmt -l is: a CRLF file is unformatted.
-		if !bytes.Equal(out, f.src) {
-			unformatted = append(unformatted, f.rel)
-		}
+	var errs []string
+	workers := min(max(runtime.NumCPU(), 1), max(len(all), 1))
+	work := make(chan int, len(all))
+	for i := range all {
+		work <- i
+	}
+	close(work)
+	var wg sync.WaitGroup
+	for range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := range work {
+				f := all[i]
+				if n := bytes.Count(f.src, []byte("\n")); n > MaxFileLines {
+					mu.Lock()
+					errs = append(errs, f.rel+" has "+strconv.Itoa(n)+" lines, over "+strconv.Itoa(MaxFileLines))
+					mu.Unlock()
+				}
+				out, err := format.Source(f.src)
+				if err != nil {
+					mu.Lock()
+					errs = append(errs, f.rel+": "+err.Error())
+					mu.Unlock()
+					continue
+				}
+				// Strict, as gofmt -l is: a CRLF file is unformatted.
+				if !bytes.Equal(out, f.src) {
+					mu.Lock()
+					unformatted = append(unformatted, f.rel)
+					mu.Unlock()
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	sort.Strings(errs)
+	for _, e := range errs {
+		t.Error(e)
 	}
 	sort.Strings(unformatted)
 	for _, u := range unformatted {

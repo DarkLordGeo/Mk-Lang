@@ -12,6 +12,8 @@ package codegen
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"flag"
 	"fmt"
@@ -38,7 +40,17 @@ var (
 )
 
 func TestMain(m *testing.M) {
+	var cacheDir string
+	if os.Getenv("MK_CACHE") == "" {
+		if d, err := os.MkdirTemp("", "mk-codegen-cache-"); err == nil {
+			cacheDir = d
+			_ = os.Setenv("MK_CACHE", d)
+		}
+	}
 	code := m.Run()
+	if cacheDir != "" {
+		_ = os.RemoveAll(cacheDir)
+	}
 	sharedMu.Lock()
 	if sharedDir != "" {
 		os.RemoveAll(sharedDir)
@@ -129,19 +141,132 @@ func runTool(t *testing.T, argv ...string) string {
 	return string(out)
 }
 
+type clangCacheEntry struct {
+	done chan struct{}
+	data []byte
+	err  string
+}
+
+var (
+	clangCacheMu sync.Mutex
+	clangCache   = map[[32]byte]*clangCacheEntry{}
+)
+
 // clangC compiles one .ll text to an object for target at opt ("-O0".."-O2",
 // plus any further flags separated by spaces, "-O2 -flto=thin -ffunction-sections").
 func clangC(t *testing.T, target types.Target, dir, name, ll, opt string) string {
 	t.Helper()
 	bin := needLLVM(t)
-	src := filepath.Join(dir, name+".ll")
-	if err := os.WriteFile(src, []byte(ll), 0o644); err != nil {
+	h := sha256.New()
+	h.Write([]byte(target.LLVMTriple))
+	h.Write([]byte{0})
+	h.Write([]byte(opt))
+	h.Write([]byte{0})
+	h.Write([]byte(ll))
+	var key [32]byte
+	h.Sum(key[:0])
+
+	clangCacheMu.Lock()
+	e, ok := clangCache[key]
+	if !ok {
+		e = &clangCacheEntry{done: make(chan struct{})}
+		clangCache[key] = e
+	}
+	clangCacheMu.Unlock()
+
+	obj := filepath.Join(dir, name+".o")
+	if !ok {
+		func() {
+			defer close(e.done)
+			src := filepath.Join(dir, name+".ll")
+			if err := os.WriteFile(src, []byte(ll), 0o644); err != nil {
+				e.err = err.Error()
+				return
+			}
+			args := append([]string{tool(bin, "clang"), "--target=" + target.LLVMTriple, "-c"}, strings.Fields(opt)...)
+			argv := append(args, "-Wno-override-module", "-fverify-intermediate-code", "-o", obj, src)
+			ctx, cancel := context.WithTimeout(context.Background(), 180*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+			cmd.WaitDelay = waitDelay
+			if out, err := cmd.CombinedOutput(); err != nil {
+				e.err = fmt.Sprintf("%q: %v\n%s", argv, err, out)
+				return
+			}
+			data, err := os.ReadFile(obj)
+			if err != nil {
+				e.err = err.Error()
+				return
+			}
+			e.data = data
+		}()
+		if e.err != "" {
+			t.Fatal(e.err)
+		}
+		return obj
+	}
+	<-e.done
+	if e.err != "" {
+		t.Fatal(e.err)
+	}
+	if err := os.WriteFile(obj, e.data, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	obj := filepath.Join(dir, name+".o")
-	args := append([]string{tool(bin, "clang"), "--target=" + target.LLVMTriple, "-c"}, strings.Fields(opt)...)
-	runTool(t, append(args, "-Wno-override-module", "-fverify-intermediate-code", "-o", obj, src)...)
 	return obj
+}
+
+type k32LibEntry struct {
+	done chan struct{}
+	path string
+	err  string
+}
+
+var (
+	k32LibMu sync.Mutex
+	k32Libs  = map[string]*k32LibEntry{}
+)
+
+func cachedKernel32Lib(t *testing.T, bin string, kernel []string) string {
+	t.Helper()
+	key := strings.Join(kernel, "\n")
+	k32LibMu.Lock()
+	e, ok := k32Libs[key]
+	if !ok {
+		e = &k32LibEntry{done: make(chan struct{})}
+		k32Libs[key] = e
+	}
+	k32LibMu.Unlock()
+	if !ok {
+		func() {
+			defer close(e.done)
+			kdir := sharedTempDir(t, "k32lib")
+			sum := sha256.Sum256([]byte(key))
+			tag := hex.EncodeToString(sum[:8])
+			def := filepath.Join(kdir, "k32-"+tag+".def")
+			text := "LIBRARY kernel32.dll\nEXPORTS\n" + key + "\n"
+			if err := os.WriteFile(def, []byte(text), 0o644); err != nil {
+				e.err = err.Error()
+				return
+			}
+			lib := filepath.Join(kdir, "k32-"+tag+".lib")
+			argv := []string{tool(bin, "llvm-lib"), "/def:" + def, "/machine:x64", "/out:" + lib}
+			ctx, cancel := context.WithTimeout(context.Background(), 180*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+			cmd.WaitDelay = waitDelay
+			if out, err := cmd.CombinedOutput(); err != nil {
+				e.err = fmt.Sprintf("%q: %v\n%s", argv, err, out)
+				return
+			}
+			e.path = lib
+		}()
+	} else {
+		<-e.done
+	}
+	if e.err != "" {
+		t.Fatal(e.err)
+	}
+	return e.path
 }
 
 // linkOpts are the extra link settings of one test executable.
@@ -184,14 +309,7 @@ func linkExe(t *testing.T, target types.Target, dir string, objs []string, o lin
 		}
 		args = append(args, objs...)
 		if len(o.kernel) > 0 {
-			def := filepath.Join(dir, "kernel32.def")
-			text := "LIBRARY kernel32.dll\nEXPORTS\n" + strings.Join(o.kernel, "\n") + "\n"
-			if err := os.WriteFile(def, []byte(text), 0o644); err != nil {
-				t.Fatal(err)
-			}
-			lib := filepath.Join(dir, "kernel32.lib")
-			runTool(t, tool(bin, "llvm-lib"), "/def:"+def, "/machine:x64", "/out:"+lib)
-			args = append(args, lib)
+			args = append(args, cachedKernel32Lib(t, bin, o.kernel))
 		}
 		runTool(t, args...)
 		return filepath.Join(dir, "t.exe")
@@ -311,6 +429,8 @@ func wslClangRun(t *testing.T, ll, opt string) {
 	if why != "" {
 		notRun(t, "%s", why)
 	}
+	wslRunMu.Lock()
+	defer wslRunMu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), 180*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, wsl, "-e", wslClangPath, "--target=x86_64-unknown-linux-gnu", "-x", "ir", "-c", opt,
@@ -382,10 +502,18 @@ func wslPath(p string) string {
 	return p
 }
 
+var wslRunMu sync.Mutex
+
 // runExe runs exe (through a shell line when sh is not empty, Linux only:
 // sh is a prefix such as "ulimit -s 512;") and returns stdout and the exit
 // status.
 func runExe(t *testing.T, target types.Target, exe, sh string) (string, int) {
+	t.Helper()
+	return runExeStdin(t, target, exe, sh, "")
+}
+
+// runExeStdin is runExe with stdin fed to the child's standard input.
+func runExeStdin(t *testing.T, target types.Target, exe, sh, stdin string) (string, int) {
 	t.Helper()
 	prefix, why := hostRunner(target)
 	if why != "" {
@@ -401,11 +529,16 @@ func runExe(t *testing.T, target types.Target, exe, sh string) (string, int) {
 	}
 	if len(prefix) > 0 {
 		wslGuard()
+		wslRunMu.Lock()
+		defer wslRunMu.Unlock()
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	cmd.WaitDelay = waitDelay
+	if stdin != "" {
+		cmd.Stdin = strings.NewReader(stdin)
+	}
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	err := cmd.Run()
@@ -440,24 +573,41 @@ func shellExitCode(ps *os.ProcessState) int {
 // runTargets are the targets native tests build and run.
 var runTargets = []types.Target{types.X86_64Windows, types.X86_64Linux}
 
+var (
+	supportLLMu    sync.Mutex
+	supportLLCache = map[string]string{}
+)
+
 // supportLL is the support pack of target with no unit and no env.
 func supportLL(t *testing.T, target types.Target) string {
 	t.Helper()
+	supportLLMu.Lock()
+	if s, ok := supportLLCache[target.Name]; ok {
+		supportLLMu.Unlock()
+		return s
+	}
+	supportLLMu.Unlock()
 	var b bytes.Buffer
 	if err := EmitSupport(&Unit{}, nil, Config{Target: target}, &b); err != nil {
 		t.Fatal(err)
 	}
-	return b.String()
+	s := b.String()
+	supportLLMu.Lock()
+	supportLLCache[target.Name] = s
+	supportLLMu.Unlock()
+	return s
 }
 
-// harnessOS is the IR of h_exit(i32) and h_write(ptr, i64) for target's OS:
-// ExitProcess and WriteFile through kernel32, or raw exit_group and write.
+// harnessOS is the IR of h_exit(i32), h_write(ptr, i64) and h_read1() for
+// target's OS: ExitProcess/WriteFile/ReadFile through kernel32, or raw
+// exit_group, write and read.
 func harnessOS(target types.Target) (string, []string) {
 	if target.OS == types.OSWindows {
 		return `
 declare void @ExitProcess(i32) noreturn nounwind
 declare ptr @GetStdHandle(i32) nounwind
 declare i32 @WriteFile(ptr, ptr, i32, ptr, ptr) nounwind
+declare i32 @ReadFile(ptr, ptr, i32, ptr, ptr) nounwind
 
 define internal void @h_exit(i32 %c) noreturn nounwind {
   call void @ExitProcess(i32 %c)
@@ -471,7 +621,18 @@ define internal void @h_write(ptr %b, i64 %n) nounwind {
   %r = call i32 @WriteFile(ptr %h, ptr %b, i32 %n32, ptr %w, ptr null)
   ret void
 }
-`, []string{"ExitProcess", "GetStdHandle", "WriteFile"}
+
+define internal i32 @h_read1() nounwind {
+  %h = call ptr @GetStdHandle(i32 -10)
+  %b = alloca i8, align 1
+  store i8 0, ptr %b, align 1
+  %n = alloca i32, align 4
+  %r = call i32 @ReadFile(ptr %h, ptr %b, i32 1, ptr %n, ptr null)
+  %v = load i8, ptr %b, align 1
+  %z = zext i8 %v to i32
+  ret i32 %z
+}
+`, []string{"ExitProcess", "GetStdHandle", "WriteFile", "ReadFile"}
 	}
 	return `
 define internal void @h_exit(i32 %c) noreturn nounwind {
@@ -483,6 +644,15 @@ define internal void @h_exit(i32 %c) noreturn nounwind {
 define internal void @h_write(ptr %b, i64 %n) nounwind {
   %r = call i64 asm sideeffect "syscall", "={rax},{rax},{rdi},{rsi},{rdx},~{rcx},~{r11},~{memory}"(i64 1, i64 1, ptr %b, i64 %n)
   ret void
+}
+
+define internal i32 @h_read1() nounwind {
+  %b = alloca i8, align 1
+  store i8 0, ptr %b, align 1
+  %r = call i64 asm sideeffect "syscall", "={rax},{rax},{rdi},{rsi},{rdx},~{rcx},~{r11},~{memory}"(i64 0, i64 0, ptr %b, i64 1)
+  %v = load i8, ptr %b, align 1
+  %z = zext i8 %v to i32
+  ret i32 %z
 }
 `, nil
 }

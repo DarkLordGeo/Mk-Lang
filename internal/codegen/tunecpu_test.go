@@ -28,6 +28,7 @@ func rotBody(e *testEnv) *mir.Body {
 }
 
 func TestTuneCPU(t *testing.T) {
+	t.Parallel()
 	for cpu, want := range levelTunes {
 		if got := tuneCPU(cpu); got != want {
 			t.Errorf("tuneCPU(%s) = %q, want %q", cpu, got, want)
@@ -104,6 +105,7 @@ var levelTunes = map[string]string{
 // levelTunes' "tune-cpu", and no other tune; at v3 and v4 clang -O2 still
 // compiles raw.RotL64(x, 13) without shld (rorxq, BMI2).
 func TestTunePerLevel(t *testing.T) {
+	t.Parallel()
 	attrGroup := regexp.MustCompile(`(?m)^(?:define .*|attributes #\d+ = \{.*\})$`)
 	tuneAttr := regexp.MustCompile(`"tune-cpu"="([^"]*)"`)
 	for _, cpu := range []string{"x86-64", "x86-64-v2", "x86-64-v3", "x86-64-v4"} {

@@ -67,6 +67,7 @@ Ka[T](p: *T): K[T] {
 `
 
 func TestNestedUnionPatterns(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name, src string
 		want      string // "" clean, else the one check code

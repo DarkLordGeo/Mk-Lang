@@ -195,6 +195,7 @@ func signatureLegs(t *testing.T, s *scriptServer, env []string, run func(env []s
 // install.sh are exactly the ones keys.go lists, so a script checks a
 // release with the keys mk itself trusts.
 func TestInstallKeys(t *testing.T) {
+	t.Parallel()
 	var want []string
 	for _, k := range release.Trusted() {
 		want = append(want, k.ID+" "+k.Public)
@@ -283,6 +284,7 @@ func scriptPath(t *testing.T, name string) string {
 }
 
 func TestInstallPs1(t *testing.T) {
+	t.Parallel()
 	ps := powershell(t)
 	s := &scriptServer{files: map[string][]byte{}}
 	srv := httptest.NewServer(s)
@@ -427,6 +429,7 @@ func profileWrites(p, k string) []string {
 // from its Join-MkPath through the hidden -JoinPathOnly switch (no
 // install, no registry).
 func TestInstallPs1PathString(t *testing.T) {
+	t.Parallel()
 	ps := powershell(t)
 	sp := scriptPath(t, "install.ps1")
 	script := `& '` + sp + `' -JoinPathOnly 'C:\a;C:\b','C:\m\current\bin'
@@ -449,6 +452,7 @@ func TestInstallPs1PathString(t *testing.T) {
 // correctly signed payload that cannot be extracted. The latter reaches
 // extraction only after both verification steps.
 func TestInstallPs1Extraction(t *testing.T) {
+	t.Parallel()
 	ps := powershell(t)
 	s := &scriptServer{files: map[string][]byte{}}
 	srv := httptest.NewServer(s)
@@ -561,6 +565,7 @@ func zipOf(t *testing.T, entries [][2]string) []byte {
 // PowerShell 7, where it is installed, runs the deep install and the first
 // refusal.
 func TestInstallPs1EntryNames(t *testing.T) {
+	t.Parallel()
 	ps := powershell(t)
 	s := &scriptServer{files: map[string][]byte{}}
 	srv := httptest.NewServer(s)
@@ -647,6 +652,7 @@ func TestInstallPs1EntryNames(t *testing.T) {
 // text run in the caller's session) leaves no preference, strict mode,
 // function or variable behind.
 func TestInstallPs1Hardening(t *testing.T) {
+	t.Parallel()
 	ps := powershell(t)
 	s := &scriptServer{files: map[string][]byte{}}
 	srv := httptest.NewServer(s)
@@ -932,6 +938,7 @@ func shPerlLegs(t *testing.T, s *scriptServer, env []string, dir string, run fun
 // message, a changed R or S, S plus the group order (the same point, a
 // non-canonical S) and another key.
 func TestInstallShEd25519(t *testing.T) {
+	t.Parallel()
 	if exec.Command("perl", "-MMath::BigInt", "-MDigest::SHA", "-MMIME::Base64", "-e", "1").Run() != nil {
 		t.Skip("SKIP: no perl with Math::BigInt, Digest::SHA and MIME::Base64")
 	}

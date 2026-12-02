@@ -21,6 +21,7 @@ const rawStub = "export ReadUnaligned[T: Plain](p: *T): T\n\nexport WriteUnalign
 	"export AddCarry64(x: u64, y: u64, c: u64): (sum: u64, carry: u64)\n\nexport SubBorrow64(x: u64, y: u64, b: u64): (diff: u64, borrow: u64)\n"
 
 func TestUnsafeOnlyNamedAsValue(t *testing.T) {
+	t.Parallel()
 	t.Run("str.FromC", func(t *testing.T) {
 		runM4Cases(t, []bodyCase{
 			{"named outside unsafe", "F(p: *u8): str {\n\tg := str.FromC\n\treturn g(p)\n}\n", "E1101@2:7"},
@@ -75,6 +76,7 @@ func TestUnsafeOnlyNamedAsValue(t *testing.T) {
 // C code no call rule sees; inside unsafe it checks clean,
 // and an extern with a body is a plain Mk function, named freely.
 func TestBodilessExternNamedAsValue(t *testing.T) {
+	t.Parallel()
 	const ext = "extern Labs(x: i64): i64\n\nexport extern Twice(n: i64): i64 {\n\treturn n * 2\n}\n\n"
 	runBodyCases(t, []bodyCase{
 		{"named outside unsafe", ext + "F(v: i64): i64 {\n\tg := Labs\n\treturn g(v)\n}\n", "E1101@8:7"},
@@ -88,6 +90,7 @@ func TestBodilessExternNamedAsValue(t *testing.T) {
 // module, named by its qualified name as a value outside unsafe, is E1101
 // at the name too.
 func TestQualifiedExternNamedAsValue(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []bodyCase{
 		{"qualified outside unsafe", "F(v: i64): i64 {\n\tg := cx.Labs\n\treturn g(v)\n}\n", "E1101@4:7"},
 		{"qualified in unsafe", "F(v: i64): i64 {\n\tunsafe \"labs is total\" {\n\t\tg := cx.Labs\n\t\treturn g(v)\n\t}\n}\n", ""},
@@ -102,6 +105,7 @@ func TestQualifiedExternNamedAsValue(t *testing.T) {
 }
 
 func TestUnixVulkanSurfaceRequiresUnsafe(t *testing.T) {
+	t.Parallel()
 	const windowStub = `export error Unsupported
 
 export CreateUnixVulkanSurface(io: Io, handle: uint, instance: uint, loader: uint): Unsupported!(code: i32, surface: uint) {

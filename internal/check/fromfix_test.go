@@ -19,6 +19,7 @@ import (
 // a path from a parameter; none when the signature already writes another
 // clause. mk fix applies it to internal/driver/testdata/fix/from.mk.
 func TestE0601_FromFix(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name, src string
 		class     diag.FixClass // 0: no fix

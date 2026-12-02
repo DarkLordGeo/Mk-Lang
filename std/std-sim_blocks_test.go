@@ -366,6 +366,7 @@ var simAPIPending = map[string]string{}
 // TestAPIMatchesReference check elsewhere, for this module, which
 // std-mem_api_test.go's userModules do not cover), and the enum blocks match line for line.
 func TestSTDSIM_APIMatchesReference(t *testing.T) {
+	t.Parallel()
 	const mod = "std.sim"
 	var want []string
 	blocks := map[string][]string{}

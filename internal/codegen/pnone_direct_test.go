@@ -95,6 +95,7 @@ func directCycleUnit(e *testEnv) *Unit {
 }
 
 func TestPnoneDirectCyclesIR(t *testing.T) {
+	t.Parallel()
 	targets := []types.Target{types.X86_64Windows, types.X86_64Linux, types.Aarch64Linux, types.Aarch64Macos}
 	for _, target := range targets {
 		t.Run(target.Name, func(t *testing.T) {
@@ -124,6 +125,7 @@ func TestPnoneDirectCyclesIR(t *testing.T) {
 }
 
 func TestPnoneDirectCyclesAsm(t *testing.T) {
+	t.Parallel()
 	dir := needLLVM(t)
 	e := newTestEnv()
 	u := directCycleUnit(e)
@@ -175,6 +177,7 @@ func TestPnoneDirectCyclesAsm(t *testing.T) {
 }
 
 func TestPnoneDirectPackFacts(t *testing.T) {
+	t.Parallel()
 	build := func(breakCycle bool) (*testEnv, *Unit) {
 		e := newTestEnv()
 		u := directCycleUnit(e)
@@ -220,6 +223,7 @@ func TestPnoneDirectPackFacts(t *testing.T) {
 }
 
 func TestPnoneDirectCycleSysVGPCap(t *testing.T) {
+	t.Parallel()
 	run := func(nParams int, bigFrame bool) string {
 		e := newTestEnv()
 		params := make([]types.TypeID, nParams)

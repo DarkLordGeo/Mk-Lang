@@ -70,6 +70,7 @@ Arena1(a: &Arena, n: int): OutOfMemory!str from a {
 `
 
 func TestPrintSynthesized(t *testing.T) {
+	t.Parallel()
 	l := lowerFmt(t, fmtSrc)
 	for _, k := range []string{"Lit", "One", "Specs", "Struct", "Arena1"} {
 		d := l.print(k)
@@ -128,6 +129,7 @@ func TestPrintSynthesized(t *testing.T) {
 // TestPrintPlainWithoutRunner: over the plain fake prelude (no FmtRun,
 // no std.raw) Print stays a plain call, as KnownItems' "inert" rule says.
 func TestPrintPlainWithoutRunner(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, "One(w: mut Writer, n: int): WriteError!void {\n\ttry Print(w, \"{i}\", (i: n))\n}\n")
 	wantIn(t, l.print("One"), "call std.core.Print[")
 }
@@ -135,6 +137,7 @@ func TestPrintPlainWithoutRunner(t *testing.T) {
 // TestPrintNamedConstFormat: the format string may be a named str const
 // (check's formatText); its bytes reach the pieces the same way.
 func TestPrintNamedConstFormat(t *testing.T) {
+	t.Parallel()
 	l := lowerFmt(t, "const F: str = \"<{i}>\"\nOne(w: mut Writer, n: int): WriteError!void {\n\ttry Print(w, F, (i: n))\n}\n")
 	wantIn(t, l.print("One"), `Writer:Str(reborrow copy _1, const str "<")`, "call std.core.FmtValue[int](",
 		`Writer:Str(reborrow copy _1, const str ">")`)
@@ -145,6 +148,7 @@ func TestPrintNamedConstFormat(t *testing.T) {
 // .Must(), an E!T value), and its writer may be a borrowed local (mut w),
 // which each call reborrows: the expansion validates, and names no runner.
 func TestFmtStraight_EveryEdge(t *testing.T) {
+	t.Parallel()
 	src := `Else(w: mut Writer, n: int): bool {
 	Print(w, "a{n}b", (n)) else {
 		return false
@@ -195,6 +199,7 @@ Local(n: int): WriteError!void {
 // not a whole local, which keeps the runner, does not arise from source
 // today (the fallback is defensive).
 func TestFmtStraight_FieldWriter(t *testing.T) {
+	t.Parallel()
 	src := `view struct Con {
 	w: mut Writer
 }

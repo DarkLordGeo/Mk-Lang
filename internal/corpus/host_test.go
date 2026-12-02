@@ -19,6 +19,7 @@ import (
 // fake compiler's report judges PENDING). A host
 // that is no target name, or given twice, is an extraction error.
 func TestUnitHostKey(t *testing.T) {
+	t.Parallel()
 	root := confTree(t, map[string]string{
 		"codes/E0101.mk": "// verdict: ok\n// host: x86_64-windows\nF() { }\n",
 	})
@@ -57,6 +58,7 @@ func TestUnitHostKey(t *testing.T) {
 // the unit, one judging x86_64-linux judges it; an unknown arch, or one
 // given twice, is an extraction error.
 func TestUnitArchKey(t *testing.T) {
+	t.Parallel()
 	root := confTree(t, map[string]string{
 		"codes/E0101.mk": "// verdict: ok\n// arch: x86_64\nF() { }\n",
 	})

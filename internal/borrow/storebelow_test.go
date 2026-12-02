@@ -21,6 +21,7 @@ import (
 // a reference (to a carrier or not), answer yes; an Alloc behind a shared
 // reference answers no.
 func TestStoresBelow(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	tab := k.tab
 	p0 := tab.Param(0)

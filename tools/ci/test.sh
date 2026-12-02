@@ -72,6 +72,54 @@ slowest() {
         sed -E 's/^--- [A-Z]+: (Test[^ ]+) \(([0-9.]+)s\)/\2 \1/' | sort -rn | head -40
 }
 
+# shard_lpt SHARD_COUNT SHARD_INDEX: assigns tests from stdin to shards using
+# Longest-Processing-Time-First (LPT) bin packing with optional weights from
+# tools/ci/driver-weights.txt (unlisted tests default to weight 1.0) and prints
+# the tests assigned to SHARD_INDEX.
+shard_lpt() {
+    local count=$1 index=$2
+    local weights_file
+    weights_file="$(cd "$(dirname "$0")" && pwd)/driver-weights.txt"
+    awk -v n="$count" -v target="$index" -v wf="$weights_file" '
+        BEGIN {
+            if (wf != "") {
+                while ((getline line < wf) > 0) {
+                    sub(/#.*/, "", line)
+                    if (split(line, f) >= 2 && f[1] + 0 > 0) {
+                        w[f[2]] = f[1] + 0
+                    }
+                }
+                close(wf)
+            }
+            for (i = 0; i < n; i++) load[i] = 0.0
+        }
+        {
+            name = $1
+            if (name == "") next
+            tests[++nt] = name
+            wt[nt] = (name in w) ? w[name] : 1.0
+        }
+        END {
+            # Sort descending by weight, then ascending by name for determinism.
+            for (i = 2; i <= nt; i++) {
+                kn = tests[i]; kw = wt[i]; j = i - 1
+                while (j >= 1 && (wt[j] < kw || (wt[j] == kw && tests[j] > kn))) {
+                    tests[j + 1] = tests[j]; wt[j + 1] = wt[j]; j--
+                }
+                tests[j + 1] = kn; wt[j + 1] = kw
+            }
+            for (i = 1; i <= nt; i++) {
+                best = 0
+                for (s = 1; s < n; s++) {
+                    if (load[s] < load[best]) best = s
+                }
+                load[best] += wt[i]
+                if (best == target) print tests[i]
+            }
+        }
+    '
+}
+
 all=$(go list ./... | grep -v '^mk/std$') || exit 1
 others=$(echo "$all" | grep -v -x "$driver")
 
@@ -86,7 +134,7 @@ driver)
     fi
     # go test -list compiles the test binary: a build failure fails the shard.
     list=$(go test -list . ./internal/driver) || { echo "$list"; exit 1; }
-    group=$(echo "$list" | grep '^Test' | awk -v n="$count" -v i="$index" 'NR % n == i' | paste -sd '|' -)
+    group=$(echo "$list" | grep '^Test' | shard_lpt "$count" "$index" | paste -sd '|' -)
     if [ -z "$group" ]; then
         echo "shard $index of $count has no tests"
         exit 0
@@ -94,7 +142,7 @@ driver)
     short_flag=()
     [ "${TEST_SHORT:-}" = 1 ] && short_flag=(-short)
     echo "== $driver shard $index of $count: $(echo "$group" | tr '|' '\n' | wc -l) tests${short_flag:+ (short)}"
-    cmd=(go test "${short_flag[@]}" -v -p 1 -parallel "${DRIVER_PARALLEL:-4}" -timeout "$timeout" -run "^(${group})$" ./internal/driver)
+    cmd=(go test -count=1 ${short_flag[@]+"${short_flag[@]}"} -v -p 1 -parallel "${DRIVER_PARALLEL:-4}" -timeout "$timeout" -run "^(${group})$" ./internal/driver)
     if [ "${DRY_RUN:-}" = 1 ]; then
         echo "${cmd[*]}" | cut -c1-200
         echo "$group" | tr '|' '\n'
@@ -124,8 +172,8 @@ others)
     short_flag=()
     [ "${TEST_SHORT:-}" = 1 ] && short_flag=(-short)
     # $pkgs and $short unquoted: one argument per package.
-    cmd=(go test "${short_flag[@]}" -p "$otherp" -timeout "$timeout" $pkgs)
-    scmd=(go test -short -p "$otherp" -timeout "$timeout" $short)
+    cmd=(go test -count=1 ${short_flag[@]+"${short_flag[@]}"} -p "$otherp" -timeout "$timeout" $pkgs)
+    scmd=(go test -count=1 -short -p "$otherp" -timeout "$timeout" $short)
     if [ "${DRY_RUN:-}" = 1 ]; then
         [ -n "$pkgs" ] && echo "${cmd[*]}"
         [ -n "$short" ] && echo "${scmd[*]}"
@@ -156,23 +204,23 @@ for p in $last; do others=$(echo "$others" | grep -v -x "$p"); done
 
 if [ -n "$alone" ]; then
     phase "phase 1: $driver tests that run alone"
-    run driver-alone "${ALONE_MEM:-}" go test -v -p 1 -timeout "$timeout" -run "^(${alone})$" ./internal/driver
+    run driver-alone "${ALONE_MEM:-}" go test -count=1 -v -p 1 -timeout "$timeout" -run "^(${alone})$" ./internal/driver
 fi
 
 phase "phase 2: $driver in $shards shards, other packages with -p $otherp"
 tests=$(go test -list . ./internal/driver | grep '^Test')
 if [ -n "$alone" ]; then tests=$(echo "$tests" | grep -v -x -E "$alone"); fi
 for ((i = 0; i < shards; i++)); do
-    group=$(echo "$tests" | awk -v n="$shards" -v i="$i" 'NR % n == i' | paste -sd '|' -)
+    group=$(echo "$tests" | shard_lpt "$shards" "$i" | paste -sd '|' -)
     [ -z "$group" ] && continue
-    run "driver-$i" "${SHARD_MEM:-}" go test -v -p 1 -timeout "$timeout" -run "^(${group})$" ./internal/driver &
+    run "driver-$i" "${SHARD_MEM:-}" go test -count=1 -v -p 1 -timeout "$timeout" -run "^(${group})$" ./internal/driver &
 done
-run others "${SHARD_MEM:-}" go test -p "$otherp" -timeout "$timeout" $others &
+run others "${SHARD_MEM:-}" go test -count=1 -p "$otherp" -timeout "$timeout" $others &
 wait
 
 if [ -n "$last" ]; then
     phase "phase 3: $last, one at a time"
-    run last "${LAST_MEM:-}" go test -p 1 -timeout "$timeout" $last
+    run last "${LAST_MEM:-}" go test -count=1 -p 1 -timeout "$timeout" $last
 fi
 
 [ "${DRY_RUN:-}" = 1 ] && exit 0

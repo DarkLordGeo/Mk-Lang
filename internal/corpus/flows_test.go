@@ -156,6 +156,7 @@ func judgeWitness(t testing.TB, s *driver.CorpusSession, p string) witnessJudged
 // TestFlowsWitnesses: every witness meets its verdict on the compiler
 // as built.
 func TestFlowsWitnesses(t *testing.T) {
+	t.Parallel()
 	files, others := witnessFiles(t)
 	for _, o := range others {
 		t.Errorf("tests/soundness/witness/%s is not a witness: neither a .mk file nor a directory with pkg.mk and main.mk", o)
@@ -187,6 +188,7 @@ func TestFlowsWitnesses(t *testing.T) {
 // MK_FLOWS8_MUTANT set, it judges the witnesses MK_FLOWS8_WITNESS names on
 // this (mutated) binary and prints one FLOWS8-RESULT line.
 func TestFlowsWitnessChild(t *testing.T) {
+	t.Parallel()
 	id := os.Getenv("MK_FLOWS8_MUTANT")
 	if id == "" {
 		t.Skip("MK_FLOWS8_MUTANT not set (the child of TestFlowsMutants)")
@@ -225,6 +227,7 @@ func witnessFlipped(j witnessJudged) bool {
 // the row mutates is needed. A class P row names accepted witnesses, and
 // its mutant must reject each (the shallow-loan rule's precision rows).
 func TestFlowsMutants(t *testing.T) {
+	t.Parallel()
 	if os.Getenv("MK_SOUND") != "1" {
 		t.Skip("MK_SOUND=1 not set (builds one child test binary per mutant)")
 	}
@@ -346,6 +349,7 @@ func childTimeout(t *testing.T, limit time.Duration) time.Duration {
 // -test.timeout no longer than the parent has left (and the cap), never the
 // 0 that left orphans running after their parent was killed.
 func TestFlowsWitnessChildTimeout(t *testing.T) {
+	t.Parallel()
 	run := witnessChildCmd(t, "corpus.test.exe", repoRoot(t), Mutant{ID: "M-x", Witness: "w.mk"})
 	i := slices.Index(run.Args, "-test.timeout")
 	if i < 0 || i+1 >= len(run.Args) {
@@ -368,6 +372,7 @@ func TestFlowsWitnessChildTimeout(t *testing.T) {
 // another code, or an internal error, does not, and
 // neither does a judgement left pending.
 func TestFlowsFlipIsAcceptance(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		j    witnessJudged

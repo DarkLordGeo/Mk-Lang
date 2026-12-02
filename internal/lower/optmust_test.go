@@ -15,6 +15,7 @@ import (
 )
 
 func TestOptDroppedLinearPayload(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, resSrc+`Must(o: ?Res) {
 	o.Must()
 }

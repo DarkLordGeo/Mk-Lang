@@ -124,9 +124,15 @@ func reviewBig() string {
 // (ReadError) at its own read, but the prompts it flushed first reach
 // stdout and stderr; the next read gets the input. Before the fix
 // "prompt: " was lost.
-func TestSTDIO_CancelledWriteKeepsBufferedBytes(t *testing.T) { ioCancelledWrite(t, hostIo) }
+func TestSTDIO_CancelledWriteKeepsBufferedBytes(t *testing.T) {
+	t.Parallel()
+	ioCancelledWrite(t, hostIo)
+}
 
-func TestSTDIO_CancelledStdinReadKeepsPrompt(t *testing.T) { ioCancelledStdinRead(t, hostIo) }
+func TestSTDIO_CancelledStdinReadKeepsPrompt(t *testing.T) {
+	t.Parallel()
+	ioCancelledStdinRead(t, hostIo)
+}
 
 func ioCancelledWrites(t *testing.T, h ioHost) {
 	t.Run("R1", func(t *testing.T) { ioCancelledWrite(t, h) })
@@ -275,7 +281,10 @@ export Main(sys: &System): fs.Error|OutOfMemory|WriteError|ReadError!void {
 // negative position are Os(code: 0) with no call; they used to read and
 // write at the handle's hidden stream position ("abc", then "def"), and
 // the file's own Read and Write are unaffected.
-func TestSTDIO_NegativePositionFails(t *testing.T) { ioNegativePosition(t, hostIo) }
+func TestSTDIO_NegativePositionFails(t *testing.T) {
+	t.Parallel()
+	ioNegativePosition(t, hostIo)
+}
 
 func ioNegativePosition(t *testing.T, h ioHost) {
 	exe := h.build(t, nil, reviewFs)
@@ -289,7 +298,10 @@ func ioNegativePosition(t *testing.T, h ioHost) {
 // pread/pwrite is ESPIPE: File falls back to the stream position
 // (core.CursorRead, CursorPut). Windows has no such path for a pipe, so
 // there the same commands run over regular files (no regression).
-func TestSTDIO_FileOnNoPositionHandle(t *testing.T) { ioFileOnNoPositionHandle(t, hostIo) }
+func TestSTDIO_FileOnNoPositionHandle(t *testing.T) {
+	t.Parallel()
+	ioFileOnNoPositionHandle(t, hostIo)
+}
 
 func ioFileOnNoPositionHandle(t *testing.T, h ioHost) {
 	exe := h.build(t, nil, reviewFs)
@@ -546,6 +558,7 @@ func buildReviewFault(t *testing.T, h ioHost) string {
 // table call is made for a negative position, and the file's own Read
 // still reads from 0.
 func TestSTDIO_NegativePositionNoCall(t *testing.T) {
+	t.Parallel()
 	exe := buildReviewFault(t, hostIo)
 	r := hostIo.run(t, exe, "", "neg")
 	wantRun(t, r, 0, "readat Os 0 writeat Os 0 calls 0 read 8 calls 1\n")
@@ -559,7 +572,10 @@ func TestSTDIO_NegativePositionNoCall(t *testing.T) {
 // pipes ignore the offset), the failure is reported as Os(29). ReadAt has
 // no fallback anywhere, and an ESPIPE os code under another SysErr is not
 // one.
-func TestSTDIO_NoSeekFallback(t *testing.T) { ioNoSeekFallback(t, hostIo) }
+func TestSTDIO_NoSeekFallback(t *testing.T) {
+	t.Parallel()
+	ioNoSeekFallback(t, hostIo)
+}
 
 func ioNoSeekFallback(t *testing.T, h ioHost) {
 	exe := buildReviewFault(t, h)
@@ -647,7 +663,10 @@ func reviewOld(n, first int) int {
 // before any geometry (reviewOld; 16,773,120 bytes for a 4 MiB pipe).
 // With the size right ("sized") it costs two reads and n + 512 bytes:
 // the spare byte goes back.
-func TestSTDIO_ReadBytesArenaBound(t *testing.T) { ioReadBytesArenaBound(t, hostIo) }
+func TestSTDIO_ReadBytesArenaBound(t *testing.T) {
+	t.Parallel()
+	ioReadBytesArenaBound(t, hostIo)
+}
 
 func ioReadBytesArenaBound(t *testing.T, h ioHost) {
 	exe := buildReviewFault(t, h)
@@ -691,7 +710,10 @@ func ioReadBytesArenaBound(t *testing.T, h ioHost) {
 // other entry is scripted, so only rt.Abandon or a real close frees a
 // handle. 300 rounds of 16 paths: a path that leaked would leave 300
 // handles open.
-func TestSTDIO_ErrorPathsReleaseHandles(t *testing.T) { ioErrorPathsReleaseHandles(t, hostIo) }
+func TestSTDIO_ErrorPathsReleaseHandles(t *testing.T) {
+	t.Parallel()
+	ioErrorPathsReleaseHandles(t, hostIo)
+}
 
 func ioErrorPathsReleaseHandles(t *testing.T, h ioHost) {
 	exe := buildReviewFault(t, h)

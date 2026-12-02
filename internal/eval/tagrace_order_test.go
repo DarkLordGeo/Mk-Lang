@@ -22,6 +22,7 @@ import (
 // give VRace whenever B read 1 (and in at least one seed), and a case that
 // orders it must run clean in every seed.
 func TestRelaxedPublishRaces(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name           string
 		store, load    uint8
@@ -165,6 +166,7 @@ func (r *raceWorld) publish(o orderedIntrinsics, name string, so, lo uint8, wfen
 // a store or a CAS that succeeds; B reads the flag with a load or a CAS
 // that always fails (5 to 6), then the Cell when it read 1.
 func TestCasOrders(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name   string
 		wcas   bool

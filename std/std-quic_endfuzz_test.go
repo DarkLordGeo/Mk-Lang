@@ -142,6 +142,32 @@ var qefSrv struct {
 	failed string
 }
 
+func qefExe(t testing.TB) string {
+	t.Helper()
+	return fuzzCachedExe(t, "QEF", func(tb testing.TB) (string, string, string) {
+		dir, err := packageTempDir("mkquicendfz")
+		if err != nil {
+			tb.Fatal(err)
+		}
+		stdDir := copyStd(tb, dir, map[string]string{qefShimPath: qefShim})
+		if err := os.WriteFile(filepath.Join(dir, "main.mk"), []byte(qefServe), 0o644); err != nil {
+			tb.Fatal(err)
+		}
+		exe := filepath.Join(dir, "qef")
+		if runtime.GOOS == "windows" {
+			exe += ".exe"
+		}
+		out, status := mkCmd(tb, dir, stdDir, "build", "--release", "-o", exe, "main.mk")
+		if status != 0 {
+			if strings.Contains(out, "no usable LLVM") {
+				return "", "needs the LLVM toolchain: " + out, ""
+			}
+			return "", "", fmt.Sprintf("mk build: exit %d\n%s", status, out)
+		}
+		return exe, "", ""
+	})
+}
+
 func qefAsk(t *testing.T, in []byte) string {
 	t.Helper()
 	qefSrv.Lock()
@@ -150,27 +176,7 @@ func qefAsk(t *testing.T, in []byte) string {
 		t.Fatal(qefSrv.failed)
 	}
 	if qefSrv.cmd == nil {
-		dir, err := packageTempDir("mkquicendfz")
-		if err != nil {
-			t.Fatal(err)
-		}
-		stdDir := copyStd(t, dir, map[string]string{qefShimPath: qefShim})
-		if err := os.WriteFile(filepath.Join(dir, "main.mk"), []byte(qefServe), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		exe := filepath.Join(dir, "qef")
-		if runtime.GOOS == "windows" {
-			exe += ".exe"
-		}
-		t.Setenv("MK_CACHE", filepath.Join(dir, "cache"))
-		out, status := mkCmd(t, dir, stdDir, "build", "--release", "-o", exe, "main.mk")
-		if status != 0 {
-			if strings.Contains(out, "no usable LLVM") {
-				t.Skipf("needs the LLVM toolchain: %s", out)
-			}
-			qefSrv.failed = fmt.Sprintf("mk build: exit %d\n%s", status, out)
-			t.Fatal(qefSrv.failed)
-		}
+		exe := qefExe(t)
 		cmd := exec.Command(exe)
 		stdin, err := cmd.StdinPipe()
 		if err != nil {
@@ -224,6 +230,7 @@ func qefUnhex(s string) []byte {
 }
 
 func FuzzStdQuic_Endpoint(f *testing.F) {
+	qefExe(f)
 	f.Cleanup(qefStop)
 	// Short header, malformed <21B short packet, Version Negotiation, Retry packet, 1200B Initial garbage, Retry-prefixed token Initial.
 	f.Add(qefUnhex("4cfe4189655e5cd55c41f69080575d7999c25a5bfb"))

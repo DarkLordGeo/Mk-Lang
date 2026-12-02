@@ -111,6 +111,7 @@ func firstQuote(t *testing.T, w *world, src string) (*ast.File, string, *ast.Quo
 }
 
 func TestQuoteTemplateGolden(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, false)
 	f, text, q := firstQuote(t, w, quoteSrc)
 	got := quoteTemplate(f, text, q)
@@ -163,6 +164,7 @@ func TestQuoteTemplateGolden(t *testing.T) {
 }
 
 func TestQuoteLowering(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, quoteSrc)
 	b := l.body("Derive")
 	f := l.print("Derive")

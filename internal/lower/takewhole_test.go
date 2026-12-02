@@ -16,6 +16,7 @@ import (
 )
 
 func TestTakeWholeScalarField(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `linear struct Big {
 	buf: [8]int
 	n: int
@@ -37,6 +38,7 @@ Use(b: Big): int {
 }
 
 func TestTakeAltsSameShape(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `linear struct T {
 	id: int
 }
@@ -56,6 +58,7 @@ Use(o: ?T): int {
 }
 
 func TestTakeAltsMixedVariant(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `linear struct T {
 	id: int
 }
@@ -74,6 +77,7 @@ Use(o: ?T): int {
 }
 
 func TestTakeWholeNoFields(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `linear struct E {}
 Use(o: ?E): int {
 	return match o {
@@ -107,6 +111,7 @@ Skip(o: ?E): int {
 }
 
 func TestDestructureNoFields(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `linear struct E {}
 linear struct S {
 	e: E

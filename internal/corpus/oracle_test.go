@@ -73,6 +73,7 @@ func oracleAccepted(t testing.TB, check UnitChecker, label string, p Profile, ba
 }
 
 func TestOracle_BatchShape(t *testing.T) {
+	t.Parallel()
 	var progs []SoundProgram
 	var seeds [][]uint64
 	for i := range 3 {
@@ -324,6 +325,7 @@ func TestOracle_Quick(t *testing.T) {
 // that program, on every seed, as "eval differs; dev = release", and
 // nothing else.
 func TestOracle_PlantedDifference(t *testing.T) {
+	t.Parallel()
 	s := soundSess(t)
 	check := sessChecker(s)
 	progs, seeds, _ := oracleAccepted(t, check, "planted", ProfileOracle, OracleQuickBase^0x504c414e54, 0, 6, 2)

@@ -21,6 +21,7 @@ import (
 // call has no error edge: try, else, match and Must take the E!T it returns
 // as a value. ?T, a struct holding T and []T results hold the E!T.
 func TestResultParamErrorUnion(t *testing.T) {
+	t.Parallel()
 	src := `error Bad
 
 type R = Bad!int

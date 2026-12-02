@@ -11,6 +11,7 @@ import (
 )
 
 func TestVersionPrintsReleaseAndCommit(t *testing.T) {
+	t.Parallel()
 	first, _, _ := strings.Cut(VersionText(""), "\n")
 	if first != "mk "+Release+" commit "+Commit() {
 		t.Errorf("first line %q", first)

@@ -67,6 +67,7 @@ func bigCode(src string) []string {
 // only as an ArenaAllocator's backing, and each row takes init.gpa or such
 // an arena.
 func TestSTDBIG_ZigRowsUseDefaultAllocator(t *testing.T) {
+	t.Parallel()
 	n := 0
 	for dir, r := range bigRows(t) {
 		src, ok := r.Sources["zig"]
@@ -100,6 +101,7 @@ func TestSTDBIG_ZigRowsUseDefaultAllocator(t *testing.T) {
 // its notes, that Go's math/big takes ADX/BMI2 assembly at run time,
 // outside x86-64-v2, so the published ratio is read with it.
 func TestSTDBIG_GoCellsLabelADX(t *testing.T) {
+	t.Parallel()
 	for dir, r := range bigRows(t) {
 		if _, ok := r.Sources["go"]; !ok {
 			continue
@@ -142,6 +144,7 @@ var (
 // the one std/big ships, and the muldiv row names its product's and its
 // division's algorithm that way.
 func TestSTDBIG_NotesNameShippedThresholds(t *testing.T) {
+	t.Parallel()
 	want := map[string]int{
 		"Karatsuba":        bigConst(t, "KaratsubaWords"),
 		"Toom-3":           bigConst(t, "ToomWords"),

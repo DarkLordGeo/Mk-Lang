@@ -59,6 +59,7 @@ func lowerWithEnvs(t *testing.T, src string) (*lowered, map[string]*mir.Env) {
 // first made concrete (T to i64) and its signature dropped from the env,
 // so no other M2 or M1 check answers before the call.
 func TestIfaceCallLowersIsM2(t *testing.T) {
+	t.Parallel()
 	l, envs := lowerWithEnvs(t, "interface Shape {\n    Area(&self): int\n}\n\nTwice[T: Shape](v: &T): int {\n    return v.Area() * 2\n}\n")
 	b := l.body("Twice")
 	env := envs["Twice"]

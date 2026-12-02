@@ -49,7 +49,7 @@ func buildKernel(t *testing.T, prof types.Profile) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := NewSession(Config{Root: root, Target: types.X86_64Freestanding, Profile: prof, Tools: tools, CacheDir: t.TempDir()})
+	s, err := NewSession(Config{Root: root, Target: types.X86_64Freestanding, Profile: prof, Tools: tools})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -14,6 +14,7 @@ import (
 )
 
 func TestLSPStdProbes(t *testing.T) {
+	t.Parallel()
 	std, err := filepath.Abs(filepath.Join("..", "..", "std"))
 	must(t, err)
 	if _, err := os.Stat(filepath.Join(std, "compress", "inflate.mk")); err != nil {
@@ -167,6 +168,7 @@ export Main(sys: &System) {
 // TestLSPUserTypeHover: a user struct's hover holds its layout, kinds,
 // fields, methods and impls; a construction label goes to its field.
 func TestLSPUserTypeHover(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "main.mk")
 	must(t, writeFile(path, p1UserFixture))

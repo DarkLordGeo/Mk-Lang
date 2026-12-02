@@ -47,6 +47,7 @@ func wcReference(text string) []byte {
 }
 
 func TestWcOutMatchesReference(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	in, err := readCommitted(filepath.Join(root, ProgramsDir, "wc.in"))
 	if err != nil {
@@ -67,6 +68,7 @@ func TestWcOutMatchesReference(t *testing.T) {
 
 // The reference itself, on input whose ties, case and White_Space are known.
 func TestWcReferenceOrder(t *testing.T) {
+	t.Parallel()
 	got := string(wcReference("b a\tB a c\n\nb a"))
 	if want := "a 3\nb 2\nB 1\nc 1\n"; got != want {
 		t.Errorf("wcReference = %q, want %q", got, want)

@@ -316,6 +316,7 @@ func BenchmarkSoundPipeline(b *testing.B) {
 // percent is not a failure here: the per-code table shows which rules to
 // look at.
 func TestSound_Reject(t *testing.T) {
+	t.Parallel()
 	soundLong(t)
 	cfg := soundRunConfig(t, "t7", 0)
 	g := soundSplitUnion(t, fieldsProfile(cfg.Profile))

@@ -72,6 +72,7 @@ var takeRE = regexp.MustCompile(`= move _2\.[0-9.]+`)
 // linear struct with no other take, of the first `_` leaf (else the first
 // plain binding), and none added for a plain value.
 func TestDestructure_ConsumesNonPlainTemporary(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, takeSrc)
 	cases := []struct {
 		fn    string
@@ -106,6 +107,7 @@ func TestDestructure_ConsumesNonPlainTemporary(t *testing.T) {
 // TestDestructure_SecondTemporaryTakes: the second destructure of Linear
 // (Tok(n, m) := r, both leaves plain) takes from its own temporary too.
 func TestDestructure_SecondTemporaryTakes(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, takeSrc)
 	d := l.print("Linear")
 	if n := len(regexp.MustCompile(`= move _[0-9]+\.[0-9]`).FindAllString(d, -1)); n != 2 {

@@ -20,6 +20,7 @@ import (
 // TestFloatPredicates: == is oeq, != is une, the orders are ordered,
 // so every compare with a NaN is false except !=, and -0 == 0.
 func TestFloatPredicates(t *testing.T) {
+	t.Parallel()
 	ops := []struct {
 		name string
 		op   mir.BinOp
@@ -151,6 +152,7 @@ func rtProgram(e *testEnv) ([]*mir.Body, []types.ItemID) {
 // std.core's ParseError bare, std.fs's NotFound as fs.NotFound) and
 // "unknown error" otherwise.
 func TestCallMainErrorNameRun(t *testing.T) {
+	t.Parallel()
 	nf := types.ErrorCode(types.ItemKey("main", "NotFound"))
 	cl := types.ErrorCode(types.ItemKey("main", "Closed"))
 	pe := types.ErrorCode(types.ItemKey("std.core", "ParseError"))

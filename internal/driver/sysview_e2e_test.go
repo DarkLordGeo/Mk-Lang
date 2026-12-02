@@ -43,7 +43,7 @@ func realViews(t *testing.T, names ...string) {
 // realBuild builds and runs the package files, returning its output.
 func realBuild(t *testing.T, files map[string]string, release bool) (string, int64) {
 	t.Helper()
-	cfg := Config{Root: writeTree(t, files), Target: types.X86_64Windows, Tools: needTools(t), CacheDir: t.TempDir()}
+	cfg := Config{Root: writeTree(t, files), Target: types.X86_64Windows, Tools: needTools(t)}
 	if release {
 		cfg.Profile = types.Release
 	}
@@ -214,7 +214,7 @@ export Main(sys: &System): WriteError!void {
 func TestSysView_ZeroConfigWindowAndWarp(t *testing.T) {
 	realViews(t, "windows", "dxgi", "d3d12")
 	exe := filepath.Join(t.TempDir(), "zero_warp.exe")
-	cfg := Config{Root: writeTree(t, sysPkg(sysZeroConfigMain, nil)), Target: types.X86_64Windows, Tools: needTools(t), CacheDir: t.TempDir()}
+	cfg := Config{Root: writeTree(t, sysPkg(sysZeroConfigMain, nil)), Target: types.X86_64Windows, Tools: needTools(t)}
 	s, err := NewSession(cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -287,7 +287,7 @@ export Main(sys: &System): WriteError!void {
 	// for a different OS. No loader functions are reached by this program.
 	tools := needTools(t)
 	for _, tg := range []types.Target{types.X86_64Windows, types.X86_64Linux} {
-		cfg := Config{Root: root, Target: tg, Tools: tools, CacheDir: t.TempDir()}
+		cfg := Config{Root: root, Target: tg, Tools: tools}
 		s, err := NewSession(cfg)
 		if err != nil {
 			t.Fatal(err)
@@ -300,7 +300,7 @@ export Main(sys: &System): WriteError!void {
 			t.Fatalf("build %s:\n%.4000s", tg.Name, r.Report.Text(r.Sources))
 		}
 	}
-	cfgAll := Config{Root: root, Target: types.X86_64Windows, AllTargets: true, Tools: tools, CacheDir: t.TempDir()}
+	cfgAll := Config{Root: root, Target: types.X86_64Windows, AllTargets: true, Tools: tools}
 	sAll, err := NewSession(cfgAll)
 	if err != nil {
 		t.Fatal(err)
@@ -330,6 +330,7 @@ func TestSysView_RealHelloSize(t *testing.T) {
 // MK_CIMPORT_WINDOWS_SDK are the views mk carries, when it is the version
 // they were generated from.
 func TestSysView_EmbeddedMatchesSDK(t *testing.T) {
+	t.Parallel()
 	root := os.Getenv("MK_CIMPORT_WINDOWS_SDK")
 	if root == "" {
 		t.Skip(`MK_CIMPORT_WINDOWS_SDK is not set (the Windows SDK's Include\<version>, e.g. C:\Program Files (x86)\Windows Kits\10\Include\10.0.28000.0)`)

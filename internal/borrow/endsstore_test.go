@@ -112,6 +112,7 @@ func endsStoreBody(t *testing.T, store, ends, old, fallible bool) (*mb, mir.Span
 // into self`) ends what self held before the call, not what the call itself
 // stored. The stored &x outlives x in o: E0505 at &x, as without `ends`.
 func TestR18_EndsKeepsLoansStoredByTheSameCall(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name        string
 		store, ends bool
@@ -127,6 +128,7 @@ func TestR18_EndsKeepsLoansStoredByTheSameCall(t *testing.T) {
 // it: the loan on y that o held before Clear is gone on the success
 // edge, so y may end; without `ends` it is E0505 at &y too.
 func TestR18_EndsStillEndsOldLoans(t *testing.T) {
+	t.Parallel()
 	for _, store := range []bool{false, true} {
 		m, xs, ys := endsStoreBody(t, store, true, true, false)
 		m.expect(t, m.check(t), diag.E0505, xs)
@@ -139,6 +141,7 @@ func TestR18_EndsStillEndsOldLoans(t *testing.T) {
 // call nothing is ended, so the old loan on y and the stored loan on x
 // are both still in o there: E0505 at &y (error path) and at &x (both).
 func TestR18_EndsErrorEdgeKeepsOldLoans(t *testing.T) {
+	t.Parallel()
 	for _, store := range []bool{false, true} {
 		m, xs, ys := endsStoreBody(t, store, true, true, true)
 		m.expect(t, m.check(t), diag.E0505, xs, diag.E0505, ys)
@@ -192,6 +195,7 @@ func tieWorld(t *testing.T) (*kit, types.TypeID, types.TypeID, types.TypeID) {
 // the self-loan (`keep := &t` used after the call) is E0501 at `mut t` through
 // each kind.
 func TestR18_EndsExemptionEveryCalleeKind(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []mir.CalleeKind{mir.CallDirect, mir.CallValue, mir.CallInterface} {
 		for _, other := range []bool{false, true} {
 			k, tieT, ort, cellT := tieWorld(t)
@@ -263,6 +267,7 @@ func TestR18_EndsExemptionEveryCalleeKind(t *testing.T) {
 // is the ends argument's formation and gets the exemption. With a by-value
 // `Free3(x: Tie, b: bool)` that does not end x, the slot's move is E0503.
 func TestR18_EndsThroughArgSlot(t *testing.T) {
+	t.Parallel()
 	for _, slot := range []bool{false, true} {
 		for _, ends := range []bool{true, false} {
 			k, tieT, ort, cellT := tieWorld(t)
@@ -305,6 +310,7 @@ func TestR18_EndsThroughArgSlot(t *testing.T) {
 // passed directly or through an argument slot, so neither is E1102; passing
 // y through the slot instead proves nothing and is E1102 at the signature.
 func TestWrapperThroughArgSlot(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name      string
 		slot, ofY bool
@@ -363,6 +369,7 @@ func TestWrapperThroughArgSlot(t *testing.T) {
 // signature of every method of Res, by-value or not. A body with no E0402 does
 // not scan the methods.
 func TestReadsRecordReleaseMethods(t *testing.T) {
+	t.Parallel()
 	ns := types.Read{Kind: types.ReadExports, Key: types.KeyFromString("main.Res:")}
 	closeSig := types.Read{Kind: types.ReadSignature, Key: types.MemberKey("main", "Res", "Close")}
 	peekSig := types.Read{Kind: types.ReadSignature, Key: types.MemberKey("main", "Res", "Peek")}
@@ -404,6 +411,7 @@ func TestReadsRecordReleaseMethods(t *testing.T) {
 // included) while keeping the provenance loan the value holds on its backing
 // allocator or buffer; consuming Free(self) by value still ends everything.
 func TestR18_EndsKeepsViewAndAllocatorProvenance(t *testing.T) {
+	t.Parallel()
 	t.Run("arena-keeps-backing-ends-content", func(t *testing.T) {
 		for _, tc := range []struct {
 			name                     string

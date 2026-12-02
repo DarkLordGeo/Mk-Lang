@@ -280,7 +280,10 @@ func probeLines(t *testing.T, r nativeRun) []string {
 // byte arrives once, in order. Edge sequences: empty writes, a write of
 // exactly the free space, of exactly cap, of cap + 1, a full buffer then
 // one byte.
-func TestWriterMatchesBufio(t *testing.T) { ioWriterMatchesBufio(t, hostIo) }
+func TestWriterMatchesBufio(t *testing.T) {
+	t.Parallel()
+	ioWriterMatchesBufio(t, hostIo)
+}
 
 func ioWriterMatchesBufio(t *testing.T, h ioHost) {
 	exe := buildProbe(t, h)
@@ -345,7 +348,10 @@ func ioWriterMatchesBufio(t *testing.T, h ioHost) {
 // returns the counts bufio.Reader returns and makes the same table calls
 // with the same sizes (a read at least as large as the buffer goes
 // straight to the table), and the bytes arrive in order.
-func TestReaderMatchesBufio(t *testing.T) { ioReaderMatchesBufio(t, hostIo) }
+func TestReaderMatchesBufio(t *testing.T) {
+	t.Parallel()
+	ioReaderMatchesBufio(t, hostIo)
+}
 
 func ioReaderMatchesBufio(t *testing.T, h ioHost) {
 	exe := buildProbe(t, h)
@@ -446,7 +452,10 @@ func streamsPiece(n, k int) string {
 // order, on stdout and stderr, for pieces from 0 bytes to more than twice
 // the 8 KiB buffer; and a panic's report still flushes what was buffered
 // (TryFlushStd).
-func TestStreamsKeepEveryByte(t *testing.T) { ioStreamsKeepEveryByte(t, hostIo) }
+func TestStreamsKeepEveryByte(t *testing.T) {
+	t.Parallel()
+	ioStreamsKeepEveryByte(t, hostIo)
+}
 
 func ioStreamsKeepEveryByte(t *testing.T, h ioHost) {
 	exe := h.build(t, nil, streamsProgram)
@@ -545,7 +554,10 @@ const stdinProgram = `export Main(sys: &System): WriteError|ReadError|OutOfMemor
 // byte for byte; read by Line, it gives the lines bufio.Scanner's
 // ScanLines gives (\n and one \r before it stripped, a last line without
 // \n kept).
-func TestStdinRoundTrip(t *testing.T) { ioStdinRoundTrip(t, hostIo) }
+func TestStdinRoundTrip(t *testing.T) {
+	t.Parallel()
+	ioStdinRoundTrip(t, hostIo)
+}
 
 func ioStdinRoundTrip(t *testing.T, h ioHost) {
 	exe := h.build(t, nil, stdinProgram)

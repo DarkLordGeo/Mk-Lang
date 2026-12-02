@@ -18,6 +18,7 @@ import (
 )
 
 func TestLinkKeyHoldsSectionAlign(t *testing.T) {
+	t.Parallel()
 	tools := &toolchain.Tools{}
 	cfg := codegen.Config{Target: types.X86_64Windows}
 	job := toolchain.LinkJob{Format: toolchain.COFF, StackReserve: stackReserve}

@@ -14,6 +14,7 @@ import (
 // TestLSPRangeFormatting: only the changed lines inside the range are
 // edited; a messy line outside it stays as it is.
 func TestLSPRangeFormatting(t *testing.T) {
+	t.Parallel()
 	_, mainURI, _ := writeFixture(t)
 	c := start(t)
 	c.init(true)

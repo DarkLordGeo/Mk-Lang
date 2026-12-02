@@ -14,6 +14,7 @@ import (
 )
 
 func TestDebugFacts(t *testing.T) {
+	t.Parallel()
 	src, err := os.ReadFile(os.Getenv("MKDBG"))
 	if err != nil {
 		t.Skip("no MKDBG")

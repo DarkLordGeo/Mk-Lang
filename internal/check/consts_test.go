@@ -22,6 +22,7 @@ import (
 // folded in stage 5, its decl gets the value, and
 // the layout uses it; no evaluator is needed for a foldable initializer.
 func TestStageRule_SameModuleConstInType(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, true)
 	b := checkBody(t, w, "", "const Slots: int = 254\nconst N = 2 * 3 + Slots - Slots\nstruct Record {\n\ta: u8\n}\nstruct Page {\n\trecords: [Slots]Record\n\tsmall: [N]u8\n}\nF(): int {\n\tx: [N]u8 = [0; N]\n\treturn x.Len()\n}\n")
 	page := w.items.Get(b.item("Page"))
@@ -56,6 +57,7 @@ func TestStageRule_SameModuleConstInType(t *testing.T) {
 // width while folding a const argument are E0901 at the operator; a typed
 // value of the wrong type is E0301; an untyped one too large E0303.
 func TestFoldPanics(t *testing.T) {
+	t.Parallel()
 	runBodyCases(t, []bodyCase{
 		{"overflow", "const A: u8 = 200\nstruct S {\n\tx: [A + 100]u8\n}\n", "E0901@3:6"},
 		{"divide", "struct S {\n\tx: [4 / 0]u8\n}\n", "E0901@2:6"},
@@ -71,6 +73,7 @@ func TestFoldPanics(t *testing.T) {
 // body's array length that needs it at StageSignatures is E0908 at the use,
 // from the evaluator's EvalStage; the const is early and Prepared.
 func TestStageRule_E0908(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, true)
 	fe := w.withEval()
 	var prepared []string
@@ -99,6 +102,7 @@ func TestStageRule_E0908(t *testing.T) {
 // TestStageRule_LayoutConst: a const whose type holds a same-module struct
 // by value cannot be lowered in stage 5: not Prepared.
 func TestStageRule_LayoutConst(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, true)
 	var prepared []string
 	w.cfg.Prepare = func(b *Body) { prepared = append(prepared, w.items.Get(b.Item).Key.String()) }
@@ -117,6 +121,7 @@ func TestStageRule_LayoutConst(t *testing.T) {
 // TestEvalErrors_E0901_E0902_E0909: a const's own evaluation renders at
 // its name; a use of a failing const is poison with no diagnostic.
 func TestEvalErrors_E0901_E0902_E0909(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, true)
 	fe := w.withEval()
 	b := checkBody(t, w, "", "Boom(): int {\n\treturn 1\n}\nconst P = Boom()\nconst F = Boom()\nconst R = Boom()\nG() {\n\tx: [P]u8 = [0; 1]\n}\n")
@@ -171,6 +176,7 @@ func TestEvalErrors_E0901_E0902_E0909(t *testing.T) {
 // The reader draws nothing (no E0301 from the poisoned `Bad + 1`, no ICE),
 // and the own evaluation draws the one E0901, at the const's name.
 func TestE0901_ConstReadInBody(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, true)
 	fe := w.withEval()
 	fe.fn = func(req *types.EvalRequest) (types.EvalResult, bool) {
@@ -216,6 +222,7 @@ func mustOne(t *testing.T, w *world, b *built, name string) *diag.Diagnostic {
 // cycle is also reported by stage 5 (typeCycle), with the
 // same code, span and message, which diag.Order deduplicates.
 func TestE0909_OneAtLeastKeyDecl(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, true)
 	fe := w.withEval()
 	b := checkBody(t, w, "E0909@2:7", "const B = A + 1\nconst A = B + 1\nF(): int {\n\treturn A\n}\n")
@@ -242,6 +249,7 @@ func computeID(w *world) types.ItemID {
 // TestIfConst: an if on a constant condition records its value;
 // both branches are still checked; a run-time condition records none.
 func TestIfConst(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, true)
 	b := checkBody(t, w, "E0301@8:13", "const Debug = false\nconst Level: int = 3\nF(n: int): int {\n\tif Debug || Level > 2 {\n\t\treturn 1\n\t}\n\tif !Debug {\n\t\tx: bool = 1\n\t}\n\tif n > 2 {\n\t\treturn 2\n\t}\n\treturn 0\n}\n")
 	body := w.c.Check(b.m, b.item("F"))
@@ -269,6 +277,7 @@ func TestIfConst(t *testing.T) {
 // TestLiteralConsts: char, byte and string literals have their values in
 // Body.Consts, a str in the evaluator's {ptr, len} form.
 func TestLiteralConsts(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, true)
 	b := checkBody(t, w, "", "F() {\n\ta := 'x'\n\tc := b'a'\n\ts := \"h\\x41\\u{e9}\\n\"\n\te := \"\"\n\tr := r\"a\\n\"\n\t_ = (a, c, s, e, r)\n}\n")
 	body := w.c.Check(b.m, b.item("F"))
@@ -293,6 +302,7 @@ func TestLiteralConsts(t *testing.T) {
 // value checks (and Prepares) that one first; Early stays
 // in key order; a layout-bound const is Deferred.
 func TestEarlyOnDemand(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, true)
 	fe := w.withEval()
 	var prepared []string
@@ -330,6 +340,7 @@ func TestEarlyOnDemand(t *testing.T) {
 // TestEarlySet_ConversionsAndRequires: the early set also holds a const
 // judged by value in a conversion and a const named by a requires clause.
 func TestEarlySet_ConversionsAndRequires(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, true)
 	b := checkBody(t, w, "E0303@6:9", "const Big = 300\n\nconst Lim = 2\n\nF(): u8 {\n\treturn u8(Big)\n}\n\nG[const N: int]()\n\trequires N > Lim\n{\n}\n")
 	var keys []string
@@ -345,6 +356,7 @@ func TestEarlySet_ConversionsAndRequires(t *testing.T) {
 // operators over consts is a constant, judged by its folded value, and its
 // consts are early; an operand that names a local is judged by its type.
 func TestEarlySet_ConversionOperators(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, true)
 	b := checkBody(t, w, "E0303@8:6 E0303@9:6", "const N = 4\n\nconst M = 300\n\nconst Unused = 9\n\nF(x: int): u8 {\n\t_ = u8(M - 1)\n\t_ = u8(x + N)\n\t_ = u8(-(N - 10))\n\treturn u8((N + 1) * 2)\n}\n")
 	var keys []string
@@ -361,6 +373,7 @@ func TestEarlySet_ConversionOperators(t *testing.T) {
 // E0000 and is neither in Early nor a stage-6 unit, so it is not checked a
 // second time.
 func TestEarlyICEReportedOnce(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, true)
 	fe := w.withEval()
 	fe.fn = func(req *types.EvalRequest) (types.EvalResult, bool) {
@@ -410,6 +423,7 @@ F() {
 // request at StageSignatures, E0303 when the value does not fit, E0908 at
 // the use when the evaluator refuses the stage, never an unchecked accept.
 func TestConstConversionEvaluated(t *testing.T) {
+	t.Parallel()
 	const src = "Compute(): int {\n\treturn 300\n}\n\nconst Big: int = Compute()\n\nF(): u8 {\n\treturn u8(Big)\n}\n\nG(): u8 {\n\treturn u8(Big + 0)\n}\n"
 	t.Run("value", func(t *testing.T) {
 		w := newWorld(t, true)
@@ -449,6 +463,7 @@ func TestConstConversionEvaluated(t *testing.T) {
 // no diagnostic of its own; the const itself and a body reading another
 // const list nothing.
 func TestPoisonReadsOfFailedConst(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, true)
 	b := checkBody(t, w, "E0301@1:15", "const A = 1 + true\nconst B = A\nconst C = 2\nF(): int {\n\treturn B\n}\nG(): int {\n\treturn C\n}\n")
 	want := map[string]string{"A": "", "B": "A", "C": "", "F": "B", "G": ""}
@@ -473,6 +488,7 @@ func TestPoisonReadsOfFailedConst(t *testing.T) {
 // that compiles: the work in a const with that fuel, the global built from
 // the const.
 func TestE0902_GlobalFuelHint(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, true)
 	fe := w.withEval()
 	b := checkBody(t, w, "", "Spin(): int {\n\treturn 1\n}\nconst C: int = Spin()\nvar V: int = Spin()\n")

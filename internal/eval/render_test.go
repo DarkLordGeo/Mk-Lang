@@ -72,6 +72,7 @@ func renderCases(t *testing.T, w *world) map[string]struct {
 }
 
 func TestRender_Facts(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	cases := renderCases(t, w)
 	want := map[string]struct {
@@ -110,6 +111,7 @@ func TestRender_Facts(t *testing.T) {
 }
 
 func TestRender_Snapshots(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	cases := renderCases(t, w)
 	sm := source.NewSourceMap()
@@ -149,6 +151,7 @@ func TestRender_Snapshots(t *testing.T) {
 // names the route that compiles instead of a fuel clause; a const keeps
 // the raised fuel.
 func TestRender_GlobalFuel(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	g := w.item("main", "Total", types.KindGlobal, &types.GlobalDecl{Type: types.Int})
 	c := w.constItem("main", "C", types.Int, 0)

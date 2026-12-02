@@ -204,6 +204,32 @@ var qkSrv struct {
 	failed string
 }
 
+func qkExe(t testing.TB) string {
+	t.Helper()
+	return fuzzCachedExe(t, "QK", func(tb testing.TB) (string, string, string) {
+		dir, err := packageTempDir("mkqkfz")
+		if err != nil {
+			tb.Fatal(err)
+		}
+		stdDir := copyStd(tb, dir, map[string]string{qkShimPath: qkShim})
+		if err := os.WriteFile(filepath.Join(dir, "main.mk"), []byte(qkServe), 0o644); err != nil {
+			tb.Fatal(err)
+		}
+		exe := filepath.Join(dir, "qkfz")
+		if runtime.GOOS == "windows" {
+			exe += ".exe"
+		}
+		out, status := mkCmd(tb, dir, stdDir, "build", "--release", "-o", exe, "main.mk")
+		if status != 0 {
+			if strings.Contains(out, "no usable LLVM") {
+				return "", "needs the LLVM toolchain: " + out, ""
+			}
+			return "", "", fmt.Sprintf("mk build: exit %d\n%s", status, out)
+		}
+		return exe, "", ""
+	})
+}
+
 func qkAsk(t *testing.T, in []byte) string {
 	t.Helper()
 	qkSrv.Lock()
@@ -212,27 +238,7 @@ func qkAsk(t *testing.T, in []byte) string {
 		t.Fatal(qkSrv.failed)
 	}
 	if qkSrv.cmd == nil {
-		dir, err := packageTempDir("mkqkfz")
-		if err != nil {
-			t.Fatal(err)
-		}
-		stdDir := copyStd(t, dir, map[string]string{qkShimPath: qkShim})
-		if err := os.WriteFile(filepath.Join(dir, "main.mk"), []byte(qkServe), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		exe := filepath.Join(dir, "qkfz")
-		if runtime.GOOS == "windows" {
-			exe += ".exe"
-		}
-		t.Setenv("MK_CACHE", filepath.Join(dir, "cache"))
-		out, status := mkCmd(t, dir, stdDir, "build", "--release", "-o", exe, "main.mk")
-		if status != 0 {
-			if strings.Contains(out, "no usable LLVM") {
-				t.Skipf("needs the LLVM toolchain: %s", out)
-			}
-			qkSrv.failed = fmt.Sprintf("mk build: exit %d\n%s", status, out)
-			t.Fatal(qkSrv.failed)
-		}
+		exe := qkExe(t)
 		cmd := exec.Command(exe)
 		stdin, err := cmd.StdinPipe()
 		if err != nil {
@@ -275,6 +281,7 @@ func qkStop() {
 }
 
 func FuzzStdQuic_Ack(f *testing.F) {
+	qkExe(f)
 	f.Cleanup(qkStop)
 	f.Add([]byte{0, 2, 0, 0, 1, 2, 32})
 	f.Add([]byte{2, 2, 50, 2, 2, 50, 3, 2, 1, 0, 0, 0, 0, 4, 5, 2})

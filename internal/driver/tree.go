@@ -21,7 +21,34 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"mk/std"
 )
+
+var (
+	embeddedStdOnce  sync.Once
+	embeddedStdFiles []string
+	embeddedStdErr   error
+)
+
+// embeddedStdMkList returns every regular .mk path in the embedded std.FS in
+// fs.WalkDir order, walked once per process.
+func embeddedStdMkList() ([]string, error) {
+	embeddedStdOnce.Do(func() {
+		var out []string
+		embeddedStdErr = fs.WalkDir(std.FS, ".", func(p string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if !d.IsDir() && strings.HasSuffix(p, ".mk") && d.Type().IsRegular() {
+				out = append(out, p)
+			}
+			return nil
+		})
+		embeddedStdFiles = out
+	})
+	return embeddedStdFiles, embeddedStdErr
+}
 
 // srcTree is a tree of source files. Paths inside it ("rel") are
 // '/'-separated and relative to its root; the SourceMap path of a file is
@@ -52,8 +79,9 @@ type srcTree struct {
 	// testOnly marks a package only test_deps reach, and testNames are
 	// the local names the tree's package binds through its test_deps
 	// (deps_testdeps.go).
-	testOnly  bool
-	testNames map[string]bool
+	testOnly    bool
+	testNames   map[string]bool
+	embeddedStd bool
 }
 
 // withOverlay sets t's overlay files (nil keeps none).
@@ -217,6 +245,27 @@ func (t *srcTree) mkFiles(dir string, shallow bool, skip func(rel, name string) 
 		}
 		slices.Sort(out)
 		return out, nil
+	}
+	if t.embeddedStd {
+		all, err := embeddedStdMkList()
+		if err != nil {
+			return nil, err
+		}
+		var out []string
+		for _, p := range all {
+			d := dirOf(p)
+			if shallow && d != dir {
+				continue
+			}
+			if !shallow && dir != "" && d != dir && !strings.HasPrefix(d, dir+"/") {
+				continue
+			}
+			if skippedDir(d, skip) {
+				continue
+			}
+			out = append(out, p)
+		}
+		return t.overlayFiles(out, dir, shallow, skip), nil
 	}
 	start := dir
 	if start == "" {

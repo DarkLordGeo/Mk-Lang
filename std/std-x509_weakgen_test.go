@@ -195,6 +195,7 @@ func x509WeakPem(ders [][]byte) []byte {
 // Write it again with go test ./std -run TestX509_WeakFixtureStable
 // -x509weakgen.
 func TestX509_WeakFixtureStable(t *testing.T) {
+	t.Parallel()
 	a := x509WeakPem(x509WeakChain(t))
 	path := filepath.Join(x509Dir, x509WeakFile)
 	if *x509WeakGen {

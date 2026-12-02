@@ -40,16 +40,19 @@ func f1Deep(t *testing.T, extra func(k *kit) fieldSpec) {
 // p#A, and p#2 (i32, &i32 and List's view ANY) is walked: E0604 at the call,
 // as without the field (TestR12_ControlNoAllocatorField).
 func TestListField(t *testing.T) {
+	t.Parallel()
 	f1Deep(t, func(k *kit) fieldSpec { return field("l", k.named("List", types.I32)) })
 }
 
 // With `ar: &Arena` beside a and b: the same verdicts.
 func TestArenaRefField(t *testing.T) {
+	t.Parallel()
 	f1Deep(t, func(k *kit) fieldSpec { return field("ar", k.tab.Ref(k.Arena)) })
 }
 
 // With `h: &Heap` and with `al: &Alloc`: every allocator gets p#A.
 func TestHeapAndAllocFields(t *testing.T) {
+	t.Parallel()
 	f1Deep(t, func(k *kit) fieldSpec { return field("h", k.tab.Ref(k.Heap)) })
 	f1Deep(t, func(k *kit) fieldSpec { return field("al", k.tab.Ref(k.Alloc)) })
 }
@@ -57,6 +60,7 @@ func TestHeapAndAllocFields(t *testing.T) {
 // The node model: for Deep { a, b, l: List[i32] }, Arena is in p#A only,
 // p#2 is no allocator, p#A is, and p#1 is unchanged.
 func TestAllocatorNodeOfItsOwn(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	m, _ := r12Deep(t, k, false, field("l", k.named("List", types.I32)))
 	m.validate(t)
@@ -100,6 +104,7 @@ func TestAllocatorNodeOfItsOwn(t *testing.T) {
 // p#A, and every other tagged loan p#2. Both keep p.inner as their base, so
 // the first level still holds them.
 func TestAllocatorFieldLoanTargetsNode(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	m, _ := r12Deep(t, k, false, field("ar", k.tab.Ref(k.Arena)))
 	m.validate(t)
@@ -131,6 +136,7 @@ func TestAllocatorFieldLoanTargetsNode(t *testing.T) {
 // element refers to, outside self; p#2 stands for that, and is judged: E0604
 // at the call, clean with `*self into self`.
 func TestListOfMutRefs(t *testing.T) {
+	t.Parallel()
 	for _, clause := range []bool{false, true} {
 		k := newKit(t)
 		ri := refI32(k)
@@ -162,6 +168,7 @@ func TestListOfMutRefs(t *testing.T) {
 // a node that merges an allocator with anything else is no allocator, so
 // the walk from s reaches p#1 and judges it: E0604, as without the field.
 func TestByValueParamMergedFirstLevel(t *testing.T) {
+	t.Parallel()
 	for _, withArena := range []bool{false, true} {
 		k := newKit(t)
 		ri := refI32(k)
@@ -191,6 +198,7 @@ func TestByValueParamMergedFirstLevel(t *testing.T) {
 // str) { *self.b = DupA(self.ar, s) } writes an arena string into what b
 // refers to, outside self; the arena may die first. E0604 at the write.
 func TestAllocatorLoanIntoDeepNode(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	ra := k.tab.Ref(k.Arena)
 	ms := k.tab.Mut(types.Str)
@@ -216,6 +224,7 @@ func TestAllocatorLoanIntoDeepNode(t *testing.T) {
 // argv to what it holds: p#A (an allocator, not the first hop: stop) and
 // p#2 (str and u8, not writable, reached by a shared loan: no store).
 func TestAllocatorFieldStaysWithNode(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	ra := k.tab.Ref(k.Arena)
 	rs := k.tab.Ref(types.Str)
@@ -256,6 +265,7 @@ func f1PutA(k *kit) {
 // w holds self.w's loan, which targets p#2 (W is no allocator reference),
 // yet w.ar refers to self's arena. E0604 at the call.
 func TestLocalCopyReachesAllocator(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	ri := refI32(k)
 	ra := k.tab.Ref(k.Arena)
@@ -277,6 +287,7 @@ func TestLocalCopyReachesAllocator(t *testing.T) {
 // &Q, v: &i32) { r := GetA(q); PutA(r, v) }. r holds q.inner, untagged, so
 // its target is q#2, and q#A is reached with it: E0604 at the store.
 func TestResultFromBehindReachesAllocator(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	ri := refI32(k)
 	ra := k.tab.Ref(k.Arena)
@@ -326,6 +337,7 @@ func f1DeepAs(t *testing.T, k *kit, view, clause bool, extra ...fieldSpec) (*mb,
 // into self`, clean with it. Each was once accepted: an allocator
 // anywhere below the first level made the merged p#2 an allocator node.
 func TestShapes(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name  string
 		view  bool
@@ -390,6 +402,7 @@ func f4Ctx(k *kit, second fieldSpec) (ctx, lt types.TypeID) {
 // the arena this was clean; with the allocators left in p#1 ({Arena, u8}, no
 // allocator alone) it was E0604 too.
 func TestByValueCtxListStaysWithList(t *testing.T) {
+	t.Parallel()
 	for _, local := range []bool{false, true} {
 		k := newKit(t)
 		ctx, lt := f4Ctx(k, field("name", types.Str))
@@ -425,6 +438,7 @@ func TestByValueCtxListStaysWithList(t *testing.T) {
 // allocator, not writable and no carrier, and p#1A {Arena}; a parameter whose p#1 is
 // allocators alone (a: &Arena) or has none keeps one first-level node.
 func TestFirstLevelAllocatorNode(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	ctx, _ := f4Ctx(k, field("name", types.Str))
 	m := k.body(k.fn("F", []types.Param{k.param("c", ctx), k.param("a", k.tab.Ref(k.Arena)), k.param("p", k.Point)},
@@ -465,6 +479,7 @@ func TestFirstLevelAllocatorNode(t *testing.T) {
 // split). Of the kit's allocators only Arena is a carrier, so no unit test
 // can tell the two apart.
 func TestFirstLevelAllocatorStillJudged(t *testing.T) {
+	t.Parallel()
 	for _, shape := range []string{"direct", "copy", "result"} {
 		for _, local := range []bool{false, true} {
 			k := newKit(t)

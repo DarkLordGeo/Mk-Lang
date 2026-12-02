@@ -118,14 +118,27 @@ func suiteGolden(t *testing.T, target types.Target) {
 	}
 }
 
-func TestABIWin64Suite(t *testing.T)   { suiteGolden(t, types.X86_64Windows) }
-func TestABISysVSuite(t *testing.T)    { suiteGolden(t, types.X86_64Linux) }
-func TestABIAAPCS64Suite(t *testing.T) { suiteGolden(t, types.Aarch64Linux) }
-func TestABIDarwinSuite(t *testing.T)  { suiteGolden(t, types.Aarch64Macos) }
+func TestABIWin64Suite(t *testing.T) {
+	t.Parallel()
+	suiteGolden(t, types.X86_64Windows)
+}
+func TestABISysVSuite(t *testing.T) {
+	t.Parallel()
+	suiteGolden(t, types.X86_64Linux)
+}
+func TestABIAAPCS64Suite(t *testing.T) {
+	t.Parallel()
+	suiteGolden(t, types.Aarch64Linux)
+}
+func TestABIDarwinSuite(t *testing.T) {
+	t.Parallel()
+	suiteGolden(t, types.Aarch64Macos)
+}
 
 // TestExtensionRows pins the zero and sign extension of small integers on
 // parameters and results, independent of the goldens.
 func TestExtensionRows(t *testing.T) {
+	t.Parallel()
 	w := newWorld()
 	cases := []struct {
 		ty                       types.TypeID
@@ -163,6 +176,7 @@ func TestExtensionRows(t *testing.T) {
 // worker: it is pure and deterministic, from many goroutines at once, and it
 // equals the Lower of a one-parameter signature.
 func TestABIClassifyMemoized(t *testing.T) {
+	t.Parallel()
 	w := loadSuite(t)
 	var ts []types.TypeID
 	for _, r := range w.rows {
@@ -212,6 +226,7 @@ func BenchmarkABILower(b *testing.B) {
 // TestABISlotInvariants checks every lowered suite slot on every target
 // against the invariants Slot's doc comment states.
 func TestABISlotInvariants(t *testing.T) {
+	t.Parallel()
 	w := loadSuite(t)
 	for _, target := range abiTargets() {
 		for _, r := range w.rows {
@@ -267,6 +282,7 @@ func TestABISlotInvariants(t *testing.T) {
 // TestABINotConcrete: a generic parameter reaching abi is a caller's bug,
 // raised as a panic that source.Guard turns into an internal error.
 func TestABINotConcrete(t *testing.T) {
+	t.Parallel()
 	w := newWorld()
 	defer func() {
 		r := recover()
@@ -279,6 +295,7 @@ func TestABINotConcrete(t *testing.T) {
 }
 
 func TestNicheAndTaggedPayloadEnums(t *testing.T) {
+	t.Parallel()
 	w := newWorld()
 	if err := w.parse(`
 		enum N8 { None, Some(&u8) }

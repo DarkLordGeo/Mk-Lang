@@ -50,6 +50,7 @@ func (w *world) spinFn(name string) (types.ItemID, *bb) {
 }
 
 func TestDefaultFuel(t *testing.T) {
+	t.Parallel()
 	if types.DefaultFuel != 4_000_000 {
 		t.Fatalf("DefaultFuel = %d", types.DefaultFuel)
 	}
@@ -67,6 +68,7 @@ func TestDefaultFuel(t *testing.T) {
 }
 
 func TestE0902_FuelExhaustedAtSite(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	f, x := w.spinFn("Spin")
 	r := w.call(w.evaluator(0), f, 1001)
@@ -85,6 +87,7 @@ func TestE0902_FuelExhaustedAtSite(t *testing.T) {
 }
 
 func TestE0902_ExactStep(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	f := w.fn("lib", "Two", types.Int)
 	x := w.body(f, types.Int)
@@ -111,6 +114,7 @@ func TestE0902_ExactStep(t *testing.T) {
 }
 
 func TestStepsExactOnMidBlockPanic(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	arr := w.array(2, types.Int)
 	f := w.fn("lib", "Mid", types.Int)
@@ -268,6 +272,7 @@ func (w *world) fibFn() types.ItemID {
 }
 
 func TestStepGolden(t *testing.T) {
+	t.Parallel()
 	var out strings.Builder
 	out.WriteString("# step counts of the evaluator; go test ./internal/eval -run StepGolden -update\n")
 	for _, c := range goldenCases {

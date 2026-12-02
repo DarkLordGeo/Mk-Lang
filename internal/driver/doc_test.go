@@ -38,8 +38,9 @@ const docSource = "/// Doubles x.\n" +
 	"export Main() {\n    _ = Hidden()\n}\n"
 
 func TestDocSurface(t *testing.T) {
+	t.Parallel()
 	root := testPkg(t, map[string]string{"main.mk": docSource})
-	s, err := NewSession(Config{Root: root, CacheDir: t.TempDir()})
+	s, err := NewSession(Config{Root: root})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -167,8 +168,9 @@ func TestDocSurface(t *testing.T) {
 }
 
 func TestDocStdModule(t *testing.T) {
+	t.Parallel()
 	root := testPkg(t, map[string]string{"main.mk": "export Main() {\n}\n"})
-	s, err := NewSession(Config{Root: root, CacheDir: t.TempDir()})
+	s, err := NewSession(Config{Root: root})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -189,8 +191,9 @@ func TestDocStdModule(t *testing.T) {
 // writes it, leaves out File.Adopt (it needs a std.rt type), and names
 // Absolute's error set as written with each member once.
 func TestDocStdFs(t *testing.T) {
+	t.Parallel()
 	root := testPkg(t, map[string]string{"main.mk": "export Main() {\n}\n"})
-	s, err := NewSession(Config{Root: root, CacheDir: t.TempDir()})
+	s, err := NewSession(Config{Root: root})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -235,8 +238,9 @@ func TestDocStdFs(t *testing.T) {
 // TestDocGenericReceiver: a method of a generic type keeps its head as
 // written, Atomic[T].Load, with its clauses.
 func TestDocGenericReceiver(t *testing.T) {
+	t.Parallel()
 	root := testPkg(t, map[string]string{"main.mk": "export Main() {\n}\n"})
-	s, err := NewSession(Config{Root: root, CacheDir: t.TempDir()})
+	s, err := NewSession(Config{Root: root})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -261,8 +265,9 @@ func TestDocGenericReceiver(t *testing.T) {
 // TestDocStdInternal: a std-only module other than std.raw is never
 // documented, even when --std names it.
 func TestDocStdInternal(t *testing.T) {
+	t.Parallel()
 	root := testPkg(t, map[string]string{"main.mk": "export Main() {\n}\n"})
-	s, err := NewSession(Config{Root: root, CacheDir: t.TempDir(), BrowseStd: true})
+	s, err := NewSession(Config{Root: root, BrowseStd: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -285,8 +290,9 @@ func TestDocStdInternal(t *testing.T) {
 // items at ####, and no constant shows an initializer that names a private
 // table.
 func TestDocEmbedSubmodule(t *testing.T) {
+	t.Parallel()
 	root := testPkg(t, map[string]string{"main.mk": "export Main() {\n}\n"})
-	s, err := NewSession(Config{Root: root, CacheDir: t.TempDir()})
+	s, err := NewSession(Config{Root: root})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -312,6 +318,7 @@ func TestDocEmbedSubmodule(t *testing.T) {
 }
 
 func TestDocBlocksSource(t *testing.T) {
+	t.Parallel()
 	src := "// not doc\n/// Text.\n    /// ```mk\n///// x\n///\nexport F() {}\n"
 	want := "\nText.\n```mk\n// x\n\n\n"
 	if got := DocBlocksSource(src); got != want {
@@ -322,6 +329,7 @@ func TestDocBlocksSource(t *testing.T) {
 // TestDocPreludeFor: a block's own declarations replace the prelude's of
 // that name, and a method a block adds to a prelude type keeps the type.
 func TestDocPreludeFor(t *testing.T) {
+	t.Parallel()
 	prelude, err := DocTestPrelude()
 	if err != nil {
 		t.Fatal(err)
@@ -343,8 +351,9 @@ func TestDocPreludeFor(t *testing.T) {
 // an interface keeps the methods a program can name (Selectable's Ready)
 // and names the others in one comment.
 func TestDocStdCoreTypes(t *testing.T) {
+	t.Parallel()
 	root := testPkg(t, map[string]string{"main.mk": "export Main() {\n}\n"})
-	s, err := NewSession(Config{Root: root, CacheDir: t.TempDir()})
+	s, err := NewSession(Config{Root: root})
 	if err != nil {
 		t.Fatal(err)
 	}

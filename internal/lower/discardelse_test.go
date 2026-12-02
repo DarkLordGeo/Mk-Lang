@@ -20,6 +20,7 @@ import (
 // on the handler's (check accepts it). It was an ICE:
 // "record aggregate of void with 0 operands" from Validate.
 func TestDiscardElseFallsThrough(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, "error Bad\n\nF(): Bad!int {\n\treturn 1\n}\n\nG(o: ?int) {\n\t_ = F() else { }\n\t_ = o else { }\n\t_ = F() else e {\n\t\t_ = e\n\t}\n}\n")
 	wantIn(t, l.print("G"), "F()", "return")
 }
@@ -32,6 +33,7 @@ func TestDiscardElseFallsThrough(t *testing.T) {
 // copy of x (E0402, E0405, E0409). A namespace function with no implicit
 // bound keeps T Linear.
 func TestImplicitPlainReachesFacts(t *testing.T) {
+	t.Parallel()
 	const loop = "(mut self, x: T into self) {\n\ts := self.ItemsMut()\n\tfor i in 0..s.Len() {\n\t\ts[i] = x\n\t}\n}\n"
 	core := fakePrelude() + "export Slice[T].Fill" + loop + "export Slice[T].Other" + loop
 	w := newWorldCore(t, true, core)
@@ -67,6 +69,7 @@ func TestImplicitPlainReachesFacts(t *testing.T) {
 // and a spawn's stack-limit panic report; a plain call's TermCall keeps the
 // call's own span. It was the inner call's span (`Work(io)`, 3:8).
 func TestSpawnTermAtGoExpr(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, "Work(io: Io) {\n}\nF(io: Io) {\n\tscope s := io.Scope() {\n\t\ts.go Work(io)\n\t\t  Work(io)\n\t}\n}\n")
 	b := l.body("F")
 	var spawns, plain []string

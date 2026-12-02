@@ -146,6 +146,7 @@ typedef unsigned int word_t;
 
 // TestExprShaped: the body test, through macros and past literals.
 func TestExprShaped(t *testing.T) {
+	t.Parallel()
 	bodies := map[string]string{"A": "(1 + B)", "B": "2", "C": "D;", "D": "x", "E": "F(3)", "F": "{ x }",
 		"G": `"{;"`, "H": "'}'", "I": "(1", "J": "1)", "K": "K + 1", "L": "a[2]"}
 	want := map[string]bool{"A": true, "B": true, "C": false, "E": false, "G": true, "H": true, "I": false, "J": false, "K": true, "L": true}

@@ -180,6 +180,7 @@ func untilModel(seed uint64, total int, delim byte, reads []int) []string {
 // reader with no inline buffer (cap 0) must pull exactly the bytes it
 // returned, never one past delim.
 func TestSTDRW_ReaderUntilMatchesModel(t *testing.T) {
+	t.Parallel()
 	h := hostIo
 	exe := h.build(t, map[string]string{"core/io_zuntil.mk": untilProbe, "time/zuntil.mk": untilProbeTime}, untilProbeMain)
 	type tc struct {

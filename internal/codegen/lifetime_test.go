@@ -48,6 +48,7 @@ func maxStackAlloc(asm string, target types.Target) int {
 }
 
 func TestLifetimeMarkersAndStackColoring(t *testing.T) {
+	t.Parallel()
 	e := newTestEnv()
 	c512 := types.ConstArg{Kind: types.CAValue, Value: e.intConst(types.Int, 512), Type: types.Int}
 	arr512 := e.tt.Array(c512, types.U8)
@@ -126,6 +127,7 @@ func TestLifetimeMarkersAndStackColoring(t *testing.T) {
 }
 
 func TestLifetimeMarkersCFGBranchesAndLoops(t *testing.T) {
+	t.Parallel()
 	e := newTestEnv()
 	c64 := types.ConstArg{Kind: types.CAValue, Value: e.intConst(types.Int, 64), Type: types.Int}
 	arr := e.tt.Array(c64, types.U8)

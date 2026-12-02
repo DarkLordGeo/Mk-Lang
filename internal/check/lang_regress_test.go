@@ -55,6 +55,7 @@ const fixSpan = "struct Span {\n\tlo: i32\n\thi: i32\n\tinvariant lo <= hi\n}\n"
 // before returning, which a tail call would skip. A struct without
 // invariants, or one returned by reference, is accepted.
 func TestLangResultInvariant(t *testing.T) {
+	t.Parallel()
 	runFixCases(t, []fixCase{
 		{"fn table", fixSpan + "const Tab: [1]fn(Span): Span = [fn(s: Span): Span { return s }]\nBad(s: Span): Span {\n\tvar t := s\n\tt.lo = 10\n\tt.hi = 0\n\tbecome Tab[0](t)\n}\n",
 			"E0312@11:9", []string{"reason=frame", "invariants"}},
@@ -76,6 +77,7 @@ const fixBig = "struct Big {\n\ta: int\n\tb: int\n\tc: int\n}\nstruct Vm {\n\tn:
 // (an own parameter at its position, wrongly refused before) with
 // self.G[U](..): the receiver is Params[0] behind the type arguments too.
 func TestLangMethodTypeArguments(t *testing.T) {
+	t.Parallel()
 	runFixCases(t, []fixCase{
 		{"new Big", fixBig + "Vm.G[U](&self, k: int, j: int, a: Big): int {\n\tif k == 0 {\n\t\treturn a.a + j\n\t}\n\tbecome self.G[U](k - 1, j, Big(a: a.a + 1, b: 0, c: 0))\n}\n",
 			"E0313@13:29", []string{"param=a"}},
@@ -95,6 +97,7 @@ func TestLangMethodTypeArguments(t *testing.T) {
 // vacuous once T is i32, so the callee is the caller's fn(i32): i32; a
 // real flow difference is E0312 naming the flows.
 func TestLangGenericFlows(t *testing.T) {
+	t.Parallel()
 	runFixCases(t, []fixCase{
 		{"explicit", "G[T](x: T): T {\n\treturn x\n}\nC(s: i32): i32 {\n\tbecome G[i32](s)\n}\n", "", nil},
 		{"inferred", "G[T](x: T): T {\n\treturn x\n}\nD(s: i32): i32 {\n\tbecome G(s)\n}\n", "", nil},
@@ -109,6 +112,7 @@ func TestLangGenericFlows(t *testing.T) {
 // suggests no reference; a bodied `export extern` callee's E0314 does not
 // claim a C ABI every Mk function shares.
 func TestLangTexts(t *testing.T) {
+	t.Parallel()
 	runFixCases(t, []fixCase{
 		{"niche optional", "F(p: ?&int, n: int): int {\n\tbecome F(none, n - 1)\n}\n",
 			"E0313@2:11", []string{"not a kind every target passes in registers"}},
@@ -123,6 +127,7 @@ func TestLangTexts(t *testing.T) {
 // variant's payload is printed; a char range ending in the surrogates
 // prints the next scalar value as its end.
 func TestLangWitnesses(t *testing.T) {
+	t.Parallel()
 	runFixCases(t, []fixCase{
 		{"struct field", "struct P {\n\ta: u8\n\tb: bool\n}\nF(r: P): int {\n\treturn match r {\n\t\tP(a: 0..128, b: true) { 1 }\n\t\tP(b: false) { 2 }\n\t}\n}\n",
 			"E0306@6:9", []string{"P(a: 128.., b: true)"}},

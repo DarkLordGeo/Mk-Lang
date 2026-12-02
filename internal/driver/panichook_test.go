@@ -74,7 +74,7 @@ func TestPanicHook_Hosted(t *testing.T) {
 		"main.mk": hookProgram,
 	})
 	for _, prof := range []types.Profile{types.Dev, types.Release} {
-		s, err := NewSession(Config{Root: root, Target: types.X86_64Windows, Profile: prof, Tools: tools, CacheDir: t.TempDir()})
+		s, err := NewSession(Config{Root: root, Target: types.X86_64Windows, Profile: prof, Tools: tools})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -157,7 +157,7 @@ func TestPanicHook_SuspendInCallback(t *testing.T) {
 		"main.mk": suspendHookProgram,
 	})
 	for _, prof := range []types.Profile{types.Dev, types.Release} {
-		s, err := NewSession(Config{Root: root, Target: types.X86_64Windows, Profile: prof, Tools: tools, CacheDir: t.TempDir()})
+		s, err := NewSession(Config{Root: root, Target: types.X86_64Windows, Profile: prof, Tools: tools})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -297,7 +297,7 @@ func TestPanicHook_Unresolved(t *testing.T) {
 		"main.mk":    unresolvedHookProgram,
 	})
 	for _, prof := range []types.Profile{types.Dev, types.Release} {
-		s, err := NewSession(Config{Root: root, Target: types.X86_64Windows, Profile: prof, Tools: tools, CacheDir: t.TempDir()})
+		s, err := NewSession(Config{Root: root, Target: types.X86_64Windows, Profile: prof, Tools: tools})
 		if err != nil {
 			t.Fatal(err)
 		}

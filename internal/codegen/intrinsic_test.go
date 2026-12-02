@@ -45,6 +45,7 @@ var notYet = map[string]bool{}
 // bodiless declarations of intrinsicFiles, and each key's normalized std
 // signature equals intrinsicSigs', in both directions.
 func TestIntrinsicTableMatchesStd(t *testing.T) {
+	t.Parallel()
 	decl := regexp.MustCompile(`^(?:export )?([A-Za-z][A-Za-z0-9]*)(?:\[[^\]]*\])?(?:\.([A-Z][A-Za-z0-9]*))?(?:\[[^\]]*\])?\(`)
 	std := map[string]string{} // key -> normalized signature (normSig)
 	for file, mod := range intrinsicFileSet(t) {
@@ -177,6 +178,7 @@ func (f *fnb) call(item types.ItemID, gargs []types.GenericArg, dest types.TypeI
 // std/sys/nutshell declare, is the same `syscall` asm on x86_64-linux and
 // x86_64-nutshell.
 func TestIntrinsicsCompile(t *testing.T) {
+	t.Parallel()
 	for _, target := range []types.Target{types.X86_64Linux, types.X86_64Windows, types.Aarch64Linux, types.X86_64Nutshell} {
 		t.Run(target.Name, func(t *testing.T) {
 			e := newTestEnv()
@@ -251,6 +253,7 @@ func TestIntrinsicsCompile(t *testing.T) {
 }
 
 func TestSupportRTBodies(t *testing.T) {
+	t.Parallel()
 	for _, target := range types.Targets() {
 		t.Run(target.Name, func(t *testing.T) {
 			e := newTestEnv()
@@ -294,6 +297,7 @@ func TestSupportRTBodies(t *testing.T) {
 // key, so programs print "error: fs.NotFound" and "error: ParseError",
 // never "error: std.fs.NotFound".
 func TestErrorNameDisplay(t *testing.T) {
+	t.Parallel()
 	e := newTestEnv()
 	for _, c := range []struct {
 		id   types.ItemID

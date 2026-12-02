@@ -15,6 +15,7 @@ import (
 )
 
 func TestSound_Wilson(t *testing.T) {
+	t.Parallel()
 	lo, hi := wilson(10, 100)
 	if math.Abs(lo-0.0552) > 0.001 || math.Abs(hi-0.1744) > 0.001 {
 		t.Fatalf("wilson(10, 100) = [%.4f, %.4f], want about [0.0552, 0.1744]", lo, hi)
@@ -27,6 +28,7 @@ func TestSound_Wilson(t *testing.T) {
 // TestSound_RejectSmall samples 40 rejected programs, twice
 // with 1 and 4 workers: the same counts.
 func TestSound_RejectSmall(t *testing.T) {
+	t.Parallel()
 	s := soundSess(t)
 	var got []string
 	for _, w := range []int{1, 4} {

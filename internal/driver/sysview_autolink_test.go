@@ -134,7 +134,7 @@ export Main(sys: &System): WriteError!void {
 	root := writeTree(t, sysPkg(main, nil))
 	outDir := t.TempDir()
 	exe := filepath.Join(outDir, "app.exe")
-	cfg := Config{Root: root, Target: types.X86_64Windows, Tools: tools, CacheDir: t.TempDir()}
+	cfg := Config{Root: root, Target: types.X86_64Windows, Tools: tools}
 	cfg.TestHooks.SysViews = func(target, name string) ([]byte, bool) {
 		if target != "x86_64-windows" {
 			return nil, false
@@ -214,7 +214,7 @@ export Main(sys: &System): WriteError!void {
 	})
 	files["dxgi.def"] = "CreateDXGIFactory2\n"
 	exe := filepath.Join(t.TempDir(), "p.exe")
-	cfg := Config{Root: writeTree(t, files), Target: types.X86_64Windows, Tools: tools, CacheDir: t.TempDir()}
+	cfg := Config{Root: writeTree(t, files), Target: types.X86_64Windows, Tools: tools}
 	cfg.TestHooks.SysViews = func(target, name string) ([]byte, bool) {
 		if target != "x86_64-windows" {
 			return nil, false
@@ -268,7 +268,7 @@ export Main(sys: &System): WriteError!void {
 
 	outDir := t.TempDir()
 	exe := filepath.Join(outDir, "sdk.exe")
-	cfg := Config{Root: writeTree(t, files), Target: types.X86_64Windows, Tools: tools, CacheDir: t.TempDir()}
+	cfg := Config{Root: writeTree(t, files), Target: types.X86_64Windows, Tools: tools}
 	cfg.TestHooks.HostSDK = func(target string) ([]string, string) {
 		if target != "x86_64-windows" {
 			return nil, ""
@@ -323,7 +323,7 @@ export Main(sys: &System): WriteError!void {
 	})
 	files["ext.h"] = "#include <windows.h>\nint MkAmbigFn(void);\n"
 
-	cfg := Config{Root: writeTree(t, files), Target: types.X86_64Windows, Tools: tools, CacheDir: t.TempDir()}
+	cfg := Config{Root: writeTree(t, files), Target: types.X86_64Windows, Tools: tools}
 	cfg.TestHooks.HostSDK = func(target string) ([]string, string) {
 		if target != "x86_64-windows" {
 			return nil, ""
@@ -391,7 +391,7 @@ func TestSysView_RealSDKAutoLinkWarp(t *testing.T) {
 		archives[v.View.Meta.Name] = v.Archive
 	}
 	exe := filepath.Join(t.TempDir(), "warp.exe")
-	cfg := Config{Root: writeTree(t, sysPkg(sysWarpMain, nil)), Target: types.X86_64Windows, Tools: tools, CacheDir: t.TempDir()}
+	cfg := Config{Root: writeTree(t, sysPkg(sysWarpMain, nil)), Target: types.X86_64Windows, Tools: tools}
 	cfg.TestHooks.SysViews = func(target, name string) ([]byte, bool) {
 		if target != "x86_64-windows" {
 			return nil, false

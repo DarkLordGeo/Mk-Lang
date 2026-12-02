@@ -61,6 +61,7 @@ func staticUnit(e *testEnv) *Unit {
 // the alignments in the IR, names no such section, and StaticAlign is 0.
 // The module compiles for its target.
 func TestStaticDataOverPage(t *testing.T) {
+	t.Parallel()
 	for _, target := range []types.Target{types.X86_64Windows, types.X86_64Linux} {
 		for _, prof := range []types.Profile{types.Dev, types.Release} {
 			t.Run(target.Name+"/"+map[types.Profile]string{types.Dev: "dev", types.Release: "release"}[prof], func(t *testing.T) {
@@ -112,6 +113,7 @@ func TestStaticDataOverPage(t *testing.T) {
 // through a data relocation from a body's operand counts (staticUnit:
 // 65536), and so does a var global's type alone (8192).
 func TestStaticAlignCountsWhatTheUnitEmits(t *testing.T) {
+	t.Parallel()
 	cfg := Config{Target: types.X86_64Windows, Profile: types.Dev}
 	e := newTestEnv()
 	e.consts.Intern(types.ConstValue{Type: types.U64, Align: 65536, Bytes: make([]byte, 65536)})
@@ -154,6 +156,7 @@ func TestStaticAlignCountsWhatTheUnitEmits(t *testing.T) {
 // alignment, and padStatic rounds a datum up to a multiple of its
 // alignment (a size already a multiple is left as it is).
 func TestSectionsAndPadding(t *testing.T) {
+	t.Parallel()
 	var prev string
 	for a := uint32(65536); a > pageBytes; a /= 2 {
 		s := staticSection(a, true)

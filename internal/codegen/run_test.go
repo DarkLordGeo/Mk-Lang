@@ -122,16 +122,76 @@ func checkBodies(e *testEnv) []*mir.Body {
 	}
 }
 
-// checkBuild compiles the support pack and the check pack once per target
-// and profile; each case links its own harness.
+// checkBuild compiles the support pack, check pack, and one dispatching harness
+// executable once per target and profile; every ok group and trap case selects
+// its branch with one stdin byte.
 type checkBuild struct {
 	target types.Target
 	dir    string
 	objs   []string
+	exe    string
 }
 
-// checkBuilds holds one checkBuild per target and opt, shared by the four
-// check tests (TestOverflow, TestDivideChecks, TestShiftChecks, TestCastChecks) and TestPanicReport; its directories live under
+type checkOkCall struct {
+	ret, fn, args string
+	signed        bool
+	want          string
+}
+
+type checkTrapCall struct {
+	name, fn, ret, args string
+	code                types.PanicCode
+	line, col           int
+}
+
+var (
+	checkGroups = []string{"overflow", "divide", "shift", "cast", "signedenum"}
+	checkOkList = []checkOkCall{
+		{"i32", "AddI32", "i32 2147483646, i32 1", true, "2147483647"},
+		{"i8", "SubU8", "i8 5, i8 3", false, "2"},
+		{"i64", "DivI64", "i64 -7, i64 2", true, "-3"},
+		{"i32", "RemI32", "i32 -7, i32 2", true, "-1"},
+		{"i32", "ShlU32", "i32 1, i32 31", false, "2147483648"},
+		{"i16", "ShrI16", "i16 -8, i16 1", true, "-4"},
+		{"i32", "F64ToU32", "double " + f64(-0.5), false, "0"},
+		{"i32", "F64ToI32", "double " + f64(-2147483648.5), true, "-2147483648"},
+		{"i32", "F64ToI32", "double " + f64(2147483647.9), true, "2147483647"},
+		{"float", "F64ToF32", "double " + f64(0.1), false, fmt.Sprint(math.Float32bits(0.1))},
+		{"float", "F64ToF32", "double " + f64(math.Inf(-1)), false, fmt.Sprint(math.Float32bits(float32(math.Inf(-1))))},
+		{"i32", "U32ToChar", "i32 1114111", false, "1114111"},
+		{"i8", "IntToAB", "i64 1", false, "1"},
+		{"i8", "I32ToU8", "i32 255", false, "255"},
+		{"i64", "SEToInt", "i8 -1", true, "-1"},
+		{"i64", "SEToInt", "i8 0", true, "0"},
+		{"i8", "IntToSE", "i64 -1", true, "-1"},
+		{"i8", "IntToSE", "i64 0", true, "0"},
+		{"i8", "I32ToSE", "i32 -1", true, "-1"},
+	}
+	checkTrapList = []checkTrapCall{
+		{"overflow", "AddI32", "i32", "i32 2147483647, i32 1", types.PanicOverflow, 2, 5},
+		{"underflow", "SubU8", "i8", "i8 3, i8 5", types.PanicOverflow, 2, 5},
+		{"mul", "MulInt", "i64", "i64 4611686018427387904, i64 2", types.PanicOverflow, 2, 5},
+		{"divzero", "DivI64", "i64", "i64 1, i64 0", types.PanicDivideByZero, 2, 5},
+		{"minover", "DivI64", "i64", "i64 -9223372036854775808, i64 -1", types.PanicDivideByZero, 2, 5},
+		{"shift", "ShlU32", "i32", "i32 1, i32 32", types.PanicShiftAmount, 2, 5},
+		{"shiftneg", "ShrI16", "i16", "i16 1, i16 -1", types.PanicShiftAmount, 2, 5},
+		{"f32over", "F64ToF32", "float", "double " + f64(1e300), types.PanicCast, 4, 9},
+		{"i32over", "F64ToI32", "i32", "double " + f64(2147483648.0), types.PanicCast, 4, 9},
+		{"nan", "F64ToI32", "i32", "double " + f64(math.NaN()), types.PanicCast, 4, 9},
+		{"surrogate", "U32ToChar", "i32", "i32 55296", types.PanicCast, 4, 9},
+		{"charover", "U32ToChar", "i32", "i32 1114112", types.PanicCast, 4, 9},
+		{"enum", "IntToAB", "i8", "i64 2", types.PanicCast, 4, 9},
+		{"u8over", "I32ToU8", "i8", "i32 256", types.PanicCast, 4, 9},
+		{"u8neg", "I32ToU8", "i8", "i32 -1", types.PanicCast, 4, 9},
+		{"se200", "I32ToSE", "i8", "i32 200", types.PanicCast, 4, 9},
+		{"se255", "IntToSE", "i8", "i64 255", types.PanicCast, 4, 9},
+		{"seneg2", "IntToSE", "i8", "i64 -2", types.PanicCast, 4, 9},
+	}
+)
+
+// checkBuilds holds one checkBuild per target and opt, shared by the five
+// check tests (TestOverflow, TestDivideChecks, TestShiftChecks, TestCastChecks,
+// TestSignedEnumTag) and TestPanicReport; its directories live under
 // sharedDir, which TestMain removes.
 var (
 	checkMu     sync.Mutex
@@ -149,33 +209,50 @@ func newCheckBuild(t *testing.T, target types.Target, opt string) *checkBuild {
 	e := newTestEnv()
 	ll := emit(t, e, unitOf(e, checkBodies(e)), target, types.Dev)
 	dir := sharedTempDir(t, "check-"+key)
-	cb := &checkBuild{target: target, dir: dir, objs: []string{
+	objs := []string{
 		clangC(t, target, dir, "support", supportLL(t, target), "-O2"),
 		clangC(t, target, dir, "pack", ll, opt),
-	}}
+	}
+	osIR, kernel := harnessOS(target)
+	decls := harnessDecls(target)
+	var h strings.Builder
+	h.WriteString(osIR)
+	h.WriteString(harnessRT)
+	h.WriteString(decls)
+	h.WriteString("\ndefine void @\"mk.std.task.Start\"(ptr %sp) noreturn nounwind {\nentry:\n  %sel = call i32 @h_read1()\n  switch i32 %sel, label %done [\n")
+	for gi := range checkGroups {
+		fmt.Fprintf(&h, "    i32 %d, label %%ok%d\n", 1+gi, gi)
+	}
+	for ti := range checkTrapList {
+		fmt.Fprintf(&h, "    i32 %d, label %%tr%d\n", 32+ti, ti)
+	}
+	h.WriteString("  ]\n")
+	for gi, grp := range checkGroups {
+		fmt.Fprintf(&h, "ok%d:\n", gi)
+		for i, c := range checkOkList {
+			if checkGroup(c.fn) == grp {
+				h.WriteString(printCall(target, gi*100+i, c.ret, c.fn, c.args, c.signed))
+			}
+		}
+		h.WriteString("  br label %done\n")
+	}
+	for ti, tr := range checkTrapList {
+		fmt.Fprintf(&h, "tr%d:\n", ti)
+		h.WriteString(callCheck(target, fmt.Sprintf("%%trr%d", ti), tr.fn, tr.args))
+		h.WriteString("  br label %done\n")
+	}
+	h.WriteString("done:\n  call void @h_exit(i32 0)\n  unreachable\n}\n")
+	hObj := clangC(t, target, dir, "harness", h.String(), "-O0")
+	exe := linkExe(t, target, dir, append(append([]string(nil), objs...), hObj), linkOpts{kernel: kernel})
+	cb := &checkBuild{target: target, dir: dir, objs: objs, exe: exe}
 	checkBuilds[key] = cb
 	return cb
 }
 
-// run links a harness whose Start body is body and runs it.
-func (c *checkBuild) run(t *testing.T, name, body string) (string, int) {
+// runCase executes one branch of the shared checkBuild executable selected by sel.
+func (c *checkBuild) runCase(t *testing.T, sel byte) (string, int) {
 	t.Helper()
-	osIR, kernel := harnessOS(c.target)
-	decls := harnessDecls(c.target)
-	h := osIR + harnessRT + decls + `
-define void @"mk.std.task.Start"(ptr %sp) noreturn nounwind {
-` + body + `
-  call void @h_exit(i32 0)
-  unreachable
-}
-`
-	dir := c.dir + "/" + name
-	if err := mkdir(dir); err != nil {
-		t.Fatal(err)
-	}
-	obj := clangC(t, c.target, dir, "harness", h, "-O0")
-	exe := linkExe(t, c.target, dir, append(append([]string(nil), c.objs...), obj), linkOpts{kernel: kernel})
-	return runExe(t, c.target, exe, "")
+	return runExeStdin(t, c.target, c.exe, "", string([]byte{sel}))
 }
 
 // checkDecls are the harness's declarations of the check functions, with
@@ -294,6 +371,7 @@ func TestSignedEnumTag(t *testing.T) { s_g158(t, "signedenum") }
 // against an O2 callee that trusts signext reads 255, which is how
 // TestSignedEnumTag failed on x86_64-linux at O2 only.
 func TestHarnessExt(t *testing.T) {
+	t.Parallel()
 	for _, target := range types.Targets() {
 		e := newTestEnv()
 		ll := emit(t, e, unitOf(e, checkBodies(e)), target, types.Dev)
@@ -374,85 +452,47 @@ func checkGroup(fn string) string {
 	return "cast"
 }
 
-// s_g158 runs group's values that must not panic in one executable, then
-// one executable per panicking check, each reporting its code and site.
+// s_g158 runs group's values that must not panic, then each panicking check,
+// each reporting its code and site, through the shared per-(target,opt) binary.
 func s_g158(t *testing.T, group string) {
-	type call struct {
-		ret, fn, args string
-		signed        bool
-		want          string
+	if !linuxRun() {
+		t.Parallel()
 	}
-	ok := []call{
-		{"i32", "AddI32", "i32 2147483646, i32 1", true, "2147483647"},
-		{"i8", "SubU8", "i8 5, i8 3", false, "2"},
-		{"i64", "DivI64", "i64 -7, i64 2", true, "-3"},
-		{"i32", "RemI32", "i32 -7, i32 2", true, "-1"},
-		{"i32", "ShlU32", "i32 1, i32 31", false, "2147483648"},
-		{"i16", "ShrI16", "i16 -8, i16 1", true, "-4"},
-		{"i32", "F64ToU32", "double " + f64(-0.5), false, "0"},
-		{"i32", "F64ToI32", "double " + f64(-2147483648.5), true, "-2147483648"},
-		{"i32", "F64ToI32", "double " + f64(2147483647.9), true, "2147483647"},
-		{"float", "F64ToF32", "double " + f64(0.1), false, fmt.Sprint(math.Float32bits(0.1))},
-		{"float", "F64ToF32", "double " + f64(math.Inf(-1)), false, fmt.Sprint(math.Float32bits(float32(math.Inf(-1))))},
-		{"i32", "U32ToChar", "i32 1114111", false, "1114111"},
-		{"i8", "IntToAB", "i64 1", false, "1"},
-		{"i8", "I32ToU8", "i32 255", false, "255"},
-		{"i64", "SEToInt", "i8 -1", true, "-1"},
-		{"i64", "SEToInt", "i8 0", true, "0"},
-		{"i8", "IntToSE", "i64 -1", true, "-1"},
-		{"i8", "IntToSE", "i64 0", true, "0"},
-		{"i8", "I32ToSE", "i32 -1", true, "-1"},
+	gi := -1
+	for i, g := range checkGroups {
+		if g == group {
+			gi = i
+			break
+		}
 	}
-	type trap struct {
-		name, fn, ret, args string
-		code                types.PanicCode
-		line, col           int
+	if gi < 0 {
+		t.Fatalf("unknown check group %q", group)
 	}
-	traps := []trap{
-		{"overflow", "AddI32", "i32", "i32 2147483647, i32 1", types.PanicOverflow, 2, 5},
-		{"underflow", "SubU8", "i8", "i8 3, i8 5", types.PanicOverflow, 2, 5},
-		{"mul", "MulInt", "i64", "i64 4611686018427387904, i64 2", types.PanicOverflow, 2, 5},
-		{"divzero", "DivI64", "i64", "i64 1, i64 0", types.PanicDivideByZero, 2, 5},
-		{"minover", "DivI64", "i64", "i64 -9223372036854775808, i64 -1", types.PanicDivideByZero, 2, 5},
-		{"shift", "ShlU32", "i32", "i32 1, i32 32", types.PanicShiftAmount, 2, 5},
-		{"shiftneg", "ShrI16", "i16", "i16 1, i16 -1", types.PanicShiftAmount, 2, 5},
-		{"f32over", "F64ToF32", "float", "double " + f64(1e300), types.PanicCast, 4, 9},
-		{"i32over", "F64ToI32", "i32", "double " + f64(2147483648.0), types.PanicCast, 4, 9},
-		{"nan", "F64ToI32", "i32", "double " + f64(math.NaN()), types.PanicCast, 4, 9},
-		{"surrogate", "U32ToChar", "i32", "i32 55296", types.PanicCast, 4, 9},
-		{"charover", "U32ToChar", "i32", "i32 1114112", types.PanicCast, 4, 9},
-		{"enum", "IntToAB", "i8", "i64 2", types.PanicCast, 4, 9},
-		{"u8over", "I32ToU8", "i8", "i32 256", types.PanicCast, 4, 9},
-		{"u8neg", "I32ToU8", "i8", "i32 -1", types.PanicCast, 4, 9},
-		{"se200", "I32ToSE", "i8", "i32 200", types.PanicCast, 4, 9},
-		{"se255", "IntToSE", "i8", "i64 255", types.PanicCast, 4, 9},
-		{"seneg2", "IntToSE", "i8", "i64 -2", types.PanicCast, 4, 9},
+	var want strings.Builder
+	for _, c := range checkOkList {
+		if checkGroup(c.fn) == group {
+			want.WriteString(c.want + "\n")
+		}
 	}
 	for _, target := range runTargets {
 		for _, opt := range []string{"-O0", "-O2"} {
 			t.Run(target.Name+opt, func(t *testing.T) {
+				if !linuxRun() {
+					t.Parallel()
+				}
 				if _, why := hostRunner(target); why != "" {
 					skipRunner(t, why)
 				}
 				cb := newCheckBuild(t, target, opt)
-				var body strings.Builder
-				var want strings.Builder
-				for i, c := range ok {
-					if checkGroup(c.fn) != group {
-						continue
-					}
-					body.WriteString(printCall(target, i, c.ret, c.fn, c.args, c.signed))
-					want.WriteString(c.want + "\n")
-				}
-				out, code := cb.run(t, "ok-"+group, body.String())
+				out, code := cb.runCase(t, byte(1+gi))
 				if code != 0 || out != want.String() {
 					t.Fatalf("exit %d, output\n%s\nwant\n%s", code, out, want.String())
 				}
-				for _, tr := range traps {
+				for ti, tr := range checkTrapList {
 					if checkGroup(tr.fn) != group {
 						continue
 					}
-					out, code := cb.run(t, tr.name, callCheck(target, "%r", tr.fn, tr.args))
+					out, code := cb.runCase(t, byte(32+ti))
 					w := fmt.Sprintf("panic: %d at main/t.mk:%d:%d\n", tr.code, tr.line, tr.col)
 					if code != 101 || out != w {
 						t.Errorf("%s: exit %d, output %q; want 101 and %q", tr.name, code, out, w)
@@ -466,13 +506,16 @@ func s_g158(t *testing.T, group string) {
 // TestPanicReport: an overflow prints its report with the site of the
 // statement and exits 101.
 func TestPanicReport(t *testing.T) {
+	if !linuxRun() {
+		t.Parallel()
+	}
 	for _, target := range runTargets {
 		t.Run(target.Name, func(t *testing.T) {
 			if _, why := hostRunner(target); why != "" {
 				skipRunner(t, why)
 			}
 			cb := newCheckBuild(t, target, "-O0")
-			out, code := cb.run(t, "p", callCheck(target, "%r", "AddI32", "i32 2147483647, i32 1"))
+			out, code := cb.runCase(t, byte(32+0))
 			if code != 101 || out != "panic: 1 at main/t.mk:2:5\n" {
 				t.Fatalf("exit %d, output %q", code, out)
 			}

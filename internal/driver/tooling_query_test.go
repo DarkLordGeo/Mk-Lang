@@ -49,7 +49,7 @@ export Main(sys: &System) {
 
 func queryOne(t *testing.T, dir, q string, args ...string) *QueryAnswer {
 	t.Helper()
-	s, err := NewSession(Config{Root: filepath.Join(dir, "q.mk"), CacheDir: filepath.Join(dir, ".cache")})
+	s, err := NewSession(Config{Root: filepath.Join(dir, "q.mk")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,6 +79,7 @@ func answerHas(t *testing.T, a *QueryAnswer, want ...string) {
 // TestQuery_Answers: members, sig (with flows, error set and doc), import,
 // modules, kind, shape, flows, errors and find, each over the package or std.
 func TestQuery_Answers(t *testing.T) {
+	t.Parallel()
 	dir := testPkg(t, map[string]string{"q.mk": querySource})
 	answerHas(t, queryOne(t, dir, "members", "Point"), "export x: int", "y: int", "export Sum(&self): int")
 	answerHas(t, queryOne(t, dir, "sig", "Pick"), "export Pick(a: &Point, b: &Point): &Point from a")
@@ -102,6 +103,7 @@ func TestQuery_Answers(t *testing.T) {
 // TestQuery_NotFound: an unknown name answers found false with the nearest
 // names; an unknown query or a wrong argument count is a usage error.
 func TestQuery_NotFound(t *testing.T) {
+	t.Parallel()
 	dir := testPkg(t, map[string]string{"q.mk": querySource})
 	a := queryOne(t, dir, "sig", "Pik")
 	if a.Found || !strings.Contains(a.Text(), "no item named Pik") || !strings.Contains(a.Text(), "Pick") {
@@ -110,7 +112,7 @@ func TestQuery_NotFound(t *testing.T) {
 	if !strings.HasPrefix(string(a.JSON()), `{"query":"sig","subject":"Pik","found":false,"answer":["no item named Pik"`) {
 		t.Errorf("json: %s", a.JSON())
 	}
-	s, _ := NewSession(Config{Root: filepath.Join(dir, "q.mk"), CacheDir: t.TempDir()})
+	s, _ := NewSession(Config{Root: filepath.Join(dir, "q.mk")})
 	var ue *UsageError
 	for _, c := range [][]string{{"frobnicate", "x"}, {"sig"}, {"modules", "x"}} {
 		if _, _, err := s.Query(c[0], c[1:]); !errors.As(err, &ue) {
@@ -122,6 +124,7 @@ func TestQuery_NotFound(t *testing.T) {
 // TestQueryCap: an answer longer than the cap keeps its first lines and
 // counts the rest.
 func TestQueryCap(t *testing.T) {
+	t.Parallel()
 	var lines []string
 	for i := 0; i < 100; i++ {
 		lines = append(lines, "a line of about forty bytes, numbered "+itoaQ(i))
@@ -175,6 +178,7 @@ export Main(sys: &System): OutOfMemory!void {
 // the lowered bodies, cold and then from a warm cache (a module hit, whose
 // bodies are its function results).
 func TestQuery_BodyQueries(t *testing.T) {
+	t.Parallel()
 	dir := testPkg(t, map[string]string{"q.mk": bodySource})
 	for _, pass := range []string{"cold", "warm"} {
 		t.Run(pass, func(t *testing.T) {
@@ -227,6 +231,7 @@ func BenchmarkQueryWarm(b *testing.B) {
 // as types (a directory program with no Main is a resolve error) still gets
 // an answer from its declarations, marked partial; a clean one is not.
 func TestQuery_PartialWhenCheckStopsEarly(t *testing.T) {
+	t.Parallel()
 	dir := testPkg(t, map[string]string{"lib.mk": "export Sum(a: int, b: int): int {\n    return a + b\n}\n"})
 	s, err := NewSession(Config{Root: dir, CacheDir: filepath.Join(t.TempDir(), "c")})
 	if err != nil {

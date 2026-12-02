@@ -14,6 +14,7 @@ import (
 )
 
 func TestParseCases(t *testing.T) {
+	t.Parallel()
 	const p = "tests/programs/panics/copy.cases"
 	text := "# comment\n\ncase ok\nargs copy.in \"out file.txt\" -v\nfiles copy.in sub/x.in\nstdout copy.in\n" +
 		"case bad\nprofile release\ntarget x86_64-linux\nstdin ../wc.in\nstderr notfound.err\nexit 101\ntimeout 3\n"
@@ -82,6 +83,7 @@ func TestParseCases(t *testing.T) {
 }
 
 func TestLoadCases(t *testing.T) {
+	t.Parallel()
 	cs, err := LoadCases(repoRoot(t))
 	if err != nil {
 		t.Fatal(err)

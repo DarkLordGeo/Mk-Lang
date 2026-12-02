@@ -13,6 +13,7 @@ import (
 )
 
 func TestDep_RepeatSameIdentityAccepted(t *testing.T) {
+	t.Parallel()
 	spellings := []string{"../util/", "./../util", "../util/."}
 	if runtime.GOOS == "windows" {
 		spellings = append(spellings, "../Util")

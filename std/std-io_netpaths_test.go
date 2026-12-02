@@ -261,7 +261,10 @@ func buildM5Net(t *testing.T, h ioHost) string {
 // string, a bad IPv6 literal, a negative or non-numeric port, a space in
 // the host) is InvalidAddress from Dial and from Listen, on both targets,
 // with no name lookup (none of them is a valid host name).
-func TestSTDIO_NetInvalidAddress(t *testing.T) { ioNetInvalidAddress(t, hostIo) }
+func TestSTDIO_NetInvalidAddress(t *testing.T) {
+	t.Parallel()
+	ioNetInvalidAddress(t, hostIo)
+}
 
 func ioNetInvalidAddress(t *testing.T, h ioHost) {
 	exe := buildM5Net(t, h)
@@ -282,7 +285,10 @@ func ioNetInvalidAddress(t *testing.T, h ioHost) {
 // a cancelled scope, a connect with one byte each way, a read at end of
 // stream; 10 of the rounds also a Refused dial) leave the OS's handle
 // count where it was, and each call gives the result expected.
-func TestSTDIO_NetPathsReleaseHandles(t *testing.T) { ioNetPathsReleaseHandles(t, hostIo) }
+func TestSTDIO_NetPathsReleaseHandles(t *testing.T) {
+	t.Parallel()
+	ioNetPathsReleaseHandles(t, hostIo)
+}
 
 func ioNetPathsReleaseHandles(t *testing.T, h ioHost) {
 	exe := buildM5Net(t, h)

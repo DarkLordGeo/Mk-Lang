@@ -143,7 +143,9 @@ func (s *Session) Query(q string, args []string) (*QueryAnswer, Result, error) {
 		// from the module cache does not keep (lspapi.go).
 		s.cfg.KeepSyntax = true
 	}
-	s.fullStd = true
+	if !s.cfg.LazyStd {
+		s.fullStd = true
+	}
 	res := s.Check()
 	if q == "perimeter" { // from the manifest step alone, a missing grant included
 		return perimeterAnswer(s), res, nil
@@ -152,7 +154,17 @@ func (s *Session) Query(q string, args []string) (*QueryAnswer, Result, error) {
 		return nil, res, nil
 	}
 	qx := newQueryIndexOf(s, true)
-	return answerQuery(qx, q, args, !checkedToTypes(res)), res, nil
+	a := answerQuery(qx, q, args, !checkedToTypes(res))
+	if s.cfg.LazyStd && !s.lastFullStd && (a == nil || !a.Found || q == "modules" || q == "find" || q == "import") {
+		s.fullStd = true
+		res = s.Check()
+		if s.w == nil || s.w.sem5 == nil || s.stdB == nil {
+			return nil, res, nil
+		}
+		qx = newQueryIndexOf(s, true)
+		a = answerQuery(qx, q, args, !checkedToTypes(res))
+	}
+	return a, res, nil
 }
 
 // ParseFailed reports whether the check stopped at a parse error, where

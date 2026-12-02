@@ -47,7 +47,7 @@ func TestStdTargetMissing(t *testing.T) {
 		}
 	}
 	one("mk check", check(t, Config{Root: file, Target: types.Aarch64Macos}))
-	s, err := NewSession(Config{Root: file, Target: types.Aarch64Macos, CacheDir: t.TempDir()})
+	s, err := NewSession(Config{Root: file, Target: types.Aarch64Macos})
 	if err != nil {
 		t.Fatal(err)
 	}

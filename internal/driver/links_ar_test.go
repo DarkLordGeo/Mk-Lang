@@ -17,6 +17,7 @@ func arHeader(name string, size int) string {
 }
 
 func TestArMembers_LongNames(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, table string
 	}{
@@ -41,6 +42,7 @@ func TestArMembers_LongNames(t *testing.T) {
 }
 
 func TestArMembers_Malformed(t *testing.T) {
+	t.Parallel()
 	badMagic := "!<arch>\n" + arHeader("m0", 2)
 	badMagic = badMagic[:len(badMagic)-2] + "XXab"
 	hugeSize := "!<arch>\n" + arHeader("m0", 0)[:48] + "1844674407`\n" + "ab"

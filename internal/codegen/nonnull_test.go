@@ -42,6 +42,7 @@ func constLines(ll string) []string {
 }
 
 func TestNonnullConstRepairsEmptyViews(t *testing.T) {
+	t.Parallel()
 	e := newTestEnv()
 	zero16 := make([]byte, 16)
 	emptyStr := e.consts.Intern(types.ConstValue{Type: types.Str, Align: 8, Bytes: zero16})
@@ -94,6 +95,7 @@ func TestNonnullConstRepairsEmptyViews(t *testing.T) {
 }
 
 func TestNonnullConstRefusesNullData(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name string
 		mk   func(e *testEnv) (types.TypeID, types.ConstID)

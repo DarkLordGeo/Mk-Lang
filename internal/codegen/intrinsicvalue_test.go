@@ -123,6 +123,7 @@ func mustItemE(e *testEnv, key string) types.ItemID {
 // other use of str.Len), and wrappers emit under --pgo-gen and --pgo=
 // with no counters of their own.
 func TestWrapperRows(t *testing.T) {
+	t.Parallel()
 	for _, target := range []types.Target{types.X86_64Windows, types.X86_64Linux} {
 		for _, mode := range []string{"dev", "pgo-gen", "pgo-use"} {
 			t.Run(target.Name+"/"+mode, func(t *testing.T) {
@@ -164,6 +165,7 @@ func TestWrapperRows(t *testing.T) {
 // per intrinsic and generic instance, and compiles for every target in dev
 // and release.
 func TestIntrinsicAsFnValue(t *testing.T) {
+	t.Parallel()
 	for _, target := range types.Targets() {
 		for _, prof := range []types.Profile{types.Dev, types.Release} {
 			t.Run(fmt.Sprintf("%s/%d", target.Name, prof), func(t *testing.T) {
@@ -298,6 +300,7 @@ define void @"mk.std.task.Start"(ptr %sp) noreturn nounwind {
 // Enter's record; err_size 0 and 16); s.go Scope.Cancel(&s) runs the
 // wrapper from the thunk.
 func TestIntrinsicAsFnValueRun(t *testing.T) {
+	t.Parallel()
 	for _, target := range runTargets {
 		for _, opt := range []string{"-O0", "-O2"} {
 			t.Run(target.Name+opt, func(t *testing.T) {

@@ -27,6 +27,7 @@ import (
 // and logs each build's wall time and stages. With MK_EDITPROBE_PROF set,
 // the edit builds run under a CPU profile written there.
 func TestPerfMemory_EditProbe(t *testing.T) {
+	t.Parallel()
 	dir := os.Getenv("MK_EDITPROBE_DIR")
 	if dir == "" {
 		t.Skip("MK_EDITPROBE_DIR is not set")

@@ -167,6 +167,7 @@ var knownICE = map[string][2]string{
 }
 
 func TestConformanceUnitsThroughNames(t *testing.T) {
+	t.Parallel()
 	units := readConfUnits(t, "../../tests/conformance")
 	if len(units) < 100 {
 		t.Fatalf("only %d units found", len(units))
@@ -275,6 +276,7 @@ func checkListsName(t *testing.T, units []confUnit) {
 // E0000 and left knownICE: each goes through CheckUnit against the
 // stand-in std with no E0000, and none is back in knownICE.
 func TestFormerKnownICEUnitsHaveNoE0000(t *testing.T) {
+	t.Parallel()
 	former := []string{"model/H34", "model/R12.Bad", "model/X.FnCover",
 		"codes/E0306_destructure_variant", "codes/E0306_destructure_some", "codes/E0908_const_sizeof_local",
 		"codes/E0705_field_of_index"}
@@ -316,6 +318,7 @@ func TestFormerKnownICEUnitsHaveNoE0000(t *testing.T) {
 // codes/E1206_c_for gives exactly one E1206 at its marker (main.mk line 5,
 // the first `;`) and no E0101 beside it.
 func TestE1206_CStyleForUnitExact(t *testing.T) {
+	t.Parallel()
 	var unit *confUnit
 	for _, u := range readConfUnits(t, "../../tests/conformance") {
 		if u.name == "codes/E1206_c_for" {

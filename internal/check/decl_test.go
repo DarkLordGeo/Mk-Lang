@@ -44,6 +44,7 @@ func (b *built) ts(t types.TypeID, gens []types.GenericParam) string {
 }
 
 func TestDeclStructsAndTypes(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, true)
 	b := checkCodes(t, w, "m", opt{}, "", `struct Pair[T] {
 	first: T
@@ -102,6 +103,7 @@ error Gone(code: int)
 }
 
 func TestDeclTypeErrors(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, true)
 	checkCodes(t, w, "m", opt{}, "E0301@2:5 E0301@3:5 E0301@4:5 E0304@5:5 E0304@6:5", `struct S {
 	a: void
@@ -126,6 +128,7 @@ F(): never {
 }
 
 func TestDeclEnums(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, true)
 	b := checkCodes(t, w, "m", opt{}, "E0206@5:2 E0301@8:11 E0303@13:6", `enum Color: u8 {
 	Red
@@ -162,6 +165,7 @@ enum Shape {
 }
 
 func TestDeclPayloadEnumTags(t *testing.T) {
+	t.Parallel()
 	t.Run("explicit tag types valid", func(t *testing.T) {
 		t.Parallel()
 		for _, tag := range []string{"u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64"} {
@@ -216,6 +220,7 @@ func TestDeclPayloadEnumTags(t *testing.T) {
 }
 
 func TestE0907_AliasCycle(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, true)
 	b := checkCodes(t, w, "m", opt{}, "E0907@1:6", `type A = B
 
@@ -242,6 +247,7 @@ struct S {
 }
 
 func TestDeclSignatures(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, true)
 	b := checkCodes(t, w, "m", opt{}, "", `struct Stack2[T] {
 	items: []T
@@ -333,6 +339,7 @@ error Gone
 }
 
 func TestE0412_PrivateInSignature(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, true)
 	// Accepted: Main with private errors; an exported struct with a private
 	// field of a private type; a private function.
@@ -379,6 +386,7 @@ export type Alias = Secret
 }
 
 func TestE0410_ExportedKind(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, true)
 	b := checkCodes(t, w, "m", opt{}, "E0410@1:15 E0410@5:15", `export struct H {
 	name: str
@@ -421,6 +429,7 @@ export linear struct OK {
 }
 
 func TestE0410_LinearDoesNotExcuseCarrier(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, true)
 	b := checkCodes(t, w, "m", opt{}, "E0410@1:22", `export linear struct H {
 	name: str
@@ -439,6 +448,7 @@ export view linear struct H2 {
 }
 
 func TestE0410_MutView(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, true)
 	b := checkCodes(t, w, "m", opt{}, "E0410@13:20 E0410@1:15 E0410@5:20 E0410@9:15", `export struct PlainCellCarrier {
 	c: Cell[&int]
@@ -504,6 +514,7 @@ export view struct NonCarrierCellOnlyView {
 }
 
 func TestE0410_ViewNeedsLinearFixOrder(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, true)
 	src := `export linear struct Res {
 	x: int
@@ -529,6 +540,7 @@ export view struct ViewLin {
 }
 
 func TestE0410_RecursivePlainViewLoanInterior(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, true)
 	b := checkCodes(t, w, "m", opt{}, "E0410@10:20", `view struct RoList[T] {
 	p: *T
@@ -563,6 +575,7 @@ func TestMain(t *testing.T) {
 }
 
 func TestMain_MissingInBinRoot(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, true)
 	// The missing-Main E0201 is resolve's (it emits it for a bin root); check
 	// adds nothing, so the module has exactly one diagnostic.
@@ -576,6 +589,7 @@ func TestMain_MissingInBinRoot(t *testing.T) {
 }
 
 func TestMain_LibraryHasNoEntryRule(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, true)
 	b := checkCodes(t, w, "lib", opt{}, "", "Main(x: int) {\n}\n")
 	if b.m.Main() != types.NoItem {
@@ -584,6 +598,7 @@ func TestMain_LibraryHasNoEntryRule(t *testing.T) {
 }
 
 func TestStdIntrinsicNoE0101(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, true)
 	b := checkCodes(t, w, "std.text", opt{std: true}, "", "export str.Shout(&self): int\n\nexport Twice(x: int): int\n")
 	for _, k := range []string{"str:Shout", "Twice"} {
@@ -608,6 +623,7 @@ func TestStdIntrinsicNoE0101(t *testing.T) {
 }
 
 func TestBodilessAfterParseError(t *testing.T) {
+	t.Parallel()
 	// The parser reports E0101 "function needs a body" and keeps the
 	// FuncDecl; check adds nothing and raises no ICE (reading (j)).
 	w := newWorld(t, true)
@@ -621,6 +637,7 @@ func TestBodilessAfterParseError(t *testing.T) {
 }
 
 func TestDeclNeverTripsFinality(t *testing.T) {
+	t.Parallel()
 	// Declarations that reach facts only through queued checks: a module
 	// whose fn types and generic bounds mention its own structs must not
 	// raise the facts walk's ICE (E0000).
@@ -647,6 +664,7 @@ struct Node2 {
 }
 
 func TestDeclReadSets(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, true)
 	b := checkCodes(t, w, "m", opt{}, "", "struct S {\n\tc: Cell[int]\n}\n")
 	var all []string
@@ -665,6 +683,7 @@ func TestDeclReadSets(t *testing.T) {
 // E0303 at the variant, once per run of defaults, and never wraps into a
 // false E0206.
 func TestE0303_DefaultDiscriminant(t *testing.T) {
+	t.Parallel()
 	cases := []struct{ name, src, want, value, typ string }{
 		{"u8", "enum E: u8 {\n\tA = 255\n\tB\n}\n", "E0303@3:2", "256", "u8"},
 		{"i8", "enum E: i8 {\n\tA = 127\n\tB\n}\n", "E0303@3:2", "128", "i8"},
@@ -690,6 +709,7 @@ func TestE0303_DefaultDiscriminant(t *testing.T) {
 }
 
 func TestPlainView_InvariantAAndExports(t *testing.T) {
+	t.Parallel()
 	t.Run("good phantom and slice handles", func(t *testing.T) {
 		t.Parallel()
 		w := newWorld(t, true)

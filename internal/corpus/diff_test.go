@@ -210,6 +210,7 @@ func layoutMismatches(t *testing.T, src []byte, rows []LayoutRow, tgt types.Targ
 }
 
 func TestParseLayoutGolden(t *testing.T) {
+	t.Parallel()
 	rows, err := ParseLayoutGolden("g", []byte("# header\n\nI8 1 1\r\nPair 16 8 0 8\n"))
 	if err != nil {
 		t.Fatal(err)
@@ -242,6 +243,7 @@ func TestParseLayoutGolden(t *testing.T) {
 }
 
 func TestLayoutCheckSource(t *testing.T) {
+	t.Parallel()
 	src := []byte("struct Layout {\n    size: int\n    align: int\n}\nLayoutI8(): Layout {\n    return Layout(size: SizeOf[i8](), align: AlignOf[i8]())\n}")
 	if got := LayoutFuncs(src); !slices.Equal(got, []string{"I8"}) {
 		t.Fatalf("LayoutFuncs = %v", got)
@@ -259,6 +261,7 @@ func TestLayoutCheckSource(t *testing.T) {
 }
 
 func TestLayoutProgramSource(t *testing.T) {
+	t.Parallel()
 	gen, err := LayoutProgramSource([]byte("struct Layout {\n    size: int\n    align: int\n}"), []LayoutRow{{Name: "I8", Size: 1, Align: 1}, {Name: "Pair", Size: 16, Align: 8}})
 	if err != nil {
 		t.Fatal(err)

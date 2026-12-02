@@ -26,6 +26,7 @@ import (
 // private Peek, compiles for an exported one, and absent with no clause
 // or no callback.
 func TestE0501_FieldClauseFix(t *testing.T) {
+	t.Parallel()
 	at := source.Span{File: kitFile, Start: 1000, End: 1000}
 	for _, tc := range []struct {
 		name     string

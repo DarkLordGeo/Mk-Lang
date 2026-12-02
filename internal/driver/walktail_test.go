@@ -22,6 +22,7 @@ import (
 // and no executable is written; a clean program builds, and its timings
 // still name the walk.
 func TestPerfMemory_DeferredWalk(t *testing.T) {
+	t.Parallel()
 	needTools(t)
 	bad := map[string]string{"m.mk": nest + "\nexport Start(): int {\n    return Nest(1, 3)\n}\n\nexport Main(sys: &System) {\n}\n"}
 	good := map[string]string{"m.mk": "One[T: Plain](x: T): int {\n    return 1\n}\n\nexport Main(sys: &System): int {\n    return One(true) + One(2)\n}\n"}
@@ -87,6 +88,7 @@ func TestPerfMemory_DeferredWalk(t *testing.T) {
 // same tree finds the markers. The writes are delayed, so a walk that did
 // not wait for them would mark nothing (mutation-checked).
 func TestPerfMemory_BuildWalkMarkers(t *testing.T) {
+	t.Parallel()
 	needTools(t)
 	dir := writeTree(t, incPkg("x + 1"))
 	cfg := Config{Root: dir, CacheDir: t.TempDir(), TestHooks: TestHooks{StoreWritesDelay: 300 * time.Millisecond}}

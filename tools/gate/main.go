@@ -240,8 +240,6 @@ var fuzzOneAtATime = map[string]bool{
 	"./std FuzzStdWs_Frames":        true,
 	"./std FuzzStdWs_Reply":         true,
 	"./std FuzzStdWs_Request":       true,
-	"./std FuzzStdTls_Messages12":   true,
-	"./std FuzzStdTls_Records12":    true,
 }
 
 // fuzzMinimizeTime caps go test's minimisation of each new interesting
@@ -313,6 +311,12 @@ type gate struct {
 	// the report's steps, seq and fuzzPassed while they do.
 	fuzzJobs int
 	mu       sync.Mutex
+	// mkExe is a single prebuilt ./cmd/mk binary shared across gate steps and
+	// exported via MK_TEST_EXE so tests and tools do not rebuild ./cmd/mk.
+	mkExe        string
+	pkgDirsCache map[string]string
+	changedCache map[string][]string
+	depsCache    map[string][]string
 }
 
 func main() {
@@ -416,6 +420,7 @@ func run() int {
 		g.holdLock()
 	}
 	g.buildSteps()
+	g.prepareMkExe()
 	g.testStep()
 	g.linuxStep()
 	g.cancelStep()

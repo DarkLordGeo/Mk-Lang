@@ -16,6 +16,7 @@ import (
 // other module is still a cache hit on a warm check, where KeepSyntax would
 // load every package module whole.
 func TestPerfMemory_KeepSyntaxFor(t *testing.T) {
+	t.Parallel()
 	dir := writeTree(t, pkgFiles(map[string]string{
 		"lib/l.mk":   "export Two(): int {\n    return 2\n}\n",
 		"app/app.mk": "import lib\n\nexport Use(): int {\n    return lib.Two()\n}\n",

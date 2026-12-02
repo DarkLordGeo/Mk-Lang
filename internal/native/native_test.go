@@ -444,6 +444,7 @@ func runTool(t *testing.T, argv ...string) string {
 }
 
 func TestCanEmitPackFallbacks(t *testing.T) {
+	t.Parallel()
 	simpleUnit := func(fnName string, customize func(e *testEnv, fd *types.FuncDecl, f *fnb, u *Unit)) (*testEnv, *Unit) {
 		e := newTestEnv()
 		fnID := e.fn(fnName, []types.TypeID{types.I64}, types.I64, 0)
@@ -553,6 +554,7 @@ func TestCanEmitPackFallbacks(t *testing.T) {
 }
 
 func TestCOFFAndELFStructure(t *testing.T) {
+	t.Parallel()
 	e := newTestEnv()
 	initConst := e.intConst(types.I64, 77)
 	gInit := e.item("Counter", types.KindGlobal, &types.GlobalDecl{Type: types.I64, Value: initConst, HasValue: true})
@@ -667,6 +669,7 @@ func TestCOFFAndELFStructure(t *testing.T) {
 }
 
 func TestCOFFRelocOverflow(t *testing.T) {
+	t.Parallel()
 	// Verify > 65535 relocations in a single section encode IMAGE_SCN_LNK_NRELOC_OVFL + Sentinel entry.
 	const n = 65540
 	a := newX64Asm()

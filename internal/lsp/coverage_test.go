@@ -251,6 +251,7 @@ func (r *covResult) miss(req, kind, what string) {
 // TestLSPStdCoverage asks hover, definition, completion and signature help
 // of every exported item of std's public modules, from user code.
 func TestLSPStdCoverage(t *testing.T) {
+	t.Parallel()
 	repo, err := filepath.Abs(filepath.Join("..", ".."))
 	must(t, err)
 	std := filepath.Join(repo, "std")
@@ -291,8 +292,9 @@ func TestLSPStdCoverage(t *testing.T) {
 	// most covChunk items of one module, largest first, so std.core (more
 	// than half of the sample's items and most of its time) is shared by
 	// the workers instead of setting the wall time alone.
-	jobs := covJobs(t, startWith(t, Options{StdDir: std, CacheDir: testCache, Jobs: 2}), std, mods)
-	workers := 2
+	c0 := startWith(t, Options{StdDir: std, CacheDir: testCache, Jobs: 2})
+	jobs := covJobs(t, c0, std, mods)
+	workers := 4
 	queue := make(chan covJob, len(jobs))
 	for _, j := range jobs {
 		queue <- j
@@ -318,7 +320,7 @@ func TestLSPStdCoverage(t *testing.T) {
 }
 
 // covChunk bounds the items of one job: one generated file, opened once.
-const covChunk = 60
+const covChunk = 120
 
 // covJob is one part of one module's items.
 type covJob struct {
@@ -403,7 +405,7 @@ func covModule(t *testing.T, c *client, std, dir, mod string, items []covItem, r
 		c.result(c.call("textDocument/definition", at(uri, line, col+1)), &defs)
 		// Completion just after the dot before the name.
 		dot := col
-		key := ls[line][:dot]
+		key := it.owner + "\x00" + ls[line][:dot]
 		labels, ok := complCache[key]
 		if !ok {
 			var list completionList
@@ -414,10 +416,7 @@ func covModule(t *testing.T, c *client, std, dir, mod string, items []covItem, r
 			for _, x := range list.Items {
 				labels = append(labels, x.Label)
 			}
-			if !strings.HasPrefix(it.ref, "v.") {
-				// `v.` repeats across owners: asked each time.
-				complCache[key] = labels
-			}
+			complCache[key] = labels
 		}
 		sigOK := false
 		wantSig := strings.HasSuffix(it.ref, "()")
@@ -570,6 +569,7 @@ func covReport(t *testing.T, res *covResult, full bool) {
 // and operator of the grammar has a rule hover, and the hover
 // request answers it in code.
 func TestLSPLanguageCoverage(t *testing.T) {
+	t.Parallel()
 	var terms []string
 	for _, m := range []map[string]bool{keywords, flowWords, primTypes, asmWords, universeWords} {
 		terms = append(terms, sortedKeys(m)...)
@@ -643,6 +643,7 @@ func TestLSPLanguageCoverage(t *testing.T) {
 // TestPreludeNamesQuoteTheReference: preludeNames is the reference's
 // prelude list, name for name.
 func TestPreludeNamesQuoteTheReference(t *testing.T) {
+	t.Parallel()
 	raw, err := os.ReadFile("../../doc/reference.md")
 	must(t, err)
 	const head = "Prelude, no import needed: `"
@@ -670,6 +671,7 @@ func TestPreludeNamesQuoteTheReference(t *testing.T) {
 // lines, at positions spread over the file. It asserts no time: timing
 // runs only with MK_TIMING=1, and the numbers are this machine's.
 func TestLSPLatencyLargeFile(t *testing.T) {
+	t.Parallel()
 	const fns = 1500
 	var b strings.Builder
 	for i := 0; i < fns; i++ {

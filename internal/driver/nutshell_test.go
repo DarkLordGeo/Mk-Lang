@@ -59,7 +59,7 @@ func TestNutshellCheck(t *testing.T) {
 
 func TestNutshellBuildRefusesAarch64(t *testing.T) {
 	t.Parallel()
-	s, err := NewSession(Config{Root: nutshellFile(t), Target: types.Aarch64Nutshell, CacheDir: t.TempDir()})
+	s, err := NewSession(Config{Root: nutshellFile(t), Target: types.Aarch64Nutshell})
 	if err != nil {
 		t.Fatal(err)
 	}

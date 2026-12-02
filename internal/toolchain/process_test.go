@@ -88,6 +88,7 @@ func TestRunPassesScrubbedEnv(t *testing.T) {
 // so the driver cannot take it for a tool rejecting IR (E0000). On Windows
 // the killed child reports exit status 1, which must not show through.
 func TestToolErrorOnCancel(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
 	start := time.Now()
@@ -121,6 +122,7 @@ func TestToolErrorOnCancel(t *testing.T) {
 // TestToolErrorExitStatus: an ordinary failure keeps its exit status and
 // stderr, and is neither cancelled nor signaled.
 func TestToolErrorExitStatus(t *testing.T) {
+	t.Parallel()
 	_, err := helper(t, context.Background(), "fail")
 	var te *ToolError
 	if !errors.As(err, &te) || te.ExitCode != 5 || te.Cancelled || te.Signal != "" || !strings.Contains(te.Stderr, "helper failed") {

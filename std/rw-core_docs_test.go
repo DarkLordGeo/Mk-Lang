@@ -75,6 +75,7 @@ func coreExports(t *testing.T) []coreExport {
 // method of the standard library that std.core declares has a /// block
 // that states its worst-case cost as O(...).
 func TestRwCore_SectionEighteenDocsGiveCost(t *testing.T) {
+	t.Parallel()
 	exports := coreExports(t)
 	checked := 0
 	for _, it := range parseReferenceAPI(t) {
@@ -106,6 +107,7 @@ func TestRwCore_SectionEighteenDocsGiveCost(t *testing.T) {
 // removals left sparse reads up to capacity / 8 groups. The step's /// block
 // says so and does not promise O(1) per entry.
 func TestRwCore_MapIterDocsGiveSparseCost(t *testing.T) {
+	t.Parallel()
 	for _, e := range coreExports(t) {
 		if e.name != "Next" || (e.recv != "MapIter" && e.recv != "TextMapIter") {
 			continue
@@ -125,6 +127,7 @@ var freeboundRow = regexp.MustCompile(`\{"(std\.core|std\.atomic)", "([A-Za-z]+)
 // names E0701 and never promises only a panic. std.atomic's
 // SpinGuard.Store is checked through core.SpinStore, which holds its body.
 func TestRwCore_DropBoundDocsNameE0701(t *testing.T) {
+	t.Parallel()
 	src, err := os.ReadFile("../internal/check/freebound.go")
 	if err != nil {
 		t.Fatal(err)
@@ -205,6 +208,7 @@ func deadInitSites(lines []string) []int {
 // first subtest pins the detector on
 // the shapes it must and must not report.
 func TestRwCore_NoDeadInitializerBeforeTwoArms(t *testing.T) {
+	t.Parallel()
 	t.Run("detector", func(t *testing.T) {
 		dead := "F(c: bool): int {\n    var d := 0\n    if c {\n        d = 1\n    } else {\n        d = 2\n    }\n    return d\n}\n"
 		live := strings.Replace(dead, "    return d", "    d += 1\n    return d", 1)

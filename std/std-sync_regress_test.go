@@ -437,6 +437,7 @@ var syncEdgeWords = regexp.MustCompile(`(?i)\b(edge|ordering|orders|acquire|rele
 // comment or in a comment of the body above it, a comment that names the
 // edge it creates (or says it orders nothing).
 func TestSTDSYNC_EveryAtomicNamesItsEdge(t *testing.T) {
+	t.Parallel()
 	files := []string{"core/sync_mutex.mk", "core/sync_chan.mk", "core/mem_chan.mk", "atomic/atomic.mk", "sync/mem_shared.mk"}
 	for _, f := range files {
 		b, err := os.ReadFile(filepath.FromSlash(f))

@@ -847,6 +847,7 @@ func sdRun(t *testing.T, src string, flags ...string) string {
 // shown to fail them (mutation checks); it skips
 // otherwise.
 func TestSTDSIMD_Dump(t *testing.T) {
+	t.Parallel()
 	dir := os.Getenv("MK_SDDUMP")
 	if dir == "" {
 		t.Skip("MK_SDDUMP not set")

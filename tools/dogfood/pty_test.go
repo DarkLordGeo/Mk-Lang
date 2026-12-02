@@ -24,6 +24,7 @@ import (
 // and profile like every case file, and a terminal case with .in, .err or
 // .sim fails to resolve, since the program's streams are the terminal.
 func TestPtyCaseResolves(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	write(t, dir, map[string]string{
 		"term.pty":              "expect 1\n",
@@ -72,6 +73,7 @@ func TestPtyCaseResolves(t *testing.T) {
 // TestPtyArgv: ptyrun's command line, its limit the case's time less
 // the margin, at least a second.
 func TestPtyArgv(t *testing.T) {
+	t.Parallel()
 	got := ptyArgv("pr", 30*time.Second, "w.pty-raw", "w/transcript", "c/x.pty", []string{"prog", "a b"})
 	want := []string{"pr", "--limit", "27000", "--raw", "w.pty-raw", "--transcript", "w/transcript", "--script", "c/x.pty", "--", "prog", "a b"}
 	if !slices.Equal(got, want) {
@@ -86,6 +88,7 @@ func TestPtyArgv(t *testing.T) {
 // the transcript its stdout, and an error line or any other output a
 // failure that names ptyrun.
 func TestPtyResult(t *testing.T) {
+	t.Parallel()
 	work := t.TempDir()
 	write(t, work, map[string]string{transcriptName: "ready\ngot:x\n"})
 	r := ptyResult(result{stdout: []byte("exit 3\n")}, work)
@@ -119,6 +122,7 @@ func TestPtyResult(t *testing.T) {
 // to the run's scratch directory, and is written back in outputs; a mode
 // test case may not name it.
 func TestTmpPlaceholder(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	write(t, dir, map[string]string{
 		"a.args":    "--admin\n{tmp}/admin.sock\n",
@@ -232,6 +236,7 @@ func TestWrapTmp(t *testing.T) {
 // resize and a paste reach the program, and a program still running when
 // ptyrun's limit passes after the script is killed.
 func TestPtyEndToEnd(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS != "windows" {
 		t.Skip("the host's terminal cases run here on Windows; Linux's run through the WSL lock (tools/wsl-lock.ps1)")
 	}
@@ -513,6 +518,7 @@ TermMain(sys: &System, path: str): int {
 // -changed when ptyrun's sources change, and ptyrun's std imports are
 // read from its sources.
 func TestPtyrunInDigest(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	write(t, root, map[string]string{
 		"tools/dogfood/ptyrun/src/main.mk": "import std.fs\nimport std.proc\n",
@@ -622,6 +628,7 @@ func TestLinuxPtyLimitFollowsTheBudget(t *testing.T) {
 // numbers; a Linux program ended by any other signal fails the case
 // naming ptyrun and what happened, never with a made-up code.
 func TestUnnamedSignalFailsNamingPtyrun(t *testing.T) {
+	t.Parallel()
 	work := t.TempDir()
 	for name, code := range map[string]int{"Hangup": 129, "Interrupt": 130, "Terminate": 143} {
 		if r := ptyResult(result{stdout: []byte("signal " + name + "\n")}, work); r.err != "" || r.code != code {

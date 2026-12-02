@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -80,25 +81,55 @@ func e2ePad() string {
 
 const e2eReadme = "# hello\n\n## Section 18 lines\n\n```text\nstr.Trim(self): str\n// std.hash\nhash.Crc32(data: []u8): u32\n```\n"
 
-// buildMk builds ./cmd/mk into dir and skips when it has no LLVM toolchain.
-func buildMk(t *testing.T, dir string) string {
+var (
+	sharedMkOnce sync.Once
+	sharedMkDir  string
+	sharedMkExe  string
+	sharedMkSkip string
+	sharedMkErr  string
+)
+
+// buildMk builds ./cmd/mk once per test binary (or reuses MK_TEST_EXE) and
+// skips when it has no LLVM toolchain.
+func buildMk(t *testing.T, _ string) string {
 	t.Helper()
 	if testing.Short() {
 		t.Skip("-short: builds mk and a program")
 	}
-	mk := filepath.Join(dir, "mk"+exeSuffix())
-	cmd := exec.Command("go", "build", "-o", mk, "./cmd/mk")
-	cmd.Dir = filepath.Join("..", "..")
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("go build ./cmd/mk: %v\n%s", err, out)
+	sharedMkOnce.Do(func() {
+		mk := os.Getenv("MK_TEST_EXE")
+		if mk == "" {
+			d, err := os.MkdirTemp("", "mk-dogfood-mk-")
+			if err != nil {
+				sharedMkErr = err.Error()
+				return
+			}
+			sharedMkDir = d
+			mk = filepath.Join(d, "mk"+exeSuffix())
+			cmd := exec.Command("go", "build", "-o", mk, "./cmd/mk")
+			cmd.Dir = filepath.Join("..", "..")
+			if out, err := cmd.CombinedOutput(); err != nil {
+				sharedMkErr = fmt.Sprintf("go build ./cmd/mk: %v\n%s", err, out)
+				return
+			}
+		}
+		if out, err := exec.Command(mk, "version").CombinedOutput(); err != nil || !bytes.Contains(out, []byte("clang")) {
+			sharedMkSkip = fmt.Sprintf("mk version finds no LLVM toolchain (clang): %v %s", err, out)
+			return
+		}
+		sharedMkExe = mk
+	})
+	if sharedMkErr != "" {
+		t.Fatal(sharedMkErr)
 	}
-	if out, err := exec.Command(mk, "version").CombinedOutput(); err != nil || !bytes.Contains(out, []byte("clang")) {
-		t.Skipf("mk version finds no LLVM toolchain (clang): %v %s", err, out)
+	if sharedMkSkip != "" {
+		t.Skip(sharedMkSkip)
 	}
-	return mk
+	return sharedMkExe
 }
 
 func TestEndToEnd(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	mk := buildMk(t, tmp)
 	dogs := filepath.Join(tmp, "Dogfoods")

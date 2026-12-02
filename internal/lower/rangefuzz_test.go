@@ -246,6 +246,7 @@ func rangeAgrees(t testing.TB, src string) (built bool, diff string) {
 // TestPC_RangeAgrees runs 300 generated programs (seeds from splitmix64):
 // the pass never changes a value or a panic, and most programs build.
 func TestPC_RangeAgrees(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("300 programs take a few seconds")
 	}
@@ -410,6 +411,7 @@ func genRelProg(data []byte) string {
 // splitmix64): the pass, the zone and rule 8's counters included, never
 // change a value or a panic, and most programs build.
 func TestPC_RelAgrees(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("300 programs take a few seconds")
 	}
@@ -456,6 +458,7 @@ func TestPC_RelAgrees(t *testing.T) {
 // fact and edge program and on 300 of genRelProg's programs. A fold keeps
 // its compare and a goto costs what a switch does, so no fold may move it.
 func TestPC_StepsUnchanged(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("300 programs take a few seconds")
 	}

@@ -78,6 +78,7 @@ func s1IR(t *testing.T, target types.Target) string {
 // object holds its instructions; on x86_64 each round group's sha1rnds4
 // carries its own immediate, 0 to 3.
 func TestSHA1_IntrinsicsObject(t *testing.T) {
+	t.Parallel()
 	x86 := map[string]int{"sha1rnds4": 4, "sha1nexte": 1, "sha1msg1": 1, "sha1msg2": 1}
 	for _, c := range []struct {
 		target types.Target

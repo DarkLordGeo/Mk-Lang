@@ -26,6 +26,7 @@ import (
 // RvSizeOf of it in a generic body; a closed one folds to a constant and
 // keeps NoType there (lower takes the constant).
 func TestSizeOfTypeArgumentRecorded(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, true)
 	b := checkBody(t, w, "", "Size[T](): int {\n\treturn SizeOf[T]() + AlignOf[T]()\n}\n\nClosed(): int {\n\treturn SizeOf[i64]()\n}\n")
 	for _, tc := range []struct {
@@ -67,6 +68,7 @@ func TestSizeOfTypeArgumentRecorded(t *testing.T) {
 // compile-time code (a const initializer, a requires over const parameters)
 // and E0705 anywhere else.
 func TestE0705_EvalArena(t *testing.T) {
+	t.Parallel()
 	const pre = "Build(a: &Arena): int {\n\treturn 1\n}\n"
 	runBodyCases(t, []bodyCase{
 		{"const initializer", pre + "const K: int = Build(EvalArena())\n", ""},
@@ -103,6 +105,7 @@ func TestE0705_EvalArena(t *testing.T) {
 // path read as a type is E0301 where it is written, never a silent Poison
 // signature.
 func TestE0301_ValueInTypePosition(t *testing.T) {
+	t.Parallel()
 	runBodyCases(t, []bodyCase{
 		{"local as a binding type", "error E\n\nA(h: int): E!void {\n\ta: (h) = 1\n}\n", "E0301@4:6"},
 		{"self member as a result", "struct Index {\n\tn: int\n}\n\nIndex.A0(self): self.A {\n}\n", "E0301@5:17"},
@@ -114,6 +117,7 @@ func TestE0301_ValueInTypePosition(t *testing.T) {
 // TestE0301_TypeInValuePosition: a type name or a
 // universe name written as a value is E0301.
 func TestE0301_TypeInValuePosition(t *testing.T) {
+	t.Parallel()
 	runBodyCases(t, []bodyCase{
 		{"primitive", "A() {\n\tint\n}\n", "E0301@2:2"},
 		{"primitive bound", "A() {\n\tx := u8\n}\n", "E0301@2:7"},
@@ -125,6 +129,7 @@ func TestE0301_TypeInValuePosition(t *testing.T) {
 
 // TestE0304_IndexArity: an index takes one value.
 func TestE0304_IndexArity(t *testing.T) {
+	t.Parallel()
 	runBodyCases(t, []bodyCase{
 		{"two values", "A(xs: []i32): i32 {\n\treturn xs[0, 5]\n}\n", "E0304@2:9"},
 		{"one value", "A(xs: []i32): i32 {\n\treturn xs[0]\n}\n", ""},
@@ -135,6 +140,7 @@ func TestE0304_IndexArity(t *testing.T) {
 // counts as exported, so std's Mutex and AtomicInt need neither `view` nor
 // a carrier, while a private Mutex field elsewhere still asks for `view`.
 func TestE0410_AtomicPrivateField(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, true)
 	raw := w.add("std.raw", opt{std: true}, "export struct Atomic[T: Plain] {\n\tv: T\n}\n")
 	if len(raw.diags()) > 0 {
@@ -159,6 +165,7 @@ func TestE0410_AtomicPrivateField(t *testing.T) {
 // at the type, items [const, function]; a const of an imported call is
 // evaluated there (EvalCall at StageSignatures).
 func TestE0908_ConstInDeclarationType(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, true)
 	w.add("lib", opt{}, "export Three(): int {\n\treturn 3\n}\n")
 	ev := w.withEval()
@@ -216,6 +223,7 @@ var reviewSeeds = []string{
 }
 
 func TestLowerSeedsDrawAnError(t *testing.T) {
+	t.Parallel()
 	names := make([]string, 0, len(lowerSeeds))
 	for k := range lowerSeeds {
 		names = append(names, k)
@@ -317,6 +325,7 @@ func typeName(n ast.Node) string {
 // the fake prelude; units that import a module the harness lacks are left
 // out) has no Poison expression lower would read.
 func TestNoSilentPoison(t *testing.T) {
+	t.Parallel()
 	keys, texts := languageDocBlocks(t)
 	units, _ := filepath.Glob(filepath.Join("..", "..", "tests", "conformance", "*", "*.mk"))
 	progs, _ := filepath.Glob(filepath.Join("..", "..", "tests", "programs", "*.mk"))
@@ -366,6 +375,7 @@ func TestNoSilentPoison(t *testing.T) {
 // run: `const A=A` lowered to lower's check-gap ICE). A typed cycle is left
 // to the const's own evaluation, as before.
 func TestE0909_UntypedTypingCycle(t *testing.T) {
+	t.Parallel()
 	runBodyCases(t, []bodyCase{
 		{"self", "const A = A\n", "E0909@1:7"},
 		{"two", "const B = A + 1\n\nconst A = B + 1\n", "E0909@3:7"},
@@ -440,6 +450,7 @@ func FuzzNoSilentPoison(f *testing.F) {
 // bounded by Eq, so `x.Eq(x)` checks; at a call Has and Index need `T: Eq`
 // and Fill and CopyFrom need `T: Plain`, else E0701 at the method name.
 func TestSliceImplicitBounds(t *testing.T) {
+	t.Parallel()
 	core := fakePrelude() + "export Slice[T].Has(&self, x: &T): bool {\n\treturn x.Eq(x)\n}\n" +
 		"export Slice[T].Index(&self, x: &T): ?int {\n\tif x.Eq(x) {\n\t\treturn some(0)\n\t}\n\treturn none\n}\n" +
 		"export Slice[T].Fill(mut self, x: T) {\n}\n" +
@@ -468,6 +479,7 @@ func TestSliceImplicitBounds(t *testing.T) {
 // passed, so a fallible call as a construction field, an array or record
 // element, a repeat value or some(..)'s argument is E0802 like an argument.
 func TestE0802_StoredFallible(t *testing.T) {
+	t.Parallel()
 	const pre = "error E\n\nF(): E!int {\n\treturn 1\n}\n\n"
 	runBodyCases(t, []bodyCase{
 		{"construction field", pre + "struct S {\n\tr: E!int\n}\n\nG(): S {\n\treturn S(r: F())\n}\n", "E0802@12:14"},

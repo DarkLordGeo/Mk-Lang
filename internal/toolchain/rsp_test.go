@@ -20,6 +20,7 @@ import (
 // TestLinkResponseFileQuoting: each argument survives LLVM's two
 // tokenizers' rules as rspText writes them.
 func TestLinkResponseFileQuoting(t *testing.T) {
+	t.Parallel()
 	for _, c := range [][2]string{
 		{`C:\a\b.o`, `C:\a\b.o`},
 		{`C:\a b\c.o`, `"C:\a b\c.o"`},
@@ -99,6 +100,7 @@ func TestLinkResponseFileForced(t *testing.T) {
 // large generated program) reaches the linker, which then names a missing object,
 // instead of failing to start.
 func TestLinkResponseFileLongCommand(t *testing.T) {
+	t.Parallel()
 	tl := realTools(t)
 	dir := filepath.Join(t.TempDir(), "long dir")
 	if err := os.MkdirAll(dir, 0o755); err != nil {

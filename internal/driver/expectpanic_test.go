@@ -96,6 +96,9 @@ test "a message with a line break" {
 // matches. A passing test's output is not printed, and ExpectPanic's line
 // is left out of a failing one's.
 func TestMkTestExpectPanic(t *testing.T) {
+	if !linuxRun() {
+		t.Parallel()
+	}
 	dir := testPkg(t, map[string]string{"t.mk": expectPanicSource})
 	rep := mkTest(t, Config{Root: filepath.Join(dir, "t.mk")}, TestOptions{})
 	want := strings.Join([]string{
@@ -152,6 +155,7 @@ func TestMkTestExpectPanic(t *testing.T) {
 // and without a backtrace, after CRLF line ends, after text the test
 // printed, and across a message's line breaks.
 func TestExpectedPanicReport(t *testing.T) {
+	t.Parallel()
 	const tok = "TOKEN"
 	for _, c := range []struct {
 		name, out    string

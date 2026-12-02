@@ -52,6 +52,7 @@ func diagCodes(ds []*diag.Diagnostic) []string {
 }
 
 func TestManifest_OmitOnlyNameAndBins(t *testing.T) {
+	t.Parallel()
 	text := "const Package = pkg.Package(\n    name: \"app\",\n    bins: [pkg.Bin(name: \"app\", root: \"src\")],\n)\n"
 	man, ds, sm := loadManifestText(t, text)
 	if len(ds) > 0 {
@@ -72,6 +73,7 @@ func TestManifest_OmitOnlyNameAndBins(t *testing.T) {
 }
 
 func TestManifest_OmittedHashesAsEmpty(t *testing.T) {
+	t.Parallel()
 	short := "const Package = pkg.Package(name: \"app\", bins: [pkg.Bin(name: \"app\", root: \"src\")])\n"
 	long := manifest(map[string]string{"name": `"app"`,
 		"bins": `[pkg.Bin(name: "app", root: "src", link_script: "", cpu: "", subsystem: "")]`})
@@ -94,6 +96,7 @@ func TestManifest_OmittedHashesAsEmpty(t *testing.T) {
 }
 
 func TestManifest_OmitStillE0305(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, text, at string }{
 		// A positional call builds no struct.
 		{"positional", "const Package = pkg.Package(name: \"app\", bins: [pkg.Bin(\"app\", \"src\")])\n", "pkg.mk:1:"},
@@ -121,6 +124,7 @@ func TestManifest_OmitStillE0305(t *testing.T) {
 // A diagnostic after an omission keeps its span: nothing was inserted in
 // the text.
 func TestManifest_OmitKeepsSpans(t *testing.T) {
+	t.Parallel()
 	text := "const Package = pkg.Package(\n    name: \"app\",\n    bins: [pkg.Bin(name: \"app\", root: \"src\"), pkg.Bin(name: \"b\", root: 3)],\n)\n"
 	_, ds, sm := loadManifestText(t, text)
 	if len(ds) != 1 {
@@ -137,6 +141,7 @@ func TestManifest_OmitKeepsSpans(t *testing.T) {
 // loads as it did: a manifest the repository expects to load cleanly
 // still does, and none fails with E0305 from omission.
 func TestManifest_RepositoryManifestsLoad(t *testing.T) {
+	t.Parallel()
 	root, err := filepath.Abs(filepath.Join("..", ".."))
 	if err != nil {
 		t.Fatal(err)
@@ -204,6 +209,7 @@ func pkgText(extra string) string {
 }
 
 func TestManifest_NewFieldsDecode(t *testing.T) {
+	t.Parallel()
 	text := pkgText(`    mk: "0.1",
     deps: [pkg.Dep(name: "toml", source: "github.com/someone/toml", version: "0.9.3")],
     test_deps: [pkg.Dep(name: "golden", source: "github.com/someone/golden", version: "2.0.0-rc.1")],
@@ -222,6 +228,7 @@ func TestManifest_NewFieldsDecode(t *testing.T) {
 }
 
 func TestManifest_NewFieldsValidate(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, extra, field string }{
 		{"three sources", `    deps: [pkg.Dep(name: "a", path: "../a", source: "github.com/x/a", version: "1.0.0")],` + "\n", "deps[0]"},
 		{"no source", `    deps: [pkg.Dep(name: "a")],` + "\n", "deps[0]"},
@@ -261,6 +268,7 @@ func TestManifest_NewFieldsValidate(t *testing.T) {
 }
 
 func TestManifest_SemverOrder(t *testing.T) {
+	t.Parallel()
 	// the precedence example of Semantic Versioning 2.0.0, in ascending order.
 	order := []string{"1.0.0-alpha", "1.0.0-alpha.1", "1.0.0-alpha.beta", "1.0.0-beta", "1.0.0-beta.2", "1.0.0-beta.11",
 		"1.0.0-rc.1", "1.0.0", "1.0.1", "1.1.0", "2.0.0", "10.0.0"}
@@ -293,6 +301,7 @@ func cmpInt(a, b int) int {
 // manifest for a newer mk, with a field this std.pkg lacks, gives E0216
 // alone.
 func TestManifest_MinimumTooNew(t *testing.T) {
+	t.Parallel()
 	_, ds, sm := loadManifestText(t, pkgText(`    mk: "99.0",`+"\n"+`    future_field: ["x"],`+"\n"))
 	if len(ds) != 1 || ds[0].Code != diag.E0216 {
 		t.Fatalf("want E0216 alone, got %v", diagCodes(ds))
@@ -322,6 +331,7 @@ func TestManifest_MinimumTooNew(t *testing.T) {
 // mk apidiff: a field added to a std.pkg struct is compatible; a
 // field removed still breaks.
 func TestManifest_APIDiffStdPkgFields(t *testing.T) {
+	t.Parallel()
 	cur := stdPkgText()
 	old := strings.Replace(cur, "    export abi: str\n", "", 1)
 	if old == cur {
@@ -341,6 +351,7 @@ func TestManifest_APIDiffStdPkgFields(t *testing.T) {
 // mk fix --canonical removes a std.pkg field holding its empty value:
 // the result is the omitted manifest, a fixed point of mk fix.
 func TestManifest_CanonicalRemovesEmptyFields(t *testing.T) {
+	t.Parallel()
 	full := manifest(map[string]string{"name": `"app"`,
 		"bins": `[pkg.Bin(name: "app", root: "src", link_script: "", cpu: "", subsystem: "console")]`})
 	want := "const Package = pkg.Package(\n    name: \"app\",\n    bins: [pkg.Bin(name: \"app\", root: \"src\", subsystem: \"console\")],\n)\n"
@@ -352,7 +363,7 @@ func TestManifest_CanonicalRemovesEmptyFields(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := writeTree(t, map[string]string{"pkg.mk": tc.text, "src/main.mk": "export Main(sys: &System) {\n}\n"})
-			s, err := NewSession(Config{Root: dir, CacheDir: t.TempDir()})
+			s, err := NewSession(Config{Root: dir})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -364,7 +375,7 @@ func TestManifest_CanonicalRemovesEmptyFields(t *testing.T) {
 			if got != tc.want {
 				t.Errorf("pkg.mk:\n%s\nwant:\n%s", got, tc.want)
 			}
-			s, _ = NewSession(Config{Root: dir, CacheDir: t.TempDir()})
+			s, _ = NewSession(Config{Root: dir})
 			if again, err := s.Fix(FixOptions{Canonical: true}); err != nil || len(again.Rounds) != 0 {
 				t.Errorf("second mk fix: %v %+v", err, again.Rounds)
 			}
@@ -375,6 +386,7 @@ func TestManifest_CanonicalRemovesEmptyFields(t *testing.T) {
 // A computed mk, which the pre-check cannot read, is compared after the
 // manifest is evaluated.
 func TestManifest_MinimumComputed(t *testing.T) {
+	t.Parallel()
 	text := "const V = \"99.0\"\n\n" + pkgText("    mk: V,\n")
 	_, ds, sm := loadManifestText(t, text)
 	if len(ds) != 1 || ds[0].Code != diag.E0216 || fact(ds[0], "needed") != "99.0" {
@@ -388,6 +400,7 @@ func TestManifest_MinimumComputed(t *testing.T) {
 // A diagnostic about an omitted field lands on the call that left it out,
 // not on an empty span.
 func TestManifest_OmittedFieldDiagnosticAtCall(t *testing.T) {
+	t.Parallel()
 	text := "const Package = pkg.Package(\n    name: \"app\",\n    bins: [pkg.Bin(name: \"x\")],\n)\n"
 	_, ds, sm := loadManifestText(t, text)
 	if len(ds) != 1 || ds[0].Code != diag.E0202 {
@@ -400,6 +413,7 @@ func TestManifest_OmittedFieldDiagnosticAtCall(t *testing.T) {
 
 // members and replace in a dependency's manifest are ignored, with a note.
 func TestManifest_IgnoredFieldsNote(t *testing.T) {
+	t.Parallel()
 	ws := writeTree(t, map[string]string{
 		"app/pkg.mk":    depManifest("app", pathDep("util", "../util")),
 		"app/a.mk":      "import util\n\nexport A(): int {\n    return util.One()\n}\n",
@@ -417,6 +431,7 @@ func TestManifest_IgnoredFieldsNote(t *testing.T) {
 // A Dep repeated as written inside deps checks: only a name given two
 // different packages is refused.
 func TestManifest_RepeatedDepAccepted(t *testing.T) {
+	t.Parallel()
 	ws := writeTree(t, map[string]string{
 		"app/pkg.mk":  depManifest("app", pathDep("util", "../util"), pathDep("util", "../util")),
 		"app/a.mk":    "import util\n\nexport A(): int {\n    return util.One()\n}\n",
@@ -429,6 +444,7 @@ func TestManifest_RepeatedDepAccepted(t *testing.T) {
 // The pre-check reads only a pkg.Package call: another struct's mk field
 // gives no E0216.
 func TestManifest_MinimumOnlyPkgPackage(t *testing.T) {
+	t.Parallel()
 	text := "struct S {\n    mk: str\n}\n\nconst Package = S(mk: \"99.0\")\n"
 	_, ds, _ := loadManifestText(t, text)
 	for _, d := range ds {

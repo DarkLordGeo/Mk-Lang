@@ -15,6 +15,7 @@ import (
 )
 
 func TestR13_ReceiverFormedLast(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `error E
 struct L {
 	n: int
@@ -34,6 +35,7 @@ Grow(l: mut L): E!void {
 }
 
 func TestR13_SlotRestoredOnErrorEdge(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, resSrc+`Encode(n: int): int {
 	return n
 }
@@ -58,6 +60,7 @@ Slot(conn: Res, msg: int): E!void {
 }
 
 func TestR12_ReborrowLocalOnly(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `UseMut(r: mut int) {
 	*r += 1
 }
@@ -78,6 +81,7 @@ Twice(r: mut int) {
 }
 
 func TestSliceReceiverNoBorrow(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `UseMutSlice(ys: mut []int) {
 	ys[0] = 1
 }
@@ -100,6 +104,7 @@ F(xs: []int, ys: mut []int): int {
 }
 
 func TestVariadicPromotions(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `extern Printf(f: *u8, ...): i32
 Var(p: *u8, a: u8, b: bool, c: f32, d: i8, e: i64) {
 	unsafe "Printf is C" {
@@ -118,6 +123,7 @@ Var(p: *u8, a: u8, b: bool, c: f32, d: i8, e: i64) {
 }
 
 func TestConstParams(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `Keep(x: &i32): bool {
 	return *x > 0
 }
@@ -167,6 +173,7 @@ Pred[const N: int](): int {
 // is the call's value, an operand that is no constant, which mono's
 // constArgOf refuses.
 func TestCallArgIsNoFnConst(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, true)
 	b := w.add("m", opt{}, "Two(): int {\n\treturn 2\n}\n\nLane(const i: int): int {\n\treturn i * 10\n}\n\nF(): int {\n\treturn Lane(Two())\n}\n")
 	id := b.item("F")

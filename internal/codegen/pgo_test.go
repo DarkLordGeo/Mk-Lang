@@ -133,6 +133,7 @@ done:
 // ValOf [6, 3, 3], every other function zeros. Without PGOGen there is no
 // counter.
 func TestPGOGenCounters(t *testing.T) {
+	t.Parallel()
 	for _, target := range runTargets {
 		for _, mode := range []string{"dev", "release", "thinlto"} {
 			prof := types.Dev
@@ -262,6 +263,7 @@ func mdID(ll, text string) string {
 // most 64 operations) are hot and inlinehint, PayOf (5) is neither, and Take
 // (entry 0) is cold. A second profile makes only Get hot. The packs compile at -O2, and two emissions are equal.
 func TestPGOUseBranchWeights(t *testing.T) {
+	t.Parallel()
 	for _, target := range runTargets {
 		t.Run(target.Name, func(t *testing.T) {
 			e := newTestEnv()
@@ -381,6 +383,7 @@ func TestPGOUseBranchWeights(t *testing.T) {
 // is in Report.Stale, carries no !prof and no hot or cold, and nothing is
 // indexed past its counts (no panic).
 func TestPGOUseWrongLength(t *testing.T) {
+	t.Parallel()
 	e := newTestEnv()
 	u, by := pgoUnit(e)
 	for _, counts := range [][]uint64{{9}, {9, 1, 1}, {9, 1, 1, 1, 1, 1, 1, 1}} {
@@ -406,6 +409,7 @@ func TestPGOUseWrongLength(t *testing.T) {
 // to ThinLTO bitcode and linked by lld at -O3 with the native support pack;
 // natively ValOf(5), ValOf(0), ValOf(500) still give 10, -1, -1.
 func TestPGOUseThinLTOLink(t *testing.T) {
+	t.Parallel()
 	for _, target := range runTargets {
 		t.Run(target.Name, func(t *testing.T) {
 			if _, why := hostRunner(target); why != "" {

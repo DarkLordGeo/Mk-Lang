@@ -51,6 +51,7 @@ var snapshotTriggers = []struct{ name, src string }{
 }
 
 func TestSnapshots(t *testing.T) {
+	t.Parallel()
 	for _, c := range snapshotTriggers {
 		t.Run(c.name, func(t *testing.T) {
 			sm := source.NewSourceMap()

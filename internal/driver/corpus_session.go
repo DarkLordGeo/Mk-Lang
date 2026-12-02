@@ -67,6 +67,7 @@ func NewCorpusSession(cfg Config) (*CorpusSession, error) {
 	stdT := w.stdTree()
 	var stdMan *Manifest
 	stdB := newBuild(w, nil)
+	stdB.skipStdTests = w.cfg.StdDir == ""
 	c.std = stdB
 	c.ms = w.newManifestStep(stdT)
 	// One Guard over std's sequential steps, as in Session.Check: an ICE

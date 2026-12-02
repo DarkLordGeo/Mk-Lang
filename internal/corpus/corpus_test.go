@@ -142,6 +142,7 @@ func checkConflictsSeen(t *testing.T, through diag.Phase, seen map[int]int) {
 // TestRunZeroOptionsJudgesDocs and TestLinuxNativeMk need the zero
 // Options' report.
 func TestCorpus(t *testing.T) {
+	t.Parallel()
 	r, err := Run(Options{NoPending: true})
 	if err != nil {
 		t.Fatalf("Run: %v", err)
@@ -229,6 +230,7 @@ func mustParse(u UnitResult) bool {
 // PASS and does not parse, and TestCorpus accepts it; an ok block, or a
 // reject block of a later group, that does not parse is still a problem.
 func TestCorpusAcceptsUnparsedParseGroupReject(t *testing.T) {
+	t.Parallel()
 	rej := func(c diag.Code) *Unit {
 		return BlockUnit(block(VerdictReject, src, []diag.Code{c}, Marker{Line: 2, Code: c}))
 	}
@@ -306,6 +308,7 @@ func stage6Problem(u UnitResult, avail driver.StageSet) string {
 // stage6Problem itself, on synthetic judgements with the types stages wired
 // and flow not.
 func TestStageExpectation(t *testing.T) {
+	t.Parallel()
 	rej := func(c diag.Code) *Unit {
 		return BlockUnit(block(VerdictReject, src, []diag.Code{c}, Marker{Line: 2, Code: c}))
 	}
@@ -344,6 +347,7 @@ func TestStageExpectation(t *testing.T) {
 // not Fail, and no unit fails. The std is a tree of its own (a manifest and
 // std.pkg, no core), so the test holds whatever the embedded std declares.
 func TestCorpusStdPending(t *testing.T) {
+	t.Parallel()
 	r, err := Run(Options{Driver: driver.Config{StdDir: noCoreStd(t)}})
 	if err != nil {
 		t.Fatal(err)
@@ -383,6 +387,7 @@ func TestCorpusStdPending(t *testing.T) {
 
 // The zero Options judge every doc block.
 func TestRunZeroOptionsJudgesDocs(t *testing.T) {
+	t.Parallel()
 	r := designRun(t)
 	bs, err := DesignBlocks(repoRoot(t))
 	if err != nil {
@@ -402,6 +407,7 @@ func TestRunZeroOptionsJudgesDocs(t *testing.T) {
 }
 
 func TestRunOnly(t *testing.T) {
+	t.Parallel()
 	r, err := Run(Options{Only: "doc/memory.md:*", Jobs: 2})
 	if err != nil {
 		t.Fatal(err)
@@ -421,6 +427,7 @@ func TestRunOnly(t *testing.T) {
 
 // The summary lines and one line per unit, every PENDING with its reason.
 func TestReportSummaryLines(t *testing.T) {
+	t.Parallel()
 	r := designRun(t)
 	var b bytes.Buffer
 	if err := WriteText(&b, r); err != nil {
@@ -460,6 +467,7 @@ func TestReportSummaryLines(t *testing.T) {
 // When std holds judging back, the text report names every prelude name and
 // module std lacks, not the first few.
 func TestReportPrintsEveryMissingStdName(t *testing.T) {
+	t.Parallel()
 	var missing []string
 	for i := range 20 {
 		missing = append(missing, fmt.Sprintf("Name%02d", i))
@@ -487,6 +495,7 @@ func TestReportPrintsEveryMissingStdName(t *testing.T) {
 // the keys unit, verdict, codes, status, reason, listed, expected, emitted in
 // that order, then one summary object.
 func TestCorpusJSONShape(t *testing.T) {
+	t.Parallel()
 	r := designRun(t)
 	var b bytes.Buffer
 	if err := WriteJSON(&b, r); err != nil {
@@ -631,6 +640,7 @@ func allowlistProblems(a Allowlist, r *Result) []string {
 // conformance unit that is still pending (stale lines fail; conformance
 // units included).
 func TestPendingAllowlistIsCurrent(t *testing.T) {
+	t.Parallel()
 	a, err := LoadPending()
 	if err != nil {
 		t.Fatal(err)
@@ -648,6 +658,7 @@ func TestPendingAllowlistIsCurrent(t *testing.T) {
 // codes/E0903 set to PENDING "needs StageGen", its judgement before gen was
 // wired. The real run must still judge that unit and pass E1206_c_for.
 func TestPendingAllowlistCoversConformanceUnits(t *testing.T) {
+	t.Parallel()
 	full := fullRun(t)
 	const gen, passing = "tests/conformance/codes/E0903", "tests/conformance/codes/E1206_c_for.mk"
 	r := &Result{Units: slices.Clone(full.Units)}
@@ -685,9 +696,13 @@ func TestPendingAllowlistCoversConformanceUnits(t *testing.T) {
 
 // TestPendingListIsCurrent is TestPendingAllowlistIsCurrent under a second
 // name.
-func TestPendingListIsCurrent(t *testing.T) { TestPendingAllowlistIsCurrent(t) }
+func TestPendingListIsCurrent(t *testing.T) {
+	t.Parallel()
+	TestPendingAllowlistIsCurrent(t)
+}
 
 func TestParseAllowlist(t *testing.T) {
+	t.Parallel()
 	a, err := ParseAllowlist("\na.md:1 needs gen\nb.md:2  std: Cell\n")
 	if err != nil || len(a.Entries) != 2 {
 		t.Fatalf("ParseAllowlist = %+v, %v", a, err)
@@ -707,6 +722,7 @@ func TestParseAllowlist(t *testing.T) {
 
 // The adapter's field-for-field mapping.
 func TestDriverCompilerMapsUnit(t *testing.T) {
+	t.Parallel()
 	b := &Block{Document: "doc/x.md", Line: 17, Verdict: VerdictOK, Source: "F() { }\n"}
 	u := BlockUnit(b)
 	in := ToUnitInput(u, "PRELUDE\n", driver.UnitRun)

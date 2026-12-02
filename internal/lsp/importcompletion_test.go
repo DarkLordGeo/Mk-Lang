@@ -15,6 +15,7 @@ import (
 // modules that are not Stable (std.dl, std.tls), and no item is a line
 // prefix of mk query modules.
 func TestLSPImportCompletionModulesOnly(t *testing.T) {
+	t.Parallel()
 	_, mainURI, _ := writeFixture(t)
 	c := start(t)
 	c.init(true)

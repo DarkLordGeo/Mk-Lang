@@ -82,6 +82,7 @@ func exportLines(text string) []string {
 }
 
 func TestCImport_ViewItemsLikePrune(t *testing.T) {
+	t.Parallel()
 	names, texts := []string{"base", "gfx"}, []string{viewBase, viewGfx}
 	views, _ := ViewItems(names, texts, nil)
 	if !slices.Equal(views[1].Meta.Requires, []string{"base"}) || len(views[0].Meta.Requires) != 0 {
@@ -134,6 +135,7 @@ func TestCImport_ViewItemsLikePrune(t *testing.T) {
 // TestCImport_ViewItemsShim: an extern only the shim defines is marked to
 // drop, with why.
 func TestCImport_ViewItemsShim(t *testing.T) {
+	t.Parallel()
 	views, drop := ViewItems([]string{"base", "gfx"}, []string{viewBase, viewGfx}, []ShimFunc{{Import: 0, Name: "inl", Inline: true}})
 	d := drop["base"]
 	if len(d) != 1 {
@@ -152,6 +154,7 @@ func TestCImport_ViewItemsShim(t *testing.T) {
 }
 
 func TestCImport_FoldIsSysview(t *testing.T) {
+	t.Parallel()
 	for _, s := range []string{"", "Hwnd", "HWND", "h_wnd", "_x_", "ID3D12Device", "a1_B2"} {
 		if fold(s) != sysview.Fold(s) {
 			t.Errorf("fold(%q) = %q, sysview.Fold = %q", s, fold(s), sysview.Fold(s))
@@ -160,6 +163,7 @@ func TestCImport_FoldIsSysview(t *testing.T) {
 }
 
 func TestCImport_ShareMultiViewOverflowAndPackage(t *testing.T) {
+	t.Parallel()
 	makeView := func(name, def, typ string) *sysview.Archive {
 		v := sysview.View{
 			Meta: sysview.Meta{Name: name, Target: "x86_64-windows", Headers: []string{name + ".h"}},

@@ -32,6 +32,7 @@ import (
 // rejected. The report is a's error alone, never an E0000 from lowering cc
 // against b's poison.
 func TestTransitivePoisonNoICE(t *testing.T) {
+	t.Parallel()
 	r := check(t, Config{Root: writeTree(t, pkgFiles(map[string]string{
 		"a/a.mk": "export Bad(): int {\n    return \"x\"\n}\n\nexport const N: int = Bad()\n",
 		"b/b.mk": "import a\n\nexport struct T {\n    arr: [a.N]u8\n}\n\n" +
@@ -55,6 +56,7 @@ const unusedAndTypeError = "Widen(n: i32): i64 {\n    return n\n}\n\nUnused(): i
 // types phase (E0208) does not skip stages 5 and 6; every types error of
 // the build is found in one run.
 func TestUnusedDoesNotHideTypeErrors(t *testing.T) {
+	t.Parallel()
 	dir := writeTree(t, map[string]string{"u1.mk": unusedAndTypeError})
 	r := check(t, Config{Root: filepath.Join(dir, "u1.mk")})
 	if got := codes(r); !slices.Equal(got, []string{"E0301", "E0208"}) {
@@ -69,6 +71,7 @@ func TestUnusedDoesNotHideTypeErrors(t *testing.T) {
 // diagnostic, the report is the same bytes whether TestHooks.CheckPastNames
 // is set or not, and whatever the worker count, and stages 5 and 6 ran.
 func TestPhaseRuleSameBytesTypesPhaseResolve(t *testing.T) {
+	t.Parallel()
 	dir := writeTree(t, pkgFiles(map[string]string{
 		"n/n.mk": "export N(): int {\n    var k := 1\n    return 2\n}\n",
 		"a/a.mk": "export A(): int {\n    return \"a\"\n}\n",
@@ -122,6 +125,7 @@ func (f foldFS) Open(name string) (fs.File, error) {
 // every OS, never accepted on a case-insensitive file system and then
 // silently matched against nothing.
 func TestManifestDirsMatchListingCase(t *testing.T) {
+	t.Parallel()
 	main := "export F(): int {\n    return 1\n}\n"
 	cases := []struct {
 		name, field string
@@ -219,6 +223,7 @@ func TestStage6GoroutinesBoundedByJobs(t *testing.T) {
 // usage error, exit 2, never a module of zero files with an unlocated
 // missing-Main E0201.
 func TestDirectoryModeEmptyDirIsUsageError(t *testing.T) {
+	t.Parallel()
 	for name, files := range map[string]map[string]string{
 		"empty":     {},
 		"other":     {"notes.txt": "x\n"},

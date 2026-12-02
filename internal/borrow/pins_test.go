@@ -32,6 +32,7 @@ func fact(t *testing.T, d *diag.Diagnostic, key string) diag.Fact {
 // statement still {I}; the diagnostic is anchored at the expression that
 // created it, the call, which is the temporary's span, not its scope end.
 func TestDiscardLinear(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	m := k.body(k.sig("F", nil, types.Void, types.EmptyErrors))
 	tmp := m.temp(k.Res)
@@ -46,6 +47,7 @@ func TestDiscardLinear(t *testing.T) {
 // linear value is a temporary ending with its statement, before the next
 // one runs.
 func TestExprStatementDropsLinear(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	m := k.body(k.sig("F", nil, types.Void, types.EmptyErrors))
 	tmp := m.temp(k.Res)
@@ -68,6 +70,7 @@ func TestExprStatementDropsLinear(t *testing.T) {
 // of a linear temporary does not consume it; the E0402 is anchored at
 // `Acquire("a")`, not at the statement's end or at n.
 func TestLinearTemporaryFieldRead(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	m := k.body(k.sig("F", nil, types.Void, types.EmptyErrors))
 	tmp := m.temp(k.Res)
@@ -86,6 +89,7 @@ func TestLinearTemporaryFieldRead(t *testing.T) {
 // // <- E0404 }: a by-value parameter is {I} at entry, so a field or whole
 // assignment to it without `var` is E0404, with `declared_at`.
 func TestE0404_ByValueParamNotVar(t *testing.T) {
+	t.Parallel()
 	for _, whole := range []bool{false, true} {
 		k := newKit(t)
 		m := k.body(k.sig("F", []types.Param{k.param("p", k.Point)}, types.Void, types.EmptyErrors))
@@ -111,6 +115,7 @@ func TestE0404_ByValueParamNotVar(t *testing.T) {
 // though one path reaches it unassigned ("on some path"). With
 // `var x: i32` it is ok.
 func TestE0404_SecondAssignOnSomePath(t *testing.T) {
+	t.Parallel()
 	for _, isVar := range []bool{false, true} {
 		k := newKit(t)
 		m := k.body(k.sig("F", []types.Param{k.param("c", types.Bool)}, types.Void, types.EmptyErrors))
@@ -137,6 +142,7 @@ func TestE0404_SecondAssignOnSomePath(t *testing.T) {
 // a `mut T` reference goes through a deref (k ≥ 1), so the non-var r is no
 // E0508, and the call's ArgReborrow of r is not either.
 func TestE0508_ReborrowOfMutRefIsNot(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	mi := k.tab.Mut(types.I32)
 	m := k.body(k.sig("F", []types.Param{k.param("r", mi)}, types.Void, types.EmptyErrors))
@@ -154,6 +160,7 @@ func TestE0508_ReborrowOfMutRefIsNot(t *testing.T) {
 // the scope end is the ends_at fact, out the holder, and its next use the
 // kept_live_by location.
 func TestE0505_AnchorIsCreationNotScopeEnd(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	m := k.body(k.sig("F", nil, types.Void, types.EmptyErrors))
 	out := m.user("out", refI32(k), true)
@@ -189,6 +196,7 @@ func TestE0505_AnchorIsCreationNotScopeEnd(t *testing.T) {
 // no move site, so neither the Close (a use of x) nor x's scope end adds an
 // E0401 or E0402.
 func TestE0409_Recovery(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	bt := k.both()
 	m := k.body(k.sig("F", []types.Param{k.param("j", k.tab.Ref(bt))}, types.Void, types.EmptyErrors))
@@ -209,6 +217,7 @@ func (k *kit) global(name string, t types.TypeID) types.ItemID {
 // var G: i32; F() { UseMut(mut G) // <- E0507 }: a global is reached through
 // the shared *(&G), so a mut borrow of it is E0507 with the place fact.
 func TestMutGlobalIsE0507(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	g := k.global("G", types.I32)
 	m := k.body(k.sig("F", nil, types.Void, types.EmptyErrors))
@@ -228,6 +237,7 @@ func TestMutGlobalIsE0507(t *testing.T) {
 // value out of a global goes through *(&G), a place with steps, so it is
 // E0409 alone, and the recovery leaves x silent.
 func TestMoveNonPlainGlobalIsE0409(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	g := k.global("G", k.Res)
 	m := k.body(k.sig("F", nil, types.Void, types.EmptyErrors))
@@ -246,6 +256,7 @@ func TestMoveNonPlainGlobalIsE0409(t *testing.T) {
 // does not: x is bound by a pattern, whose binding statement does not start
 // at x's declaration, and `var` cannot be inserted there.
 func TestFixAddVar_OmittedForPatternBinding(t *testing.T) {
+	t.Parallel()
 	for _, pattern := range []bool{false, true} {
 		k := newKit(t)
 		m := k.body(k.sig("F", nil, types.Void, types.EmptyErrors))
@@ -287,6 +298,7 @@ func TestFixAddVar_OmittedForPatternBinding(t *testing.T) {
 // loan on it: E0506 at the borrow, once, with the scope end as ends_at. With
 // Use(last) inside the body instead it is ok.
 func TestE0506_ForIterationEnd(t *testing.T) {
+	t.Parallel()
 	for _, useAfter := range []bool{true, false} {
 		k := newKit(t)
 		rp := k.tab.Ref(k.Point)

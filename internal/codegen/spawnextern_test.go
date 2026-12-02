@@ -37,6 +37,7 @@ func variadicBodies(e *testEnv) ([]*mir.Body, []types.ItemID) {
 }
 
 func TestSpawnVariadicExtern(t *testing.T) {
+	t.Parallel()
 	three := regexp.MustCompile(`call void \(i64, \.\.\.\) @MkRec\(i64 [^,]*%v\d+, i64 [^,]*%v\d+, i64 [^,]*%v\d+\)`)
 	two := regexp.MustCompile(`call void \(i64, \.\.\.\) @MkRec\(i64 [^,]*%v\d+, i64 [^,]*%v\d+\)`)
 	for _, target := range types.Targets() {
@@ -88,6 +89,7 @@ define void @"mk.std.task.Start"(ptr %sp) noreturn nounwind {
 }
 
 func TestSpawnVariadicExternRun(t *testing.T) {
+	t.Parallel()
 	for _, target := range runTargets {
 		for _, opt := range []string{"-O0", "-O2"} {
 			t.Run(target.Name+opt, func(t *testing.T) {
@@ -135,6 +137,7 @@ func systemStackBodies(e *testEnv) ([]*mir.Body, []types.ItemID) {
 }
 
 func TestSpawnExternOnSystemStack(t *testing.T) {
+	t.Parallel()
 	for _, target := range types.Targets() {
 		t.Run(target.Name, func(t *testing.T) {
 			e := newTestEnv()
@@ -194,6 +197,7 @@ define i64 @BigStack(i64 %n) nounwind {
 // task on a 64 KiB stack runs on the system stack (SystemStackDone prints
 // 900) and BigStack sees 41; without the routing it faults on both systems.
 func TestSpawnExternOnSystemStackRun(t *testing.T) {
+	t.Parallel()
 	for _, target := range runTargets {
 		for _, opt := range []string{"-O0", "-O2"} {
 			t.Run(target.Name+opt, func(t *testing.T) {

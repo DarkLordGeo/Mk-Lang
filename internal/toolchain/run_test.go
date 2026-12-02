@@ -12,19 +12,28 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 )
 
-// realTools discovers the installed LLVM, or skips with a message. On a
-// machine with LLVM installed these tests must run; the gate fails if one
-// skipped.
+var realToolsCache struct {
+	once sync.Once
+	tl   *Tools
+	err  error
+}
+
+// realTools discovers the installed LLVM once per process, or skips with a
+// message. On a machine with LLVM installed these tests must run; the gate
+// fails if one skipped.
 func realTools(t *testing.T) *Tools {
 	t.Helper()
-	tl, err := Discover(Options{})
-	if err != nil {
-		t.Skipf("SKIP: no usable LLVM, so this test needs clang and did not run: %v", err)
+	realToolsCache.once.Do(func() {
+		realToolsCache.tl, realToolsCache.err = Discover(Options{})
+	})
+	if realToolsCache.err != nil {
+		t.Skipf("SKIP: no usable LLVM, so this test needs clang and did not run: %v", realToolsCache.err)
 	}
-	return tl
+	return realToolsCache.tl
 }
 
 func TestScrubbedEnv(t *testing.T) {
@@ -52,6 +61,7 @@ func TestScrubbedEnv(t *testing.T) {
 }
 
 func TestCommandLineQuoting(t *testing.T) {
+	t.Parallel()
 	got := CommandLine(`C:\Program Files\LLVM\bin\clang.exe`,
 		[]string{"--target=x86_64-pc-windows-msvc", "-x", "ir", `C:\a b\x.ll`, "", `say "hi"`, `back\slash`})
 	want := `"C:\\Program Files\\LLVM\\bin\\clang.exe" --target=x86_64-pc-windows-msvc -x ir "C:\\a b\\x.ll" "" "say \"hi\"" back\slash`
@@ -61,6 +71,7 @@ func TestCommandLineQuoting(t *testing.T) {
 }
 
 func TestToolErrorOnMissingExecutable(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	tl := &Tools{Clang: filepath.Join(dir, "no-such-clang.exe")}
 	err := tl.Compile(context.Background(), CompileJob{
@@ -83,6 +94,7 @@ func TestToolErrorOnMissingExecutable(t *testing.T) {
 // TestToolErrorCarriesStderr: a tool that runs and fails gives its exit
 // code and stderr verbatim.
 func TestToolErrorCarriesStderr(t *testing.T) {
+	t.Parallel()
 	tl := realTools(t)
 	dir := t.TempDir()
 	bad := filepath.Join(dir, "bad.ll")
@@ -95,6 +107,7 @@ func TestToolErrorCarriesStderr(t *testing.T) {
 }
 
 func TestProbeDataLayout(t *testing.T) {
+	t.Parallel()
 	tl := realTools(t)
 	for _, triple := range []string{"x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu"} {
 		f, err := tl.Probe(context.Background(), triple)
@@ -109,6 +122,7 @@ func TestProbeDataLayout(t *testing.T) {
 }
 
 func TestParseProbe(t *testing.T) {
+	t.Parallel()
 	out := "; ModuleID = 'x'\nsource_filename = \"x\"\ntarget datalayout = \"e-m:e-S128\"\ntarget triple = \"x86_64-unknown-linux-gnu\"\n"
 	f, err := parseProbe(out)
 	if err != nil || f != (TargetFacts{Triple: "x86_64-unknown-linux-gnu", DataLayout: "e-m:e-S128"}) {

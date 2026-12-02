@@ -43,6 +43,7 @@ func newMem() *memory {
 const somePtr = uint64(3)<<32 | 5
 
 func TestPointerBytesRefused(t *testing.T) {
+	t.Parallel()
 	m := newMem()
 	a := m.newAlloc(allocOwn, 32)
 	al := m.access(a, 8, 8, true)
@@ -64,6 +65,7 @@ func TestPointerBytesRefused(t *testing.T) {
 }
 
 func TestIntegerAsPointerRefused(t *testing.T) {
+	t.Parallel()
 	m := newMem()
 	a := m.newAlloc(allocOwn, 16)
 	al := m.access(a, 0, 16, true)
@@ -77,6 +79,7 @@ func TestIntegerAsPointerRefused(t *testing.T) {
 }
 
 func TestRawAccessOutside(t *testing.T) {
+	t.Parallel()
 	m := newMem()
 	a := m.newAlloc(allocOwn, 8)
 	for name, fn := range map[string]func(){
@@ -100,6 +103,7 @@ func TestRawAccessOutside(t *testing.T) {
 }
 
 func TestRawAccessInsideOwn(t *testing.T) {
+	t.Parallel()
 	m := newMem()
 	a := m.newAlloc(allocOwn, 24)
 	if r := refusal(t, func() {
@@ -118,6 +122,7 @@ func TestRawAccessInsideOwn(t *testing.T) {
 }
 
 func TestConstWriteRefused(t *testing.T) {
+	t.Parallel()
 	m := newMem()
 	a := m.add(allocConst, alloc{bytes: make([]byte, 8)})
 	if r := refusal(t, func() { m.access(a, 0, 8, false) }); r != 0 {
@@ -129,6 +134,7 @@ func TestConstWriteRefused(t *testing.T) {
 }
 
 func TestPartialPointerCopyRefused(t *testing.T) {
+	t.Parallel()
 	m := newMem()
 	src := m.newAlloc(allocOwn, 8)
 	dst := m.newAlloc(allocOwn, 8)
@@ -158,6 +164,7 @@ func TestPartialPointerCopyRefused(t *testing.T) {
 }
 
 func TestPartialOverwriteFragments(t *testing.T) {
+	t.Parallel()
 	m := newMem()
 	a := m.newAlloc(allocOwn, 8)
 	al := m.access(a, 0, 8, true)
@@ -184,6 +191,7 @@ func TestPartialOverwriteFragments(t *testing.T) {
 }
 
 func TestPackedPointerStore(t *testing.T) {
+	t.Parallel()
 	m := newMem()
 	a := m.newAlloc(allocOwn, 16)
 	al := m.access(a, 0, 16, true)
@@ -202,6 +210,7 @@ func TestPackedPointerStore(t *testing.T) {
 }
 
 func TestOverlappingCopyKeepsTags(t *testing.T) {
+	t.Parallel()
 	m := newMem()
 	a := m.newAlloc(allocOwn, 32)
 	al := m.access(a, 0, 32, true)
@@ -221,6 +230,7 @@ func TestOverlappingCopyKeepsTags(t *testing.T) {
 }
 
 func TestPointerEqualityAcrossAllocations(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	pt := w.tab.RawPtr(types.U8)
 	ti := &tinfo{class: cPtr, width: 8, ty: w.tab.Get(pt)}
@@ -244,6 +254,7 @@ func TestPointerEqualityAcrossAllocations(t *testing.T) {
 }
 
 func TestPoolSlicesZeroed(t *testing.T) {
+	t.Parallel()
 	p := &bytePool{}
 	for i := 0; i < 100; i++ {
 		b := p.get(100 + i)
@@ -258,6 +269,7 @@ func TestPoolSlicesZeroed(t *testing.T) {
 }
 
 func TestMemoryFreeKeepsNumberDead(t *testing.T) {
+	t.Parallel()
 	m := newMem()
 	a := m.newAlloc(allocFrame, 64)
 	da := m.recs[a].d

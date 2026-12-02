@@ -246,13 +246,14 @@ func pn(n int, call string) string {
 }
 
 func TestFreshCopy(t *testing.T) {
+	t.Parallel()
 	// IR: each indirect argument is its own alloca, filled by a memcpy from
 	// the caller's value just before the call (Win64 passes Big by pointer).
 	e := newTestEnv()
 	bodies, bodiless := runBodies(e)
 	ll := emit(t, e, unitOf(e, bodies, bodiless...), types.X86_64Windows, types.Dev)
 	tw := fnText(ll, "mk.main.Twice")
-	calls := regexp.MustCompile(`call void @llvm\.memcpy\.p0\.p0\.i64\(ptr (%v\d+), ptr (%v\d+), i64 32, i1 false\)[^\n]*\n\s*%v\d+ = call noundef i64 @mk\.main\.Take\(ptr [^%]*(%v\d+)\)`).FindAllStringSubmatch(tw, -1)
+	calls := regexp.MustCompile(`call void @llvm\.memcpy\.p0\.p0\.i64\(ptr (?:align \d+ )?(%v\d+), ptr (?:align \d+ )?(%v\d+), i64 32, i1 false\)[^\n]*\n\s*%v\d+ = call noundef i64 @mk\.main\.Take\(ptr [^%]*(%v\d+)\)`).FindAllStringSubmatch(tw, -1)
 	if len(calls) != 2 {
 		t.Fatalf("want two copy-then-call sequences in\n%s", tw)
 	}
@@ -281,6 +282,7 @@ func TestFreshCopy(t *testing.T) {
 }
 
 func TestErrorEdge(t *testing.T) {
+	t.Parallel()
 	nf := types.ErrorCode(types.ItemKey("main", "NotFound"))
 	tb := types.ErrorCode(types.ItemKey("main", "TooBig"))
 	body := pn(0, "@mk.main.ValOf(i64 5)") + pn(1, "@mk.main.ValOf(i64 0)") + pn(2, "@mk.main.CodeOf(i64 0)") +
@@ -307,6 +309,7 @@ func TestErrorEdge(t *testing.T) {
 // enum returned by a C function carries no !range, so an -O2 build keeps
 // the default branch: tag 7 panics with PanicEnumTag; tags 0 and 1 match.
 func TestEnumTagFromCSurvivesRelease(t *testing.T) {
+	t.Parallel()
 	e := newTestEnv()
 	bodies, bodiless := runBodies(e)
 	ll := emit(t, e, unitOf(e, bodies, bodiless...), types.X86_64Linux, types.Release)
@@ -341,6 +344,7 @@ func TestEnumTagFromCSurvivesRelease(t *testing.T) {
 // parameter; a write through it is seen by the caller in a release build,
 // which a noalias on the return would let LLVM break.
 func TestReturnReborrow(t *testing.T) {
+	t.Parallel()
 	for _, target := range runTargets {
 		t.Run(target.Name, func(t *testing.T) {
 			if _, why := hostRunner(target); why != "" {
@@ -362,6 +366,7 @@ func TestReturnReborrow(t *testing.T) {
 // pack and a kernel32-only harness imports kernel32.dll and nothing else:
 // no pack or support routine pulls in a CRT DLL.
 func TestImportsOnlyKernel32(t *testing.T) {
+	t.Parallel()
 	target := types.X86_64Windows
 	for _, prof := range []types.Profile{types.Dev, types.Release} {
 		rb := newRunBuild(t, target, prof, map[types.Profile]string{types.Dev: "-O0", types.Release: "-O2"}[prof])
@@ -392,6 +397,7 @@ func TestImportsOnlyKernel32(t *testing.T) {
 // TestStaticELFNoInterp: the Linux executable has no PT_INTERP and no
 // PT_DYNAMIC segment.
 func TestStaticELFNoInterp(t *testing.T) {
+	t.Parallel()
 	target := types.X86_64Linux
 	for _, prof := range []types.Profile{types.Dev, types.Release} {
 		rb := newRunBuild(t, target, prof, map[types.Profile]string{types.Dev: "-O0", types.Release: "-O2"}[prof])
@@ -416,6 +422,7 @@ func TestStaticELFNoInterp(t *testing.T) {
 // explicit integer tags on payload enums (u8, i8, u64), niche-packed ?str and
 // ?[]u8, and 2-variant non-null carrier enums (8B &int and 16B str).
 func TestPayloadEnumTagsAndNichesNative(t *testing.T) {
+	t.Parallel()
 	e := newTestEnv()
 	// Const string "hello" (5 bytes).
 	arr5 := e.tt.Array(types.ConstArg{Kind: types.CAValue, Value: e.intConst(types.Int, 5)}, types.U8)

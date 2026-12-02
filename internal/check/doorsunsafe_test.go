@@ -47,6 +47,7 @@ func doorsWorld(t *testing.T, std bool) *world {
 const doorsImports = "import std.vm\nimport std.linux\nimport std.runtime\nimport std.mem\n\n"
 
 func TestDoorsNeedUnsafe(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, src, want, op string }{
 		{"vm function", "F(): int {\n\treturn vm.PageSize()\n}\n", "E1101@7:9", "vm.PageSize"},
 		{"vm method", "F(r: &vm.Region): int {\n\treturn r.Commit(0, 4096)\n}\n", "E1101@7:9", "vm.Region.Commit"},
@@ -87,6 +88,7 @@ func TestDoorsNeedUnsafe(t *testing.T) {
 // TestAllocBytesNeedUnsafe: std.core's Alloc.Bytes and FreeBytes, on
 // the prelude's Alloc, are unsafe only; another Alloc method is not.
 func TestAllocBytesNeedUnsafe(t *testing.T) {
+	t.Parallel()
 	core := fakePrelude() + "\nexport Alloc.Bytes(&self, n: int, align: int): *u8 {\n\treturn raw.Null[u8]()\n}\n\n" +
 		"export Alloc.FreeBytes(&self, p: *u8, n: int, align: int) {\n}\n\n" +
 		"export Alloc.Owner(&self): int {\n\treturn 0\n}\n"

@@ -8,50 +8,45 @@
 package std
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
-	"sync"
 	"testing"
 	"unicode/utf8"
 )
 
-var net3FuzzBuilt struct {
-	sync.Mutex
-	exe string
-}
-
-// net3FuzzExe builds the release driver once per test binary, in a
-// package temporary directory that TestMain removes.
-func net3FuzzExe(t *testing.T) string {
+// net3FuzzExe builds the release driver once per test binary (and shares it
+// across go test -fuzz workers via env), in a package temporary directory that
+// TestMain removes.
+func net3FuzzExe(t testing.TB) string {
 	t.Helper()
-	net3FuzzBuilt.Lock()
-	defer net3FuzzBuilt.Unlock()
-	if net3FuzzBuilt.exe != "" {
-		return net3FuzzBuilt.exe
-	}
-	root, err := packageTempDir("mknet3fuzz")
-	if err != nil {
-		t.Fatal(err)
-	}
-	stdDir := copyStd(t, root, nil)
-	if err := os.WriteFile(filepath.Join(root, "main.mk"), []byte(net2DiffMain), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	exe := filepath.Join(root, "parse")
-	if runtime.GOOS == "windows" {
-		exe += ".exe"
-	}
-	out, status := mkCmd(t, root, stdDir, "build", "--release", "-o", exe, "main.mk")
-	if status != 0 {
-		if strings.Contains(out, "no usable LLVM") {
-			t.Skipf("needs the LLVM toolchain: %s", out)
+	return fuzzCachedExe(t, "NET3", func(tb testing.TB) (string, string, string) {
+		root, err := packageTempDir("mknet3fuzz")
+		if err != nil {
+			tb.Fatal(err)
 		}
-		t.Fatalf("mk build: exit %d\n%s", status, out)
-	}
-	net3FuzzBuilt.exe = exe
-	return exe
+		stdDir := ""
+		if !mkIsInternal(tb) {
+			stdDir = copyStd(tb, root, nil)
+		}
+		if err := os.WriteFile(filepath.Join(root, "main.mk"), []byte(net2DiffMain), 0o644); err != nil {
+			tb.Fatal(err)
+		}
+		exe := filepath.Join(root, "parse")
+		if runtime.GOOS == "windows" {
+			exe += ".exe"
+		}
+		out, status := mkCmd(tb, root, stdDir, "build", "--release", "-o", exe, "main.mk")
+		if status != 0 {
+			if strings.Contains(out, "no usable LLVM") {
+				return "", "needs the LLVM toolchain: " + out, ""
+			}
+			return "", "", fmt.Sprintf("mk build: exit %d\n%s", status, out)
+		}
+		return exe, "", ""
+	})
 }
 
 // FuzzStdNet_ParseAddr: a panic, a hang (runNative's bound) or a different
@@ -66,6 +61,7 @@ func FuzzStdNet_ParseAddr(f *testing.F) {
 	for _, s := range []string{"", ":", "[]:0", "[::]:65535", "[::ffff:1.2.3.4]:1", "1.2.3.4:65536", "[fe80::1%eth0]:80", "0.0.0.0:00", "[1:2:3:4:5:6:7:8:9]:1"} {
 		f.Add(s)
 	}
+	net3FuzzExe(f)
 	f.Fuzz(func(t *testing.T, s string) {
 		if len(s) > 256 || !utf8.ValidString(s) || strings.ContainsRune(s, '\n') {
 			return

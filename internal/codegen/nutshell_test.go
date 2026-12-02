@@ -20,6 +20,7 @@ import (
 )
 
 func TestNutshellSupportGolden(t *testing.T) {
+	t.Parallel()
 	target := types.X86_64Nutshell
 	got := supportLL(t, target)
 	if again := supportLL(t, target); again != got {
@@ -42,6 +43,7 @@ func TestNutshellSupportGolden(t *testing.T) {
 }
 
 func TestNutshellSupportPack(t *testing.T) {
+	t.Parallel()
 	ll := supportLL(t, types.X86_64Nutshell)
 	if !strings.Contains(ll, `target triple = "x86_64-unknown-nutshell-elf"`) {
 		t.Errorf("triple: %s", firstLine(ll))

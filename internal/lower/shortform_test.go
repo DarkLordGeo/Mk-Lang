@@ -14,6 +14,7 @@ import (
 // TestShortFormSameMIR: Print(w, "x") and Print(w, "x", ()) lower to
 // equal MIR, and so do a.Fmt("x") and a.Fmt("x", ()), with Validate on.
 func TestShortFormSameMIR(t *testing.T) {
+	t.Parallel()
 	src := `ShortPrint(w: mut Writer): WriteError!void {
 	try Print(w, "done\n")
 }
@@ -54,6 +55,7 @@ LongNs(a: &Arena): OutOfMemory!str from a {
 // format operand, which mono expands per instance (internal/mono
 // TestForwardedFormatExpands); a literal format is still synthesized.
 func TestForwardedFormatStaysACall(t *testing.T) {
+	t.Parallel()
 	src := `Fwd(w: mut Writer, const f: str): WriteError!void {
 	try Print(w, f, (x: 1))
 }

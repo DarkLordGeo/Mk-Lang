@@ -60,6 +60,7 @@ func s1Sha1(msg []byte) [20]byte {
 }
 
 func TestSHA1_EvalMatchesCryptoSha1(t *testing.T) {
+	t.Parallel()
 	if got := s1Sha1([]byte("abc")); hex.EncodeToString(got[:]) != "a9993e364706816aba3e25717850c26c9cd0d89d" {
 		t.Fatalf("SHA-1(abc) = %x", got)
 	}
@@ -77,6 +78,7 @@ func TestSHA1_EvalMatchesCryptoSha1(t *testing.T) {
 // 180-4 section 6.1.2 read directly (one round at a time, the schedule word by
 // word), so a fault that the compression's composition might hide shows.
 func TestSHA1_EvalFunctionsAlone(t *testing.T) {
+	t.Parallel()
 	rng := rand.New(rand.NewSource(1802))
 	r4 := func() [4]uint32 { return [4]uint32{rng.Uint32(), rng.Uint32(), rng.Uint32(), rng.Uint32()} }
 	for k := 0; k < 2000; k++ {

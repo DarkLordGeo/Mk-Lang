@@ -84,17 +84,14 @@ func urlItoa(n int) string {
 	return string(b)
 }
 
-// urlIdnaFuzzOne runs records through the release IDNA driver; a crash
-// fails.
+var urlIdnaFuzzPipe fuzzPipe
+
+// urlIdnaFuzzOne runs records through the persistent release IDNA driver; a
+// crash fails.
 func urlIdnaFuzzOne(t *testing.T, records ...string) []string {
 	t.Helper()
 	exe := urlExeOf(t, urlIdnaBuild, "release")
-	r := runNative(t, exe, strings.Join(records, "\n")+"\n")
-	got := strings.Split(strings.TrimSuffix(strings.ReplaceAll(r.stdout, "\r\n", "\n"), "\n"), "\n")
-	if r.code != 0 || len(got) != len(records) {
-		t.Fatalf("%s\n exit %d, stderr %s\n answer %s", urlShortText(strings.Join(records, " | ")), r.code, r.stderr, urlShortText(r.stdout))
-	}
-	return got
+	return urlIdnaFuzzPipe.AskLines(t, exe, []string{"--line"}, records...)
 }
 
 func FuzzStdUrl_DomainToAscii(f *testing.F) {
@@ -112,6 +109,7 @@ func FuzzStdUrl_DomainToAscii(f *testing.F) {
 		}
 	}
 	f.Add("xn--fa-hia.de")
+	urlExeOf(f, urlIdnaBuild, "release")
 	f.Fuzz(func(t *testing.T, domain string) {
 		if len(domain) > 20000 || !utf8.ValidString(domain) {
 			return

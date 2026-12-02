@@ -94,6 +94,7 @@ func debugWork(e *testEnv) []*mir.Body {
 }
 
 func TestDebugOffUnchanged(t *testing.T) {
+	t.Parallel()
 	for _, c := range emitCases {
 		e := newTestEnv()
 		bodies, bodiless := c.build(e)
@@ -207,6 +208,7 @@ func checkDeclaredOnce(t *testing.T, ll string) {
 // -O2 with -fverify-intermediate-code (LLVM's verifier checks the debug
 // info: scopes, variables against their subprograms, types).
 func TestDebugFullText(t *testing.T) {
+	t.Parallel()
 	cases := append([]emitCase(nil), emitCases...)
 	cases = append(cases, emitCase{"work", func(e *testEnv) ([]*mir.Body, []types.ItemID) { return debugWork(e), nil }})
 	for _, c := range cases {
@@ -235,6 +237,7 @@ func TestDebugFullText(t *testing.T) {
 // blocks, each the scope of its own branch's locations, and the parameter
 // is arg 1 of the subprogram in namespace main.
 func TestDebugScopes(t *testing.T) {
+	t.Parallel()
 	e := newTestEnv()
 	ll := emitDebug(t, e, unitOf(e, debugWork(e)), types.X86_64Linux, types.Dev)
 	work := fnText(ll, "mk.main.Work")
@@ -292,6 +295,7 @@ func TestDebugScopes(t *testing.T) {
 // Config.Debug: cold, then 8 goroutines under GOMAXPROCS 1 and 8, the same
 // bytes every time.
 func TestPackBytesDeterministicDebug(t *testing.T) {
+	t.Parallel()
 	cases := append([]emitCase(nil), emitCases...)
 	cases = append(cases, emitCase{"work", func(e *testEnv) ([]*mir.Body, []types.ItemID) { return debugWork(e), nil }},
 		emitCase{"types", func(e *testEnv) ([]*mir.Body, []types.ItemID) { return debugTypes(e), nil }})
@@ -378,6 +382,7 @@ func dwarfVars(t *testing.T, obj string) map[string]bool {
 // TestDebugDWARFVariables compiles Work for x86_64-linux at -O0 and reads
 // its variables back: Work's pa, x and both y, Probe's pa, all int.
 func TestDebugDWARFVariables(t *testing.T) {
+	t.Parallel()
 	e := newTestEnv()
 	ll := emitDebug(t, e, unitOf(e, debugWork(e)), types.X86_64Linux, types.Dev)
 	got := dwarfVars(t, clangC(t, types.X86_64Linux, t.TempDir(), "work", ll, "-O0"))
@@ -392,6 +397,7 @@ func TestDebugDWARFVariables(t *testing.T) {
 // reads its CodeView symbols with llvm-readobj: a procedure per function
 // named in namespace main, and an S_LOCAL per variable.
 func TestDebugCodeViewVariables(t *testing.T) {
+	t.Parallel()
 	bin := needLLVM(t)
 	e := newTestEnv()
 	ll := emitDebug(t, e, unitOf(e, debugWork(e)), types.X86_64Windows, types.Dev)
@@ -412,6 +418,7 @@ func TestDebugCodeViewVariables(t *testing.T) {
 // S_INLINESITE in CodeView. LLVM makes the records from Probe's
 // subprogram and the call's location; codegen emits nothing else for them.
 func TestDebugInlinedRecords(t *testing.T) {
+	t.Parallel()
 	bin := needLLVM(t)
 	e := newTestEnv()
 	ll := emitDebug(t, e, unitOf(e, debugWork(e)), types.X86_64Linux, types.Release)

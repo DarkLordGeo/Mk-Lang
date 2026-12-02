@@ -182,6 +182,7 @@ func TestCImport_BitfieldSeparateTransparentRuns(t *testing.T) {
 }
 
 func TestCImport_BitfieldLargeMemberRange(t *testing.T) {
+	t.Parallel()
 	const n = 4095
 	ch := &ctype{kind: tBuiltin, name: "char"}
 	d := &decl{fields: []field{{t: &ctype{kind: tArray, elem: ch, n: n}, bits: -1}, {bits: 12}}}

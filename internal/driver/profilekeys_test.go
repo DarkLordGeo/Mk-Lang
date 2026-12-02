@@ -47,6 +47,7 @@ func profileKeys(p types.Profile, size bool) string {
 // that renumbers or renames a profile, or moves its compile level, link
 // or pack key, goes red here.
 func TestOtherProfileKeysPinned(t *testing.T) {
+	t.Parallel()
 	if iface.FormatVersion != pinnedFormat {
 		t.Fatalf("iface.FormatVersion is %d, the pinned pack keys are version %d's: every key hashes under its domains, so pin them again", iface.FormatVersion, pinnedFormat)
 	}

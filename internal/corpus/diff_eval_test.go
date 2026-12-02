@@ -302,6 +302,7 @@ func evalPanics(t *testing.T, src []byte, cases []EvalCase, after bool, tgt type
 }
 
 func TestEvalCases(t *testing.T) {
+	t.Parallel()
 	src := "Max(): i64 {\n    return 1\n}\nCaseAddWrap(): i64 {\n    return Max() +% 1\n}\nCaseAddTrap(): Rgb {\n}\n"
 	cases, err := EvalCases("e", []byte(src))
 	if err != nil {
@@ -336,6 +337,7 @@ func TestEvalCases(t *testing.T) {
 }
 
 func TestEvalCheckSource(t *testing.T) {
+	t.Parallel()
 	src := []byte("CaseA(): i64 {\n    return 1\n}")
 	cases := []EvalCase{{Name: "A", Type: "i64"}, {Name: "BTrap", Type: "Two"}}
 	for _, after := range []bool{false, true} {
@@ -360,6 +362,7 @@ func TestEvalCheckSource(t *testing.T) {
 }
 
 func TestEvalProgramSource(t *testing.T) {
+	t.Parallel()
 	src := []byte("struct P {\n    x: u8\n    y: f32\n}\n\nCaseA(): i64 {\n    return 1\n}\nCaseB(): i64 {\n    return 2\n}\nCaseCTrap(): u8 {\n    return 0\n}\nCaseD(): P {\n    return P(x: 1, y: 0.5)\n}")
 	cases, err := EvalCases("e", src)
 	if err != nil {

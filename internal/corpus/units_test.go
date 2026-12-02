@@ -44,6 +44,7 @@ func confTree(t *testing.T, files map[string]string) string {
 }
 
 func TestUnitHeaderNeedsAndPrelude(t *testing.T) {
+	t.Parallel()
 	root := confTree(t, map[string]string{
 		"codes/E0204.mk":       "// verdict: reject E0204\n// needs: names\n// note: G3 form\nF() {\n    x // <- E0204\n}\n",
 		"codes/E0201.mk":       "// verdict: reject E0201\n// prelude: yes\nx // <- E0201\n",
@@ -112,6 +113,7 @@ func TestUnitHeaderNeedsAndPrelude(t *testing.T) {
 }
 
 func TestUnitsLoadsDiffSuites(t *testing.T) {
+	t.Parallel()
 	us, err := Units(repoRoot(t))
 	if err != nil {
 		t.Fatal(err)
@@ -147,6 +149,7 @@ func TestUnitsLoadsDiffSuites(t *testing.T) {
 // pending.txt does not explain, since NoPending makes one FAIL "unexplained
 // pending: <reason>".
 func TestConformance(t *testing.T) {
+	t.Parallel()
 	r, err := Run(Options{Conformance: true, Only: "tests/conformance/*/*", NoPending: true})
 	if err != nil {
 		t.Fatal(err)
@@ -183,6 +186,7 @@ func TestConformance(t *testing.T) {
 // off knownUnitFailures: a C-style for head (Name := ...;) gets exactly one
 // E1206, on the for line, and no E0101 beside it.
 func TestE1206CForOneDiagnostic(t *testing.T) {
+	t.Parallel()
 	const key = "tests/conformance/codes/E1206_c_for.mk"
 	r, err := Run(Options{Conformance: true, Only: key})
 	if err != nil {
@@ -210,6 +214,7 @@ func TestE1206CForOneDiagnostic(t *testing.T) {
 var knownUnitFailures = map[string]string{}
 
 func TestConformanceDeterministic(t *testing.T) {
+	t.Parallel()
 	var out [2][]byte
 	for i, jobs := range []int{1, 8} {
 		r, err := Run(Options{Conformance: true, Jobs: jobs})
@@ -230,6 +235,7 @@ func TestConformanceDeterministic(t *testing.T) {
 // A "// rule:" value is a rule or case ID of doc/memory.md (R, H or X and a
 // number) or another requirement ID, hyphenated ones included (MMA-031).
 func TestRuleHeaderAcceptsChecklistIDs(t *testing.T) {
+	t.Parallel()
 	for _, id := range []string{"R10", "H05", "X03", "EV533", "REF017", "GR102", "S-G208", "MMA-031", "IR-297", "REF-001", "DRV-01", "G-12"} {
 		if !ruleID.MatchString(id) {
 			t.Errorf("rule %s refused", id)
@@ -254,6 +260,7 @@ func TestRuleHeaderAcceptsChecklistIDs(t *testing.T) {
 // (EmittedIn), so the judge always honours it; E0101's names form (resolve)
 // is one, E0501 has no names form.
 func TestNeedsMustNameAnEmittingGroup(t *testing.T) {
+	t.Parallel()
 	ok := map[string]string{
 		"codes/E0101_const_pattern.mk": "// verdict: reject E0101\n// needs: names\nx // <- E0101\n",
 		"codes/E0204.mk":               "// verdict: reject E0204\n// needs: types\nx // <- E0204\n",
@@ -290,6 +297,7 @@ func TestNeedsMustNameAnEmittingGroup(t *testing.T) {
 // file name, so no unit file may have it, in a file unit or a directory
 // unit; ToUnitInput refuses a hand-made unit that breaks the invariant.
 func TestPreludeFileNameIsReserved(t *testing.T) {
+	t.Parallel()
 	for name, files := range map[string]map[string]string{
 		"directory unit": {"rules/R1_accept_x/main.mk": "// verdict: ok\nF() { }\n", "rules/R1_accept_x/prelude.mk": "G() { }\n"},
 		"file unit":      {"rules/prelude.mk": "// verdict: ok\nF() { }\n"},
@@ -324,6 +332,7 @@ func TestPreludeFileNameIsReserved(t *testing.T) {
 // (rule 7b); once gen is wired, rule 7b no longer applies and each must PASS
 // on its markers.
 func TestGenUnitsWaitForGen(t *testing.T) {
+	t.Parallel()
 	r := fullRun(t)
 	want := map[string]bool{
 		"tests/conformance/codes/E0903": false,
@@ -359,6 +368,7 @@ func TestGenUnitsWaitForGen(t *testing.T) {
 // suite's .mk-cache aborted the whole load with "a directory unit needs
 // main.mk".
 func TestUnitsSkipsBuildCache(t *testing.T) {
+	t.Parallel()
 	root := confTree(t, map[string]string{
 		"codes/E0204.mk":          "// verdict: reject E0204\n// needs: names\nF() {\n    x // <- E0204\n}\n",
 		"codes/.mk-cache/v1/blob": "cache\n",

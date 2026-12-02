@@ -45,6 +45,7 @@ func listFact(d *diag.Diagnostic, key string) []string {
 // directory's files would take std's own source paths, and SourceMap.Add
 // would ICE).
 func TestReservedStdSegment(t *testing.T) {
+	t.Parallel()
 	std := fakeStd(t)
 	for _, c := range []struct{ dir, module string }{
 		{"std/core", "std.core"}, {"std.x", "std.x"}, {"c", "c"}, {"c.lib", "c.lib"}, {"pkg", "pkg"},
@@ -97,6 +98,7 @@ func TestSingleFileInStdNamespace(t *testing.T) {
 // with exit status 3, never a Go panic out of Session.Check; the same for
 // the corpus session's std load.
 func TestE0000_ManifestAndLoadICEBecomeDiagnostic(t *testing.T) {
+	t.Parallel()
 	root := writeTree(t, pkgFiles(map[string]string{"a/a.mk": "export F(): int {\n    return 1\n}\n"}))
 	for _, step := range []string{"manifest", "list", "read", "link"} {
 		t.Run(step, func(t *testing.T) {
@@ -128,6 +130,7 @@ func targetsManifest(sels string) string {
 // module's import path, and an OS selected twice, are each one E0202
 // invalid at the field, not an ICE.
 func TestTargetSelectionNameCollides(t *testing.T) {
+	t.Parallel()
 	both := `pkg.Select(os: "windows", modules: [pkg.Module(name: "os.native", dir: "src/os/windows")]), ` +
 		`pkg.Select(os: "linux", modules: [pkg.Module(name: "os.native", dir: "src/os/linux")])`
 	twice := `pkg.Select(os: "windows", modules: [pkg.Module(name: "os.native", dir: "src/os/windows")]), ` +
@@ -165,6 +168,7 @@ func TestTargetSelectionNameCollides(t *testing.T) {
 // naming the other directory, not a names-phase duplicate item and not a
 // silent shadow.
 func TestImportPathCollision(t *testing.T) {
+	t.Parallel()
 	src := "export F(): int {\n    return 1\n}\n"
 	for _, c := range []struct {
 		files       map[string]string
@@ -190,6 +194,7 @@ func TestImportPathCollision(t *testing.T) {
 // string, with the source index in the manifest fact, though bins are kept
 // in name order.
 func TestPkgManifestBinAnchor(t *testing.T) {
+	t.Parallel()
 	text := manifest(map[string]string{"bins": `[pkg.Bin(name: "zed", root: "a", link_script: "", cpu: "", subsystem: "console"), pkg.Bin(name: "app", root: "missing", link_script: "", cpu: "", subsystem: "console")]`})
 	r := check(t, Config{StdDir: fakeStd(t), Root: writeTree(t, map[string]string{
 		"pkg.mk": text, "a/a.mk": "export Main(sys: &int) {\n}\n"})})
@@ -213,6 +218,7 @@ func TestPkgManifestBinAnchor(t *testing.T) {
 // gen, under a target selection) is E0202 invalid at bins[0].root, never a
 // clean report.
 func TestBinRootMustBeModuleDir(t *testing.T) {
+	t.Parallel()
 	sels := `pkg.Select(os: "windows", modules: [pkg.Module(name: "os.native", dir: "os/windows")]), ` +
 		`pkg.Select(os: "linux", modules: [pkg.Module(name: "os.native", dir: "os/linux")])`
 	noMain := "F(): int {\n    return 1\n}\n"
@@ -243,6 +249,7 @@ func TestBinRootMustBeModuleDir(t *testing.T) {
 // TestE0205_CycleFactIsACycle: the E0205 cycle fact is a real cycle: every
 // consecutive pair is an import edge.
 func TestE0205_CycleFactIsACycle(t *testing.T) {
+	t.Parallel()
 	edges := map[string][]string{"a": {"b"}, "b": {"d", "a"}, "d": {"b"}}
 	files := map[string]string{}
 	for m, deps := range edges {
@@ -276,6 +283,7 @@ func TestE0205_CycleFactIsACycle(t *testing.T) {
 // TestTargetSelectionNamesMismatchAnchor: a name one selection maps and
 // another does not is reported at the pkg.Module that has it.
 func TestTargetSelectionNamesMismatchAnchor(t *testing.T) {
+	t.Parallel()
 	sels := `pkg.Select(os: "windows", modules: [pkg.Module(name: "os.native", dir: "w"), ` +
 		`pkg.Module(name: "os.extra", dir: "x")]), ` +
 		`pkg.Select(os: "linux", modules: [pkg.Module(name: "os.native", dir: "l")])`
@@ -313,6 +321,7 @@ func (f failFS) ReadDir(name string) ([]fs.DirEntry, error) {
 // TestE0001_ListFailurePathIsRelative: a listing failure's E0001 cites the
 // directory package-relative, the same on every machine and root.
 func TestE0001_ListFailurePathIsRelative(t *testing.T) {
+	t.Parallel()
 	var docs []string
 	for range 2 {
 		root := writeTree(t, pkgFiles(map[string]string{"sub/s.mk": "export F(): int {\n    return 1\n}\n"}))
@@ -335,6 +344,7 @@ func TestE0001_ListFailurePathIsRelative(t *testing.T) {
 // TestLLVMDirReachesToolchainOptions: --llvm reaches the driver's Config
 // and toolchain discovery.
 func TestLLVMDirReachesToolchainOptions(t *testing.T) {
+	t.Parallel()
 	cfg, err := Config{LLVMDir: "llvm-dir"}.normalize()
 	if err != nil {
 		t.Fatal(err)

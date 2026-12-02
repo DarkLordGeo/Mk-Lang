@@ -52,6 +52,7 @@ func net3RowSources(t *testing.T, row string) []string {
 }
 
 func TestStdNet_ConnRowsPickTheTransportAtRunTime(t *testing.T) {
+	t.Parallel()
 	devices := regexp.MustCompile(`std::hint::|black_box|\bvolatile\b|doNotOptimizeAway|go:noinline`)
 	for _, row := range []string{"inmem-conn", "line-echo", "tcp-pingpong"} {
 		srcs := net3RowSources(t, row)
@@ -77,6 +78,7 @@ func TestStdNet_ConnRowsPickTheTransportAtRunTime(t *testing.T) {
 }
 
 func TestStdNet_InmemConnCopiesWithCopyFrom(t *testing.T) {
+	t.Parallel()
 	b, err := os.ReadFile(filepath.Join(net3BenchDir, "inmem-conn", "mk", "inmemconn.mk"))
 	if err != nil {
 		t.Fatal(err)

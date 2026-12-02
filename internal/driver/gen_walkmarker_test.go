@@ -44,14 +44,18 @@ func genfixEdit(t *testing.T, dir, rel, old, new string) {
 // warm check in the same cache and a cold one in a fresh cache.
 func genfixWarmCold(t *testing.T, root string, verify bool, edit func()) (Result, Result) {
 	t.Helper()
-	cfg := Config{Root: root, CacheDir: t.TempDir(), Target: types.X86_64Windows, BuildID: source.HashString("test", "mk")}
+	base := Config{Target: types.X86_64Windows, BuildID: source.HashString("test", "mk"), LazyStd: true}
+	seed := stdSeedCheck(t, base)
+	cfg := base
+	cfg.Root = root
+	cfg.CacheDir = seededCache(t, seed)
 	clean(t, frontCheck(t, cfg))
 	edit()
 	wcfg := cfg
 	wcfg.CacheVerify = verify
 	warm := frontCheck(t, wcfg)
 	fresh := cfg
-	fresh.CacheDir = t.TempDir()
+	fresh.CacheDir = seededCache(t, seed)
 	return warm, frontCheck(t, fresh)
 }
 

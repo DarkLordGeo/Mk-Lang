@@ -13,6 +13,7 @@ import "testing"
 
 // TestFloatDigits: a float needs a digit on both sides of its dot.
 func TestFloatDigits(t *testing.T) {
+	t.Parallel()
 	runCases(t, []pcase{
 		{name: "trailing dot", src: "F(): f64 {\n    x := 1.\n    return x\n}\n", codes: "E0101", msg: "a float needs digits on both sides of `.`: write `1.0`"},
 		{name: "trailing dot in parens", src: "F(): f64 {\n    return (1.)\n}\n", codes: "E0101", msg: "write `1.0`"},
@@ -28,6 +29,7 @@ func TestFloatDigits(t *testing.T) {
 // TestFloatDigitsHole: a gen template's `$0.` is hole 0 and a dot, not a
 // float missing its fraction; `1.` beside it still is one.
 func TestFloatDigitsHole(t *testing.T) {
+	t.Parallel()
 	if _, ds := Lex(0, "$0.$1($2): $3 {\n    return $0.$4\n}\n"); len(ds) != 0 {
 		t.Errorf("template holes: %s", ds[0].Message)
 	}
@@ -38,6 +40,7 @@ func TestFloatDigitsHole(t *testing.T) {
 
 // TestHabitForms: the habits that share a prefix with Mk name the Mk form.
 func TestHabitForms(t *testing.T) {
+	t.Parallel()
 	runCases(t, []pcase{
 		{name: "ternary", src: "F(c: bool, a: int, b: int): int {\n    return c ? a : b\n}\n", codes: "E1208", msg: "write `if c { a } else { b }`"},
 		{name: "ternary comparison", src: "F(n: int): int {\n    return n > 0 ? 1 : 2\n}\n", codes: "E1208", msg: "write `if n > 0 { 1 } else { 2 }`"},

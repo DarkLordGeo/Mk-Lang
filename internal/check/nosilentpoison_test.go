@@ -29,6 +29,7 @@ import (
 // initializer handles a real failure with a diverging handler
 // (`const X = F(1)`) is valid, locals and all.
 func TestFuzzCheck_LocalOutsideBody(t *testing.T) {
+	t.Parallel()
 	const p = "error Bad\n\nP(): Bad!i32 {\n\treturn 3\n}\n\n"
 	for _, tc := range []struct{ name, src, want string }{
 		{"crasher", "var A:[else{A:0", ""}, // parse errors: any diagnostic, no E0000
@@ -66,6 +67,7 @@ func TestFuzzCheck_LocalOutsideBody(t *testing.T) {
 // call is E0609 at the member name (Mk has no method values), in every
 // value position; namespace form `T.M` stays a fn value.
 func TestNoSilentPoison_MethodWithoutCall(t *testing.T) {
+	t.Parallel()
 	const p = "struct P {\n\tx: i32\n}\n\nP.M(&self): i32 {\n\treturn self.x\n}\n\n"
 	runBodyCases(t, []bodyCase{
 		{"crasher", "A(c:Cell[i32]){(c.Load)}", "E0609@1:19"},
@@ -96,6 +98,7 @@ func TestNoSilentPoison_MethodWithoutCall(t *testing.T) {
 // field through its type (called or not), and members reached through a
 // raw pointer the member rules do not dereference.
 func TestNoSilentPoison_MemberSiblings(t *testing.T) {
+	t.Parallel()
 	const p = "struct P {\n\tx: i32\n}\n\nP.N(): P {\n\treturn P(x: 1)\n}\n\nP.M(&self): i32 {\n\treturn self.x\n}\n\n"
 	const e = "enum E {\n\tA(x: i32)\n\tB\n}\n\n"
 	runBodyCases(t, []bodyCase{
@@ -117,6 +120,7 @@ func TestNoSilentPoison_MemberSiblings(t *testing.T) {
 // draws nothing (E1103 is outside only), so a field through a second raw
 // layer must draw its own diagnostic; one layer is a field read.
 func TestNoSilentPoison_RawInsideUnsafe(t *testing.T) {
+	t.Parallel()
 	const p = "struct P {\n\tx: i32\n}\n\n"
 	for _, tc := range []bodyCase{
 		{"one layer", p + "A(q: *P): i32 {\n\tunsafe \"test\" {\n\t\treturn q.x\n\t}\n}\n", ""},
@@ -146,6 +150,7 @@ func TestNoSilentPoison_RawInsideUnsafe(t *testing.T) {
 // another count E0304 type-arguments. `ok` and `err` keep resolve's one
 // E0201. The valid forms are the control.
 func TestNoSilentPoison_UniverseNames(t *testing.T) {
+	t.Parallel()
 	runBodyCases(t, []bodyCase{
 		{"crasher", "A(){some}", "E0304@1:5"},
 		{"some bound", "A() {\n\tx := some\n\t_ = x\n}\n", "E0304@2:7"},

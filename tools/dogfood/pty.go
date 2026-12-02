@@ -48,6 +48,8 @@ func (h *harness) ptyrunDir() string {
 // with --pgo-gen: its own calls are no dogfood's coverage) and returns
 // the executable.
 func (h *harness) ptyrunExe(target string) (string, error) {
+	h.ptyMu.Lock()
+	defer h.ptyMu.Unlock()
 	if h.ptyrun == nil {
 		h.ptyrun = map[string]string{}
 	}
@@ -65,7 +67,7 @@ func (h *harness) ptyrunExe(target string) (string, error) {
 	if err == nil {
 		cmd := exec.Command(h.mk, "build", "--target", target, "-o", exe, h.ptyrunDir())
 		cmd.Dir = h.ptyrunDir()
-		cmd.Env = append(h.childEnv(), "MK_CACHE="+filepath.Join(h.work, "dogfood", "cache", "ptyrun"))
+		cmd.Env = append(h.childEnv(), "MK_CACHE="+filepath.Join(h.work, "dogfood", "cache"))
 		var out []byte
 		if out, err = cmd.CombinedOutput(); err != nil {
 			err = fmt.Errorf("building ptyrun for %s: %v: %s", target, err, strings.Join(tail(lines(out), 20), " | "))

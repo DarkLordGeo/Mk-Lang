@@ -148,6 +148,7 @@ func TestCStd_StdModuleImportingCBuildsAndRuns(t *testing.T) {
 // the package does not declare, a package that never imports it checks clean
 // and never resolves it, and hello.mk builds.
 func TestCStd_UnreachedNeverResolved(t *testing.T) {
+	t.Parallel()
 	std := fakeStdFiles()
 	std["db/db.mk"] = "import c.sqlite3\n\nexport F(): int {\n    return 1\n}\n"
 	std["db/user/user.mk"] = "import std.db\n\nexport U(): int {\n    return db.F()\n}\n"
@@ -188,6 +189,7 @@ func TestCStd_UnreachedNeverResolved(t *testing.T) {
 // the C import; a std module that imports it is late too, and reports
 // nothing of its own.
 func TestCStd_NeedsCImportAtImporter(t *testing.T) {
+	t.Parallel()
 	std := fakeStdFiles()
 	std["db/db.mk"] = "import c.sqlite3\n\nexport F(): int {\n    return 1\n}\n"
 	std["db/user/user.mk"] = "import std.db\n\nexport U(): int {\n    return db.F()\n}\n"
@@ -216,6 +218,7 @@ func TestCStd_NeedsCImportAtImporter(t *testing.T) {
 // mechanical one in stdlib.h, and string.h always declares the support
 // pack's four functions.
 func TestCStd_LibcHeaders(t *testing.T) {
+	t.Parallel()
 	protos := []libcProto{
 		{name: "strlen", header: "string.h", text: "size_t strlen(const char *);\n"},
 		{name: "k_hook", header: "stdlib.h", text: "int k_hook(int);\n"},

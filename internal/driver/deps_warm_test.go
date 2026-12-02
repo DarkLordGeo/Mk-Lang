@@ -16,10 +16,70 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
+	"sync"
 	"testing"
 
 	"mk/internal/types"
 )
+
+var (
+	stdSeedMu    sync.Mutex
+	stdSeedCache = map[string]string{}
+	stdSeedSeq   int
+)
+
+func stdSeedKey(kind string, cfgs ...Config) (string, bool) {
+	if testSeedRoot == "" {
+		return "", false
+	}
+	var b strings.Builder
+	b.WriteString(kind)
+	for _, c := range cfgs {
+		if c.StdDir != "" || c.ReadFile != nil || len(c.Overlay) > 0 ||
+			c.TestHooks.OnStage != nil || c.TestHooks.WrapFS != nil || c.TestHooks.PanicIn != "" ||
+			c.TestHooks.UntypeConst != "" || c.TestHooks.MaxFileSize != 0 || c.TestHooks.ICEAt != "" ||
+			c.TestHooks.CheckPastNames || c.TestHooks.CImportWhole || c.TestHooks.OnLL != nil ||
+			c.TestHooks.OnPack != nil || c.TestHooks.LLDir != "" || c.TestHooks.PlaceObject != nil ||
+			c.TestHooks.EmitMissObjects || c.TestHooks.StoreWritesDelay != 0 || c.TestHooks.SlowFunc != 0 ||
+			c.TestHooks.CacheNow != nil || c.KitsDir != "" {
+			return "", false
+		}
+		b.WriteByte('|')
+		b.WriteString(c.BuildID.String())
+		b.WriteByte(',')
+		b.WriteString(c.Target.Name)
+		b.WriteByte(',')
+		b.WriteString(strconv.Itoa(int(c.Profile)))
+		b.WriteByte(',')
+		b.WriteString(c.CPU)
+		b.WriteByte(',')
+		b.WriteString(strconv.Itoa(int(c.Backend)))
+		b.WriteByte(',')
+		b.WriteString(strconv.FormatBool(c.ReleaseFront))
+		b.WriteByte(',')
+		b.WriteString(strconv.FormatBool(c.GenView))
+		b.WriteByte(',')
+		b.WriteString(strconv.FormatBool(c.KeepSyntax))
+		b.WriteByte(',')
+		b.WriteString(strconv.FormatBool(c.BrowseStd))
+		b.WriteByte(',')
+		b.WriteString(strconv.FormatBool(c.LazyStd))
+		b.WriteByte(',')
+		b.WriteString(strconv.FormatBool(c.LTOOff))
+		b.WriteByte(',')
+		b.WriteString(strconv.FormatBool(c.Debug))
+		b.WriteByte(',')
+		b.WriteString(strconv.FormatBool(c.Size))
+		b.WriteByte(',')
+		b.WriteString(strconv.FormatBool(c.Symbols))
+		b.WriteByte(',')
+		b.WriteString(strconv.FormatBool(c.FramePointers))
+		b.WriteByte(',')
+		b.WriteString(strconv.FormatBool(c.Cover))
+	}
+	return b.String(), true
+}
 
 // warmWorkspace has three path packages: x and z export F(): i64 (1 and
 // 3), y exports F(): str. app imports a and b; its manifest decides which
@@ -91,6 +151,38 @@ func warmManifest(a, b string) string {
 // from nothing.
 func stdSeedCheck(t *testing.T, cfg Config) string {
 	t.Helper()
+	if key, ok := stdSeedKey("check", cfg); ok {
+		stdSeedMu.Lock()
+		if dir, hit := stdSeedCache[key]; hit {
+			stdSeedMu.Unlock()
+			return dir
+		}
+		stdSeedSeq++
+		dir := filepath.Join(testSeedRoot, "chk-"+strconv.Itoa(stdSeedSeq))
+		root := filepath.Join(testSeedRoot, "chk-src-"+strconv.Itoa(stdSeedSeq))
+		stdSeedMu.Unlock()
+		if err := os.MkdirAll(filepath.Join(root, "seed"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, "pkg.mk"), []byte(manifest(map[string]string{"name": `"seed"`})), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, "seed", "seed.mk"), []byte("export SeedOne(): int {\n    return 1\n}\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		cfg.Root, cfg.CacheDir, cfg.NoCache = root, dir, false
+		s, err := NewSession(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r := s.Check(); len(r.Report.Diags) > 0 {
+			t.Fatalf("std seed check:\n%s", r.Report.Text(r.Sources))
+		}
+		stdSeedMu.Lock()
+		stdSeedCache[key] = dir
+		stdSeedMu.Unlock()
+		return dir
+	}
 	cfg.Root = writeTree(t, map[string]string{"pkg.mk": manifest(map[string]string{"name": `"seed"`}),
 		"seed/seed.mk": "export SeedOne(): int {\n    return 1\n}\n"})
 	cfg.CacheDir, cfg.NoCache = filepath.Join(t.TempDir(), "seed"), false
@@ -110,6 +202,41 @@ func stdSeedCheck(t *testing.T, cfg Config) string {
 // std's check results.
 func stdSeedBuild(t *testing.T, cfgs ...Config) string {
 	t.Helper()
+	if key, ok := stdSeedKey("build", cfgs...); ok {
+		stdSeedMu.Lock()
+		if dir, hit := stdSeedCache[key]; hit {
+			stdSeedMu.Unlock()
+			return dir
+		}
+		stdSeedSeq++
+		dir := filepath.Join(testSeedRoot, "bld-"+strconv.Itoa(stdSeedSeq))
+		root := filepath.Join(testSeedRoot, "bld-src-"+strconv.Itoa(stdSeedSeq))
+		stdSeedMu.Unlock()
+		if err := os.MkdirAll(filepath.Join(root, "seed"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, "pkg.mk"), []byte(manifest(map[string]string{"name": `"seed"`, "bins": `[pkg.Bin(name: "seed", root: "seed", link_script: "", cpu: "", subsystem: "console")]`})), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, "seed", "seed.mk"), []byte("export Main(sys: &System): int {\n    return 0\n}\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		for i, cfg := range cfgs {
+			cfg.Root, cfg.CacheDir, cfg.NoCache = root, dir, false
+			s, err := NewSession(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			r, _, err := s.Build(filepath.Join(t.TempDir(), "seed"+strconv.Itoa(i)+exeSuffix(cfg.Target)))
+			if err != nil || len(r.Report.Diags) > 0 {
+				t.Fatalf("std seed build: %v\n%s", err, r.Report.Text(r.Sources))
+			}
+		}
+		stdSeedMu.Lock()
+		stdSeedCache[key] = dir
+		stdSeedMu.Unlock()
+		return dir
+	}
 	root := writeTree(t, map[string]string{
 		"pkg.mk":       manifest(map[string]string{"name": `"seed"`, "bins": `[pkg.Bin(name: "seed", root: "seed", link_script: "", cpu: "", subsystem: "console")]`}),
 		"seed/seed.mk": "export Main(sys: &System): int {\n    return 0\n}\n"})
@@ -171,16 +298,17 @@ func seededCache(t testing.TB, seed string) string {
 }
 
 func TestDep_WarmMatchesColdAfterManifestEdit(t *testing.T) {
+	t.Parallel()
 	ws := warmWorkspace(t)
 	app := filepath.Join(ws, "app")
 	warm := t.TempDir()
 	// The cold side starts from std's check results alone: x, y, z and app
 	// are checked from nothing at every step.
-	seed := stdSeedCheck(t, Config{Target: types.X86_64Windows})
+	seed := stdSeedCheck(t, Config{Target: types.X86_64Windows, LazyStd: true})
 	for i, st := range warmSteps {
 		warmApply(t, ws, i)
-		w := check(t, Config{Root: app, CacheDir: warm, Target: types.X86_64Windows})
-		c := check(t, Config{Root: app, CacheDir: seededCache(t, seed), Target: types.X86_64Windows})
+		w := check(t, Config{Root: app, CacheDir: warm, Target: types.X86_64Windows, LazyStd: true})
+		c := check(t, Config{Root: app, CacheDir: seededCache(t, seed), Target: types.X86_64Windows, LazyStd: true})
 		if !slices.Equal(lines(w), lines(c)) {
 			t.Errorf("%s: warm %q, cold %q", st.name, lines(w), lines(c))
 		}
@@ -193,6 +321,9 @@ func TestDep_WarmMatchesColdAfterManifestEdit(t *testing.T) {
 // The same edits, built and run with the real std and toolchain: the
 // warm program prints what the cold one prints.
 func TestDep_WarmBuildMatchesColdAfterManifestEdit(t *testing.T) {
+	if !linuxRun() {
+		t.Parallel()
+	}
 	tools := needTools(t)
 	ws := warmWorkspace(t)
 	app := filepath.Join(ws, "app")

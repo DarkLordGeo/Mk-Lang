@@ -92,6 +92,7 @@ var (
 // "already defined" ICE); in another pack the call shares one declaration.
 // No frem anywhere. Each pack compiles with clang -O0 and -O2.
 func TestFloatRemCallsStd(t *testing.T) {
+	t.Parallel()
 	for _, target := range []types.Target{types.X86_64Linux, types.X86_64Windows, types.Aarch64Linux} {
 		t.Run(target.Name, func(t *testing.T) {
 			e := newTestEnv()
@@ -134,6 +135,7 @@ func TestFloatRemCallsStd(t *testing.T) {
 // emitting a float % is the E0000 ICE "missing runtime entry", not an
 // undefined symbol at link.
 func TestFloatRemMissingRuntimeEntry(t *testing.T) {
+	t.Parallel()
 	for _, withItem := range []bool{false, true} {
 		t.Run(fmt.Sprint("item=", withItem), func(t *testing.T) {
 			e := newTestEnv()
@@ -154,6 +156,7 @@ func TestFloatRemMissingRuntimeEntry(t *testing.T) {
 // TestFloatRemRun: natively, dev (-O0) and release (-O2), Windows
 // and WSL Linux, FRemTen calls the Rem64 of another pack and returns 15.
 func TestFloatRemRun(t *testing.T) {
+	t.Parallel()
 	for _, target := range runTargets {
 		for _, opt := range []string{"-O0", "-O2"} {
 			t.Run(target.Name+opt, func(t *testing.T) {
@@ -235,6 +238,7 @@ func TestUnitIndexShared(t *testing.T) {
 // enum AB: u8 {A, B} carries !prof branch weights with the trap default
 // first at 1 and each case at 1048575, and its default is the trap.
 func TestCastSwitchWeights(t *testing.T) {
+	t.Parallel()
 	var c emitCase
 	for _, ec := range emitCases {
 		if ec.name == "casts" {

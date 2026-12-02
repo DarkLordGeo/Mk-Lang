@@ -30,6 +30,7 @@ func (b *built) unitBodies(t *testing.T) map[string]*Body {
 }
 
 func TestArmShapes(t *testing.T) {
+	t.Parallel()
 	runBodyCases(t, []bodyCase{
 		{"bind", "F(c: bool): int {\n\tx := if c { 1 } else { 2 }\n\treturn x\n}\n", ""},
 		{"statements before the value", "F(c: bool): int {\n\tx := if c {\n\t\ty := 1\n\t\ty + 1\n\t} else {\n\t\t2\n\t}\n\treturn x\n}\n", ""},
@@ -51,6 +52,7 @@ func TestArmShapes(t *testing.T) {
 }
 
 func TestE0310(t *testing.T) {
+	t.Parallel()
 	cases := []struct{ name, arm, last string }{
 		{"binding", "z := 2", "binding"},
 		{"assignment", "v = 2", "assignment"},
@@ -78,6 +80,7 @@ func TestE0310(t *testing.T) {
 }
 
 func TestE0311(t *testing.T) {
+	t.Parallel()
 	// The shape of doc/reference.md's E0311 example (Pick): exactly E0311 and
 	// E0310, nothing on the return.
 	runBodyCases(t, []bodyCase{
@@ -86,6 +89,7 @@ func TestE0311(t *testing.T) {
 }
 
 func TestTypeTestValue(t *testing.T) {
+	t.Parallel()
 	runBodyCases(t, []bodyCase{
 		{"is", "Size[T](x: T): int {\n\treturn if T is i32 { 4 } else { 8 }\n}\n", ""},
 	})
@@ -95,6 +99,7 @@ func TestTypeTestValue(t *testing.T) {
 // construct's type with T read as X, as the statement form's `return` and
 // assignments are, and its narrowed type does not leak out.
 func TestNarrowedArm(t *testing.T) {
+	t.Parallel()
 	runBodyCases(t, []bodyCase{
 		{"return", "Pick[T: Plain](v: T, w: T): T {\n\treturn if T is int { w + 1 } else { v }\n}\n", ""},
 		{"statement form", "Pick[T: Plain](v: T, w: T): T {\n\tif T is int {\n\t\treturn w + 1\n\t} else {\n\t\treturn v\n\t}\n}\n", ""},
@@ -120,6 +125,7 @@ func TestNarrowedArm(t *testing.T) {
 }
 
 func TestArmTypes(t *testing.T) {
+	t.Parallel()
 	runBodyCases(t, []bodyCase{
 		// The first arm that is not an untyped literal decides.
 		{"literal first", "F(c: bool, n: i32): i32 {\n\tx := if c { 0 } else { n }\n\treturn x\n}\n", ""},
@@ -181,6 +187,7 @@ func TestArmTypes(t *testing.T) {
 }
 
 func TestElseValue(t *testing.T) {
+	t.Parallel()
 	runBodyCases(t, []bodyCase{
 		{"value", "F(o: ?i64): i64 {\n\tn := o else { 8080 }\n\treturn n\n}\n", ""},
 		{"bound error", "error Bad\nG(): Bad!i64 {\n\treturn 1\n}\nF(): i64 {\n\tn := G() else e {\n\t\t_ = e\n\t\t8080\n\t}\n\treturn n\n}\n", ""},
@@ -195,6 +202,7 @@ func TestElseValue(t *testing.T) {
 }
 
 func TestStatementFormUnchanged(t *testing.T) {
+	t.Parallel()
 	runBodyCases(t, []bodyCase{
 		{"E0209 in a statement if", "F(c: bool) {\n\tif c { 1 } else { 2 }\n}\n", "E0209@2:20 E0209@2:9"},
 		{"E0805 with the return fix", "F(c: bool): int {\n\tif c { 1 } else { 2 }\n}\n", "E0209@2:20 E0209@2:9 E0805@3:1"},
@@ -213,6 +221,7 @@ func TestStatementFormUnchanged(t *testing.T) {
 // TestOrRemoved: `Or` on `?T` is E0207, since `Or` on an optional was
 // removed; internal/driver TestOrIsE0207 applies its fix.
 func TestOrRemoved(t *testing.T) {
+	t.Parallel()
 	runBodyCases(t, []bodyCase{
 		{"or", "F(o: ?int): int {\n\tx := o.Or(3)\n\treturn x\n}\n", "E0207@2:9"},
 	})

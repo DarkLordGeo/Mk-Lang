@@ -147,6 +147,7 @@ func TestExtraObjectsLinked(t *testing.T) {
 // object rebuilt in place with other bytes (XAdd now adds 1) relinks, and
 // the run prints 43, not the stale 42.
 func TestExtraObjectsInLinkKey(t *testing.T) {
+	t.Parallel()
 	tools := needTools(t)
 	dir := t.TempDir()
 	pkgDir := filepath.Join(dir, "pkg")

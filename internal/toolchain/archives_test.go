@@ -16,6 +16,7 @@ import (
 // and a relative archive are refused; with no archives the line is the one
 // TestLinkCommandLine pins.
 func TestLinkArchives(t *testing.T) {
+	t.Parallel()
 	out, o1, a1, a2, lib := absPath(t, "a.exe"), absPath(t, "1.o"), absPath(t, "x.lib"), absPath(t, "y.lib"), absPath(t, "kernel32.lib")
 	got, err := linkArgs(LinkJob{Format: COFF, Output: out, Objects: []string{o1}, Archives: []string{a1, a2}, Libs: []string{lib}})
 	want := []string{"/nologo", "/nodefaultlib", "/entry:mk_start", "/subsystem:console", "/osversion:10.0", "/machine:x64", "/Brepro",

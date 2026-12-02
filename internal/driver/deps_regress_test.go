@@ -22,6 +22,7 @@ import (
 // ignored with a note. One that names the package is the workspace, and its
 // errors are the build's.
 func TestWorkspace_AncestorNotNamingPackageIgnored(t *testing.T) {
+	t.Parallel()
 	child := map[string]string{
 		"app/pkg.mk":  "const Package = pkg.Package(\n    name: \"app\",\n)\n",
 		"app/main.mk": "export A(): int {\n    return 1\n}\n",
@@ -143,6 +144,7 @@ func TestReplace_TransitiveOriginalNeverFetched(t *testing.T) {
 // both reach vendor/<name>; they are one package, never an internal error
 // for a file read twice.
 func TestVendor_OldLayoutTwoIdentitiesOnePackage(t *testing.T) {
+	t.Parallel()
 	units := "export U(): int {\n    return 1\n}\n"
 	aSrc := "import units\n\nexport A(): int {\n    return units.U()\n}\n"
 	aMan := depManifest("a", pathDep("units", "../units2"))
@@ -194,6 +196,7 @@ func TestVendor_OldLayoutTwoIdentitiesOnePackage(t *testing.T) {
 // as path packages that need no grant), in the index layout and in the old
 // layout.
 func TestVendor_FetchedPackagePathDepRefused(t *testing.T) {
+	t.Parallel()
 	const url = "https://example.com/u.tar.gz"
 	u := map[string]string{
 		"pkg.mk":         depManifest("u", pathDep("inner", "inner")),
@@ -254,6 +257,7 @@ func TestReplace_FetchedPathDepAfterReplacedStaysRefused(t *testing.T) {
 
 // A build whose pkg.sum cannot be written goes on, with a note.
 func TestSum_UnwritableSumIsANote(t *testing.T) {
+	t.Parallel()
 	arch := tarGzOf(t, "", iniFiles())
 	srv, _ := archiveServer(t, map[string][]byte{"/ini.tar.gz": arch})
 	app := urlApp(t, srv.URL+"/ini.tar.gz", sha(arch))
@@ -272,6 +276,7 @@ func TestSum_UnwritableSumIsANote(t *testing.T) {
 // The root module (unsafe_modules: ["."]) is named "." in E0215 and
 // the perimeter, never as nothing.
 func TestGrant_RootModuleNamedDot(t *testing.T) {
+	t.Parallel()
 	files := iniFiles()
 	files["pkg.mk"] = "const Package = pkg.Package(\n    name: \"ini\",\n    unsafe_modules: [\".\"],\n)\n"
 	arch := tarGzOf(t, "", files)
@@ -293,6 +298,7 @@ func TestGrant_RootModuleNamedDot(t *testing.T) {
 // diagnostic, the perimeter) nor written to vendor/index.txt; the
 // vendored copy is still found.
 func TestGrant_URLCredentialsNeverShown(t *testing.T) {
+	t.Parallel()
 	files := iniFiles()
 	files["pkg.mk"] = "const Package = pkg.Package(\n    name: \"ini\",\n    unsafe_modules: [\"src\"],\n)\n"
 	arch := tarGzOf(t, "", files)

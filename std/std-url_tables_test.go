@@ -271,6 +271,7 @@ const urlTablesPath = "url/props_tables.mk"
 // TestStdUrl_TablesUpToDate: std/url/props_tables.mk is what the UCD
 // gives; -update rewrites it.
 func TestStdUrl_TablesUpToDate(t *testing.T) {
+	t.Parallel()
 	p := urlLoadProps(t)
 	want := urlGenTables(p)
 	tr := urlBuildTrie(p.prop)

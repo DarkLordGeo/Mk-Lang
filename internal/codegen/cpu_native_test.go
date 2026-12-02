@@ -23,6 +23,7 @@ import (
 // every feature Cpu() reports has each feature its row implies reported too
 // (3.4's table, through CPUClosure), at dev and release.
 func TestCpuNative(t *testing.T) {
+	t.Parallel()
 	needLLVM(t)
 	if runtime.GOARCH != "amd64" {
 		t.Skip("the x86_64 feature table; this host is " + runtime.GOARCH)
@@ -53,7 +54,6 @@ func TestCpuNative(t *testing.T) {
 			}
 			cmd := exec.Command(exe, append(args, "main.mk")...)
 			cmd.Dir = dir
-			cmd.Env = append(os.Environ(), "MK_CACHE="+filepath.Join(dir, ".mk-cache"))
 			out, err := cmd.CombinedOutput()
 			if err != nil {
 				t.Fatalf("mk %v: %v\n%s", args, err, out)
@@ -95,6 +95,7 @@ func TestCpuNative(t *testing.T) {
 // body has no vector operation). TestDifferentialNative runs the same
 // package and compares the evaluator with the run.
 func TestInheritNative(t *testing.T) {
+	t.Parallel()
 	bin := needLLVM(t)
 	if runtime.GOARCH != "amd64" {
 		t.Skip("x86_64 instructions; this host is " + runtime.GOARCH)
@@ -116,7 +117,6 @@ func TestInheritNative(t *testing.T) {
 	}
 	cmd := exec.Command(exe, "build", "-o", out, ".")
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "MK_CACHE="+filepath.Join(dir, ".mk-cache"))
 	if b, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("mk build: %v\n%s", err, b)
 	}
@@ -136,6 +136,7 @@ func TestInheritNative(t *testing.T) {
 // call against the target's baseline and never --cpu's, so the same source
 // draws the same E1101 under every --cpu (mk check takes no --cpu at all).
 func TestBaselineIgnoresCpuFlag(t *testing.T) {
+	t.Parallel()
 	needLLVM(t)
 	src := `Fast(x: i32): i32 cpu "avx2" {
     return x
@@ -160,7 +161,6 @@ export Main(sys: &System): WriteError!void {
 		}
 		cmd := exec.Command(exe, append(args, "main.mk")...)
 		cmd.Dir = dir
-		cmd.Env = append(os.Environ(), "MK_CACHE="+filepath.Join(dir, ".mk-cache"))
 		out, err := cmd.CombinedOutput()
 		if err == nil {
 			t.Fatalf("--cpu %q: built a call of a cpu function outside unsafe", cpu)

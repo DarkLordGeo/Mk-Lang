@@ -157,7 +157,6 @@ func termBuildDriver(t *testing.T, dir string) string {
 		t.Fatal(err)
 	}
 	exe := termExe(dir, "termdec")
-	t.Setenv("MK_CACHE", filepath.Join(dir, "cache"))
 	out, status := mkCmd(t, dir, stdDir, termBuildArgs(exe)...)
 	if status != 0 {
 		if strings.Contains(out, "no usable LLVM") {
@@ -182,11 +181,13 @@ func termAsk(t *testing.T, b []byte) []string {
 	termSrv.Lock()
 	defer termSrv.Unlock()
 	if termSrv.cmd == nil {
-		dir, err := packageTempDir("mkterm")
-		if err != nil {
-			t.Fatal(err)
-		}
-		exe := termBuildDriver(t, dir)
+		exe := fuzzCachedExe(t, "TERMDEC", func(tb testing.TB) (string, string, string) {
+			dir, err := packageTempDir("mkterm")
+			if err != nil {
+				tb.Fatal(err)
+			}
+			return termBuildDriver(t, dir), "", ""
+		})
 		cmd := termDriverCmd(t, exe)
 		stdin, err := cmd.StdinPipe()
 		if err != nil {

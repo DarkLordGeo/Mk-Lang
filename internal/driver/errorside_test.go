@@ -663,7 +663,7 @@ func TestErrorSideBorrowsInPlace(t *testing.T) {
 				}
 				var mu sync.Mutex
 				var ll strings.Builder
-				cfg := Config{Root: file, Target: target, Profile: prof, CacheDir: t.TempDir(), Tools: tools}
+				cfg := Config{Root: file, Target: target, Profile: prof, Tools: tools}
 				cfg.TestHooks.OnLL = func(_, text string) { mu.Lock(); ll.WriteString(text); mu.Unlock() }
 				s, err := NewSession(cfg)
 				if err != nil {

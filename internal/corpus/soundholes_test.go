@@ -126,6 +126,7 @@ func topFuncs(text string) map[string][2]int {
 // every (shape, variant, hole) form occurs, and each of S82 to S88 is in
 // an accepted program.
 func TestSound_HoleRejections(t *testing.T) {
+	t.Parallel()
 	s := soundSess(t)
 	n := soundInt(t, "MK_SOUND_HOLE_N", 3000)
 	type key struct {

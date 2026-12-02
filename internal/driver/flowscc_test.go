@@ -35,6 +35,7 @@ func pkgKeysOnly(ks []types.Key) []string {
 }
 
 func TestFlowSCC_PrivateInferenceAndExportedBoundaries(t *testing.T) {
+	t.Parallel()
 	t.Run("private pick and set accepted while exports remain explicit", func(t *testing.T) {
 		files := pkgFiles(map[string]string{
 			"app/app.mk": `struct Slot {
@@ -150,6 +151,7 @@ export BadSet(s: mut Slot, v: &i32) {
 }
 
 func TestFlowSCC_MutualRecursionDeferredE0608AndJobs1(t *testing.T) {
+	t.Parallel()
 	t.Run("mutual recursion converges and enforces caller lifetimes under Jobs=1", func(t *testing.T) {
 		files := pkgFiles(map[string]string{
 			"app/app.mk": `EvenRef(a: &i32, b: &i32, n: i32): &i32 {

@@ -14,6 +14,7 @@ import (
 // named argument, an argument that spells the parameter, a receiver or a
 // declaration's own parameters.
 func TestLSPInlayHints(t *testing.T) {
+	t.Parallel()
 	_, mainURI, _ := writeFixture(t)
 	c := start(t)
 	c.init(true)

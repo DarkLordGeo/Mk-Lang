@@ -176,6 +176,7 @@ func writeLimbLine(b *strings.Builder, l []uint64) {
 // TestSTDCRYPTO_GenerateTables writes std/crypto/tables.mk, only when
 // MK_CRYPTO_GEN=1.
 func TestSTDCRYPTO_GenerateTables(t *testing.T) {
+	t.Parallel()
 	if os.Getenv("MK_CRYPTO_GEN") != "1" {
 		t.Skip("MK_CRYPTO_GEN=1 not set")
 	}
@@ -188,6 +189,7 @@ func TestSTDCRYPTO_GenerateTables(t *testing.T) {
 // and the model is right: B's encoding is RFC 8032's 0x5866...66, [L]B is
 // the identity, sqrt(-1) squares to -1, and d satisfies d * 121666 = -121665.
 func TestSTDCRYPTO_TablesMatchModel(t *testing.T) {
+	t.Parallel()
 	got, err := os.ReadFile(filepath.Join("crypto", "tables.mk"))
 	if err != nil {
 		t.Fatal(err)

@@ -64,6 +64,7 @@ func readView(t *testing.T, path string) (string, bool) {
 // and the other modules still come from the cache (the view is not
 // source). A session without GenView writes nothing.
 func TestGenViewWritten(t *testing.T) {
+	t.Parallel()
 	cfg := Config{Root: writeTree(t, genViewPkg()), CacheDir: t.TempDir(), Target: types.X86_64Windows}
 	off := frontCheck(t, cfg)
 	clean(t, off)
@@ -111,6 +112,7 @@ func TestGenViewWritten(t *testing.T) {
 // E0101). Phase types: with a names error elsewhere, the phase rule drops
 // it.
 func TestHandEditedView(t *testing.T) {
+	t.Parallel()
 	cfg := Config{Root: writeTree(t, genViewPkg()), CacheDir: t.TempDir(), Target: types.X86_64Windows}
 	r, _ := genViewRun(t, cfg)
 	clean(t, r)
@@ -156,6 +158,7 @@ func TestHandEditedView(t *testing.T) {
 // with no E0904; a broken generator keeps the last view; a module with no gen line left loses a view
 // that is still mk's, and keeps one that was edited by hand.
 func TestViewRewritten(t *testing.T) {
+	t.Parallel()
 	files := genViewPkg()
 	cfg := Config{Root: writeTree(t, files), CacheDir: t.TempDir(), Target: types.X86_64Windows}
 	r, _ := genViewRun(t, cfg)
@@ -227,6 +230,7 @@ func TestViewRewritten(t *testing.T) {
 // module's own, so it gets no view; std (embedded) never does. A unit with
 // a gen line in a corpus session writes nothing either (memory tree).
 func TestGenViewNotForSingleFileOrStd(t *testing.T) {
+	t.Parallel()
 	dir := writeTree(t, map[string]string{"one.mk": "import std.derive\n\nstruct P {\n    x: int\n}\n\ngen derive.Eq(P)\n"})
 	r := frontCheck(t, Config{Root: filepath.Join(dir, "one.mk"), CacheDir: t.TempDir(), GenView: true, Target: types.X86_64Windows})
 	clean(t, r)
@@ -240,6 +244,7 @@ func TestGenViewNotForSingleFileOrStd(t *testing.T) {
 // text, and refuses an edit of the text, of the trailer, a CRLF conversion
 // and a file with no trailer.
 func TestGenViewOwned(t *testing.T) {
+	t.Parallel()
 	for _, text := range []string{"export F(): int {\n    return 1\n}\n", "export G(): int {\n    return 2\n}", ""} {
 		b := genViewBytes(text, "x86_64-linux")
 		if !genViewOwned(b) {

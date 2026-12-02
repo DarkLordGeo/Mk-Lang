@@ -15,6 +15,7 @@ import (
 )
 
 func TestRootsLeaveOutConstParamFunctions(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	src := `Rep(const n: int): int {
     return n * 2

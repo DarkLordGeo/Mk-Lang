@@ -86,6 +86,7 @@ func watchFake(t *testing.T, script string, budget, hang time.Duration) fuzzRun 
 // is not a late call, and a hang in its third call is saved as a hang
 // (not ended as a normal stop that lets the run pass).
 func TestFuzzWatchSlowStartHang(t *testing.T) {
+	t.Parallel()
 	r := watchFake(t, "slow-start-then-hang", 2*time.Second, 2*time.Second)
 	if !r.started || r.reason != "hang (no call finished in 2s)" || r.calls != 3 {
 		t.Fatalf("a hang after a slow start: started %v, reason %q, %d calls; want a hang in call 3", r.started, r.reason, r.calls)
@@ -96,6 +97,7 @@ func TestFuzzWatchSlowStartHang(t *testing.T) {
 // ends, which returns within the hang limit, ends the run as a normal
 // stop when the count next moves.
 func TestFuzzWatchCallPastEnd(t *testing.T) {
+	t.Parallel()
 	r := watchFake(t, "call-past-end", time.Second, 10*time.Second)
 	if !r.started || r.reason != "" || r.calls != 2 {
 		t.Fatalf("a call past the end that returns: started %v, reason %q, %d calls; want a normal stop after call 1", r.started, r.reason, r.calls)
@@ -127,6 +129,7 @@ func playFuzzWatch(t *testing.T, name string, w fuzzWatch, t0 time.Time, polls [
 // up by load) is the call in progress at the end, waited on as a possible
 // hang; only a call begun after a sight past the end stops the run.
 func TestFuzzWatchMoveSeenPastEnd(t *testing.T) {
+	t.Parallel()
 	t0 := time.Unix(1000, 0)
 	w := fuzzWatch{deadline: t0.Add(time.Second), budget: time.Second, hang: 10 * time.Second}
 	// The end is the first sight plus the budget: 1.02 s.
@@ -155,6 +158,7 @@ func TestFuzzWatchMoveSeenPastEnd(t *testing.T) {
 // slower than the fuzz time plus seconds is not a stop, and with no test
 // timeout nothing stops it.
 func TestFuzzWatchStartIsAPlainTest(t *testing.T) {
+	t.Parallel()
 	t0 := time.Unix(1000, 0)
 	w := fuzzWatch{deadline: t0.Add(time.Second), budget: time.Second, hang: 10 * time.Second, startBy: t0.Add(time.Minute)}
 	playFuzzWatch(t, "a slow start", w, t0, []fuzzPollAt{
@@ -178,6 +182,9 @@ func TestFuzzWatchStartIsAPlainTest(t *testing.T) {
 // testing.Fuzz is stopped at the test timeout and reported as a timeout
 // before the loop, not as a test that failed with no reason.
 func TestMkTestFuzzStuckBeforeLoop(t *testing.T) {
+	if !linuxRun() {
+		t.Parallel()
+	}
 	const src = `import std.testing
 
 Never(b: []u8) {

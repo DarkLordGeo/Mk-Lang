@@ -20,6 +20,7 @@ import (
 // A failed boundary check reports alone; the E0508 inside the
 // return statement's span is dropped.
 func TestFailedBoundaryReportsAlone(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	mi := k.tab.Mut(types.I32)
 	m := k.body(k.sig("F", nil, mi, types.EmptyErrors))
@@ -42,6 +43,7 @@ func TestFailedBoundaryReportsAlone(t *testing.T) {
 // loan on short into m, which outlives the scope: E0505 at &short. With
 // short declared before m (so m ends first), ok.
 func TestR17_SpawnAppliesCalleeInto(t *testing.T) {
+	t.Parallel()
 	for _, shortFirst := range []bool{false, true} {
 		k := newKit(t)
 		k.taskLib()
@@ -94,6 +96,7 @@ func TestR17_SpawnAppliesCalleeInto(t *testing.T) {
 // still used: the exemption skips only loans no other live root reaches, so
 // the reset's borrow is E0501. With the cell dead, the reset is ok.
 func TestR18_ResetWithLiveCell(t *testing.T) {
+	t.Parallel()
 	for _, live := range []bool{true, false} {
 		k := newKit(t)
 		reset := k.method("Arena", "Reset", types.ByMut, k.Arena, nil, types.Void, types.EmptyErrors)
@@ -136,6 +139,7 @@ func TestR18_ResetWithLiveCell(t *testing.T) {
 // ok; with no else the branch that does not narrow leaves x initialized and
 // the join is E0402 at x.
 func TestIfTypeIsConsumes(t *testing.T) {
+	t.Parallel()
 	for _, withElse := range []bool{true, false} {
 		k := newKit(t)
 		p0 := k.tab.Param(0)
@@ -168,6 +172,7 @@ func TestIfTypeIsConsumes(t *testing.T) {
 // An early try with a live linear local is E0402 at it: f :=
 // Acquire("a"); try G(); f.Close().
 func TestR2_LinearTemporaryOnTryEdge(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	k.lib()
 	oom := k.errs("OutOfMemory")
@@ -193,6 +198,7 @@ func TestR2_LinearTemporaryOnTryEdge(t *testing.T) {
 // A field write to a non-var local is E0404; a field write of linear type is
 // E0402.
 func TestE0404_FieldOfNonVar(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	m := k.body(k.sig("F", nil, types.Void, types.EmptyErrors))
 	p := m.user("p", k.Point, false)
@@ -204,6 +210,7 @@ func TestE0404_FieldOfNonVar(t *testing.T) {
 }
 
 func TestE0402_FieldOfLinearType(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	bt := k.both()
 	m := k.body(k.sig("F", []types.Param{{Name: k.in.Intern("b"), Type: bt, Var: true}}, types.Void, types.EmptyErrors))
@@ -219,6 +226,7 @@ func TestE0402_FieldOfLinearType(t *testing.T) {
 // x: Res; if c { x = Acquire("a"); x.Close() }: the join is {U, M},
 // which counts: E0402 at x.
 func TestR2_JoinUM(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	m := k.body(k.sig("F", []types.Param{k.param("c", types.Bool)}, types.Void, types.EmptyErrors))
 	x := m.user("x", k.Res, false)
@@ -237,6 +245,7 @@ func TestR2_JoinUM(t *testing.T) {
 // Exchange(r, r) with r: mut i32 reborrows r twice; the second slot
 // conflicts with the first, which the call is still forming: E0501.
 func TestExchangeSameLocal(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	m := k.body(k.sig("F", []types.Param{k.param("r", k.tab.Mut(types.I32))}, types.Void, types.EmptyErrors))
 	bad := m.callv("Exchange", []types.TypeID{types.I32}, argReborrow(m.local(1)), argReborrow(m.local(1)))
@@ -248,6 +257,7 @@ func TestExchangeSameLocal(t *testing.T) {
 // // <- E0602 }; `return t.a` is ok; and a call result that holds an
 // untagged t.inner is covered by from t.a.
 func TestFromFieldTagMismatch(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		field uint32
@@ -287,6 +297,7 @@ func TestFromFieldTagMismatch(t *testing.T) {
 // f: fn(&i32 into $2, &Cell[&i32]) stores the loan on short into c,
 // which outlives short: E0505 at &short.
 func TestFlowsThroughFnValue(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	k.lib()
 	ri := refI32(k)

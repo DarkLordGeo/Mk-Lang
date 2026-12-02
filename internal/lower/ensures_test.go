@@ -22,6 +22,7 @@ import (
 // Validate's M5 refused the call ("0 arguments, callee has 1 parameters").
 // The valid `A() ensures true {}` failed the same way.
 func TestEnsuresVoidResult(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `error Bad
 
 A() ensures true {
@@ -58,6 +59,7 @@ const rtStub = "export struct Site {\n\texport file: str\n\texport line: u32\n\t
 // return's span. std.rt's own bodies do not trace, and without std.rt
 // nothing is emitted (every other lower test).
 func TestTraceCalls(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, true)
 	rt := w.add("std.rt", opt{}, rtStub)
 	rt.wantClean(t)
@@ -139,6 +141,7 @@ K(): int {
 // the SelOk payload or the SelErr error-set value. Every body validates
 // (lowerSrc has Validate on).
 func TestErrorUnionValues(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `error Bad
 error Worse(n: int)
 

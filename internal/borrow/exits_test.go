@@ -21,6 +21,7 @@ func listT(k *kit) types.TypeID { return k.named("List", types.I32) }
 // F(var p: List[i32], q: List[i32]): Full!void { p = q // <- E0411; fail
 // Full } (an assignment changes p).
 func TestAssignVarParam(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	lt := listT(k)
 	s := k.fn("F", []types.Param{{Name: k.in.Intern("p"), Type: lt, Var: true}, k.param("q", lt)}, types.Void, k.errs("Full"))
@@ -33,6 +34,7 @@ func TestAssignVarParam(t *testing.T) {
 // F(var p: List[i32]): Full!void { r := mut p // <- E0411; UseMut(r); fail
 // Full }.
 func TestMutBorrowVarParam(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	lt := listT(k)
 	s := k.fn("F", []types.Param{{Name: k.in.Intern("p"), Type: lt, Var: true}}, types.Void, k.errs("Full"))
@@ -49,6 +51,7 @@ func TestMutBorrowVarParam(t *testing.T) {
 // Use(r); fail Full } (an inline Mutex of a non-plain T borrowed at
 // all).
 func TestInlineMutexBorrow(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	mres := k.tab.Named(k.known.Mutex, []types.GenericArg{types.TypeArg(k.Res)})
 	k.structItem(k.main, "W", 0, false, false, field("m", mres))
@@ -67,6 +70,7 @@ func TestInlineMutexBorrow(t *testing.T) {
 // F(r: Res): Full!void { defer r.Close(); fail Full }: the defer copy on
 // the fail exit consumes r, an E0411 site.
 func TestDeferConsumesParam(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	m := k.body(k.fn("F", []types.Param{k.param("r", k.Res)}, types.Void, k.errs("Full")))
 	m.b.Defers = append(m.b.Defers, mir.DeferInfo{Span: m.sp()})
@@ -86,6 +90,7 @@ func TestDeferConsumesParam(t *testing.T) {
 // A return from inside an else handler is a success exit, so a move
 // before it is no E0411; a try inside the else is an error exit.
 func TestElseReturnIsSuccess(t *testing.T) {
+	t.Parallel()
 	for _, exit := range []mir.ExitKind{mir.ExitElse, mir.ExitTry} {
 		k := newKit(t)
 		lt := listT(k)
@@ -114,6 +119,7 @@ func TestElseReturnIsSuccess(t *testing.T) {
 // parameter stays moved on the error edge. Here list is the caller's own
 // parameter, so the store of the loan on n into it is also E0505 at mut n.
 func TestRestoreOnlyByValueParams(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	k.lib()
 	mi := k.tab.Mut(types.I32)
@@ -142,6 +148,7 @@ func TestRestoreOnlyByValueParams(t *testing.T) {
 // A linear by-value parameter still holding its value at a normal exit is
 // E0402 at the parameter; at a fail exit ownership returns to the caller.
 func TestE0402_LinearParamAtExit(t *testing.T) {
+	t.Parallel()
 	for _, exit := range []mir.ExitKind{mir.ExitNormal, mir.ExitFail} {
 		k := newKit(t)
 		m := k.body(k.fn("F", []types.Param{k.param("r", k.Res)}, types.Void, k.errs("Full")))
@@ -157,6 +164,7 @@ func TestE0402_LinearParamAtExit(t *testing.T) {
 
 // Facts: GuardDecisions is OnerrRuns indexed by block.
 func TestOnerrRunsFacts(t *testing.T) {
+	t.Parallel()
 	f := Facts{OnerrRuns: []OnerrRun{{Block: 2, Run: true}, {Block: 4, Run: false}}}
 	g := f.GuardDecisions(6)
 	if !g[2] || g[4] || g[0] || len(g) != 6 {

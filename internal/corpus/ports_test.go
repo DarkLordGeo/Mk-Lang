@@ -91,6 +91,7 @@ func fixedPortProblems(cs []ProgramCase, portArg map[string]int) []string {
 }
 
 func TestFixedPortsNotSharedAcrossTargets(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	cs, err := LoadCases(root)
 	if err != nil {
@@ -181,6 +182,7 @@ func listens(t *testing.T, p string) bool {
 }
 
 func TestFixedPortProblems(t *testing.T) {
+	t.Parallel()
 	const p = ProgramsDir + "/echo.cases"
 	parse := func(text string) []ProgramCase {
 		t.Helper()

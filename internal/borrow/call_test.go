@@ -100,6 +100,7 @@ func (k *kit) guardedSig(name string) *types.Signature {
 // move of r is restored on its error edge, so the ExitTry return
 // sees r unchanged and owned.
 func TestR2_Guarded(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	s := k.guardedSig("Guarded")
 	m := k.body(s)
@@ -119,6 +120,7 @@ func TestR2_Guarded(t *testing.T) {
 
 // Eager: try list.Push(a, r) // <- E0411; if !room { fail Full }.
 func TestR2_Eager(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	s := k.guardedSig("Eager")
 	m := k.body(s)
@@ -140,6 +142,7 @@ func TestR2_Eager(t *testing.T) {
 // Acquire("a"); onerr r.Close(); try Guarded(a, list, r, Cond()) }: ok. On
 // the error edge r is still owned, the onerr guard runs the Close.
 func TestR2_GuardedCaller(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	g := k.guardedSig("Guarded")
 	s := k.fn("Caller", []types.Param{k.param("a", k.tab.Ref(k.Alloc)), k.param("list", k.tab.Mut(k.named("HeapList", k.Res)))},
@@ -180,6 +183,7 @@ func TestR2_GuardedCaller(t *testing.T) {
 
 // Pick(a: str, b: str): str from a { return b // <- E0602 }.
 func TestR9_Pick(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	s := k.sig("Pick", []types.Param{k.param("a", types.Str), k.param("b", types.Str)}, types.Str, types.EmptyErrors)
 	s.Flows.Sources = []types.Source{{Param: 1}}
@@ -192,6 +196,7 @@ func TestR9_Pick(t *testing.T) {
 
 // Dangling(): &i32 { n: i32 = 1; return &n // <- E0603 }.
 func TestR9_Dangling(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	m := k.body(k.sig("Dangling", nil, refI32(k), types.EmptyErrors))
 	n := m.user("n", types.I32, false)
@@ -205,6 +210,7 @@ func TestR9_Dangling(t *testing.T) {
 // First(xs: []i32): &i32 { return &xs[0] }: ok (automatic H(xs): the
 // result's loan on xs.*[_] has no target and holds xs.outer).
 func TestR9_First(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	s := k.sig("First", []types.Param{k.param("xs", k.tab.Slice(types.I32))}, refI32(k), types.EmptyErrors)
 	s.Flows.Sources = []types.Source{{Param: 1}}
@@ -219,6 +225,7 @@ func TestR9_First(t *testing.T) {
 
 // The boundary check is skipped when check marked the signature (E0601).
 func TestBoundarySkippedAfterE0601(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	s := k.sig("Longer", []types.Param{k.param("a", types.Str), k.param("b", types.Str)}, types.Str, types.EmptyErrors)
 	s.Flows.Sources = []types.Source{{Param: 1}}
@@ -232,6 +239,7 @@ func TestBoundarySkippedAfterE0601(t *testing.T) {
 // Put(c: &Cell[&i32], v: &i32 into c) { c.Store(v) }: ok; and without the
 // into, E0604 at the call.
 func TestR11_Add(t *testing.T) {
+	t.Parallel()
 	for _, into := range []bool{true, false} {
 		k := newKit(t)
 		k.lib()
@@ -256,6 +264,7 @@ func TestR11_Add(t *testing.T) {
 // Deep.Mix(mut self) *self into self { *self.b = self.a }: ok; without the
 // clause, E0604 at the write.
 func TestR11_DeepMixClause(t *testing.T) {
+	t.Parallel()
 	for _, clause := range []bool{true, false} {
 		k := newKit(t)
 		ri := refI32(k)
@@ -282,6 +291,7 @@ func TestR11_DeepMixClause(t *testing.T) {
 // Store(&cell, &pt) // <- E0505 }; if r := cell.Load() { Use(r) } }. The
 // Load is modelled as Use(&cell), which keeps cell live.
 func TestR11_StoreLeak(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	k.lib()
 	k.cellNew()
@@ -323,6 +333,7 @@ func TestR11_StoreLeak(t *testing.T) {
 // Keep(q: Point, out: mut &i32) { *out = &q.x // <- E0505 }: a loan on a
 // by-value parameter's own storage stored into an abstract node.
 func TestParamStorageIntoAbstractIsE0505(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	ri := refI32(k)
 	m := k.body(k.sig("Keep", []types.Param{k.param("q", k.Point), k.param("out", k.tab.Mut(ri))}, types.Void, types.EmptyErrors))
@@ -336,6 +347,7 @@ func TestParamStorageIntoAbstractIsE0505(t *testing.T) {
 
 // Keep2(out: mut &Point) { *out = &MakePoint() // <- E0506 }.
 func TestTemporaryIntoAbstractIsE0506(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	rp := k.tab.Ref(k.Point)
 	m := k.body(k.sig("Keep2", []types.Param{k.param("out", k.tab.Mut(rp))}, types.Void, types.EmptyErrors))

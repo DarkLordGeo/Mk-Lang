@@ -53,6 +53,7 @@ func aesEncrypt(rk [][16]byte, in [16]byte) [16]byte {
 }
 
 func TestEvalAesSbox(t *testing.T) {
+	t.Parallel()
 	for x, want := range map[byte]byte{0x00: 0x63, 0x01: 0x7c, 0x53: 0xed, 0xff: 0x16, 0x10: 0xca} {
 		if aesSbox[x] != want {
 			t.Errorf("S-box %#02x = %#02x, want %#02x", x, aesSbox[x], want)
@@ -61,6 +62,7 @@ func TestEvalAesSbox(t *testing.T) {
 }
 
 func TestEvalAesMatchesCryptoAes(t *testing.T) {
+	t.Parallel()
 	// FIPS 197 Appendix C.1.
 	key, _ := hex.DecodeString("000102030405060708090a0b0c0d0e0f")
 	var pt [16]byte
@@ -90,6 +92,7 @@ func TestEvalAesMatchesCryptoAes(t *testing.T) {
 }
 
 func TestEvalClmul64(t *testing.T) {
+	t.Parallel()
 	rng := rand.New(rand.NewSource(64))
 	for i := 0; i < 2000; i++ {
 		a, b := rng.Uint64(), rng.Uint64()
@@ -121,6 +124,7 @@ func TestEvalClmul64(t *testing.T) {
 // TestEvalAesRoundFips197: FIPS 197 Appendix C.1's first round, one
 // AesRound from round[1].start with round[1].k_sch.
 func TestEvalAesRoundFips197(t *testing.T) {
+	t.Parallel()
 	var s, k [16]byte
 	b, _ := hex.DecodeString("00102030405060708090a0b0c0d0e0f0")
 	copy(s[:], b)

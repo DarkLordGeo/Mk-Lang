@@ -19,6 +19,7 @@ import (
 )
 
 func TestTrapForm_Decision(t *testing.T) {
+	t.Parallel()
 	rel := Config{Target: types.X86_64Windows, Profile: types.Release}
 	for _, c := range []struct {
 		name     string

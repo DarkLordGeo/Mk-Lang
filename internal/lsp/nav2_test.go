@@ -81,6 +81,7 @@ func wantAt(t *testing.T, what string, locs []Location, subs ...string) {
 
 // TestLSPTypeDefinition: a local's, a parameter's (a generic one too) and a field's type.
 func TestLSPTypeDefinition(t *testing.T) {
+	t.Parallel()
 	c, uri := openShapes(t)
 	wantAt(t, "type of bx.sq", locsAt(t, c, "textDocument/typeDefinition", uri, "bx.sq.side)", 3), "Square {")
 	wantAt(t, "type of bx", locsAt(t, c, "textDocument/typeDefinition", uri, "bx.sq.side)", 0), "Box {")
@@ -91,6 +92,7 @@ func TestLSPTypeDefinition(t *testing.T) {
 // TestLSPImplementation: an interface to its impl, an interface method to
 // the impl's method, a type to the impls for it, an impl to its interface.
 func TestLSPImplementation(t *testing.T) {
+	t.Parallel()
 	c, uri := openShapes(t)
 	wantAt(t, "Shape", locsAt(t, c, "textDocument/implementation", uri, "Shape {", 0), "impl Shape for")
 	wantAt(t, "Shape.Area", locsAt(t, c, "textDocument/implementation", uri, "Area(&self): f64", 0), "Area(&self): f64 {")
@@ -102,6 +104,7 @@ func TestLSPImplementation(t *testing.T) {
 // TestLSPCallHierarchy: prepare on a function, its callers (a function and
 // an impl's method) and its callees.
 func TestLSPCallHierarchy(t *testing.T) {
+	t.Parallel()
 	c, uri := openShapes(t)
 	line, col := lineOf(t, shapesFixture, "Twice(x")
 	var items []callHierarchyItem
@@ -135,6 +138,7 @@ func TestLSPCallHierarchy(t *testing.T) {
 // TestLSPSelectionRange: from a name out through its brackets, its item
 // and the file, each range containing the last.
 func TestLSPSelectionRange(t *testing.T) {
+	t.Parallel()
 	c, uri := openShapes(t)
 	line, col := lineOf(t, shapesFixture, "self.side) *")
 	var out []selectionRange

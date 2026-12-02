@@ -34,6 +34,7 @@ func referenceItems(t *testing.T) []Item {
 // TestRefapiRoutesAsStd: the copy routes the lines std's
 // TestAPIRouting names to the same modules (the router is the same).
 func TestRefapiRoutesAsStd(t *testing.T) {
+	t.Parallel()
 	items := referenceItems(t)
 	want := map[string]string{
 		"AtomicInt.New(n: i64): AtomicInt":                     "std.atomic",
@@ -67,6 +68,7 @@ func TestRefapiRoutesAsStd(t *testing.T) {
 // TestRefapiIDsUnique: no two library lines share an ID, so
 // COVERAGE.md, EXEMPT.md and the READMEs name each line once.
 func TestRefapiIDsUnique(t *testing.T) {
+	t.Parallel()
 	seen := map[string]bool{}
 	for _, it := range referenceItems(t) {
 		if seen[it.ID()] {
@@ -79,6 +81,7 @@ func TestRefapiIDsUnique(t *testing.T) {
 // TestFuncOfItem: lines that declare functions name the function the
 // build's symbols name; declarations name none.
 func TestFuncOfItem(t *testing.T) {
+	t.Parallel()
 	items := referenceItems(t)
 	want := map[string]string{
 		"str.Trim(self): str": "std.core.str:Trim",

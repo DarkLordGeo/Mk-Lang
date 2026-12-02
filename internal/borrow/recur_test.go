@@ -22,6 +22,7 @@ import (
 // answer an ANY step gives, true, and storesFirst with its closure's, false,
 // since nothing any instance holds takes a store (closure_test.go).
 func TestWalksBoundGrowthNotWidth(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	k.structItem(k.main, "B", 1, false, false, field("p", k.tab.Ref(k.tab.Param(0))))
 	var fs []fieldSpec
@@ -73,6 +74,7 @@ func TestWalksBoundGrowthNotWidth(t *testing.T) {
 // after about as many referents, never after maxReferents of the records
 // (each a deeper instance, which every later walk over p#2 must go into).
 func TestAbstractNodesBoundRecordRecursion(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	p0 := k.tab.Param(0)
 	rec := func(name string, viaRecord bool) types.TypeID {
@@ -138,6 +140,7 @@ func TestAbstractNodesBoundRecordRecursion(t *testing.T) {
 // a reference to memory that takes stores, so p#2 takes stores. Without
 // the last field nothing past the stop takes any.
 func TestAbstractNodesCutKeepsTakes(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	p0 := k.tab.Param(0)
 	k.structItem(k.main, "B", 1, false, false, field("v", p0))
@@ -178,6 +181,7 @@ func TestAbstractNodesCutKeepsTakes(t *testing.T) {
 // stops a walk that meets more than maxRecurInstances instances of one
 // constructor that grew from an instance above them.
 func TestRecurCountsGrowthOnThePath(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	k.structItem(k.main, "B", 1, false, false, field("p", k.tab.Ref(k.tab.Param(0))))
 	w := walkerOf(k, nil)

@@ -378,6 +378,32 @@ var hh2Srv struct {
 	failed string
 }
 
+func hh2Exe(t testing.TB) string {
+	t.Helper()
+	return fuzzCachedExe(t, "HH2", func(tb testing.TB) (string, string, string) {
+		dir, err := packageTempDir("mkhh2z")
+		if err != nil {
+			tb.Fatal(err)
+		}
+		stdDir := copyStd(tb, dir, map[string]string{hh2ShimPath: hh2Shim})
+		if err := os.WriteFile(filepath.Join(dir, "main.mk"), []byte(hh2Serve), 0o644); err != nil {
+			tb.Fatal(err)
+		}
+		exe := filepath.Join(dir, "hh2z")
+		if runtime.GOOS == "windows" {
+			exe += ".exe"
+		}
+		out, status := mkCmd(tb, dir, stdDir, "build", "--release", "-o", exe, "main.mk")
+		if status != 0 {
+			if strings.Contains(out, "no usable LLVM") {
+				return "", "needs the LLVM toolchain: " + out, ""
+			}
+			return "", "", fmt.Sprintf("mk build: exit %d\n%s", status, out)
+		}
+		return exe, "", ""
+	})
+}
+
 func hh2AskMode(t *testing.T, prefix string, in []byte) []string {
 	t.Helper()
 	hh2Srv.Lock()
@@ -386,27 +412,7 @@ func hh2AskMode(t *testing.T, prefix string, in []byte) []string {
 		t.Fatal(hh2Srv.failed)
 	}
 	if hh2Srv.cmd == nil {
-		dir, err := packageTempDir("mkhh2z")
-		if err != nil {
-			t.Fatal(err)
-		}
-		stdDir := copyStd(t, dir, map[string]string{hh2ShimPath: hh2Shim})
-		if err := os.WriteFile(filepath.Join(dir, "main.mk"), []byte(hh2Serve), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		exe := filepath.Join(dir, "hh2z")
-		if runtime.GOOS == "windows" {
-			exe += ".exe"
-		}
-		t.Setenv("MK_CACHE", filepath.Join(dir, "cache"))
-		out, status := mkCmd(t, dir, stdDir, "build", "--release", "-o", exe, "main.mk")
-		if status != 0 {
-			if strings.Contains(out, "no usable LLVM") {
-				t.Skipf("needs the LLVM toolchain: %s", out)
-			}
-			hh2Srv.failed = fmt.Sprintf("mk build: exit %d\n%s", status, out)
-			t.Fatal(hh2Srv.failed)
-		}
+		exe := hh2Exe(t)
 		cmd := exec.Command(exe)
 		stdin, err := cmd.StdinPipe()
 		if err != nil {
@@ -489,6 +495,7 @@ var hh2Seeds = []string{
 
 func FuzzStdHttpH2_Frames(f *testing.F) {
 	f.Cleanup(hh2Stop)
+	hh2Exe(f)
 	for _, s := range hh2Seeds {
 		f.Add(hh2Unhex(s))
 	}
@@ -514,6 +521,7 @@ var hh2SrvSeeds = []string{
 
 func FuzzStdHttpH2_Server(f *testing.F) {
 	f.Cleanup(hh2Stop)
+	hh2Exe(f)
 	for _, s := range hh2SrvSeeds {
 		f.Add(hh2Unhex(s))
 	}
@@ -539,6 +547,7 @@ var hh2CliSeeds = []string{
 
 func FuzzStdHttpH2_Client(f *testing.F) {
 	f.Cleanup(hh2Stop)
+	hh2Exe(f)
 	for _, s := range hh2CliSeeds {
 		f.Add(hh2Unhex(s))
 	}

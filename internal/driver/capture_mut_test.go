@@ -159,6 +159,7 @@ export Main(sys: &System): OutOfMemory|WriteError!void {
 }
 
 func TestMutCaptureRejectEndToEnd(t *testing.T) {
+	t.Parallel()
 	helpers := `Each(xs: []i32, const f: fn(&i32)) {
     for x in xs {
         f(&x)
@@ -328,6 +329,7 @@ Token.Close(self) {
 // literal, and plain self/iterator behind mut under eval's tagged
 // borrow-tracking mode to prove zero aliasing or tag violations.
 func TestMutCaptureTaggedEval(t *testing.T) {
+	t.Parallel()
 	src := `Each(xs: []i32, const f: fn(&i32)) {
     for x in xs {
         f(&x)

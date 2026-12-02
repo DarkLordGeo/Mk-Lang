@@ -17,6 +17,7 @@ import (
 // `A(A:A[A ![]])`). In operand position the macro form keeps its error, and
 // in a bracket the named macro forms (E1221) and panic! (E1210) keep theirs.
 func TestFuzzFormatBangInBracket(t *testing.T) {
+	t.Parallel()
 	for _, src := range []string{
 		"A(a: List[E![]u8])\n",
 		"A(a: List[E!(int, int)])\n",
@@ -39,6 +40,7 @@ func TestFuzzFormatBangInBracket(t *testing.T) {
 // PascalCase name, never `SizeOf_`, which E0207 refuses; a local or a
 // parameter keeps `name_` (snake_case allows it).
 func TestPackUniverseNameRename(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct{ src, alt string }{
 		{"SizeOf(n: int): int {\n    return n\n}\n", "rename it to a free PascalCase name"},
 		{"struct Cast {}\n", "rename it to a free PascalCase name"},

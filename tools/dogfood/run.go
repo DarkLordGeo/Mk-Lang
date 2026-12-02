@@ -25,6 +25,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -263,7 +264,13 @@ func (h *harness) buildRun(d *Dogfood, rr *RunReport, pgo bool) bool {
 		rr.Status, rr.Reason = "fail", err.Error()
 		return false
 	}
-	for _, bin := range d.Bins {
+	rr.Builds = make([]*BuildReport, len(d.Bins))
+	var (
+		buildMu sync.Mutex
+		failed  bool
+		wg      sync.WaitGroup
+	)
+	buildBin := func(i int, bin string) {
 		exe := filepath.Join(outDir, bin)
 		if rr.Target == targetWindows {
 			exe += ".exe"
@@ -277,20 +284,50 @@ func (h *harness) buildRun(d *Dogfood, rr *RunReport, pgo bool) bool {
 		}
 		args = append(args, d.Dir)
 		br := &BuildReport{Bin: bin, Command: "mk " + strings.Join(args, " ")}
-		rr.Builds = append(rr.Builds, br)
+		rr.Builds[i] = br
 		start := time.Now()
 		cmd := exec.Command(h.mk, args...)
 		cmd.Dir = d.Dir
-		cmd.Env = append(h.childEnv(), "MK_CACHE="+filepath.Join(h.work, "dogfood", "cache", d.Name))
+		cmd.Env = append(h.childEnv(), "MK_CACHE="+filepath.Join(h.work, "dogfood", "cache"))
 		out, err := cmd.CombinedOutput()
 		br.Seconds = secs(time.Since(start))
 		br.Output = tail(lines(out), 40)
+		buildMu.Lock()
+		defer buildMu.Unlock()
 		if err != nil {
-			rr.Status, rr.Reason = "fail", fmt.Sprintf("mk build --bin %s: %v", bin, err)
-			return false
+			if !failed {
+				failed = true
+				rr.Status, rr.Reason = "fail", fmt.Sprintf("mk build --bin %s: %v", bin, err)
+			}
+			return
 		}
 		br.OK = true
 		rr.exes[bin] = exe
+	}
+	if len(d.Bins) > 0 {
+		// Build the first bin first so the shared MK_CACHE is warm for any
+		// remaining bins built in parallel.
+		buildBin(0, d.Bins[0])
+		if !failed && len(d.Bins) > 1 {
+			for i := 1; i < len(d.Bins); i++ {
+				wg.Add(1)
+				go func(i int, bin string) {
+					defer wg.Done()
+					buildBin(i, bin)
+				}(i, d.Bins[i])
+			}
+			wg.Wait()
+		}
+	}
+	if failed {
+		var kept []*BuildReport
+		for _, br := range rr.Builds {
+			if br != nil {
+				kept = append(kept, br)
+			}
+		}
+		rr.Builds = kept
+		return false
 	}
 	if hasPtyCase(d.Dir) && rr.Target != targetFree {
 		// ptyrun is the harness's tool: built here, with the dogfood's own
@@ -331,23 +368,34 @@ func (h *harness) caseWork(d *Dogfood, rr *RunReport, name string) (string, erro
 	return w, os.MkdirAll(w, 0o755)
 }
 
-// runCases runs every case of a host or freestanding run.
+// runCases runs every case of a host or freestanding run. Non-bench cases run
+// concurrently with a bounded pool when the suite budget allows (keeping tight
+// budget unit tests deterministic), and the bench case runs alone afterward so
+// its timing is uncontended.
 func (h *harness) runCases(d *Dogfood, cases []*Case, rr *RunReport) {
-	for _, c := range cases {
-		cr := &CaseReport{Name: c.Name}
-		rr.Cases = append(rr.Cases, cr)
+	rr.Cases = make([]*CaseReport, len(cases))
+	for i, c := range cases {
+		rr.Cases[i] = &CaseReport{Name: c.Name}
+	}
+	var usedMu sync.Mutex
+	runOne := func(i int) {
+		c := cases[i]
+		cr := rr.Cases[i]
 		s, err := c.resolve(rr.Target, rr.Profile)
 		if err != nil {
 			cr.Status, cr.Reason = "fail", err.Error()
-			continue
+			return
 		}
 		if s.Skip != "" {
 			cr.Status, cr.Reason = "skip", s.Skip
-			continue
+			return
 		}
-		if rr.used >= h.suiteLimit {
+		usedMu.Lock()
+		over := rr.used >= h.suiteLimit
+		usedMu.Unlock()
+		if over {
 			cr.Status, cr.Reason = "fail", fmt.Sprintf("not run: the suite's time limit of %v is spent", h.suiteLimit)
-			continue
+			return
 		}
 		start := time.Now()
 		if rr.Target == targetFree {
@@ -356,9 +404,47 @@ func (h *harness) runCases(d *Dogfood, cases []*Case, rr *RunReport) {
 			h.runHosted(d, c, s, rr, cr, start)
 		}
 		took := time.Since(start)
+		usedMu.Lock()
 		rr.used += took
+		usedMu.Unlock()
 		cr.Seconds = secs(took)
 		h.say("    %-4s %s %s", cr.Status, c.Name, firstOf(cr.Diffs, cr.Reason))
+	}
+	if len(cases) <= 1 || h.suiteLimit < 10*time.Second || rr.Target == targetFree {
+		for i := range cases {
+			runOne(i)
+		}
+		return
+	}
+	var parIdx, benchIdx []int
+	for i, c := range cases {
+		if c.Name == "bench" {
+			benchIdx = append(benchIdx, i)
+		} else {
+			parIdx = append(parIdx, i)
+		}
+	}
+	if len(parIdx) > 0 {
+		workers := min(len(parIdx), min(4, max(1, runtime.GOMAXPROCS(0))))
+		work := make(chan int, len(parIdx))
+		for _, i := range parIdx {
+			work <- i
+		}
+		close(work)
+		var wg sync.WaitGroup
+		for range workers {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for i := range work {
+					runOne(i)
+				}
+			}()
+		}
+		wg.Wait()
+	}
+	for _, i := range benchIdx {
+		runOne(i)
 	}
 }
 
@@ -449,7 +535,7 @@ func (h *harness) command(d *Dogfood, c *Case, s *Spec, rr *RunReport, x Subst, 
 		if rr.Profile == "release" {
 			argv = append(argv, "--release")
 		}
-		return append(argv, d.Dir), append(env, "MK_CACHE="+filepath.Join(h.work, "dogfood", "cache", d.Name)), true
+		return append(argv, d.Dir), append(env, "MK_CACHE="+filepath.Join(h.work, "dogfood", "cache")), true
 	}
 	bin := s.Bin
 	if bin == "" {

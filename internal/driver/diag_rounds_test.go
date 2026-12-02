@@ -147,7 +147,7 @@ export DropTok(a: &Alloc) {
 	if err := os.WriteFile(file, []byte(src), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	cfg := Config{Root: file, StdDir: std, CacheDir: t.TempDir()}
+	cfg := Config{Root: file, StdDir: std}
 	s, err := NewSession(cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -208,7 +208,7 @@ export Put3(a: &Alloc, m: mut HeapMap[int, Res], r: Res, old: int): OutOfMemory!
 	if err := os.WriteFile(file, []byte(src), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	cfg := Config{Root: file, StdDir: std, CacheDir: t.TempDir()}
+	cfg := Config{Root: file, StdDir: std}
 	run := func() *FixResult {
 		s, err := NewSession(cfg)
 		if err != nil {
@@ -280,7 +280,7 @@ impl Adder for Index {
 	if d := v.Report.Diags[0].Diag; len(d.Fixes) != 0 || !strings.Contains(strings.Join(d.Alternatives, "|"), "word: str into self") {
 		t.Errorf("after T6: fixes %+v alternatives %q", d.Fixes, d.Alternatives)
 	}
-	s, err := NewSession(Config{Root: file, CacheDir: t.TempDir()})
+	s, err := NewSession(Config{Root: file})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -357,7 +357,7 @@ test "run" {
 	if err := os.WriteFile(filepath.Join(dir, "lib.mk"), []byte(src), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	s, err := NewSession(Config{Root: dir, CacheDir: t.TempDir()})
+	s, err := NewSession(Config{Root: dir})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -483,7 +483,7 @@ func verifyWith(t *testing.T, src string, budget int, edit func(Result)) (Result
 	if err := os.WriteFile(file, []byte(src), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	s, err := NewSession(Config{Root: file, CacheDir: t.TempDir()})
+	s, err := NewSession(Config{Root: file})
 	if err != nil {
 		t.Fatal(err)
 	}

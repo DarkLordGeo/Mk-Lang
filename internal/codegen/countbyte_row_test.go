@@ -56,6 +56,7 @@ func loadCountbyte(t *testing.T) countbyteRow {
 // 64-byte boundary and exits 3 when it is not; the Mk columns, which cannot
 // align an arena slice without std.raw, carry the labelled exception.
 func TestCountByteAligned(t *testing.T) {
+	t.Parallel()
 	c := countbyteFile(t, "countbyte.c")
 	for _, want := range []string{"malloc((size_t)n + 64)", "((64 - ((uintptr_t)raw & 63)) & 63)", "(uintptr_t)buf % 64 != 0", "return 3;"} {
 		if !strings.Contains(c, want) {
@@ -76,6 +77,7 @@ func TestCountByteAligned(t *testing.T) {
 // TestCountByteNoBuiltin: the C column uses only the vector
 // layer; of the __builtin_ hints the table allows only __builtin_ctz.
 func TestCountByteNoBuiltin(t *testing.T) {
+	t.Parallel()
 	code := regexp.MustCompile(`(?s)/\*.*?\*/|//[^\n]*`).ReplaceAllString(countbyteFile(t, "countbyte.c"), "")
 	for _, b := range regexp.MustCompile(`__builtin_\w+`).FindAllString(code, -1) {
 		if b != "__builtin_ctz" {
@@ -91,6 +93,7 @@ func TestCountByteNoBuiltin(t *testing.T) {
 // not, so the row has the mk-wrap column, whose source differs from mk's
 // only in comments and in writing the count with +%.
 func TestCountByteWrapColumn(t *testing.T) {
+	t.Parallel()
 	r := loadCountbyte(t)
 	if r.Sources["mk-wrap"] != "mkwrap" {
 		t.Fatalf("sources.mk-wrap = %q, want mkwrap", r.Sources["mk-wrap"])
@@ -131,6 +134,7 @@ func TestCountByteWrapColumn(t *testing.T) {
 // baseline of its arguments with 0 repetitions, bytes = n * reps, and a
 // checksum.
 func TestCountByteSizes(t *testing.T) {
+	t.Parallel()
 	r := loadCountbyte(t)
 	sizes := map[string]bool{}
 	for _, v := range r.Variants {

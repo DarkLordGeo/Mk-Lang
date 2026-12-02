@@ -25,7 +25,8 @@ import (
 // replaced, so a plain warm check after it loads lib from the cache again
 // and prints the cold bytes.
 func TestCacheVerifyShadowModeInterface(t *testing.T) {
-	cfg := Config{Root: writeTree(t, incPkg("x + 1")), CacheDir: t.TempDir(), Target: types.X86_64Windows}
+	t.Parallel()
+	cfg := Config{Root: writeTree(t, incPkg("x + 1")), CacheDir: t.TempDir(), Target: types.X86_64Windows, LazyStd: true}
 	s, err := NewSession(cfg)
 	if err != nil {
 		t.Fatal(err)

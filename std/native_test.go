@@ -62,10 +62,17 @@ func wslGuard() {
 	}
 }
 
-// mkCmd runs mk with args in dir, MK_STD pointing at stdDir, and returns its
-// combined output and exit status. mk test or mk run of x86_64-linux
-// starts wsl.exe in the mk child, so it is guarded too.
+// mkCmd runs mk with args in dir, MK_STD pointing at stdDir when non-empty,
+// and returns its combined output and exit status. mk test or mk run of
+// x86_64-linux starts wsl.exe in the mk child, so it is guarded too.
 func mkCmd(t testing.TB, dir, stdDir string, args ...string) (string, int) {
+	t.Helper()
+	return mkCmdEnv(t, dir, stdDir, nil, args...)
+}
+
+// mkCmdEnv is mkCmd with extraEnv (NAME=VALUE pairs) appended to the child
+// process environment instead of mutating the test process with t.Setenv.
+func mkCmdEnv(t testing.TB, dir, stdDir string, extraEnv []string, args ...string) (string, int) {
 	t.Helper()
 	if len(args) > 0 && (args[0] == "test" || args[0] == "run") &&
 		(slices.Contains(args, "x86_64-linux") || slices.Contains(args, "--target=x86_64-linux")) {
@@ -75,7 +82,14 @@ func mkCmd(t testing.TB, dir, stdDir string, args ...string) (string, int) {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, mkExe(t), args...)
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "MK_STD="+stdDir)
+	env := os.Environ()
+	if stdDir != "" {
+		env = append(env, "MK_STD="+stdDir)
+	}
+	if len(extraEnv) > 0 {
+		env = append(env, extraEnv...)
+	}
+	cmd.Env = env
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out
 	err := cmd.Run()
@@ -91,14 +105,18 @@ func mkCmd(t testing.TB, dir, stdDir string, args ...string) (string, int) {
 	return strings.ReplaceAll(out.String(), "\r\n", "\n"), status
 }
 
-// buildNative copies std with fixtures, writes src as main.mk and builds it
-// (with extra build flags, for instance --release); it returns the
+// buildNative copies std with fixtures (or uses mk's embedded std when there
+// are no fixtures and mk was built from this tree), writes src as main.mk and
+// builds it (with extra build flags, for instance --release); it returns the
 // executable's path. A failed build fails the test, except a missing
 // toolchain, which skips it.
-func buildNative(t *testing.T, fixtures map[string]string, src string, flags ...string) string {
+func buildNative(t testing.TB, fixtures map[string]string, src string, flags ...string) string {
 	t.Helper()
 	root := t.TempDir()
-	stdDir := copyStd(t, root, fixtures)
+	stdDir := ""
+	if len(fixtures) > 0 || !mkIsInternal(t) {
+		stdDir = copyStd(t, root, fixtures)
+	}
 	if err := os.WriteFile(filepath.Join(root, "main.mk"), []byte(src), 0o644); err != nil {
 		t.Fatal(err)
 	}

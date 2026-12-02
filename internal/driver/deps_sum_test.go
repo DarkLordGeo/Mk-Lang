@@ -22,6 +22,7 @@ const (
 func sumHash(prefix, c string) string { return prefix + strings.Repeat(c, 64) }
 
 func TestSum_ParseOrderWrite(t *testing.T) {
+	t.Parallel()
 	lines := []string{
 		"github.com/someone/toml v0.9.3 " + sumCommitB + " " + sumHash("tree-sha256:", "4"),
 		"github.com/someone/golden v2.0.0 " + sumCommitA + " " + sumHash("tree-sha256:", "c"),
@@ -61,6 +62,7 @@ func TestSum_ParseOrderWrite(t *testing.T) {
 }
 
 func TestSum_Checks(t *testing.T) {
+	t.Parallel()
 	s := newPkgSum()
 	l := sumLine{Source: "github.com/someone/toml", Version: "0.9.3", Commit: sumCommitB, Hash: sumHash("tree-sha256:", "4")}
 	if r, _ := s.check(l); r != "" || !s.add(l) || s.add(l) {
@@ -85,6 +87,7 @@ func TestSum_Checks(t *testing.T) {
 }
 
 func TestSum_ParseRefusals(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, line string }{
 		{"three fields", "github.com/x/y v1.0.0 " + sumCommitA},
 		{"no v", "github.com/x/y 1.0.0 " + sumCommitA + " " + sumHash("tree-sha256:", "a")},
@@ -112,6 +115,7 @@ func TestSum_ParseRefusals(t *testing.T) {
 
 // A url with a query is never recorded.
 func TestSum_URLWithQueryNotAdded(t *testing.T) {
+	t.Parallel()
 	s := newPkgSum()
 	if s.add(sumLine{Source: "https://example.com/a.tar.gz?token=x", Hash: sumHash("tree-sha256:", "a")}) || len(s.lines) != 0 {
 		t.Error("a url with a query was recorded")

@@ -23,6 +23,7 @@ import (
 )
 
 func TestSingleFileModeReadsOneFile(t *testing.T) {
+	t.Parallel()
 	dir := writeTree(t, map[string]string{
 		"one.mk":   "export F(): int {\n    return 1\n}\n",
 		"other.mk": "this does not parse (\n",
@@ -66,6 +67,7 @@ func pkgModules(mods []string) []string {
 }
 
 func TestDirectoryModeIsOneModule(t *testing.T) {
+	t.Parallel()
 	dir := writeTree(t, map[string]string{
 		"a.mk":     "export Main(sys: &System) {\n    G()\n}\n",
 		"b.mk":     "G() {\n}\n",
@@ -82,11 +84,13 @@ func TestDirectoryModeIsOneModule(t *testing.T) {
 }
 
 func TestDirectoryModeIsABinRoot(t *testing.T) {
+	t.Parallel()
 	dir := writeTree(t, map[string]string{"a.mk": "G() {\n}\n"})
 	expectLines(t, check(t, Config{Root: dir}), "a.mk:1:1:E0201")
 }
 
 func TestFileOrderIsByteOrder(t *testing.T) {
+	t.Parallel()
 	dir := writeTree(t, map[string]string{
 		"pkg.mk":    manifest(nil),
 		"m/b.mk":    "export B(): int {\n    return 1\n}\n",
@@ -116,6 +120,7 @@ func TestFileOrderIsByteOrder(t *testing.T) {
 }
 
 func TestCaseOnlyFileNames(t *testing.T) {
+	t.Parallel()
 	// From the listing alone: a memory tree holds both names even where the
 	// file system folds case.
 	ds := checkMemPackage(t, map[string]string{
@@ -133,6 +138,7 @@ func TestCaseOnlyFileNames(t *testing.T) {
 }
 
 func TestCaseOnlyModuleDirs(t *testing.T) {
+	t.Parallel()
 	ds := checkMemPackage(t, map[string]string{
 		"pkg.mk":    manifest(nil),
 		"Util/a.mk": "export A(): int {\n    return 1\n}\n",
@@ -144,6 +150,7 @@ func TestCaseOnlyModuleDirs(t *testing.T) {
 }
 
 func TestE0101_FileTooLarge(t *testing.T) {
+	t.Parallel()
 	dir := writeTree(t, map[string]string{"big.mk": strings.Repeat("// x\n", 100)})
 	// A synthetic limit, so no 4 GiB file is needed. It applies to std's
 	// files too, so std here is m1Std's, which holds no .mk file.
@@ -156,6 +163,7 @@ func TestE0101_FileTooLarge(t *testing.T) {
 }
 
 func TestE0001_UnreadableFileReported(t *testing.T) {
+	t.Parallel()
 	dir := writeTree(t, map[string]string{
 		"a.mk": "export Main(sys: &int) {\n    F()\n}\n",
 		"b.mk": "F() {\n}\n",
@@ -183,6 +191,7 @@ func TestE0001_UnreadableFileReported(t *testing.T) {
 }
 
 func TestStdModuleTable(t *testing.T) {
+	t.Parallel()
 	stdDir := fakeStd(t)
 	user := writeTree(t, map[string]string{"main.mk": "export F(): int {\n    return 1\n}\n"})
 	for _, tc := range []struct {
@@ -207,6 +216,7 @@ func TestStdModuleTable(t *testing.T) {
 }
 
 func TestE1102_StdManifestPermits(t *testing.T) {
+	t.Parallel()
 	// The stand-in std's sys/windows holds an unsafe block; std/pkg.mk's
 	// unsafe_modules lists the directory.
 	user := writeTree(t, map[string]string{"main.mk": "export F(): int {\n    return 1\n}\n"})
@@ -221,6 +231,7 @@ func TestE1102_StdManifestPermits(t *testing.T) {
 // refused (a call, an operator) evaluate; what does not type is check's
 // diagnostic, reported alone.
 func TestManifestEvaluated(t *testing.T) {
+	t.Parallel()
 	text := `const Root = "src"
 
 const Bins: []pkg.Bin = [pkg.Bin(name: "notes", root: Root, link_script: "", cpu: "", subsystem: "console"), pkg.Bin(name: "admin", root: "admin", link_script: "", cpu: "", subsystem: "console")]
@@ -327,6 +338,7 @@ func firstReason(ds []*diag.Diagnostic) string {
 }
 
 func TestEmptyDeferredFieldsAccepted(t *testing.T) {
+	t.Parallel()
 	dir := writeTree(t, map[string]string{
 		"pkg.mk":   manifest(nil),
 		"src/a.mk": "export A(): int {\n    return 1\n}\n",
@@ -339,6 +351,7 @@ func TestEmptyDeferredFieldsAccepted(t *testing.T) {
 // TestCImport_ManifestFaults: a fault in a C field is E0202 invalid at the
 // field (cimport.go validateC), before any module is read.
 func TestCImport_ManifestFaults(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ field, value, at string }{
 		{"c_sources", `[pkg.CSource(path: "lib/x.cpp", flags: [])]`, "c_sources[0].path"},
 		{"c_sources", `[pkg.CSource(path: "lib/missing.c", flags: [])]`, "c_sources[0].path"},
@@ -371,6 +384,7 @@ func TestCImport_ManifestFaults(t *testing.T) {
 }
 
 func TestManifestBeforeLoad(t *testing.T) {
+	t.Parallel()
 	sel := `[pkg.Select(os: "windows", modules: [pkg.Module(name: "os.native", dir: "src/os/windows")]), ` +
 		`pkg.Select(os: "linux", modules: [pkg.Module(name: "os.native", dir: "src/os/linux")])]`
 	dir := writeTree(t, map[string]string{
@@ -412,6 +426,7 @@ func TestManifestBeforeLoad(t *testing.T) {
 // nothing of the module pipeline runs. Positions are the emitter's, so only
 // the file, the code and the manifest step's facts are compared.
 func TestManifestErrorsAlone(t *testing.T) {
+	t.Parallel()
 	type want struct{ file, code, manifest, reason string }
 	broken := "src/main.mk"
 	for _, tc := range []struct {
@@ -474,6 +489,7 @@ func TestManifestErrorsAlone(t *testing.T) {
 }
 
 func TestTargetSelectionExcludesOtherOS(t *testing.T) {
+	t.Parallel()
 	sel := `[pkg.Select(os: "windows", modules: [pkg.Module(name: "os.native", dir: "src/os/windows")]), ` +
 		`pkg.Select(os: "linux", modules: [pkg.Module(name: "os.native", dir: "src/os/linux")])]`
 	files := map[string]string{

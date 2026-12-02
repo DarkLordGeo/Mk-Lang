@@ -42,6 +42,7 @@ func bodyReads(t *testing.T, lib, src string) []types.Read {
 // names the reads it must find in m.F's read set ("*" matches any key or
 // name).
 func TestIncrReadProtocol(t *testing.T) {
+	t.Parallel()
 	const lib = "export struct Q {\n\texport n: int\n}\n\nexport struct R {\n\texport n: int\n}\n\n" +
 		"export const K: int = 3\n\nexport Make(): Q {\n\treturn Q(n: 1)\n}\n\n" +
 		"export interface Shape {\n\tArea(&self): int\n}\n\nimpl Shape for Q {\n\tArea(&self): int {\n\t\treturn 1\n\t}\n}\n\n" +

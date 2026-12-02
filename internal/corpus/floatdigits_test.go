@@ -339,6 +339,7 @@ func digitsStd(t *testing.T, files map[string]string) string {
 // TestOracle pins the oracle's layout on both sides of each threshold,
 // so TestDiffFloatDigits never compares with a wrong oracle.
 func TestOracle(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		x    float64
 		wide bool

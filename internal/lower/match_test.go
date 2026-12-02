@@ -197,6 +197,7 @@ var shapeInputs = []struct {
 }
 
 func TestMatch_DecisionTree(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, shapeMatch+`G(s: str): int {
 	match s {
 		"a" {
@@ -253,6 +254,7 @@ H(b: bool, n: int): int {
 }
 
 func TestMatch_SizeGuardFallback(t *testing.T) {
+	t.Parallel()
 	src := `enum T {
 	V(a: int, b: int, c: int)
 	W
@@ -438,6 +440,7 @@ func walkArgs(t *testing.T, b *mir.Body, args ...mval) uint64 {
 }
 
 func TestMatch_MultiScrutineeOrBindsAndGuards(t *testing.T) {
+	t.Parallel()
 	const src = `enum Cmd {
 	Move(dx: int)
 	Jump(dx: int)
@@ -520,6 +523,7 @@ StructOr(s: Box): int {
 }
 
 func TestMatch_BindingModes(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `enum E {
 	A(n: int)
 	B

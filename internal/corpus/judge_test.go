@@ -86,6 +86,7 @@ func expectJ(t *testing.T, name string, j Judgement, st Status, reason string) {
 }
 
 func TestJudgeTable(t *testing.T) {
+	t.Parallel()
 	f := newFixture(src)
 	none := driver.StdState{}
 	rej := block(VerdictReject, src, []diag.Code{diag.E0501}, Marker{Line: 2, Code: diag.E0501})
@@ -129,6 +130,7 @@ func TestJudgeTable(t *testing.T) {
 // Rule 8b: the need is wired, but the driver ran nothing past Through
 // because std is missing.
 func TestJudgeThroughBelowNeedIsPending(t *testing.T) {
+	t.Parallel()
 	f := newFixture(src)
 	std := driver.StdState{Missing: []string{"Print", "System"}}
 	// A names code (E0201; E0609 is a types and flow code).
@@ -144,6 +146,7 @@ func TestJudgeThroughBelowNeedIsPending(t *testing.T) {
 // NeedOf for every catalogue code, and the judgements with the types
 // stages wired and flow not.
 func TestJudgeNeedIsTheEmittingStage(t *testing.T) {
+	t.Parallel()
 	for _, e := range diag.Catalogue() {
 		c := e.Code
 		got := NeedOf(c)
@@ -186,6 +189,7 @@ func TestJudgeNeedIsTheEmittingStage(t *testing.T) {
 // No rule compares a phase by equality; every stage wired passes an ok
 // block whatever the stage set holds beyond its need.
 func TestJudgeOKWithEveryStage(t *testing.T) {
+	t.Parallel()
 	f := newFixture(src)
 	ok := block(VerdictOK, src, nil)
 	expectJ(t, "every stage", Judge(ok, f.result(diag.PhaseFlow), driver.StdState{}, allStages()), StatusPass, "")
@@ -194,6 +198,7 @@ func TestJudgeOKWithEveryStage(t *testing.T) {
 
 // A gap in std makes a block PENDING, not FAIL.
 func TestJudgeStdGapIsPending(t *testing.T) {
+	t.Parallel()
 	f := newFixture(src)
 	ok := block(VerdictOK, src, nil)
 	e0201 := f.d(diag.E0201, f.block, 2, "Print")
@@ -222,6 +227,7 @@ func TestJudgeStdGapIsPending(t *testing.T) {
 
 // A code emitted in two groups waits for the later one.
 func TestJudgeTwoGroupCodeTakesLaterGroup(t *testing.T) {
+	t.Parallel()
 	// The group each multi-group code of diag.GroupForms waits for, pinned
 	// as the policy stood before the table moved to diag, so a change
 	// of the contract's rows shows here instead of silently moving a need.
@@ -279,6 +285,7 @@ func TestJudgeTwoGroupCodeTakesLaterGroup(t *testing.T) {
 // 8b), not FAIL; without the header the parse group applies and the same
 // report is FAIL.
 func TestNeedsNamesOnE0101IsHonoured(t *testing.T) {
+	t.Parallel()
 	if !EmittedIn(diag.E0101, diag.PhaseNames) || TwoGroup(diag.E0101) || GroupOf(diag.E0101) != diag.PhaseParse {
 		t.Fatalf("E0101: EmittedIn(names) %v, TwoGroup %v, GroupOf %s; want true, false, parse",
 			EmittedIn(diag.E0101, diag.PhaseNames), TwoGroup(diag.E0101), GroupOf(diag.E0101))
@@ -431,6 +438,7 @@ func TestPlacementSensitiveBlocks(t *testing.T) {
 // whole compile; rules 1, 2 and 4 still decide first, and once the stage is
 // wired the rule is gone.
 func TestJudgeSkippedStageIsPendingWhateverE(t *testing.T) {
+	t.Parallel()
 	f := newFixture(src)
 	none := driver.StdState{}
 	gen := driver.StageSet(0).With(driver.StageGen)
@@ -479,6 +487,7 @@ func TestJudgeSkippedStageIsPendingWhateverE(t *testing.T) {
 // E0201 on a member the gen line would have declared). Rule 4 passes it
 // again once the stage is wired.
 func TestStubbedStageNeverPasses(t *testing.T) {
+	t.Parallel()
 	f := newFixture(src)
 	e0201 := block(VerdictReject, src, []diag.Code{diag.E0201}, Marker{Line: 3, Code: diag.E0201})
 	r := f.result(diag.PhaseFlow, f.d(diag.E0201, f.block, 3, "b"))
@@ -494,6 +503,7 @@ func TestStubbedStageNeverPasses(t *testing.T) {
 // fails an E0001 in any other unit, and a reject E0001 unit whose E0001 is
 // spanless still fails (rule 2), as does one with the wrong line (rule 9).
 func TestMarkedE0001Passes(t *testing.T) {
+	t.Parallel()
 	f := newFixture(src)
 	none := driver.StdState{}
 	e0001 := block(VerdictReject, src, []diag.Code{diag.E0001}, Marker{Line: 2, Code: diag.E0001})

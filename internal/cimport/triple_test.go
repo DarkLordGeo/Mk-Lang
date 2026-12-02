@@ -63,6 +63,7 @@ func TestCImport_NativeTargetMacros(t *testing.T) {
 }
 
 func TestCImport_WindowsClangTarget(t *testing.T) {
+	t.Parallel()
 	const want = "x86_64-pc-windows-msvc19.33.0"
 	req := Request{Target: "x86_64-windows", Triple: ParseTriple("x86_64-windows")}
 	if got := baseArgs(req, "")[0]; got != "--target="+want {

@@ -14,6 +14,20 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+
+	"mk/internal/source"
+)
+
+type probeCacheKey struct {
+	id     source.Hash
+	clang  string
+	triple string
+}
+
+var (
+	probeCacheMu sync.Mutex
+	probeCache   = map[probeCacheKey]TargetFacts{}
 )
 
 // TargetFacts is what clang says about a triple.
@@ -34,6 +48,17 @@ func (f TargetFacts) Header() string {
 // ignored. The driver caches the result by (Identity, triple). The error is
 // *ToolError, or says a line was missing from clang's output.
 func (t *Tools) Probe(ctx context.Context, triple string) (TargetFacts, error) {
+	canCache := t != nil && t.Clang != "" && t.Version.Line != ""
+	var key probeCacheKey
+	if canCache {
+		key = probeCacheKey{id: t.Identity(), clang: t.Clang, triple: triple}
+		probeCacheMu.Lock()
+		cached, ok := probeCache[key]
+		probeCacheMu.Unlock()
+		if ok {
+			return cached, nil
+		}
+	}
 	dir, err := os.MkdirTemp("", "mk-probe-")
 	if err != nil {
 		return TargetFacts{}, err
@@ -47,7 +72,13 @@ func (t *Tools) Probe(ctx context.Context, triple string) (TargetFacts, error) {
 	if err != nil {
 		return TargetFacts{}, err
 	}
-	return parseProbe(string(out))
+	facts, err := parseProbe(string(out))
+	if err == nil && canCache {
+		probeCacheMu.Lock()
+		probeCache[key] = facts
+		probeCacheMu.Unlock()
+	}
+	return facts, err
 }
 
 // probeArgs is the probe's clang command line after the executable.

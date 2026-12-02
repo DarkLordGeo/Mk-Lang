@@ -46,7 +46,7 @@ func TestQuerySigValueResult(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "src", "main.mk"), []byte(valueResultSrc), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	s, err := NewSession(Config{Root: dir, CacheDir: t.TempDir()})
+	s, err := NewSession(Config{Root: dir})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,6 +77,7 @@ func TestQuerySigValueResult(t *testing.T) {
 }
 
 func TestAPIDiffValueResult(t *testing.T) {
+	t.Parallel()
 	v1 := "error Bad\n\ntype R = Bad!int\n\nexport Get(x: &R): R {\n    return *x\n}\n"
 	v2 := strings.Replace(v1, "export Get(x: &R): R {\n    return *x", "export Get(x: &R): Bad!int {\n    return try *x", 1)
 	res := apiDiffFiles(t, v1, v2)

@@ -15,6 +15,7 @@ import (
 )
 
 func TestLSPIncrementalSync(t *testing.T) {
+	t.Parallel()
 	_, mainURI, _ := writeFixture(t)
 	c := start(t)
 	res := c.init(false)
@@ -43,6 +44,7 @@ func TestLSPIncrementalSync(t *testing.T) {
 }
 
 func TestLSPPullDiagnostics(t *testing.T) {
+	t.Parallel()
 	_, mainURI, _ := writeFixture(t)
 	c := start(t)
 	res := c.init(true)
@@ -69,6 +71,7 @@ func TestLSPPullDiagnostics(t *testing.T) {
 }
 
 func TestLSPWorkDoneProgress(t *testing.T) {
+	t.Parallel()
 	_, mainURI, _ := writeFixture(t)
 	c := start(t)
 	var init struct {
@@ -117,6 +120,7 @@ func progressKinds(c *client) []string {
 }
 
 func TestLSPHoverErrorCode(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	text := "// see E0501 here\nexport Main(sys: &System) {\n}\n"
 	path := dir + "/c.mk"
@@ -135,6 +139,7 @@ func TestLSPHoverErrorCode(t *testing.T) {
 // TestLSPHoverKeywords: a keyword, a flow word, a rule word and an
 // operator show their rule and section; a string's text shows nothing.
 func TestLSPHoverKeywords(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := dir + "/k.mk"
 	text := "First(a: []u8, b: []u8): []u8 from a {\n    defer { }\n    _ = 1 + 2 == 3\n    _ = \"a + b\"\n    return a\n}\n"

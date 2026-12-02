@@ -22,6 +22,7 @@ import (
 // lets a call outside unsafe make (every Atomic method is safe by
 // rawUnsafe's owner rule, which the paragraph states as such).
 func TestRawParagraphNamesEveryExport(t *testing.T) {
+	t.Parallel()
 	src, err := os.ReadFile(filepath.Join("raw", "raw.mk"))
 	if err != nil {
 		t.Fatal(err)

@@ -27,7 +27,7 @@ func checkText(t *testing.T, src string) Result {
 	if err := os.WriteFile(file, []byte(src), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	s, err := NewSession(Config{Root: file, CacheDir: t.TempDir()})
+	s, err := NewSession(Config{Root: file, LazyStd: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +83,7 @@ func TestAssertHabit(t *testing.T) {
 	if err := os.WriteFile(file, []byte(src), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	s, err := NewSession(Config{Root: file, CacheDir: t.TempDir()})
+	s, err := NewSession(Config{Root: file, LazyStd: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,6 +127,7 @@ Above(xs: []i32, limit: i32): int {
 // accepted block shows the `*self into self` clause, and every flow code's
 // text holds its full corpus blocks.
 func TestExplainFlowWhole(t *testing.T) {
+	t.Parallel()
 	e, _ := Explain("E0604")
 	if !strings.Contains(e.Text(), "Deep.Mix(mut self) *self into self {") {
 		t.Errorf("mk explain E0604:\n%s", e.Text())
@@ -173,7 +174,7 @@ func queryText(t *testing.T, src, q string, args ...string) *QueryAnswer {
 	if err := os.WriteFile(file, []byte(src), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	s, err := NewSession(Config{Root: file, CacheDir: t.TempDir()})
+	s, err := NewSession(Config{Root: file, LazyStd: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -278,7 +279,7 @@ func verifiedCheck(t *testing.T, src string) (Result, string) {
 	if err := os.WriteFile(file, []byte(src), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	s, err := NewSession(Config{Root: file, CacheDir: t.TempDir()})
+	s, err := NewSession(Config{Root: file, LazyStd: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -368,7 +369,7 @@ Stash(h: &Holder, v: &i32): &Holder from h {
 	if len(f.Edits) != 1 || f.Edits[0].Text != " into h" {
 		t.Fatalf("fix %+v", f)
 	}
-	s, err := NewSession(Config{Root: file, CacheDir: t.TempDir()})
+	s, err := NewSession(Config{Root: file, LazyStd: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -422,7 +423,7 @@ Run(p: mut Parser, src: &str) {
 	if err := os.WriteFile(file, []byte(src), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	s, err := NewSession(Config{Root: file, CacheDir: t.TempDir()})
+	s, err := NewSession(Config{Root: file, LazyStd: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -564,7 +565,7 @@ func TestCanonicalElseDefault(t *testing.T) {
 		t.Fatal(err)
 	}
 	run := func() *FixResult {
-		s, err := NewSession(Config{Root: file, CacheDir: t.TempDir()})
+		s, err := NewSession(Config{Root: file, LazyStd: true})
 		if err != nil {
 			t.Fatal(err)
 		}

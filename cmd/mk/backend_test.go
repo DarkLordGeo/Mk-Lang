@@ -17,6 +17,7 @@ import (
 )
 
 func TestBackendFlags(t *testing.T) {
+	t.Parallel()
 	for _, cmd := range []string{"build", "run"} {
 		for _, tc := range []struct {
 			args []string

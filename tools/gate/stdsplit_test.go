@@ -25,6 +25,7 @@ import (
 // gave for it, so a pattern holds ./std exactly when go list says so;
 // a pattern go list did not expand stays.
 func TestSplitStd(t *testing.T) {
+	t.Parallel()
 	expand := map[string][]string{
 		"./...":          {"./cmd/mk", "./internal/abi", "./std", "./tools/gate"},
 		"./s...":         {"./std"},
@@ -69,6 +70,7 @@ func sameRuns(a, b []goTestRun) bool {
 // TestParseArgs: -stdtimeout reaches the gate, 4h by default, and a
 // value under a second is refused.
 func TestParseArgs(t *testing.T) {
+	t.Parallel()
 	g, err := parseArgs(nil)
 	if err != nil || g.stdTimeout != 4*time.Hour {
 		t.Errorf("default: %v %v", g, err)
@@ -277,6 +279,7 @@ func TestTestAndLinuxSteps(t *testing.T) {
 // TestTestStepOnly: -only's packages need no go list; ./std among
 // them still runs alone, after the others.
 func TestTestStepOnly(t *testing.T) {
+	t.Parallel()
 	g, calls := fakeGate(t, "full", stepAnswer)
 	g.only = []string{"./std", "./internal/check"}
 	g.testStep()
@@ -297,6 +300,7 @@ func TestTestStepOnly(t *testing.T) {
 // with its error, runs no go test, and fails the Linux step instead of
 // running every Linux package whole.
 func TestListFailureStopsLinux(t *testing.T) {
+	t.Parallel()
 	g, calls := fakeGate(t, "quick", func(argv []string) (string, int) {
 		if slices.Contains(argv, "list") {
 			return "pattern ./...: no go.mod", 1
@@ -324,6 +328,7 @@ func TestListFailureStopsLinux(t *testing.T) {
 // so they keep -timeout 3600s, not -stdtimeout; the Linux one runs under
 // the lock with -p 1.
 func TestMathStepKeepsTheHour(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS != "windows" {
 		t.Skip("the Linux checksum runs on a Windows host only")
 	}
@@ -348,6 +353,7 @@ func TestMathStepKeepsTheHour(t *testing.T) {
 // TestListThisModule: go list -e ./... over this module gives the
 // test step a first run of every package but ./std, as "./dir".
 func TestListThisModule(t *testing.T) {
+	t.Parallel()
 	goExe, err := exec.LookPath("go")
 	if err != nil {
 		t.Skip("go not on PATH")
@@ -378,6 +384,7 @@ func TestListThisModule(t *testing.T) {
 // TestLinuxPlan: the Linux step's plan after a test step whose ./std
 // timed out, and with -only ./std.
 func TestLinuxPlan(t *testing.T) {
+	t.Parallel()
 	argvs := func(g *gate, runs []goTestRun) []string {
 		var out []string
 		for _, r := range runs {
@@ -461,6 +468,7 @@ func parseLines(lines []string) *testParse {
 // ./std, its timeout and what was running, not one line per test without a
 // result.
 func TestParseTimedOutPackage(t *testing.T) {
+	t.Parallel()
 	tp := parseFixture(t, "std-timeout.jsonl")
 	want := "./std [timed out after 1h0m0s; running TestProc_SpawnBlocks (43s), TestProc_SpawnBlocks/release (17s); 3 started tests without a result]"
 	if len(tp.failed) != 1 || tp.failed[0] != want {
@@ -495,6 +503,7 @@ func TestParseTimedOutPackage(t *testing.T) {
 // running, and its output keeps that test's last lines and the package's
 // own, not the paused test's.
 func TestParseDeathKeepsItsReason(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		file, entry, reason string
 	}{
@@ -530,6 +539,7 @@ func TestParseDeathKeepsItsReason(t *testing.T) {
 // start): no test had started, and the one entry gives the -timeout, the
 // kill line's time less the minute cmd/go adds.
 func TestParseKill(t *testing.T) {
+	t.Parallel()
 	tp := parseFixture(t, "kill.jsonl")
 	if want := []string{"./kill [timed out after 2s]"}; !slices.Equal(tp.failed, want) {
 		t.Errorf("failed %q, want %q", tp.failed, want)
@@ -550,6 +560,7 @@ func TestParseKill(t *testing.T) {
 // (with and without the alarm), and an alarm with many running tests each
 // give one entry per package.
 func TestParseOtherEnds(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		lines []string
@@ -659,6 +670,7 @@ func TestReasonCountsEveryRun(t *testing.T) {
 // cancel-safety step says its tests were not run because ./std timed out,
 // never "no such test"; a listed failure stays after that reason.
 func TestCancelSaysNotRun(t *testing.T) {
+	t.Parallel()
 	g := &gate{testResults: map[string]string{}, ended: map[string]pkgEnd{}}
 	g.fold(&Step{Name: "test", Status: "pass"}, parseFixture(t, "std-timeout.jsonl"), 1)
 	all := func(string) bool { return true }
@@ -695,6 +707,7 @@ func TestCancelSaysNotRun(t *testing.T) {
 // of that timeout, in the quick tier and the full one; a skip with no
 // Linux-step end is still the quick tier's note.
 func TestCancelAfterLinuxTimeout(t *testing.T) {
+	t.Parallel()
 	g := &gate{testResults: map[string]string{}, ended: map[string]pkgEnd{}}
 	res := map[string]string{}
 	var leaf string

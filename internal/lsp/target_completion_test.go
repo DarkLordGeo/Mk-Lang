@@ -15,6 +15,7 @@ import (
 // the aliases members answered "TargetInfo has no members", and completion
 // offered the type's own name.
 func TestLSPCompletionThroughTheAliases(t *testing.T) {
+	t.Parallel()
 	_, mainURI, _ := writeFixture(t)
 	c := start(t)
 	c.init(true)

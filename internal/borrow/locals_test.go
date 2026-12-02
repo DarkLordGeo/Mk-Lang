@@ -23,6 +23,7 @@ func init() { SetSplitUnionCheck(true) }
 // TestFieldWriteStrongAndWeak: `t.b = &y` replaces field b's set, so
 // a read of t.a after y ends is clean; t.b is not.
 func TestFieldWriteStrongAndWeak(t *testing.T) {
+	t.Parallel()
 	for _, readB := range []bool{false, true} {
 		k := newKit(t)
 		pair := fldPair(k)

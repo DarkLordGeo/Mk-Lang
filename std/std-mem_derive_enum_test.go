@@ -231,6 +231,7 @@ func TestDeriveTargetsRun(t *testing.T) {
 // enum forms in all three generators, and binds payload fields with the
 // digit suffixes shapeTarget shows, so the two cannot drift apart unseen.
 func TestDeriveEnumFormsDeclared(t *testing.T) {
+	t.Parallel()
 	src := readText(t, "derive/derive.mk")
 	for _, want := range []string{
 		"if t.Kind() == TypeKind.Enum {\n        EqEnum(g, t)",

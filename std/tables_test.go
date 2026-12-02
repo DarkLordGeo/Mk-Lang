@@ -151,6 +151,7 @@ func TestTablesUpToDate(t *testing.T) {
 // tables and spells no White_Space scalar itself, so the table is the only
 // transcription.
 func TestSpaceAtReadsTables(t *testing.T) {
+	t.Parallel()
 	src := readText(t, "core/core_str.mk")
 	i := strings.Index(src, "\nexport SpaceAt(")
 	if i < 0 {

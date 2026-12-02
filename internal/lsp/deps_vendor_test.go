@@ -14,6 +14,7 @@ import (
 )
 
 func TestLSPVendorIndexChecked(t *testing.T) {
+	t.Parallel()
 	sum := sha256.Sum256([]byte("../util"))
 	good := "util_" + hex.EncodeToString(sum[:4])
 	dir := t.TempDir()
@@ -39,6 +40,7 @@ func TestLSPVendorIndexChecked(t *testing.T) {
 // "<source>@v<major>", is read; and a source dependency's canonical id is
 // the driver's.
 func TestLSPVendorIndexSourceLine(t *testing.T) {
+	t.Parallel()
 	src := "example.com/someone/toml"
 	sum := sha256.Sum256([]byte(src + "@v1"))
 	good := "toml_" + hex.EncodeToString(sum[:4])

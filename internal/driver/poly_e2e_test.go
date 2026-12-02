@@ -33,6 +33,7 @@ func countDefinesContaining(lls []string, needle string) int {
 }
 
 func TestPolyE2E_NonDebugSharesAndDebugSplits(t *testing.T) {
+	t.Parallel()
 	tools := needTools(t)
 	src := `import std.dyn.erased
 
@@ -83,12 +84,12 @@ export Main(sys: &System): int {
 		var mu sync.Mutex
 		var lls []string
 		cfg := Config{
-			Root:         root,
-			Target:       types.X86_64Windows,
-			Profile:      types.Dev,
-			Debug:        debug,
-			Tools:        tools,
-			CacheDir:     t.TempDir(),
+			Root:    root,
+			Target:  types.X86_64Windows,
+			Profile: types.Dev,
+			Debug:   debug,
+			Tools:   tools,
+
 			ReleaseFront: true,
 			TestHooks: TestHooks{
 				OnLL: func(_, ll string) {

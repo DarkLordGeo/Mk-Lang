@@ -16,6 +16,7 @@ import (
 // discriminant: ok continues with the payload, an error leaves through the
 // try exit chain (return try), as a call's try edge does.
 func TestTryUnion_StoredValue(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `error Bad
 
 Get(n: int): Bad!int {

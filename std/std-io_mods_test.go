@@ -181,7 +181,10 @@ func fsRun(t *testing.T, h ioHost, exe string, args ...string) nativeRun {
 // edge), 65,537 and 1 MiB + 3 (seeded random bytes), so the size hint, the
 // end-of-input read and the doubling all agree with Go; ReadText returns
 // the same for valid UTF-8 and Utf8Error for invalid text.
-func TestReadBytesMatchesOsReadFile(t *testing.T) { ioReadBytesMatchesOsReadFile(t, hostIo) }
+func TestReadBytesMatchesOsReadFile(t *testing.T) {
+	t.Parallel()
+	ioReadBytesMatchesOsReadFile(t, hostIo)
+}
 
 func ioReadBytesMatchesOsReadFile(t *testing.T, h ioHost) {
 	exe := h.build(t, nil, fsProgram)
@@ -237,7 +240,10 @@ func ioReadBytesMatchesOsReadFile(t *testing.T, h ioHost) {
 // operation, a missing directory too, a directory opened as a file is
 // IsDirectory, a non-empty directory's Remove is Os (fs.Error has no
 // member for it).
-func TestFsErrorMapping(t *testing.T) { ioFsErrorMapping(t, hostIo) }
+func TestFsErrorMapping(t *testing.T) {
+	t.Parallel()
+	ioFsErrorMapping(t, hostIo)
+}
 
 func ioFsErrorMapping(t *testing.T, h ioHost) {
 	exe := h.build(t, nil, fsProgram)
@@ -278,7 +284,10 @@ func ioFsErrorMapping(t *testing.T, h ioHost) {
 // cursor writer, io_file.mk; before it, a Writer wrote at the OS stream
 // position, which after this WriteAt is 1 on Windows and 0 on Linux), Read
 // moves it and ReadAt does not; a ReadAt past the end is 0.
-func TestFilePositions(t *testing.T) { ioFilePositions(t, hostIo) }
+func TestFilePositions(t *testing.T) {
+	t.Parallel()
+	ioFilePositions(t, hostIo)
+}
 
 func ioFilePositions(t *testing.T, h ioHost) {
 	exe := h.build(t, nil, fsProgram)
@@ -295,7 +304,10 @@ func ioFilePositions(t *testing.T, h ioHost) {
 // TestWholeFileOps: WriteAll writes the whole content, Create
 // truncates a longer file, Rename replaces an existing target, Remove
 // deletes a file and an empty directory.
-func TestWholeFileOps(t *testing.T) { ioWholeFileOps(t, hostIo) }
+func TestWholeFileOps(t *testing.T) {
+	t.Parallel()
+	ioWholeFileOps(t, hostIo)
+}
 
 func ioWholeFileOps(t *testing.T, h ioHost) {
 	exe := h.build(t, nil, fsProgram)
@@ -365,7 +377,10 @@ export Main(sys: &System): WriteError|Canceled!void {
 // overflow panics with code 1, the clock is monotonic and
 // a 20 ms sleep shows as at least 20 ms either way round, and
 // time.Duration is std.core's Duration (Io.Sleep takes it).
-func TestTimeDurations(t *testing.T) { ioTimeDurations(t, hostIo) }
+func TestTimeDurations(t *testing.T) {
+	t.Parallel()
+	ioTimeDurations(t, hostIo)
+}
 
 func ioTimeDurations(t *testing.T, h ioHost) {
 	exe := h.build(t, nil, timeProgram)
@@ -411,7 +426,10 @@ export Main(sys: &System): WriteError|ParseError!void {
 // with the code; a code outside i32 panics with code 5, whose report still
 // flushes; WaitSignal in a cancelled scope returns Canceled (a real
 // delivery is std-io_signal_test.go and tests/programs/tasks/signal.mk).
-func TestProcExit(t *testing.T) { ioProcExit(t, hostIo) }
+func TestProcExit(t *testing.T) {
+	t.Parallel()
+	ioProcExit(t, hostIo)
+}
 
 func ioProcExit(t *testing.T, h ioHost) {
 	exe := h.build(t, nil, procProgram)
@@ -499,7 +517,10 @@ export Main(sys: &System): net.Error|OutOfMemory|WriteError!void {
 // saying why, when the runtime's socket entries are stubs that return
 // SysErr.Other (std.net then reports net.Os); the runtime's NativeListen
 // must return the bound port in IoResult.os.
-func TestNetLoopback(t *testing.T) { ioNetLoopback(t, hostIo) }
+func TestNetLoopback(t *testing.T) {
+	t.Parallel()
+	ioNetLoopback(t, hostIo)
+}
 
 func ioNetLoopback(t *testing.T, h ioHost) {
 	exe := h.build(t, nil, netProgram)

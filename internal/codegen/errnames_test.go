@@ -33,6 +33,7 @@ func errorMaker(e *testEnv, items ...types.ItemID) *Unit {
 // TestErrorNameOnlyLiveErrors: an error some body makes, or that a
 // constant's type holds, has its row; one the program never makes has none.
 func TestErrorNameOnlyLiveErrors(t *testing.T) {
+	t.Parallel()
 	e := newTestEnv()
 	made := e.errItem("Made")
 	e.errItem("Never")
@@ -68,6 +69,7 @@ func TestErrorNameOnlyLiveErrors(t *testing.T) {
 // field `inner: Inner` reads Boom by an RvConstRef (or RvGlobalRef), and a
 // const operand of an error-set type may hold a payload error too.
 func TestErrorNameOfPayloadError(t *testing.T) {
+	t.Parallel()
 	e := newTestEnv()
 	inner := e.errItem("Inner")
 	deep := e.errItem("Deep")

@@ -125,7 +125,7 @@ func lvCompareOn(t *testing.T, sw *bool, target types.Target, src string, argset
 	build := func(off bool) built {
 		*sw = off
 		defer func() { *sw = false }()
-		s, err := NewSession(Config{Root: file, Target: target, Profile: types.Release, Tools: tools, CacheDir: t.TempDir()})
+		s, err := NewSession(Config{Root: file, Target: target, Profile: types.Release, Tools: tools})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -195,6 +195,7 @@ func lvSameRun(o1, e1 string, c1 int, o2, e2 string, c2 int) bool {
 // "backtrace:" are not compared; stdout, the exit code, the panic's message
 // and site, and stderr before the report are.
 func TestLVSameRunReadsToBacktrace(t *testing.T) {
+	t.Parallel()
 	const site = "panic: bounds at lv.mk:8:53\n"
 	bt1 := "backtrace:\n  Mat (lv.mk)\n  Main (lv.mk)\n  0x7ff6641bda00\n"
 	bt2 := "backtrace:\n  Main (lv.mk)\n  0x7ff671ded600\n"

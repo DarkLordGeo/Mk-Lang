@@ -52,6 +52,7 @@ func targetMovedFiles(t *testing.T, os string) map[string]string {
 // four target fields are std.target's, and a package's Target.os ==
 // Os.Windows and Target.arch == Arch.Arm64 still fold.
 func TestTargetInStdTarget(t *testing.T) {
+	t.Parallel()
 	stdDir := writeTree(t, targetMovedFiles(t, ""))
 	root := writeTree(t, pkgFiles(map[string]string{"a/a.mk": pageSizeSrc}))
 	for _, tc := range []struct {
@@ -101,6 +102,7 @@ func TestTargetInStdTarget(t *testing.T) {
 // into aliases of std.target's identical declarations is no API change;
 // a variant added to the moved Os is a breaking change of std.core.Os.
 func TestAPIDiffSeesThroughTheMove(t *testing.T) {
+	t.Parallel()
 	before := writeTree(t, targetStdFiles(t))
 	after := writeTree(t, targetMovedFiles(t, ""))
 	if got := stdChanges(t, before, after); len(got) != 0 {
@@ -134,6 +136,7 @@ func durationFiles(files map[string]string, pad bool) map[string]string {
 // std.core's struct, is compared as that struct, so a field added to core's
 // Duration changes std.time.Duration's size.
 func TestAPIDiffDurationThroughItsAlias(t *testing.T) {
+	t.Parallel()
 	before := writeTree(t, durationFiles(targetMovedFiles(t, ""), false))
 	after := writeTree(t, durationFiles(targetMovedFiles(t, ""), true))
 	got := stdChanges(t, before, after)

@@ -100,6 +100,7 @@ type sdRow struct {
 // over every non-Mk source of std.simd's rows, and the checksum and
 // description checks over every row.
 func TestSTDSIMD_LaneRowsMeetTheContract(t *testing.T) {
+	t.Parallel()
 	dirs, err := filepath.Glob(filepath.Join("..", "tests", "bench-lanes", "std-simd", "*", "bench.json"))
 	if err != nil || len(dirs) < 8 {
 		t.Fatalf("%d lane rows (%v), want eight", len(dirs), err)
@@ -169,6 +170,7 @@ func TestSTDSIMD_LaneRowsMeetTheContract(t *testing.T) {
 // a copy of a row's source, so the check above cannot pass by matching
 // nothing.
 func TestSTDSIMD_PlantedViolations(t *testing.T) {
+	t.Parallel()
 	base := filepath.Join("..", "tests", "bench-lanes", "std-simd", "count")
 	read := func(name string) string {
 		b, err := os.ReadFile(filepath.Join(base, name))

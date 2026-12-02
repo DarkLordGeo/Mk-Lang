@@ -301,6 +301,7 @@ func encTableName(index string) string {
 }
 
 func TestStdEncoding_TablesCurrent(t *testing.T) {
+	t.Parallel()
 	dir := encEvidence()
 	if dir == "" {
 		t.Skip("Mk-evidence/whatwg/encoding not found (set MK_EVIDENCE)")

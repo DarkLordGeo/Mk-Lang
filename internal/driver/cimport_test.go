@@ -178,6 +178,7 @@ func TestCImport_CacheHit(t *testing.T) {
 // resolves only in a package that declares that C import; elsewhere its
 // importer's import line is E0202 needs-cimport (cstd.go).
 func TestCImport_NeedsCImport(t *testing.T) {
+	t.Parallel()
 	std := fakeStdFiles()
 	std["db/db.mk"] = "import c.sqlite3\n\nexport F(): int {\n    return 1\n}\n"
 	r := check(t, Config{Root: writeTree(t, map[string]string{
@@ -289,6 +290,7 @@ func TestCImport_WindowsHMeasure(t *testing.T) {
 // resolves it through the package's C import and checks, the package
 // declaring a C source (TestCImport_NeedsCSource is the other half).
 func TestCImport_StdImportsC(t *testing.T) {
+	t.Parallel()
 	tools := needTools(t)
 	std := fakeStdFiles()
 	std["pkg.mk"] = strings.Replace(std["pkg.mk"], `unsafe_modules: ["core"`, `unsafe_modules: ["db", "core"`, 1)
@@ -323,6 +325,7 @@ func cEditPkg(g string) map[string]string {
 // so c.k misses too, and the new item is found (lazy items keep the key
 // exact). Timing is tools/gate's (MK_TIMING), not this test's.
 func TestCImport_OneFunctionEdit(t *testing.T) {
+	t.Parallel()
 	tools := needTools(t)
 	dir := writeTree(t, cEditPkg("return x + 1"))
 	// A fake std keeps the test to the C import's code, independent of
@@ -361,6 +364,7 @@ func TestCImport_OneFunctionEdit(t *testing.T) {
 // TestCImport_VendorBinding: with vendor: true, the saved view is the
 // binding when the headers cannot be read; without it, that is E0001.
 func TestCImport_VendorBinding(t *testing.T) {
+	t.Parallel()
 	tools := needTools(t)
 	files := map[string]string{
 		"pkg.mk": manifest(map[string]string{"name": `"vb"`,

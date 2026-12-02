@@ -30,6 +30,7 @@ func completeAt(t *testing.T, c *client, uri, text, sub string, off int) map[str
 // TestLSPCompletionSnippets: statement snippets at the start of a line in
 // a body, item snippets at the top level, neither in the wrong place.
 func TestLSPCompletionSnippets(t *testing.T) {
+	t.Parallel()
 	_, mainURI, _ := writeFixture(t)
 	c := start(t)
 	c.init(true)
@@ -63,6 +64,7 @@ func TestLSPCompletionSnippets(t *testing.T) {
 // TestLSPCompletionConstructionFields: inside `Pair(`, the fields not yet
 // written come first.
 func TestLSPCompletionConstructionFields(t *testing.T) {
+	t.Parallel()
 	_, mainURI, _ := writeFixture(t)
 	c := start(t)
 	c.init(true)
@@ -82,6 +84,7 @@ func TestLSPCompletionConstructionFields(t *testing.T) {
 // their lines; a bare word offers an unimported std module with its
 // import as an additional edit; resolve fills the doc from mk query sig.
 func TestLSPCompletionStdAndImport(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "main.mk")
 	must(t, writeFile(path, stdFixture))

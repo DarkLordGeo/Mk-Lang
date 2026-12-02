@@ -22,6 +22,7 @@ import (
 // MK_CACHE for every other test of the package.
 
 func TestUserCacheRoot(t *testing.T) {
+	t.Parallel()
 	env := func(kv ...string) func(string) string {
 		return func(k string) string {
 			for i := 0; i+1 < len(kv); i += 2 {

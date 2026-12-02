@@ -558,6 +558,7 @@ import std.encoding
 }
 
 func TestStdEncodingCjk_TablesCurrent(t *testing.T) {
+	t.Parallel()
 	dir := cjkDir(t)
 	want, err := cjkGenerate(dir)
 	if err != nil {

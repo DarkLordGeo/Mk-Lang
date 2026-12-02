@@ -15,17 +15,14 @@ import (
 	"unicode/utf8"
 )
 
-// urlFuzzOne runs one record through the release driver and returns its
-// answer; a crash fails.
+var urlFuzzPipe fuzzPipe
+
+// urlFuzzOne runs one record through the persistent release driver and returns
+// its answer; a crash fails.
 func urlFuzzOne(t *testing.T, record string) string {
 	t.Helper()
 	exe := urlExe(t, "release")
-	r := runNative(t, exe, record+"\n")
-	got := strings.TrimSuffix(strings.ReplaceAll(r.stdout, "\r\n", "\n"), "\n")
-	if r.code != 0 || strings.Contains(got, "\n") {
-		t.Fatalf("%s\n exit %d, stderr %s\n answer %s", urlShortText(record), r.code, r.stderr, urlShortText(got))
-	}
-	return got
+	return urlFuzzPipe.AskLines(t, exe, []string{"--line"}, record)[0]
 }
 
 // urlFuzzCheck checks the invariants of a Show answer.
@@ -77,6 +74,7 @@ func FuzzStdUrl_Parse(f *testing.F) {
 		}
 	}
 	f.Add("http://user:pass@EXAMPLE.com:80/a/./b/../c?d#e", uint8(0))
+	urlExe(f, "release")
 	f.Fuzz(func(t *testing.T, input string, base uint8) {
 		if len(input) > 30000 || !utf8.ValidString(input) {
 			return
@@ -121,6 +119,7 @@ func FuzzStdUrl_Set(f *testing.F) {
 			}
 		}
 	}
+	urlExe(f, "release")
 	f.Fuzz(func(t *testing.T, href, value string, part uint8) {
 		if len(href)+len(value) > 30000 || !utf8.ValidString(href) || !utf8.ValidString(value) {
 			return
@@ -139,6 +138,7 @@ func FuzzStdUrl_ParseQuery(f *testing.F) {
 	for i := 0; i < 64; i++ {
 		f.Add(urlRandomQuery(r, r.intn(12)))
 	}
+	urlExe(f, "release")
 	f.Fuzz(func(t *testing.T, q string) {
 		if len(q) > 30000 || !utf8.ValidString(q) {
 			return

@@ -16,6 +16,7 @@ import (
 )
 
 func TestReads(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	pt, ptT := w.structType("lib", "Pt", types.Int, types.Int)
 	lim := w.constItem("lib", "Limit", types.Int, 0)

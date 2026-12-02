@@ -63,6 +63,7 @@ func wantRefusal(t *testing.T, r types.EvalResult, want types.Refusal) {
 }
 
 func TestE0901_RefusedIo(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	io, iot := w.structType("std.core", "Io", types.Int, types.Int)
 	w.known.Io = io
@@ -90,6 +91,7 @@ func TestE0901_RefusedIo(t *testing.T) {
 }
 
 func TestE0901_RefusedSyscall(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	sc := w.fn("std.sys", "Syscall", types.Int, types.Int)
 	fd := w.items.Get(sc).Decl.(*types.FuncDecl)
@@ -104,6 +106,7 @@ func TestE0901_RefusedSyscall(t *testing.T) {
 }
 
 func TestE0901_RefusedExtern(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	ext := w.fn("lib", "puts", types.Int)
 	fd := w.items.Get(ext).Decl.(*types.FuncDecl)
@@ -129,6 +132,7 @@ func TestE0901_RefusedExtern(t *testing.T) {
 }
 
 func TestE0901_RefusedGlobal(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	g := w.item("main", "Counter", types.KindGlobal, &types.GlobalDecl{Type: types.Int})
 	ref := w.tab.Ref(types.Int)
@@ -151,6 +155,7 @@ func TestE0901_RefusedGlobal(t *testing.T) {
 }
 
 func TestRawCopyOfPartialPointer(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	pu8 := w.tab.RawPtr(types.U8)
 	ppu8 := w.tab.RawPtr(pu8)
@@ -262,6 +267,7 @@ func (w *world) strFromArena(name string, build types.ItemID, rec types.TypeID, 
 }
 
 func TestStrPointeeArrayInterned(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	rec, _ := w.arenaWorld()
 	build := w.buildStr(rec)
@@ -288,6 +294,7 @@ func TestStrPointeeArrayInterned(t *testing.T) {
 }
 
 func TestArenaSliceBecomesStatic(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	rec, _ := w.arenaWorld()
 	build := w.buildStr(rec)
@@ -305,6 +312,7 @@ func TestArenaSliceBecomesStatic(t *testing.T) {
 }
 
 func TestRawSameAndAllocatorCheck(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	pi := w.tab.RawPtr(types.Int)
 	of := w.raw("Of", pi, w.tab.Ref(types.Int))
@@ -347,6 +355,7 @@ func TestRawSameAndAllocatorCheck(t *testing.T) {
 }
 
 func TestZeroedMemoryUnderReuse(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	pad, pt := w.structType("lib", "Pad", types.U8, types.I64, types.U8)
 	pu8 := w.tab.RawPtr(types.U8)

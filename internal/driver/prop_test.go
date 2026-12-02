@@ -342,10 +342,11 @@ func TestPropSeedAndRun(t *testing.T) {
 // directory and single-file mode, and replaces a file on disk, without
 // writing anything.
 func TestPropOverlay(t *testing.T) {
+	t.Parallel()
 	dir := testPkg(t, map[string]string{"t.mk": "export Main(sys: &System) {}\n\nconst A = 1\n"})
 	ov := map[string][]byte{"o.mk": []byte("const B = A + Missing\n")}
 	for _, root := range []string{dir, filepath.Join(dir, "t.mk")} {
-		s, err := NewSession(Config{Root: root, CacheDir: t.TempDir(), Overlay: ov})
+		s, err := NewSession(Config{Root: root, Overlay: ov})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -356,7 +357,7 @@ func TestPropOverlay(t *testing.T) {
 			t.Errorf("%s: want the overlay's E0201:\n%s", root, b.String())
 		}
 	}
-	s, err := NewSession(Config{Root: dir, CacheDir: t.TempDir(), Overlay: map[string][]byte{"t.mk": []byte("export Main(sys: &System) {}\n")}})
+	s, err := NewSession(Config{Root: dir, Overlay: map[string][]byte{"t.mk": []byte("export Main(sys: &System) {}\n")}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -595,7 +596,7 @@ clamp(s: str, n: int, m: int): int
     return n
 }
 `})
-	s, err := NewSession(Config{Root: filepath.Join(dir, "t.mk"), CacheDir: t.TempDir()})
+	s, err := NewSession(Config{Root: filepath.Join(dir, "t.mk")})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -24,6 +24,7 @@ import (
 // TestParseProto: a prototype with surrounding blanks parses as the
 // trimmed one, and a malformed one is refused, never a panic.
 func TestParseProto(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		in     string
 		name   string
@@ -246,6 +247,7 @@ func TestCImport_HeaderMissing(t *testing.T) {
 // TestDepHasher: a dependency whose stat is unchanged and not racy
 // is not read again; an edit is read and gives the new hash.
 func TestDepHasher(t *testing.T) {
+	t.Parallel()
 	st, err := cache.Open(t.TempDir(), cache.Options{})
 	if err != nil {
 		t.Fatal(err)
@@ -282,6 +284,7 @@ func TestDepHasher(t *testing.T) {
 // keeps its answer for the build; the next build's DepHasher sees a file
 // added since.
 func TestDepHasher_Exists(t *testing.T) {
+	t.Parallel()
 	p := filepath.Join(t.TempDir(), "h.h")
 	d := NewDepHasher(nil)
 	if d.Exists(p) {

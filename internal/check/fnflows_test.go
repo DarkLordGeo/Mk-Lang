@@ -8,6 +8,7 @@ package check
 import "testing"
 
 func TestE0608_FnValue(t *testing.T) {
+	t.Parallel()
 	const two = "First(a: &i32, b: &i32): &i32 from a {\n\treturn a\n}\n\nSecond(a: &i32, b: &i32): &i32 from b {\n\treturn b\n}\n\nTake(f: fn(a: &i32, b: &i32): &i32 from a) {\n}\n\n"
 	runBodyCases(t, []bodyCase{
 		{"H53 generic result declares none", "export Id(x: &i32): &i32 {\n\treturn x\n}\n\nApply[T](f: fn(&i32): T): int {\n\treturn 0\n}\n\nRun(): int {\n\treturn Apply(Id)\n}\n", "E0608@10:15"},

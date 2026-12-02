@@ -304,6 +304,7 @@ export error Io
 // set names is an error of its own module or of a std module it names by
 // its last segment.
 func TestOpenSetsNameOnlyStd(t *testing.T) {
+	t.Parallel()
 	sc := openStdDecls(t)
 	last := map[string]bool{}
 	for k := range sc.decls {
@@ -344,6 +345,7 @@ func TestOpenSetsNameOnlyStd(t *testing.T) {
 // this scan says the same of the text: every error set std writes open
 // names an error of its own module.
 func TestOpenSetsDeclareAMember(t *testing.T) {
+	t.Parallel()
 	sc := openStdDecls(t)
 	n := 0
 	for k, mems := range sc.unions {

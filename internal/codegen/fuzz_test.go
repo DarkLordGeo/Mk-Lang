@@ -205,6 +205,7 @@ func FuzzEmit(f *testing.F) {
 // bodies with clang, so the generator's bodies are known to be valid IR,
 // not only ICE-free.
 func TestFuzzEmitCompiles(t *testing.T) {
+	t.Parallel()
 	for i := 0; i < 24; i++ {
 		data := make([]byte, 40)
 		for j := range data {

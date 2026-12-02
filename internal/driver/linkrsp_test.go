@@ -19,6 +19,7 @@ import (
 // over Windows' limit) gives an E0001 whose stderr fact names Go's start
 // error.
 func TestE0001_StartErrorNamed(t *testing.T) {
+	t.Parallel()
 	te := &toolchain.ToolError{Tool: "lld-link", Command: `lld-link.exe /out:a.exe a.o`, ExitCode: toolchain.ExitNotStarted,
 		Err: errors.New(`fork/exec lld-link.exe: The filename or extension is too long.`)}
 	d := linkErr(te, "")

@@ -17,6 +17,7 @@ import (
 // TestFindNamesModuleItems: `mk query find csv` lists
 // std.csv's top-level names, though none of them has csv in its name.
 func TestFindNamesModuleItems(t *testing.T) {
+	t.Parallel()
 	dir := testPkg(t, map[string]string{"q.mk": querySource})
 	a := queryOne(t, dir, "find", "csv")
 	answerHas(t, a, "Records  ", "WriteRecord  ", "std.csv")
@@ -53,6 +54,7 @@ export Main(sys: &System) {
 // on a List the implementer's ItemsMut, which mono calls first, is in the
 // chain; an interface call on a type parameter is still not followed.
 func TestStackThroughSliceFunction(t *testing.T) {
+	t.Parallel()
 	dir := testPkg(t, map[string]string{"q.mk": sliceStackSource})
 	answerHas(t, queryOne(t, dir, "stack", "Main"), "bounded: no recursion",
 		"deepest direct chain: 4 frame(s): Main -> Copy -> Slice.CopyFrom -> Fail")
@@ -81,6 +83,7 @@ Hold(p: &mem.Pool[int]): int {
 // mem.Pool` lists std.mem's alone: a method belongs to the type that owns
 // it, not to every type of the same name.
 func TestMembersOfOneModule(t *testing.T) {
+	t.Parallel()
 	dir := testPkg(t, map[string]string{"q.mk": twoPoolsSource})
 	own := queryOne(t, dir, "members", "Pool")
 	answerHas(t, own, "export certs: []str", "New(certs: []str): Pool from certs")
@@ -103,6 +106,7 @@ func TestMembersOfOneModule(t *testing.T) {
 // TestQueryFindUnwrap: `find unwrap` lands on the compiler's `Must` of
 // `?T` and `E!T`, which no source declares, and not on std.simd's `Or`.
 func TestQueryFindUnwrap(t *testing.T) {
+	t.Parallel()
 	dir := testPkg(t, map[string]string{"q.mk": querySource})
 	a := queryOne(t, dir, "find", "unwrap")
 	answerHas(t, a, "?T.Must  builtin", "E!T.Must  builtin")
@@ -115,6 +119,7 @@ func TestQueryFindUnwrap(t *testing.T) {
 // interface's methods, then names std.derive's generator Eq, a function of
 // the same name.
 func TestQueryMembersPreludeInterface(t *testing.T) {
+	t.Parallel()
 	dir := testPkg(t, map[string]string{"q.mk": querySource})
 	for _, c := range [][2]string{{"Eq", "Eq(&self"}, {"Hash", "Hash(&self"}, {"Format", "Format(&self"}} {
 		a := queryOne(t, dir, "members", c[0])
@@ -149,6 +154,7 @@ export Main(sys: &System) {
 // package's `Out.Len`, which mk query's case-folded pass would find (as
 // std.tls's Out.Len was found for `out.Len()` in std.compress).
 func TestLookupExactNeverFolds(t *testing.T) {
+	t.Parallel()
 	s, _, _ := lspSession(t, writeTree(t, map[string]string{"q.mk": outLenSource}), t.TempDir(), false)
 	if it, ok := s.Lookup("out.Len"); !ok || it.Owner != "Out" {
 		t.Errorf("Lookup(out.Len), case-folded = %+v, %v; want Out.Len", it, ok)

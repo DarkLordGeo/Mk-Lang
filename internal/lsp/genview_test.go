@@ -51,6 +51,7 @@ export Main(sys: &System) {
 // into the tree), then to the one gen line that emitted it (by the trace
 // comment), then to the generator in std.
 func TestLSPDefinitionIntoGen(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	must(t, os.WriteFile(filepath.Join(dir, "pkg.mk"), []byte(fixtureManifest), 0o644))
 	path := filepath.Join(dir, "main.mk")
@@ -93,6 +94,7 @@ func TestLSPDefinitionIntoGen(t *testing.T) {
 // TestLSPGenNotInScope: a generated method is no bare-word completion,
 // though definition finds it (the prelude's interface of that name is).
 func TestLSPGenNotInScope(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	must(t, os.WriteFile(filepath.Join(dir, "pkg.mk"), []byte(fixtureManifest), 0o644))
 	path := filepath.Join(dir, "main.mk")

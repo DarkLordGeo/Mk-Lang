@@ -46,6 +46,7 @@ func varGlobalUnit(e *testEnv, lookup bool) *Unit {
 }
 
 func TestVarGlobalCanonicalFnLiteral(t *testing.T) {
+	t.Parallel()
 	for _, target := range types.Targets() {
 		t.Run(target.Name, func(t *testing.T) {
 			e := newTestEnv()

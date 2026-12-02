@@ -40,6 +40,7 @@ func importPaths(s *Session, m *types.Module) []string {
 // adds an import to lib makes lib miss (its stored imports differ) while the
 // lists follow the edit.
 func TestModuleImportsFromGraph(t *testing.T) {
+	t.Parallel()
 	files := pkgFiles(map[string]string{
 		"lib/lib.mk":   "export One(): int {\n    return 1\n}\n",
 		"other/o.mk":   "export Two(): int {\n    return 2\n}\n",
@@ -117,6 +118,7 @@ func TestModuleImportsFromGraph(t *testing.T) {
 // an executable that cannot be replaced, an unknown --cpu and a reachable
 // function with no body. The real no-LLVM build gives the install ones.
 func TestE0001_Alternatives(t *testing.T) {
+	t.Parallel()
 	failed := &toolchain.ToolError{Tool: "clang", Command: "clang --target=x -S", Stderr: "boom", ExitCode: 1}
 	missing := &toolchain.MissingError{Searched: []string{`C:\nowhere`}, Missing: []string{"clang"}}
 	cases := []struct {
@@ -186,6 +188,7 @@ func slicePkg() map[string]string {
 // Removing U's impl rechecks GetU, which then fails exactly as a cold check
 // does, and still reuses the others.
 func TestFuncReuseSliceImplReads(t *testing.T) {
+	t.Parallel()
 	implT := "\nimpl Slice[int] for T {\n    Items(&self): []int {\n        return self.a[..]\n    }\n\n" +
 		"    ItemsMut(mut self): mut []int {\n        return mut self.a[..]\n    }\n}\n"
 	warm, cold := warmAfter(t, slicePkg(), "b/b.mk", func(s string) string { return s + implT })

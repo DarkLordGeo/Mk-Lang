@@ -14,6 +14,7 @@ import (
 )
 
 func TestPoisonOneDiagnostic(t *testing.T) {
+	t.Parallel()
 	cases := []struct{ name, src string }{
 		{"five uses", "F(): int {\n\ta := nope + 1\n\tb := nope.Len()\n\tc := nope(1, 2)\n\td: u8 = nope\n\tif nope { return nope }\n\treturn a + b + c + int(d)\n}\n"},
 		{"operands", "F(x: int): bool {\n\ty := -nope\n\tz := !nope\n\tw := nope * x\n\treturn nope == x && nope < 3 && y == z && w > 0\n}\n"},

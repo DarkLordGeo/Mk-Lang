@@ -90,6 +90,7 @@ func s1V(x string) string { return "<4 x i32> [" + x + "]" }
 // lowering was checked against the Intel SDM and Arm ARM pseudocode and
 // crypto/sha1.
 func TestSHA1_LoweringIR(t *testing.T) {
+	t.Parallel()
 	// FIPS 180-4 section 4.2.1's K, as LLVM prints an i32 (signed).
 	k := [4]int32{0x5a827999, 0x6ed9eba1, -0x70e44324, -0x359d3e2a}
 	if uint32(k[2]) != 0x8f1bbcdc || uint32(k[3]) != 0xca62c1d6 {

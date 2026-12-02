@@ -89,6 +89,7 @@ func BenchmarkConstOut(b *testing.B) {
 // TestBenchBodies runs the benchmark bodies once, so a broken benchmark
 // fails go test.
 func TestBenchBodies(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	f := w.allocLoop()
 	if r := w.call(w.evaluator(0), f, 0, w.intVal(types.Int, 10)); r.Err != nil {

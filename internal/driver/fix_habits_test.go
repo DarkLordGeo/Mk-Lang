@@ -62,6 +62,7 @@ func chain(res *FixResult) string {
 // automatically without clauses, so they also finish clean with no round.
 // notry.mk ends at E0802 like habits.mk.
 func TestFixHabitPrograms(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"habits.mk", "closure.mk", "notry.mk", "borrow.mk", "from.mk"} {
 		t.Run(name, func(t *testing.T) {
 			res, before, after := fixCopy(t, name, false)
@@ -108,6 +109,7 @@ func TestFixHabitPrograms(t *testing.T) {
 // offers it and leaves the file byte for byte as it was. A dry run writes
 // nothing either.
 func TestFixNeverAppliesCompiles(t *testing.T) {
+	t.Parallel()
 	res, before, after := fixCopy(t, "notry.mk", false)
 	if after != before || len(res.Files) != 0 || len(res.Rounds) != 0 {
 		t.Fatalf("notry.mk changed: rounds %d files %v", len(res.Rounds), res.Files)
@@ -126,6 +128,7 @@ func TestFixNeverAppliesCompiles(t *testing.T) {
 // type fixes every type argument gets them written (E0711's proven
 // fix). One round, then clean.
 func TestFixAppliesE0711(t *testing.T) {
+	t.Parallel()
 	res, _, after := fixCopy(t, "generic.mk", false)
 	if res.Stopped != "clean" || chain(res) != "1 types E0711" {
 		t.Fatalf("stopped %s, chain %s", res.Stopped, chain(res))

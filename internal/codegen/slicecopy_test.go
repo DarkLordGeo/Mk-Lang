@@ -20,6 +20,7 @@ import (
 )
 
 func TestSliceArgMemcpy(t *testing.T) {
+	t.Parallel()
 	e := newTestEnv()
 	slice := e.tt.Slice(types.Int)
 	params := []types.TypeID{slice, e.tt.MutSlice(types.Int), types.Str}

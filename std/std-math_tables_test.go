@@ -257,6 +257,7 @@ var mathGenFiles = map[string]string{"exp": "exptab.mk", "log": "logtab.mk", "po
 // generator's text, and the tables to keep the properties the code relies
 // on; MK_MATH_GEN=write rewrites the blocks.
 func TestSTDMATH_Tables(t *testing.T) {
+	t.Parallel()
 	blocks, bad := mathGenBlocks()
 	for _, b := range bad {
 		t.Error(b)

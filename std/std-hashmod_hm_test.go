@@ -361,6 +361,7 @@ func hashModLaneFiles(t *testing.T, visit func(path, text string)) {
 // Mk text embedded in its Go tests, calls Print with an empty record (the
 // short form is the house style).
 func TestSTDHASHMOD_NoEmptyRecordPrint(t *testing.T) {
+	t.Parallel()
 	bad := `", ()` + `)`
 	hashModLaneFiles(t, func(p, text string) {
 		for i, line := range strings.Split(text, "\n") {

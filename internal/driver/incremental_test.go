@@ -245,6 +245,9 @@ func TestDeterminismGOMAXPROCS(t *testing.T) {
 	for _, name := range []string{"fizz", "pkg"} {
 		for _, target := range []types.Target{types.X86_64Windows, types.X86_64Linux} {
 			for _, prof := range []types.Profile{types.Dev, types.Release} {
+				if testing.Short() && !((name == "fizz" && target.Name == types.X86_64Windows.Name && prof == types.Release) || (name == "pkg" && target.Name == types.X86_64Linux.Name && prof == types.Dev)) {
+					continue
+				}
 				low := 2
 				if os.Getenv("MK_SLOW") == "1" || name == "fizz" && target.Name == types.X86_64Windows.Name && prof == types.Release {
 					low = 1

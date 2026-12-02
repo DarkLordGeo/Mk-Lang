@@ -13,6 +13,7 @@ import (
 )
 
 func TestBuiltins(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `B(x: i32, y: u8, o: ?int, f: f32): int {
 	a := i64(x)
 	b := Cast[i64](x)
@@ -54,6 +55,7 @@ Lit(): u8 {
 }
 
 func TestMustNamesError(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `error Denied
 Load(id: int): Denied!str {
 	if id < 0 {
@@ -75,6 +77,7 @@ MustLoad(): str {
 }
 
 func TestNegativeNarrowIndexPanics(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `F(xs: []u8, i: i8): u8 {
 	return xs[i]
 }
@@ -89,6 +92,7 @@ func TestNegativeNarrowIndexPanics(t *testing.T) {
 }
 
 func TestFieldReadOfTemporaryIsCopy(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, resSrc+`struct P {
 	h: Res
 	n: int
@@ -120,6 +124,7 @@ Read() {
 }
 
 func TestContracts_EnsuresNonPlainResult(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, resSrc+`New(): E!Res
 	ensures result.h == 1
 {
@@ -136,6 +141,7 @@ func TestContracts_EnsuresNonPlainResult(t *testing.T) {
 }
 
 func TestContracts_GenericArgs(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `First[T](a: &T, n: int): &T
 	requires n >= 0
 	ensures n >= 0

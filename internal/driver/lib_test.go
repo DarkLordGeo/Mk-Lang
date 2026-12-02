@@ -234,6 +234,7 @@ func checkExports(t *testing.T, b libBuilt, target types.Target, name string, wa
 // script, the DLL's export table or the .so's dynamic symbols, and the
 // header.
 func TestLibExports_OwnPackageOnly(t *testing.T) {
+	t.Parallel()
 	needTools(t)
 	pkgs := []struct {
 		name, lib string
@@ -326,6 +327,7 @@ export extern WalkC(c: &C): i32 {
 // before any definition, so a struct that points at itself or at a later
 // struct compiles under -Wall -Werror as C11 and C++17.
 func TestLibHeader_SelfAndMutualStructs(t *testing.T) {
+	t.Parallel()
 	tools := needTools(t)
 	root := writeTree(t, map[string]string{
 		"pkg.mk": manifest(map[string]string{"name": `"refs"`, "bins": "[" + libBin("refs", ".", "static", "") + "]"}),
@@ -346,6 +348,7 @@ func TestLibHeader_SelfAndMutualStructs(t *testing.T) {
 // depend on the cache: a warm build, a cold build, a fresh cache and
 // --no-cache give the same archive, dev and release, COFF and ELF.
 func TestLibStatic_WarmColdSame(t *testing.T) {
+	t.Parallel()
 	needTools(t)
 	for _, target := range []types.Target{types.X86_64Linux, types.X86_64Windows} {
 		for _, prof := range []types.Profile{types.Dev, types.Release} {
@@ -404,6 +407,7 @@ export extern Fails(n: i32): Bad!i32 {
 // union) is E1109 at check, once each, and the build makes no library; one
 // with a C form (Twice) is not named.
 func TestLibExports_NoCFormRefused(t *testing.T) {
+	t.Parallel()
 	needTools(t)
 	root := writeTree(t, map[string]string{
 		"pkg.mk": manifest(map[string]string{"name": `"nc"`, "bins": "[" + libBin("nc", ".", "dynamic", "") + "]"}),
@@ -437,6 +441,7 @@ func TestLibExports_NoCFormRefused(t *testing.T) {
 // pdbLink names the import library and the .def by base name, as it does the
 // output and the objects.
 func TestLibDebug_Reproducible(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS != "windows" {
 		t.Skip("SKIP: the PDB is checked on the Windows leg")
 	}
@@ -461,6 +466,7 @@ func TestLibDebug_Reproducible(t *testing.T) {
 // are E0202 at the manifest step, never a silent executable or a link-time
 // E0001.
 func TestLibManifest_KindAndABI(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct{ kind, abi, field string }{
 		{"shared", "", "bins[0].kind"}, {"object", "", "bins[0].kind"}, {"dynamic", "x1", "bins[0].abi"}, {"static", "1.2", "bins[0].abi"},
 	} {
@@ -499,6 +505,7 @@ func TestLibManifest_KindAndABI(t *testing.T) {
 // TestLibRun_Refused: mk run on a library bin is a usage error naming the
 // library, not E0001 "undefined symbol CallMain".
 func TestLibRun_Refused(t *testing.T) {
+	t.Parallel()
 	tools := needTools(t)
 	s, err := NewSession(Config{Root: libPackage(t, "dynamic"), Target: HostTarget(), Tools: tools, CacheDir: t.TempDir()})
 	if err != nil {

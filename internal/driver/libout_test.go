@@ -89,7 +89,7 @@ func libPackage(t *testing.T, kind string) string {
 // buildLib builds the library at root into out and returns its path.
 func buildLib(t *testing.T, root string, target types.Target, prof types.Profile, out string) string {
 	t.Helper()
-	s, err := NewSession(Config{Root: root, Target: target, Profile: prof, Tools: needTools(t), CacheDir: t.TempDir()})
+	s, err := NewSession(Config{Root: root, Target: target, Profile: prof, Tools: needTools(t)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,6 +108,7 @@ func buildLib(t *testing.T, root string, target types.Target, prof types.Profile
 // function that is no extern, is not declared (an export extern with no C
 // form is E1109 at check; TestLibExports_NoCFormRefused).
 func TestLibHeader_CForm(t *testing.T) {
+	t.Parallel()
 	dir := buildLib(t, libPackage(t, "static"), types.X86_64Linux, types.Dev, t.TempDir())
 	h, err := os.ReadFile(filepath.Join(filepath.Dir(dir), "mlib.h"))
 	if err != nil {
@@ -140,6 +141,7 @@ func TestLibHeader_CForm(t *testing.T) {
 // the version node MLIB_1: never helper, std's export extern functions or
 // the runtime, nor Maybe, which has no C form.
 func TestLibOutput_LinuxShared(t *testing.T) {
+	t.Parallel()
 	so := buildLib(t, libPackage(t, "dynamic"), types.X86_64Linux, types.Dev, t.TempDir())
 	if filepath.Base(so) != "libmlib.so.1" {
 		t.Fatalf("library %s", so)
@@ -280,7 +282,8 @@ func TestLibHost_Windows(t *testing.T) {
 // manifest step (manifest bins[0].kind, reason invalid), never built as an
 // executable. The check reads the code and facts, not the message's wording.
 func TestLibOutput_ObjectCut(t *testing.T) {
-	s, err := NewSession(Config{Root: libPackage(t, "object"), Target: types.X86_64Windows, Tools: needTools(t), CacheDir: t.TempDir()})
+	t.Parallel()
+	s, err := NewSession(Config{Root: libPackage(t, "object"), Target: types.X86_64Windows, Tools: needTools(t)})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -23,6 +23,7 @@ import (
 )
 
 func TestExitStatus(t *testing.T) {
+	t.Parallel()
 	sm := source.NewSourceMap()
 	f := sm.Add("a.mk", []byte("x\n"))
 	at := source.Span{File: f.ID, Start: 0, End: 1}
@@ -106,6 +107,7 @@ func TestStdPathsAndGivenPaths(t *testing.T) {
 }
 
 func TestSignatureFactPassedThrough(t *testing.T) {
+	t.Parallel()
 	// A stub emitter's E0304 with a signature fact reaches the JSON with the
 	// same text, in the emitter's key order: the driver never rebuilds facts.
 	sm := source.NewSourceMap()
@@ -157,6 +159,7 @@ func fixRun(t *testing.T) []*diag.Diagnostic {
 }
 
 func TestFixClassStrings(t *testing.T) {
+	t.Parallel()
 	n := 0
 	for _, d := range fixRun(t) {
 		for _, f := range d.Fixes {
@@ -176,6 +179,7 @@ func TestFixClassStrings(t *testing.T) {
 var knownClass = map[diag.Code]string{}
 
 func TestProvenOnlyWhereCatalogueSaysProven(t *testing.T) {
+	t.Parallel()
 	n := 0
 	seen := map[diag.Code]bool{}
 	defer func() {
@@ -208,6 +212,7 @@ func TestProvenOnlyWhereCatalogueSaysProven(t *testing.T) {
 }
 
 func TestDriverEmitsOnlyItsCodes(t *testing.T) {
+	t.Parallel()
 	// E0904: the gen/ view (genview.go).
 	// E0213: cross-target pkg.Select API parity (alltargets.go).
 	// E0214 to E0216: dependency rules (deps_internal.go, deps_grants.go,

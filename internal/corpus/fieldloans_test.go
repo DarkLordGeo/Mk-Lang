@@ -123,6 +123,7 @@ func judgeFieldLoans(t testing.TB, s *driver.CorpusSession, name, text string) w
 // TestWitnessFiles: every witness parses as a unit, by its own verdict
 // and by its before line; no compiler runs.
 func TestWitnessFiles(t *testing.T) {
+	t.Parallel()
 	files := fieldLoansFiles(t)
 	if len(files) == 0 {
 		t.Fatal("no witness under tests/soundness/witness/fld3")
@@ -150,6 +151,7 @@ func TestWitnessFiles(t *testing.T) {
 // TestAsBefore: the rewrite keeps every line but the verdict and the
 // markers.
 func TestAsBefore(t *testing.T) {
+	t.Parallel()
 	in := "// verdict: reject E0602\n// note: n\n// before FLD-3: reject E0602 E0604 at 5 E0604, 6 E0602 (measured)\nF() {\n    a() // <- E0602\n    b()\n}\n"
 	want := "// verdict: reject E0602 E0604\n// note: n\n// before FLD-3: reject E0602 E0604 at 5 E0604, 6 E0602 (measured)\nF() {\n    a() // <- E0604\n    b() // <- E0602\n}\n"
 	if got, err := fieldLoansAsBefore(in); err != nil || got != want {
@@ -169,6 +171,7 @@ func TestAsBefore(t *testing.T) {
 // TestWitnesses: every witness meets its verdict on the compiler as
 // built, which has the shallow-loan rule.
 func TestWitnesses(t *testing.T) {
+	t.Parallel()
 	s := soundSess(t)
 	for _, p := range fieldLoansFiles(t) {
 		text, err := readText(p)

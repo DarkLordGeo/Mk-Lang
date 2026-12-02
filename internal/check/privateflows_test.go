@@ -18,6 +18,7 @@ import (
 )
 
 func TestPrivateFlowPendingAndBoundaries(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, true)
 	src := `
 Pick(a: &i32, b: &i32, first: bool): &i32 {

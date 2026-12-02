@@ -54,6 +54,7 @@ func TestCImport_IncludeDirs(t *testing.T) {
 // cache key: naming another directory with a dep.h of its own is a miss
 // and reads that header, not the first one's binding.
 func TestCImport_IncludeDirsKey(t *testing.T) {
+	t.Parallel()
 	tools := needTools(t)
 	deps := map[string]string{"a/inc/dep.h": depHeader("1"), "b/inc/dep.h": depHeader("2")}
 	cache := t.TempDir()
@@ -101,6 +102,7 @@ func TestCImport_IncludeDirsKey(t *testing.T) {
 // leaves the package, is the root itself, uses \, or names no directory is
 // E0202 reason invalid at that entry.
 func TestCImport_IncludeDirsInvalid(t *testing.T) {
+	t.Parallel()
 	tools := needTools(t)
 	for _, c := range []struct{ entry, want string }{
 		{`"/usr/include"`, "relative directory"},
@@ -114,7 +116,7 @@ func TestCImport_IncludeDirsInvalid(t *testing.T) {
 		{`"lib/k.h"`, "does not exist"},
 	} {
 		dir := writeTree(t, incDirPkg(t, "["+c.entry+"]", map[string]string{"third/inc/dep.h": depHeader("7")}))
-		s, err := NewSession(Config{Root: dir, Tools: tools, CacheDir: t.TempDir()})
+		s, err := NewSession(Config{Root: dir, Tools: tools})
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -15,6 +15,7 @@ import "testing"
 // another shape (no Fields[Format] bound, a non-const format, Fields of
 // another interface) keeps its arity, E0304.
 func TestShortFormByShape(t *testing.T) {
+	t.Parallel()
 	say := `Say[A: Fields[Format] + Plain](w: mut Writer, const f: str, a: A): WriteError!void {
 	try Print(w, f, a)
 }
@@ -62,6 +63,7 @@ F(l: &L, var out: Writer): WriteError!void {
 // lower never passes () for a (x: int) parameter (these were
 // E0000 in codegen and lower). Fixed to () it is still the short form.
 func TestShortFormFixedRecord(t *testing.T) {
+	t.Parallel()
 	runBodyCases(t, []bodyCase{
 		{"function with an explicit record type", `F[A: Fields[Format] + Plain](w: mut Writer, const f: str, args: A): WriteError!void {
 	try w.Str(f)
@@ -109,6 +111,7 @@ G[B: Fields[Format] + Plain](w: mut Writer, const f: str, b: B): WriteError!void
 // counting paths; the problems in the format scan's order, E0706 at the format
 // argument.
 func TestFieldPaths(t *testing.T) {
+	t.Parallel()
 	types := `struct Pt {
 	export x: int
 	export y: f64
@@ -167,6 +170,7 @@ impl Format for Pt {
 // accepted and refused at the literal (E0706 at the format argument), on
 // each kind of field: an integer, a float, a str and a user Format.
 func TestSpecGrammar(t *testing.T) {
+	t.Parallel()
 	types := `struct Pt {
 	export x: int
 }

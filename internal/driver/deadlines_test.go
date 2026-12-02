@@ -158,6 +158,7 @@ func TestWire_DeadlinesEvaluator(t *testing.T) {
 }
 
 func TestWire_SimdKernelStdOnly(t *testing.T) {
+	t.Parallel()
 	files := fakeStdFiles()
 	files["simd/kernel/kernel.mk"] = "export Blocks(): int {\n    return 3\n}\n"
 	files["hash/hash.mk"] = "import std.simd.kernel\n\nexport Sum(): int {\n    return kernel.Blocks()\n}\n"
@@ -195,6 +196,7 @@ func TestWire_SimdKernelStdOnly(t *testing.T) {
 // program that reads a scope's deadline, or names Scope.Expired as a value,
 // has its entries.
 func TestWire_DeadlineEntriesLazy(t *testing.T) {
+	t.Parallel()
 	entries := []string{"std.task.CancelAfter", "std.task.Expired", "std.task.Remaining"}
 	for _, tc := range []struct {
 		name, src string
@@ -244,6 +246,7 @@ func TestWire_DeadlineEntriesLazy(t *testing.T) {
 // statement that names it), never E0000 "missing runtime entry". The first
 // diagnostic is the one checked by position; every one must be that E0202.
 func TestWire_FreestandingScopeNoICE(t *testing.T) {
+	t.Parallel()
 	tools := needTools(t)
 	entry := "export extern MkEntry() {\n    f := %s\n    _ = f\n    for {\n    }\n}\n"
 	cases := []struct{ name, src, at string }{
@@ -267,7 +270,7 @@ func TestWire_FreestandingScopeNoICE(t *testing.T) {
 			if err := os.WriteFile(file, []byte(tc.src), 0o644); err != nil {
 				t.Fatal(err)
 			}
-			s, err := NewSession(Config{Root: file, Target: types.X86_64Freestanding, Tools: tools, CacheDir: t.TempDir()})
+			s, err := NewSession(Config{Root: file, Target: types.X86_64Freestanding, Tools: tools})
 			if err != nil {
 				t.Fatal(err)
 			}

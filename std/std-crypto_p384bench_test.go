@@ -117,6 +117,7 @@ func cr2P384Block(lang string, pubs, digests, sigs []string) string {
 //
 //	MK_CR2_BENCHGEN=1 go test ./std -run TestSTDCRYPTO_P384VerifyRowTables
 func TestSTDCRYPTO_P384VerifyRowTables(t *testing.T) {
+	t.Parallel()
 	pubs, digests, sigs := cr2P384Tables(t)
 	row := filepath.Join("..", "tests", "bench-lanes", "std-crypto2", "p384-verify")
 	write := os.Getenv("MK_CR2_BENCHGEN") == "1"

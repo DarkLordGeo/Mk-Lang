@@ -20,6 +20,7 @@ import (
 )
 
 func TestFrontFoldedPrivateRequiresEdit(t *testing.T) {
+	t.Parallel()
 	lib := func(limit string) string {
 		return "Lane[const N: int](): int\n    requires N < " + limit + "\n{\n    return N\n}\n\nexport G[U](): int {\n    return Lane[SizeOf[[2]U]()]()\n}\n"
 	}
@@ -40,6 +41,7 @@ func TestFrontFoldedPrivateRequiresEdit(t *testing.T) {
 }
 
 func TestFrontFoldedPrivateLayoutEdit(t *testing.T) {
+	t.Parallel()
 	lib := func(field string) string {
 		return "struct Priv[T] {\n    a: T\n    b: " + field + "\n}\n\nLane[const N: int](): int\n    requires N == SizeOf[Priv[u8]]()\n{\n    return N\n}\n\nexport G[U](): int {\n    return Lane[SizeOf[[2]U]()]()\n}\n"
 	}
@@ -60,6 +62,7 @@ func TestFrontFoldedPrivateLayoutEdit(t *testing.T) {
 }
 
 func TestFrontFoldedUnrelatedEditHits(t *testing.T) {
+	t.Parallel()
 	lib := func(body, unusedField string) string {
 		return "struct UnusedPriv[T] {\n    a: T\n    b: " + unusedField + "\n}\n\nLane[const N: int](): int\n    requires N < 64\n{\n    return N\n}\n\nexport G[U](): int {\n    return Lane[SizeOf[[2]U]()]()\n}\n\nUnused(): int {\n    return " + body + "\n}\n"
 	}
@@ -77,6 +80,7 @@ func TestFrontFoldedUnrelatedEditHits(t *testing.T) {
 }
 
 func TestFrontFoldedPrivateLayoutStep1Stored(t *testing.T) {
+	t.Parallel()
 	lib := func(field string) string {
 		return "struct Priv[T] {\n    a: T\n    b: " + field + "\n}\n\nLane[const N: int](): int\n    requires N == SizeOf[Priv[u8]]()\n{\n    return N\n}\n\nexport G[U](): int {\n    return Lane[SizeOf[[2]U]()]()\n}\n\nUnused(): int {\n    return 1\n}\n"
 	}
@@ -97,6 +101,7 @@ func TestFrontFoldedPrivateLayoutStep1Stored(t *testing.T) {
 }
 
 func TestFrontFoldedOpenGenericLayoutEdit(t *testing.T) {
+	t.Parallel()
 	lib := func(field string) string {
 		return "struct Priv[T] {\n    a: T\n    b: " + field + "\n}\n\nLane[T, const N: int](): int\n    requires N == SizeOf[Priv[T]]()\n{\n    return N\n}\n\nexport G[U](): int {\n    return Lane[U, SizeOf[[2]U]()]()\n}\n"
 	}
@@ -117,6 +122,7 @@ func TestFrontFoldedOpenGenericLayoutEdit(t *testing.T) {
 }
 
 func TestFrontFoldedErrorLayoutEdit(t *testing.T) {
+	t.Parallel()
 	lib := func(payload string) string {
 		return "error E(x: " + payload + ")\n\nLane[T, const N: int](): int\n    requires N == 2 && SizeOf[E!T]() < 24\n{\n    return N\n}\n\nexport G[U](): int {\n    return Lane[U, SizeOf[[2]U]()]()\n}\n"
 	}
@@ -137,6 +143,7 @@ func TestFrontFoldedErrorLayoutEdit(t *testing.T) {
 }
 
 func TestFrontSubstSizeOfLayoutEdit(t *testing.T) {
+	t.Parallel()
 	lib := func(field string) string {
 		return "struct Priv[T] {\n    a: T\n    b: " + field + "\n}\n\nLane[const N: int](): int\n    requires N == 2\n{\n    return N\n}\n\nexport G[U](): int {\n    return Lane[SizeOf[Priv[U]]()]()\n}\n"
 	}

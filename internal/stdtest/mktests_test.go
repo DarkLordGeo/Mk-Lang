@@ -203,16 +203,25 @@ func stdSkipped(tc driver.TestCase) (string, bool) {
 // file.
 func TestStdMkTests(t *testing.T) {
 	root := stdRoot(t)
+	stdDir := os.Getenv("MK_STDTEST_STD")
 	mods := stdTestModules(t, root)
 	if !slices.Contains(mods, "std.core") {
 		t.Fatalf("no test blocks in std.core: modules %v", mods)
 	}
+	envFor := func(_ string, name string) []string {
+		m := stdEnvTag.FindStringSubmatch(name)
+		if m == nil {
+			return nil
+		}
+		return strings.Fields(m[1])
+	}
 	for _, target := range stdTestTargets() {
 		t.Run(target.Name, func(t *testing.T) {
 			linux := target.Name == types.X86_64Linux.Name
+			nativeHost := target.Name == driver.HostTarget().Name
 			host := runtime.GOOS + "/" + runtime.GOARCH
 			switch {
-			case target.Name == driver.HostTarget().Name:
+			case nativeHost:
 				// Native: the host's own target, such as aarch64-macos on
 				// a Mac or aarch64-linux on an ARM Linux machine.
 			case linux && runtime.GOOS == "windows":
@@ -221,58 +230,43 @@ func TestStdMkTests(t *testing.T) {
 			default:
 				t.Skipf("no runner for %s on %s", target.Name, host)
 			}
+			cache := stdTestCacheDir(t)
 			for _, prof := range []types.Profile{types.TestProfile, types.Release} {
 				name := "dev"
 				if prof == types.Release {
 					name = "release"
 				}
 				t.Run(name, func(t *testing.T) {
-					cache := stdTestCacheDir(t)
+					runMod := func(t *testing.T, mod string) {
+						t.Helper()
+						cfg := driver.Config{StdTests: mod, StdDir: stdDir, Target: target, Profile: prof, CacheDir: cache, TestTimeout: 2 * time.Minute}
+						rep := stdMkTest(t, cfg, driver.TestOptions{ExactStd: true, EnvForTest: envFor})
+						if len(rep.Tests) == 0 {
+							t.Errorf("%s: no test blocks ran", mod)
+						}
+						for _, tc := range rep.Tests {
+							if tc.Module != mod {
+								t.Errorf("--std=%s ran %s %q", mod, tc.Module, tc.Name)
+							}
+							judgeStdTest(t, tc)
+						}
+					}
+					// Warm std.core first so shared std entries are in cache before parallel modules run.
+					t.Run("std.core", func(t *testing.T) {
+						runMod(t, "std.core")
+					})
 					for _, mod := range mods {
+						if mod == "std.core" {
+							continue
+						}
 						if only, ok := targetOnlyModules[mod]; ok && !slices.Contains(only, target.Name) {
 							continue
 						}
 						t.Run(mod, func(t *testing.T) {
-							cfg := driver.Config{StdTests: mod, StdDir: root, Target: target, Profile: prof, CacheDir: cache, TestTimeout: 2 * time.Minute}
-							rep := stdMkTest(t, cfg, driver.TestOptions{})
-							if len(rep.Tests) == 0 {
-								t.Errorf("%s: no test blocks ran", mod)
+							if nativeHost {
+								t.Parallel()
 							}
-							for _, tc := range rep.Tests {
-								if tc.Module != mod {
-									// --std=std.encoding also runs the blocks of
-									// std.encoding.cjk, which its own subtest judges.
-									if strings.HasPrefix(tc.Module, mod+".") {
-										continue
-									}
-									t.Errorf("--std=%s ran %s %q", mod, tc.Module, tc.Name)
-								}
-								m := stdEnvTag.FindStringSubmatch(tc.Name)
-								if m == nil {
-									judgeStdTest(t, tc)
-									continue
-								}
-								// Run it again, alone, with its environment.
-								var keys []string
-								for _, kv := range strings.Fields(m[1]) {
-									k, v, _ := strings.Cut(kv, "=")
-									t.Setenv(k, v)
-									keys = append(keys, k)
-								}
-								if linux && runtime.GOOS == "windows" {
-									wslenv := strings.Join(keys, ":")
-									if old := os.Getenv("WSLENV"); old != "" {
-										wslenv = old + ":" + wslenv
-									}
-									t.Setenv("WSLENV", wslenv)
-								}
-								one := stdMkTest(t, cfg, driver.TestOptions{Run: tc.Name})
-								if len(one.Tests) != 1 {
-									t.Errorf("-run %q selected %d tests", tc.Name, len(one.Tests))
-									continue
-								}
-								judgeStdTest(t, one.Tests[0])
-							}
+							runMod(t, mod)
 						})
 					}
 				})

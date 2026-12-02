@@ -20,6 +20,7 @@ import (
 // x0 to x17 and q0 to q31 as discarded outputs, the link register and cc as
 // clobbers, and no inteldialect.
 func TestAsmIRArm64(t *testing.T) {
+	t.Parallel()
 	for _, target := range []types.Target{types.Aarch64Linux, types.Aarch64Macos} {
 		t.Run(target.Name, func(t *testing.T) {
 			e := newTestEnv()

@@ -949,6 +949,7 @@ func htInputs() []htRecord {
 // TestHttp_ParseTableModel checks the model against the hand-counted
 // offsets of the table before it judges Mk.
 func TestHttp_ParseTableModel(t *testing.T) {
+	t.Parallel()
 	for _, c := range htTable {
 		got := htModelStream(htRecord{data: []byte(c.in), step: 1, limit: 1 << 20})
 		if last := got[len(got)-2]; last != c.last {
@@ -961,6 +962,7 @@ func TestHttp_ParseTableModel(t *testing.T) {
 // net/http.ReadRequest accepts with the same method, target, fields and
 // body.
 func TestHttp_ParseAgreesWithGo(t *testing.T) {
+	t.Parallel()
 	checked := 0
 	for _, rec := range htInputs() {
 		var accepted []htReq

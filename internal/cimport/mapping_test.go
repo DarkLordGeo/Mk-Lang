@@ -161,6 +161,7 @@ func TestCImport_HeaderError(t *testing.T) {
 
 // TestCTypeParse: Clang's type spellings.
 func TestCTypeParse(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ in, want string }{
 		{"int", "int"}, {"unsigned long long", "unsigned long long"}, {"long unsigned int", "unsigned long"},
 		{"const char *", "char *"}, {"char *const *", "char * *"}, {"struct S *", "struct S *"},
@@ -184,6 +185,7 @@ func TestCTypeParse(t *testing.T) {
 // path the unit read itself (#include_next: Clang's stdint.h, then the
 // sysroot's).
 func TestCImport_Negatives(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	root, res, sys := filepath.Join(tmp, "p"), filepath.Join(tmp, "r", "include"), filepath.Join(tmp, "s")
 	deps := []string{filepath.Join(root, "a.h"), filepath.Join(res, "stdint.h"), filepath.Join(sys, "stdint.h"), filepath.Join(sys, "w.h")}
@@ -201,6 +203,7 @@ func TestCImport_Negatives(t *testing.T) {
 // would shadow, as well as "y.h" through inc/sub; each name also under
 // inc/sub, the directory of a file of the unit.
 func TestCImport_NegativesNested(t *testing.T) {
+	t.Parallel()
 	root := filepath.Join(t.TempDir(), "p")
 	inc, sub := filepath.Join(root, "inc"), filepath.Join(root, "inc", "sub")
 	writeFiles(t, filepath.Join(sub, "y.h"))
@@ -215,6 +218,7 @@ func TestCImport_NegativesNested(t *testing.T) {
 // taken was not picked by the unit (b/x.h's quoted "y.h" found beside it
 // before a/y.h), so it is no negative; one that is absent is.
 func TestCImport_NegativesExisting(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	a, b := filepath.Join(root, "a"), filepath.Join(root, "b")
 	for _, p := range []string{filepath.Join(a, "y.h"), filepath.Join(b, "x.h"), filepath.Join(b, "y.h")} {
@@ -237,6 +241,7 @@ func TestCImport_NegativesExisting(t *testing.T) {
 // translation's entry hits while it is a directory and misses once a file
 // takes its place.
 func TestCImport_NegativesDirectory(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	a, b := filepath.Join(root, "a"), filepath.Join(root, "b")
 	shadow, dep := filepath.Join(a, "y.h"), filepath.Join(b, "y.h")
@@ -279,6 +284,7 @@ func TestCImport_NegativesDirectory(t *testing.T) {
 // with a directory, "sub/z.h", under each; nothing beside the includer
 // needs the header's own text.
 func TestCImport_NegativesBesideIncluder(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	a, c, src := filepath.Join(root, "a", "inc"), filepath.Join(root, "c"), filepath.Join(root, "src")
 	deps := []string{filepath.Join(c, "api.h"), filepath.Join(a, "dep.h"), filepath.Join(a, "sub", "z.h")}
@@ -300,6 +306,7 @@ func TestCImport_NegativesBesideIncluder(t *testing.T) {
 // next load, as the old one does again once the header is restored: a
 // key holds one candidate per header content.
 func TestCImport_EditedHeaderCached(t *testing.T) {
+	t.Parallel()
 	st, err := cache.Open(t.TempDir(), cache.Options{})
 	if err != nil {
 		t.Fatal(err)

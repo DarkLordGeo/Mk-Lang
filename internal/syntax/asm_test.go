@@ -36,6 +36,7 @@ func asmIn(t *testing.T, p parsed) *ast.AsmStmt {
 }
 
 func TestAsmOperandForms(t *testing.T) {
+	t.Parallel()
 	src := "F() {\n\tunsafe \"r\" {\n\t\tasm(\"mov {t:r}, rbx\", t: out(reg) b, inout(\"eax\") a, in(reg) p, lateout(reg) _, inlateout(xmm_reg) v, k: const 4, s: sym m.G, clobber_abi(\"C\"), options(nomem, nostack, preserves_flags),)\n\t}\n}\n"
 	p := parse(t, src, Options{})
 	if len(p.diags) != 0 {
@@ -125,6 +126,7 @@ func TestAsmOperandForms(t *testing.T) {
 }
 
 func TestAsmTemplateRawString(t *testing.T) {
+	t.Parallel()
 	p := parse(t, "F() {\n\tunsafe \"r\" {\n\t\tasm(r\"lea {r}, [rip + {s}]\", r: out(reg) x, s: sym G)\n\t}\n}\n", Options{})
 	if len(p.diags) != 0 {
 		t.Fatalf("diagnostics: %v", p.codes())
@@ -137,6 +139,7 @@ func TestAsmTemplateRawString(t *testing.T) {
 // The cookbook's interrupt recipe: a """ template whose operands go on on
 // the closing line.
 func TestAsmTripleQuoteTemplate(t *testing.T) {
+	t.Parallel()
 	src := "naked Int3Stub() {\n\tunsafe \"entry\" {\n\t\tasm(\"\"\"\n\t\t\tpush rax\n\t\t\tcall {h}\n\t\t\tpop rax\n\t\t\tiretq\n\t\t\t\"\"\", h: sym OnBreakpoint)\n\t}\n}\n"
 	p := parse(t, src, Options{})
 	if len(p.diags) != 0 {
@@ -152,6 +155,7 @@ func TestAsmTripleQuoteTemplate(t *testing.T) {
 }
 
 func TestAsmIsKeyword(t *testing.T) {
+	t.Parallel()
 	if got := identKind("asm"); got != ast.TokAsm {
 		t.Fatalf("asm lexes as %v", got)
 	}
@@ -171,6 +175,7 @@ func TestAsmIsKeyword(t *testing.T) {
 }
 
 func TestNakedForms(t *testing.T) {
+	t.Parallel()
 	src := "naked Entry() {\n}\nexport extern naked Halt() {\n}\nnaked(x: int): int {\n\treturn x\n}\nextern naked(x: int): int {\n\treturn x\n}\n"
 	p := parse(t, src, Options{})
 	if len(p.diags) != 0 {
@@ -191,6 +196,7 @@ func TestNakedForms(t *testing.T) {
 }
 
 func TestAlignStructOrFunc(t *testing.T) {
+	t.Parallel()
 	src := "align(4096) struct PageTable {\n\texport entries: [512]u64\n}\npacked align(8) struct Both {\n\tx: u8\n}\nalign(8) packed linear struct L {\n}\nalign(x: int): int {\n\treturn x\n}\n"
 	p := parse(t, src, Options{})
 	if len(p.diags) != 0 {
@@ -214,6 +220,7 @@ func TestAlignStructOrFunc(t *testing.T) {
 }
 
 func TestSectionClauses(t *testing.T) {
+	t.Parallel()
 	src := "const Header: [3]u32 = [0x1BADB002, 0, 0xE4524FFE] section \".multiboot\"\nconst C: int = F() fuel 10 section r\".x\"\nvar V: u8 = 1 section \".data.v\"\nconst D = 1\nG() section \".text.boot\" {\n}\n"
 	p := parse(t, src, Options{})
 	if len(p.diags) != 0 {
@@ -241,6 +248,7 @@ func TestSectionClauses(t *testing.T) {
 }
 
 func TestExternVar(t *testing.T) {
+	t.Parallel()
 	p := parse(t, "extern var KernelEnd: u8\nexport extern var Stack: [4096]u8\n", Options{})
 	if len(p.diags) != 0 {
 		t.Fatalf("diagnostics: %v", p.codes())

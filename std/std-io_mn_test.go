@@ -320,7 +320,10 @@ func mnWant(upto int, isErr bool) int {
 // carrying task 0's last record landed after the report (4 of 200 panic
 // runs, MK_CARRIERS 4 to 16, Windows, 2026-11-05); the exact check now
 // lives in "solo", where the design guarantees it.
-func TestStreamLockContention(t *testing.T) { ioStreamLockContention(t, hostIo) }
+func TestStreamLockContention(t *testing.T) {
+	t.Parallel()
+	ioStreamLockContention(t, hostIo)
+}
 
 func ioStreamLockContention(t *testing.T, h ioHost) {
 	const tasks, rounds, exitAt = 8, 150, 60

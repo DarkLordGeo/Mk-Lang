@@ -12,6 +12,7 @@ import (
 )
 
 func TestMkSdkCommand(t *testing.T) {
+	t.Parallel()
 	st, out, _ := mk("sdk", "views")
 	if st != 0 {
 		t.Fatalf("mk sdk views: status %d", st)

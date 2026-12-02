@@ -20,6 +20,7 @@ import (
 )
 
 func TestLLVMFloor21(t *testing.T) {
+	t.Parallel()
 	if toolchain.MinMajor != 21 {
 		t.Fatalf("MinMajor = %d, want 21", toolchain.MinMajor)
 	}

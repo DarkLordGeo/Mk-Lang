@@ -23,6 +23,7 @@ func fixHashes(t *testing.T, s *Session, dryRun bool) (*FixRound, []archiveHashF
 // An offline mk fix reads the archive from the build's cache, as the build
 // does; with no archive and no network the round is skipped with a note.
 func TestSum_FixOfflineReadsCacheAndSkipsWithNote(t *testing.T) {
+	t.Parallel()
 	arch := tarGzOf(t, "", iniFiles())
 	srv, _ := archiveServer(t, map[string][]byte{"/ini.tar.gz": arch})
 	url := srv.URL + "/ini.tar.gz"
@@ -44,7 +45,7 @@ func TestSum_FixOfflineReadsCacheAndSkipsWithNote(t *testing.T) {
 	// No cache and no network: skipped, with a note; nothing written.
 	app2 := urlApp(t, url, sha(arch))
 	before := readFile(t, filepath.Join(app2, "pkg.mk"))
-	s2, err := NewSession(Config{Root: app2, StdDir: fakeStd(t), CacheDir: t.TempDir()})
+	s2, err := NewSession(Config{Root: app2, StdDir: fakeStd(t)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,6 +60,7 @@ func TestSum_FixOfflineReadsCacheAndSkipsWithNote(t *testing.T) {
 
 // A Dep holding a comment keeps its hash and every comment.
 func TestSum_FixKeepsCommentedDep(t *testing.T) {
+	t.Parallel()
 	arch := tarGzOf(t, "", iniFiles())
 	srv, _ := archiveServer(t, map[string][]byte{"/ini.tar.gz": arch})
 	url := srv.URL + "/ini.tar.gz"
@@ -68,7 +70,7 @@ func TestSum_FixKeepsCommentedDep(t *testing.T) {
 		"pkg.mk":   text,
 		"src/a.mk": "import ini.src\n\nexport A(): int {\n    return src.Keys()\n}\n",
 	})
-	s, err := NewSession(Config{Root: app, StdDir: fakeStd(t), CacheDir: t.TempDir()})
+	s, err := NewSession(Config{Root: app, StdDir: fakeStd(t)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,6 +84,7 @@ func TestSum_FixKeepsCommentedDep(t *testing.T) {
 
 // Inside a workspace member the round uses the workspace root's pkg.sum.
 func TestSum_FixUsesWorkspaceSum(t *testing.T) {
+	t.Parallel()
 	arch := tarGzOf(t, "", iniFiles())
 	srv, _ := archiveServer(t, map[string][]byte{"/ini.tar.gz": arch})
 	url := srv.URL + "/ini.tar.gz"
@@ -91,7 +94,7 @@ func TestSum_FixUsesWorkspaceSum(t *testing.T) {
 		"app/a.mk":   "import ini.src\n\nexport A(): int {\n    return src.Keys()\n}\n",
 	})
 	app := filepath.Join(ws, "app")
-	s, err := NewSession(Config{Root: app, StdDir: fakeStd(t), CacheDir: t.TempDir()})
+	s, err := NewSession(Config{Root: app, StdDir: fakeStd(t)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,11 +113,12 @@ func TestSum_FixUsesWorkspaceSum(t *testing.T) {
 // mk fix runs the round (the fix.go hook): the hash moves, and with no
 // network the fix goes on to its other rounds with the round's note.
 func TestSum_FixHookRunsRound(t *testing.T) {
+	t.Parallel()
 	arch := tarGzOf(t, "", iniFiles())
 	srv, _ := archiveServer(t, map[string][]byte{"/ini.tar.gz": arch})
 	url := srv.URL + "/ini.tar.gz"
 	app := urlApp(t, url, sha(arch))
-	s, err := NewSession(Config{Root: app, StdDir: fakeStd(t), CacheDir: t.TempDir()})
+	s, err := NewSession(Config{Root: app, StdDir: fakeStd(t)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,7 +131,7 @@ func TestSum_FixHookRunsRound(t *testing.T) {
 	}
 	app2 := urlApp(t, url, sha(arch))
 	srv.Close()
-	s2, err := NewSession(Config{Root: app2, StdDir: fakeStd(t), CacheDir: t.TempDir(), Offline: true})
+	s2, err := NewSession(Config{Root: app2, StdDir: fakeStd(t), Offline: true})
 	if err != nil {
 		t.Fatal(err)
 	}

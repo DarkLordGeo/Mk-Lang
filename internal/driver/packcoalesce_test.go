@@ -72,6 +72,7 @@ func makeSynthInstances(mods map[string]types.ModuleID, specs []struct {
 }
 
 func TestCoalescePacks_StdAndSmallPrograms(t *testing.T) {
+	t.Parallel()
 	w, mods := makeTestWorldWithMods([]string{"std.core", "std.sys", "lib", "main"})
 	in, packs := makeSynthInstances(mods, []struct {
 		mod   string
@@ -105,6 +106,7 @@ func TestCoalescePacks_StdAndSmallPrograms(t *testing.T) {
 }
 
 func TestCoalescePacks_LargeBuildEditLocality(t *testing.T) {
+	t.Parallel()
 	paths := []string{"std.core", "std.rt", "std.sys", "main"}
 	for i := range 50 {
 		paths = append(paths, fmt.Sprintf("m%d", i))

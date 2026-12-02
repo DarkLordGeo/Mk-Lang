@@ -8,6 +8,7 @@ package cimport
 import "testing"
 
 func TestNutshellParseTriple(t *testing.T) {
+	t.Parallel()
 	for target, want := range map[string]string{
 		"x86_64-nutshell":     "x86_64-unknown-nutshell-elf",
 		"aarch64-nutshell":    "aarch64-unknown-nutshell-elf",

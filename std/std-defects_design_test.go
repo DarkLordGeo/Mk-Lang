@@ -18,6 +18,7 @@ import (
 // a `.Or(x)` row with that code and that rewrite, and the catalogue's
 // E0207 row names the removed method.
 func TestOrIsE0207InHabitsAndCatalogue(t *testing.T) {
+	t.Parallel()
 	read := func(parts ...string) string {
 		b, err := os.ReadFile(filepath.Join(parts...))
 		if err != nil {

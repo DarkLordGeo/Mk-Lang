@@ -15,6 +15,7 @@ import (
 // as `xs[int]` is. The FuzzCheck input `F[T](x:T){0[[]x](0)}` was a silent
 // Poison that lower reported as an ICE ("check gap").
 func TestE0301_TypeInIndex(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []bodyCase{
 		{"fuzz input", "F[T](x:T){0[[]x](0)}\n", "E0301@1:13"},
 		{"slice of a value", "F[T](x: T, xs: []int) {\n\t_ = xs[[]int]\n}\n", "E0301@2:9"},

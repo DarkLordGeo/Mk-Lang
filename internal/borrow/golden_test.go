@@ -318,6 +318,7 @@ func triggers() map[diag.Code]func(t *testing.T) (*kit, *mb) {
 // emit (every diag.E constant named in a non-test file), and each has a
 // golden.
 func TestCodeTable(t *testing.T) {
+	t.Parallel()
 	re := regexp.MustCompile(`diag\.(E\d{4})`)
 	files, _ := filepath.Glob("*.go")
 	seen := map[string]bool{}
@@ -356,6 +357,7 @@ func TestCodeTable(t *testing.T) {
 // TestGoldens writes or compares one JSON golden per code: the minimal
 // trigger's report through diag.Order and WriteJSON.
 func TestGoldens(t *testing.T) {
+	t.Parallel()
 	tr := triggers()
 	for _, c := range borrowCodes {
 		t.Run(c.String(), func(t *testing.T) {
@@ -397,6 +399,7 @@ func TestGoldens(t *testing.T) {
 // TestFixAddVar: E0404 and E0508 carry the proven "add var" fix at the
 // declaration.
 func TestFixAddVar(t *testing.T) {
+	t.Parallel()
 	for _, c := range []diag.Code{diag.E0404, diag.E0508} {
 		k, m := triggers()[c](t)
 		res := m.check(t)
@@ -413,6 +416,7 @@ func TestFixAddVar(t *testing.T) {
 // TestFixAddVar_OmittedForReceiver: P.Bump(self) { self.x = 1 // <- E0404 }
 // has no fix and the alternative `var s := self`.
 func TestFixAddVar_OmittedForReceiver(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	s := k.method("Point", "Bump", types.ByValue, k.Point, nil, types.Void, types.EmptyErrors)
 	m := k.body(s)
@@ -429,6 +433,7 @@ func TestFixAddVar_OmittedForReceiver(t *testing.T) {
 // TestFixBindLocal_E0506: the "bind a local" fix inserts `tmp := <text>`
 // on the statement's line and replaces the temporary's expression.
 func TestFixBindLocal_E0506(t *testing.T) {
+	t.Parallel()
 	k, m := triggers()[diag.E0506](t)
 	m.validate(t)
 	sm := kitSources()
@@ -447,6 +452,7 @@ func TestFixBindLocal_E0506(t *testing.T) {
 // TestE0402_TargetOneVoidRelease: a named Res local left unconsumed gets
 // release [Close] and target `defer f.Close()`.
 func TestE0402_TargetOneVoidRelease(t *testing.T) {
+	t.Parallel()
 	_, m := triggers()[diag.E0402](t)
 	res := m.check(t)
 	d := res.Diags[0]
@@ -462,6 +468,7 @@ func TestE0402_TargetOneVoidRelease(t *testing.T) {
 // TestE0402_NoTargetWithArguments: a consuming method with a parameter gives
 // release but no target.
 func TestE0402_NoTargetWithArguments(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	k.structItem(k.main, "Pipe", 0, false, true, field("fd", types.I32))
 	pt := k.named("Pipe")
@@ -481,6 +488,7 @@ func TestE0402_NoTargetWithArguments(t *testing.T) {
 // TestDeterministicAcrossRuns: the same body checked 100 times in parallel
 // goroutines gives byte-identical JSON.
 func TestDeterministicAcrossRuns(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	k.cellNew()
 	m := k.body(k.sig("Multi", []types.Param{k.param("c", types.Bool)}, types.Void, types.EmptyErrors))
@@ -526,6 +534,7 @@ func TestDeterministicAcrossRuns(t *testing.T) {
 // carrier parameter, in parameter order), then statics, then borrow sites in
 // block and statement order.
 func TestLoanIDOrder(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	ri := refI32(k)
 	lim := k.items.AddItem(&types.Item{Module: k.main.ID, Name: k.in.Intern("Limit"), Kind: types.KindConst,

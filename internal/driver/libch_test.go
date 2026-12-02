@@ -22,6 +22,7 @@ import (
 // moment, as two builds of C-source programs in one process are, all
 // succeed, and the header is whole.
 func TestWriteLibcHeaderConcurrent(t *testing.T) {
+	t.Parallel()
 	text := "/* std.libc */\n" + strings.Repeat("int mk_f(void *p, unsigned long n);\n", 2000)
 	const writers, rounds = 16, 25
 	for round := 0; round < rounds; round++ {
@@ -64,6 +65,7 @@ func TestWriteLibcHeaderConcurrent(t *testing.T) {
 // killed writer left beside the file, each named apart, and keeps one
 // young enough to be a live writer's.
 func TestWriteSameFileRemovesStaleTemps(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	p := filepath.Join(dir, "x.dll")
 	stale := filepath.Join(dir, ".x.dll.tmp-111")

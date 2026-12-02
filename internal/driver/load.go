@@ -80,7 +80,9 @@ type build struct {
 	keepSyntax bool
 	// skipStdTests omits std unit-test files (tests_*.mk, *_test.mk) in
 	// listStd when not running std tests or browsing std (stdlazy.go).
+	// keepStdTests, when non-nil, preserves unit-test files for matching modules.
 	skipStdTests bool
+	keepStdTests func(mod string) bool
 }
 
 // reservedDirEntry is a directory refused because its import path would
@@ -223,7 +225,7 @@ func (b *build) listStd(t *srcTree, man *Manifest) error {
 	if err != nil {
 		return err
 	}
-	if b.skipStdTests {
+	if b.skipStdTests && b.keepStdTests == nil {
 		files = slices.DeleteFunc(files, isStdTestFile)
 	}
 	dirs, byDir := groupByDir(files)
@@ -231,13 +233,21 @@ func (b *build) listStd(t *srcTree, man *Manifest) error {
 		if d == "" { // std/pkg.mk and nothing else lives at the root
 			continue
 		}
+		modName := "std." + dirToImport(d)
 		// On freestanding only the modules of freeStd are formed, and
 		// std.free only there (free.go).
-		if !stdFormed(b.w.cfg.Target, "std."+dirToImport(d)) {
+		if !stdFormed(b.w.cfg.Target, modName) {
 			continue
 		}
-		m := moduleFrom(t, d, byDir[d])
-		m.name, m.std = "std."+dirToImport(d), true
+		mfiles := byDir[d]
+		if b.skipStdTests && b.keepStdTests != nil && !b.keepStdTests(modName) {
+			mfiles = slices.DeleteFunc(slices.Clone(mfiles), isStdTestFile)
+		}
+		if len(mfiles) == 0 {
+			continue
+		}
+		m := moduleFrom(t, d, mfiles)
+		m.name, m.std = modName, true
 		b.addModule(m)
 	}
 	if man != nil {
@@ -250,11 +260,12 @@ func (b *build) listStd(t *srcTree, man *Manifest) error {
 				if err != nil {
 					return err
 				}
-				if b.skipStdTests {
+				modName := "std." + ms.Name
+				if b.skipStdTests && (b.keepStdTests == nil || !b.keepStdTests(modName)) {
 					fs = slices.DeleteFunc(fs, isStdTestFile)
 				}
 				m := moduleFrom(t, ms.Dir, fs)
-				m.name, m.std, m.selected = "std."+ms.Name, true, true
+				m.name, m.std, m.selected = modName, true, true
 				b.addModule(m)
 			}
 		}

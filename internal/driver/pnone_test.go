@@ -145,6 +145,9 @@ const pnoneManifest = `const Package = pkg.Package(
 `
 
 func TestBecome_PreserveNoneThreadedInterpreter(t *testing.T) {
+	if !linuxRun() {
+		t.Parallel()
+	}
 	tools := needTools(t)
 	dir := writeTree(t, map[string]string{
 		"pkg.mk":  pnoneManifest,
@@ -176,7 +179,7 @@ func TestBecome_PreserveNoneThreadedInterpreter(t *testing.T) {
 			}}
 			s, err := NewSession(Config{
 				Root: dir, Target: target, Profile: tc.profile, Debug: tc.debug,
-				Tools: tools, CacheDir: t.TempDir(), TestHooks: hooks,
+				Tools: tools, TestHooks: hooks,
 			})
 			if err != nil {
 				t.Fatal(err)

@@ -529,6 +529,7 @@ func genHuffTable(t *testing.T) string {
 // TestHttpFields_HuffmanTable regenerates http/fields/huffman_table.mk from
 // hfHuffman and compares it byte for byte; -update rewrites it.
 func TestHttpFields_HuffmanTable(t *testing.T) {
+	t.Parallel()
 	want := genHuffTable(t)
 	if *update {
 		if err := os.WriteFile(hfTablePath, []byte(want), 0o644); err != nil {
@@ -547,6 +548,7 @@ var hfStaticEntry = regexp.MustCompile(`StaticEntry\(name: "([^"]*)", value: "([
 // TestHttpFields_StaticTable: hpack_static.mk's 61 entries are Appendix A's,
 // in order.
 func TestHttpFields_StaticTable(t *testing.T) {
+	t.Parallel()
 	ms := hfStaticEntry.FindAllStringSubmatch(readText(t, hfStaticPath), -1)
 	if len(ms) != len(hfStatic) {
 		t.Fatalf("%s holds %d static entries, want %d", hfStaticPath, len(ms), len(hfStatic))
@@ -562,6 +564,7 @@ func TestHttpFields_StaticTable(t *testing.T) {
 // and decodes it back, and refuses EOS, long padding and padding that is
 // not all ones, so the fuzz targets compare with a model that is right.
 func TestHttpFields_HuffmanModel(t *testing.T) {
+	t.Parallel()
 	all := make([]byte, 256)
 	for i := range all {
 		all[i] = byte(i)

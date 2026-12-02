@@ -63,8 +63,9 @@ concurrency:
 
 env:
   LLVM_VERSION: 21.1.8
-  # SHA-256 of LLVM-21.1.8-win64.exe, from the release's asset digest.
+  # SHA-256 digests of the official LLVM release assets.
   LLVM_WIN64_SHA256: 7a5386c26497db1691f320121e5b113364dd0274b98e55f15f4dbc00c0450113
+  LLVM_LINUX_SHA256: b3b7f2801d15d50736acea3c73982994d025b01c2f035b91ae3b49d1b575732b
 
 jobs:
   plan:
@@ -164,12 +165,13 @@ jobs:
         with:
           persist-credentials: false
 
-      # No module cache: the module has no dependencies, and a restored build
-      # cache would let `go test` report cached results.
+      # Cache Go's build cache (GOCACHE) to avoid recompiling unchanged packages;
+      # every `go test` passes -count=1 so test results are never served from cache.
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: 1.27.x
-          cache: false
+          cache: true
+          cache-dependency-path: go.mod
 
       # A temporary directory and an mk cache of the job's own, so files
       # another program left in the image's temp directory never reach the
@@ -189,91 +191,89 @@ jobs:
           echo "TMPDIR=$tmp" >> "$GITHUB_ENV"
           echo "MK_CACHE=$cache" >> "$GITHUB_ENV"
 
-      # The installer from LLVM's releases page, into the default location
-      # mk searches. The image may carry another LLVM there: its uninstaller
-      # finishes in the background, so wait for it to remove itself.
-      - name: LLVM (Windows)
-        if: runner.os == 'Windows'
-        run: |
-          llvm="/c/Program Files/LLVM"
-          if [ -x "$llvm/Uninstall.exe" ]; then
-            MSYS_NO_PATHCONV=1 "$llvm/Uninstall.exe" /S
-            for _ in $(seq 120); do
-              [ -e "$llvm/bin/clang.exe" ] || [ -e "$llvm/Uninstall.exe" ] || break
-              sleep 5
-            done
-          fi
-          cd "$RUNNER_TEMP"
-          curl -fsSL --retry 3 -o llvm.exe "https://github.com/llvm/llvm-project/releases/download/llvmorg-$LLVM_VERSION/LLVM-$LLVM_VERSION-win64.exe"
-          echo "$LLVM_WIN64_SHA256  llvm.exe" | sha256sum -c -
-          MSYS_NO_PATHCONV=1 ./llvm.exe /S
-          rm -f llvm.exe
-          v=$("$llvm/bin/clang.exe" --version)
-          echo "$v"
-          case "$v" in
-            *"clang version $LLVM_VERSION"*) ;;
-            *) echo "::error::$llvm holds no clang $LLVM_VERSION"; exit 1 ;;
-          esac
+      # Cache the verified Windows LLVM installer archive and extract it via 7z
+      # into $RUNNER_TEMP/llvm instead of running the slow NSIS uninstaller/installer.
+      - name: Cache LLVM archive (Windows)
+        if: runner.os == 'Windows' && matrix.part != 'lsp'
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: ${{ runner.temp }}/llvm-archive
+          key: llvm-win64-${{ env.LLVM_VERSION }}-${{ env.LLVM_WIN64_SHA256 }}
 
-      # clang-21 and lld-21 from apt.llvm.org; mk finds them in
-      # /usr/lib/llvm-21/bin. The repository's signing key is checked
-      # against its fingerprint before apt trusts it.
-      - name: LLVM (Linux)
-        if: runner.os == 'Linux'
-        env:
-          LLVM_APT_KEY: 6084F3CF814B57C1CF12EFD515CF4D18AF4F7421
+      - name: LLVM (Windows)
+        if: runner.os == 'Windows' && matrix.part != 'lsp'
         run: |
-          . /etc/os-release
-          major=${LLVM_VERSION%%.*}
-          curl -fsSL -o "$RUNNER_TEMP/llvm.asc" https://apt.llvm.org/llvm-snapshot.gpg.key
-          fpr=$(gpg --show-keys --with-colons "$RUNNER_TEMP/llvm.asc" | awk -F: '$1 == "fpr" { print $10; exit }')
-          if [ "$fpr" != "$LLVM_APT_KEY" ]; then
-            echo "::error::apt.llvm.org's key has the fingerprint '$fpr', not $LLVM_APT_KEY"
-            exit 1
+          arch_dir="$RUNNER_TEMP/llvm-archive"
+          mkdir -p "$arch_dir"
+          archive="$arch_dir/LLVM-$LLVM_VERSION-win64.exe"
+          if [ ! -f "$archive" ] || ! echo "$LLVM_WIN64_SHA256  $archive" | sha256sum -c -; then
+            rm -f "$archive"
+            curl -fsSL --retry 3 -o "$archive" "https://github.com/llvm/llvm-project/releases/download/llvmorg-$LLVM_VERSION/LLVM-$LLVM_VERSION-win64.exe"
+            echo "$LLVM_WIN64_SHA256  $archive" | sha256sum -c -
           fi
-          gpg --dearmor < "$RUNNER_TEMP/llvm.asc" | sudo tee /usr/share/keyrings/llvm.gpg >/dev/null
-          echo "deb [signed-by=/usr/share/keyrings/llvm.gpg] https://apt.llvm.org/$VERSION_CODENAME/ llvm-toolchain-$VERSION_CODENAME-$major main" |
-            sudo tee /etc/apt/sources.list.d/llvm.list
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends "clang-$major" "lld-$major" "llvm-$major"
-          v=$("/usr/lib/llvm-$major/bin/clang" --version)
+          llvm_dir="$RUNNER_TEMP/llvm"
+          rm -rf "$llvm_dir"
+          mkdir -p "$llvm_dir"
+          7z x -y -bd "$archive" -o"$llvm_dir" bin lib/clang >/dev/null
+          v=$("$llvm_dir/bin/clang.exe" --version)
           echo "$v"
           case "$v" in
             *"clang version $LLVM_VERSION"*) ;;
-            *) echo "::error::apt.llvm.org installed no clang $LLVM_VERSION"; exit 1 ;;
+            *) echo "::error::$llvm_dir holds no clang $LLVM_VERSION"; exit 1 ;;
           esac
+          llvm_bin=$(cygpath -w "$llvm_dir/bin")
+          echo "MK_LLVM=$llvm_bin" >> "$GITHUB_ENV"
+
+      # Official LLVM archive for Linux x86-64, cached and SHA-256 verified on
+      # every run (replaces slow apt.llvm.org repository setup and installs).
+      - name: Cache LLVM archive (Linux)
+        if: runner.os == 'Linux' && matrix.part != 'lsp'
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: ${{ runner.temp }}/llvm-archive
+          key: llvm-linux-x64-${{ env.LLVM_VERSION }}-${{ env.LLVM_LINUX_SHA256 }}
+
+      - name: LLVM (Linux)
+        if: runner.os == 'Linux' && matrix.part != 'lsp'
+        run: |
+          arch_dir="$RUNNER_TEMP/llvm-archive"
+          mkdir -p "$arch_dir"
+          name="LLVM-$LLVM_VERSION-Linux-X64"
+          archive="$arch_dir/$name.tar.xz"
+          if [ ! -f "$archive" ] || ! echo "$LLVM_LINUX_SHA256  $archive" | sha256sum -c -; then
+            rm -f "$archive"
+            curl -fsSL --retry 3 -o "$archive" "https://github.com/llvm/llvm-project/releases/download/llvmorg-$LLVM_VERSION/$name.tar.xz"
+            echo "$LLVM_LINUX_SHA256  $archive" | sha256sum -c -
+          fi
+          tar -xJf "$archive" -C "$RUNNER_TEMP"
+          v=$("$RUNNER_TEMP/$name/bin/clang" --version)
+          echo "$v"
+          case "$v" in
+            *"clang version $LLVM_VERSION"*) ;;
+            *) echo "::error::$RUNNER_TEMP/$name holds no clang $LLVM_VERSION"; exit 1 ;;
+          esac
+          echo "MK_LLVM=$RUNNER_TEMP/$name/bin" >> "$GITHUB_ENV"
 
       - name: Toolchain
-        run: |
-          go version
-          go run ./cmd/mk version
+        run: go version
 
-      - name: Build
-        if: matrix.part == 'checks'
-        run: go build ./...
-
-      - name: Vet
-        if: matrix.part == 'checks'
-        run: go vet ./...
-
-      - name: Format
+      - name: Build, vet, format and documentation tests
         if: matrix.part == 'checks'
         run: |
+          go build ./...
+          go vet ./...
           out=$(gofmt -l .)
           if [ -n "$out" ]; then
             echo "gofmt would change:"
             echo "$out"
             exit 1
           fi
-
-      - name: Documentation tests
-        if: matrix.part == 'checks'
-        run: go run ./cmd/mk corpus
-
-      - name: Test the standalone notes dogfood
-        if: matrix.part == 'checks'
-        working-directory: Dogfoods/notes
-        run: go run ../../cmd/mk test
+          mk="$RUNNER_TEMP/mk"
+          [ "$RUNNER_OS" = "Windows" ] && mk="$mk.exe"
+          go build -o "$mk" ./cmd/mk
+          "$mk" version
+          "$mk" corpus
+          (cd Dogfoods/notes && "$mk" test)
 
       - name: Test
         if: matrix.part != 'checks'
@@ -290,7 +290,7 @@ jobs:
           fi
           case "$PART" in
             driver-win-smoke)
-              exec go test -short -v -p 1 -parallel 4 -timeout 30m \
+              exec go test -count=1 -short -v -p 1 -parallel 4 -timeout 30m \
                 -run '^(TestBuildFizzWindows|TestBecome_PreserveNone.*|TestBecome_EmitsMustTail|TestBecome_Chains|TestCImport_EndToEndWindows|TestDebugPlacesPDB|TestDebugReuseCopiesPDB|TestDep_DiamondWorkspaceWindows|TestFFI_Entry|TestFFI_Wins|TestLibGate_Windows|TestLibHost_Windows|TestMutCaptureNativeRun|TestNativeWorkDirUnderCache|TestOmittedSubsystemAndWindowsLinksGUI|TestSliceCallerAgreesNative|TestWire_DeadlinesNative)$' \
                 ./internal/driver
               ;;
@@ -335,7 +335,8 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: 1.27.x
-          cache: false
+          cache: true
+          cache-dependency-path: go.mod
 
       - name: Temporary directory
         run: |
@@ -343,21 +344,36 @@ jobs:
           echo "TMPDIR=$RUNNER_TEMP/tmp" >> "$GITHUB_ENV"
           echo "MK_CACHE=$RUNNER_TEMP/mkcache" >> "$GITHUB_ENV"
 
+      - name: Cache LLVM archive (Apple silicon)
+        if: runner.arch == 'ARM64'
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: ${{ runner.temp }}/llvm-archive
+          key: llvm-macos-arm64-${{ env.LLVM_VERSION }}-${{ env.LLVM_MACOS_ARM64_SHA256 }}
+
       - name: LLVM (Apple silicon)
         if: runner.arch == 'ARM64'
         run: |
-          cd "$RUNNER_TEMP"
+          arch_dir="$RUNNER_TEMP/llvm-archive"
+          mkdir -p "$arch_dir"
           name="LLVM-$LLVM_VERSION-macOS-ARM64"
-          curl -fsSL --retry 3 -o llvm.tar.xz "https://github.com/llvm/llvm-project/releases/download/llvmorg-$LLVM_VERSION/$name.tar.xz"
-          echo "$LLVM_MACOS_ARM64_SHA256  llvm.tar.xz" | shasum -a 256 -c -
-          tar -xJf llvm.tar.xz
-          rm -f llvm.tar.xz
+          archive="$arch_dir/$name.tar.xz"
+          if [ ! -f "$archive" ] || ! echo "$LLVM_MACOS_ARM64_SHA256  $archive" | shasum -a 256 -c -; then
+            rm -f "$archive"
+            curl -fsSL --retry 3 -o "$archive" "https://github.com/llvm/llvm-project/releases/download/llvmorg-$LLVM_VERSION/$name.tar.xz"
+            echo "$LLVM_MACOS_ARM64_SHA256  $archive" | shasum -a 256 -c -
+          fi
+          tar -xJf "$archive" -C "$RUNNER_TEMP"
           echo "MK_LLVM=$RUNNER_TEMP/$name/bin" >> "$GITHUB_ENV"
 
       # Homebrew ships lld apart from llvm, and mk takes clang and the
       # linker from one directory, so both are linked into one.
       - name: LLVM (Intel)
         if: runner.arch == 'X64'
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+          HOMEBREW_NO_INSTALL_CLEANUP: '1'
+          HOMEBREW_NO_ENV_HINTS: '1'
         run: |
           brew install llvm@21
           brew install lld@21 || brew install lld
@@ -386,21 +402,19 @@ jobs:
           esac
           [ -x "$MK_LLVM/ld64.lld" ] || [ -x "$MK_LLVM/lld" ] || { echo "::error::no ld64.lld or lld in $MK_LLVM"; exit 1; }
           go version
-          go run ./cmd/mk version
 
-      - name: Build
+      - name: Build and documentation tests
         if: matrix.part == 'checks'
         run: |
           go build ./...
           go vet ./...
-
-      - name: Documentation tests
-        if: matrix.part == 'checks'
-        run: go run ./cmd/mk corpus -j 3
+          go build -o "$RUNNER_TEMP/mk" ./cmd/mk
+          "$RUNNER_TEMP/mk" version
+          "$RUNNER_TEMP/mk" corpus -j 3
 
       - name: Mach-O tests
         if: matrix.part == 'checks'
-        run: go test -p 2 -timeout 30m ./internal/toolchain ./internal/driver -run 'MachO|TBD|FormatOfMacOS|TestStdTargetMissing|TestAArch64'
+        run: go test -count=1 -p 2 -timeout 30m ./internal/toolchain ./internal/driver -run 'MachO|TBD|FormatOfMacOS|TestStdTargetMissing|TestAArch64'
 
       # The Go harnesses judge std's blocks as the gate does: a name's
       # "[exit N: text]" and "[env K=V]" are honoured there, not by a bare
@@ -410,8 +424,8 @@ jobs:
         env:
           TARGET: ${{ runner.arch == 'ARM64' && 'aarch64-macos' || 'x86_64-macos' }}
         run: |
-          go test -p 2 -timeout 100m ./internal/stdtest -run "^TestStdMkTests$/^$TARGET$/^dev$"
-          go test -p 2 -timeout 100m ./internal/driver -run "^TestStdRuntimeTests$/^$TARGET$"
+          go test -count=1 -p 2 -timeout 100m ./internal/stdtest -run "^TestStdMkTests$/^$TARGET$/^dev$"
+          go test -count=1 -p 2 -timeout 100m ./internal/driver -run "^TestStdRuntimeTests$/^$TARGET$"
 
       - name: Programs
         if: matrix.part == 'programs'
@@ -450,7 +464,8 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: 1.27.x
-          cache: false
+          cache: true
+          cache-dependency-path: go.mod
 
       - name: Temporary directory
         run: |
@@ -458,14 +473,24 @@ jobs:
           echo "TMPDIR=$RUNNER_TEMP/tmp" >> "$GITHUB_ENV"
           echo "MK_CACHE=$RUNNER_TEMP/mkcache" >> "$GITHUB_ENV"
 
+      - name: Cache LLVM archive (Linux ARM64)
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: ${{ runner.temp }}/llvm-archive
+          key: llvm-linux-arm64-${{ env.LLVM_VERSION }}-${{ env.LLVM_LINUX_ARM64_SHA256 }}
+
       - name: LLVM
         run: |
-          cd "$RUNNER_TEMP"
+          arch_dir="$RUNNER_TEMP/llvm-archive"
+          mkdir -p "$arch_dir"
           name="LLVM-$LLVM_VERSION-Linux-ARM64"
-          curl -fsSL --retry 3 -o llvm.tar.xz "https://github.com/llvm/llvm-project/releases/download/llvmorg-$LLVM_VERSION/$name.tar.xz"
-          echo "$LLVM_LINUX_ARM64_SHA256  llvm.tar.xz" | sha256sum -c -
-          tar -xJf llvm.tar.xz
-          rm -f llvm.tar.xz
+          archive="$arch_dir/$name.tar.xz"
+          if [ ! -f "$archive" ] || ! echo "$LLVM_LINUX_ARM64_SHA256  $archive" | sha256sum -c -; then
+            rm -f "$archive"
+            curl -fsSL --retry 3 -o "$archive" "https://github.com/llvm/llvm-project/releases/download/llvmorg-$LLVM_VERSION/$name.tar.xz"
+            echo "$LLVM_LINUX_ARM64_SHA256  $archive" | sha256sum -c -
+          fi
+          tar -xJf "$archive" -C "$RUNNER_TEMP"
           echo "MK_LLVM=$RUNNER_TEMP/$name/bin" >> "$GITHUB_ENV"
 
       - name: Toolchain
@@ -477,21 +502,19 @@ jobs:
             *) echo "::error::$MK_LLVM holds no clang $LLVM_VERSION"; exit 1 ;;
           esac
           go version
-          go run ./cmd/mk version
 
-      - name: Build
+      - name: Build and documentation tests
         if: matrix.part == 'checks'
         run: |
           go build ./...
           go vet ./...
-
-      - name: Documentation tests
-        if: matrix.part == 'checks'
-        run: go run ./cmd/mk corpus -j 3
+          go build -o "$RUNNER_TEMP/mk" ./cmd/mk
+          "$RUNNER_TEMP/mk" version
+          "$RUNNER_TEMP/mk" corpus -j 3
 
       - name: AArch64 and Mach-O tests
         if: matrix.part == 'checks'
-        run: go test -p 2 -timeout 30m ./internal/toolchain ./internal/driver -run 'MachO|TBD|FormatOfMacOS|TestStdTargetMissing|TestAArch64'
+        run: go test -count=1 -p 2 -timeout 30m ./internal/toolchain ./internal/driver -run 'MachO|TBD|FormatOfMacOS|TestStdTargetMissing|TestAArch64'
 
       # System-libc mode and libraries, built for aarch64-linux and run
       # natively: the FFI tests build for the host's Linux target, and
@@ -500,7 +523,7 @@ jobs:
         if: matrix.part == 'checks'
         env:
           MK_LINUX: '1'
-        run: go test -p 2 -timeout 60m ./internal/driver -run 'TestFFI_(Entry|Versions|Libm|Threads|Runtime|CMix|ExternVar|DlSearch|NoExports|CAddr|FabsHint|StaticThreads|LibcBuildCache|DirectRefs|DirectRefsAArch64|LinuxLibcExample)$|TestLibGate_Linux|TestLibOutput_LinuxShared|TestLibHeader'
+        run: go test -count=1 -p 2 -timeout 60m ./internal/driver -run 'TestFFI_(Entry|Versions|Libm|Threads|Runtime|CMix|ExternVar|DlSearch|NoExports|CAddr|FabsHint|StaticThreads|LibcBuildCache|DirectRefs|DirectRefsAArch64|LinuxLibcExample)$|TestLibGate_Linux|TestLibOutput_LinuxShared|TestLibHeader'
 
       # The Go harnesses judge std's blocks as the gate does: a name's
       # "[exit N: text]" and "[env K=V]" are honoured there, not by a bare
@@ -510,8 +533,8 @@ jobs:
         env:
           TARGET: aarch64-linux
         run: |
-          go test -p 2 -timeout 100m ./internal/stdtest -run "^TestStdMkTests$/^$TARGET$/^dev$"
-          go test -p 2 -timeout 100m ./internal/driver -run "^TestStdRuntimeTests$/^$TARGET$"
+          go test -count=1 -p 2 -timeout 100m ./internal/stdtest -run "^TestStdMkTests$/^$TARGET$/^dev$"
+          go test -count=1 -p 2 -timeout 100m ./internal/driver -run "^TestStdRuntimeTests$/^$TARGET$"
 
       - name: Programs
         if: matrix.part == 'programs'

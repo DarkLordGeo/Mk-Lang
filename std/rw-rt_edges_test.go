@@ -19,6 +19,7 @@ import (
 var rwRtEdgeDirs = []string{"sys/linux", "sys/windows", "sys/nutshell", "sync", "atomic", "free", "time", "mmio", "runtime", "vm", "sim"}
 
 func TestRwRt_AtomicsNameTheirEdge(t *testing.T) {
+	t.Parallel()
 	total := 0
 	for _, dir := range rwRtEdgeDirs {
 		m, err := filepath.Glob(filepath.Join(filepath.FromSlash(dir), "*.mk"))

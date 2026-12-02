@@ -16,6 +16,7 @@ import (
 // a hole it is E0706 alone; the () form stays; a local
 // format argument is E0705 alone; another function stays E0304.
 func TestPrintNoRecord(t *testing.T) {
+	t.Parallel()
 	pre := "F(var out: Writer, a: &Arena): WriteError|OutOfMemory!void {\n"
 	runBodyCases(t, []bodyCase{
 		{"print", pre + "\ttry Print(mut out, \"done\\n\")\n}\n", ""},
@@ -37,6 +38,7 @@ func TestPrintNoRecord(t *testing.T) {
 // TestImplicitRecordMarked: the short form marks its CallExpr for
 // lower; the () form and a failed short form do not.
 func TestImplicitRecordMarked(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, true)
 	b := checkBody(t, w, "", "F(var out: Writer): WriteError!void {\n\ttry Print(mut out, \"a\")\n\ttry Print(mut out, \"b\", ())\n}\n")
 	body := b.w.c.Check(b.m, b.item("F"))

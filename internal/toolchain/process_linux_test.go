@@ -16,6 +16,7 @@ import (
 // driver sees a crash and not "could not start". Linux only: on Windows a
 // killed process has an exit status.
 func TestToolErrorOnSignal(t *testing.T) {
+	t.Parallel()
 	_, err := run(context.Background(), NameLDLLD, "/bin/sh", []string{"-c", "kill -SEGV $$"}, "")
 	var te *ToolError
 	if !errors.As(err, &te) {

@@ -50,7 +50,7 @@ func definesAtLink(t *testing.T, files map[string]string, target types.Target, p
 	tools := needTools(t)
 	dir := writeTree(t, files)
 	var defs []string
-	cfg := Config{Root: dir, Target: target, Profile: prof, Tools: tools, CacheDir: t.TempDir()}
+	cfg := Config{Root: dir, Target: target, Profile: prof, Tools: tools}
 	cfg.TestHooks.OnLink = func(j toolchain.LinkJob) {
 		ents, _ := os.ReadDir(filepath.Dir(j.Output))
 		for _, e := range ents {

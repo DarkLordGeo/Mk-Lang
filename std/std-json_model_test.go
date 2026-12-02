@@ -720,6 +720,7 @@ func jmNested(open, close string, n int) string {
 }
 
 func TestSTDJSON_ModelMatchesGo(t *testing.T) {
+	t.Parallel()
 	inputs := append([]string{}, jmEdgeCases...)
 	inputs = append(inputs, jmRandomInputs(1, 3000)...)
 	inputs = append(inputs, jmNested("[", "]", 512), jmNested("[", "]", 513), jmNested(`{"a":`, "}", 513))

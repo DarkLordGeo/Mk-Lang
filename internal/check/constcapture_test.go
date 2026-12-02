@@ -39,6 +39,7 @@ const constNotFnDecls = "struct Box2[F] {\n\tf: F\n}\n\n" +
 // captures nothing stays a value there, and a const parameter whose type is
 // an alias of a fn type takes a capturing literal.
 func TestE0609_ConstNotFn(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, src, want, reason string }{
 		{"capturing literal to const F", constNotFnDecls + "Mk(k: i32): Box2[fn(i32): i32] {\n\treturn Keep(fn(x: i32): i32 { return x + k })\n}\n", "E0609", "argument"},
 		{"parenthesized", constNotFnDecls + "Mk(k: i32): Box2[fn(i32): i32] {\n\treturn Keep((fn(x: i32): i32 { return x + k }))\n}\n", "E0609", "argument"},
@@ -68,6 +69,7 @@ func TestE0609_ConstNotFn(t *testing.T) {
 // argument: the callee takes the value but no environment. Passed on to an
 // alias of a fn type it is a forward, accepted.
 func TestE0705_ConstFnToConstNotFn(t *testing.T) {
+	t.Parallel()
 	w, ds := capDiags(t, constNotFnDecls+"Fw(const less: fn(i32): i32): Box2[fn(i32): i32] {\n\treturn Keep(less)\n}\n")
 	if codeNames(ds) != "E0705" || fact(ds[0], "use") != "argument" || fact(ds[0], "param") != "less" {
 		t.Fatalf("forward into const F:\n%s", dump(w, ds))
@@ -85,6 +87,7 @@ func TestE0705_ConstFnToConstNotFn(t *testing.T) {
 // forwarded it is accepted. Before the fix the capture checked clean and
 // the release build crashed.
 func TestE0705_AliasCaptured(t *testing.T) {
+	t.Parallel()
 	decls := "type Less = fn(&int, &int): bool\n\n" +
 		"Ap(const f: fn(): int): int {\n\treturn f()\n}\n\n" +
 		"Fwd(a: &int, const l: Less): bool {\n\treturn l(a, a)\n}\n\n"
@@ -129,6 +132,7 @@ const contractCapDecls = "Any(xs: []i32, const keep: fn(&i32): bool): bool {\n\t
 // no diagnostic, and lower and the instance-limit walk ICEd. A const fn
 // parameter of the function, by its real type, is E0705 captured there.
 func TestContractCaptures(t *testing.T) {
+	t.Parallel()
 	src := contractCapDecls + "Has(xs: []i32, limit: i32): i32\n" +
 		"\trequires Any(xs, fn(x: &i32): bool { return *x > limit })\n" +
 		"\tensures !Any(xs, fn(x: &i32): bool { return *x == result + limit })\n{\n\treturn 0\n}\n"
@@ -209,6 +213,7 @@ func TestContractCaptures(t *testing.T) {
 // literal: the outer literal's unit is checked once. The failing program
 // had a wrong E0609 fields-loop; a capture of the loop's value stays one.
 func TestFieldsLoopOuterLiteral(t *testing.T) {
+	t.Parallel()
 	decls := "Ap(const f: fn(): i32): i32 {\n\treturn f()\n}\n\n"
 	w, ds := capDiags(t, decls+"Count[A: Fields[Format] + Plain](args: A): i32 {\n\tvar n: i32 = 0\n\tfor _, _ in fields(&args) {\n"+
 		"\t\tn += Ap(fn(): i32 {\n\t\t\tz: i32 = 3\n\t\t\treturn Ap(fn(): i32 { return z })\n\t\t})\n\t}\n\treturn n\n}\n")

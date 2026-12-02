@@ -125,6 +125,7 @@ func storeFanout(k *kit, calls int) *mb {
 // quadratic in the nesting of borrowChainScopeEnds' reference types) and
 // are accepted.
 func TestBenchShapesValidate(t *testing.T) {
+	t.Parallel()
 	for name, build := range map[string]func(*kit) *mb{
 		"copychain":   func(k *kit) *mb { return copyChainLoop(k, 50) },
 		"borrowchain": func(k *kit) *mb { return borrowChainScopeEnds(k, 50) },

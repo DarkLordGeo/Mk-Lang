@@ -25,14 +25,18 @@ import (
 func warmAfter(t *testing.T, files map[string]string, path string, edit func(string) string) (Result, Result) {
 	t.Helper()
 	dir := writeTree(t, files)
-	cfg := Config{Root: dir, CacheDir: t.TempDir(), Target: types.X86_64Windows, BuildID: source.HashString("test", "mk")}
+	base := Config{Target: types.X86_64Windows, BuildID: source.HashString("test", "mk"), LazyStd: true}
+	seed := stdSeedCheck(t, base)
+	cfg := base
+	cfg.Root = dir
+	cfg.CacheDir = seededCache(t, seed)
 	frontCheck(t, cfg)
 	if err := os.WriteFile(filepath.Join(dir, filepath.FromSlash(path)), []byte(edit(files[path])), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	warm := frontCheck(t, cfg)
 	fresh := cfg
-	fresh.CacheDir = t.TempDir()
+	fresh.CacheDir = seededCache(t, seed)
 	return warm, frontCheck(t, fresh)
 }
 
@@ -40,6 +44,7 @@ func warmAfter(t *testing.T, files map[string]string, path string, edit func(str
 // left alone. a.Q read b.G's signature, so it is rechecked and reports the
 // arity error a cold check reports; a.P, which did not read it, is reused.
 func TestFuncReuseSeesSignatureChange(t *testing.T) {
+	t.Parallel()
 	warm, cold := warmAfter(t, invPkg(), "b/b.mk", replace("export G(x: int): int {\n    return x * 3", "export G(x: int, y: int): int {\n    return x * y"))
 	if len(cold.Report.Diags) == 0 {
 		t.Fatal("the cold check of the edited source is clean; the test needs an error in a.Q")
@@ -57,6 +62,7 @@ func TestFuncReuseSeesSignatureChange(t *testing.T) {
 // its body, so b is stored). An edit of b.G's body misses b; b.F is
 // reused and its E0501 is replayed, so the warm --json equals the cold one.
 func TestFuncReuseReplaysDiagnostics(t *testing.T) {
+	t.Parallel()
 	files := invPkg()
 	files["b/b.mk"] = strings.Replace(files["b/b.mk"], "export F(x: int): int {\n    return x + 1\n}",
 		"export F(x: int): int {\n    var n := x\n    p := mut n\n    q := mut n\n    *p += 1\n    *q += 1\n    return n\n}", 1)
@@ -95,6 +101,7 @@ func implPkg() map[string]string {
 // function of a was rechecked. (b's impl method for U is rechecked too, b
 // being the edited module.)
 func TestFuncReuseImplReads(t *testing.T) {
+	t.Parallel()
 	warm, cold := warmAfter(t, implPkg(), "b/b.mk", func(s string) string {
 		return s + "\nimpl Show for T {\n    Show(&self): int {\n        return self.a\n    }\n}\n"
 	})
@@ -125,6 +132,7 @@ func TestFuncReuseImplReads(t *testing.T) {
 // Show for T is added, the set of (Show, U) does not, and a target whose
 // constructor cannot be read ("&T") takes every impl of Show.
 func TestImplSetFollowsImpls(t *testing.T) {
+	t.Parallel()
 	sets := func(files map[string]string) map[string]source.Hash {
 		s, err := NewSession(Config{Root: writeTree(t, files), CacheDir: t.TempDir(), Target: types.X86_64Windows})
 		if err != nil {

@@ -50,6 +50,7 @@ func TestPkgCmd_InstallFailedFetchChangesNothing(t *testing.T) {
 // An edit changes only the edited list, not the rest of a manifest that is
 // not in mk fmt form.
 func TestPkgCmd_EditKeepsUnformattedText(t *testing.T) {
+	t.Parallel()
 	text := "const Package = pkg.Package(\n    name:   \"app\",   // spaced\n    deps: [],\n)\n"
 	ws := writeTree(t, map[string]string{
 		"app/pkg.mk": text,
@@ -85,7 +86,7 @@ func TestPkgCmd_InstallChecksBeforeSum(t *testing.T) {
 		"pkg.mk": "const Package = pkg.Package(\n    name: \"app\",\n    unsafe_modules: [\"nowhere\"],\n)\n",
 		"a.mk":   "export A(): int {\n    return 1\n}\n",
 	})
-	_, err := cmdSession(t, Config{CacheDir: t.TempDir()}, app).Install("toml", PkgOptions{})
+	_, err := cmdSession(t, Config{}, app).Install("toml", PkgOptions{})
 	if err == nil {
 		t.Skip("the edited manifest checked; nothing to test")
 	}
@@ -121,10 +122,11 @@ func seedFor(t *testing.T, short, src, version string, files map[string]string) 
 // round moved a hash, and the round prints as a rewrite round, with no
 // code (not "E0000").
 func TestSum_FixListsManifestAndSum(t *testing.T) {
+	t.Parallel()
 	arch := tarGzOf(t, "", iniFiles())
 	srv, _ := archiveServer(t, map[string][]byte{"/ini.tar.gz": arch})
 	app := urlApp(t, srv.URL+"/ini.tar.gz", sha(arch))
-	s, err := NewSession(Config{Root: app, StdDir: fakeStd(t), CacheDir: t.TempDir()})
+	s, err := NewSession(Config{Root: app, StdDir: fakeStd(t)})
 	if err != nil {
 		t.Fatal(err)
 	}

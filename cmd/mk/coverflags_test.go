@@ -15,6 +15,7 @@ import (
 )
 
 func TestCoverFlagEdges(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	src := "F(): int {\n    return 1\n}\n\ntest \"f\" {\n    Assert(F() == 1)\n}\n"
 	if err := os.WriteFile(filepath.Join(dir, "main.mk"), []byte(src), 0o644); err != nil {

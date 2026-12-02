@@ -27,6 +27,7 @@ const helloBudget = 66560
 const cliFramePointersOff = "x86_64-windows"
 
 func TestHelloWorldWithinBudget(t *testing.T) {
+	t.Parallel()
 	tools := needTools(t)
 	root, err := filepath.Abs(filepath.Join("..", "..", "tests", "programs", "hello.mk"))
 	if err != nil {
@@ -37,7 +38,7 @@ func TestHelloWorldWithinBudget(t *testing.T) {
 		out    string
 	}{{types.X86_64Windows, "hello.exe"}, {types.X86_64Linux, "hello"}} {
 		t.Run(tc.target.Name, func(t *testing.T) {
-			s, err := NewSession(Config{Root: root, Target: tc.target, Profile: types.Release, Tools: tools, CacheDir: t.TempDir(),
+			s, err := NewSession(Config{Root: root, Target: tc.target, Profile: types.Release, Tools: tools,
 				FramePointers: tc.target.Name != cliFramePointersOff})
 			if err != nil {
 				t.Fatal(err)

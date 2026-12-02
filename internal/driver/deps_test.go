@@ -107,6 +107,7 @@ func e0202(t *testing.T, r Result, reason, at string) {
 var utilID = canonicalID("util", "../util")
 
 func TestDep_PathImport(t *testing.T) {
+	t.Parallel()
 	ws := workspace(t, []string{pathDep("util", "../util")}, nil)
 	r := depCheck(t, filepath.Join(ws, "app"), Config{})
 	clean(t, r)
@@ -124,6 +125,7 @@ func TestDep_PathImport(t *testing.T) {
 }
 
 func TestDep_RootModuleAndTransitive(t *testing.T) {
+	t.Parallel()
 	ws := writeTree(t, map[string]string{
 		"app/pkg.mk": depManifest("app", pathDep("util", "../util")),
 		"app/a.mk":   "import util\n\nexport A(): int {\n    return util.Three()\n}\n",
@@ -143,6 +145,7 @@ func TestDep_RootModuleAndTransitive(t *testing.T) {
 }
 
 func TestDep_Faults(t *testing.T) {
+	t.Parallel()
 	good := "sha256:" + strings.Repeat("ab", 32)
 	for _, tc := range []struct {
 		name   string
@@ -264,6 +267,7 @@ func urlApp(t testing.TB, url, hash string) string {
 }
 
 func TestDep_URLImport(t *testing.T) {
+	t.Parallel()
 	arch := tarGzOf(t, "ini-1.2", iniFiles())
 	srv, n := archiveServer(t, map[string][]byte{"/ini-1.2.tar.gz": arch})
 	app := urlApp(t, srv.URL+"/ini-1.2.tar.gz", sha(arch))
@@ -291,6 +295,7 @@ func TestDep_URLImport(t *testing.T) {
 }
 
 func TestDep_WrongHash(t *testing.T) {
+	t.Parallel()
 	arch := tarGzOf(t, "", iniFiles())
 	srv, _ := archiveServer(t, map[string][]byte{"/a.tar.gz": arch})
 	wrong := sha([]byte("another archive"))
@@ -302,6 +307,7 @@ func TestDep_WrongHash(t *testing.T) {
 }
 
 func TestDep_PathEscapeArchive(t *testing.T) {
+	t.Parallel()
 	files := iniFiles()
 	evil := tarGzOf(t, "", files, &tar.Header{Name: "../../escape.mk", Mode: 0o644, Size: 3, Typeflag: tar.TypeReg})
 	srv, _ := archiveServer(t, map[string][]byte{"/e.tar.gz": evil})
@@ -318,6 +324,7 @@ func TestDep_PathEscapeArchive(t *testing.T) {
 }
 
 func TestDep_OfflineRebuild(t *testing.T) {
+	t.Parallel()
 	arch := tarGzOf(t, "", iniFiles())
 	srv, n := archiveServer(t, map[string][]byte{"/a.tar.gz": arch})
 	app := urlApp(t, srv.URL+"/a.tar.gz", sha(arch))
@@ -335,6 +342,7 @@ func TestDep_OfflineRebuild(t *testing.T) {
 }
 
 func TestDep_VendorDirReadFirst(t *testing.T) {
+	t.Parallel()
 	ws := workspace(t, []string{pathDep("util", "../util")}, nil)
 	app := filepath.Join(ws, "app")
 	// vendor/util differs from ../util: the build reads vendor/util.
@@ -362,6 +370,7 @@ func TestDep_VendorDirReadFirst(t *testing.T) {
 }
 
 func TestDep_InTreePathDep(t *testing.T) {
+	t.Parallel()
 	// A path dependency inside the package tree is the dependency's, not
 	// a module of the package.
 	root := writeTree(t, map[string]string{
@@ -378,6 +387,7 @@ func TestDep_InTreePathDep(t *testing.T) {
 }
 
 func TestDep_InvalidationAcrossPackages(t *testing.T) {
+	t.Parallel()
 	ws := workspace(t, []string{pathDep("util", "../util")}, nil)
 	app := filepath.Join(ws, "app")
 	cache := t.TempDir()
@@ -409,6 +419,7 @@ func TestDep_InvalidationAcrossPackages(t *testing.T) {
 // vendor/<canonical id> with vendor/index.txt; with the sources gone and
 // the network off, the package still checks from vendor/ alone.
 func TestVendor_RoundTrip(t *testing.T) {
+	t.Parallel()
 	arch := tarGzOf(t, "ini-1", iniFiles())
 	srv, _ := archiveServer(t, map[string][]byte{"/ini.tar.gz": arch})
 	ws := workspace(t, []string{pathDep("util", "../util"), urlDep("ini", srv.URL+"/ini.tar.gz", sha(arch))},
@@ -515,6 +526,7 @@ func TestDep_ThreePackageWorkspaceLinux(t *testing.T) {
 // carry its canonical id, so the name clashes with nothing and the package
 // checks, whether or not the two declare the same items.
 func TestDep_TransitiveNameClash(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, item string }{{"distinct items", "Nine"}, {"shared item", "Three"}} {
 		t.Run(tc.name, func(t *testing.T) {
 			ws := writeTree(t, map[string]string{
@@ -540,6 +552,7 @@ func TestDep_TransitiveNameClash(t *testing.T) {
 // nothing is written to the cache directory; an offline --no-cache run has
 // no archive.
 func TestDep_NoCacheFetchesAndWritesNothing(t *testing.T) {
+	t.Parallel()
 	arch := tarGzOf(t, "", iniFiles())
 	srv, n := archiveServer(t, map[string][]byte{"/a.tar.gz": arch})
 	app := urlApp(t, srv.URL+"/a.tar.gz", sha(arch))
@@ -596,6 +609,7 @@ func zipOf(t testing.TB, top string, files map[string]string) []byte {
 // clean, end to end; without that client the certificate is not trusted
 // and the Dep fails with reason fetch.
 func TestDep_URLImportTLS(t *testing.T) {
+	t.Parallel()
 	arch := zipOf(t, "ini-1.2", iniFiles())
 	var n atomic.Int64
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -635,6 +649,7 @@ func TestDep_URLImportTLS(t *testing.T) {
 // name Windows cannot create is refused at the Dep before anything is
 // built or vendored, on every OS.
 func TestDep_WindowsForbiddenNameArchive(t *testing.T) {
+	t.Parallel()
 	files := iniFiles()
 	files["src/a?b.mk"] = "export Q(): int {\n    return 1\n}\n"
 	arch := tarGzOf(t, "", files)

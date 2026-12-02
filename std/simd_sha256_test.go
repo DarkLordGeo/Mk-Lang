@@ -245,6 +245,7 @@ func s8ShaSchedule4(w [16]uint32) [4]uint32 {
 // TestSimd_ShaDefinitionsChecked: the Go definitions, composed into
 // FIPS 180-4's compression, give crypto/sha256's digests.
 func TestSimd_ShaDefinitionsChecked(t *testing.T) {
+	t.Parallel()
 	k := s8ShaK()
 	for n := 0; n < 200; n += 3 {
 		msg := s8Bytes(uint64(n), n)

@@ -176,6 +176,32 @@ var qzSrv struct {
 	failed string
 }
 
+func qzExe(t testing.TB) string {
+	t.Helper()
+	return fuzzCachedExe(t, "QZ", func(tb testing.TB) (string, string, string) {
+		dir, err := packageTempDir("mkquicfz")
+		if err != nil {
+			tb.Fatal(err)
+		}
+		stdDir := copyStd(tb, dir, map[string]string{qzShimPath: qzShim})
+		if err := os.WriteFile(filepath.Join(dir, "main.mk"), []byte(qzServe), 0o644); err != nil {
+			tb.Fatal(err)
+		}
+		exe := filepath.Join(dir, "qfz")
+		if runtime.GOOS == "windows" {
+			exe += ".exe"
+		}
+		out, status := mkCmd(tb, dir, stdDir, "build", "--release", "-o", exe, "main.mk")
+		if status != 0 {
+			if strings.Contains(out, "no usable LLVM") {
+				return "", "needs the LLVM toolchain: " + out, ""
+			}
+			return "", "", fmt.Sprintf("mk build: exit %d\n%s", status, out)
+		}
+		return exe, "", ""
+	})
+}
+
 func qzAsk(t *testing.T, mode byte, in []byte) string {
 	t.Helper()
 	qzSrv.Lock()
@@ -184,27 +210,7 @@ func qzAsk(t *testing.T, mode byte, in []byte) string {
 		t.Fatal(qzSrv.failed)
 	}
 	if qzSrv.cmd == nil {
-		dir, err := packageTempDir("mkquicfz")
-		if err != nil {
-			t.Fatal(err)
-		}
-		stdDir := copyStd(t, dir, map[string]string{qzShimPath: qzShim})
-		if err := os.WriteFile(filepath.Join(dir, "main.mk"), []byte(qzServe), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		exe := filepath.Join(dir, "qfz")
-		if runtime.GOOS == "windows" {
-			exe += ".exe"
-		}
-		t.Setenv("MK_CACHE", filepath.Join(dir, "cache"))
-		out, status := mkCmd(t, dir, stdDir, "build", "--release", "-o", exe, "main.mk")
-		if status != 0 {
-			if strings.Contains(out, "no usable LLVM") {
-				t.Skipf("needs the LLVM toolchain: %s", out)
-			}
-			qzSrv.failed = fmt.Sprintf("mk build: exit %d\n%s", status, out)
-			t.Fatal(qzSrv.failed)
-		}
+		exe := qzExe(t)
 		cmd := exec.Command(exe)
 		stdin, err := cmd.StdinPipe()
 		if err != nil {
@@ -258,6 +264,7 @@ func qzUnhex(s string) []byte {
 }
 
 func FuzzStdQuic_Packets(f *testing.F) {
+	qzExe(f)
 	f.Cleanup(qzStop)
 	// RFC 9001 A.3 Server Initial, A.4 Retry, A.5 Short Header, Version Negotiation, short packets.
 	f.Add(append([]byte{8}, qzUnhex("cf000000010008f067a5502a4262b5004075c0d95a482cd0991cd25b0aac406a5816b6394100f37a1c69797554780bb38cc5a99f5ede4cf73c3ec2493a1839b3dbcba3f6ea46c5b7684df3548e7ddeb9c3bf9c73cc3f3bded74b562bfb19fb84022f8ef4cdd93795d77d06edbb7aaf2f58891850abbdca3d20398c276456cbc42158407dd074ee")...))
@@ -278,6 +285,7 @@ func FuzzStdQuic_Packets(f *testing.F) {
 }
 
 func FuzzStdQuic_Frames(f *testing.F) {
+	qzExe(f)
 	f.Cleanup(qzStop)
 	f.Add(append([]byte{0}, qzUnhex("020000000006000461626364")...))
 	f.Add([]byte{0, 0x00, 0x01, 0x1e})
@@ -299,6 +307,7 @@ func FuzzStdQuic_Frames(f *testing.F) {
 }
 
 func FuzzStdQuic_Params(f *testing.F) {
+	qzExe(f)
 	f.Cleanup(qzStop)
 	// RFC 9001 A.2 transport parameters.
 	f.Add(append([]byte{0}, qzUnhex("0408ffffffffffffffff05048000ffff07048000ffff0801100104800075300901100f088394c8f03e51570806048000ffff")...))

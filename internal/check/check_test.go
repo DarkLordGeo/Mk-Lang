@@ -38,6 +38,7 @@ var V: int = 2
 `
 
 func TestFakePreludeResolves(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, true)
 	b := w.mods["std.core"]
 	if len(b.rdiags) > 0 {
@@ -46,6 +47,7 @@ func TestFakePreludeResolves(t *testing.T) {
 }
 
 func TestUnitsOrder(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, true)
 	b := w.add("m", opt{}, unitsSrc)
 	var got []string
@@ -64,6 +66,7 @@ func TestUnitsOrder(t *testing.T) {
 }
 
 func TestBodyTablesCoverNodeRange(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, true)
 	b := w.add("m", opt{}, unitsSrc)
 	for _, u := range b.m.Units() {
@@ -95,6 +98,7 @@ func TestBodyTablesCoverNodeRange(t *testing.T) {
 }
 
 func TestGuardTurnsICEIntoE0000(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, true)
 	b := w.add("m", opt{stopBefore: true}, unitsSrc)
 	bad := b.item("F")

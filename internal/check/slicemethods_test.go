@@ -20,6 +20,7 @@ func sliceWorld(t *testing.T) *world {
 }
 
 func TestSliceMethods(t *testing.T) {
+	t.Parallel()
 	const less = "Less(a: &int, b: &int): bool {\n\treturn *a < *b\n}\n\n"
 	cases := []bodyCase{
 		{"on mut []T", less + "F(xs: mut []int) {\n\txs.Sort(Less)\n\txs.Swap(0, 1)\n}\n", ""},
@@ -63,6 +64,7 @@ func TestSliceMethods(t *testing.T) {
 // of the same module is E0908 at once; an imported one is an EvalCall
 // request at StageSignatures whose value becomes the argument.
 func TestConstArgCall(t *testing.T) {
+	t.Parallel()
 	t.Run("same module", func(t *testing.T) {
 		w := newWorld(t, true)
 		b := checkBody(t, w, "E0908@6:8", "Four(): int {\n\treturn 4\n}\n\nZero(): int {\n\tbuf: [Four()]u8 = [0; 4]\n\treturn int(buf[0])\n}\n")
@@ -129,6 +131,7 @@ func constIs(w *world, id types.ConstID, n int64) bool {
 // is E0702 (IfaceCallLowers): it would be an interface call in an instance
 // body, an internal error in lower; S[T]'s functions keep their calls.
 func TestInterfaceOwnedSelf(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, true)
 	b := checkBody(t, w, "E0203@9:7 E0209@8:2 E0304@16:2 E0702@13:14 E0702@8:7",
 		"interface I {\n\tQ(&self): int\n}\n\nI.M(self) {\n\t_ = self\n\tx := self\n\tself.Q()\n\tself.Nope()\n}\n\nI.N(&self): int {\n\treturn self.Q()\n}\n\nI[T].G(&self) {\n}\n\n"+

@@ -15,6 +15,7 @@ import (
 )
 
 func TestR20_HolderAndElements(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `AllArr() {
 	var a := [1, 2, 3]
 	for x in mut a {
@@ -46,6 +47,7 @@ AllSlice(xs: mut []int) {
 }
 
 func TestR20_ImplementerItemsMut(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `Bump(list: mut HeapList[int]) {
 	for x in mut list {
 		*x += 1
@@ -64,6 +66,7 @@ func TestR20_ImplementerItemsMut(t *testing.T) {
 }
 
 func TestR20_ImplementerReceiverDerefs(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `Bump(list: mut HeapList[int]) {
 	for x in mut list {
 		*x += 1
@@ -95,6 +98,7 @@ Read(list: &HeapList[int]): int {
 }
 
 func TestMutSliceByCopyReads(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `F(xs: mut []i32) {
 	var s: i32 = 0
 	for x in xs {
@@ -115,6 +119,7 @@ func TestMutSliceByCopyReads(t *testing.T) {
 }
 
 func TestArrayIteratedByCopy(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `F(): int {
 	var a := [1, 2, 3]
 	for x in a {
@@ -147,6 +152,7 @@ G(): int {
 }
 
 func TestMutSliceHolderReborrows(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `G(l: mut HeapList[int]) {
 	xs := l.ItemsMut()
 	for x in mut xs {
@@ -163,6 +169,7 @@ func TestMutSliceHolderReborrows(t *testing.T) {
 }
 
 func TestForLoopsCarryNone(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `A(xs: []int): int {
 	var s := 0
 	for x in xs {
@@ -204,6 +211,7 @@ B(var a: [4]int, ys: mut []int, list: mut HeapList[int]): int {
 }
 
 func TestSourceScans(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `Reassign(var xs: mut []int, ys: mut []int): int {
 	var s := 0
 	for x in xs {
@@ -249,6 +257,7 @@ VarArrayRead(): int {
 // arguments: none for impl Slice[int] for Ints, and [int, u8] for
 // impl[A, B] Slice[A] for Pair[B, A] at Pair[u8, int].
 func TestImplementerImplArgs(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `struct Ints {
 	p: *int
 	n: int
@@ -308,6 +317,7 @@ SumP(xs: &Pair[u8, int]): int {
 // same values. The scan counts names, which over-approximates paths, so it
 // keeps copies, never drops one.
 func TestArrayElisionNoInteriorWrites(t *testing.T) {
+	t.Parallel()
 	l := lowerWith(t, `Take(c: Cell[int]) {
 }
 F(a: [2]Cell[int]) {

@@ -26,6 +26,7 @@ func sigOf(t *testing.T, p parsed, i int) *ast.Signature {
 }
 
 func TestCpuClauseNewline(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, src, cpu, section string
 	}{

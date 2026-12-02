@@ -28,6 +28,7 @@ import (
 // no crash, no evaluator error or Skipped run, no violation, the acceptance
 // rate logged with the codes, and the new shapes among the accepted.
 func TestSoundLang_Smoke(t *testing.T) {
+	t.Parallel()
 	s := soundSess(t)
 	for _, p := range []Profile{ProfileLang, ProfileVec} {
 		t.Run(p.String(), func(t *testing.T) {
@@ -115,6 +116,7 @@ var langRejected = []struct {
 // therefore shown with the restriction cut, by M-E0609-flow's compiler
 // (TestSound_Mutants), whose accepted units mono serves.
 func TestSoundLang_Rejected(t *testing.T) {
+	t.Parallel()
 	s := soundSess(t)
 	for _, c := range langRejected {
 		t.Run(c.name, func(t *testing.T) {
@@ -175,6 +177,7 @@ var vecRejected = []struct {
 // TestSoundVec_TaggedAccess: each vector form is rejected by its code alone
 // and its Rejected run reports VRemovedTag at the vector access.
 func TestSoundVec_TaggedAccess(t *testing.T) {
+	t.Parallel()
 	s := soundSess(t)
 	for _, c := range vecRejected {
 		t.Run(c.name, func(t *testing.T) {
@@ -188,6 +191,7 @@ func TestSoundVec_TaggedAccess(t *testing.T) {
 // and its Rejected run frees the caller's arena twice on every seed (the
 // always-failing failure point after bp.Free()), with FailAlloc 0.
 func TestSoundGen_E0411Lever(t *testing.T) {
+	t.Parallel()
 	s := soundSess(t)
 	entry := `H1(a: &Arena, bp: Arena): OutOfMemory!i64 {
     var h: i64 = 0
@@ -237,6 +241,7 @@ Run(k: i64, a: &Arena): i64 {
 // rejected by E0609 alone after the fix, which changed no other program's text
 // (the goldens are unchanged).
 func TestSoundGen_CapMisuseNoDefect(t *testing.T) {
+	t.Parallel()
 	s := soundSess(t)
 	for _, seed := range []uint64{0x7306634e90b1c943, 0xec92c724c2bf33b6, 0x8f6aae6611b2e41c, 0x99cda8910f0ef5a5,
 		0x6858acae889b25cc, 0xd7afda43b3c115a9, 0x2017e3f07b3fd059, 0xa1c6a9418e6495e2} {

@@ -17,6 +17,9 @@ import (
 )
 
 func TestMkTestShowOutput(t *testing.T) {
+	if !linuxRun() {
+		t.Parallel()
+	}
 	src := "test \"prints\" (sys: &System) {\n    sys.Print(\"measured: 42 units\\n\") else {}\n}\n\n" +
 		"test \"quiet\" {\n    Assert(true)\n}\n\n" +
 		"test \"fails\" (sys: &System) {\n    sys.Print(\"measured: 43 units\\n\") else {}\n    Assert(false)\n}\n"

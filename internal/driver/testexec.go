@@ -43,6 +43,12 @@ const ProfileTest = types.TestProfile
 type TestOptions struct {
 	// Run selects the tests whose names contain it ("" selects every one).
 	Run string
+	// ExactStd limits Config.StdTests to the named std module alone, excluding
+	// child modules (e.g. std.http without std.http.fields).
+	ExactStd bool
+	// EnvForTest, when non-nil, returns extra NAME=VALUE pairs applied to the
+	// child environment of the matching (module, test name).
+	EnvForTest func(module, name string) []string
 	// Sim is mk test --sim SEED, meaningful when SimSet: every child gets
 	// SimSeedEnv=<Sim in decimal> in its environment (WSLENV carries it to
 	// a Linux child), and the report carries the seed. The library half
@@ -279,6 +285,8 @@ func (s *Session) Test(opt TestOptions) (Result, *TestReport, error) {
 		s.cfg.Profile = types.TestProfile
 	}
 	s.testing = true
+	s.exactStd = opt.ExactStd
+	defer func() { s.exactStd = false }()
 	s.startTools()
 	defer s.joinTools()
 	r := s.runCheck()
@@ -397,16 +405,25 @@ func (s *Session) Test(opt TestOptions) (Result, *TestReport, error) {
 	return r, rep, nil
 }
 
+// selectsStdTest reports whether mod matches Config.StdTests under this
+// session's exact/prefix mode.
+func (s *Session) selectsStdTest(mod string) bool {
+	if s.exactStd {
+		return mod == s.cfg.StdTests
+	}
+	return stdSelects(s.cfg.StdTests, mod)
+}
+
 // testModules are the modules whose test blocks mk test runs: the
 // package's, or with Config.StdTests the std modules it selects (the
-// module itself and the modules under it).
+// module itself and the modules under it, or exact with TestOptions.ExactStd).
 func (s *Session) testModules() []*modNode {
 	if s.cfg.StdTests == "" {
 		return s.pkgB.mods
 	}
 	var out []*modNode
 	for _, m := range s.stdB.mods {
-		if m.std && stdSelects(s.cfg.StdTests, m.path) {
+		if m.std && s.selectsStdTest(m.path) {
 			out = append(out, m)
 		}
 	}

@@ -20,6 +20,7 @@ import (
 const shapeEnum = "enum Shape {\n\tCircle(r: f64)\n\tRect(w: f64, h: f64)\n\tEmpty\n}\n\n"
 
 func TestE0306_NonExhaustive(t *testing.T) {
+	t.Parallel()
 	runBodyCases(t, []bodyCase{
 		{"Area", shapeEnum + "Area(s: Shape): f64 {\n\tmatch s {\n\t\t.Circle(r) {\n\t\t\treturn 3.14 * r * r\n\t\t}\n\t\t.Rect(w, h) {\n\t\t\treturn w * h\n\t\t}\n\t\t.Empty {\n\t\t\treturn 0.0\n\t\t}\n\t}\n}\n", ""},
 		{"missing variant", shapeEnum + "Area(s: Shape): f64 {\n\tmatch s {\n\t\t.Circle(r) {\n\t\t\treturn r\n\t\t}\n\t\t.Empty {\n\t\t\treturn 0.0\n\t\t}\n\t}\n\treturn 1.0\n}\n", "E0306@8:2"},
@@ -86,6 +87,7 @@ func grid(fields int, keep func(ix []int) bool, extra string) string {
 }
 
 func TestE0306_PastCap(t *testing.T) {
+	t.Parallel()
 	last := func(ix []int) bool { return !(ix[0] == 15 && ix[1] == 15 && ix[2] == 15) }
 	w := newWorld(t, true)
 	b := w.add("m", opt{}, grid(3, last, ""))
@@ -127,6 +129,7 @@ func TestE0306_PastCap(t *testing.T) {
 }
 
 func TestE0306_WildcardShortCircuit(t *testing.T) {
+	t.Parallel()
 	var arms strings.Builder
 	for f := 0; f < 5; f++ {
 		for v := 0; v < 16; v++ {
@@ -141,6 +144,7 @@ func TestE0306_WildcardShortCircuit(t *testing.T) {
 }
 
 func TestBindingModes(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, true)
 	b := checkBody(t, w, "", shapeEnum+"F(s: Shape, p: &Shape) {\n\tmatch s {\n\t\t.Circle(r) {\n\t\t}\n\t\t_ {\n\t\t}\n\t}\n\tmatch &s {\n\t\t.Circle(r) {\n\t\t}\n\t\t_ {\n\t\t}\n\t}\n\tmatch p {\n\t\t.Rect(w, h: hh) {\n\t\t}\n\t\t_ {\n\t\t}\n\t}\n}\n")
 	body := w.c.Check(b.m, b.item("F"))
@@ -165,6 +169,7 @@ func TestBindingModes(t *testing.T) {
 }
 
 func TestE0408_PatternLeftovers(t *testing.T) {
+	t.Parallel()
 	const holder = "enum H {\n\tFull(c: Cell[int], n: int)\n\tEmpty\n}\n\n"
 	runBodyCases(t, []bodyCase{
 		{"left out", holder + "F(h: H) {\n\tmatch h {\n\t\t.Full(n) {\n\t\t}\n\t\t.Empty {\n\t\t}\n\t}\n}\n", "E0408@8:3"},
@@ -175,6 +180,7 @@ func TestE0408_PatternLeftovers(t *testing.T) {
 }
 
 func TestPatternTyping(t *testing.T) {
+	t.Parallel()
 	runBodyCases(t, []bodyCase{
 		{"unknown variant", shapeEnum + "F(s: Shape) {\n\tmatch s {\n\t\t.Square {\n\t\t}\n\t\t_ {\n\t\t}\n\t}\n}\n", "E0203@9:4"},
 		{"recased variant", shapeEnum + "F(s: Shape) {\n\tmatch s {\n\t\t.empty {\n\t\t}\n\t\t_ {\n\t\t}\n\t}\n}\n", "E0207@9:4"},
@@ -214,6 +220,7 @@ func boolMatch(n int, pats func(k int) string, more string) string {
 // every value, so the match is accepted; a missing case is a true witness;
 // past the search cap the verdict is too-complex with no missing fact.
 func TestE0306_AltExpansionCap(t *testing.T) {
+	t.Parallel()
 	both := func(int) string { return "true | false" }
 	w := newWorld(t, true)
 	if ds := w.add("m", opt{}, boolMatch(13, both, "")).bodyDiags(t); len(ds) != 0 {
@@ -252,6 +259,7 @@ func TestE0306_AltExpansionCap(t *testing.T) {
 // literal of that value: it covers that value for exhaustiveness, takes
 // only the types a literal takes, and must have the scrutinee's type.
 func TestConstPatterns(t *testing.T) {
+	t.Parallel()
 	const consts = "const Limit = 8\nconst Low: u8 = 0\nconst High: u8 = 1\nconst On = true\nconst Hi = \"hi\"\nconst Half = 0.5\n\n"
 	runBodyCases(t, []bodyCase{
 		{"int", consts + "F(n: int): int {\n\tmatch n {\n\t\tLimit {\n\t\t\treturn 1\n\t\t}\n\t\t_ {\n\t\t\treturn 0\n\t\t}\n\t}\n}\n", ""},
@@ -269,6 +277,7 @@ func TestConstPatterns(t *testing.T) {
 }
 
 func TestMultiScrutineeAndGuardCheck(t *testing.T) {
+	t.Parallel()
 	const enums = "enum E {\n\tInt(x: int)\n\tText(x: str)\n\tNone\n}\n\n"
 	runBodyCases(t, []bodyCase{
 		{"multi exhaustive", enums + "F(a: E, b: bool): int {\n\tmatch a, b {\n\t\t.Int(x), true {\n\t\t\treturn x\n\t\t}\n\t\t.Int(x), false {\n\t\t\treturn x + 1\n\t\t}\n\t\t.Text(x: _), _ {\n\t\t\treturn 2\n\t\t}\n\t\t.None, _ {\n\t\t\treturn 0\n\t\t}\n\t}\n}\n", ""},

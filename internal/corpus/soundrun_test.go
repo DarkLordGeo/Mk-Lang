@@ -68,6 +68,7 @@ func timingFree(r *SoundReport) SoundReport {
 }
 
 func TestSound_RunReportDeterministic(t *testing.T) {
+	t.Parallel()
 	s := soundSess(t)
 	var reps []*SoundReport
 	for _, w := range []int{1, 8} {
@@ -107,6 +108,7 @@ func TestSound_RunReportDeterministic(t *testing.T) {
 }
 
 func TestSound_RunRecordSchema(t *testing.T) {
+	t.Parallel()
 	rep := soundReport(SoundConfig{Profile: ProfileFull, Base: DefaultSoundBase, Seeds: 4, Label: "schema"}, nil, "accepted", 0, 0)
 	b, err := json.Marshal(rep)
 	if err != nil {
@@ -141,6 +143,7 @@ func TestSound_RunRecordSchema(t *testing.T) {
 // rejected program, and at least 25 of the 34 shapes among the accepted
 // ones.
 func TestSound_Smoke(t *testing.T) {
+	t.Parallel()
 	s := soundSess(t)
 	t.Run("check", func(t *testing.T) {
 		cfg := SoundConfig{Profile: ProfileFull, Base: DefaultSoundBase, Generated: 300, Seeds: 2, CheckOnly: true, Label: fmt.Sprintf("smoke-%d", soundUnitN.Add(1))}
@@ -216,6 +219,7 @@ func recordFiles(t testing.TB, kind, state string) []string {
 // TestSound_RecordFormat: every record under found/ and miscompile/ parses
 // and its name is its id; and the encodings round-trip.
 func TestSound_RecordFormat(t *testing.T) {
+	t.Parallel()
 	for _, st := range []string{"open", "closed"} {
 		for _, p := range recordFiles(t, "found", st) {
 			b, err := os.ReadFile(p)
@@ -276,6 +280,7 @@ func TestSound_RecordFormat(t *testing.T) {
 // seed's run seeds. A record that stops reproducing fails here, so it is
 // closed by the rule that fixed it.
 func TestSound_FoundOpen(t *testing.T) {
+	t.Parallel()
 	open := recordFiles(t, "found", "open")
 	if len(open) == 0 {
 		return
@@ -320,6 +325,7 @@ func TestSound_FoundOpen(t *testing.T) {
 // TestSound_FoundClosed: every closed record is judged as a corpus unit by
 // its verdict: exactly its codes on exactly its marked lines.
 func TestSound_FoundClosed(t *testing.T) {
+	t.Parallel()
 	closed := recordFiles(t, "found", "closed")
 	if len(closed) == 0 {
 		return
@@ -345,6 +351,7 @@ func TestSound_FoundClosed(t *testing.T) {
 // TestOracle_Records: every open miscompile record still differs, every
 // closed one agrees. None is recorded yet.
 func TestOracle_Records(t *testing.T) {
+	t.Parallel()
 	n := len(recordFiles(t, "miscompile", "open")) + len(recordFiles(t, "miscompile", "closed"))
 	if n == 0 {
 		return

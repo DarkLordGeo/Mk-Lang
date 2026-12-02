@@ -29,6 +29,7 @@ var stdFlowKnown = map[string]struct {
 // the flow phase. A fixed entry, or a new one, fails, so the list follows
 // std's fixes.
 func TestStdFlowKnown(t *testing.T) {
+	t.Parallel()
 	for _, target := range []string{"x86_64-windows", "x86_64-linux"} {
 		tg, _, ok := TargetNamed(target)
 		if !ok {
@@ -72,6 +73,7 @@ func TestStdFlowKnown(t *testing.T) {
 // checked through stage 7, because a flow diagnostic leaves the module's
 // types sound.
 func TestStage7ReportsUserBorrowErrors(t *testing.T) {
+	t.Parallel()
 	files := pkgFiles(map[string]string{
 		"a/a.mk": "export linear struct R {\n    v: int\n}\n\nexport R.Close(self) {\n    R(v: _) := self\n}\n\nexport Leak(r: R) {\n}\n",
 		"b/b.mk": "import a\n\nexport Twice(r: a.R) {\n    r.Close()\n    r.Close()\n}\n",
@@ -97,6 +99,7 @@ func TestStage7ReportsUserBorrowErrors(t *testing.T) {
 // TestQualifiedGlobalWritesAreE0507 checks that qualified and unqualified
 // globals reach the same shared-place rule for both assignment forms.
 func TestQualifiedGlobalWritesAreE0507(t *testing.T) {
+	t.Parallel()
 	files := pkgFiles(map[string]string{
 		"globals/values.mk": "export var Count: int = 0\n\nDirect() {\n    Count = 1\n}\n",
 		"main.mk":           "import globals\n\nexport Main() {\n    globals.Count = 1\n    globals.Count += 1\n}\n",
@@ -109,6 +112,7 @@ func TestQualifiedGlobalWritesAreE0507(t *testing.T) {
 }
 
 func TestQualifiedGlobalPlaces(t *testing.T) {
+	t.Parallel()
 	target, _, ok := TargetNamed("x86_64-windows")
 	if !ok {
 		t.Fatal("no x86_64-windows target")

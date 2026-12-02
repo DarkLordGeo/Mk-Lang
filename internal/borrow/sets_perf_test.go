@@ -16,6 +16,7 @@ import (
 // TestSetInternCollisionsChain forces every set into one hash chain and
 // checks that distinct sets keep distinct IDs and equal sets one ID.
 func TestSetInternCollisionsChain(t *testing.T) {
+	t.Parallel()
 	s := newSetStore()
 	s.hashMask = 0
 	sets := [][]uint32{{1}, {2}, {1, 2}, {2, 3}, {1, 2, 3}, {7}, {0}}
@@ -71,6 +72,7 @@ func randSet(r *rand.Rand, n, universe int) []uint32 {
 // firstShared and both unite fast paths run), with the normal hash and with
 // every set in one chain.
 func TestSetOpsMatchReference(t *testing.T) {
+	t.Parallel()
 	for _, mask := range []uint64{^uint64(0), 0} {
 		s := newSetStore()
 		s.hashMask = mask

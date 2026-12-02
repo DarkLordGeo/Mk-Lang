@@ -165,6 +165,7 @@ func TestBecomeForwardInAnotherPack(t *testing.T) {
 // the target, where x86_64-linux's codegen raised an internal error. An
 // aligned 8-byte struct stays accepted.
 func TestBecome_PackedArgumentPerTarget(t *testing.T) {
+	t.Parallel()
 	cases := []struct{ name, src, want string }{
 		{"packed", `packed struct P {
     a: u8
@@ -348,6 +349,7 @@ export Main(sys: &System): WriteError!void {
 // offers `import <name> = <path>` for each as alternatives; applying either
 // one, with one of the file's two uses naming the new alias, checks clean.
 func TestE0206_ImportAliasSuggestion(t *testing.T) {
+	t.Parallel()
 	files := map[string]string{
 		"pkg.mk":          fixBecomeManifest,
 		"src/a/util/u.mk": "export One(): int {\n    return 1\n}\n",
@@ -392,6 +394,7 @@ func TestE0206_ImportAliasSuggestion(t *testing.T) {
 // is taken, so src.a.util is offered another name; with three util imports,
 // the two E0206 offer no name twice.
 func TestE0206_ImportAliasAvoidsEveryBinding(t *testing.T) {
+	t.Parallel()
 	alts := func(t *testing.T, main string, extra map[string]string) []string {
 		t.Helper()
 		files := map[string]string{

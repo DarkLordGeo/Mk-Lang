@@ -29,12 +29,14 @@ export Main(sys: &System) {
 `
 
 func TestQueryPerFieldClause(t *testing.T) {
+	t.Parallel()
 	dir := testPkg(t, map[string]string{"q.mk": c73Source})
 	answerHas(t, queryOne(t, dir, "sig", "Mk"), "export Mk(a: &i32, b: &i32): Pair from (r: a, s: b)")
 	answerHas(t, queryOne(t, dir, "flows", "Mk"), "per field: from (r: a, s: b)")
 }
 
 func TestAPIDiffPerFieldClause(t *testing.T) {
+	t.Parallel()
 	v2 := strings.ReplaceAll(c73Source, "from (r: a, s: b)", "from (r: b, s: a)")
 	res := apiDiffFiles(t, c73Source, v2)
 	text := res.Text()

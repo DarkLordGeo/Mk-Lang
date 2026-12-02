@@ -39,6 +39,7 @@ func sum128(n byte) source.Hash128 {
 // two orders gives the same bytes, and they are pgo.Merge's sums; a
 // malformed input is an error and leaves out unwritten.
 func TestProfileMergeDeterministic(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	a := &pgo.Profile{Records: []pgo.Record{
 		{Key: "mk.app.Main", Checksum: sum128(1), Counts: []uint64{5, 2, 3}},
@@ -92,6 +93,7 @@ func TestProfileMergeDeterministic(t *testing.T) {
 // function keeps both records and writes the merge, with one warning per
 // such key, in key order; keys with one checksum give none.
 func TestProfileMergeWarnsOnTwoChecksums(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	a := &pgo.Profile{Records: []pgo.Record{
 		{Key: "mk.lib.F", Checksum: sum128(1), Counts: []uint64{5}},
@@ -132,6 +134,7 @@ func TestProfileMergeWarnsOnTwoChecksums(t *testing.T) {
 // and the executables under bin; clean empties both; a missing cache is
 // empty and is not created.
 func TestCacheSizeAndClean(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join(t.TempDir(), "c")
 	rep, err := CacheSize(dir)
 	if err != nil || rep.Total != 0 || len(rep.Kinds) != 0 {

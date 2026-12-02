@@ -112,6 +112,7 @@ func debugExeWith(t *testing.T, target types.Target, prof types.Profile, dir str
 // dev and release, for both formats: the executables are identical (the
 // COFF one names its PDB by base name and hashes its GUID).
 func TestDebugExeDeterministic(t *testing.T) {
+	t.Parallel()
 	for _, target := range []types.Target{types.X86_64Windows, types.X86_64Linux} {
 		for _, prof := range []types.Profile{types.Dev, types.Release} {
 			t.Run(target.Name+"/"+strconv.Itoa(int(prof)), func(t *testing.T) {
@@ -190,6 +191,7 @@ func cdbPath() string {
 // the local x (42), from the PDB. Each debugger missing is a skip with the
 // reason.
 func TestDebuggerSmokeWindows(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS != "windows" {
 		t.Skip("the Windows debuggers run on a Windows host only")
 	}
@@ -251,6 +253,7 @@ func TestDebuggerSmokeWindows(t *testing.T) {
 // image, an address inside Work resolves to Work (llvm-symbolizer, the
 // symbolizer perf and most profilers share) on both formats.
 func TestDebugSymbolize(t *testing.T) {
+	t.Parallel()
 	bin := needLLVM(t)
 	for _, target := range []types.Target{types.X86_64Windows, types.X86_64Linux} {
 		t.Run(target.Name, func(t *testing.T) {
@@ -341,6 +344,7 @@ func pdbSymbolAddr(t *testing.T, bin, exe, symbol string) uint64 {
 // only with MK_LINUX=1, under the WSL lock with -p 1; no
 // debugger in the distribution is a skip with the reason.
 func TestDebuggerSmokeLinux(t *testing.T) {
+	t.Parallel()
 	prefix, why := hostRunner(types.X86_64Linux)
 	if why != "" {
 		skipRunner(t, why)

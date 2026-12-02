@@ -289,6 +289,7 @@ func runFront(tb testing.TB, p *genProgram, procs int) stageTimes {
 // draws no diagnostic from any stage, with one worker and with eight, so
 // the benchmark measures the accepting path.
 func TestBenchProgramClean(t *testing.T) {
+	t.Parallel()
 	p := generateProgram(20_000)
 	if p.lines < 18_000 || p.lines > 22_000 {
 		t.Fatalf("%d lines, want about 20,000", p.lines)

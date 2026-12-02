@@ -240,6 +240,7 @@ func (c *pcCounts) plus(d pcCounts) {
 // TestPC_CounterNoWrap: lower's half of the counter rule, the counter latch
 // is AddNoWrap.
 func TestPC_CounterNoWrap(t *testing.T) {
+	t.Parallel()
 	l := pcLower(t, "F(n: int): int {\n\tvar s := 0\n\tfor i in 0..n {\n\t\ts = i\n\t}\n\treturn s\n}\n", pcOpt{})
 	wantIn(t, l.print("F"), "Lt(", "AddNoWrap(copy _")
 }
@@ -321,7 +322,7 @@ var pcFacts = []struct {
 	{"len-eq/assigned-kept", "F(s: []u8): int {\n\tvar t := s\n\tn := t.Len()\n\tt = s[1..]\n\tvar r := 0\n\tvar i := 0\n\tfor i < n {\n\t\tr = r +% int(t[i])\n\t\ti += 1\n\t}\n\treturn r\n}\n", "add=0 sub=0 mul=0 nowrap=1 casts=0 bounds=2/2"},
 	{"slice-len/proved", "F(s: []u8): int {\n\tt := s[2..]\n\tvar r := 0\n\tfor i in 0..s.Len() - 2 {\n\t\tr = r +% int(t[i])\n\t}\n\treturn r\n}\n", "add=0 sub=0 mul=0 nowrap=1 casts=0 bounds=1/2"},
 	{"slice-len/kept", "F(s: []u8): int {\n\tt := s[2..]\n\tvar r := 0\n\tfor i in 0..s.Len() - 1 {\n\t\tr = r +% int(t[i])\n\t}\n\treturn r\n}\n", "add=0 sub=0 mul=0 nowrap=1 casts=0 bounds=2/2"},
-	{"arena-len/kept", "F(ar: &Arena, n: int): OutOfMemory!i64 {\n\txs := try ar.Slice[i64](n)\n\tfor i in 0..n + 1 {\n\t\txs[i] = 1\n\t}\n\treturn 0\n}\n", "add=1 sub=0 mul=0 nowrap=0 casts=0 bounds=1/1"},
+	{"arena-len/kept", "F(ar: &Arena, n: int): OutOfMemory!i64 {\n\txs := try ar.Slice[i64](n)\n\tfor i in 0..n + 1 {\n\t\txs[i] = 1\n\t}\n\treturn 0\n}\n", "add=0 sub=0 mul=0 nowrap=1 casts=0 bounds=1/1"},
 	// Rule 10: i < j with j's check passed proves s[i], and
 	// a check that passed proves its index again; i < j + 2 does not.
 	{"pair/proved", "F(s: mut []i64) {\n\tif s.Len() == 0 {\n\t\treturn\n\t}\n\tvar i := 0\n\tvar j := Cast[int](s[0] & 255)\n\tfor i < j {\n\t\tt := s[i]\n\t\ts[i] = s[j]\n\t\ts[j] = t\n\t\ti += 1\n\t\tj -= 1\n\t}\n}\n", "add=0 sub=0 mul=0 nowrap=2 casts=0 bounds=2/5"},
@@ -448,6 +449,7 @@ func pcCountByte(n string) string {
 // TestPC_Facts: each fact source proves its accepting program and leaves
 // the check of its rejecting one; with NoRanges nothing is proved.
 func TestPC_Facts(t *testing.T) {
+	t.Parallel()
 	for _, c := range pcFacts {
 		t.Run(c.name, func(t *testing.T) {
 			l := pcLower(t, c.src, pcOpt{fold: true})
@@ -467,6 +469,7 @@ func TestPC_Facts(t *testing.T) {
 // also folds keeps every check (before, the fold ran the whole analysis,
 // and TestPC_MutationCaught's pass-off side was the pass on).
 func TestPC_NoRangesFoldsNothing(t *testing.T) {
+	t.Parallel()
 	src := "F(i: u8, x: u64): i64 {\n\tvar a: [256]u8 = [0; 256]\n\ta[3] = 7\n\treturn i64(a[i]) + Cast[i64](x & 1023)\n}\n"
 	off := pcLower(t, src, pcOpt{fold: true, tweak: func(c *Config) { c.NoRanges = true }})
 	if got := off.counts("F").String(); got != "add=1 sub=0 mul=0 nowrap=0 casts=1 bounds=2/2" {
@@ -527,6 +530,7 @@ func sameShape(a, b *mir.Body) string {
 // bounds check by its shape, sees the body it saw with the pass off, on
 // every fact program and every bench kernel.
 func TestPC_LowerKeepsCFG(t *testing.T) {
+	t.Parallel()
 	type prog struct {
 		name, src string
 		bin       bool
@@ -685,6 +689,7 @@ var pcEdge = []struct{ name, src string }{
 // (same value, or the same panic at the same site), and each wrong fact
 // changes some edge program's outcome, so the tests above catch it.
 func TestPC_MutationCaught(t *testing.T) {
+	t.Parallel()
 	right := map[string]string{}
 	for _, e := range pcEdge {
 		on := pcEval(t, e.src, nil)
@@ -829,19 +834,19 @@ const pcShipsFold = true
 // blindly.
 var pcKernelWant = map[string]string{
 	"binarytrees/mk":  "binarytrees/mk: off add=12 sub=3 mul=0 nowrap=0 casts=0 bounds=4/4 | on add=9 sub=0 mul=0 nowrap=6 casts=0 bounds=4/4 | fold bounds=4/4",
-	"fannkuch/mk":     "fannkuch/mk: off add=7 sub=5 mul=1 nowrap=0 casts=0 bounds=17/17 | on add=4 sub=3 mul=1 nowrap=5 casts=0 bounds=5/17 | fold bounds=5/17",
+	"fannkuch/mk":     "fannkuch/mk: off add=7 sub=5 mul=1 nowrap=0 casts=0 bounds=17/17 | on add=4 sub=2 mul=1 nowrap=6 casts=0 bounds=5/17 | fold bounds=5/17",
 	"fasta/mk":        "fasta/mk: off add=15 sub=3 mul=5 nowrap=0 casts=0 bounds=12/12 | on add=8 sub=0 mul=5 nowrap=10 casts=0 bounds=9/12 | fold bounds=9/12",
-	"fmtints/mk":      "fmtints/mk: off add=6 sub=2 mul=1 nowrap=0 casts=5 bounds=11/11 | on add=2 sub=0 mul=1 nowrap=6 casts=1 bounds=6/11 | fold bounds=6/11",
+	"fmtints/mk":      "fmtints/mk: off add=6 sub=2 mul=1 nowrap=0 casts=5 bounds=11/11 | on add=2 sub=0 mul=0 nowrap=7 casts=1 bounds=6/11 | fold bounds=6/11",
 	"intsum/mk":       "intsum/mk: off add=2 sub=0 mul=0 nowrap=0 casts=2 bounds=6/6 | on add=1 sub=0 mul=0 nowrap=1 casts=1 bounds=4/6 | fold bounds=4/6",
 	"intsum/mkwrap":   "intsum/mkwrap: off add=0 sub=0 mul=0 nowrap=0 casts=2 bounds=6/6 | on add=0 sub=0 mul=0 nowrap=0 casts=1 bounds=4/6 | fold bounds=4/6",
 	"jsonscan/mk":     "jsonscan/mk: off add=12 sub=1 mul=0 nowrap=0 casts=0 bounds=10/10 | on add=1 sub=1 mul=0 nowrap=11 casts=0 bounds=2/10 | fold bounds=2/10",
-	"knucleotide/mk":  "knucleotide/mk: off add=9 sub=8 mul=5 nowrap=0 casts=7 bounds=19/19 | on add=9 sub=8 mul=5 nowrap=0 casts=5 bounds=12/19 | fold bounds=12/19",
+	"knucleotide/mk":  "knucleotide/mk: off add=9 sub=8 mul=5 nowrap=0 casts=7 bounds=19/19 | on add=9 sub=7 mul=5 nowrap=1 casts=5 bounds=12/19 | fold bounds=12/19",
 	"mandelbrot/mk":   "mandelbrot/mk: off add=5 sub=3 mul=8 nowrap=0 casts=0 bounds=1/1 | on add=4 sub=3 mul=8 nowrap=1 casts=0 bounds=1/1 | fold bounds=1/1",
 	"matmul/mk":       "matmul/mk: off add=6 sub=0 mul=11 nowrap=0 casts=2 bounds=10/10 | on add=6 sub=0 mul=11 nowrap=0 casts=2 bounds=10/10 | fold bounds=10/10",
 	"nbody/mk":        "nbody/mk: off add=15 sub=10 mul=29 nowrap=0 casts=1 bounds=49/49 | on add=13 sub=10 mul=29 nowrap=2 casts=1 bounds=6/49 | fold bounds=6/49",
-	"sieve/mk":        "sieve/mk: off add=6 sub=0 mul=1 nowrap=0 casts=0 bounds=5/5 | on add=4 sub=0 mul=1 nowrap=2 casts=0 bounds=2/5 | fold bounds=2/5",
-	"sieve/mkwrap":    "sieve/mkwrap: off add=3 sub=0 mul=1 nowrap=0 casts=0 bounds=5/5 | on add=3 sub=0 mul=1 nowrap=0 casts=0 bounds=2/5 | fold bounds=2/5",
-	"sortints/mk":     "sortints/mk: off add=47 sub=51 mul=6 nowrap=0 casts=6 bounds=102/102 | on add=30 sub=22 mul=2 nowrap=50 casts=2 bounds=42/102 | fold bounds=42/102",
+	"sieve/mk":        "sieve/mk: off add=6 sub=0 mul=1 nowrap=0 casts=0 bounds=5/5 | on add=2 sub=0 mul=1 nowrap=4 casts=0 bounds=2/5 | fold bounds=2/5",
+	"sieve/mkwrap":    "sieve/mkwrap: off add=3 sub=0 mul=1 nowrap=0 casts=0 bounds=5/5 | on add=1 sub=0 mul=1 nowrap=2 casts=0 bounds=2/5 | fold bounds=2/5",
+	"sortints/mk":     "sortints/mk: off add=47 sub=51 mul=6 nowrap=0 casts=6 bounds=102/102 | on add=30 sub=21 mul=2 nowrap=51 casts=2 bounds=42/102 | fold bounds=42/102",
 	"spectralnorm/mk": "spectralnorm/mk: off add=9 sub=0 mul=6 nowrap=0 casts=1 bounds=10/10 | on add=9 sub=0 mul=6 nowrap=0 casts=1 bounds=3/10 | fold bounds=3/10",
 }
 
@@ -849,6 +854,7 @@ var pcKernelWant = map[string]string{
 // kernel, in what a build ships (the "on" side includes FoldProvedBounds
 // only when a build calls it). A kernel the harness cannot build fails.
 func TestPC_BenchKernels(t *testing.T) {
+	t.Parallel()
 	var got []string
 	for _, f := range pcKernels(t) {
 		src, name := readKernel(t, f), kernelName(f)
@@ -876,6 +882,7 @@ func TestPC_BenchKernels(t *testing.T) {
 // test fails: set pcShipsFold to match and replace pcKernelWant's lines
 // with TestPC_BenchKernels' output, read.
 func TestFoldNotInBuild(t *testing.T) {
+	t.Parallel()
 	var calls []string
 	for _, root := range []string{filepath.Join("..", "..", "internal"), filepath.Join("..", "..", "cmd")} {
 		err := filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
@@ -911,6 +918,7 @@ func TestFoldNotInBuild(t *testing.T) {
 // proved + becomes AddNoWrap, on a signed and an unsigned type; a written
 // -% or *% stays SubWrap or MulWrap.
 func TestPC_SubMulNoWrap(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct{ src, want, not string }{
 		{"F(x: u8): i32 {\n\treturn i32(x) - 300\n}\n", "SubNoWrap(", "SubWrap("},
 		{"F(x: u8): u32 {\n\treturn u32(x | 8) - 8\n}\n", "SubNoWrap(", "SubWrap("},
@@ -930,6 +938,7 @@ func TestPC_SubMulNoWrap(t *testing.T) {
 // additions and subtractions (t = a + b, t = a - b), including soundness
 // against wrapping arithmetic, stale operands, and overflow traps.
 func TestPC_TwoOpRefineStep(t *testing.T) {
+	t.Parallel()
 	// Indexing s[base + b] narrows base via s.Len() <= 2^56/8, proving
 	// subsequent base + c and base + a cannot overflow (vm Exec pattern).
 	vmLike := `

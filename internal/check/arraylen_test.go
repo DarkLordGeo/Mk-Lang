@@ -18,6 +18,7 @@ import (
 )
 
 func TestArrayLengthNonNegative(t *testing.T) {
+	t.Parallel()
 	const buf = "struct Buf[const N: int] {\n\tdata: [N]u8\n}\n"
 	reject := []struct{ name, src, want string }{
 		{"literal", "struct Buf {\n\tdata: [-1]u8\n}\n", "E0303@2:9"},
@@ -72,6 +73,7 @@ func TestArrayLengthNonNegative(t *testing.T) {
 // TestComputedArgDiagnosed: a computed const argument check does not
 // fold has a diagnostic: the fold's reason in the body's codes, else E0705.
 func TestComputedArgDiagnosed(t *testing.T) {
+	t.Parallel()
 	cases := []struct{ name, src, want string }{
 		{"not on int", "struct Buf {\n\tdata: [!0]u8\n}\n", "E0308@2:9"},
 		{"fuzz crasher", "struct Buf{data:[!0]u8\na00:int}\nBuf.A000(mut self){return self.data}", "E0308@1:18"},
@@ -124,6 +126,7 @@ func TestComputedArgDiagnosed(t *testing.T) {
 // by value, holds itself, though the identity instance never comes back
 // (`struct Buf[T] { x: Buf[int] }` was accepted).
 func TestNegativeInstanceInItsOwnDeclaration(t *testing.T) {
+	t.Parallel()
 	const own = "struct Buf[const N: int] {\n\tx: Buf[-1]\n\ty: [N]u8\n}\n"
 	cases := []struct{ name, src, want string }{
 		{"field", own, "E0303@2:5 E0907@1:8"},
@@ -179,6 +182,7 @@ func (b *built) layoutsClean(t *testing.T) {
 // parameter in value position is E0301, never a silent Poison (FuzzLower's
 // `scope b := Scope {}` reached lower's "a scope's value is not a call").
 func TestE0301_TypeIsNotAValue(t *testing.T) {
+	t.Parallel()
 	cases := []struct{ name, src, want string }{
 		{"scope over a type", "A(a0: Io) {\n\tscope b := Scope {\n\t}\n}\n", "E0301@2:13"},
 		{"struct", "struct P {\n\tx: int\n}\nA(): int {\n\tq := P\n\treturn 0\n}\n", "E0301@5:7"},

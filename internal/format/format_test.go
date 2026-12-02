@@ -12,8 +12,11 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 
 	"mk/internal/source"
@@ -32,6 +35,7 @@ func mustFormat(t *testing.T, in string) string {
 // TestFormatGolden: each input formats to its output, and the output is a
 // fixed point.
 func TestFormatGolden(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct{ name, in, want string }{
 		{"become", "F(a: int): int {\n    become   G(a,1)\n}\n", "F(a: int): int {\n    become G(a, 1)\n}\n"},
 		{"range patterns", "F(x: i8) {\n    match x {\n        0 .. 10 {}\n        100..{}\n        ..-3 {}\n        -5..-4|..-9 {}\n        _ {}\n    }\n}\n", "F(x: i8) {\n    match x {\n        0..10 {}\n        100.. {}\n        ..-3 {}\n        -5..-4 | ..-9 {}\n        _ {}\n    }\n}\n"},
@@ -81,6 +85,7 @@ func TestFormatGolden(t *testing.T) {
 // and so does every .Fmt selector, whose receiver may be any type with a
 // Fmt method.
 func TestEmptyPrintRecordRemoved(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct{ in, want string }{
 		{`try Print(mut w, "done\n", ())`, `try Print(mut w, "done\n")`},
 		{`try Print(mut w, "{n}\n", (n: 1))`, `try Print(mut w, "{n}\n", (n: 1))`},
@@ -120,6 +125,7 @@ func TestEmptyPrintRecordRemoved(t *testing.T) {
 // empty record; a selector such as io.Print hides
 // nothing.
 func TestHiddenPrintKeepsRecords(t *testing.T) {
+	t.Parallel()
 	call := "A() {\n    try Print(mut w, \"a\", ())\n}\n"
 	for _, c := range []struct{ name, extra string }{
 		{"declared", "Print(a: int, b: str, c: int) {\n}\n"},
@@ -143,6 +149,7 @@ func TestHiddenPrintKeepsRecords(t *testing.T) {
 // token guard compares kinds and texts, while the parser also
 // reads adjacency, so Source re-parses what it returns.
 func TestFormatOutputParses(t *testing.T) {
+	t.Parallel()
 	for _, in := range []string{
 		"A(y: int) {\n    x := - -y\n}\n",
 		"A(y: int) {\n    x := - - -y\n}\n",
@@ -158,6 +165,7 @@ func TestFormatOutputParses(t *testing.T) {
 // TestFormatRefusesSyntaxErrors: a file that does not parse is a
 // *SyntaxError and nothing is returned.
 func TestFormatRefusesSyntaxErrors(t *testing.T) {
+	t.Parallel()
 	out, err := Source("t.mk", []byte("A( {\n"))
 	var se *SyntaxError
 	if out != nil || !errors.As(err, &se) || se.Count == 0 || !strings.HasPrefix(se.First, "1:") {
@@ -167,6 +175,7 @@ func TestFormatRefusesSyntaxErrors(t *testing.T) {
 
 // TestFormatKeepsTokens: the guard refuses an output whose tokens differ.
 func TestFormatKeepsTokens(t *testing.T) {
+	t.Parallel()
 	text := "A() {\n    x := 1\n}\n"
 	toks, _ := syntax.Lex(source.NoFile, text)
 	if err := guard(text, toks, "A() {\n    x := 2\n}\n", nil); err == nil {
@@ -212,43 +221,71 @@ func checkIdempotent(t *testing.T, name, text string) bool {
 // through Source (parse included); a file left unparsable is logged, not
 // failed (std's own tests fail on it).
 func TestFormatIdempotentOnStd(t *testing.T) {
+	t.Parallel()
 	root := filepath.Join("..", "..", "std")
-	n, changed := 0, 0
+	var paths []string
 	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() || !strings.HasSuffix(p, ".mk") {
-			return err
-		}
-		raw, err := os.ReadFile(p)
 		if err != nil {
 			return err
 		}
-		once, err := Source(p, raw)
-		var se *SyntaxError
-		if errors.As(err, &se) {
-			t.Logf("%s: %v (skipped)", p, err)
+		if d.IsDir() {
+			if strings.HasPrefix(d.Name(), ".") && p != root {
+				return filepath.SkipDir
+			}
 			return nil
 		}
-		if err != nil {
-			t.Errorf("%s: %v", p, err)
-			return nil
-		}
-		n++
-		if string(once) != source.Normalize(raw) {
-			changed++
-		}
-		twice, err := Source(p, once)
-		if err != nil || string(twice) != string(once) {
-			t.Errorf("%s: not idempotent (err %v)", p, err)
+		if strings.HasSuffix(p, ".mk") {
+			paths = append(paths, p)
 		}
 		return nil
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n < 100 {
-		t.Fatalf("formatted only %d std files", n)
+	var n, changed atomic.Int64
+	workers := runtime.GOMAXPROCS(0)
+	ch := make(chan string, len(paths))
+	for _, p := range paths {
+		ch <- p
 	}
-	t.Logf("%d std files, %d not already in format", n, changed)
+	close(ch)
+	var wg sync.WaitGroup
+	for range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for p := range ch {
+				raw, err := os.ReadFile(p)
+				if err != nil {
+					t.Errorf("%s: %v", p, err)
+					continue
+				}
+				once, err := Source(p, raw)
+				var se *SyntaxError
+				if errors.As(err, &se) {
+					t.Logf("%s: %v (skipped)", p, err)
+					continue
+				}
+				if err != nil {
+					t.Errorf("%s: %v", p, err)
+					continue
+				}
+				n.Add(1)
+				if string(once) != source.Normalize(raw) {
+					changed.Add(1)
+				}
+				twice, err := Source(p, once)
+				if err != nil || string(twice) != string(once) {
+					t.Errorf("%s: not idempotent (err %v)", p, err)
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	if n.Load() < 100 {
+		t.Fatalf("formatted only %d std files", n.Load())
+	}
+	t.Logf("%d std files, %d not already in format", n.Load(), changed.Load())
 }
 
 // docBlocks returns every fenced mk block of doc/**/*.md with its
@@ -297,6 +334,7 @@ func itoa(n int) string {
 // to a fixed point from its tokens, and every block that parses formats
 // through Source too.
 func TestFormatIdempotentOnDocBlocks(t *testing.T) {
+	t.Parallel()
 	blocks := docBlocks(t)
 	lexed, parsed := 0, 0
 	for name, text := range blocks {
@@ -321,35 +359,63 @@ func TestFormatIdempotentOnDocBlocks(t *testing.T) {
 // a fixed point from its tokens, and every one that parses through Source
 // too. A file that does not lex is a reject unit of the lexer (logged count).
 func TestFormatIdempotentOnTests(t *testing.T) {
+	t.Parallel()
 	root := filepath.Join("..", "..", "tests")
-	n, lexed, parsed := 0, 0, 0
+	var paths []string
 	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() || !strings.HasSuffix(p, ".mk") {
-			return err
-		}
-		raw, err := os.ReadFile(p)
 		if err != nil {
 			return err
 		}
-		n++
-		if checkIdempotent(t, p, string(raw)) {
-			lexed++
-		}
-		if once, err := Source(p, raw); err == nil {
-			parsed++
-			if twice, err := Source(p, once); err != nil || string(twice) != string(once) {
-				t.Errorf("%s: Source not idempotent (err %v)", p, err)
+		if d.IsDir() {
+			if strings.HasPrefix(d.Name(), ".") && p != root {
+				return filepath.SkipDir
 			}
+			return nil
+		}
+		if strings.HasSuffix(p, ".mk") {
+			paths = append(paths, p)
 		}
 		return nil
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n < 300 || lexed < n/2 {
-		t.Fatalf("%d files under tests/, %d lexed", n, lexed)
+	var lexed, parsed atomic.Int64
+	workers := runtime.GOMAXPROCS(0)
+	ch := make(chan string, len(paths))
+	for _, p := range paths {
+		ch <- p
 	}
-	t.Logf("%d files under tests/: %d lexed and checked, %d parsed and checked", n, lexed, parsed)
+	close(ch)
+	var wg sync.WaitGroup
+	for range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for p := range ch {
+				raw, err := os.ReadFile(p)
+				if err != nil {
+					t.Errorf("%s: %v", p, err)
+					continue
+				}
+				if checkIdempotent(t, p, string(raw)) {
+					lexed.Add(1)
+				}
+				if once, err := Source(p, raw); err == nil {
+					parsed.Add(1)
+					if twice, err := Source(p, once); err != nil || string(twice) != string(once) {
+						t.Errorf("%s: Source not idempotent (err %v)", p, err)
+					}
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	n := len(paths)
+	if n < 300 || int(lexed.Load()) < n/2 {
+		t.Fatalf("%d files under tests/, %d lexed", n, lexed.Load())
+	}
+	t.Logf("%d files under tests/: %d lexed and checked, %d parsed and checked", n, lexed.Load(), parsed.Load())
 }
 
 // FuzzFormat: on any input that lexes, formatting never panics, never fails
@@ -425,6 +491,7 @@ var updateGolden = flag.Bool("update", false, "rewrite testdata/valuearms.golden
 // TestValueArmLayout: match value arms and their neighbours format
 // to testdata/valuearms.golden, which is a fixed point.
 func TestValueArmLayout(t *testing.T) {
+	t.Parallel()
 	in, err := os.ReadFile(filepath.Join("testdata", "valuearms.in"))
 	if err != nil {
 		t.Fatal(err)
@@ -452,6 +519,7 @@ func TestValueArmLayout(t *testing.T) {
 // or match used as an operand is binary, spaced on both sides; it was read
 // as a prefix and written `} +1`.
 func TestConstructOperandSpaced(t *testing.T) {
+	t.Parallel()
 	wantFixed(t, "F(c: bool, n: int): int {\n    a := if c { 1 } else { 2 } - 1\n    b := match n {\n        0 { 1 }\n        _ { 2 }\n    } + 1\n    return a * b + if c { 3 } else { 4 } * 2\n}\n")
 	if got := mustFormat(t, "F(c: bool): int {\n    return if c { 1 } else { 2 } -1\n}\n"); got != "F(c: bool): int {\n    return if c { 1 } else { 2 } - 1\n}\n" {
 		t.Errorf("got:\n%s", got)
@@ -462,6 +530,7 @@ func TestConstructOperandSpaced(t *testing.T) {
 // brace of an if or match used as an operand is a suffix, written tight as
 // after any other operand; it was written `} [1]` and `} (3, 4)`.
 func TestConstructSuffixTight(t *testing.T) {
+	t.Parallel()
 	wantFixed(t, "F(c: bool, k: int, xs: [2]int): int {\n    a := if c { xs } else { xs }[0]\n    b := match k {\n        1 { xs }\n        _ { xs }\n    }[1]\n    g := if c { G } else { H }(a, b)\n    return g + match k {\n        1 { G }\n        _ { H }\n    }(a, b) + if c { &xs } else { &xs }[0..1].Len()\n}\n")
 	if got := mustFormat(t, "F(k: int, xs: [2]int): int {\n    return match k {\n        1 { xs }\n        _ { xs }\n    } [1]\n}\n"); got != "F(k: int, xs: [2]int): int {\n    return match k {\n        1 { xs }\n        _ { xs }\n    }[1]\n}\n" {
 		t.Errorf("got:\n%s", got)
@@ -472,6 +541,7 @@ func TestConstructSuffixTight(t *testing.T) {
 // last line closes a bracket is indented from the statement, not from the
 // continuation (std/task/sched.mk's Linger).
 func TestContinuedIfCondition(t *testing.T) {
+	t.Parallel()
 	in := "A() {\n    if a ||\n        (*c).b && d {\n        x()\n    }\n}\n"
 	if got := mustFormat(t, in); got != in {
 		t.Errorf("got:\n%s\nwant:\n%s", got, in)
@@ -485,6 +555,7 @@ func TestContinuedIfCondition(t *testing.T) {
 // TestRestPatternSpace: `, ..` keeps its space in a pattern
 // (std/regex/dfa.mk).
 func TestRestPatternSpace(t *testing.T) {
+	t.Parallel()
 	in := "A(b: B) {\n    B(x, y: _, ..) := b\n}\n"
 	if got := mustFormat(t, in); got != in {
 		t.Errorf("got:\n%s\nwant:\n%s", got, in)
@@ -498,6 +569,7 @@ func TestRestPatternSpace(t *testing.T) {
 // before the index of a string literal or before a method of a float
 // literal, and the output is a fixed point.
 func TestStringIndexAndFloatMethod(t *testing.T) {
+	t.Parallel()
 	for _, in := range []string{
 		"F(t: mut T, a: &Alloc, i: int) {\n    t.Set(a, \"0123456789\"[..i % 11])\n}\n",
 		"F(): u64 {\n    return 1.0.Bits()\n}\n",
@@ -513,6 +585,7 @@ func TestStringIndexAndFloatMethod(t *testing.T) {
 // `from (f: a, g: b)` with a space before the "(" (a call keeps none), on
 // the signature's line and on a continuation line, and keeps it stable.
 func TestPerFieldClauseLayout(t *testing.T) {
+	t.Parallel()
 	in := "struct P {\n    a: &int\n    b: &int\n}\n\nF(x: &int, y: &int): P from(a: x,b: y) {\n    return P(a: x, b: y)\n}\n\nG(x: &int, y: &int): P\nfrom ( a:x , b : y )\n{\n    return from(a: x)\n}\n\nH(f: fn(x: &int, y: &int): P from (a: x, b: y), n: int) {\n}\n"
 	want := "struct P {\n    a: &int\n    b: &int\n}\n\nF(x: &int, y: &int): P from (a: x, b: y) {\n    return P(a: x, b: y)\n}\n\nG(x: &int, y: &int): P\n    from (a: x, b: y)\n{\n    return from(a: x)\n}\n\nH(f: fn(x: &int, y: &int): P from (a: x, b: y), n: int) {\n}\n"
 	got, err := Source("t.mk", []byte(in))
@@ -532,6 +605,7 @@ func TestPerFieldClauseLayout(t *testing.T) {
 // `plain view struct` format with canonical single-space spacing and stay
 // idempotent.
 func TestFormatMutViewStruct(t *testing.T) {
+	t.Parallel()
 	in := "mut   view  struct A {\n    x: int\n}\n\nexport  linear  mut   view  struct B {\n    y: int\n}\n\npacked(4)  mut  view  struct C {\n    z: u32\n}\n\nexport   align(8)   packed(4)   plain   view   struct D {\n    idx: u32\n}\n"
 	want := "mut view struct A {\n    x: int\n}\n\nexport linear mut view struct B {\n    y: int\n}\n\npacked(4) mut view struct C {\n    z: u32\n}\n\nexport align(8) packed(4) plain view struct D {\n    idx: u32\n}\n"
 	got, err := Source("t.mk", []byte(in))
@@ -548,6 +622,7 @@ func TestFormatMutViewStruct(t *testing.T) {
 }
 
 func TestFormatMultiMatchOrBindsAndGuards(t *testing.T) {
+	t.Parallel()
 	in := "F(a: E, b: E, var c: E): int {\n    match a , b {\n        .Move(dx)|.Jump(dx),.Int(y)  if  dx+y>0&&!false {\n            return dx\n        }\n        _ , _ if  -1 < 0 {\n            return 0\n        }\n        _,_ {\n            return 1\n        }\n    }\n    match a,\n    b {\n        .Move(dx),\n        .Wait if dx > 0 {\n            return dx\n        }\n        _, _ {\n            return 0\n        }\n    }\n}\n"
 	want := "F(a: E, b: E, var c: E): int {\n    match a, b {\n        .Move(dx) | .Jump(dx), .Int(y) if dx + y > 0 && !false {\n            return dx\n        }\n        _, _ if -1 < 0 {\n            return 0\n        }\n        _, _ {\n            return 1\n        }\n    }\n    match a,\n        b {\n        .Move(dx),\n            .Wait if dx > 0 {\n            return dx\n        }\n        _, _ {\n            return 0\n        }\n    }\n}\n"
 	got, err := Source("t.mk", []byte(in))

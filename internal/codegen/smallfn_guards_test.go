@@ -34,6 +34,7 @@ func emitCfg(t *testing.T, e *testEnv, u *Unit, p int, cfg Config) string {
 // another pack; its definition also carries noinline). Without
 // Config.Main, the same Main takes each mark.
 func TestWrappedMainKeptOut(t *testing.T) {
+	t.Parallel()
 	wrapped := Config{Target: types.X86_64Linux, Profile: types.Release, RootModule: "main", Main: types.ItemKey("main", "Run")}
 	plain := Config{Target: types.X86_64Linux, Profile: types.Release, RootModule: "main"}
 	for _, c := range []struct {
@@ -71,6 +72,7 @@ func TestWrappedMainKeptOut(t *testing.T) {
 // which stays unmarked although G's own clause is empty; Base's instance
 // is small. (An alwaysinline callee skips LLVM's feature check.)
 func TestSmallInheritedCPU(t *testing.T) {
+	t.Parallel()
 	e := newTestEnv()
 	g := e.fn("G", []types.TypeID{types.I64}, types.I64, 0)
 	ga := []types.GenericArg{types.TypeArg(types.I64)}
@@ -134,6 +136,7 @@ func sWithSmallCallee(e *testEnv, small types.ItemID, pad int) *fnb {
 // own operations plus two of Leaf's are soleCallOps, and not one operation
 // over.
 func TestSoleEffectCountsSmallCallees(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name string
 		over int
@@ -169,6 +172,7 @@ func TestSoleEffectCountsSmallCallees(t *testing.T) {
 // from std.crypto's Ct in another pack, stay unmarked; Big2, the same
 // shape called from a function outside std.crypto, is marked.
 func TestConstantTimeAcrossPacks(t *testing.T) {
+	t.Parallel()
 	e := newTestEnv()
 	ctBig, cb := soleLeaf(e, "CtBig", 200, false)
 	e.items.Get(ctBig).Key = types.ItemKey("std.crypto", "CtBig")
@@ -200,6 +204,7 @@ func TestConstantTimeAcrossPacks(t *testing.T) {
 // own pack repeats the definition's alwaysinline (callAttrs), and the
 // single-call rule adds no second one (soleCallAttr's attrs.Has check).
 func TestSmallCallRepeatsTheMarkOnce(t *testing.T) {
+	t.Parallel()
 	e := newTestEnv()
 	leaf, l := smallLeaf(e, "Leaf", 1)
 	f := soleCaller(e, "Caller", leaf, false, 0)
@@ -243,6 +248,7 @@ func pfLoopUnit(t *testing.T, e *testEnv, loop bool) *Unit {
 // now carries Advance's loop) and so must change pack 0's facts: the
 // per-call loops bit is the only fact that moves.
 func TestPackFactsCalleeLoop(t *testing.T) {
+	t.Parallel()
 	cfg := Config{Target: types.X86_64Windows, Profile: types.Release}
 	e0, e1 := newTestEnv(), newTestEnv()
 	u0, u1 := pfLoopUnit(t, e0, false), pfLoopUnit(t, e1, true)
@@ -307,6 +313,7 @@ func pfBodyLoopUnit(t *testing.T, e *testEnv, loop bool) *Unit {
 // gains a loop, but J is thin, so Y's loop now ends up in J, M carries it,
 // and Outer's loop loses its call mark of M: pack 0's facts must move.
 func TestPackFactsCalleeBodyLoop(t *testing.T) {
+	t.Parallel()
 	cfg := Config{Target: types.X86_64Windows, Profile: types.Release}
 	e0, e1 := newTestEnv(), newTestEnv()
 	u0, u1 := pfBodyLoopUnit(t, e0, false), pfBodyLoopUnit(t, e1, true)
@@ -339,6 +346,7 @@ func TestPackFactsCalleeBodyLoop(t *testing.T) {
 // a small function appended after the first emission is marked, not read
 // past the end of the first set.
 func TestSmallSetFollowsAppendedFuncs(t *testing.T) {
+	t.Parallel()
 	e := newTestEnv()
 	_, l := smallLeaf(e, "Leaf", 1)
 	u := unitOf(e, []*mir.Body{l.b})
@@ -363,6 +371,7 @@ func TestSmallSetFollowsAppendedFuncs(t *testing.T) {
 // (ctReach). Leaf's definition loses its mark, so pack 0's facts must move;
 // only the member's small bit does.
 func TestPackFactsMemberSmallBit(t *testing.T) {
+	t.Parallel()
 	cfg := Config{Target: types.X86_64Windows, Profile: types.Release}
 	unit := func(ct bool) (*testEnv, *Unit) {
 		e := newTestEnv()

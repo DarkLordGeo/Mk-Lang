@@ -148,6 +148,7 @@ func goX25519(t *testing.T, k, u []byte) (string, bool) {
 // TestSTDCRYPTO_X25519ModelMatchesRFC7748: crypto/ecdh gives RFC 7748's
 // values, so it can judge the Mk code.
 func TestSTDCRYPTO_X25519ModelMatchesRFC7748(t *testing.T) {
+	t.Parallel()
 	for i, v := range x25519Vectors {
 		if got, _ := goX25519(t, cryptoUnhex(t, v.k), cryptoUnhex(t, v.u)); got != v.want {
 			t.Errorf("RFC 7748 vector %d: crypto/ecdh %s, want %s", i+1, got, v.want)

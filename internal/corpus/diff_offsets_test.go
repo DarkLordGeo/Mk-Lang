@@ -384,6 +384,7 @@ func layoutNativeOffsets(t *testing.T, r *Runner, dir string, src []byte, rows [
 
 // layoutOffsetSource's numbering, planting and fit check, without a build.
 func TestLayoutOffsetSource(t *testing.T) {
+	t.Parallel()
 	rows := []LayoutRow{
 		{Name: "I8", Size: 1, Align: 1, Line: 1},
 		{Name: "Pair", Size: 16, Align: 8, Offsets: []int{0, 8}, Line: 2},

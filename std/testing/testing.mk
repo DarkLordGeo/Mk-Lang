@@ -157,6 +157,22 @@ Call(s: ?&System, f: ?fn([]u8), g: ?fn(sys: &System, data: []u8), data: []u8) {
     Panic("std.testing: a fuzz target with neither f nor g and s")
 }
 
+// CallReuse is Call reusing a caller-owned arena (reset after each call) so
+// Loop avoids allocating and freeing an arena on every mutation iteration.
+CallReuse(s: ?&System, ar: ?&Arena, f: ?fn([]u8), g: ?fn(sys: &System, data: []u8), data: []u8) {
+    if t := s {
+        if h := g {
+            if a := ar {
+                var c := *t
+                c.arena = a
+                h(&c, data)
+                return
+            }
+        }
+    }
+    Call(s, f, g, data)
+}
+
 /// Bench makes f the benchmark of the test block that calls it. f(n) does
 /// its work n times. Under `mk bench` it doubles n from 1 until one call
 /// takes at least 20 ms (n stops at 2^30), then times f(n) once per
@@ -490,6 +506,7 @@ Loop(a: &Arena, io: Io, b: []u8, s: ?&System, f: ?fn([]u8), g: ?fn(sys: &System,
     var r := Step(seed *% 0x9E3779B97F4A7C15 | 1)
     var count: i64 = 0
     _ = state.WriteAt(io, 0, frame[0..16]).Must()
+    var call_ar := if t := s { some(Arena.New(t.heap).Must()) } else { none }
     for iters == 0 || count < Trunc[i64](iters) {
         if budget > 0 && count % 256 == 0 && sys.Now() - start >= budget {
             break
@@ -518,7 +535,12 @@ Loop(a: &Arena, io: Io, b: []u8, s: ?&System, f: ?fn([]u8), g: ?fn(sys: &System,
         PutU64(mut frame[..], 8, Trunc[u64](n))
         _ = state.WriteAt(io, 0, frame[0..16 + n]).Must()
         rt.CoverCmpReset()
-        Call(s, f, g, frame[16..16 + n])
+        if ar := mut call_ar {
+            CallReuse(s, some(&*ar), f, g, frame[16..16 + n])
+            ar.Reset()
+        } else {
+            Call(s, f, g, frame[16..16 + n])
+        }
         cnt := rt.CoverCmpCount()
         for ci in 0..cnt {
             w := rt.CoverCmpWidthAt(ci)
@@ -555,6 +577,9 @@ Loop(a: &Arena, io: Io, b: []u8, s: ?&System, f: ?fn([]u8), g: ?fn(sys: &System,
                 pooled += 1
             }
         }
+    }
+    if ar := call_ar {
+        ar.Free()
     }
     rt.CoverCmpEnable(false)
     state.Close(io).Must()

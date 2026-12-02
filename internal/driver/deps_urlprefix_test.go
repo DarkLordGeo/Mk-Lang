@@ -13,6 +13,7 @@ import (
 )
 
 func TestDep_URLPrefixIndependentOfLocalName(t *testing.T) {
+	t.Parallel()
 	arch := tarGzOf(t, "", iniFiles())
 	srv, _ := archiveServer(t, map[string][]byte{"/ini.tar.gz": arch})
 	url := srv.URL + "/ini.tar.gz"

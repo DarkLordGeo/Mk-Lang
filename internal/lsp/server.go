@@ -107,6 +107,7 @@ type Server struct {
 	// stdCopy is the materialised std (stdfiles.go); stdList its files.
 	stdCopy, stdListDir string
 	stdList             []string
+	stdSeen             map[string]*source.File
 	// explained maps a code to its explain file's URI ("" for none).
 	explained map[string]string
 	// stdKinds are std's type kinds from `mk query kind` (semtok.go).
@@ -677,6 +678,7 @@ func (s *Server) document(m *message) {
 			return
 		}
 		if path, ok := uriPath(p.TextDocument.URI); ok {
+			invalidateStdIndex(path)
 			s.queueCheck(path)
 		}
 	case "textDocument/didClose":

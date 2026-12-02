@@ -31,6 +31,7 @@ import (
 // candidate; the candidate hits while it is absent and misses once a
 // file is there.
 func TestCObj_NegativeLookups(t *testing.T) {
+	t.Parallel()
 	st, err := cache.Open(t.TempDir(), cache.Options{})
 	if err != nil {
 		t.Fatal(err)
@@ -81,6 +82,7 @@ func TestCObj_NegativeLookups(t *testing.T) {
 // quoted include found beside its includer), so it is no negative and the
 // candidate hits; the absent path beside the source is one.
 func TestCObj_ExistingIsNoNegative(t *testing.T) {
+	t.Parallel()
 	st, err := cache.Open(t.TempDir(), cache.Options{})
 	if err != nil {
 		t.Fatal(err)
@@ -121,6 +123,7 @@ func TestCObj_ExistingIsNoNegative(t *testing.T) {
 // the candidate hits while it is a directory, then misses once a header
 // takes its place.
 func TestCObj_DirectoryIsNegative(t *testing.T) {
+	t.Parallel()
 	st, err := cache.Open(t.TempDir(), cache.Options{})
 	if err != nil {
 		t.Fatal(err)
@@ -257,6 +260,7 @@ func TestCImport_NestedIncludeDirsShadow(t *testing.T) {
 // it though a/inc, earlier on the path, has a y.h too; that a/inc/y.h is no
 // negative lookup, so a second check hits the translation.
 func TestCImport_SiblingIncludeHits(t *testing.T) {
+	t.Parallel()
 	tools := needTools(t)
 	files := cBin("sib", "#include \"x.h\"\nint k_fn(void);\n", "", cMain("", "        a := k.k_fn()\n", "{a} {c}", "a: a, c: k.DepMagic"))
 	files["pkg.mk"] = strings.Replace(files["pkg.mk"], "vendor: false)", `vendor: false, include_dirs: ["a/inc", "b/inc"])`, 1)

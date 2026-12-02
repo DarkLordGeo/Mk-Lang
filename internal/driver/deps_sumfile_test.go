@@ -19,13 +19,14 @@ import (
 // clean, and the file is left as it was; pkg.sum is read only for a Dep
 // with an archive hash in the manifest.
 func TestSum_FixUnrelatedSumUntouched(t *testing.T) {
+	t.Parallel()
 	const junk = "this is my personal checksum list\nfoo.txt 1234\n"
 	app := writeTree(t, map[string]string{
 		"pkg.mk":  depManifest("app"),
 		"a.mk":    "export A(): int {\n    return 1\n}\n",
 		"pkg.sum": junk,
 	})
-	s, err := NewSession(Config{Root: app, StdDir: fakeStd(t), CacheDir: t.TempDir()})
+	s, err := NewSession(Config{Root: app, StdDir: fakeStd(t)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,7 +45,7 @@ func TestSum_FixUnrelatedSumUntouched(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(app2, sumFile), []byte(junk), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	s2, err := NewSession(Config{Root: app2, StdDir: fakeStd(t), CacheDir: t.TempDir()})
+	s2, err := NewSession(Config{Root: app2, StdDir: fakeStd(t)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,11 +57,12 @@ func TestSum_FixUnrelatedSumUntouched(t *testing.T) {
 
 // mk fix --locked writes no pkg.sum; the hash stays, with a note.
 func TestSum_FixLockedWritesNoSum(t *testing.T) {
+	t.Parallel()
 	arch := tarGzOf(t, "", iniFiles())
 	srv, _ := archiveServer(t, map[string][]byte{"/ini.tar.gz": arch})
 	app := urlApp(t, srv.URL+"/ini.tar.gz", sha(arch))
 	before := readFile(t, filepath.Join(app, "pkg.mk"))
-	s, err := NewSession(Config{Root: app, StdDir: fakeStd(t), CacheDir: t.TempDir(), Locked: true})
+	s, err := NewSession(Config{Root: app, StdDir: fakeStd(t), Locked: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,6 +81,7 @@ func TestSum_FixLockedWritesNoSum(t *testing.T) {
 // One package bound under a deps name in one file and a test_deps
 // name in another: only the test_deps binding's uses are E0217.
 func TestE0217_PerImportBinding(t *testing.T) {
+	t.Parallel()
 	ws := writeTree(t, map[string]string{
 		"h/pkg.mk":   depManifest("h"),
 		"h/src/h.mk": "export H(): int {\n    return 1\n}\n",
@@ -95,6 +98,7 @@ func TestE0217_PerImportBinding(t *testing.T) {
 // A dependency's own test_deps are resolved and recorded, but the root never
 // grants them and never links them, mk test included.
 func TestTestDeps_DependencyTestDepNotGrantedNorLinked(t *testing.T) {
+	t.Parallel()
 	files := iniFiles()
 	files["pkg.mk"] = "const Package = pkg.Package(\n    name: \"ini\",\n    c_sources: [pkg.CSource(path: \"c/ini.c\", flags: [])],\n)\n"
 	files["c/ini.c"] = "int ini_c(void) { return 1; }\n"
@@ -112,7 +116,7 @@ func TestTestDeps_DependencyTestDepNotGrantedNorLinked(t *testing.T) {
 	})
 	app := filepath.Join(ws, "app")
 	for _, testing := range []bool{false, true} {
-		s, err := NewSession(Config{Root: app, StdDir: fakeStd(t), CacheDir: t.TempDir()})
+		s, err := NewSession(Config{Root: app, StdDir: fakeStd(t)})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -143,6 +147,7 @@ func TestTestDeps_DependencyTestDepNotGrantedNorLinked(t *testing.T) {
 // The fetch and offline messages never show a url's credentials
 // (redactDiags; the message is built by the fetcher from the whole url).
 func TestGrant_CredentialsRedactedInFetchMessages(t *testing.T) {
+	t.Parallel()
 	arch := tarGzOf(t, "", iniFiles())
 	srv, _ := archiveServer(t, map[string][]byte{"/ini.tar.gz": arch})
 	url := strings.Replace(srv.URL, "http://", "http://user:pw-SECRET@", 1) + "/ini.tar.gz?token=SECRET"

@@ -55,6 +55,7 @@ var stdPagesUnrendered = map[string]string{
 }
 
 func TestStdPages(t *testing.T) {
+	t.Parallel()
 	dir := *stdPagesDir
 	if dir == "" {
 		dir = filepath.Join("..", "..", "doc", "std")
@@ -79,7 +80,7 @@ func TestStdPages(t *testing.T) {
 		if !ok {
 			t.Fatalf("unknown target %s", target)
 		}
-		cfg := Config{Root: testPkg(t, map[string]string{"main.mk": "export Main() {\n}\n"}), CacheDir: t.TempDir(), Target: tg, BrowseStd: browse}
+		cfg := Config{Root: testPkg(t, map[string]string{"main.mk": "export Main() {\n}\n"}), Target: tg, BrowseStd: browse}
 		cfg.TestHooks.NoRunner = true
 		s, err := NewSession(cfg)
 		if err != nil {

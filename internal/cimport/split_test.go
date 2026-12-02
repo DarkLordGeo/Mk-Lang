@@ -19,6 +19,7 @@ import (
 // inside strings, other keys holding objects and arrays, and every chunk
 // boundary (a one-byte reader).
 func TestSplitInner(t *testing.T) {
+	t.Parallel()
 	tu := `{"id":"0x1","kind":"TranslationUnitDecl","loc":{},"range":{"begin":{"a":[1,{"b":2}]},"end":{}},` +
 		`"note":"inner [ { \" \\",` +
 		`"inner":[` +

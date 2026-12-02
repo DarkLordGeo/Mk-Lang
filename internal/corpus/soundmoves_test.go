@@ -198,6 +198,7 @@ func unitCodes(out driver.UnitOutcome) []string {
 // and a Rejected tagged run (seeds 0 to 15, which are also its k) reports
 // one of the code's violation kinds.
 func TestSoundMoves_Calibration(t *testing.T) {
+	t.Parallel()
 	s := soundSess(t)
 	for _, c := range moveCalib {
 		t.Run(c.code, func(t *testing.T) {
@@ -236,6 +237,7 @@ func TestSoundMoves_Calibration(t *testing.T) {
 // codes (E0401, E0405, E0406, E0409, E0507: 2 to 7 alone in 10,000) must
 // only appear in the default sample.
 func TestSoundMoves_Generated(t *testing.T) {
+	t.Parallel()
 	s := soundSess(t)
 	n := soundInt(t, "MK_SOUND_MOVES", 3000)
 	only, any := map[string]int{}, map[string]int{}
@@ -298,6 +300,7 @@ func TestSoundMoves_Generated(t *testing.T) {
 // ending past the return). A frame's loan stored in the global mutex
 // (E0605) is then a VDead on every seed; a static loan stays clean.
 func TestSound_GlobalsEnd(t *testing.T) {
+	t.Parallel()
 	s := soundSess(t)
 	prog := func(ref string) string {
 		return `const K0: i64 = 7
@@ -350,6 +353,7 @@ Run(var k: i64, io: Io): i64 {
 // every seed and FailAlloc (the onerr of a moved value is skipped), and so
 // does the host's own &Arena setup, which never fails.
 func TestSound_FailAlloc(t *testing.T) {
+	t.Parallel()
 	s := soundSess(t)
 	text := `H1(a: &Arena): OutOfMemory!i64 {
     var h: i64 = 0

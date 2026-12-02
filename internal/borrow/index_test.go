@@ -76,6 +76,7 @@ func eachState(c *checker, f func(st *state)) {
 }
 
 func TestHoldersIndexSuperset(t *testing.T) {
+	t.Parallel()
 	states := 0
 	ran := solvedCheckers(t, 400, func(c *checker) {
 		eachState(c, func(st *state) {
@@ -101,6 +102,7 @@ func TestHoldersIndexSuperset(t *testing.T) {
 }
 
 func TestPurgeEqualsFullScrub(t *testing.T) {
+	t.Parallel()
 	compared := 0
 	solvedCheckers(t, 400, func(c *checker) {
 		eachState(c, func(st *state) {

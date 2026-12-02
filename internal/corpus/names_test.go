@@ -226,6 +226,7 @@ func checkPlanted(t *testing.T, r *Result) {
 // AtomicInt, Gen, Type), which StdState.Missing cannot name yet, so those
 // FAILs say nothing about the units.
 func TestConformanceThroughNames(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	r, err := Run(Options{Conformance: true, Only: "tests/conformance/*/*", Driver: driver.Config{StdDir: standInStdNames(t, root)}})
 	if err != nil {

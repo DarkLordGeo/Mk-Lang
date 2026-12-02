@@ -18,6 +18,19 @@ import (
 	"os/exec"
 	"runtime"
 	"strings"
+	"sync"
+
+	"mk/internal/source"
+)
+
+type resourceDirKey struct {
+	id    source.Hash
+	clang string
+}
+
+var (
+	resourceDirMu    sync.Mutex
+	resourceDirCache = map[resourceDirKey]string{}
 )
 
 // RunClang runs clang with args in dir and returns its stdout and stderr.
@@ -68,9 +81,26 @@ func (t *Tools) StreamClang(ctx context.Context, args []string, dir string, read
 // freestanding headers, the only system headers a C import or a C source
 // sees without a sysroot.
 func (t *Tools) ResourceDir(ctx context.Context) (string, error) {
+	canCache := t != nil && t.Clang != "" && t.Version.Line != ""
+	var key resourceDirKey
+	if canCache {
+		key = resourceDirKey{id: t.Identity(), clang: t.Clang}
+		resourceDirMu.Lock()
+		cached, ok := resourceDirCache[key]
+		resourceDirMu.Unlock()
+		if ok {
+			return cached, nil
+		}
+	}
 	out, err := run(ctx, NameClang, t.Clang, []string{"-print-resource-dir"}, "")
 	if err != nil {
 		return "", err
 	}
-	return strings.TrimSpace(string(out)), nil
+	dir := strings.TrimSpace(string(out))
+	if canCache && dir != "" {
+		resourceDirMu.Lock()
+		resourceDirCache[key] = dir
+		resourceDirMu.Unlock()
+	}
+	return dir, nil
 }

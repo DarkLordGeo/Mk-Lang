@@ -21,6 +21,7 @@ import (
 // and both std-mem2 rows, which compare Fixed with Zig's standard
 // FixedBufferAllocator, are "idiomatic". A row named "std" fails it.
 func TestSTDMEM_BenchTables(t *testing.T) {
+	t.Parallel()
 	readme, err := os.ReadFile(filepath.Join("..", "tests", "bench", "README.md"))
 	if err != nil {
 		t.Fatal(err)

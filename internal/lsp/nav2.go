@@ -171,11 +171,14 @@ func (s *Server) implementation(p textDocumentPositionParams) (any, *rpcError) {
 		return locationsOrNil(out), nil
 	}
 	// The method of an interface: its declarations in the impls.
-	for _, h := range all(func(d decl) bool { return d.Kind == symInterface }) {
-		for _, m := range h.decl.Children {
-			if m.Name == c.name && m.NameStart == c.ct[c.i].Start && pathKey(h.f.path) == pathKey(c.f.path) {
-				for _, ih := range all(isImpl) {
-					if iface, _ := implParts(ih.decl.Name); iface == h.decl.Name {
+	for _, d := range c.f.decls {
+		if d.Kind != symInterface {
+			continue
+		}
+		for _, m := range d.Children {
+			if m.Name == c.name && m.NameStart == c.ct[c.i].Start {
+				for _, ih := range append(s.search(r, isImpl), s.searchStdImpls(d.Name)...) {
+					if iface, _ := implParts(ih.decl.Name); iface == d.Name {
 						for _, im := range ih.decl.Children {
 							if im.Name == c.name {
 								out = append(out, s.location(hit{f: ih.f, decl: im}))
@@ -192,7 +195,7 @@ func (s *Server) implementation(p textDocumentPositionParams) (any, *rpcError) {
 			}
 		}
 	}
-	for _, ih := range all(isImpl) {
+	for _, ih := range append(s.search(r, isImpl), s.searchStdImpls(c.name)...) {
 		iface, typ := implParts(ih.decl.Name)
 		if iface == c.name || typ == c.name {
 			out = append(out, s.location(ih))

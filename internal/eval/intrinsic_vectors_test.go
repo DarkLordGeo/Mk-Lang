@@ -317,6 +317,7 @@ test "MulWide, DivWide, AddCarry and SubBorrow, natively and in the evaluator" {
 }
 
 func TestNativeVectors(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join("..", "..", "std", "math", "tests_intrinsics_vec.mk")
 	want := mathVectors()
 	if *update {

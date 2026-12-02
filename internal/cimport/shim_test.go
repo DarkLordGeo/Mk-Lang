@@ -24,6 +24,7 @@ import (
 // in another case, does not count), renames only the kept inline
 // functions, and is "" when nothing is named.
 func TestCImport_KeptShim(t *testing.T) {
+	t.Parallel()
 	imports := []Import{{Name: "a", Headers: []string{"a.h"}, Defines: []string{"A_X"}}, {Name: "b", Headers: []string{"b.h"}}}
 	fs := []ShimFunc{
 		{Import: 0, Name: "a_in", Inline: true, Def: "#undef a_in\nint a_in(void) { return __mk_inline_a_in(); }\n"},
@@ -121,6 +122,7 @@ func cloneWantForTest(w Want) Want {
 // them would be) is a miss, never a shim of nothing; an entry with no
 // shim is a hit.
 func TestCImport_ShimCache(t *testing.T) {
+	t.Parallel()
 	st, err := cache.Open(t.TempDir(), cache.Options{})
 	if err != nil {
 		t.Fatal(err)

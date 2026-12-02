@@ -141,6 +141,7 @@ func rustPush(self []byte, part string) []byte {
 // examples and the Windows drive and root inputs, so a transcription error in it shows
 // here and not only as a disagreement with Path.Join.
 func TestSTDMISS_RustPushModel(t *testing.T) {
+	t.Parallel()
 	type tc struct{ self, part, want string }
 	cases := []tc{
 		{"/tmp", "/etc", "/etc"}, // Rust's doc example

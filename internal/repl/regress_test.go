@@ -22,6 +22,7 @@ import (
 // Main reports that module's E0201, and the session does not add its empty
 // Main to the root module, which declares its own (no E0206 of its making).
 func TestReplMainStubOnlyForOwnModule(t *testing.T) {
+	t.Parallel()
 	manifest := strings.Replace(testManifest, `bins: [pkg.Bin(name: "pk", root: ".", link_script: "", cpu: "", subsystem: "console")]`,
 		`bins: [pkg.Bin(name: "pk", root: ".", link_script: "", cpu: "", subsystem: "console"), pkg.Bin(name: "tool", root: "cmd/tool", link_script: "", cpu: "", subsystem: "console")]`, 1)
 	dir := writeTree(t, map[string]string{
@@ -46,6 +47,7 @@ func TestReplMainStubOnlyForOwnModule(t *testing.T) {
 // is named Holder.Size, so it joins the struct instead of replacing it, and a
 // second method of the same type does not replace the first.
 func TestReplGenericTypeMethod(t *testing.T) {
+	t.Parallel()
 	script := "struct Holder[T] {\n    v: T\n}\nHolder[T].Size(&self): int { return 1 }\nHolder[T].Two(&self): int { return 2 }\nHolder[int](v: 5).Size()\nHolder[int](v: 5).Two()\n"
 	out, errOut, code := pipeSession(t, standalone(t), script)
 	if code != 0 || strings.Contains(errOut, "<repl") {
@@ -67,6 +69,7 @@ func TestReplGenericTypeMethod(t *testing.T) {
 // scratch file's name and a line is printed as it is, and so is the sig
 // answer of a const holding one.
 func TestReplValuesNotRewritten(t *testing.T) {
+	t.Parallel()
 	script := "\"repl.mk:1\"\n\"see myrepl.mk:2:3\"\n\"x repl.mk:5:3 y\"\nconst S = \"repl.mk:7\"\n:query sig S\n"
 	out, errOut, code := pipeSession(t, standalone(t), script)
 	if code != 0 || strings.Contains(errOut, "<repl") {
@@ -81,6 +84,7 @@ func TestReplValuesNotRewritten(t *testing.T) {
 // TestReplRewriteBoundary: the rewriter takes the file's name only at a
 // word boundary and outside a "string".
 func TestReplRewriteBoundary(t *testing.T) {
+	t.Parallel()
 	lr := newLocRewriter("repl.mk", []origin{{}, {2, 1}})
 	in := "repl.mk:2:5: E0201 x\nmyrepl.mk:2:3 my-repl.mk:2 a.repl.mk:2\n  | \"repl.mk:2\" + repl.mk:2\n"
 	want := "<repl 2>:1:5: E0201 x\nmyrepl.mk:2:3 my-repl.mk:2 a.repl.mk:2\n  | \"repl.mk:2\" + <repl 2>:1\n"
@@ -93,6 +97,7 @@ func TestReplRewriteBoundary(t *testing.T) {
 // lines under its signature, with its body's { on a line of its own
 // is one entry and is kept.
 func TestReplSignatureContinuation(t *testing.T) {
+	t.Parallel()
 	script := "Div(a: int, b: int): int\n    requires b != 0\n{\n    return a / b\n}\nDiv(6, 3)\nHalf(a: int): int\n    requires a >= 0\n    ensures result <= a\n{\n    return a / 2\n}\nHalf(9)\n"
 	out, errOut, code := pipeSession(t, standalone(t), script)
 	if code != 0 || strings.Contains(errOut, "<repl") {
@@ -106,6 +111,7 @@ func TestReplSignatureContinuation(t *testing.T) {
 // would wait for input before its answer); a signature followed by a line
 // that does not continue it ends there, and that line starts the next entry.
 func TestReplReaderSignature(t *testing.T) {
+	t.Parallel()
 	in := "Div(a: int, b: int): int\n    requires b != 0\n{\n    return a / b\n}\n" +
 		"Log(x: int)\n    requires x > 0\n{\n}\n" +
 		"Pick(a: &Arena): str\n    from a\n{\n    return \"\"\n}\n" +
@@ -159,6 +165,7 @@ func TestReplReaderSignature(t *testing.T) {
 // session refuses to start on top of it (status 2), leaving it in place; a
 // file of the user's that only shares the prefix is no scratch file.
 func TestReplStaleScratchRefused(t *testing.T) {
+	t.Parallel()
 	stale := scratchHeader + "\nconst MkRepl3 =\nnope + 1\n"
 	dir := writeTree(t, map[string]string{
 		"pkg.mk":            testManifest,
@@ -186,6 +193,7 @@ func TestReplStaleScratchRefused(t *testing.T) {
 // arrives as SIGTERM) closes the session like Ctrl+C: the scratch file is
 // gone and the status is 128 plus the signal's number.
 func TestReplTerminateClosesSession(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		sig  os.Signal
 		want int
@@ -228,6 +236,7 @@ func TestReplTerminateClosesSession(t *testing.T) {
 // redefined to loop forever, Big still reads 1000 (evaluating it again would
 // be E0902), and :decls still shows the const as typed.
 func TestReplConstNotEvaluatedAgain(t *testing.T) {
+	t.Parallel()
 	s, err := New(standalone(t))
 	if err != nil {
 		t.Fatal(err)
@@ -275,6 +284,7 @@ func TestReplConstNotEvaluatedAgain(t *testing.T) {
 // kept, not listed by :decls, not numbered; a comment before an entry
 // belongs to it.
 func TestReplCommentOnlyEntry(t *testing.T) {
+	t.Parallel()
 	out, errOut, code := pipeSession(t, standalone(t), "// note\n:decls\n1 + 1\n// before\nnope\n// last\n")
 	if code != 0 {
 		t.Fatalf("status %d", code)

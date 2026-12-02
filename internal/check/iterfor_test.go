@@ -19,6 +19,7 @@ const iterForSrc = "struct Count {\n\tn: int\n}\nCount.Next(mut self): ?int {\n\
 	"struct Peek {\n\tn: int\n}\nPeek.Next(&self): ?(a: int, b: int) {\n\treturn none\n}\n"
 
 func TestIterElem(t *testing.T) {
+	t.Parallel()
 	runBodyCases(t, []bodyCase{
 		{"mut self", iterForSrc + "F(): int {\n\tvar s := 0\n\tfor x in Count(n: 3) {\n\t\ts += x\n\t}\n\treturn s\n}\n", ""},
 		{"shared self and pattern", iterForSrc + "F(): int {\n\tvar s := 0\n\tfor (a, b) in Peek(n: 1) {\n\t\ts += a + b\n\t}\n\treturn s\n}\n", ""},
@@ -33,6 +34,7 @@ func TestIterElem(t *testing.T) {
 // iterates as a Slice[T]: the index form is allowed, x is the
 // element type, and no Next call is recorded on the source.
 func TestSliceWins(t *testing.T) {
+	t.Parallel()
 	const both = "struct Buf {\n\tb: []int\n}\n\nimpl Slice[int] for Buf {\n}\n\nBuf.Next(mut self): ?str {\n\treturn none\n}\n\n"
 	const loop = both + "F(s: &Buf): int {\n\tvar n := 0\n\tfor i, x in s {\n\t\tn += i + x\n\t}\n\treturn n\n}\n"
 	runBodyCases(t, []bodyCase{
@@ -64,6 +66,7 @@ func TestSliceWins(t *testing.T) {
 }
 
 func TestRefusals(t *testing.T) {
+	t.Parallel()
 	runBodyCases(t, []bodyCase{
 		{"no Next", "struct Bag {\n\tn: int\n}\nF(b: Bag) {\n\tfor x in b {\n\t\t_ = x\n\t}\n}\n", "E0301@5:11"},
 		{"index form", iterForSrc + "F() {\n\tfor i, x in Count(n: 3) {\n\t\t_ = i\n\t\t_ = x\n\t}\n}\n", "E0101@18:6"},
@@ -73,6 +76,7 @@ func TestRefusals(t *testing.T) {
 }
 
 func TestParamIterator(t *testing.T) {
+	t.Parallel()
 	runBodyCases(t, []bodyCase{
 		{"bound", "interface Iter {\n\tNext(mut self): ?int\n}\nSum[I: Iter](it: I): int {\n\tvar s := 0\n\tfor x in it {\n\t\ts += x\n\t}\n\treturn s\n}\n", ""},
 	})
@@ -81,6 +85,7 @@ func TestParamIterator(t *testing.T) {
 // TestIndexFormIsTypesPhase: the E0101 of `for i, x in it` is check's,
 // in the types group, so it hides no other type error.
 func TestIndexFormIsTypesPhase(t *testing.T) {
+	t.Parallel()
 	src := iterForSrc + "F() {\n\tfor i, x in Count(n: 3) {\n\t\t_ = i\n\t\t_ = x\n\t}\n}\nG(): int {\n\treturn \"s\"\n}\n"
 	runBodyCases(t, []bodyCase{{"with another error", src, "E0101@18:6 E0301@24:9"}})
 	w := newWorld(t, true)
@@ -103,6 +108,7 @@ func TestIndexFormIsTypesPhase(t *testing.T) {
 // `it.Next()` would, so a Next with a cpu clause the context lacks is E1101
 // outside unsafe, exactly as the explicit call is.
 func TestNextCallSiteRules(t *testing.T) {
+	t.Parallel()
 	const wide = "struct W {\n\tn: int\n}\n\nW.Next(mut self): ?int cpu \"avx2\" {\n\treturn none\n}\n\n"
 	runBodyCases(t, []bodyCase{
 		{"loop", wide + "F() {\n\tfor x in W(n: 1) {\n\t\t_ = x\n\t}\n}\n", "E1101@10:11"},
@@ -130,6 +136,7 @@ func TestNextCallSiteRules(t *testing.T) {
 // usable Next records the member list read of a miss on that type, so a
 // dependency that adds Next re-checks the loop in a warm build.
 func TestIterMissReadsMembers(t *testing.T) {
+	t.Parallel()
 	const lib = "export struct Bag {\n\texport n: int\n}\n\nexport struct Odd {\n\texport Next: int\n}\n\n" +
 		"export struct Stat {\n\texport n: int\n}\n\nexport Stat.Next(): ?int {\n\treturn none\n}\n"
 	for _, tc := range []struct{ name, typ, key string }{

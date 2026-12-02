@@ -44,6 +44,7 @@ export Main(sys: &System) {
 // inferred `[3]int` or `[]u8` local offers Slice's Len, and `fs.` offers the
 // module's functions and types but no struct field.
 func TestLSPCompletionMembersStayInModule(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "main.mk")
 	must(t, writeFile(path, memberModuleFixture))

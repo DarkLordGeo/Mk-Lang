@@ -30,6 +30,7 @@ func libManifest() string { return manifest(nil) }
 // exported function, a imports g and has the gen line, b imports a and calls
 // a.Helper(). mk check is clean, with no E0201 in b.
 func TestGenExportUsedByImporter(t *testing.T) {
+	t.Parallel()
 	dir := writeTree(t, map[string]string{
 		"pkg.mk": libManifest(),
 		"g/g.mk": "export Make(g: mut Gen) {\n    g.Emit(quote {\n        export Helper(): int {\n            return 1\n        }\n    })\n}\n",
@@ -45,6 +46,7 @@ func TestGenExportUsedByImporter(t *testing.T) {
 // warm check equals the cold one, and the module with gen output is stored
 // and hits with its generated file (GenRef, genref.go).
 func TestGenDeriveEqChecks(t *testing.T) {
+	t.Parallel()
 	dir := writeTree(t, map[string]string{
 		"pkg.mk":   libManifest(),
 		"lib/l.mk": "import std.derive\n\nexport struct User {\n    export name: str\n    export age: int\n}\n\ngen derive.Eq(User)\n",
@@ -70,6 +72,7 @@ func TestGenDeriveEqChecks(t *testing.T) {
 // impl give one E0704 at the second gen line, not an E0905, citing the
 // first gen line and the first impl's place in the output.
 func TestE0704_GeneratedImplAtGenLine(t *testing.T) {
+	t.Parallel()
 	dir := writeTree(t, map[string]string{
 		"pkg.mk":   libManifest(),
 		"lib/l.mk": "import std.derive\n\nexport struct User {\n    export name: str\n}\n\ngen derive.Eq(User)\n\ngen derive.Eq(User)\n",
@@ -97,6 +100,7 @@ func TestE0704_GeneratedImplAtGenLine(t *testing.T) {
 // TestGenCodes: the gen conformance units' verdicts (tests/conformance/codes
 // E0903, E0905, E0906), as packages.
 func TestGenCodes(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name, gens, app string
 		want            string
@@ -125,6 +129,7 @@ func TestGenCodes(t *testing.T) {
 // linked, nor is a label, which no gen line declares. With the module cache
 // on, the warm report equals the cold one.
 func TestGenFailRootOfUnknownNames(t *testing.T) {
+	t.Parallel()
 	const gn = "export Make(g: mut Gen) {\n    g.Fail(\"planted\")\n    made := g.Ident(\"Made\")\n" +
 		"    g.Emit(quote {\n        export const $made: int = 1\n    })\n}\n\n" +
 		"export Use(g: mut Gen) {\n    g.Emit(quote {\n        export UseMade(): int {\n            return Made + 1\n        }\n    })\n}\n"
@@ -199,6 +204,7 @@ func TestGenFailRootOfUnknownNames(t *testing.T) {
 // be fixed; a poisoned line with no failed module keeps the old note with
 // no root. With the module cache on, the warm report equals the cold one.
 func TestGenPoisonRootOfUnknownNames(t *testing.T) {
+	t.Parallel()
 	const emit = "    made := g.Ident(\"Made\")\n    g.Emit(quote {\n        export const $made: int = 1\n    })\n}\n"
 	const use = "export UseMade(): int {\n    return Made + 1\n}\n"
 	// reflect reads its argument's method results: a run that meets one
@@ -355,6 +361,7 @@ func TestGenPoisonRootOfUnknownNames(t *testing.T) {
 // E0207s of their own. With the module cache on, the warm report equals the
 // cold one.
 func TestGenRootOfPatternNames(t *testing.T) {
+	t.Parallel()
 	const emit = "    made := g.Ident(\"Made\")\n    g.Emit(quote {\n        export const $made: int = 1\n    })\n}\n"
 	const pick = "export Pick(x: int): int {\n    return match x {\n        Made { 1 }\n        _ { 0 }\n    }\n}\n"
 	const twice = "export F(): int {\n    return 1\n}\n\nF(): int {\n    return 2\n}\n"
@@ -418,6 +425,7 @@ func TestGenRootOfPatternNames(t *testing.T) {
 // module is E0908 at the line, the stage rule's, never an E0301 that calls
 // the function not a function (its declaration is not built in stage 4).
 func TestGenGeneratorOfSameModule(t *testing.T) {
+	t.Parallel()
 	files := map[string]string{"pkg.mk": libManifest(), "out/gn.mk": "export Make(g: mut Gen) {\n    _ = g\n}\n",
 		"out/out.mk": "gen Make()\n"}
 	cold := frontCheck(t, Config{Root: writeTree(t, files), CacheDir: t.TempDir()})
@@ -430,6 +438,7 @@ func TestGenGeneratorOfSameModule(t *testing.T) {
 // TestDeriveEqShape checks, through the driver and the real std
 // generator. The golden's header names its test module main; this one is lib.
 func TestGenDeriveEqGolden(t *testing.T) {
+	t.Parallel()
 	dir := writeTree(t, map[string]string{
 		"pkg.mk":   libManifest(),
 		"lib/l.mk": "import std.derive\n\nexport struct User {\n    export name: str\n    export age: int\n}\n\ngen derive.Eq(User)\n",
@@ -459,6 +468,7 @@ func TestGenDeriveEqGolden(t *testing.T) {
 // bool parameter instead of failing with E0301. The two lines
 // emit different functions, and the importer uses both.
 func TestGenBoolArgument(t *testing.T) {
+	t.Parallel()
 	dir := writeTree(t, map[string]string{
 		"pkg.mk": libManifest(),
 		"g/g.mk": "export Pick(g: mut Gen, on: bool) {\n    if on {\n        g.Emit(quote {\n            export On(): int {\n                return 1\n            }\n        })\n    } else {\n        g.Emit(quote {\n            export Off(): int {\n                return 0\n            }\n        })\n    }\n}\n",
@@ -473,6 +483,7 @@ func TestGenBoolArgument(t *testing.T) {
 // E0905 at the gen line, phase flow, with the E0501 as its inner (genWrap
 // over fdiags).
 func TestGenFlowDiagWrapped(t *testing.T) {
+	t.Parallel()
 	dir := writeTree(t, map[string]string{
 		"pkg.mk": libManifest(),
 		"g/g.mk": "export Bad(g: mut Gen) {\n    g.Emit(quote {\n        export Twice() {\n            var n := 1\n            a := mut n\n            b := mut n\n            *a += 1\n            *b += 1\n        }\n    })\n}\n",

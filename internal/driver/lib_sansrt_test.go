@@ -104,6 +104,7 @@ func buildWithOpts(t *testing.T, root string, target types.Target, prof types.Pr
 }
 
 func TestLibSansRuntime_ManifestValidation(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		kind string
@@ -129,6 +130,7 @@ func TestLibSansRuntime_ManifestValidation(t *testing.T) {
 }
 
 func TestLibSansRuntime_TaskUsesRejected(t *testing.T) {
+	t.Parallel()
 	sources := []struct {
 		name string
 		src  string
@@ -190,6 +192,7 @@ export extern CheckTask(): i32 {
 }
 
 func TestLibSansRuntime_ArtifactsAndSymbols(t *testing.T) {
+	t.Parallel()
 	forbidden := []string{
 		"_start",
 		"mk_start",
@@ -436,6 +439,7 @@ func TestLibSansRuntime_ClangHostEndToEnd(t *testing.T) {
 }
 
 func TestLibSansRuntime_PrekeyStdObjAndVerify(t *testing.T) {
+	t.Parallel()
 	tools := needTools(t)
 	_ = tools
 	srcA := `import std.math

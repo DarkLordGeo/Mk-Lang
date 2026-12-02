@@ -84,6 +84,7 @@ func wantSkipped(t *testing.T, what string, r RunResult, want string) {
 }
 
 func TestSound_RunUnitPlainAndTagged(t *testing.T) {
+	t.Parallel()
 	c := soundSession(t)
 	if o := soundCheck(t, c, "sound/plain", soundBlock); len(o.Report.Diags) != 0 {
 		t.Fatalf("diagnostics: %s", o.Report.Text(o.Sources))
@@ -134,6 +135,7 @@ func TestSound_RunUnitPlainAndTagged(t *testing.T) {
 }
 
 func TestSound_RunUnitSkipped(t *testing.T) {
+	t.Parallel()
 	c := soundSession(t)
 	if o := soundCheck(t, c, "sound/a", soundBlock); len(o.Report.Diags) != 0 {
 		t.Fatalf("diagnostics: %s", o.Report.Text(o.Sources))
@@ -190,6 +192,7 @@ func TestSound_RunUnitSkipped(t *testing.T) {
 // either completes or finds the removed loan, and is never Skipped
 // "rejected". The plain evaluator still sees the body poisoned.
 func TestSound_RunUnitRejected(t *testing.T) {
+	t.Parallel()
 	c := soundSession(t)
 	soundCheck(t, c, "sound/frozen", soundFrozen)
 	r := c.RunUnit(RunSpec{Unit: "sound/frozen", Fn: "Run", Args: []uint64{1}, Tag: &TagOptions{Rejected: true}})
@@ -217,6 +220,7 @@ func TestSound_RunUnitRejected(t *testing.T) {
 }
 
 func TestSound_Forget(t *testing.T) {
+	t.Parallel()
 	c := soundSession(t)
 	for _, n := range []string{"sound/f#1", "sound/f#2"} {
 		if o := c.CheckUnit(UnitInput{Name: n, Files: []UnitFile{
@@ -247,6 +251,7 @@ func TestSound_Forget(t *testing.T) {
 }
 
 func TestSound_OfUnits(t *testing.T) {
+	t.Parallel()
 	set := map[string]bool{"doc/reference.md#17": true, "u": true}
 	for path, want := range map[string]bool{
 		"doc/reference.md#17":                true,
@@ -266,6 +271,7 @@ func TestSound_OfUnits(t *testing.T) {
 }
 
 func TestSound_ConstBits(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		b    []byte
 		want uint64
@@ -280,6 +286,7 @@ func TestSound_ConstBits(t *testing.T) {
 // flow-clean, Through is before flow and every run is "not lowered" (a
 // rejected body would be stored ready); once it is, the unit runs.
 func TestSound_EmbeddedStd(t *testing.T) {
+	t.Parallel()
 	c, err := NewCorpusSession(Config{})
 	if err != nil {
 		t.Fatal(err)

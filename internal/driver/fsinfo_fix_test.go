@@ -91,7 +91,7 @@ const fsInfoMainFixed = `    if i.kind == fs.Kind.Dir {
 
 func fsInfoFix(t *testing.T, std, dir string) *FixResult {
 	t.Helper()
-	s, err := NewSession(Config{Root: dir, StdDir: std, CacheDir: t.TempDir()})
+	s, err := NewSession(Config{Root: dir, StdDir: std})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,6 +115,7 @@ func readFile(t *testing.T, p string) string {
 // every read, the util module gains its import, the package then checks
 // clean, and a second mk fix changes nothing.
 func TestFsInfoFixRound(t *testing.T) {
+	t.Parallel()
 	for _, old := range []bool{true, false} {
 		name := "fields removed"
 		if old {
@@ -167,6 +168,7 @@ func TestFsInfoFixRound(t *testing.T) {
 // still rewritten and the fix stops clean (a rewrite of the write did not
 // check, which dropped the file's whole candidate).
 func TestFsInfoFixLeavesWrites(t *testing.T) {
+	t.Parallel()
 	std := fsInfoStd(t, true)
 	dir := testPkg(t, map[string]string{"pkg.mk": depManifest("app"), "src/main.mk": `import std.fs
 

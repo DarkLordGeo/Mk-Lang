@@ -104,6 +104,7 @@ func acceptedSet(c SoundCompiler, base uint64, n, workers int) ([]byte, int, int
 // MK_SOUND_SECONDS (default 900); class P, the accepted set of the fixed
 // sample. It prints one line "MUTANT-RESULT <json>".
 func TestSound_MutantChild(t *testing.T) {
+	t.Parallel()
 	id := os.Getenv("MK_SOUND_MUTANT")
 	if id == "" {
 		t.Skip("MK_SOUND_MUTANT not set (the child of TestSound_Mutants)")
@@ -261,6 +262,7 @@ func buildMutantChild(root, overlay, bin string) error {
 // binaries are then run by TestSound_Mutants with MK_SOUND_MUTANT_PREBUILT=1,
 // so another edit in the middle of the run cannot break a build.
 func TestSound_MutantBuild(t *testing.T) {
+	t.Parallel()
 	soundLong(t)
 	root := repoRoot(t)
 	work := filepath.Join(os.TempDir(), "mk-mutants")

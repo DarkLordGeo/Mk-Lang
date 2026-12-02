@@ -38,6 +38,7 @@ func suiteRow(t *testing.T, w *world, name string) row {
 // the stack once five INTEGER registers are taken. The same InP at offset 4
 // (OutP4) stays INTEGER. Win64 and AAPCS64 have no unaligned rule.
 func TestABINestedPackedIsMemory(t *testing.T) {
+	t.Parallel()
 	w := loadSuite(t)
 	sysv := types.X86_64Linux
 	for _, name := range []string{"OutP", "OutA", "OutPP", "OptInP"} {
@@ -73,6 +74,7 @@ func TestABINestedPackedIsMemory(t *testing.T) {
 // declaration of extern fn printf(fmt: *u8, ...), or the call printf("hi")),
 // on every target, and the fixed parameters lower as in a non-variadic one.
 func TestABIVariadicWithoutArguments(t *testing.T) {
+	t.Parallel()
 	w := newWorld()
 	fmtPtr := w.tt.RawPtr(types.U8)
 	for _, target := range abiTargets() {
@@ -130,6 +132,7 @@ func probeHash(b []byte) string {
 // from the probe they name, and a probe edited without rerunning it is
 // caught.
 func TestABIProbeHashMatches(t *testing.T) {
+	t.Parallel()
 	for _, target := range abiTargets() {
 		t.Run(target.Name, func(t *testing.T) {
 			o, err := readOracle(oraclePath(target))

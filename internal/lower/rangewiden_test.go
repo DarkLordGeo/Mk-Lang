@@ -156,6 +156,7 @@ func pcNestSeeds(n int) [][]byte {
 // the pass off, and the pass proves a site the old widening
 // left checked in many of them.
 func TestPC_NestAgrees(t *testing.T) {
+	t.Parallel()
 	built, gainers, panics := 0, 0, 0
 	for i, data := range pcNestSeeds(300) {
 		src := genNestProg(data)
@@ -197,6 +198,7 @@ func TestPC_NestAgrees(t *testing.T) {
 // proved under the old widening; the count of bodies that prove more is
 // logged.
 func TestPC_WidenNoLoss(t *testing.T) {
+	t.Parallel()
 	type prog struct {
 		name, src string
 		bin       bool
@@ -250,6 +252,7 @@ func TestPC_WidenNoLoss(t *testing.T) {
 // into its loops: every + of the counters is proved and the * stays
 // checked; under the old widening none was.
 func TestPC_NestedSums(t *testing.T) {
+	t.Parallel()
 	src := "F(v: []f64): int {\n\tn := v.Len()\n\tvar r := 0\n\tfor i in 0..n {\n\t\tfor j in 0..n {\n\t\t\tr = r +% ((i + j) * (i + j + 1) / 2 + i + 1)\n\t\t}\n\t}\n\treturn r\n}\n"
 	for _, c := range []struct {
 		mut  rangeMut

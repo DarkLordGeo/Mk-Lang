@@ -10,6 +10,7 @@
 package check
 
 import (
+	"bytes"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -22,14 +23,15 @@ import (
 )
 
 var overlay struct {
-	once     sync.Once
-	exe, std string
-	err      string
+	once            sync.Once
+	exe, std, cache string
+	err             string
 }
 
 // overlayMk builds mk once and makes the std overlay once; it returns the
-// mk executable and the overlay's std directory. MK_TEST_EXE names another
-// mk to use.
+// mk executable and the overlay's std directory (empty when the freshly built
+// mk's embedded std already matches testdata/simd/vec.mk). MK_TEST_EXE names
+// another mk to use.
 func overlayMk(t *testing.T) (string, string) {
 	t.Helper()
 	overlay.once.Do(func() {
@@ -39,7 +41,9 @@ func overlayMk(t *testing.T) (string, string) {
 			overlay.err = err.Error()
 			return
 		}
-		overlay.exe = os.Getenv("MK_TEST_EXE")
+		overlay.cache = filepath.Join(dir, "cache")
+		external := os.Getenv("MK_TEST_EXE")
+		overlay.exe = external
 		if overlay.exe == "" {
 			goTool := filepath.Join(runtime.GOROOT(), "bin", "go")
 			if runtime.GOOS == "windows" {
@@ -58,6 +62,18 @@ func overlayMk(t *testing.T) (string, string) {
 			cmd.Dir = filepath.Join("..", "..")
 			if out, err := cmd.CombinedOutput(); err != nil {
 				overlay.err = "go build ./cmd/mk: " + err.Error() + "\n" + string(out)
+				return
+			}
+		}
+		vec, err := os.ReadFile(filepath.Join("testdata", "simd", "vec.mk"))
+		if err != nil {
+			overlay.err = "std overlay: " + err.Error()
+			return
+		}
+		if external == "" {
+			if live, lerr := os.ReadFile(filepath.Join("..", "..", "std", "simd", "vec.mk")); lerr == nil && bytes.Equal(vec, live) {
+				// Embedded std in the freshly built mk is byte-identical.
+				overlay.std = ""
 				return
 			}
 		}
@@ -82,11 +98,8 @@ func overlayMk(t *testing.T) (string, string) {
 			return os.WriteFile(dst, b, 0o644)
 		})
 		if err == nil {
-			var vec []byte
-			if vec, err = os.ReadFile(filepath.Join("testdata", "simd", "vec.mk")); err == nil {
-				if err = os.MkdirAll(filepath.Join(overlay.std, "simd"), 0o755); err == nil {
-					err = os.WriteFile(filepath.Join(overlay.std, "simd", "vec.mk"), vec, 0o644)
-				}
+			if err = os.MkdirAll(filepath.Join(overlay.std, "simd"), 0o755); err == nil {
+				err = os.WriteFile(filepath.Join(overlay.std, "simd", "vec.mk"), vec, 0o644)
 			}
 		}
 		if err != nil {
@@ -110,7 +123,14 @@ func mkOverlay(t *testing.T, src string, args ...string) (string, int) {
 	}
 	cmd := exec.Command(exe, append(args, "main.mk")...)
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "MK_STD="+std, "MK_CACHE="+filepath.Join(dir, ".mk-cache"))
+	env := os.Environ()
+	if std != "" {
+		env = append(env, "MK_STD="+std)
+	}
+	if os.Getenv("MK_CACHE") == "" {
+		env = append(env, "MK_CACHE="+overlay.cache)
+	}
+	cmd.Env = env
 	out, err := cmd.CombinedOutput()
 	code := 0
 	if ee, ok := err.(*exec.ExitError); ok {

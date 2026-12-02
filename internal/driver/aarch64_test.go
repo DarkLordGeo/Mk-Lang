@@ -44,7 +44,7 @@ func TestAArch64NotBuilt(t *testing.T) {
 	}
 	for _, tg := range []types.Target{types.Aarch64Nutshell} {
 		t.Run(tg.Name, func(t *testing.T) {
-			s, err := NewSession(Config{Root: file, Target: tg, CacheDir: t.TempDir()})
+			s, err := NewSession(Config{Root: file, Target: tg, LazyStd: true})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -163,7 +163,7 @@ func TestBuildRunTestVerified(t *testing.T) {
 		}
 	}
 	session := func() *Session {
-		s, err := NewSession(Config{Root: file, CacheDir: t.TempDir()})
+		s, err := NewSession(Config{Root: file})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -193,6 +193,7 @@ func TestBuildRunTestVerified(t *testing.T) {
 // aarch64's base version GLIBC_2.17, entered at mk_libc_start, and
 // exporting nothing. The ARM runner runs such bins (TestFFI_*).
 func TestAArch64LibcMode(t *testing.T) {
+	t.Parallel()
 	root := writeTree(t, map[string]string{
 		"pkg.mk":      ffiManifest([]string{linkLit("libc.so.6", "dynamic", "", types.Aarch64Linux.Name)}),
 		"app/main.mk": "import std.dl\n\nexport Main(sys: &System): WriteError!void {\n    lib := dl.Open(sys.io, \"libm.so.6\", dl.Search.System) else e {\n        try sys.Print(\"{e}\\n\", (e))\n        return\n    }\n    lib.Close(sys.io)\n    try sys.Print(\"open ok\\n\")\n}\n",
@@ -240,6 +241,7 @@ func TestAArch64LibcMode(t *testing.T) {
 // _start; the static library is a GNU archive of EM_AARCH64 objects. A
 // library in system-libc mode stays refused (E0202 reason not-built).
 func TestAArch64Library(t *testing.T) {
+	t.Parallel()
 	so := buildLib(t, libPackage(t, "dynamic"), types.Aarch64Linux, types.Dev, t.TempDir())
 	f, err := elf.Open(so)
 	if err != nil {
@@ -291,7 +293,7 @@ func TestAArch64Library(t *testing.T) {
 			"links": `[pkg.Link(name: "libc.so.6", kind: "dynamic", path: "", target: "aarch64-linux")]`}),
 		"lib.mk": libSource,
 	})
-	s, err := NewSession(Config{Root: root, Target: types.Aarch64Linux, Profile: types.Dev, Tools: needTools(t), CacheDir: t.TempDir()})
+	s, err := NewSession(Config{Root: root, Target: types.Aarch64Linux, Profile: types.Dev, Tools: needTools(t)})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -46,6 +46,7 @@ func count(ll, re string) int {
 // pack 1's R1 and R2 each read it, R2 twice. Pack 1 declares G once and
 // pack 0 defines it once (never "@mk.std.rt.Panics already defined").
 func TestVarGlobalDeclaredOnce(t *testing.T) {
+	t.Parallel()
 	for _, target := range []types.Target{types.X86_64Windows, types.X86_64Linux} {
 		for _, prof := range []types.Profile{types.Dev, types.Release} {
 			t.Run(target.Name+"/"+prof.String(), func(t *testing.T) {
@@ -112,6 +113,7 @@ func hookUnit(e *testEnv, hookPack int) *Unit {
 // "Declare: symbol @mk.std.rt.PanicAt already defined"); in
 // another pack the checks and a direct MIR call share one declaration.
 func TestHookInDefiningPack(t *testing.T) {
+	t.Parallel()
 	for _, target := range []types.Target{types.X86_64Windows, types.X86_64Linux} {
 		for _, prof := range []types.Profile{types.Dev, types.Release} {
 			t.Run(target.Name+"/"+prof.String(), func(t *testing.T) {

@@ -15,6 +15,7 @@ import (
 // TestDlRecipeLowers: the recipe, whatever its verdict line says today,
 // is built by the harness, accepted by check and lowered with no ICE.
 func TestDlRecipeLowers(t *testing.T) {
+	t.Parallel()
 	const marker = "lib.Symbol("
 	keys, texts := docBlocks(t)
 	core, pre := corpusPrelude(t), testPrelude(t)

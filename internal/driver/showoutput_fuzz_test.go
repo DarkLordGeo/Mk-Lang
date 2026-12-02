@@ -19,6 +19,9 @@ import (
 )
 
 func TestShowOutputFuzzSys(t *testing.T) {
+	if !linuxRun() {
+		t.Parallel()
+	}
 	root := testPkg(t, map[string]string{"main.mk": fuzzSysSource})
 	writeFiles(t, root, map[string]string{
 		"testdata/fuzz/echo/a": "abc",

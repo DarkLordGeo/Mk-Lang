@@ -20,6 +20,7 @@ import (
 // lines, sorted by key whatever order the workers finished in; without
 // --timings nothing is recorded, and the report is the same either way.
 func TestTimingsSlowFunctions(t *testing.T) {
+	t.Parallel()
 	dir := writeTree(t, map[string]string{"t.mk": "B(): int {\n    return 2\n}\n\nA(): int {\n    return B()\n}\n"})
 	file := filepath.Join(dir, "t.mk")
 	var buf bytes.Buffer

@@ -46,6 +46,7 @@ func wsMaskBody(t *testing.T, path string) string {
 }
 
 func TestStdWs_BenchMaskIsTheLibrarys(t *testing.T) {
+	t.Parallel()
 	lib := wsMaskBody(t, filepath.Join("websocket", "frame.mk"))
 	row := wsMaskBody(t, filepath.Join("..", "tests", "bench-lanes", "std-ws", "mask", "mk", "mask.mk"))
 	if lib != row {
@@ -127,6 +128,7 @@ var wsTuning = regexp.MustCompile(`get_unchecked|-ffast-math|@setRuntimeSafety|@
 // list). ws-frames is a same-algorithm row whose columns use no vector
 // layer.
 func TestStdWs_BenchRowsMeetTheirTable(t *testing.T) {
+	t.Parallel()
 	mask, mt := wsLoadRow(t, "mask")
 	if mask.Table != "simd" || len(mask.Variants) != 3 {
 		t.Errorf("ws-mask: table %q with %d variants, want simd with l1v2, l3v2 and dramv2", mask.Table, len(mask.Variants))

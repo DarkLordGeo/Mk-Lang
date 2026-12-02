@@ -123,6 +123,7 @@ func carryTestWant(op string, x, y, c uint64) (uint64, uint64) {
 }
 
 func TestCarryNative(t *testing.T) {
+	t.Parallel()
 	target := types.X86_64Windows
 	for _, prof := range []struct {
 		name string
@@ -183,6 +184,7 @@ func TestCarryNative(t *testing.T) {
 }
 
 func TestCarryChainBranchFree(t *testing.T) {
+	t.Parallel()
 	bin := needLLVM(t)
 	target := types.X86_64Linux
 	e := newTestEnv()

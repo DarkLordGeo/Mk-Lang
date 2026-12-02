@@ -57,6 +57,7 @@ func pfHash(u *Unit, p int, env Env, cfg Config) (source.Hash, bool) {
 // refuse a key. A new Config field fails this test until PackFacts covers
 // it (or refuses it).
 func TestPackFactsConfigFields(t *testing.T) {
+	t.Parallel()
 	e := newTestEnv()
 	u := pfUnit(e, false, 5)
 	base := Config{Target: types.X86_64Windows, Profile: types.Dev, CPU: "x86-64-v2"}
@@ -146,6 +147,7 @@ func TestPackFactsConfigFields(t *testing.T) {
 // pack 0's facts in release (Caller's call is no longer the only one, so
 // solecall's alwaysinline mark goes) and not in dev.
 func TestPackFactsRowsAndSoleCalls(t *testing.T) {
+	t.Parallel()
 	for _, prof := range []types.Profile{types.Dev, types.Release} {
 		cfg := Config{Target: types.X86_64Windows, Profile: prof}
 		e := newTestEnv()
@@ -184,6 +186,7 @@ func TestPackFactsRowsAndSoleCalls(t *testing.T) {
 // another const N: N's type is reached only through the data relocation. A
 // mutant that drops any one of these rows fails it.
 func TestPackConstTypesBodyReads(t *testing.T) {
+	t.Parallel()
 	e := newTestEnv()
 	sC := e.structT("SC", types.I64, types.I64)
 	sH := e.structT("SH", types.I64, types.I64, types.I64)

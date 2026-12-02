@@ -49,6 +49,7 @@ func permutations(n int) [][]int {
 // own, and Z (walked after) still reaches Y. W { u: &U }, U { w: &W } is a
 // cycle that reaches nothing.
 func TestWalkExtraCyclesEveryOrder(t *testing.T) {
+	t.Parallel()
 	names := []string{"Y", "T", "Z", "W", "U"}
 	want := map[string]bool{"Y": true, "T": true, "Z": true, "W": false, "U": false}
 	for _, p := range permutations(len(names)) {
@@ -76,6 +77,7 @@ func TestWalkExtraCyclesEveryOrder(t *testing.T) {
 // The roots &i32, &&i32, .. &^n i32, outermost first and innermost first,
 // cost O(n) walkFrom calls in all, not one walk of the whole chain per root.
 func TestWalkExtraRefChainLinear(t *testing.T) {
+	t.Parallel()
 	const n = 2000
 	for _, outerFirst := range []bool{false, true} {
 		k := newKit(t)

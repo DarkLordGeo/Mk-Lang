@@ -253,6 +253,7 @@ func caseIR(t *testing.T, c emitCase, target types.Target) string {
 }
 
 func TestEmitGolden(t *testing.T) {
+	t.Parallel()
 	for _, c := range emitCases {
 		t.Run(c.name, func(t *testing.T) {
 			got := caseIR(t, c, types.X86_64Linux)
@@ -281,6 +282,7 @@ func TestEmitGolden(t *testing.T) {
 // -O2 and the IR verifier on, and the x86_64-linux IR, in dev and release,
 // with WSL's clang 21 too (the LLVM 21 floor).
 func TestEmitCompiles(t *testing.T) {
+	t.Parallel()
 	for _, c := range emitCases {
 		for _, target := range types.Targets() {
 			t.Run(c.name+"/"+target.Name, func(t *testing.T) {
@@ -324,6 +326,7 @@ func goldenFiles(t *testing.T) []string {
 // clang of another major version proves nothing about the floor, so the
 // test does not run on one.
 func TestGoldensParseWithLLVM21(t *testing.T) {
+	t.Parallel()
 	bin := needLLVM(t)
 	out := runTool(t, tool(bin, "clang"), "--version")
 	if !strings.Contains(out, "clang version 21.") {
@@ -355,6 +358,7 @@ func TestGoldensParseWithLLVM21(t *testing.T) {
 // updated on a newer clang cannot raise the floor unseen. The parse
 // by LLVM 21 above is the full check; this list is the fast one.
 func TestNoSyntaxNewerThan21(t *testing.T) {
+	t.Parallel()
 	bad := regexp.MustCompile(`\bptrtoaddr\b`)
 	for _, f := range goldenFiles(t) {
 		b, err := os.ReadFile(f)

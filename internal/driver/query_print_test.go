@@ -21,6 +21,7 @@ import (
 // FmtValue[int] instance prunes, is walked too: a may-reach answer, as for
 // any generic callee.
 func TestQuery_StraightLinePrint(t *testing.T) {
+	t.Parallel()
 	dir := writeTree(t, map[string]string{
 		"pkg.mk": manifest(map[string]string{"name": `"qpkg"`, "bins": `[pkg.Bin(name: "qpkg", root: "src/main", link_script: "", cpu: "", subsystem: "console")]`}),
 		"src/main/main.mk": `struct Tag {
@@ -55,7 +56,7 @@ export Main(sys: &System): WriteError!void {
 }
 `,
 	})
-	s, err := NewSession(Config{Root: dir, CacheDir: t.TempDir()})
+	s, err := NewSession(Config{Root: dir})
 	if err != nil {
 		t.Fatal(err)
 	}

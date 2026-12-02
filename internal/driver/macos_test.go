@@ -200,7 +200,7 @@ func TestMacOSMachOCodeRegion(t *testing.T) {
 	} {
 		for _, prof := range []types.Profile{types.Dev, types.Release} {
 			t.Run(tc.target.Name+"/"+prof.String(), func(t *testing.T) {
-				s, err := NewSession(Config{Root: pkgDir, Target: tc.target, Profile: prof, Tools: tools, CacheDir: t.TempDir()})
+				s, err := NewSession(Config{Root: pkgDir, Target: tc.target, Profile: prof, Tools: tools})
 				if err != nil {
 					t.Fatal(err)
 				}

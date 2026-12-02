@@ -29,9 +29,10 @@ import (
 )
 
 var mkBuild struct {
-	once sync.Once
-	exe  string
-	err  string
+	once     sync.Once
+	exe      string
+	external bool
+	err      string
 }
 
 // mkExe builds cmd/mk from this repository into a temporary directory.
@@ -42,6 +43,7 @@ func mkExe(t testing.TB) string {
 		// built with a pending eval change.
 		if exe := os.Getenv("MK_TEST_EXE"); exe != "" {
 			mkBuild.exe = exe
+			mkBuild.external = os.Getenv("MK_TEST_EXE_INTERNAL") != "1"
 			return
 		}
 		goTool := filepath.Join(runtime.GOROOT(), "bin", "go")
@@ -69,11 +71,21 @@ func mkExe(t testing.TB) string {
 			return
 		}
 		mkBuild.exe = exe
+		_ = os.Setenv("MK_TEST_EXE", exe)
+		_ = os.Setenv("MK_TEST_EXE_INTERNAL", "1")
 	})
 	if mkBuild.err != "" {
 		t.Fatal(mkBuild.err)
 	}
 	return mkBuild.exe
+}
+
+// mkIsInternal reports whether mkExe built cmd/mk from this repository (so its
+// embedded std matches the live std/ directory).
+func mkIsInternal(t testing.TB) bool {
+	t.Helper()
+	_ = mkExe(t)
+	return !mkBuild.external
 }
 
 // mkCheckWith copies std (its .mk files and pkg.mk), adds fixtures (paths
@@ -102,29 +114,87 @@ func mkCheckWith(t *testing.T, fixtures map[string]string) (string, int) {
 	return strings.ReplaceAll(out.String(), "\r\n", "\n"), status
 }
 
+type stdSnapshotFile struct {
+	rel  string
+	data []byte
+}
+
+var stdSnapshot struct {
+	once  sync.Once
+	dirs  []string
+	files []stdSnapshotFile
+	err   error
+}
+
+func loadStdSnapshot() {
+	stdSnapshot.once.Do(func() {
+		dirSet := map[string]bool{}
+		stdSnapshot.err = fs.WalkDir(os.DirFS("."), ".", func(p string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() || !(strings.HasSuffix(p, ".mk") || strings.HasSuffix(p, ".def")) {
+				return err
+			}
+			b, err := os.ReadFile(p)
+			if err != nil {
+				return err
+			}
+			rel := filepath.FromSlash(p)
+			dir := filepath.Dir(rel)
+			if !dirSet[dir] {
+				dirSet[dir] = true
+				stdSnapshot.dirs = append(stdSnapshot.dirs, dir)
+			}
+			stdSnapshot.files = append(stdSnapshot.files, stdSnapshotFile{rel: rel, data: b})
+			return nil
+		})
+	})
+}
+
 // copyStd copies every .mk and .def file (the Windows import-library
 // definitions a native link needs) of std/ to root/std, then writes each
 // fixture (a path relative to std/ and its text) over or beside them, and
 // returns root/std, the directory MK_STD names.
 func copyStd(t testing.TB, root string, fixtures map[string]string) string {
 	t.Helper()
+	loadStdSnapshot()
+	if stdSnapshot.err != nil {
+		t.Fatal(stdSnapshot.err)
+	}
 	stdDir := filepath.Join(root, "std")
-	err := fs.WalkDir(os.DirFS("."), ".", func(p string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() || !(strings.HasSuffix(p, ".mk") || strings.HasSuffix(p, ".def")) {
-			return err
+	for _, d := range stdSnapshot.dirs {
+		if err := os.MkdirAll(filepath.Join(stdDir, d), 0o755); err != nil {
+			t.Fatal(err)
 		}
-		b, err := os.ReadFile(p)
-		if err != nil {
-			return err
-		}
-		dst := filepath.Join(stdDir, filepath.FromSlash(p))
-		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-			return err
-		}
-		return os.WriteFile(dst, b, 0o644)
-	})
-	if err != nil {
-		t.Fatal(err)
+	}
+	workers := min(8, runtime.GOMAXPROCS(0))
+	if workers < 1 {
+		workers = 1
+	}
+	var errMu sync.Mutex
+	var firstErr error
+	var wg sync.WaitGroup
+	ch := make(chan stdSnapshotFile, 64)
+	for range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for f := range ch {
+				if err := os.WriteFile(filepath.Join(stdDir, f.rel), f.data, 0o644); err != nil {
+					errMu.Lock()
+					if firstErr == nil {
+						firstErr = err
+					}
+					errMu.Unlock()
+				}
+			}
+		}()
+	}
+	for _, f := range stdSnapshot.files {
+		ch <- f
+	}
+	close(ch)
+	wg.Wait()
+	if firstErr != nil {
+		t.Fatal(firstErr)
 	}
 	for p, text := range fixtures {
 		dst := filepath.Join(stdDir, filepath.FromSlash(p))
@@ -464,6 +534,7 @@ const R4b = [0; 1][EmptyText()]
 // codegen's nonnull attribute; a source scan, because the generic
 // constructors cannot run at compile time without mono's instances.
 func TestNoNullDataInEmptyConstructors(t *testing.T) {
+	t.Parallel()
 	null := regexp.MustCompile(`\bptr: raw\.Null\[`)
 	err := fs.WalkDir(FS, ".", func(p string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() || !strings.HasSuffix(p, ".mk") {
@@ -665,11 +736,11 @@ func TestWordsAtEveryOffset(t *testing.T) {
 	expectClean(t, "std15b", src, ptrCastICE)
 }
 
-// TestMain removes, after every test has run, the directories this package's
-// tests share (packageTempDir): the mk built here, and builds one test makes
-// and later ones reuse, so no single test may remove them.
+// TestMain stops persistent fuzz drivers and removes every packageTempDir
+// after all tests finish.
 func TestMain(m *testing.M) {
 	code := m.Run()
+	fuzzPipesStopAll()
 	packageTemps.removeAll() // every packageTempDir, the mk built here among them
 	os.Exit(code)
 }

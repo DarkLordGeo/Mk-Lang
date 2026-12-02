@@ -71,6 +71,7 @@ func errView(base []mir.Projection, st types.TypeID, small types.ItemID) []mir.P
 // and in every E!T that holds it, whatever the ok type's alignment, and the
 // set is never larger than the union.
 func TestErrorSideLayout(t *testing.T) {
+	t.Parallel()
 	e := newTestEnv()
 	_, ut, st, _ := r1Bodies(e)
 	lu, ls := e.Layout(ut), e.Layout(st)
@@ -100,6 +101,7 @@ func inPlace(body string) bool {
 // through the view address the union behind x: a getelementptr of 4 off the
 // parameter, with no slot of the set and no copy, in every profile.
 func TestErrorSideBorrow(t *testing.T) {
+	t.Parallel()
 	e := newTestEnv()
 	_, ut, st, small := r1Bodies(e)
 	deref := func(t types.TypeID) []mir.Projection { return []mir.Projection{{Kind: mir.ProjDeref, Type: t}} }
@@ -131,6 +133,7 @@ func TestErrorSideBorrow(t *testing.T) {
 // TestErrorSideRun builds the bodies for every target and runs EdgePay and
 // ViewPay where a runner exists.
 func TestErrorSideRun(t *testing.T) {
+	t.Parallel()
 	e := newTestEnv()
 	bodies, _, _, _ := r1Bodies(e)
 	for _, target := range types.Targets() {

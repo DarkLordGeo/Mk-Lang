@@ -221,6 +221,7 @@ const (
 // facts print a run of stores joined with ", ", the same from the impl's
 // module and from another.
 func TestTwoStoresPrintAsWritten(t *testing.T) {
+	t.Parallel()
 	const want = "Put2(&self, c: &Cell[&str], d: &Cell[&str], v: &str, w: &str) *v into c, *w into d"
 	const found = "Put2(&self, c: &Cell[&str], d: &Cell[&str], v: &str, w: &int) *v into c, *w into d"
 	same := checkAll(t, newWorld(t, true), e0707Two+"impl Two for Tok {\n\t"+e0707TwoImpl+"\n}\n")
@@ -254,6 +255,7 @@ func checkAll(t *testing.T, w *world, src string) []*diag.Diagnostic {
 }
 
 func TestSnapshots(t *testing.T) {
+	t.Parallel()
 	for _, s := range snaps {
 		name := s.code.String()
 		if s.name != "" {
@@ -299,6 +301,7 @@ func TestSnapshots(t *testing.T) {
 // TestSnapshotsCoverEveryCode: every code check's sources emit has a
 // snapshot.
 func TestSnapshotsCoverEveryCode(t *testing.T) {
+	t.Parallel()
 	have := map[diag.Code]bool{}
 	for _, s := range snaps {
 		have[s.code] = true

@@ -587,7 +587,7 @@ func (h *harness) queryUses(d *Dogfood, root string) ([]Use, error) {
 	}
 	cmd := exec.Command(h.mk, args...)
 	cmd.Dir = root
-	cmd.Env = append(h.childEnv(), "MK_CACHE="+filepath.Join(h.work, "dogfood", "cache", d.Name))
+	cmd.Env = append(h.childEnv(), "MK_CACHE="+filepath.Join(h.work, "dogfood", "cache"))
 	var o, e bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &o, &e
 	err := cmd.Run()

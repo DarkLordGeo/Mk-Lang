@@ -31,6 +31,7 @@ func editText(t *testing.T, text string, edit func(e *manifestEditor) error) str
 // comment: the new argument goes after that line, and the comment keeps
 // its text.
 func TestPkgCmd_AddFieldAfterTrailingComment(t *testing.T) {
+	t.Parallel()
 	add := func(e *manifestEditor) error { return e.add("deps", `pkg.Dep(name: "u", path: "../u")`) }
 	for _, c := range []struct{ in, want string }{
 		{
@@ -55,6 +56,7 @@ func TestPkgCmd_AddFieldAfterTrailingComment(t *testing.T) {
 // mk remove takes the removed element's own comments (the lines
 // directly above it and the rest of its line) and leaves its neighbour's.
 func TestPkgCmd_RemoveTakesItsOwnComments(t *testing.T) {
+	t.Parallel()
 	in := "const Package = pkg.Package(\n    name: \"app\",\n    deps: [\n        // x is the first\n        pkg.Dep(name: \"a\", path: \"../x\"), // a comment on a\n        // y is the second\n        pkg.Dep(name: \"b\", path: \"../y\"), // a comment on b\n    ],\n)\n"
 	rm := func(name string) func(e *manifestEditor) error {
 		return func(e *manifestEditor) error {

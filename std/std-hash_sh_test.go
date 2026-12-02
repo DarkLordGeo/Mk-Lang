@@ -39,6 +39,7 @@ func oneLaneFold(b []byte) uint64 {
 // and two-field keys, every str key under 31 bytes); from 32 bytes on the
 // second lane is live, and a change in its pair changes the hash.
 func TestStdHash_ShortStreamsKeepOneLane(t *testing.T) {
+	t.Parallel()
 	b := make([]byte, 200)
 	for i := range b {
 		b[i] = byte(i*131 + 7)
@@ -76,6 +77,7 @@ func shortWord(b []byte) uint64 {
 // loop they replace for every length 0..7, with distinct bytes and with
 // every byte 0xFF (an or of two reads must not set a bit twice wrongly).
 func TestStdHash_ShortWordIsExact(t *testing.T) {
+	t.Parallel()
 	for _, fill := range []func(i int) byte{func(i int) byte { return byte(0x21 + i) }, func(int) byte { return 0xFF }, func(i int) byte { return byte(1 << i) }} {
 		for n := 0; n < 8; n++ {
 			b := make([]byte, n)
@@ -95,6 +97,7 @@ func TestStdHash_ShortWordIsExact(t *testing.T) {
 // tests_map.mk block "FoldStr and NewHasher give the model's vectors on
 // distinct bytes" to the model.
 func TestStdHash_VectorsMatchModel(t *testing.T) {
+	t.Parallel()
 	want := map[int]uint64{1: 18274468622797274669, 2: 13296630765199605486, 3: 17460296919843759486, 4: 755444409502779170,
 		5: 344463838674294112, 6: 5316956422697354375, 7: 7435488838870673405, 12: 7233994000455831090,
 		31: 11801513395352122371, 33: 8617620052980872440, 47: 7929219764555937175, 70: 17524606700546427409}

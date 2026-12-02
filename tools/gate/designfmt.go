@@ -130,7 +130,7 @@ func (g *gate) designFmtStep() {
 		return
 	}
 	var out []string
-	code := g.exec(s, spec{argv: []string{g.goExe, "run", "./cmd/mk", "fmt", "-l", dir}, tripwire: true}, func(l string) { out = append(out, l) })
+	code := g.exec(s, spec{argv: g.mkArgv("fmt", "-l", dir), tripwire: true}, func(l string) { out = append(out, l) })
 	s.Output = tail(out, 60)
 	changed, syntax := judgeDesignFmt(blocks, out)
 	s.Notes = append(s.Notes, fmt.Sprintf("%d blocks, %d not fixed points of mk fmt, %d do not parse (judged by the corpus step)", len(blocks), len(changed), syntax))

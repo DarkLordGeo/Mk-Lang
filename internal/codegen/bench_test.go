@@ -94,6 +94,7 @@ func BenchmarkEmitPack(b *testing.B) {
 // TestBenchUnitValid: the benchmark's pack validates, emits and compiles,
 // so the number measures a real pack.
 func TestBenchUnitValid(t *testing.T) {
+	t.Parallel()
 	e := newTestEnv()
 	u, ops := benchUnit(e, 2000)
 	if ops < 2000 {

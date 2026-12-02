@@ -14,12 +14,15 @@ package lsp
 
 import (
 	"errors"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 
 	"mk/internal/driver"
 	"mk/internal/format"
+	"mk/internal/source"
 )
 
 // fileForURI is a request's document: the open buffer, else the disk file.
@@ -339,16 +342,197 @@ func (s *Server) search(r *root, pred func(decl) bool) []hit {
 	return s.searchPaths(append(s.rootFiles(r), r.genFiles...), pred)
 }
 
+// stdDeclIndex caches the scanned declarations of a std directory on disk so
+// repeated lexical lookups avoid re-statting and linearly scanning every file.
+type stdDeclIndex struct {
+	all        []hit
+	byDir      map[string][]hit
+	byName     map[string][]hit
+	implByPart map[string][]hit
+}
+
+type stdIdxEntry struct {
+	done chan struct{}
+	idx  *stdDeclIndex
+}
+
+var (
+	globalStdIdxMu sync.Mutex
+	globalStdIdx   = map[string]*stdIdxEntry{}
+)
+
+func invalidateStdIndex(path string) {
+	globalStdIdxMu.Lock()
+	for k := range globalStdIdx {
+		if within(path, k) {
+			delete(globalStdIdx, k)
+		}
+	}
+	globalStdIdxMu.Unlock()
+}
+
+func (s *Server) stdIndex() *stdDeclIndex {
+	disk := s.stdDisk()
+	if disk == "" {
+		return nil
+	}
+	key := pathKey(disk)
+	globalStdIdxMu.Lock()
+	e, ok := globalStdIdx[key]
+	if !ok {
+		e = &stdIdxEntry{done: make(chan struct{})}
+		globalStdIdx[key] = e
+	}
+	globalStdIdxMu.Unlock()
+	if ok {
+		<-e.done
+		return e.idx
+	}
+	defer close(e.done)
+	idx := &stdDeclIndex{
+		byDir:      map[string][]hit{},
+		byName:     map[string][]hit{},
+		implByPart: map[string][]hit{},
+	}
+	for _, p := range s.stdFiles() {
+		raw, err := os.ReadFile(p)
+		if err != nil {
+			continue
+		}
+		l := newLines(source.Normalize(raw))
+		toks := scan(l.s)
+		ds := decls(l.s, toks)
+		f := srcFile{path: p, text: l, toks: toks, decls: ds}
+		dk := pathKey(filepath.Dir(p))
+		var walk func(ds []decl)
+		walk = func(ds []decl) {
+			for _, d := range ds {
+				h := hit{f: f, decl: d}
+				idx.all = append(idx.all, h)
+				idx.byDir[dk] = append(idx.byDir[dk], h)
+				if d.Name != "" {
+					idx.byName[d.Name] = append(idx.byName[d.Name], h)
+				}
+				if d.Detail == "impl" {
+					iface, typ := implParts(d.Name)
+					if iface != "" {
+						idx.implByPart[iface] = append(idx.implByPart[iface], h)
+					}
+					if typ != "" && typ != iface {
+						idx.implByPart[typ] = append(idx.implByPart[typ], h)
+					}
+				}
+				walk(d.Children)
+			}
+		}
+		walk(ds)
+	}
+	e.idx = idx
+	return idx
+}
+
+func (s *Server) openStdOverlay(dir string) (map[string]bool, []string) {
+	disk := s.stdDisk()
+	if disk == "" {
+		return nil, nil
+	}
+	var openKeys map[string]bool
+	var openPaths []string
+	wantDir := ""
+	if dir != "" {
+		wantDir = pathKey(dir)
+	}
+	for _, d := range s.docs.all() {
+		if !within(d.path, disk) {
+			continue
+		}
+		if wantDir != "" && pathKey(filepath.Dir(d.path)) != wantDir {
+			continue
+		}
+		if openKeys == nil {
+			openKeys = map[string]bool{}
+		}
+		openKeys[pathKey(d.path)] = true
+		openPaths = append(openPaths, d.path)
+	}
+	return openKeys, openPaths
+}
+
 // searchStd walks std's files on disk (stdfiles.go), or those of one std
 // module directory when dir is not "".
 func (s *Server) searchStd(dir string, pred func(decl) bool) []hit {
-	var paths []string
-	for _, p := range s.stdFiles() {
-		if dir == "" || pathKey(filepath.Dir(p)) == pathKey(dir) {
-			paths = append(paths, p)
+	idx := s.stdIndex()
+	if idx == nil {
+		return nil
+	}
+	src := idx.all
+	if dir != "" {
+		src = idx.byDir[pathKey(dir)]
+	}
+	openKeys, openPaths := s.openStdOverlay(dir)
+	var out []hit
+	for _, h := range src {
+		if openKeys != nil && openKeys[pathKey(h.f.path)] {
+			continue
+		}
+		if pred(h.decl) {
+			out = append(out, h)
 		}
 	}
-	return s.searchPaths(paths, pred)
+	if len(openPaths) > 0 {
+		out = append(out, s.searchPaths(openPaths, pred)...)
+	}
+	return out
+}
+
+// searchStdNamed returns std declarations named name matching pred in O(1).
+func (s *Server) searchStdNamed(name string, pred func(decl) bool) []hit {
+	idx := s.stdIndex()
+	if idx == nil {
+		return nil
+	}
+	openKeys, openPaths := s.openStdOverlay("")
+	var out []hit
+	for _, h := range idx.byName[name] {
+		if openKeys != nil && openKeys[pathKey(h.f.path)] {
+			continue
+		}
+		if pred == nil || pred(h.decl) {
+			out = append(out, h)
+		}
+	}
+	if len(openPaths) > 0 {
+		out = append(out, s.searchPaths(openPaths, func(d decl) bool {
+			return d.Name == name && (pred == nil || pred(d))
+		})...)
+	}
+	return out
+}
+
+// searchStdImpls returns std impl declarations whose interface or type is part.
+func (s *Server) searchStdImpls(part string) []hit {
+	idx := s.stdIndex()
+	if idx == nil {
+		return nil
+	}
+	openKeys, openPaths := s.openStdOverlay("")
+	var out []hit
+	for _, h := range idx.implByPart[part] {
+		if openKeys != nil && openKeys[pathKey(h.f.path)] {
+			continue
+		}
+		out = append(out, h)
+	}
+	if len(openPaths) > 0 {
+		out = append(out, s.searchPaths(openPaths, func(d decl) bool {
+			if d.Detail != "impl" {
+				return false
+			}
+			iface, typ := implParts(d.Name)
+			return iface == part || typ == part
+		})...)
+	}
+	return out
 }
 
 func (s *Server) searchPaths(paths []string, pred func(decl) bool) []hit {
@@ -447,7 +631,7 @@ func (s *Server) defs(c cursor) []Location {
 		if l, ok := s.lookupDef(r, c.name, ""); ok {
 			return []Location{l}
 		}
-		return s.stdLocations(s.searchStd("", top))
+		return s.stdLocations(s.searchStdNamed(c.name, top))
 	}
 	if mod, ok := imports(text, c.ct)[c.qual]; ok && !qualIsLocal(c) {
 		if sd := s.stdModuleDir(mod); sd != "" {
@@ -516,16 +700,30 @@ func (s *Server) defs(c cursor) []Location {
 	}
 	// A std type's member or impl method, such as List[T].Items.
 	var inStd []hit
-	for _, h := range s.searchStd("", func(d decl) bool {
-		return d.Name == c.name && types[d.Owner] || ownedBy(d)
-	}) {
-		if h.decl.Name == c.name {
-			inStd = append(inStd, h)
-			continue
+	for _, h := range s.searchStdNamed(c.name, func(d decl) bool { return types[d.Owner] }) {
+		inStd = append(inStd, h)
+	}
+	typeNames := make([]string, 0, len(types))
+	for t := range types {
+		typeNames = append(typeNames, t)
+	}
+	sort.Strings(typeNames)
+	for _, t := range typeNames {
+		for _, h := range s.searchStdNamed(t, func(d decl) bool { return d.Owner == "" }) {
+			for _, ch := range h.decl.Children {
+				if ch.Name == c.name {
+					inStd = append(inStd, hit{f: h.f, decl: ch})
+				}
+			}
 		}
-		for _, ch := range h.decl.Children {
-			if ch.Name == c.name {
-				inStd = append(inStd, hit{f: h.f, decl: ch})
+		for _, h := range s.searchStdImpls(t) {
+			if _, typ := implParts(h.decl.Name); typ != t {
+				continue
+			}
+			for _, ch := range h.decl.Children {
+				if ch.Name == c.name {
+					inStd = append(inStd, hit{f: h.f, decl: ch})
+				}
 			}
 		}
 	}

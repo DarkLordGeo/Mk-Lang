@@ -17,6 +17,7 @@ import (
 // Dup() { var n := 0; arr := [mut n; 2]; Use(&arr) }: the E0408 is
 // check's; borrow neither reports the repeat nor raises an ICE.
 func TestRvRepeatNonPlainSilent(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	mi := k.tab.Mut(types.I32)
 	arrT := k.tab.Array(k.lenArg(2), mi)
@@ -37,6 +38,7 @@ func TestRvRepeatNonPlainSilent(t *testing.T) {
 // Count(&c) } }: the verdict is check's one E1002 (the .go argument is not
 // Send); borrow adds nothing, since c outlives the scope.
 func TestR17_RacyBorrowSilent(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	k.taskLib()
 	ci := k.tab.Named(k.known.Cell, []types.GenericArg{types.TypeArg(types.I32)})
@@ -66,6 +68,7 @@ func TestR17_RacyBorrowSilent(t *testing.T) {
 // b.Close() } }, never reaches lower; its two values consumed on the normal
 // path give borrow nothing to say.
 func TestNoSharedCodeEmitted(t *testing.T) {
+	t.Parallel()
 	for _, c := range borrowCodes {
 		switch c {
 		case diag.E0408, diag.E0807, diag.E1001, diag.E1002:
@@ -89,6 +92,7 @@ func TestNoSharedCodeEmitted(t *testing.T) {
 // from Env.Method, so the store of v into c is undeclared; with the
 // clause `v: &i32 into c` it is ok.
 func TestCallInterfaceFlowsFromMethod(t *testing.T) {
+	t.Parallel()
 	for _, declared := range []bool{false, true} {
 		k := newKit(t)
 		ri := refI32(k)
@@ -134,6 +138,7 @@ func TestCallInterfaceFlowsFromMethod(t *testing.T) {
 // value holds its static node (a carrier const, RvConstRef), which
 // passes the boundary.
 func TestRvConstRefOfCarrierConst(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	g := k.items.AddItem(&types.Item{Module: k.main.ID, Name: k.in.Intern("Greeting"), Kind: types.KindConst,
 		Key: types.ItemKey("main", "Greeting"), Decl: &types.ConstDecl{Type: types.Str}})
@@ -145,6 +150,7 @@ func TestRvConstRefOfCarrierConst(t *testing.T) {
 
 // F() { msg: str; panic(msg) // <- E0403 }: a TermPanic message is a use.
 func TestTermPanicMessageIsUse(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	m := k.body(k.sig("F", nil, types.Void, types.EmptyErrors))
 	msg := m.user("msg", types.Str, false)

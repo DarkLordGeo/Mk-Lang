@@ -13,6 +13,7 @@ import (
 )
 
 func TestLSPCompressProbes(t *testing.T) {
+	t.Parallel()
 	std, err := filepath.Abs(filepath.Join("..", "..", "std"))
 	must(t, err)
 	path := filepath.Join(std, "compress", "compress.mk")

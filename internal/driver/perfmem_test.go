@@ -288,6 +288,7 @@ func releaseTree() map[string]string {
 // it, with the cache off, cold and warm, and with 1 and 8 workers; and the
 // released modules' ASTs and resolve Info are gone afterwards.
 func TestPerfMemory_ReleaseSameBytes(t *testing.T) {
+	t.Parallel()
 	dir := writeTree(t, releaseTree())
 	want := jsonOf(t, frontCheck(t, Config{Root: dir, NoCache: true}))
 	if !bytes.Contains(want, []byte("E0201")) {

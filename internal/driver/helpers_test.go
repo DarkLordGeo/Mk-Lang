@@ -108,8 +108,8 @@ func fakeStd(t testing.TB) string { return writeTree(t, fakeStdFiles()) }
 // check runs a Session over root with cfg and returns the result.
 func check(t testing.TB, cfg Config) Result {
 	t.Helper()
-	if cfg.CacheDir == "" && !cfg.NoCache {
-		cfg.CacheDir = t.TempDir() // a cache of its own: no hit from another test
+	if cfg.StdDir == "" && !cfg.KeepSyntax && !cfg.BrowseStd && cfg.StdTests == "" {
+		cfg.LazyStd = true
 	}
 	s, err := NewSession(cfg)
 	if err != nil {

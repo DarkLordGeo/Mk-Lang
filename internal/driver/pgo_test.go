@@ -31,7 +31,7 @@ func pgoBuild(t *testing.T, root string, mode PGOMode, file string) map[string]s
 	t.Helper()
 	var mu sync.Mutex
 	lls := map[string]string{}
-	cfg := Config{Root: root, CacheDir: t.TempDir(), Target: types.X86_64Windows, Profile: types.Release, PGO: mode, PGOFile: file,
+	cfg := Config{Root: root, Target: types.X86_64Windows, Profile: types.Release, PGO: mode, PGOFile: file,
 		Tools: needTools(t), TestHooks: TestHooks{OnLL: func(name, ll string) {
 			mu.Lock()
 			lls[name] = ll
@@ -174,8 +174,9 @@ func TestPGOChangesBranchWeights(t *testing.T) {
 // TestPGOBadProfileIsE0001: a --pgo file that is not a .mkprof is one
 // E0001 naming it, and nothing is built.
 func TestPGOBadProfileIsE0001(t *testing.T) {
+	t.Parallel()
 	dir := writeTree(t, map[string]string{"p.mk": pgoProgram, "bad.mkprof": "not a profile"})
-	cfg := Config{Root: filepath.Join(dir, "p.mk"), CacheDir: t.TempDir(), Target: types.X86_64Windows, Profile: types.Release,
+	cfg := Config{Root: filepath.Join(dir, "p.mk"), Target: types.X86_64Windows, Profile: types.Release,
 		PGO: PGOUse, PGOFile: filepath.Join(dir, "bad.mkprof"), Tools: needTools(t)}
 	s, err := NewSession(cfg)
 	if err != nil {

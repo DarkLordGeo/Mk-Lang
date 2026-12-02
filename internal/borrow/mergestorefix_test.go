@@ -28,6 +28,7 @@ func e0604(at, w source.Span, clause string) *diag.Diagnostic {
 // E0604 per holder at the same span: the kept one lists `*prog into prog,
 // *self into prog`, never `*self into prog` again.
 func TestMergeStoreFixNamesEachClauseOnce(t *testing.T) {
+	t.Parallel()
 	at := source.Span{File: 1, Start: 10, End: 20}
 	w := source.Span{File: 1, Start: 2, End: 2}
 	k := e0604(at, w, "*prog into prog")

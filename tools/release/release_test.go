@@ -18,9 +18,15 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"mk/internal/release"
+)
+
+var (
+	fakeMkMu    sync.Mutex
+	fakeMkCache = map[string][]byte{}
 )
 
 func testKey(t *testing.T) []byte {
@@ -50,9 +56,24 @@ func fakeVersionText(version string, tested int) string {
 	return fmt.Sprintf("mk %s commit 0123456789ab\nmk build 0000000000000000 (go)\nllvm tested %d (supported 21 or newer)\ntoolchain: none\n", version, tested)
 }
 
-// goBuildMk builds a stand-in mk that prints versionText for `mk version`.
+// goBuildMk builds a stand-in mk that prints versionText for `mk version`,
+// memoizing the compiled binary by (trimpath, versionText) across tests.
 func goBuildMk(t *testing.T, dir string, trimpath bool, versionText string) string {
 	t.Helper()
+	key := strconv.FormatBool(trimpath) + "\x00" + versionText
+	out := filepath.Join(dir, "mk")
+	if runtime.GOOS == "windows" {
+		out += ".exe"
+	}
+	fakeMkMu.Lock()
+	cached := fakeMkCache[key]
+	fakeMkMu.Unlock()
+	if cached != nil {
+		if err := os.WriteFile(out, cached, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
 	src := filepath.Join(dir, "src")
 	if err := os.MkdirAll(src, 0o755); err != nil {
 		t.Fatal(err)
@@ -63,10 +84,6 @@ func goBuildMk(t *testing.T, dir string, trimpath bool, versionText string) stri
 	if err := os.WriteFile(filepath.Join(src, "main.go"), []byte("package main\n\nimport (\n\t\"fmt\"\n\t\"os\"\n)\n\nfunc main() {\n\tif len(os.Args) > 1 && os.Args[1] == \"version\" {\n\t\tfmt.Print("+strconv.Quote(versionText)+")\n\t\treturn\n\t}\n\tprintln(\"fake mk\")\n}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	out := filepath.Join(dir, "mk")
-	if runtime.GOOS == "windows" {
-		out += ".exe"
-	}
 	args := []string{"build", "-o", out}
 	if trimpath {
 		args = append(args, "-trimpath")
@@ -76,6 +93,11 @@ func goBuildMk(t *testing.T, dir string, trimpath bool, versionText string) stri
 	cmd.Env = append(os.Environ(), "GOFLAGS=", "CGO_ENABLED=0", "GOWORK=off")
 	if b, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("go build: %v\n%s", err, b)
+	}
+	if raw, err := os.ReadFile(out); err == nil {
+		fakeMkMu.Lock()
+		fakeMkCache[key] = raw
+		fakeMkMu.Unlock()
 	}
 	return out
 }
@@ -310,6 +332,7 @@ func releaseDir(t *testing.T) string {
 }
 
 func TestSumsSignVerify(t *testing.T) {
+	t.Parallel()
 	dir := releaseDir(t)
 	k, n, err := verifyDir(dir, testKeys(t))
 	if err != nil || n != 2 || k.ID != release.TestKeyID {
@@ -361,6 +384,7 @@ func TestSumsSignVerify(t *testing.T) {
 
 // TestSignRefusesTestKey: sign never signs with the test key.
 func TestSignRefusesTestKey(t *testing.T) {
+	t.Parallel()
 	dir := releaseDir(t)
 	os.Remove(filepath.Join(dir, release.SigFile))
 	keyFile := filepath.Join(t.TempDir(), "test.key")
@@ -381,6 +405,7 @@ func TestSignRefusesTestKey(t *testing.T) {
 // The key is a throwaway in the test's temporary directory, never a
 // release key.
 func TestKeygen(t *testing.T) {
+	t.Parallel()
 	out := filepath.Join(t.TempDir(), "throwaway.key")
 	var stdout, stderr bytes.Buffer
 	if st := run([]string{"keygen", "-out", out}, &stdout, &stderr); st != 0 {

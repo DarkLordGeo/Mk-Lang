@@ -17,6 +17,7 @@ import (
 // TestLitStringMatchesSyntax: litString gives exactly syntax.StringValue's
 // bytes for every string form, and fails where it fails.
 func TestLitStringMatchesSyntax(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		kind ast.TokenKind
 		raw  string
@@ -47,6 +48,7 @@ func TestLitStringMatchesSyntax(t *testing.T) {
 // TestMultiLineStringValues: a """ literal's value is in Body.Consts, and a
 // """ format argument is checked like a one-line one.
 func TestMultiLineStringValues(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, true)
 	b := checkBody(t, w, "", "F(): str {\n\treturn \"\"\"\n\t\tfirst\n\t\t  second\n\t\t\"\"\"\n}\n")
 	body := w.c.Check(b.m, b.item("F"))

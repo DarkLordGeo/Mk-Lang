@@ -59,7 +59,7 @@ func runWithArgs(t *testing.T, prefix []string, exe, dir string, args ...string)
 // mode and file, at --cpu x86-64-v2, into out.
 func sievePGOBuild(t *testing.T, target types.Target, root string, mode PGOMode, file, out string) {
 	t.Helper()
-	cfg := Config{Root: root, CacheDir: t.TempDir(), Target: target, Profile: types.Release, CPU: "x86-64-v2",
+	cfg := Config{Root: root, Target: target, Profile: types.Release, CPU: "x86-64-v2",
 		PGO: mode, PGOFile: file, Tools: needTools(t)}
 	s, err := NewSession(cfg)
 	if err != nil {

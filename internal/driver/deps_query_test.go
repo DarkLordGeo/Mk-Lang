@@ -14,6 +14,7 @@ import (
 )
 
 func TestQuery_DependencyByLocalName(t *testing.T) {
+	t.Parallel()
 	ws := workspace(t, []string{pathDep("u", "../util")}, map[string]string{
 		"util/src/t.mk": "export error Bad\n\nexport F(n: int): Bad!int {\n    if n < 0 {\n        fail Bad\n    }\n    return n\n}\n",
 		"app/src/a.mk":  "import u.src\n\nexport A(): src.Bad!int {\n    x := try src.F(1)\n    return x\n}\n",
@@ -34,6 +35,7 @@ func TestQuery_DependencyByLocalName(t *testing.T) {
 
 // mk lsp's QueryChecked localizes as mk query does.
 func TestQuery_CheckedDependencyByLocalName(t *testing.T) {
+	t.Parallel()
 	ws := workspace(t, []string{pathDep("u", "../util")}, map[string]string{
 		"util/src/t.mk": "export error Bad\n\nexport F(n: int): Bad!int {\n    if n < 0 {\n        fail Bad\n    }\n    return n\n}\n",
 		"app/src/a.mk":  "import u.src\n\nexport A(): src.Bad!int {\n    x := try src.F(1)\n    return x\n}\n",
@@ -57,6 +59,7 @@ func TestQuery_CheckedDependencyByLocalName(t *testing.T) {
 // A dependency's exported items are in the query index, named
 // by the root's local name.
 func TestQuery_FindsDependencyItems(t *testing.T) {
+	t.Parallel()
 	ws := workspace(t, []string{pathDep("u", "../util")}, map[string]string{
 		"util/src/t.mk": "export Twelve(): int {\n    return 12\n}\n\nHidden(): int {\n    return 1\n}\n",
 		"app/src/a.mk":  "import u.src\n\nexport A(): int {\n    return src.Twelve()\n}\n",
@@ -82,6 +85,7 @@ func TestQuery_FindsDependencyItems(t *testing.T) {
 // signature's, a contract's, a doc comment's or a test name's word that
 // equals the id.
 func TestQuery_LocalizesModulePathsOnly(t *testing.T) {
+	t.Parallel()
 	ws := writeTree(t, map[string]string{
 		"pkg.mk":      "const Package = pkg.Package(\n    name: \"ws\",\n    members: [\"hp\", \"eng\"],\n)\n",
 		"hp/pkg.mk":   "const Package = pkg.Package(\n    name: \"hp\",\n)\n",
@@ -122,6 +126,7 @@ func TestQuery_LocalizesModulePathsOnly(t *testing.T) {
 // module path it prints is spelled with the root's local name, also inside
 // an item key (stack names an impl method by its key).
 func TestQuery_NoAnswerHoldsCanonicalID(t *testing.T) {
+	t.Parallel()
 	ws := workspace(t, []string{pathDep("u", "../util")}, map[string]string{
 		"util/src/t.mk": "export error Bad\n\nexport struct Box {\n    export n: int\n}\n\nexport Box.Get(&self): int {\n    return self.n\n}\n\nexport type Num = int\n\nexport F(n: int): Bad!int {\n    if n < 0 {\n        fail Bad\n    }\n    return n\n}\n\nexport P(xs: []int, i: int): int {\n    return xs[i]\n}\n\n" +
 			"export interface Shape {\n    Area(&self): int\n}\n\nimpl Shape for Box {\n    Area(&self): int {\n        return Deep(self.n)\n    }\n}\n\nDeep(n: int): int {\n    return n + 1\n}\n",

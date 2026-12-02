@@ -146,6 +146,7 @@ func TestReleaseImportHintFixed(t *testing.T) {
 // mem.Fixed gets no hint in any pack in release: its host's linker may
 // keep an unreferenced function.
 func TestImportHintNotInLibrary(t *testing.T) {
+	t.Parallel()
 	tools := needTools(t)
 	src := "import std.mem\n\n" +
 		"export extern Two(n: i32): i32 {\n" +

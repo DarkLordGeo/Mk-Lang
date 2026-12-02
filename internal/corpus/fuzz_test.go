@@ -247,6 +247,7 @@ func FuzzCheck(f *testing.F) {
 // every conformance unit (more than 100 blocks, more than 300 units), so the
 // fuzzer's replay under go test is the full seed set, not a sample.
 func TestFuzzCheckSeedsCover(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	blocks, err := DesignBlocks(root)
 	if err != nil {

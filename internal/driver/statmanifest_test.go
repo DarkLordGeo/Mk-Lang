@@ -91,6 +91,7 @@ Main(): int {
 }
 
 func TestStatManifestSkipsUntouchedReads(t *testing.T) {
+	t.Parallel()
 	files := statManifestTestFiles()
 	root := writeTree(t, files)
 	cacheDir := t.TempDir()
@@ -180,6 +181,7 @@ func TestStatManifestSkipsUntouchedReads(t *testing.T) {
 }
 
 func TestStatManifestSingleFileCheck(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	filePath := filepath.Join(dir, "solo.mk")
 	src := `import std.math
@@ -218,6 +220,7 @@ export Main(sys: &System): int {
 }
 
 func TestStatManifestRacyWindowAndEdits(t *testing.T) {
+	t.Parallel()
 	files := statManifestTestFiles()
 	root := writeTree(t, files)
 	cacheDir := t.TempDir()
@@ -292,6 +295,7 @@ func TestStatManifestRacyWindowAndEdits(t *testing.T) {
 }
 
 func TestStatManifestCacheVerifyMismatch(t *testing.T) {
+	t.Parallel()
 	files := statManifestTestFiles()
 	root := writeTree(t, files)
 	cacheDir := t.TempDir()
@@ -344,6 +348,7 @@ func TestStatManifestCacheVerifyMismatch(t *testing.T) {
 }
 
 func TestStatManifestSymlinkFallback(t *testing.T) {
+	t.Parallel()
 	targetDir := t.TempDir()
 	realFile := filepath.Join(targetDir, "real.mk")
 	if err := os.WriteFile(realFile, []byte("export S(): int { return 1 }\n"), 0o644); err != nil {
@@ -379,6 +384,7 @@ func TestStatManifestSymlinkFallback(t *testing.T) {
 }
 
 func TestStatManifestStdDirSkipsReads(t *testing.T) {
+	t.Parallel()
 	stdDir, err := filepath.Abs(filepath.Join("..", "..", "std"))
 	if err != nil {
 		t.Fatal(err)

@@ -15,6 +15,7 @@ import (
 )
 
 func TestProfileFlags(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		args                []string
 		ok, rel, size, syms bool
@@ -48,6 +49,7 @@ func TestProfileFlags(t *testing.T) {
 // --symbols, refuses --release and --pgo, and leaves every other flag's
 // profile as it was.
 func TestProfileChecked(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"build", "run"} {
 		for _, c := range []struct {
 			args []string
@@ -78,6 +80,7 @@ func TestProfileChecked(t *testing.T) {
 }
 
 func TestLTOFlags(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"build", "run"} {
 		for _, c := range []struct {
 			args   []string

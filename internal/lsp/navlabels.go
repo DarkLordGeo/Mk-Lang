@@ -112,7 +112,7 @@ func (s *Server) labelDefs(c cursor, a, b int) []Location {
 	dir := pathKey(filepath.Dir(c.f.path))
 	var near, far []Location
 	named := func(d decl) bool { return d.Name == name }
-	cands := append(append(s.search(r, named), s.searchPaths(r.depFiles, named)...), s.searchStd("", named)...)
+	cands := append(append(s.search(r, named), s.searchPaths(r.depFiles, named)...), s.searchStdNamed(name, nil)...)
 	// A type (a struct, an error, a variant) before a function of the name.
 	sort.SliceStable(cands, func(x, y int) bool { return cands[x].decl.Kind != symFunction && cands[y].decl.Kind == symFunction })
 	for _, h := range cands {
@@ -332,7 +332,7 @@ func (s *Server) recordFieldDefs(c cursor) []Location {
 	r := s.rootOfPath(c.f.path)
 	u8 := s.utf8.Load()
 	pred := func(d decl) bool { return d.Name == callee && (d.Kind == symFunction || d.Kind == symMethod) }
-	for _, h := range append(s.search(r, pred), s.searchStd("", pred)...) {
+	for _, h := range append(s.search(r, pred), s.searchStdNamed(callee, pred)...) {
 		hct := code(h.f.toks)
 		ht := h.f.text.s
 		// Past the parameter list: the result type's labels.

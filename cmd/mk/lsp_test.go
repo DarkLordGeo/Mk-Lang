@@ -17,6 +17,7 @@ import (
 
 // TestLSPHelp: --help prints how an editor starts the server and exits 0.
 func TestLSPHelp(t *testing.T) {
+	t.Parallel()
 	for _, arg := range []string{"--help", "-h"} {
 		var so, se bytes.Buffer
 		if st := run([]string{"lsp", arg}, &so, &se); st != 0 {
@@ -36,6 +37,7 @@ func TestLSPHelp(t *testing.T) {
 
 // TestLSPUsageErrors: an argument or an unknown flag is a usage error.
 func TestLSPUsageErrors(t *testing.T) {
+	t.Parallel()
 	for _, args := range [][]string{{"lsp", "x.mk"}, {"lsp", "--nope"}} {
 		var so, se bytes.Buffer
 		if st := run(args, &so, &se); st != 2 {
@@ -49,6 +51,7 @@ func TestLSPUsageErrors(t *testing.T) {
 
 // TestLSPCheckCapabilities: the capabilities print as JSON.
 func TestLSPCheckCapabilities(t *testing.T) {
+	t.Parallel()
 	var so, se bytes.Buffer
 	if st := run([]string{"lsp", "--check-capabilities"}, &so, &se); st != 0 {
 		t.Fatalf("status %d, stderr %q", st, se.String())

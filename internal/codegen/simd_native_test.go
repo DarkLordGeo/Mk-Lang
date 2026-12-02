@@ -52,6 +52,36 @@ func simdMkExe(t *testing.T) string {
 		cmd.Dir = filepath.Join("..", "..")
 		if out, err := cmd.CombinedOutput(); err != nil {
 			simdMk.err = "go build ./cmd/mk: " + err.Error() + "\n" + string(out)
+			return
+		}
+		// Pre-warm std.core + std.simd in the shared cache (dev and release in
+		// parallel) so parallel subtests never cold-compile std simultaneously.
+		warmDir, err := os.MkdirTemp(dir, "warm-*")
+		if err == nil {
+			const warmSrc = "import std.simd\nexport Main(sys: &System): void { _ = simd.Cpu(); _ = sys }\n"
+			if os.WriteFile(filepath.Join(warmDir, "main.mk"), []byte(warmSrc), 0o644) == nil {
+				var wg sync.WaitGroup
+				for _, rel := range []bool{false, true} {
+					wg.Add(1)
+					go func(rel bool) {
+						defer wg.Done()
+						out := filepath.Join(warmDir, "dev")
+						args := []string{"build", "-o", out, "main.mk"}
+						if rel {
+							out = filepath.Join(warmDir, "rel")
+							args = []string{"build", "--release", "-o", out, "main.mk"}
+						}
+						if runtime.GOOS == "windows" {
+							args[2] += ".exe"
+						}
+						w := exec.Command(simdMk.exe, args...)
+						w.Dir = warmDir
+						_ = w.Run()
+					}(rel)
+				}
+				wg.Wait()
+			}
+			_ = os.RemoveAll(warmDir)
 		}
 	})
 	if simdMk.err != "" {
@@ -61,6 +91,7 @@ func simdMkExe(t *testing.T) string {
 }
 
 func TestDifferentialNative(t *testing.T) {
+	t.Parallel()
 	needLLVM(t)
 	files, err := filepath.Glob(filepath.Join("testdata", "simd", "*.mk"))
 	if err != nil || len(files) < 4 {
@@ -109,7 +140,6 @@ func TestDifferentialNative(t *testing.T) {
 				}
 				cmd := exec.Command(exe, append(args, root)...)
 				cmd.Dir = dir
-				cmd.Env = append(os.Environ(), "MK_CACHE="+filepath.Join(dir, ".mk-cache"))
 				out, err := cmd.CombinedOutput()
 				if err != nil {
 					t.Fatalf("mk %v: %v\n%s", args, err, out)
@@ -132,6 +162,7 @@ func TestDifferentialNative(t *testing.T) {
 // path), the run (the machine's path) and whether the machine has the
 // features; the first two must agree and the third must be a bool.
 func TestDispatchNative(t *testing.T) {
+	t.Parallel()
 	needLLVM(t)
 	exe := simdMkExe(t)
 	for _, pkg := range []string{"dispatch", "dispatchfn"} {
@@ -158,7 +189,6 @@ func TestDispatchNative(t *testing.T) {
 				}
 				cmd := exec.Command(exe, append(args, ".")...)
 				cmd.Dir = dir
-				cmd.Env = append(os.Environ(), "MK_CACHE="+filepath.Join(dir, ".mk-cache"))
 				out, err := cmd.CombinedOutput()
 				if err != nil {
 					t.Fatalf("mk %v: %v\n%s", args, err, out)

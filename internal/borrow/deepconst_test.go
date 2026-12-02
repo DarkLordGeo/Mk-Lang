@@ -19,6 +19,7 @@ import (
 // under a 16 MiB Go stack, where its recursive walk needed a frame per
 // node.
 func TestDeepConstTakes(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	ct := k.tab.Consts()
 	prev := types.NoConst

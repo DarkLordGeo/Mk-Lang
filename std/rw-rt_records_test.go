@@ -47,6 +47,7 @@ var rwRtTestsRef = regexp.MustCompile(`\btests_\w+\.mk\b`)
 // of rwRtModules exists in that module, or under std when the
 // comment names another module's.
 func TestRwRt_CitedTestFilesExist(t *testing.T) {
+	t.Parallel()
 	have := map[string]bool{}
 	err := filepath.WalkDir(".", func(p string, d os.DirEntry, err error) error {
 		if err != nil {

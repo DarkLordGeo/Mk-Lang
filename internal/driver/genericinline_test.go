@@ -168,7 +168,7 @@ export Main(sys: &System): OutOfMemory|ParseError|WriteError!void {
 	run := func(off bool, arg string) string {
 		noLeafInline = off
 		defer func() { noLeafInline = false }()
-		s, err := NewSession(Config{Root: dir, Target: types.X86_64Windows, Profile: types.Release, Tools: tools, CacheDir: t.TempDir()})
+		s, err := NewSession(Config{Root: dir, Target: types.X86_64Windows, Profile: types.Release, Tools: tools})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -270,7 +270,7 @@ export Main(sys: &System): WriteError!void {
 		"main.mk": src,
 	})
 	for _, prof := range []types.Profile{types.Dev, types.Release} {
-		s, err := NewSession(Config{Root: dir, Target: types.X86_64Windows, Profile: prof, Tools: tools, CacheDir: t.TempDir()})
+		s, err := NewSession(Config{Root: dir, Target: types.X86_64Windows, Profile: prof, Tools: tools})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -319,7 +319,7 @@ export Main(sys: &System): WriteError!void {
 	for _, off := range []bool{false, true} {
 		noLeafInline = off
 		noLoopVersions = off
-		s, err := NewSession(Config{Root: dir, Target: types.X86_64Windows, Profile: types.Release, Tools: tools, CacheDir: t.TempDir()})
+		s, err := NewSession(Config{Root: dir, Target: types.X86_64Windows, Profile: types.Release, Tools: tools})
 		noLeafInline = false
 		noLoopVersions = false
 		if err != nil {

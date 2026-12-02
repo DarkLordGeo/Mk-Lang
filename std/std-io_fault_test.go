@@ -667,7 +667,10 @@ func faultCases() []faultCase {
 
 // TestStdIo_FaultInjection runs every faultCases line over the scripted
 // Io and compares the program's line with the reference model's.
-func TestStdIo_FaultInjection(t *testing.T) { stdIoFault(t, hostIo) }
+func TestStdIo_FaultInjection(t *testing.T) {
+	t.Parallel()
+	stdIoFault(t, hostIo)
+}
 
 func stdIoFault(t *testing.T, h ioHost) {
 	exe := h.build(t, map[string]string{"core/io_zfault.mk": faultCore, "fs/zfault.mk": faultFs, "net/zfault.mk": faultNet}, faultProgram)

@@ -107,6 +107,7 @@ func TestSTDSYNC_Panics(t *testing.T) {
 // or a comment above it in the body, words naming the edge it creates (or
 // saying it orders nothing), as TestSTDSYNC_EveryAtomicNamesItsEdge checks std-sync's files.
 func TestSTDSYNC_WaitsEveryAtomicNamesItsEdge(t *testing.T) {
+	t.Parallel()
 	for _, f := range sync2Files {
 		b, err := os.ReadFile(filepath.FromSlash(f))
 		if err != nil {

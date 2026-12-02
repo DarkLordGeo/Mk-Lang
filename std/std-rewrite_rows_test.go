@@ -72,6 +72,7 @@ func srwRunN(t *testing.T, name, exe string, env []string, want string, n int, a
 // Each cell runs 20 times at `1 64 64` and 5 times at the row's quick args,
 // with 8 threads (GOMAXPROCS, MK_CARRIERS) as the row's concurrency spec.
 func TestSRW_SelpoolDeterministic(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	var row struct {
 		Quick         []string `json:"quick"`
@@ -116,6 +117,7 @@ func TestSRW_SelpoolDeterministic(t *testing.T) {
 // having no channel; selpool may skip it only for the reason that holds
 // (Zig's Select is over futures, not queues).
 func TestSRW_ChanRowsHaveZigCell(t *testing.T) {
+	t.Parallel()
 	type rowT struct {
 		Sources     map[string]string `json:"sources"`
 		Skip        map[string]string `json:"skip"`
@@ -166,6 +168,7 @@ func TestSRW_ChanRowsHaveZigCell(t *testing.T) {
 // `python -I tests/bench-lanes/std-rewrite/files_table.py.txt` to
 // regenerate and `--check` for the same comparison.
 func TestSRW_LinesAfterMatchesTree(t *testing.T) {
+	t.Parallel()
 	if os.Getenv("MK_SRW_LINES") != "1" {
 		t.Skip("std-rewrite's record check: set MK_SRW_LINES=1")
 	}

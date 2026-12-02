@@ -14,6 +14,7 @@ import (
 // arguments; a rename to a keyword, a used name or of a keyword is
 // refused with the reason.
 func TestLSPRename(t *testing.T) {
+	t.Parallel()
 	_, mainURI, utilURI := writeFixture(t)
 	c := start(t)
 	c.init(true)

@@ -21,6 +21,7 @@ import (
 // here literally (the driver's helloLinkGolden pins the link lines of a
 // real build too).
 func TestZeroTuningArgs(t *testing.T) {
+	t.Parallel()
 	c, err := compileArgs(CompileJob{Triple: "x86_64-pc-windows-msvc", Input: hostAbs("w", "p.ll"), Output: hostAbs("w", "p.o"), Opt: O3, LTO: true, CPU: "x86-64-v2"})
 	if err != nil {
 		t.Fatal(err)
@@ -82,6 +83,7 @@ func hostAbs(dir, name string) string {
 
 // TestParseTuning: names, values and the canonical String form.
 func TestParseTuning(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		in, canon string
 		want      Tuning
@@ -124,6 +126,7 @@ func TestParseTuning(t *testing.T) {
 // the backend job count and the thinLink route, and makes the pack
 // compile -flto=full.
 func TestTuningReachesEveryLTOStep(t *testing.T) {
+	t.Parallel()
 	tu := Tuning{Unroll: 600, NoLoopVec: true, NoSLP: true, ExtraVec: true, Interleave: 2}
 	want := []string{"-unroll-threshold=600", "-vectorize-loops=false", "-vectorize-slp=false", "-extra-vectorizer-passes", "-force-vector-interleave=2"}
 	b := thinBackendArgs("m.o", "m.bc", "m.n.o", tu)
@@ -201,6 +204,7 @@ func TestTuningReachesEveryLTOStep(t *testing.T) {
 // nothing else of a Tune is; unroll=llvm and the zero Tuning pass no
 // threshold there (LLVM's 300); the support pack (no LTO) never takes one.
 func TestUnrollReachesPackCompile(t *testing.T) {
+	t.Parallel()
 	job := func(lto bool, tu Tuning) []string {
 		t.Helper()
 		c, err := compileArgs(CompileJob{Triple: "x86_64-pc-windows-msvc", Input: hostAbs("w", "p.ll"), Output: hostAbs("w", "p.o"), Opt: O3, LTO: lto, CPU: "x86-64-v2", Tune: tu})

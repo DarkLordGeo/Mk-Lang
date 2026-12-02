@@ -38,6 +38,7 @@ func soundStreamDigest(p Profile, n int) string {
 // sample's profile; the 20,000-program sample of the default base takes
 // 29,706) and 200 of each other.
 func TestSoundGen_StreamsKept(t *testing.T) {
+	t.Parallel()
 	want := map[Profile]string{
 		ProfileCore:    "f57b1d0bd2b83b941e6dacd77fe676e8dfee51982689945427ffc987a82d7625",
 		ProfileTasks:   "d3d6c5664a34db7a24a081eac5db35ea729f5c8f8608113440d313410cbb39f2",

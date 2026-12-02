@@ -53,6 +53,7 @@ func readMutantTable(t *testing.T) []Mutant {
 }
 
 func TestMutant_Parse(t *testing.T) {
+	t.Parallel()
 	ms := readMutantTable(t)
 	if len(ms) < 20 {
 		t.Fatalf("%d mutants, want the table of 4.6.3", len(ms))
@@ -88,6 +89,7 @@ func TestMutant_Parse(t *testing.T) {
 // TestMutant_OverlayAlso: a row's also patches land in the overlay with its
 // first, two of one file in order.
 func TestMutant_OverlayAlso(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	for name, text := range map[string]string{"x.go": "a\nb\n", "y.go": "c\n"} {
 		if err := os.WriteFile(filepath.Join(root, name), []byte(text), 0o644); err != nil {
@@ -118,6 +120,7 @@ func TestMutant_OverlayAlso(t *testing.T) {
 }
 
 func TestMutant_Apply(t *testing.T) {
+	t.Parallel()
 	m := Mutant{ID: "M-T", Anchor: "x := 1\n", Replace: "x := 2\n", File: "f.go"}
 	got, err := ApplyMutant([]byte("a\r\nx := 1\r\nb\r\n"), m)
 	if err != nil || string(got) != "a\nx := 2\nb\n" {
@@ -137,6 +140,7 @@ func TestMutant_Apply(t *testing.T) {
 // (R2 to R18, R20 and R21), and every row a file of internal/borrow; a row
 // with witnesses may be a file of internal/check, and its witnesses exist.
 func TestMutant_Coverage(t *testing.T) {
+	t.Parallel()
 	ms := readMutantTable(t)
 	have := map[string]bool{}
 	for _, m := range ms {
@@ -165,6 +169,7 @@ func TestMutant_Coverage(t *testing.T) {
 // TestMutant_TableFresh (MK_SOUND=1): every anchor occurs exactly once in
 // borrow's current source, and each patched file still parses as Go.
 func TestMutant_TableFresh(t *testing.T) {
+	t.Parallel()
 	if os.Getenv("MK_SOUND") != "1" {
 		t.Skip("MK_SOUND=1 not set")
 	}

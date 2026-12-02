@@ -39,6 +39,7 @@ func resetProgram(f resetForm) string {
 // codes only; each correct form, and resetStoredText, is accepted and runs
 // clean.
 func TestSoundGen_ResetForms(t *testing.T) {
+	t.Parallel()
 	s := soundSess(t)
 	for mk := range resetMakes {
 		for view := range nResetViews {

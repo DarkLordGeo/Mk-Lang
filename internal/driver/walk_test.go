@@ -21,6 +21,7 @@ const nest = "Nest[T: Plain](x: T, n: int): int {\n    if n == 0 {\n        retu
 // whose body has an E0301. The walk treats the failed body as a leaf:
 // exactly that E0301, exit 1, and no E0000.
 func TestInstanceWalkSkipsFailedBodies(t *testing.T) {
+	t.Parallel()
 	r := check(t, Config{Root: writeTree(t, map[string]string{"m.mk": "F[T](x: T): int {\n    return true\n}\n\n" +
 		"export Main(sys: &System): int {\n    return F(1)\n}\n"})})
 	if got := codes(r); len(got) != 1 || got[0] != "E0301" || ExitStatus(r.Report) != 1 {
@@ -34,6 +35,7 @@ func TestInstanceWalkSkipsFailedBodies(t *testing.T) {
 // one started by a library function in a package with no bin. Finite
 // instantiation gets nothing from the walk.
 func TestCheckWalksTestRoots(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name  string
 		files map[string]string
@@ -57,7 +59,7 @@ func TestCheckWalksTestRoots(t *testing.T) {
 				t.Errorf("got %v, want one E0708 at %s\n%s", got, c.want, r.Report.Text(r.Sources))
 			}
 			// mk test reports the same site, and builds nothing.
-			s, err := NewSession(Config{Root: writeTree(t, c.files), CacheDir: t.TempDir()})
+			s, err := NewSession(Config{Root: writeTree(t, c.files)})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -74,6 +76,7 @@ func TestCheckWalksTestRoots(t *testing.T) {
 // runaway chain in a std module is E0708 in std's report, and the embedded
 // std walks clean, so Through stays Implemented().
 func TestWalkStdAsPackage(t *testing.T) {
+	t.Parallel()
 	files := fakeStdFiles()
 	files["fs/fs.mk"] = nest + "\nexport ReadText(): int {\n    return Nest(1, 3)\n}\n"
 	c, err := NewCorpusSession(Config{StdDir: writeTree(t, files)})
@@ -99,6 +102,7 @@ func TestWalkStdAsPackage(t *testing.T) {
 // encloses one at any depth is a walk leaf: each form gives exactly its
 // E0805 (missing return), never an E0000 of the walk.
 func TestWalkLeavesLostLiteralOwners(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct{ name, src, want string }{
 		{"slice method", "A(xs: mut []i32) {\n    xs.Sort(fn(a: &i32, b: &i32): bool {})\n}\n", "m.mk:2:41:E0805"},
 		{"fn parameter", "B(f: fn(): bool): bool {\n    return f()\n}\n\nA(): bool {\n    return B(fn(): bool {})\n}\n", "m.mk:6:26:E0805"},

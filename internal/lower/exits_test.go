@@ -59,6 +59,7 @@ func blockText(f string) map[string]string {
 }
 
 func TestR21_OnerrGuard(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, resSrc+`Save(): E!void {
 	var f := try Open()
 	onerr f.Abandon()
@@ -91,6 +92,7 @@ func TestR21_OnerrGuard(t *testing.T) {
 }
 
 func TestR21_OnerrGuardOnParameter(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, resSrc+`Finish(f: Res): E!void {
 	onerr f.Abandon()
 	try Other()
@@ -108,6 +110,7 @@ func TestR21_OnerrGuardOnParameter(t *testing.T) {
 }
 
 func TestR21_DeferInLoopEachIteration(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, resSrc+`Sum(xs: []int): int {
 	var s := 0
 	for x in xs {
@@ -152,6 +155,7 @@ func TestR21_DeferInLoopEachIteration(t *testing.T) {
 }
 
 func TestR14_TooLongShape(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `struct P {
 	x: int
 	y: int
@@ -170,6 +174,7 @@ TooLong(): int {
 }
 
 func TestR14_IfMatchWholeConstruct(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `struct P {
 	x: int
 	y: int
@@ -219,6 +224,7 @@ F(o: ?int): int {
 }
 
 func TestR14_LinearTempAtTryEdge(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, resSrc+`Acquire(): Res {
 	return Res(h: 2)
 }
@@ -251,6 +257,7 @@ F(): E!void {
 }
 
 func TestBreakFromBlockInsideHandler(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `error E
 F(x: int): E!int {
 	return x
@@ -293,6 +300,7 @@ G(xs: []int, c: bool): int {
 }
 
 func TestR17_ExitOrder(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, resSrc+`Work(io: Io) {
 }
 Par(io: Io, xs: []int): E!int {
@@ -364,6 +372,7 @@ Par(io: Io, xs: []int): E!int {
 // loop's header block, so a holder that keeps a loan on one through the
 // loop meets its scope end (E0506, borrow's).
 func TestForHeaderTemporaries(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `struct S {
 	n: int
 }

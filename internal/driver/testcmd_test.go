@@ -32,9 +32,6 @@ func testPkg(t *testing.T, files map[string]string) string {
 func mkTest(t *testing.T, cfg Config, opt TestOptions) *TestReport {
 	t.Helper()
 	cfg.Tools = needTools(t)
-	if cfg.CacheDir == "" {
-		cfg.CacheDir = t.TempDir()
-	}
 	if cfg.TestTimeout == 0 {
 		cfg.TestTimeout = time.Minute
 	}
@@ -97,6 +94,9 @@ test "prints" {
 // TestMkTestErrorReturnFails and TestMkTestOrderIsDeclarationOrder are
 // subtests of the same build.
 func TestMkTestChildProcesses(t *testing.T) {
+	if !linuxRun() {
+		t.Parallel()
+	}
 	dir := testPkg(t, map[string]string{"t.mk": testsSource})
 	rep := mkTest(t, Config{Root: filepath.Join(dir, "t.mk")}, TestOptions{})
 	want := "main adds pass\nmain panics panic\nmain returns an error error\nmain frees what it allocates pass\nmain prints pass"
@@ -133,6 +133,9 @@ func TestMkTestChildProcesses(t *testing.T) {
 // TestMkTestJSON: the report is one JSON object: tests, and per test its
 // module, name, result, status and output, plus the Passed and Failed counts.
 func TestMkTestJSON(t *testing.T) {
+	if !linuxRun() {
+		t.Parallel()
+	}
 	dir := testPkg(t, map[string]string{"t.mk": "test \"one\" {\n    Assert(true)\n}\n\ntest \"two\" {\n    Assert(false)\n}\n"})
 	rep := mkTest(t, Config{Root: filepath.Join(dir, "t.mk")}, TestOptions{})
 	var b bytes.Buffer
@@ -178,6 +181,9 @@ func TestMkTestChildTimeout(t *testing.T) {
 // TestMkTestPackageModules: tests of several modules run in module path
 // order, then declaration order, and a package needs no Main for mk test.
 func TestMkTestPackageModules(t *testing.T) {
+	if !linuxRun() {
+		t.Parallel()
+	}
 	dir := testPkg(t, map[string]string{
 		"pkg.mk":       manifest(nil),
 		"main/main.mk": "import lib\n\nexport Main(sys: &System) {\n}\n\ntest \"main first\" {\n    Assert(lib.Two() == 2)\n}\n",
@@ -239,6 +245,9 @@ func stdWithLeak(t *testing.T) string {
 // exits 102 with the runtime's leak line and fails as leak; one that frees
 // what it allocates passes.
 func TestMkTestLeakFails(t *testing.T) {
+	if !linuxRun() {
+		t.Parallel()
+	}
 	src := "import std.fs\n\ntest \"leaks\" (sys: &System) {\n    fs.ZzLeak(sys.heap.Alloc())\n}\n\n" +
 		"test \"frees\" (sys: &System) {\n    var xs := HeapList[int].New(sys.heap.Alloc())\n    defer xs.Free(sys.heap.Alloc())\n    try xs.Push(sys.heap.Alloc(), 7)\n}\n"
 	dir := testPkg(t, map[string]string{"t.mk": src})
@@ -273,6 +282,9 @@ func TestMkTestLinux(t *testing.T) {
 // one). Without a fresh arena the 3 MB test exits 102 with "leak: 1
 // allocations, 3000016 bytes still live".
 func TestTestArenaIsFresh(t *testing.T) {
+	if !linuxRun() {
+		t.Parallel()
+	}
 	const src = `error Bad
 
 test "big arena slice" (sys: &System) {
@@ -309,6 +321,9 @@ test "no system" {
 // order. The driver asserts the mechanism; whether every std block passes is
 // for std's own tests (std/rt, std/task: their tests_*.mk).
 func TestMkTestStdModules(t *testing.T) {
+	if !linuxRun() {
+		t.Parallel()
+	}
 	t.Run("OneBlock", func(t *testing.T) {
 		rep := mkTest(t, Config{StdTests: "std.rt"}, TestOptions{Run: "RT-F16-HeapZero"})
 		if len(rep.Tests) != 1 || rep.Tests[0].Module != "std.rt" || rep.Tests[0].Result != "pass" {
@@ -325,7 +340,7 @@ func TestMkTestStdModules(t *testing.T) {
 			{"std.rt", func(p string) bool { return p == "std.rt" }, false},
 			{"std.r", nil, false}, // a path prefix, not a text prefix: nothing
 		} {
-			cfg := Config{StdTests: c.std, Tools: needTools(t), CacheDir: t.TempDir()}
+			cfg := Config{StdTests: c.std, Tools: needTools(t)}
 			s, err := NewSession(cfg)
 			if err != nil {
 				t.Fatal(err)

@@ -157,6 +157,7 @@ func TestEmitLLDump(t *testing.T) {
 // TestEmitLLUnwritable: a directory that cannot be made is E0001
 // under fs, and no executable is written.
 func TestEmitLLUnwritable(t *testing.T) {
+	t.Parallel()
 	tools := needTools(t)
 	dir := writeTree(t, incPkg("x + 1"))
 	file := filepath.Join(t.TempDir(), "file")
@@ -181,6 +182,7 @@ func TestEmitLLUnwritable(t *testing.T) {
 // removes regular files only) is E0001 under fs naming the file, and no
 // executable is written.
 func TestEmitLLWriteFails(t *testing.T) {
+	t.Parallel()
 	tools := needTools(t)
 	dir := writeTree(t, incPkg("x + 1"))
 	ll := filepath.Join(t.TempDir(), "ll")
@@ -210,6 +212,7 @@ func TestEmitLLWriteFails(t *testing.T) {
 
 // TestIsPackLL: the names a rerun may remove.
 func TestIsPackLL(t *testing.T) {
+	t.Parallel()
 	for name, want := range map[string]bool{"p0000.ll": true, "p12345.ll": true, "support.ll": true,
 		"p000.ll": false, "p00a0.ll": false, "q0000.ll": false, "p0000.ll.txt": false, "support.o": false, "notes.ll": false} {
 		if got := isPackLL(name); got != want {

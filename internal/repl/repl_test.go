@@ -39,6 +39,9 @@ func runWithCache(m *testing.M) int {
 		defer os.RemoveAll(dir)
 		os.Setenv("MK_CACHE", dir)
 	}
+	// Warm std.core into the shared cache once before parallel tests start so
+	// they do not all cold-compile std simultaneously.
+	_ = Run(strings.NewReader("1\n"), io.Discard, io.Discard, Options{})
 	return m.Run()
 }
 
@@ -123,6 +126,7 @@ func standalone(t *testing.T) Options {
 // own declaration, a redefinition that replaces the first, and the end of
 // input ending the session with status 0.
 func TestScriptedSession(t *testing.T) {
+	t.Parallel()
 	script := `1 + 2
 "hi"
 'c'
@@ -159,6 +163,7 @@ Sq(1)
 // error and an Io call are reported on stderr at the entry's own line and
 // column, nothing of them is kept, and the next entries still run.
 func TestErrorsKeepSessionAlive(t *testing.T) {
+	t.Parallel()
 	script := `nope + 1
 1 + "x"
 Bad(): int { return true }
@@ -188,6 +193,7 @@ Print(1)
 // a lower one that stops a long loop the default would finish; E0902 names
 // the steps and the session goes on; :fuel default restores the default.
 func TestFuelLimit(t *testing.T) {
+	t.Parallel()
 	script := `Forever(): int {
     for {
     }
@@ -235,6 +241,7 @@ Count(1000)
 // while something uses it (an unused import is E0208, which would stop
 // every later evaluation), and an unknown module is refused.
 func TestStdImports(t *testing.T) {
+	t.Parallel()
 	script := `import std.math
 1 + 1
 import std.nosuch
@@ -289,6 +296,7 @@ const testManifest = `const Package = pkg.Package(
 // package's modules; :query answers about them; the package's files are
 // unchanged and the scratch file is gone after the session.
 func TestPackageImports(t *testing.T) {
+	t.Parallel()
 	files := map[string]string{
 		"pkg.mk":        testManifest,
 		"main.mk":       "import src.util\n\nexport Main(sys: &System) {\n    _ = Helper(util.Twice(1))\n}\n\nHelper(x: int): int {\n    return x + 100\n}\n",
@@ -328,6 +336,7 @@ util.Nope(1)
 // on it still gets its value. A names error in the package stops the check
 // before any evaluation (the phase rule), and the entry then says so.
 func TestPackageDiagnosticsOnce(t *testing.T) {
+	t.Parallel()
 	dir := writeTree(t, map[string]string{
 		"pkg.mk":       testManifest,
 		"main.mk":      "export Main(sys: &System) {\n}\n",
@@ -355,6 +364,7 @@ func TestPackageDiagnosticsOnce(t *testing.T) {
 // TestCommands: :help, an unknown command, :reset, :quit before the
 // end of input, and a .mk file root refused as a usage error (status 2).
 func TestCommands(t *testing.T) {
+	t.Parallel()
 	out, errOut, code := pipeSession(t, standalone(t), ":help\nF(): int { return 1 }\n:reset\nF()\n:nope\n:quit\n2 + 2\n")
 	if code != 0 {
 		t.Fatalf("status %d", code)
@@ -376,16 +386,20 @@ func TestCommands(t *testing.T) {
 // stdout as pipes from another process: values on stdout, a diagnostic on
 // stderr, status 0 at the end of input, no prompt when stdin is a pipe.
 func TestMkReplProcess(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("builds mk")
 	}
-	exe := filepath.Join(t.TempDir(), "mk")
-	if runtime.GOOS == "windows" {
-		exe += ".exe"
-	}
-	gobin := filepath.Join(runtime.GOROOT(), "bin", "go")
-	if out, err := exec.Command(gobin, "build", "-o", exe, "mk/cmd/mk").CombinedOutput(); err != nil {
-		t.Fatalf("go build: %v\n%s", err, out)
+	exe := os.Getenv("MK_TEST_EXE")
+	if exe == "" {
+		exe = filepath.Join(t.TempDir(), "mk")
+		if runtime.GOOS == "windows" {
+			exe += ".exe"
+		}
+		gobin := filepath.Join(runtime.GOROOT(), "bin", "go")
+		if out, err := exec.Command(gobin, "build", "-o", exe, "mk/cmd/mk").CombinedOutput(); err != nil {
+			t.Fatalf("go build: %v\n%s", err, out)
+		}
 	}
 	cmd := exec.Command(exe, "repl")
 	cmd.Dir = t.TempDir()
@@ -438,6 +452,7 @@ func TestMkReplProcess(t *testing.T) {
 // (directory mode, a bin root), so the session's empty Main is what lets
 // A() + 1 evaluate.
 func TestInterruptClosesSession(t *testing.T) {
+	t.Parallel()
 	dir := writeTree(t, map[string]string{"a.mk": "A(): int {\n    return 1\n}\n"})
 	s, err := New(Options{Root: dir})
 	if err != nil {
@@ -481,6 +496,7 @@ func TestInterruptClosesSession(t *testing.T) {
 // reported at the body's line, not as an expression that stops at the
 // signature, and is not kept.
 func TestSyntaxInFunctionBody(t *testing.T) {
+	t.Parallel()
 	out, errOut, code := pipeSession(t, standalone(t), "G(): int {\n    return 1 2\n}\nG()\n")
 	if code != 0 {
 		t.Fatalf("status %d", code)

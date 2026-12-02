@@ -57,6 +57,7 @@ func corpusText(t *testing.T) string {
 }
 
 func TestCorpusGolden(t *testing.T) {
+	t.Parallel()
 	got := corpusText(t)
 	path := filepath.Join("testdata", "corpus.golden")
 	if *update {
@@ -86,6 +87,7 @@ func TestCorpusGolden(t *testing.T) {
 // TestDeterministic: the same input lowers to byte-identical printed MIR
 // twice in a row and from 8 goroutines at once.
 func TestDeterministic(t *testing.T) {
+	t.Parallel()
 	src := `error E
 F(xs: []int, n: int): E!int {
 	defer G()

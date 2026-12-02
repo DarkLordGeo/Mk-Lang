@@ -22,6 +22,7 @@ import (
 // syntax. A const, a function, a universe name and an item named through a
 // module or a type are E0301 `reason: not a place`, one diagnostic each.
 func TestE0301_NotAPlace(t *testing.T) {
+	t.Parallel()
 	cases := []struct{ name, src, want string }{
 		{"const", "const K: int = 1\n\nG() {\n\tK = 2\n}\n", "E0301@4:2"},
 		{"function", "F(x: int) {\n\tF = F\n}\n", "E0301@2:2"},
@@ -64,6 +65,7 @@ func TestE0301_NotAPlace(t *testing.T) {
 // with the alias expanded, judged like any other, never a silent Poison
 // that lower turns into an ICE.
 func TestEnumAndAliasCallsConvert(t *testing.T) {
+	t.Parallel()
 	const decls = "enum Rep: u8 {\n\tA\n\tB\n}\n\nenum C {\n\tR\n}\n\ntype CA = C\n\ntype Byte = u8\n\nerror E1\n\nerror E2\n\ntype LE = E1 | E2\n\ntype Pair = (left: int, right: int)\n\n"
 	// decls is 21 lines; a body's first statement is on line 23.
 	runBodyCases(t, []bodyCase{
@@ -119,6 +121,7 @@ func TestEnumAndAliasCallsConvert(t *testing.T) {
 // lower cannot take it for a dot call (whose member node carries the call's
 // Use) and read the type name as a receiver.
 func TestNamespaceFormMethodCall(t *testing.T) {
+	t.Parallel()
 	src := "struct Pt {\n\tx: int\n\ty: int\n}\n\nPt.Sum(&self): int {\n\treturn self.x + self.y\n}\n\nPt.Bump(mut self) {\n\tself.x += 1\n}\n\nPt.Get(self): int {\n\treturn self.x\n}\n\n" +
 		"interface Named {\n\tName(&self): int\n}\n\nimpl Named for Pt {\n\tName(&self): int {\n\t\treturn self.y\n\t}\n}\n\n" +
 		"Z1(): int {\n\tp := Pt(x: 1, y: 2)\n\treturn Pt.Sum(&p)\n}\n\n" +
@@ -172,6 +175,7 @@ func TestNamespaceFormMethodCall(t *testing.T) {
 // the operator. Each unhandled value is one root cause, so `F() == F()`
 // has two.
 func TestE0802_OperatorOperand(t *testing.T) {
+	t.Parallel()
 	const decls = "error E1\n\nF(): E1!int {\n\treturn 1\n}\n\nF2(): E1!bool {\n\treturn true\n}\n\n"
 	// A body's first statement is on line 12.
 	runBodyCases(t, []bodyCase{
@@ -200,6 +204,7 @@ func TestE0802_OperatorOperand(t *testing.T) {
 // TestE0804_NoCascade: after E0804 the `try` is Poison, so the binding it
 // initializes draws nothing more at its uses.
 func TestE0804_NoCascade(t *testing.T) {
+	t.Parallel()
 	runBodyCases(t, []bodyCase{
 		{"optional", "T1(o: ?int): int {\n\tx := try o\n\treturn x\n}\n", "E0804@2:7"},
 		{"optional in a fallible function", "error E1\n\nT1(o: ?int): E1!int {\n\tx := try o\n\treturn x + 1\n}\n", "E0804@4:7"},
@@ -215,6 +220,7 @@ func TestE0804_NoCascade(t *testing.T) {
 // TestValidSeedsClean: the valid seeds (reviewSeeds) check with
 // no diagnostic and no Poison expression lower would read (silentPoison).
 func TestValidSeedsClean(t *testing.T) {
+	t.Parallel()
 	for i, src := range reviewSeeds {
 		w := newWorld(t, true)
 		b := checkBody(t, w, "", src)

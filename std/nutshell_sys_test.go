@@ -19,6 +19,7 @@ import (
 )
 
 func TestNutshellSysSurface(t *testing.T) {
+	t.Parallel()
 	linux, nut := sysSurface(t, "sys/linux"), sysSurface(t, "sys/nutshell")
 	if len(linux) == 0 {
 		t.Fatal("std/sys/linux exports nothing (the reader no longer matches?)")
@@ -36,6 +37,7 @@ func TestNutshellSysSurface(t *testing.T) {
 }
 
 func TestNutshellSyscallOnly(t *testing.T) {
+	t.Parallel()
 	const decl = "Syscall(n: uint, a0: uint, a1: uint, a2: uint, a3: uint, a4: uint, a5: uint): int"
 	for _, dir := range []string{"sys/linux", "sys/nutshell"} {
 		if !slices.Contains(strings.Split(readText(t, dir+"/syscall.mk"), "\n"), decl) {

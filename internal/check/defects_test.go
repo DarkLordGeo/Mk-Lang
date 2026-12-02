@@ -20,6 +20,7 @@ import (
 // whose fix wrote `_ = -1` inside the handler. The first case is
 // the conformance unit D418_accept_discard_else_value word for word.
 func TestChatDiscardElseValue(t *testing.T) {
+	t.Parallel()
 	const decls = "error Bad\nerror Gone\ntype E = Bad | Gone\nLoad(i: int): E!int {\n\tif i == 0 {\n\t\tfail Bad\n\t}\n\treturn i\n}\nTwo(n: int): Bad!void {\n\tif n == 0 {\n\t\tfail Bad\n\t}\n}\n"
 	runBodyCases(t, []bodyCase{
 		{"conformance unit", decls + "Run(w: ?int) {\n\t_ = w else { 1 }\n\t_ = Load(0) else { 0 }\n\t_ = Load(0) else e {\n\t\t_ = e\n\t\t0\n\t}\n}\n", ""},

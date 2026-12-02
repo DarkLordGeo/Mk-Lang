@@ -43,6 +43,7 @@ func pendingOnceWired(a Allowlist, r *Result, avail driver.StageSet) (problems [
 // TestNoPendingOnceEveryStageIsWired runs pendingOnceWired over doc/'s
 // blocks and the conformance units.
 func TestNoPendingOnceEveryStageIsWired(t *testing.T) {
+	t.Parallel()
 	r := fullRun(t)
 	a, err := LoadPending()
 	if err != nil {
@@ -65,6 +66,7 @@ func TestNoPendingOnceEveryStageIsWired(t *testing.T) {
 // pendingOnceWired enforces over this build of mk. Without fullRun, so a
 // driver change that drops a stage fails here at once.
 func TestEnforcedWithThisBuild(t *testing.T) {
+	t.Parallel()
 	if missing := allStages() &^ driver.Available(); missing != 0 {
 		t.Fatalf("driver.Available() lacks %v; F9 (TestNoPendingOnceEveryStageIsWired) would not enforce", missing.Stages())
 	}
@@ -79,6 +81,7 @@ func TestEnforcedWithThisBuild(t *testing.T) {
 // With every stage wired, a PENDING conformance unit fails the check even
 // when pending.txt lists it, and so does the line.
 func TestNoPendingOnceWiredCoversConformanceUnits(t *testing.T) {
+	t.Parallel()
 	u := &Unit{Key: "tests/conformance/codes/E0903", Verdict: VerdictReject}
 	r := &Result{Units: []UnitResult{{Unit: u, Judgement: Judgement{Status: StatusPending, Reason: "needs StageGen"}, Explained: "gen"}}}
 	a, err := ParseAllowlist(u.Key + " gen\n")
@@ -123,6 +126,7 @@ func lineHasCToolArg(line string) bool {
 }
 
 func TestNoCSource(t *testing.T) {
+	t.Parallel()
 	for s, want := range map[string]bool{`args("-x", "c")`: true, `"-x", "c++"`: true, `"-xc"`: true, `"rt/start.c"`: true,
 		`"x.h"`: true, `// "x.h"`: false, `    // __has_include("opt.h")`: false, `"-x", "ir"`: false, `"a.cache"`: false, `"lib.cpp2"`: false} {
 		if lineHasCToolArg(s) != want {

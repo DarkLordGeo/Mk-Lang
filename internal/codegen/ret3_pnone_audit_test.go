@@ -24,6 +24,7 @@ import (
 )
 
 func TestRet3InternalGatingAudit(t *testing.T) {
+	t.Parallel()
 	// Verify LowerInternal is strictly gated OFF (must keep sret([24 x i8])) for:
 	// extern, export extern (Extern=true), fn values (AddrTaken / const reloc),
 	// Spawned task body, section func, and normal Main.
@@ -97,6 +98,7 @@ func TestRet3InternalGatingAudit(t *testing.T) {
 }
 
 func TestRet3DeepTryChainAudit(t *testing.T) {
+	t.Parallel()
 	// 5-level deep `try` chain for BOTH E!str and E![]u64!
 	e2 := newTestEnv()
 	u := buildDeepTryUnit(e2)
@@ -279,6 +281,7 @@ func buildDeepTryUnit(e *testEnv) *Unit {
 }
 
 func TestPnone3Module32OpcodeAndMixedUseAudit(t *testing.T) {
+	t.Parallel()
 	// 3-module 32-opcode threaded VM passing []u8 + mut []u64 + 8 scalar regs (and 7 scalar regs)
 	// across `become` on Win64 & Linux, PLUS mixed use where module `vm` ALSO calls an element
 	// of the handler table via normal non-become CallValue!

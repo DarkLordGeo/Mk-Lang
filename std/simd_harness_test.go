@@ -261,6 +261,7 @@ func s8GroOnlyIn(t *testing.T, fns map[string][]string, op string, allowed ...st
 // wired, against a scalar Zig). Such a row skips the
 // fixed-target languages with a reason and says so in its notes.
 func TestSimd_BenchRowsOneInstructionSet(t *testing.T) {
+	t.Parallel()
 	rows, err := filepath.Glob(filepath.Join("..", "tests", "bench-lanes", "simd8", "*", "bench.json"))
 	if err != nil {
 		t.Fatal(err)

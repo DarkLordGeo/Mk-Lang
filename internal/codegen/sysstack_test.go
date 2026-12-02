@@ -66,6 +66,7 @@ func sysBodies(e *testEnv, withSS bool) ([]*mir.Body, []types.ItemID) {
 // SystemStack and mk_call_system; a variadic call names the variadic type;
 // without std.task.SystemStack in the build every extern is called directly.
 func TestSystemStackRouting(t *testing.T) {
+	t.Parallel()
 	e := newTestEnv()
 	bodies, bodiless := sysBodies(e, true)
 	ll := emit(t, e, unitOf(e, bodies, bodiless...), types.X86_64Windows, types.Dev)
@@ -195,6 +196,7 @@ define i64 @Raw(i64 %n) nounwind {
 `
 
 func TestSystemStackTIB(t *testing.T) {
+	t.Parallel()
 	for _, target := range runTargets {
 		for _, opt := range []string{"-O0", "-O2"} {
 			t.Run(target.Name+opt, func(t *testing.T) {

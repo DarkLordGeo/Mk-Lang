@@ -13,6 +13,7 @@ import (
 // so its right side is a value position: a value match or if there parses
 // into the DestructureStmt; it was E0101.
 func TestProcmanDestructureValue(t *testing.T) {
+	t.Parallel()
 	for _, body := range []string{
 		"(line, col) := match e {\n        .A { (line: 1, col: 2) }\n    }",
 		"Point(x, y) := if c { p } else { q }",
@@ -33,6 +34,7 @@ func TestProcmanDestructureValue(t *testing.T) {
 // is one E0101 naming the order, at the requires; it was "function needs a
 // body" at the signature and "expected an item" after it.
 func TestImgprocCpuBeforeRequires(t *testing.T) {
+	t.Parallel()
 	r := parse(t, "F(n: int): int cpu \"x86-64-v3\"\n    requires n > 0\n{\n    return n\n}\n", Options{})
 	if len(r.diags) != 1 || !strings.Contains(r.diags[0].Message, "requires and ensures lines come before the cpu") {
 		t.Fatalf("diagnostics:\n  %s", strings.Join(r.codes(), "\n  "))

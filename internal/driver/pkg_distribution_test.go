@@ -49,6 +49,7 @@ func copyDirAll(t *testing.T, src, dst string) {
 }
 
 func TestKit_OfflineDepTreeWhyPerimeterVendorReplace(t *testing.T) {
+	t.Parallel()
 	kits := writeTree(t, map[string]string{
 		"web/pkg.mk": "const Package = pkg.Package(name: \"web\")\n",
 		"web/web.mk": "export Greet(): str {\n    return \"hi from kit\"\n}\n",
@@ -64,7 +65,7 @@ func TestKit_OfflineDepTreeWhyPerimeterVendorReplace(t *testing.T) {
 	})
 	app := filepath.Join(ws, "app")
 	std := fakeStd(t)
-	cfg := Config{Root: app, StdDir: std, KitsDir: kits, Offline: true, Locked: true, CacheDir: t.TempDir()}
+	cfg := Config{Root: app, StdDir: std, KitsDir: kits, Offline: true, Locked: true}
 
 	s, err := NewSession(cfg)
 	if err != nil {
@@ -115,7 +116,7 @@ func TestKit_OfflineDepTreeWhyPerimeterVendorReplace(t *testing.T) {
 	relocated := filepath.Join(t.TempDir(), "relocated")
 	copyDirAll(t, app, relocated)
 	// Ensure KitsDir is empty and Offline+Locked are active.
-	relCfg := Config{Root: relocated, StdDir: std, Offline: true, Locked: true, CacheDir: t.TempDir()}
+	relCfg := Config{Root: relocated, StdDir: std, Offline: true, Locked: true}
 	rs, err := NewSession(relCfg)
 	if err != nil {
 		t.Fatal(err)
@@ -186,7 +187,6 @@ func TestCollection_ManifestEnvCLIVendorAndErrors(t *testing.T) {
 		Offline:     true,
 		Locked:      true,
 		Collections: map[string]string{"team": filepath.Join(ws, "libs_cli")},
-		CacheDir:    t.TempDir(),
 	}
 	s, err := NewSession(cfg)
 	if err != nil {
@@ -208,7 +208,7 @@ func TestCollection_ManifestEnvCLIVendorAndErrors(t *testing.T) {
 
 	relocated := filepath.Join(t.TempDir(), "relocated")
 	copyDirAll(t, app, relocated)
-	relCfg := Config{Root: relocated, StdDir: std, Offline: true, Locked: true, CacheDir: t.TempDir()}
+	relCfg := Config{Root: relocated, StdDir: std, Offline: true, Locked: true}
 	rs, err := NewSession(relCfg)
 	if err != nil {
 		t.Fatal(err)
@@ -245,6 +245,7 @@ func TestCollection_ManifestEnvCLIVendorAndErrors(t *testing.T) {
 }
 
 func TestPkgCmd_LocalLibInstallKitsAndTestDep(t *testing.T) {
+	t.Parallel()
 	ws := t.TempDir()
 	std := fakeStd(t)
 	kits := writeTree(t, map[string]string{
@@ -262,7 +263,7 @@ func TestPkgCmd_LocalLibInstallKitsAndTestDep(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	clean(t, check(t, Config{Root: libDir, StdDir: std, CacheDir: t.TempDir()}))
+	clean(t, check(t, Config{Root: libDir, StdDir: std}))
 
 	appDir, err := NewPackage(ws, "app", MinorOf(Release))
 	if err != nil {
@@ -272,7 +273,6 @@ func TestPkgCmd_LocalLibInstallKitsAndTestDep(t *testing.T) {
 		KitsDir:     kits,
 		Offline:     true,
 		Collections: map[string]string{"team": col},
-		CacheDir:    t.TempDir(),
 	}
 
 	// ListKits finds web even without seed/.
@@ -345,6 +345,7 @@ func TestPkgCmd_LocalLibInstallKitsAndTestDep(t *testing.T) {
 }
 
 func TestSingleFileContextNote(t *testing.T) {
+	t.Parallel()
 	std := fakeStd(t)
 
 	// Single-file inside a package failing with E0201 gets the package hint.
@@ -353,7 +354,7 @@ func TestSingleFileContextNote(t *testing.T) {
 		"src/main.mk":   "export Main(): int {\n    return Helper()\n}\n",
 		"src/helper.mk": "Helper(): int {\n    return 7\n}\n",
 	})
-	r1 := check(t, Config{Root: filepath.Join(pkg, "src", "main.mk"), StdDir: std, CacheDir: t.TempDir()})
+	r1 := check(t, Config{Root: filepath.Join(pkg, "src", "main.mk"), StdDir: std})
 	if !strings.Contains(strings.Join(r1.Notes, "\n"), "single-file mode, which ignores pkg.mk") {
 		t.Errorf("package single-file notes = %q", r1.Notes)
 	}
@@ -363,13 +364,13 @@ func TestSingleFileContextNote(t *testing.T) {
 		"main.mk":   "export Main(): int {\n    return Helper()\n}\n",
 		"helper.mk": "Helper(): int {\n    return 7\n}\n",
 	})
-	r2 := check(t, Config{Root: filepath.Join(dir, "main.mk"), StdDir: std, CacheDir: t.TempDir()})
+	r2 := check(t, Config{Root: filepath.Join(dir, "main.mk"), StdDir: std})
 	if !strings.Contains(strings.Join(r2.Notes, "\n"), "ignores the other .mk files") {
 		t.Errorf("directory single-file notes = %q", r2.Notes)
 	}
 
 	// Clean single-file check emits NO note.
-	r3 := check(t, Config{Root: filepath.Join(dir, "helper.mk"), StdDir: std, CacheDir: t.TempDir()})
+	r3 := check(t, Config{Root: filepath.Join(dir, "helper.mk"), StdDir: std})
 	clean(t, r3)
 	if len(r3.Notes) != 0 {
 		t.Errorf("clean single-file emitted unexpected notes = %q", r3.Notes)
@@ -377,6 +378,7 @@ func TestSingleFileContextNote(t *testing.T) {
 }
 
 func TestKit_RealWebOffline(t *testing.T) {
+	t.Parallel()
 	kits, err := filepath.Abs(filepath.Join("..", "..", "kits"))
 	if err != nil {
 		t.Fatal(err)
@@ -404,7 +406,7 @@ func TestKit_RealWebOffline(t *testing.T) {
 			"    _ = Routes\n" +
 			"}\n",
 	})
-	cfg := Config{Root: app, KitsDir: kits, Offline: true, Locked: true, CacheDir: t.TempDir()}
+	cfg := Config{Root: app, KitsDir: kits, Offline: true, Locked: true}
 	s, err := NewSession(cfg)
 	if err != nil {
 		t.Fatal(err)

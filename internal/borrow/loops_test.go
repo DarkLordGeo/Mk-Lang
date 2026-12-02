@@ -54,6 +54,7 @@ func (m *mb) mutLoop(xs mir.LocalID, body func(x mir.LocalID)) mir.SpanID {
 // All(io: Io, xs: mut []i32) { scope s := io.Scope() { for x in mut xs {
 // s.go Bump(x) } } }: ok; every x is kept by the scope.
 func TestR20_All(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	k.taskLib()
 	m := k.body(k.sig("All", []types.Param{k.param("io", k.Io), k.param("xs", k.tab.MutSlice(types.I32))}, types.Void, types.EmptyErrors))
@@ -71,6 +72,7 @@ func TestR20_All(t *testing.T) {
 // entry: var last: ?mut i32 = none; for x in mut xs { last = some(x) }; for
 // y in mut xs { } // <- E0501; Use(&last).
 func TestR20_TwoActivations(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	omi := k.tab.Optional(k.tab.Mut(types.I32))
 	m := k.body(k.sig("F", []types.Param{k.param("xs", k.tab.MutSlice(types.I32))}, types.Void, types.EmptyErrors))
@@ -89,6 +91,7 @@ func TestR20_TwoActivations(t *testing.T) {
 // xs.Swap(0, 1) inside for x in mut xs is E0501 at the call, before or
 // after the use of x: the loop's holder loan is live through the loop.
 func TestR20_SwapInLoop(t *testing.T) {
+	t.Parallel()
 	for _, before := range []bool{true, false} {
 		k := newKit(t)
 		ms := k.tab.MutSlice(types.I32)

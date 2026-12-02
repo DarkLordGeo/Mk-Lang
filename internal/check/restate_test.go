@@ -23,6 +23,7 @@ import (
 // release. The honest twins name the callee's item as this file can
 // (`lib.Lim`) and are accepted.
 func TestRestateByMeaning(t *testing.T) {
+	t.Parallel()
 	const libExp = "export const Lim: int = 4\n\nexport At[const N: int](): int\n\trequires N >= 0 && N < Lim {\n\treturn N\n}\n\n" +
 		"export G[T](): int\n\trequires SizeOf[T]() < Lim {\n\treturn 0\n}\n"
 	const libPriv = "const Lim: int = 4\n\nexport At[const N: int](): int\n\trequires N >= 0 && N < Lim {\n\treturn N\n}\n\n" +
@@ -89,6 +90,7 @@ func TestRestateByMeaning(t *testing.T) {
 // gives each caller the diagnostics, bodies and read sets a callee checked
 // from source does (the warm and --no-cache verdicts agree).
 func TestLoadedCalleeAnswersAlike(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, lib, app string
 		e0706          int    // E0706s in the diagnostics
@@ -127,6 +129,7 @@ func TestLoadedCalleeAnswersAlike(t *testing.T) {
 // clause's text (exprText), and a label is never read as a name: a callee
 // parameter named as the field is not substituted into the label.
 func TestLabelsSpelled(t *testing.T) {
+	t.Parallel()
 	src := "struct P {\n\ta: int\n\tb: int\n}\n\n" + // lines 1-4
 		"F(const a: int): int\n\trequires P(a: a, b: 1).a < 4 {\n\treturn a\n}\n\n" + // lines 6-9
 		"G[const k: int](): int {\n\treturn F(k)\n}\n" // lines 11-13

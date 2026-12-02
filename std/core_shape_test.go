@@ -49,6 +49,7 @@ func core8Receiver(lines []string) map[string]string {
 }
 
 func TestCore_TransportMatchesReference(t *testing.T) {
+	t.Parallel()
 	ref, err := os.ReadFile("../doc/reference.md")
 	if err != nil {
 		t.Fatal(err)

@@ -73,6 +73,7 @@ Down(n: int): int {
 // a fn value read from the table, with no Return and no StorageDead or
 // cleanup after its operands.
 func TestLangBecomeLowersToTailCall(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, becomeChains)
 	for _, c := range []struct{ body, callee string }{
 		{"Count", "Count("},
@@ -109,6 +110,7 @@ func TestLangBecomeLowersToTailCall(t *testing.T) {
 // an open end one compare in the scrutinee's own type, and the match is
 // tested arm by arm.
 func TestLangRangeLowersToCompares(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `F(x: i8): int {
 	return match x {
 		-10..20 { 1 }
@@ -210,6 +212,7 @@ func evalChain(t *testing.T, h string, fuel uint64) (int64, *types.EvalError) {
 // fuel; with too little fuel the same chain stops with EvalFuel, since each
 // call is charged.
 func TestLangEvalChain(t *testing.T) {
+	t.Parallel()
 	const n = 10_000_000
 	for _, c := range []struct{ name, h string }{
 		{"direct", "H(): int {\n\treturn Count(10000000, 0)\n}\n"},

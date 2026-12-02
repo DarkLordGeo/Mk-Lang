@@ -27,6 +27,9 @@ import (
 const becomeChainOut = "direct 10000000\nfn table 10000000\ngeneric 10000000\nmethod 10000000\nmemory 6 10000000\nstack 10000028\n"
 
 func TestBecome_Chains(t *testing.T) {
+	if !linuxRun() {
+		t.Parallel()
+	}
 	tools := needTools(t)
 	dir := filepath.Join("testdata", "become")
 	targets := []types.Target{types.X86_64Windows}
@@ -39,7 +42,10 @@ func TestBecome_Chains(t *testing.T) {
 	for _, target := range targets {
 		for _, prof := range []types.Profile{types.Dev, types.Release} {
 			t.Run(target.Name+"/"+prof.String(), func(t *testing.T) {
-				s, err := NewSession(Config{Root: dir, Target: target, Profile: prof, Tools: tools, CacheDir: t.TempDir()})
+				if !linuxRun() {
+					t.Parallel()
+				}
+				s, err := NewSession(Config{Root: dir, Target: target, Profile: prof, Tools: tools})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -66,6 +72,7 @@ func TestBecome_Chains(t *testing.T) {
 // call, followed by ret, for each become: direct, generic and method calls
 // name their callee, the fn table's is indirect.
 func TestBecome_EmitsMustTail(t *testing.T) {
+	t.Parallel()
 	var mu sync.Mutex
 	var ll strings.Builder
 	hooks := TestHooks{OnLL: func(name, text string) {
@@ -74,7 +81,7 @@ func TestBecome_EmitsMustTail(t *testing.T) {
 		mu.Unlock()
 	}}
 	s, err := NewSession(Config{Root: filepath.Join("testdata", "become"), Target: types.X86_64Windows, Profile: types.Release,
-		Tools: needTools(t), CacheDir: t.TempDir(), TestHooks: hooks})
+		Tools: needTools(t), TestHooks: hooks})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,6 +115,7 @@ func TestBecome_EmitsMustTail(t *testing.T) {
 // (free.go) reads it the same way, but its callees are intrinsics, which
 // become cannot reach (E0314).
 func TestBecome_QueryCallers(t *testing.T) {
+	t.Parallel()
 	dir := writeTree(t, map[string]string{
 		"pkg.mk": fixBecomeManifest,
 		"src/main.mk": `Count(n: int, acc: int): int {
@@ -134,7 +142,7 @@ export Main(sys: &System): WriteError!void {
 }
 `,
 	})
-	s, err := NewSession(Config{Root: dir, CacheDir: t.TempDir()})
+	s, err := NewSession(Config{Root: dir})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -160,6 +168,7 @@ export Main(sys: &System): WriteError!void {
 // local not consumed is E0402, and the result's loans meet the
 // signature's sources as a return's do (E0602).
 func TestBecome_BorrowRefusals(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct{ name, src, want string }{
 		{"argument borrows a local", "Sum(x: &int, n: int): int {\n    if n == 0 {\n        return *x\n    }\n    v := *x + n\n    become Sum(&v, n - 1)\n}\n", "E0603"},
 		{"linear local", "linear struct Tok {\n    id: int\n}\n\nSpend(t: Tok): int {\n    Tok(id) := t\n    return id\n}\n\nHold(n: int): int {\n    t := Tok(id: n)\n    if n == 0 {\n        return Spend(t)\n    }\n    become Hold(n - 1)\n}\n", "E0402"},
@@ -172,7 +181,7 @@ func TestBecome_BorrowRefusals(t *testing.T) {
 			t.Parallel()
 			dir := writeTree(t, map[string]string{"pkg.mk": fixBecomeManifest,
 				"src/main.mk": c.src + "\nexport Main(sys: &System): WriteError!void {\n    try sys.Print(\"x\\n\")\n}\n"})
-			s, err := NewSession(Config{Root: dir, CacheDir: t.TempDir()})
+			s, err := NewSession(Config{Root: dir})
 			if err != nil {
 				t.Fatal(err)
 			}

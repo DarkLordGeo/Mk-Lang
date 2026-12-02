@@ -23,6 +23,7 @@ import (
 // release that is not newer than current, or than the running mk, and
 // says to name the version; named, the older version is installed.
 func TestUpgradeNoDowngrade(t *testing.T) {
+	t.Parallel()
 	if upgradeHost() == "" {
 		t.Skipf("SKIP: no release host for %s/%s", runtime.GOOS, runtime.GOARCH)
 	}
@@ -64,6 +65,7 @@ func TestUpgradeNoDowngrade(t *testing.T) {
 // unpacked release (bin/mk beside RELEASE.txt or llvm/bin) is refused, and
 // nothing is written beside it.
 func TestUpgradeSelfContainedNeedsARelease(t *testing.T) {
+	t.Parallel()
 	if upgradeHost() == "" {
 		t.Skipf("SKIP: no release host for %s/%s", runtime.GOOS, runtime.GOARCH)
 	}
@@ -92,6 +94,7 @@ func TestUpgradeSelfContainedNeedsARelease(t *testing.T) {
 // address to plain http on another host is refused before any request to
 // it, and nothing changes.
 func TestUpgradeRefusesHTTPRedirect(t *testing.T) {
+	t.Parallel()
 	if upgradeHost() == "" {
 		t.Skipf("SKIP: no release host for %s/%s", runtime.GOOS, runtime.GOARCH)
 	}
@@ -121,6 +124,7 @@ func TestUpgradeRefusesHTTPRedirect(t *testing.T) {
 // is unpacked but current cannot move, the result says where the new
 // version is, and the message names it instead of "nothing was changed".
 func TestUpgradeLateFailureSaysWhatWasInstalled(t *testing.T) {
+	t.Parallel()
 	if upgradeHost() == "" {
 		t.Skipf("SKIP: no release host for %s/%s", runtime.GOOS, runtime.GOARCH)
 	}

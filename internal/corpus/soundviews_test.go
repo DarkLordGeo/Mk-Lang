@@ -309,6 +309,7 @@ Run(var k: i64, a: &Arena): i64 {
 // TestSoundAccepted: each form checks clean and runs clean in the
 // tagged mode on seeds 0 to 15, with FailAlloc 0 and 3.
 func TestSoundAccepted(t *testing.T) {
+	t.Parallel()
 	s := soundSess(t)
 	for _, c := range viewsAccepted {
 		t.Run(c.name, func(t *testing.T) {
@@ -515,6 +516,7 @@ Run(var k: i64, a: &Arena): i64 {
 // Rejected run on some seed of 0 to 15 reports one of its kinds, so the
 // tagged mode sees the loans the new forms make.
 func TestSoundRejected(t *testing.T) {
+	t.Parallel()
 	s := soundSess(t)
 	for _, c := range viewsRejected {
 		t.Run(c.name, func(t *testing.T) {
@@ -557,6 +559,7 @@ func TestSoundRejected(t *testing.T) {
 // defect (a diagnostic outside the flow group, or an E0402 the program did
 // not mean); each defect is logged with its program and diagnostics.
 func TestSoundNoDefects(t *testing.T) {
+	t.Parallel()
 	s := soundSess(t)
 	n := soundInt(t, "MK_SOUND_M7_N", 400)
 	for _, p := range []Profile{ProfileViews, ProfileReject7, ProfileOracle} {
@@ -615,6 +618,7 @@ func TestSoundNoDefects(t *testing.T) {
 // evaluator error or Skipped run, no violation, at least 20 percent
 // accepted, and every m7 shape (S55 to S69) among the accepted programs.
 func TestSoundSmoke(t *testing.T) {
+	t.Parallel()
 	s := soundSess(t)
 	n := soundInt(t, "MK_SOUND_M7_N", 400)
 	cfg := SoundConfig{Profile: ProfileViews, Base: DefaultSoundBase, Generated: n, Seeds: 4, Label: fmt.Sprintf("smoke-m7-%d", soundUnitN.Add(1))}
@@ -658,6 +662,7 @@ var viewsDefectSeeds = []uint64{
 
 // TestSoundDefectSeeds: the recorded defect seeds are no defect.
 func TestSoundDefectSeeds(t *testing.T) {
+	t.Parallel()
 	s := soundSess(t)
 	for _, seed := range viewsDefectSeeds {
 		p := GenerateSound(ProfileViews, seed)
@@ -678,6 +683,7 @@ func TestSoundDefectSeeds(t *testing.T) {
 // order, windows that are forgotten and recycled), so it counts the same
 // programs as TestSound_Reject's record of the same size.
 func TestSoundRejectBreakdown(t *testing.T) {
+	t.Parallel()
 	soundLong(t)
 	s := soundSess(t)
 	n := soundInt(t, "MK_SOUND_REJECT", 5000)

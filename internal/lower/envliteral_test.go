@@ -21,6 +21,7 @@ import (
 // reads its capture through its hidden parameter. Before the fix lower ICEd
 // "a capture in a body with no environment parameter".
 func TestPredicateEnv(t *testing.T) {
+	t.Parallel()
 	src := "Any(xs: []i32, const keep: fn(&i32): bool): bool {\n\treturn true\n}\n\n" +
 		"Has(xs: []i32, limit: i32): i32\n" +
 		"\trequires Any(xs, fn(x: &i32): bool { return *x > limit })\n" +
@@ -75,6 +76,7 @@ func TestPredicateEnv(t *testing.T) {
 // *(*(*env).self).field, never a field of the literal's own first local.
 // Before the fix the field was Poison with no diagnostic, a lower ICE.
 func TestInvariantLiteralEnv(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `Ap(const f: fn(x: int): bool): bool {
 	return f(1)
 }
@@ -112,6 +114,7 @@ struct Span {
 // hidden generic in GenericCount, and mono ICEd "1 generic arguments for 2
 // generics" on every call.
 func TestFieldsGenericBlankValue(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ head, use string }{
 		{"_, v", "v"},
 		{"k, _", "k"},

@@ -10,6 +10,7 @@ package check
 import "testing"
 
 func TestE1109(t *testing.T) {
+	t.Parallel()
 	const ok = "export struct P {\n\texport x: i32\n}\n\nexport extern A(a: i32, s: str, p: *P, r: &P, m: mut P): u64 {\n\treturn 0\n}\n\nexport extern B(): void {\n}\n"
 	const bad = "export enum Mode {\n\tA\n}\n\nexport error E\n\nexport extern S(xs: []i32): i32 {\n\treturn 0\n}\n\nexport extern O(): ?i32 {\n\treturn none\n}\n\nexport extern M(m: Mode): i32 {\n\treturn 0\n}\n\nexport extern F(): E!i32 {\n\treturn 1\n}\n"
 	for _, c := range []struct {

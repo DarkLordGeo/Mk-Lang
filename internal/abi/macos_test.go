@@ -15,6 +15,7 @@ import (
 )
 
 func TestMacosX64IsSysV(t *testing.T) {
+	t.Parallel()
 	w := loadSuite(t)
 	for _, r := range w.rows {
 		mac := printSig(w, types.X86_64Macos, r, lowerRow(w, types.X86_64Macos, r))

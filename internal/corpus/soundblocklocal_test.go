@@ -218,6 +218,7 @@ Run(var k: i64, a: &Arena): i64 {
 // allocator lands in `a`, which outlives them (E0505), though the runs are
 // clean.
 func TestFixAccepted(t *testing.T) {
+	t.Parallel()
 	s := soundSess(t)
 	for _, c := range blockLocalAccepted {
 		t.Run(c.name, func(t *testing.T) {
@@ -408,6 +409,7 @@ Run(var k: i64, a: &Arena): i64 {
 // alone, and a Rejected run on some seed of 0 to 15 reports one of its
 // kinds and no other.
 func TestFixRejected(t *testing.T) {
+	t.Parallel()
 	s := soundSess(t)
 	for _, c := range blockLocalRejected {
 		t.Run(c.name, func(t *testing.T) {
@@ -493,6 +495,7 @@ func onLine(out driver.UnitOutcome, text, c string, line, prev *regexp.Regexp) b
 // in them what each rule prevents: the in-tree stand-in for the mutation
 // test, which runs separately.
 func TestGeneratedRejections(t *testing.T) {
+	t.Parallel()
 	s := soundSess(t)
 	n := soundInt(t, "MK_SOUND_M7_N", 3000)
 	hit := make([]int, len(blockLocalTargets))

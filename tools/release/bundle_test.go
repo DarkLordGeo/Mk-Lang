@@ -72,6 +72,7 @@ func stdDocStub(t *testing.T) {
 }
 
 func TestSortDocItems(t *testing.T) {
+	t.Parallel()
 	in := "# std\n\n## Module `m`\n\nStable\n\n### `b`\n\n```\n### x\n```\n\n### `a`\n\ntext\n\n## Module `n`\n\n### `d`\n\n### `c`\n"
 	want := "# std\n\n## Module `m`\n\nStable\n\n### `a`\n\ntext\n\n### `b`\n\n```\n### x\n```\n\n## Module `n`\n\n### `c`\n### `d`\n\n"
 	if got := string(sortDocItems([]byte(in))); got != want {
@@ -238,6 +239,7 @@ func TestBuildLinuxArchive(t *testing.T) {
 // signature are refused; sign refuses the repository's test key, and
 // verify's built-in keys (none yet) trust neither.
 func TestSignSyntheticKey(t *testing.T) {
+	t.Parallel()
 	keyFile := filepath.Join(t.TempDir(), "synthetic.key")
 	var out, errb bytes.Buffer
 	if st := run([]string{"keygen", "-out", keyFile}, &out, &errb); st != 0 {
@@ -300,6 +302,7 @@ func TestSignSyntheticKey(t *testing.T) {
 // /usr/lib/llvm-21/lib/clang/21 points into /usr/lib/clang) is walked; a
 // link below the root is still refused.
 func TestAddTreeLinkedRoot(t *testing.T) {
+	t.Parallel()
 	d := t.TempDir()
 	real := filepath.Join(d, "real", "include")
 	os.MkdirAll(filepath.Join(real, "sub"), 0o755)

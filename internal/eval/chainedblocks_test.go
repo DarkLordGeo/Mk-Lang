@@ -24,6 +24,7 @@ import (
 // fuel the blocks were charged once, chained (preEntries > the 2 entries of
 // runLoop alone).
 func TestPerfMid_ChainedBlocksStopExactly(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	f := w.loopFn("lib", "Loop")
 	n := w.intVal(types.Int, 6)
@@ -76,6 +77,7 @@ func TestPerfMid_ChainedBlocksStopExactly(t *testing.T) {
 // (pre-charged, chained, the rest given back) and with exactly that fuel,
 // and one step less runs out of fuel instead.
 func TestPerfMid_ChainedBlockPanicSteps(t *testing.T) {
+	t.Parallel()
 	for _, shape := range []string{"self", "two"} {
 		t.Run(shape, func(t *testing.T) {
 			w := newWorld(t)

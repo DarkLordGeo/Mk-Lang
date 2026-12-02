@@ -19,6 +19,7 @@ import (
 )
 
 func TestBudgetNoChecksFlags(t *testing.T) {
+	t.Parallel()
 	bounds := fmt.Sprintf("@mk.std.rt.PanicAt(i32 noundef %d,", types.PanicBounds)
 	over := fmt.Sprintf("@mk.std.rt.PanicAt(i32 noundef %d,", types.PanicOverflow)
 	for _, target := range []types.Target{types.X86_64Windows, types.X86_64Linux} {

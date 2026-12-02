@@ -78,7 +78,7 @@ export Main(sys: &System): WriteError!void {
 	})
 	for _, prof := range []types.Profile{types.Dev, types.Release} {
 		t.Run("linux-"+prof.String(), func(t *testing.T) {
-			s, err := NewSession(Config{Root: root, Target: types.X86_64Linux, Profile: prof, Symbols: true, Tools: tools, CacheDir: t.TempDir()})
+			s, err := NewSession(Config{Root: root, Target: types.X86_64Linux, Profile: prof, Symbols: true, Tools: tools})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -118,7 +118,7 @@ export Main(sys: &System): WriteError!void {
 	if runtime.GOOS != "windows" {
 		return
 	}
-	s, err := NewSession(Config{Root: root, Target: types.X86_64Windows, Profile: types.Dev, Tools: tools, CacheDir: t.TempDir()})
+	s, err := NewSession(Config{Root: root, Target: types.X86_64Windows, Profile: types.Dev, Tools: tools})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -233,6 +233,7 @@ void start(void) {
 // PIE host fail with ld.lld's "cannot preempt symbol". With default
 // visibility both hosts would link with R_X86_64_COPY.
 func TestElfDataExportsProtected(t *testing.T) {
+	t.Parallel()
 	tools := needTools(t)
 	ld, ldPre := tools.LDLLD, []string(nil)
 	if ld == "" {
@@ -250,6 +251,7 @@ void _start(void) {
 `
 	for _, prof := range []types.Profile{types.Dev, types.Release} {
 		t.Run(prof.String(), func(t *testing.T) {
+			t.Parallel()
 			so := buildLib(t, mkh147Package(t, "dynamic"), types.X86_64Linux, prof, t.TempDir())
 			dir := filepath.Dir(so)
 			f, err := elf.Open(so)
@@ -350,6 +352,7 @@ func copyRelocs(t *testing.T, exe string) int {
 // DATA on its own line and the .def's EXPORTS header is left alone (a
 // plain string replace would hit the header's line first).
 func TestDefMarkDataOwnLine(t *testing.T) {
+	t.Parallel()
 	text := "LIBRARY x.dll\nEXPORTS\nBump\nEXPORTS\nTicks\n"
 	want := "LIBRARY x.dll\nEXPORTS\nBump\nEXPORTS DATA\nTicks DATA\n"
 	if got := defMarkData(text, []string{"EXPORTS", "Ticks"}); got != want {

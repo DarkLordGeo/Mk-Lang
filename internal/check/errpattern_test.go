@@ -15,6 +15,7 @@ import (
 )
 
 func TestErrorPatternDestructure(t *testing.T) {
+	t.Parallel()
 	const pre = "error Bad(code: int)\n\nerror Other\n\nstruct W {\n\te: Bad\n}\n\n" // lines 1-8
 	for _, tc := range []struct{ name, src, want, msg string }{
 		{"one error", pre + "F(e: Bad): int {\n\tBad(code: c) := e\n\treturn c\n}\n", "E0306@10:2", "`Bad` is an error; take it apart with `match`"},

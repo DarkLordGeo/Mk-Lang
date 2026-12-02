@@ -91,6 +91,7 @@ func releaseCase(t *testing.T, withFree bool, src, want string) []*diag.Diagnost
 }
 
 func TestFreeBounds(t *testing.T) {
+	t.Parallel()
 	cases := []struct{ name, src, want string }{
 		{"linear element", "F(a: &Alloc, l: HeapList[File]) {\n\tl.Free(a)\n}\n", "E0701:File"},
 		{"plain element", "F(a: &Alloc, l: HeapList[int]) {\n\tl.Free(a)\n}\n", ""},
@@ -112,6 +113,7 @@ func TestFreeBounds(t *testing.T) {
 }
 
 func TestSetBounds(t *testing.T) {
+	t.Parallel()
 	cases := []struct{ name, src, want string }{
 		{"heap map linear value", "F(a: &Alloc, m: mut HeapMap[int, File], f: File) {\n\tm.Set(a, 1, f)\n}\n", "E0701:File"},
 		{"heap map Free value", "F(a: &Alloc, m: mut HeapMap[int, Res], r: Res) {\n\tm.Set(a, 1, r)\n}\n", ""},
@@ -127,10 +129,12 @@ func TestSetBounds(t *testing.T) {
 }
 
 func TestNoFreeNoBound(t *testing.T) {
+	t.Parallel()
 	releaseCase(t, false, "F(a: &Alloc, l: HeapList[File]) {\n\tl.Free(a)\n}\n", "")
 }
 
 func TestOpenT(t *testing.T) {
+	t.Parallel()
 	cases := []struct{ name, src, want string }{
 		{"open", "G[T](a: &Alloc, l: HeapList[T]) {\n\tl.Free(a)\n}\n", "E0701:T"},
 		{"plain", "G[T: Plain](a: &Alloc, l: HeapList[T]) {\n\tl.Free(a)\n}\n", ""},
@@ -154,6 +158,7 @@ func TestOpenT(t *testing.T) {
 // may be linear, and the report says so; one that is linear whatever its
 // parameters (a HeapList[T] value, a record holding a File) is linear.
 func TestOpenComposite(t *testing.T) {
+	t.Parallel()
 	cases := []struct{ name, src, want, says string }{
 		{"optional", "G[T](m: mut Map[int, ?T], x: T into m) {\n\tm.Set(1, some(x))\n}\n", "E0701:?T", "`?T` may be linear"},
 		{"array", "G[T, const N: int](m: mut Map[int, [N]T], xs: [N]T into m) {\n\tm.Set(1, xs)\n}\n", "E0701:[N]T", "`[N]T` may be linear"},
@@ -177,6 +182,7 @@ func TestOpenComposite(t *testing.T) {
 // TestHomeExempt: the container's own methods are not judged (the
 // fake prelude's HeapList.Again frees an open T).
 func TestHomeExempt(t *testing.T) {
+	t.Parallel()
 	releaseCase(t, true, "F(a: &Alloc, l: HeapList[int]) {\n\tl.Again(a)\n}\n", "")
 }
 
@@ -185,6 +191,7 @@ func TestHomeExempt(t *testing.T) {
 // a linear T is E0701 "`Pool.Free` drops the value"
 // with no release alternatives, even when T implements Free.
 func TestPoolFreeUnchanged(t *testing.T) {
+	t.Parallel()
 	const pool = "export struct Handle {\n\ti: u32\n}\n\nexport struct Pool[T] {\n\tn: int\n}\n\n" +
 		"export Pool[T].Free(mut self, h: Handle): bool {\n\treturn false\n}\n"
 	cases := []struct{ name, src, want string }{
@@ -223,6 +230,7 @@ func TestPoolFreeUnchanged(t *testing.T) {
 // target's). releaseCore(true) writes the impl, as std does; this runs the
 // inherent form beside the interface too, for a container with no impl.
 func TestImplFreeRow(t *testing.T) {
+	t.Parallel()
 	core := strings.Replace(releaseCore(true), implFreeHeapList, "export HeapList[T].Free(self, a: &Alloc) {\n}\n", 1)
 	if core == releaseCore(true) {
 		t.Fatal("releaseCore(true) has no impl of Free for HeapList")
@@ -280,6 +288,7 @@ const cn1G = "G[C: Free](a: &Alloc, c: C) {\n\tc.Free(a)\n}\n"
 // naming the element and the container's alternatives. These were once
 // accepted and panicked at run time.
 func TestGenericFreeBound(t *testing.T) {
+	t.Parallel()
 	cases := []struct{ name, src, want string }{
 		{"linear element", "F(a: &Alloc, l: HeapList[File]) {\n\tG(a, l)\n}\n", "E0701:HeapList[File]/File"},
 		{"nested", "F(a: &Alloc, l: HeapList[HeapList[File]]) {\n\tG(a, l)\n}\n", "E0701:HeapList[HeapList[File]]/File"},
@@ -305,6 +314,7 @@ func TestGenericFreeBound(t *testing.T) {
 // under `T: Free` is accepted, and its instance with a T that is a
 // container of files is E0701 at the call, at every depth.
 func TestGenericInstantiation(t *testing.T) {
+	t.Parallel()
 	const g2 = "G2[T: Free](a: &Alloc, l: HeapList[T]) {\n\tl.Free(a)\n}\n"
 	cases := []struct{ name, src, want string }{
 		{"Free T", "F(a: &Alloc, l: HeapList[Res]) {\n\tG2(a, l)\n}\n", ""},
@@ -323,6 +333,7 @@ func TestGenericInstantiation(t *testing.T) {
 // TestOpenElement: a generic caller passing HeapList[T] to `C: Free`
 // needs T not linear or Free; an unbounded T may be linear.
 func TestOpenElement(t *testing.T) {
+	t.Parallel()
 	cases := []struct{ name, src, want string }{
 		{"open", "H[T](a: &Alloc, l: HeapList[T]) {\n\tG(a, l)\n}\n", "E0701:HeapList[T]/T"},
 		{"Free", "H[T: Free](a: &Alloc, l: HeapList[T]) {\n\tG(a, l)\n}\n", ""},
@@ -345,6 +356,7 @@ func TestOpenElement(t *testing.T) {
 // type expression's `C: Free` bound reach the same condition through
 // implApplies.
 func TestImplBound(t *testing.T) {
+	t.Parallel()
 	const wrap = "linear struct W[T] {\n\tx: T\n}\n\nimpl[T: Free] Free for W[T] {\n\tFree(self, a: &Alloc) {\n\t\tW(x) := self\n\t\tx.Free(a)\n\t}\n}\n\n"
 	cases := []struct{ name, src, want string }{
 		{"wrapper of files", wrap + "F(a: &Alloc, w: W[HeapList[File]]) {\n\tG(a, w)\n}\n", "E0701:W[HeapList[File]]"},
@@ -364,6 +376,7 @@ func TestImplBound(t *testing.T) {
 // TestDirectNested: a container's own Free on a nested container was
 // E0701 before (releaseOK recursed); it now also names the element.
 func TestDirectNested(t *testing.T) {
+	t.Parallel()
 	ds := cn1Case(t, "F(a: &Alloc, l: HeapList[HeapList[File]]) {\n\tl.Free(a)\n}\n", "E0701:HeapList[File]/File")
 	for _, d := range ds {
 		if !strings.Contains(d.Message, "since its element `File` is linear and not `Free`") || len(d.Alternatives) != 2 {
@@ -379,6 +392,7 @@ func TestDirectNested(t *testing.T) {
 // (a Release of a linear type with no impl) is not reached through std's
 // HasFree-guarded ReleaseValue.
 func TestImplOfAnswer(t *testing.T) {
+	t.Parallel()
 	w := newReleaseWorld(t, releaseCore(true), true)
 	b := w.add("m", opt{}, releaseUser)
 	core := w.mods["std.core"]
@@ -401,6 +415,7 @@ func TestImplOfAnswer(t *testing.T) {
 // TestNarrowed: inside `if T is int`, a HeapList[T] meets `C: Free`,
 // since its element is narrowed to int.
 func TestNarrowed(t *testing.T) {
+	t.Parallel()
 	cn1Case(t, cn1G+"H[T](a: &Alloc, l: HeapList[T]) {\n\tif T is int {\n\t\tG(a, l)\n\t\treturn\n\t}\n\tl.Free(a)\n}\n", "E0701:T")
 }
 
@@ -408,6 +423,7 @@ func TestNarrowed(t *testing.T) {
 // in its own module. A user's impl of its own interface for HeapList is no
 // home, so its Free of an open or linear element is judged.
 func TestHomeIsTheModule(t *testing.T) {
+	t.Parallel()
 	const mine = "interface Mine {\n\tGo(self, a: &Alloc)\n}\n\n"
 	cases := []struct{ name, src, want string }{
 		{"open", mine + "impl[T] Mine for HeapList[T] {\n\tGo(self, a: &Alloc) {\n\t\tself.Free(a)\n\t}\n}\n", "E0701:T"},
@@ -431,6 +447,7 @@ func TestHomeIsTheModule(t *testing.T) {
 // there it names HeapBTree, since the arena tree's Replace refuses a linear
 // value too.
 func TestHeapBTreeSet(t *testing.T) {
+	t.Parallel()
 	const coll = "export linear view struct HeapBTree[K, V] {\n\tk: *K\n\tv: *V\n}\n\n" +
 		"export HeapBTree[K, V].Set(mut self, a: &Alloc, k: K into self, v: V into self) {\n}\n\n" +
 		"export view struct BTree[K, V] {\n\tk: *K\n\tv: *V\n}\n\n" +

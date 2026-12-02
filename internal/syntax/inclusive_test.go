@@ -13,6 +13,7 @@ import (
 )
 
 func TestLangInclusiveAtTypeMax(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		pat   string
 		proof bool

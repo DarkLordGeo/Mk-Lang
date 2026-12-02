@@ -17,7 +17,6 @@ import (
 	"runtime"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 )
@@ -798,13 +797,6 @@ export FxFuzzQuic(h: &Heap, io: Io, b: []u8): str {
 }
 `
 
-// tlsBuilt holds one driver executable per build mode.
-var tlsBuilt struct {
-	sync.Mutex
-	exe map[string]string
-	err map[string]string
-}
-
 // tlsExtraFixtures are more fixture files for std/tls, registered by the
 // test files of an optional part (std-tls_tls12_test.go), so deleting such a
 // file removes its fixture with it.
@@ -814,7 +806,7 @@ var tlsExtraFixtures = map[string]string{}
 // or MK_TLS_BASE with this tree's std/tls; both with the fixture. The
 // snapshot exists because mk checks all of std: a module edited elsewhere
 // while a run is live, and not checking, would stop every mk command.
-func tlsStdDir(t *testing.T, root string, extra map[string]string) string {
+func tlsStdDir(t testing.TB, root string, extra map[string]string) string {
 	t.Helper()
 	fx := map[string]string{"tls/tests_tlsfx.mk": tlsFixture}
 	for k, v := range tlsExtraFixtures {
@@ -878,34 +870,20 @@ func tlsDiskBlocks(t *testing.T) int {
 }
 
 // tlsExe builds the driver for mode ("dev" or "release") once per test
-// binary and returns its path; a missing toolchain skips the test.
-func tlsExe(t *testing.T, mode string) string {
+// binary (and shares it across go test -fuzz workers via env) and returns its
+// path; a missing toolchain skips the test.
+func tlsExe(t testing.TB, mode string) string {
 	t.Helper()
-	tlsBuilt.Lock()
-	defer tlsBuilt.Unlock()
-	if tlsBuilt.exe == nil {
-		tlsBuilt.exe = map[string]string{}
-		tlsBuilt.err = map[string]string{}
-	}
-	if exe, ok := tlsBuilt.exe[mode]; ok {
-		return exe
-	}
-	if msg, ok := tlsBuilt.err[mode]; ok {
-		if strings.HasPrefix(msg, "needs the LLVM toolchain") {
-			t.Skip(msg)
+	return fuzzCachedExe(t, "TLS_"+strings.ToUpper(mode), func(tb testing.TB) (string, string, string) {
+		exe, msg := tlsBuild(tb, "driver", mode, tlsDriver)
+		if msg != "" {
+			if strings.HasPrefix(msg, "needs the LLVM toolchain") {
+				return "", msg, ""
+			}
+			return "", "", msg
 		}
-		t.Fatal(msg)
-	}
-	exe, msg := tlsBuild(t, "driver", mode, tlsDriver)
-	if msg != "" {
-		tlsBuilt.err[mode] = msg
-		if strings.HasPrefix(msg, "needs the LLVM toolchain") {
-			t.Skip(msg)
-		}
-		t.Fatal(msg)
-	}
-	tlsBuilt.exe[mode] = exe
-	return exe
+		return exe, "", ""
+	})
 }
 
 // tlsBuild builds one driver program (main.mk is src) in mode, with mk's
@@ -914,7 +892,7 @@ func tlsExe(t *testing.T, mode string) string {
 // runs older than two hours are removed first, and the copy of std a
 // build used (with its cache) is removed once the build is done: a
 // driver needs nothing of it to run.
-func tlsBuild(t *testing.T, kind, mode, src string, flags ...string) (string, string) {
+func tlsBuild(t testing.TB, kind, mode, src string, flags ...string) (string, string) {
 	t.Helper()
 	if old, _ := filepath.Glob(filepath.Join(os.TempDir(), "mk-tls-*")); len(old) > 0 {
 		for _, d := range old {

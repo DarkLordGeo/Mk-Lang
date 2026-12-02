@@ -21,6 +21,7 @@ const wire8FsStub = "export struct File {\n\tfd: int\n}\n\n" +
 	"export File.Map(&self): int {\n\treturn self.fd\n}\n"
 
 func TestWireFsMapNeedsUnsafe(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, src, want string }{
 		{"call outside unsafe", "F(f: &fs.File): int {\n\tm := fs.Map(f, 0, 16)\n\treturn m\n}\n", "E1101@4:7"},
 		{"call in unsafe", "F(f: &fs.File): int {\n\tunsafe \"no other process writes the file\" {\n\t\treturn fs.Map(f, 0, 16)\n\t}\n}\n", ""},

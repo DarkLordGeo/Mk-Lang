@@ -17,6 +17,7 @@ import (
 )
 
 func TestSimdWithOverRealStd(t *testing.T) {
+	t.Parallel()
 	stdDir := realStdWith(t, nil)
 	const lanes = "    requires N == 2 || N == 4 || N == 8 || N == 16 || N == 32 || N == 64\n"
 	cases := []struct{ name, body, want string }{
@@ -57,6 +58,7 @@ func TestSimdWithOverRealStd(t *testing.T) {
 // stand-in with a std.mem holding Pool's shape, so the test does not
 // follow std's live edits.
 func TestPoolFreeOfLinearT(t *testing.T) {
+	t.Parallel()
 	files := fakeStdFiles()
 	files["mem/pool.mk"] = "export struct Handle {\n    i: u32\n}\n\n" +
 		"export struct Pool[T] {\n    n: int\n}\n\n" +

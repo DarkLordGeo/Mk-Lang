@@ -14,6 +14,7 @@ import (
 )
 
 func TestBuildOutDir(t *testing.T) {
+	t.Parallel()
 	tools := needTools(t)
 	file := filepath.Join(t.TempDir(), "main.mk")
 	if err := os.WriteFile(file, []byte(nutshellProgram), 0o644); err != nil {

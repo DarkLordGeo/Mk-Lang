@@ -20,6 +20,7 @@ import (
 // TestIf_FoldedCondition is the folded if: a condition check folded to a
 // bool lowers only the taken branch, with no switch.
 func TestIf_FoldedCondition(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `const Debug: bool = false
 const On: bool = true
 G() {}
@@ -49,6 +50,7 @@ A() {
 // handler's end and the success successor reach one join; a named handler
 // binding ends inside the handler.
 func TestElse_StatementFallsThrough(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `error Denied
 F(): Denied!void {
 	fail Denied
@@ -76,6 +78,7 @@ C(): Denied!void {
 // local or a &Scope): a parameter is the spawn local itself; a field of one
 // is copied into a &Scope temporary first.
 func TestSpawn_ThroughRefScope(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `error E
 Work(): E!void {
 }
@@ -97,6 +100,7 @@ Field(h: &Holder) {
 // binds shared references through its Deref (z19), a mut T one mutable
 // ones, a call result is matched in its temporary, &Make() borrows it.
 func TestMatch_ScrutineeForms(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `enum Shape {
 	Circle(r: int)
 	Square(side: int)
@@ -140,6 +144,7 @@ ByTempRef(): int {
 // fields and a wildcard: one whole temporary, takes of the named fields
 // only.
 func TestDestructure_RenamedAndWildcard(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `struct P {
 	x: int
 	y: int
@@ -163,6 +168,7 @@ D(p: P): int {
 // into the call, not an OpConst with RelocFn as a closed fn argument is;
 // Keep[i32] in a closed body is one.
 func TestConstFnArg_GenericBody(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `Keep[T](x: &T): bool {
 	return true
 }
@@ -187,6 +193,7 @@ Closed(xs: []i32): int {
 // EvalArena() in a const initializer is a CallBuiltin into an &Arena
 // temporary. Every body validates (lowerSrc has Validate on).
 func TestOpenSizeOfAndEvalArena(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `Size[T](): int {
 	return SizeOf[T]() + AlignOf[T]()
 }
@@ -212,6 +219,7 @@ Closed(): int {
 // D*K > 6 (k = 8 drops below linear). F has three nested defers (body, loop,
 // block) and k returns inside the innermost block.
 func TestCleanupExpansionLinear(t *testing.T) {
+	t.Parallel()
 	count := func(k int) int {
 		var sb strings.Builder
 		sb.WriteString("G() {}\nF(n: int) {\n\tdefer G()\n\tfor _ in 0..n {\n\t\tdefer G()\n\t\tif n > 100 {\n\t\t\tdefer G()\n")
@@ -232,6 +240,7 @@ func TestCleanupExpansionLinear(t *testing.T) {
 // (matchConst): impl[const N: int] Slice[int] for Buf[N] at Buf[4] calls
 // Items with the argument 4.
 func TestImplementerConstArg(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `struct Buf[const N: int] {
 	p: *int
 }
@@ -259,6 +268,7 @@ Sum(b: &Buf[4]): int {
 // (testdata/fuzz/FuzzLower/70b14f3db36c9913); check reports E0609 at the
 // value, so the body never reaches lower.
 func TestCheckGap_ScopeValueNotACall_Closed(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, true)
 	b := w.add("m", opt{}, `W() {
 }

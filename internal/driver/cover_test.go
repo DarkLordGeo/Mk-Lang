@@ -59,6 +59,9 @@ func coverFile(t *testing.T, rep *TestReport, file string) CoverFile {
 // TestMkTestCoverHandCounted is the hand-counted example: mk test --cover
 // reads the counters.
 func TestMkTestCoverHandCounted(t *testing.T) {
+	if !linuxRun() {
+		t.Parallel()
+	}
 	root := testPkg(t, map[string]string{"main.mk": coverSource})
 	rep := mkTest(t, Config{Root: root}, TestOptions{Cover: true})
 	if results(rep) != "main classify pass" {
@@ -121,6 +124,9 @@ test "spins" {
 // still reports its counts (the driver asks first, std.rt's writer answers),
 // where otherwise a killed child would write nothing.
 func TestMkTestCoverKilledChildReports(t *testing.T) {
+	if !linuxRun() {
+		t.Parallel()
+	}
 	root := testPkg(t, map[string]string{"main.mk": coverSpinSource})
 	rep := mkTest(t, Config{Root: root, TestTimeout: 3 * time.Second}, TestOptions{Cover: true})
 	if results(rep) != "main spins timeout" {
@@ -227,6 +233,7 @@ func TestMkTestCoverOwnModulesOnly(t *testing.T) {
 // naming why: --fuzz --cover, --prop --cover and --std --cover are refused
 // rather than printing 0/4, ignoring --cover or counting test blocks only.
 func TestMkTestCoverRefusals(t *testing.T) {
+	t.Parallel()
 	root := testPkg(t, map[string]string{"main.mk": coverSource})
 	for _, c := range []struct {
 		cfg  Config
@@ -252,6 +259,7 @@ func TestMkTestCoverRefusals(t *testing.T) {
 }
 
 func TestAddCountsReportsShortFile(t *testing.T) {
+	t.Parallel()
 	f := filepath.Join(t.TempDir(), "c")
 	if err := os.WriteFile(f, make([]byte, 12), 0o644); err != nil {
 		t.Fatal(err)

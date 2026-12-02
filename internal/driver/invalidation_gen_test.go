@@ -40,6 +40,7 @@ func genInvPkg() map[string]string {
 // generator runs. Each case also asserts warm --json equal to a cold check
 // of the edited source in a fresh cache.
 func TestInvalidation_GeneratorBody(t *testing.T) {
+	t.Parallel()
 	genKey := types.GenKey("a", 0).String()
 	for _, c := range []struct {
 		name    string

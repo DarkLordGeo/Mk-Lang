@@ -17,6 +17,7 @@ import (
 )
 
 func TestNarrowedTypeArgLowers(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, true)
 	w.add("std.raw", opt{std: true}, "export ReadUnaligned[T: Plain](p: *T): T\n").wantClean(t)
 	b := w.add("std.mnarrow", opt{std: true}, `import std.raw
@@ -48,6 +49,7 @@ F[T: Plain](p: *T, x: T): T {
 // parameter, a `var` written in the branch, a `mut T` written through and
 // the result are all u32 in the inner branch, so the body passes Validate.
 func TestNarrowedChainLowers(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, true)
 	b := w.add("std.mchain", opt{std: true}, `Id[T](x: T): T {
 	return x
@@ -77,6 +79,7 @@ F[T: Plain, U: Plain](x: T, p: mut T): T {
 // a parameter of fn type naming T are all u32 there, so the bodies pass
 // Validate.
 func TestNarrowedFnLitLowers(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, true)
 	b := w.add("std.mfnlit", opt{std: true}, `Do(const f: fn(): int): int {
 	return f()

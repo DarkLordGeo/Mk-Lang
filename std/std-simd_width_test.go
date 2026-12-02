@@ -492,6 +492,7 @@ func TestSTDSIMD_EdgeValues(t *testing.T) {
 // under a fused multiply-add, so a fusing lowering cannot pass the edge
 // test: math.FMA gives the 2^-46 the unfused order cancels.
 func TestSTDSIMD_ModelDetectsFusion(t *testing.T) {
+	t.Parallel()
 	a, one, c := math.Float32frombits(0xBF800002), float32(1), math.Float32frombits(0x3F800001)
 	unfused := float32(float32(0+float32(a*one)) + float32(c*c))
 	fused := float32(math.FMA(float64(c), float64(c), float64(float32(0+float32(a*one)))))

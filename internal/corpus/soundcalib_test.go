@@ -28,6 +28,7 @@ import (
 )
 
 func TestSound_ErrKindsMatchTypes(t *testing.T) {
+	t.Parallel()
 	for k, w := range map[types.EvalErrorKind]string{types.EvalFuel: "fuel", types.EvalPanic: "panic", types.EvalRefused: "refused", types.EvalStage: "stage", types.EvalCycle: "cycle"} {
 		if int(k) >= len(evalErrKinds) || evalErrKinds[k] != w {
 			t.Errorf("EvalErrorKind %d spells %q, want %q", k, evalErrKinds[min(int(k), len(evalErrKinds)-1)], w)
@@ -80,6 +81,7 @@ func calibRuns(rejected bool) []SoundTag {
 // an access to a dead location (VDead or VDeadScope); R7.Replace, accepted,
 // runs clean with Cond 1, -1 and four seeds.
 func TestCalibration(t *testing.T) {
+	t.Parallel()
 	s := soundSess(t)
 	units, prelude := calibUnits(t, fmt.Sprintf("sound/calib%d", soundUnitN.Add(1)), "model")
 	byFile := map[string]*Unit{}
@@ -168,6 +170,7 @@ func runEntry(s *driver.CorpusSession, unit, fn string, tag SoundTag, fuel uint6
 // triage, not judged: these units are written for the checker, not as
 // complete programs.
 func TestSound_ConformanceTagged(t *testing.T) {
+	t.Parallel()
 	s := soundSess(t)
 	units, prelude := calibUnits(t, fmt.Sprintf("sound/conf%d", soundUnitN.Add(1)), "model", "rules", "memory")
 	var nUnits, nFns, nRuns, nClean int
@@ -257,6 +260,7 @@ func countTable(m map[string]int) string {
 // generator's header, called from a one-line entry, runs clean in the
 // tagged mode.
 func TestSoundGen_HeaderTaggedClean(t *testing.T) {
+	t.Parallel()
 	s := soundSess(t)
 	for _, h := range headerEntries {
 		text := soundHeader + "\n" + h.entry + "\n"

@@ -24,6 +24,7 @@ import (
 )
 
 func TestSupportGolden(t *testing.T) {
+	t.Parallel()
 	for _, target := range types.Targets() {
 		t.Run(target.Name, func(t *testing.T) {
 			got := supportLL(t, target)
@@ -51,6 +52,7 @@ func TestSupportGolden(t *testing.T) {
 // TestSupportCompiles compiles the support pack of every target with clang
 // at -O2, and the x86_64-linux one with WSL's clang 21 (the LLVM floor).
 func TestSupportCompiles(t *testing.T) {
+	t.Parallel()
 	for _, target := range types.Targets() {
 		t.Run(target.Name, func(t *testing.T) {
 			clangC(t, target, t.TempDir(), "support", supportLL(t, target), "-O2")
@@ -76,6 +78,7 @@ func buildHarness(t *testing.T, target types.Target, harness string, o linkOpts)
 // TestEntryExitCode: the entry stub calls std.task.Start with null on
 // Windows and the initial stack pointer on Linux, where argc is 1.
 func TestEntryExitCode(t *testing.T) {
+	t.Parallel()
 	for _, target := range runTargets {
 		t.Run(target.Name, func(t *testing.T) {
 			check := "%ok = icmp eq ptr %sp, null"
@@ -106,6 +109,7 @@ type memOp struct{ op, a, b, n, c int }
 // results over random sizes, offsets and overlaps, some of them over a
 // kilobyte (many words).
 func TestSupportMemFunctions(t *testing.T) {
+	t.Parallel()
 	const size = 8192
 	rng := rand.New(rand.NewSource(7))
 	work := make([]byte, size)
@@ -142,6 +146,7 @@ func TestSupportMemFunctions(t *testing.T) {
 // overlapping tail), at unaligned offsets, and memmove over ranges that
 // overlap by every small distance in both directions, against Go's copy.
 func TestMemSizeClasses(t *testing.T) {
+	t.Parallel()
 	work := make([]byte, 8192)
 	rand.New(rand.NewSource(9)).Read(work)
 	var ops []memOp
@@ -352,6 +357,7 @@ func ppValues(rng *rand.Rand, target types.Target, size int) []byte {
 // stack, switch 1,000 times; every callee-saved register, xmm6 to xmm15 on
 // Windows, MXCSR and the x87 control word survive each switch.
 func TestSwitchPingPong(t *testing.T) {
+	t.Parallel()
 	for _, target := range runTargets {
 		t.Run(target.Name, func(t *testing.T) {
 			rng := rand.New(rand.NewSource(11))
@@ -443,6 +449,7 @@ exit:
 // order, never jumped: a jump past it would be an access violation), and on
 // Linux a 512 KiB stack limit ends in SIGSEGV.
 func TestChkstkLargeFrame(t *testing.T) {
+	t.Parallel()
 	for _, target := range runTargets {
 		t.Run(target.Name, func(t *testing.T) {
 			probe := ""
@@ -516,6 +523,7 @@ func elfFunc(t *testing.T, obj, name string) []byte {
 // (the kernel takes tls in x3 and ctid in x4); on x86_64 ctid moves from rcx
 // to r10 and tls stays in r8.
 func TestCloneTrampolineArgOrder(t *testing.T) {
+	t.Parallel()
 	t.Run("aarch64-linux", func(t *testing.T) {
 		obj := clangC(t, types.Aarch64Linux, t.TempDir(), "support", supportLL(t, types.Aarch64Linux), "-O2")
 		code := elfFunc(t, obj, symClone)
@@ -569,6 +577,7 @@ func TestCloneTrampolineArgOrder(t *testing.T) {
 // from 1 to 40, and at about 4 KiB (an insert near the front of a long
 // buffer), against Go's copy; the forward overlap at the same distances.
 func TestMemmoveBackwardBlocks(t *testing.T) {
+	t.Parallel()
 	work := make([]byte, 8192)
 	rand.New(rand.NewSource(5)).Read(work)
 	var ops []memOp

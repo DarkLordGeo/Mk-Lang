@@ -57,6 +57,7 @@ func linkUnit(e *testEnv) *Unit {
 }
 
 func TestLinkage(t *testing.T) {
+	t.Parallel()
 	type want struct{ a, b, x, g1, g2 string }
 	cases := []struct {
 		target types.Target
@@ -112,6 +113,7 @@ func TestLinkage(t *testing.T) {
 // TestLocalReferencedElsewhere: a Local function or global
 // referenced from another pack is the driver's error, reported as an ICE.
 func TestLocalReferencedElsewhere(t *testing.T) {
+	t.Parallel()
 	e := newTestEnv()
 	u := linkUnit(e)
 	// Move B and XExport to pack 1; A stays Local to pack 0.
@@ -130,6 +132,7 @@ func TestLocalReferencedElsewhere(t *testing.T) {
 // a table where unrelated types and items were interned first gives the
 // same bytes.
 func TestSymbols(t *testing.T) {
+	t.Parallel()
 	for _, c := range emitCases {
 		t.Run(c.name, func(t *testing.T) {
 			a := caseIR(t, c, types.X86_64Linux)
@@ -161,6 +164,7 @@ func TestSymbols(t *testing.T) {
 // TestVarGlobalWritable: a var global is a writable global, never
 // constant or unnamed_addr, and a write through it is read back natively.
 func TestVarGlobalWritable(t *testing.T) {
+	t.Parallel()
 	e := newTestEnv()
 	ll := emit(t, e, linkUnit(e), types.X86_64Linux, types.Release)
 	for _, line := range strings.Split(ll, "\n") {
@@ -211,6 +215,7 @@ define void @"mk.std.task.Start"(ptr %sp) noreturn nounwind {
 // TestUnnamedAddr: every private const, string and site row of every
 // golden is a private unnamed_addr constant (Mk exposes no const address).
 func TestUnnamedAddr(t *testing.T) {
+	t.Parallel()
 	re := regexp.MustCompile(`^@"?mk\.(c|s|pos)\.`)
 	n := 0
 	for _, c := range emitCases {
@@ -241,6 +246,7 @@ func (e *testEnv) floatConst(t types.TypeID, bits uint64) types.ConstID {
 // double hex (a float as the hex of the double equal to it); a string
 // literal is [n x i8] with no terminating NUL.
 func TestConstants(t *testing.T) {
+	t.Parallel()
 	e := newTestEnv()
 	ret := func(name string, ty types.TypeID, o mir.Operand) *mir.Body {
 		f := e.body(e.fn(name, nil, ty, 0))

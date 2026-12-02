@@ -22,6 +22,7 @@ import (
 )
 
 func TestRuntimeHintsIR(t *testing.T) {
+	t.Parallel()
 	e := newTestEnv()
 	unlikelyFn := e.fnIn("std.runtime", "", "Unlikely", []types.TypeID{types.Bool}, types.Bool, true)
 	likelyFn := e.fnIn("std.runtime", "", "Likely", []types.TypeID{types.Bool}, types.Bool, true)
@@ -170,6 +171,7 @@ func TestRuntimeHintsIR(t *testing.T) {
 }
 
 func TestRuntimeHintsColdNoBlockAndCrossPack(t *testing.T) {
+	t.Parallel()
 	e := newTestEnv()
 	coldFn := e.fnIn("std.runtime", "", "Cold", nil, types.Void, true)
 	e.mods["other"] = e.items.AddModule(&types.Module{Path: "other"})

@@ -77,6 +77,7 @@ func makeKernel32Lib(t *testing.T, tl *toolchain.Tools, dir string) string {
 }
 
 func TestNativeAuditDifferentialArithmeticAndTraps(t *testing.T) {
+	t.Parallel()
 	tl := needLLVM(t)
 	e := newTestEnv()
 
@@ -347,6 +348,7 @@ define void @mk_start() noreturn nounwind {
 }
 
 func TestNativeAuditLargeFrameChkstkAndRSPAlign(t *testing.T) {
+	t.Parallel()
 	tl := needLLVM(t)
 	e := newTestEnv()
 
@@ -629,6 +631,7 @@ define void @"mk.std.rt.PanicAt"(i32 %c, ptr %s) noreturn nounwind {
 }
 
 func TestNativeAuditABICallsNicheAndTryDefer(t *testing.T) {
+	t.Parallel()
 	tl := needLLVM(t)
 	e := newTestEnv()
 
@@ -959,6 +962,7 @@ define void @mk_start() noreturn nounwind {
 }
 
 func TestNativeAuditELFLink(t *testing.T) {
+	t.Parallel()
 	tl := needLLVM(t)
 	e := newTestEnv()
 	slU8 := e.tt.Slice(types.U8)

@@ -27,6 +27,7 @@ import (
 )
 
 func TestStdTls_BenchPki(t *testing.T) {
+	t.Parallel()
 	if os.Getenv("MK_TLS_GEN_BENCH") == "1" {
 		rk, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 		nb := time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)

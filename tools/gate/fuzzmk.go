@@ -14,6 +14,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -59,6 +60,9 @@ func mkFuzzTargets(root string, selected func(string) bool) ([]fuzzTarget, error
 		b, err := os.ReadFile(path)
 		if err != nil {
 			return err
+		}
+		if !bytes.Contains(b, []byte("testing.Fuzz")) {
+			return nil
 		}
 		text := string(b)
 		heads, code := mkCodeOnly(text, true), mkCodeOnly(text, false)
@@ -180,7 +184,7 @@ func (g *gate) mkInputDigest(pkg string, digests map[string]string) (string, err
 
 // mkFuzzArgv is the command that fuzzes Mk target t for the tier's time.
 func (g *gate) mkFuzzArgv(t fuzzTarget) []string {
-	return []string{g.goExe, "run", "./cmd/mk", "test", "--fuzz", t.name, "--fuzztime", g.fuzzTime.String(), t.pkg}
+	return g.mkArgv("test", "--fuzz", t.name, "--fuzztime", g.fuzzTime.String(), t.pkg)
 }
 
 // mkSaved is the line mk test --fuzz prints for each failing input saved.

@@ -68,6 +68,7 @@ func undefinedAArch64(t *testing.T, obj string, macOS bool) []string {
 }
 
 func TestAArch64NoOutlineAtomics(t *testing.T) {
+	t.Parallel()
 	tl := realTools(t)
 	for _, triple := range []string{"aarch64-unknown-linux-gnu", "arm64-apple-macosx11.0.0"} {
 		t.Run(triple, func(t *testing.T) {

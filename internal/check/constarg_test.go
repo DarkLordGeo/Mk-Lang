@@ -16,6 +16,7 @@ import (
 // accepted. The forms mono already folded (`N + 1`, `2 * N`,
 // `P(x: N, y: 1)`, `o.v`) stay accepted.
 func TestConstArgForms(t *testing.T) {
+	t.Parallel()
 	const head = "struct P {\n\tx: int\n\ty: int\n}\n\n" + // lines 1-4
 		"const K: int = 7\nconst K8: u8 = 3\nconst KP: P = P(x: 1, y: 2)\nconst Tab: [3]int = [1, 2, 3]\n\n" + // lines 6-9
 		"Lane(const i: int): int {\n\treturn i\n}\n\n" + // lines 11-13

@@ -27,6 +27,7 @@ const capLowerDecls = "Sort(xs: mut []i32, const less: fn(&i32, &i32): bool) {\n
 // signature, the hidden local is a LocalParam of type &(origin: &i32), and a
 // capture reads *((*env).origin); Validate passes.
 func TestLiteralBodyEnv(t *testing.T) {
+	t.Parallel()
 	src := capLowerDecls + "ByDistance(xs: mut []i32, origin: i32) {\n\tSort(xs, fn(a: &i32, b: &i32): bool {\n\t\tda := *a - origin\n\t\tdb := *b - origin\n\t\treturn da * da < db * db\n\t})\n}\n"
 	l := lowerSrc(t, src)
 	b := l.body("ByDistance#fn0")
@@ -65,6 +66,7 @@ func TestLiteralBodyEnv(t *testing.T) {
 // forms, and appends one trailing ArgCopy per capturing literal in
 // const-parameter order; a nested literal reborrows its own capture.
 func TestCallEnv(t *testing.T) {
+	t.Parallel()
 	src := capLowerDecls +
 		"One(xs: mut []i32, zeta: i32, b: &Box) {\n\talpha := 3\n\tSort(xs, fn(x: &i32, y: &i32): bool { return *x < zeta && b.n > 0 && alpha > 0 })\n}\n\n" +
 		"Both(xs: mut []i32, lo: i32, hi: i32) {\n\tTwo(xs, fn(x: &i32): bool { return *x < hi }, 1, fn(x: &i32): bool { return *x > lo })\n}\n\n" +
@@ -135,6 +137,7 @@ func TestCallEnv(t *testing.T) {
 // over every lowered unit of the corpus (the golden of the MIR text is
 // TestCorpusGolden; this is the structural half).
 func TestNoCaptureUnchanged(t *testing.T) {
+	t.Parallel()
 	src := capLowerDecls + "NoCap2(xs: mut []i32, k: i32) {\n\tSort(xs, fn(a: &i32, b: &i32): bool { return *a < *b })\n\tf := fn(a: &i32): bool { return *a > 0 }\n\t_ = f(&k)\n}\n"
 	l := lowerSrc(t, src)
 	for _, k := range l.keys {
@@ -270,6 +273,7 @@ func projKinds(b *mir.Body, p mir.Place) string {
 // ArgReborrow on a projected place, nested mut captures, and pass-1 slotting
 // of a plain argument written after a capturing literal.
 func TestMutCaptureLowering(t *testing.T) {
+	t.Parallel()
 	src := capLowerDecls +
 		"Touch(xs: mut []i32) {\n\tif xs.Len() > 0 {\n\t\txs[0] = 7\n\t}\n}\n\n" +
 		"After(const f: fn(), x: int): int {\n\tf()\n\treturn x\n}\n\n" +

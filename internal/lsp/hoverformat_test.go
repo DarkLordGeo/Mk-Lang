@@ -14,6 +14,7 @@ import (
 // shows the compiler's Format, its signature and the impl noted as
 // provided by the compiler.
 func TestLSPHoverProvidedFormat(t *testing.T) {
+	t.Parallel()
 	const src = "error NotFound(id: i64)\n\nShow(w: mut Writer, e: NotFound): WriteError!void {\n    try e.Format(w)\n}\n"
 	dir := t.TempDir()
 	path := filepath.Join(dir, "main.mk")

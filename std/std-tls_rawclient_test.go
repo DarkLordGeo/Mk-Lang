@@ -847,6 +847,7 @@ func (c *tlsChaChaAead) Open(dst, nonce, sealed, ad []byte) ([]byte, error) {
 // TestStdTls_ChaCha20Model checks tlsChaCha against RFC 8439's
 // vectors: the Poly1305 MAC of 2.5.2 and the AEAD of 2.8.2.
 func TestStdTls_ChaCha20Model(t *testing.T) {
+	t.Parallel()
 	un := func(s string) []byte {
 		b, err := hex.DecodeString(s)
 		if err != nil {

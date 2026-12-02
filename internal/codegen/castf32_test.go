@@ -44,6 +44,7 @@ func beforeF32Convert(fn string, arm bool) (compares, branches int, ok bool) {
 }
 
 func TestF64ToF32CastHotPath(t *testing.T) {
+	t.Parallel()
 	bin := needLLVM(t)
 	for _, target := range []types.Target{types.X86_64Windows, types.X86_64Linux, types.Aarch64Linux} {
 		t.Run(target.Name, func(t *testing.T) {

@@ -68,6 +68,7 @@ export struct System {
 // at start-up against that layout. BufState's len was once renamed used,
 // which E0206 never required (BufState has no methods).
 func TestProcessStateMatchesRuntimeContract(t *testing.T) {
+	t.Parallel()
 	spec := processStateContract
 	src := readText(t, "core/io_system.mk")
 	for _, name := range []string{"BufState", "Process", "EnvVar", "System"} {
@@ -93,6 +94,7 @@ func TestProcessStateMatchesRuntimeContract(t *testing.T) {
 // (`ctx: *u8`), not a uint, and the arena header keeps positions as a
 // pointer plus byte counts.
 func TestArenaMakesNoAddresses(t *testing.T) {
+	t.Parallel()
 	for _, f := range []string{"core/mem_arena.mk", "core/mem_alloc.mk", "core/coll_list.mk", "core/text_text.mk"} {
 		src := readText(t, f)
 		for _, bad := range []string{"raw.Addr(", "raw.Addr[", "raw.FromAddr(", "raw.FromAddr["} {

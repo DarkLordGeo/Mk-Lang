@@ -582,6 +582,7 @@ func buildNativeExecUnit(t *testing.T) (*testEnv, *Unit) {
 }
 
 func TestNativeExecutionWindows(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS != "windows" {
 		t.Skip("Windows COFF native execution test")
 	}
@@ -661,6 +662,7 @@ bad:
 }
 
 func TestNativeELFStaticLink(t *testing.T) {
+	t.Parallel()
 	tl := needLLVM(t)
 	if tl.LDLLD == "" && tl.LLD == "" {
 		t.Skip("ld.lld not found")

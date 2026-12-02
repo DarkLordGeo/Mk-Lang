@@ -264,6 +264,7 @@ func parseReferenceAPI(t *testing.T) []apiItem {
 
 // TestAPIRouting: the router alone, on the reference as on disk.
 func TestAPIRouting(t *testing.T) {
+	t.Parallel()
 	items := parseReferenceAPI(t)
 	want := map[string]string{
 		"AtomicInt.New(n: i64): AtomicInt":                     "std.atomic",
@@ -532,6 +533,7 @@ var userModules = []string{"std.fs", "std.net", "std.time", "std.proc", "std.syn
 // TestAPIMatchesReference: every line of the reference's library
 // surface block is declared in its routed module exactly. Bodiless intrinsics count the same as declarations with bodies.
 func TestAPIMatchesReference(t *testing.T) {
+	t.Parallel()
 	items := parseReferenceAPI(t)
 	aliases := map[string]string{} // "time.Duration" -> "Duration"
 	// std.text holds two aliases and is not on userModules.
@@ -693,6 +695,7 @@ func argClass(p string) int {
 // parameter precedes any Io parameter, which precedes every other
 // non-receiver parameter.
 func TestArgumentOrder(t *testing.T) {
+	t.Parallel()
 	var sigs []string
 	for _, it := range parseReferenceAPI(t) {
 		if !it.block && !strings.HasPrefix(it.text, "error ") && !strings.HasPrefix(it.text, "type ") {
@@ -730,6 +733,7 @@ func TestArgumentOrder(t *testing.T) {
 // routed to it, and every exported member of a prelude type in std.core is
 // a reference line. std.core's other exports are std-internal.
 func TestNoUnlistedPublicNames(t *testing.T) {
+	t.Parallel()
 	items := parseReferenceAPI(t)
 	tab := moduleTable(t)
 	named := map[string]map[string]bool{} // module -> names (receivers, members as Recv.Name)

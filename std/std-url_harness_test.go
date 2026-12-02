@@ -13,7 +13,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 )
@@ -241,6 +240,7 @@ Case(a: &Arena into a, line: str): OutOfMemory!str from a {
 export Main(sys: &System): ReadError|WriteError|OutOfMemory!void {
     var r := sys.Stdin()
     var out := sys.Stdout()
+    line_flush := sys.args.Len() > 1 && sys.args[1] == "--line"
     var arena := try Arena.New(sys.heap)
     defer arena.Free()
     for {
@@ -250,6 +250,9 @@ export Main(sys: &System): ReadError|WriteError|OutOfMemory!void {
         answer := try Case(&arena, line)
         try out.Str(answer)
         try out.Str("\n")
+        if line_flush {
+            try out.Flush()
+        }
         arena.Reset()
     }
     try out.Flush()
@@ -375,18 +378,10 @@ IdnaToAscii(a: &Arena, domain: str): Error|OutOfMemory![]u8 from a {
 }
 `
 
-// urlBuilt holds one driver executable per build and mode.
-var urlBuilt struct {
-	sync.Mutex
-	exe  map[string]string
-	err  map[string]string
-	fail map[string]string
-}
-
 // urlStdDir builds the std directory a test's mk uses: the live tree, or
 // MK_URL_BASE with this tree's std/url; both with b's fixtures, and in
 // IDNA's cut form when b asks for it.
-func urlStdDir(t *testing.T, root string, b urlBuild) string {
+func urlStdDir(t testing.TB, root string, b urlBuild) string {
 	t.Helper()
 	var stdDir string
 	base := os.Getenv("MK_URL_BASE")
@@ -435,71 +430,47 @@ func urlExe(t testing.TB, mode string) string {
 	return urlExeOf(t, urlMain, mode)
 }
 
-// urlExeOf builds b's driver for mode once per test binary and returns its
-// path; a missing toolchain skips the test.
+// urlExeOf builds b's driver for mode once per test binary (and shares it
+// across go test -fuzz workers via env) and returns its path; a missing
+// toolchain skips the test.
 func urlExeOf(t testing.TB, b urlBuild, mode string) string {
 	t.Helper()
-	urlBuilt.Lock()
-	defer urlBuilt.Unlock()
-	if urlBuilt.exe == nil {
-		urlBuilt.exe = map[string]string{}
-		urlBuilt.err = map[string]string{}
-		urlBuilt.fail = map[string]string{}
-	}
 	key := b.key + "-" + mode
-	if exe, ok := urlBuilt.exe[key]; ok {
-		return exe
-	}
-	if msg, ok := urlBuilt.fail[key]; ok {
-		t.Fatal(msg)
-	}
-	if msg, ok := urlBuilt.err[key]; ok {
-		t.Skip(msg)
-	}
-	tt, ok := t.(*testing.T)
-	if !ok {
-		t.Fatal("urlExeOf: the first build needs a *testing.T")
-	}
-	// A driver lives as long as its test binary, which no t.TempDir does, so
-	// each build leaves its std copy behind: remove those older than two
-	// hours.
-	if old, _ := filepath.Glob(filepath.Join(os.TempDir(), "mk-url-*")); len(old) > 0 {
-		for _, d := range old {
-			if fi, err := os.Stat(d); err == nil && time.Since(fi.ModTime()) > 2*time.Hour {
-				os.RemoveAll(d)
+	envKey := "URL_" + strings.ToUpper(strings.ReplaceAll(key, "-", "_"))
+	return fuzzCachedExe(t, envKey, func(tb testing.TB) (string, string, string) {
+		if old, _ := filepath.Glob(filepath.Join(os.TempDir(), "mk-url-*")); len(old) > 0 {
+			for _, d := range old {
+				if fi, err := os.Stat(d); err == nil && time.Since(fi.ModTime()) > 2*time.Hour {
+					os.RemoveAll(d)
+				}
 			}
 		}
-	}
-	dir, err := packageTempDir("mk-url-" + key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	stdDir := urlStdDir(tt, dir, b)
-	if err := os.WriteFile(filepath.Join(dir, "main.mk"), []byte(b.driver), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	exe := filepath.Join(dir, "main")
-	if runtime.GOOS == "windows" {
-		exe += ".exe"
-	}
-	args := []string{"build"}
-	if mode == "release" {
-		args = append(args, "--release")
-	}
-	args = append(args, "-o", exe, "main.mk")
-	out, status := mkCmd(tt, dir, stdDir, args...)
-	if status != 0 {
-		if strings.Contains(out, "no usable LLVM") {
-			urlBuilt.err[key] = "needs the LLVM toolchain: " + out
-			t.Skip(urlBuilt.err[key])
+		dir, err := packageTempDir("mk-url-" + key)
+		if err != nil {
+			tb.Fatal(err)
 		}
-		// Kept, so a fuzz target's seeds do not rebuild a broken driver
-		// once each.
-		urlBuilt.fail[key] = fmt.Sprintf("mk build of the url driver (%s): exit %d\n%s", key, status, out)
-		t.Fatal(urlBuilt.fail[key])
-	}
-	urlBuilt.exe[key] = exe
-	return exe
+		stdDir := urlStdDir(tb, dir, b)
+		if err := os.WriteFile(filepath.Join(dir, "main.mk"), []byte(b.driver), 0o644); err != nil {
+			tb.Fatal(err)
+		}
+		exe := filepath.Join(dir, "main")
+		if runtime.GOOS == "windows" {
+			exe += ".exe"
+		}
+		args := []string{"build"}
+		if mode == "release" {
+			args = append(args, "--release")
+		}
+		args = append(args, "-o", exe, "main.mk")
+		out, status := mkCmd(tb, dir, stdDir, args...)
+		if status != 0 {
+			if strings.Contains(out, "no usable LLVM") {
+				return "", "needs the LLVM toolchain: " + out, ""
+			}
+			return "", "", fmt.Sprintf("mk build of the url driver (%s): exit %d\n%s", key, status, out)
+		}
+		return exe, "", ""
+	})
 }
 
 // urlModes are the builds every differential runs.

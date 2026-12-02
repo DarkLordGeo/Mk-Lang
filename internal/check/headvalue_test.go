@@ -26,6 +26,7 @@ import (
 // argument on a module function, `raw.ReadUnaligned[f64]`, is in
 // TestRawImplicitBounds.
 func TestArenaSliceZeroValidFnValue(t *testing.T) {
+	t.Parallel()
 	ap := func(ty string) string {
 		return zvDecls + "Ap(f: fn(&Arena, int): OutOfMemory!mut []" + ty + ", a: &Arena): OutOfMemory!void {\n\t_ = try f(a, 1)\n}\n\n"
 	}
@@ -40,6 +41,7 @@ func TestArenaSliceZeroValidFnValue(t *testing.T) {
 // TestNarrowedTypeParameter: inside `if T is X` T is X,
 // so a zero-valid X is accepted and a reference is not.
 func TestNarrowedTypeParameter(t *testing.T) {
+	t.Parallel()
 	body := func(x string) string {
 		return zvDecls + "F[T](a: &Arena): OutOfMemory!void {\n\tif T is " + x + " {\n\t\t_ = try a.Slice[T](1)\n\t}\n}\n"
 	}
@@ -60,6 +62,7 @@ const pDecls = "struct P[T] {\n\tv: T\n}\n\nP[T].Size(x: T): int {\n\treturn 1\n
 // `P[int].Size(3)` is; an open head `P.Size` takes them from the expected
 // type. (Size has no flows, so no E0608 enters the comparison.)
 func TestGenericHeadFnValue(t *testing.T) {
+	t.Parallel()
 	runBodyCases(t, []bodyCase{
 		{"head arguments", pDecls + "F(): int {\n\tg := P[int].Size\n\treturn g(3)\n}\n", ""},
 		{"head arguments against the expected type", pDecls + "F(): int {\n\tg: fn(str): int = P[int].Size\n\treturn g(\"abc\")\n}\n", "E0301@10:20"},
@@ -96,6 +99,7 @@ var headSrcs = []bodyCase{
 // the fix F checked clean, and lower's "Poison with no diagnostic (check
 // gap)" was E0000, exit 3).
 func TestE0301_TypeHeadWithArgumentsNotValue(t *testing.T) {
+	t.Parallel()
 	runBodyCases(t, headSrcs)
 	for _, tc := range headSrcs {
 		t.Run(tc.name+"/in the body", func(t *testing.T) {
@@ -121,6 +125,7 @@ func TestE0301_TypeHeadWithArgumentsNotValue(t *testing.T) {
 // E0301 in the body, and `lib.P[int].Size` as a fn value or a call takes the
 // head's arguments.
 func TestE0301_ForeignHeadNotValue(t *testing.T) {
+	t.Parallel()
 	const lib = "export struct P[T] {\n\tv: T\n}\n\nexport P[T].Size(x: T): int {\n\treturn 1\n}\n\nexport interface Get[T] {\n\tValue(&self): T\n}\n"
 	for _, tc := range []bodyCase{
 		{"type as a value", "import lib\n\nF() {\n\tx := lib.P[int]\n}\n", "E0301@4:7"},
@@ -163,6 +168,7 @@ const rawDecls = "export ReadUnaligned[T: Plain](p: *T): T\n\nexport WriteUnalig
 // else E0701 at the instantiation (a type) or the call (an inferred or
 // fn-value instance).
 func TestRawImplicitBounds(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, true)
 	raw := w.add("std.raw", opt{std: true}, rawDecls)
 	if len(raw.diags()) > 0 {
@@ -234,6 +240,7 @@ func TestRawImplicitBounds(t *testing.T) {
 // its declaration hash (mk.decl.v1), so the ReadSignature recorded here
 // covers them too.
 func TestIncrZeroValidReads(t *testing.T) {
+	t.Parallel()
 	const lib = "export struct Inner {\n\texport n: int\n}\n\nexport struct R {\n\texport i: Inner\n\te: E\n}\n\nexport enum E {\n\tA\n\tB\n}\n"
 	w := newWorldCore(t, true, generatedCore())
 	w.add("lib", opt{}, lib)

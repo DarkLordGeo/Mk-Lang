@@ -32,6 +32,7 @@ func guardBody(n int, guards ...int) *mir.Body {
 // two encodings of equal Facts are equal bytes, and no runs (nil or empty)
 // is one encoding.
 func TestR3_FactsRoundTrip(t *testing.T) {
+	t.Parallel()
 	body := guardBody(300, 1, 3, 200)
 	for _, f := range []Facts{
 		{},
@@ -71,6 +72,7 @@ func TestR3_FactsRoundTrip(t *testing.T) {
 // wraps ErrFactsCorrupt, never a panic, including every truncation and
 // every single-byte change of a valid encoding that is not itself valid.
 func TestR3_FactsDecodeRejectsMalformed(t *testing.T) {
+	t.Parallel()
 	body := guardBody(8, 2, 5)
 	valid := EncodeFacts(&Facts{OnerrRuns: []OnerrRun{{Block: 2, Run: true}, {Block: 5}}})
 	cases := map[string][]byte{

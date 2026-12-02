@@ -28,7 +28,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 )
 
@@ -317,30 +316,33 @@ func wsMasked(seed []byte) []byte {
 	return out
 }
 
-// wsFuzzExe builds wsFuzzProgram once per target, into the target's own
-// directory: a seed's TempDir is removed when that seed ends.
-func wsFuzzExe(f *testing.F) func(t *testing.T) string {
-	dir := f.TempDir()
-	var once sync.Once
-	var exe string
-	return func(t *testing.T) string {
-		once.Do(func() {
-			built := buildNative(t, nil, wsFuzzProgram, "--release")
-			b, err := os.ReadFile(built)
-			if err != nil {
-				t.Fatal(err)
-			}
-			exe = filepath.Join(dir, filepath.Base(built))
-			if err := os.WriteFile(exe, b, 0o755); err != nil {
-				t.Fatal(err)
-			}
-		})
-		if exe == "" {
-			// A build that failed (a std mid-edit) is no finding.
-			t.Skip("the fuzz program did not build")
+// wsFuzzBuild builds wsFuzzProgram once across all websocket fuzz targets and
+// go test -fuzz workers via packageTempDir and MK_FUZZ_EXE_WS.
+func wsFuzzBuild(t testing.TB) string {
+	t.Helper()
+	return fuzzCachedExe(t, "WS", func(tb testing.TB) (string, string, string) {
+		dir, err := packageTempDir("mkwsfz")
+		if err != nil {
+			tb.Fatal(err)
 		}
-		return exe
-	}
+		built := buildNative(tb, nil, wsFuzzProgram, "--release")
+		b, err := os.ReadFile(built)
+		if err != nil {
+			tb.Fatal(err)
+		}
+		exe := filepath.Join(dir, filepath.Base(built))
+		if err := os.WriteFile(exe, b, 0o755); err != nil {
+			tb.Fatal(err)
+		}
+		return exe, "", ""
+	})
+}
+
+// wsFuzzExe prebuilds in the coordinator and returns a builder closure backed
+// by the shared websocket fuzz binary.
+func wsFuzzExe(f *testing.F) func(t *testing.T) string {
+	wsFuzzBuild(f)
+	return func(t *testing.T) string { return wsFuzzBuild(t) }
 }
 
 // wsFuzzRun runs the program on input as mode and fails t unless it ended
@@ -436,7 +438,8 @@ func FuzzStdWs_Request(f *testing.F) {
 // from the accepted-reply path (the subprotocol copy, the head consumed,
 // the frames after it read), and each prints what it must.
 func TestStdWs_FuzzReplySeedsConnect(t *testing.T) {
-	exe := buildNative(t, nil, wsFuzzProgram, "--release")
+	t.Parallel()
+	exe := wsFuzzBuild(t)
 	for _, s := range wsReplySeeds {
 		r := runNative(t, exe, s.reply, "reply")
 		out := strings.ReplaceAll(r.stdout, "\r\n", "\n")

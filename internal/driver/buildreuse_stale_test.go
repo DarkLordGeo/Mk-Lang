@@ -277,6 +277,7 @@ func TestVerifyStaleNotMovable(t *testing.T) {
 // runner with other bytes reports E0000 bin, runs the fresh runner (the
 // tests still pass), and repairs the store.
 func TestVerifyTestRunner(t *testing.T) {
+	t.Parallel()
 	tools := needTools(t)
 	dir := t.TempDir()
 	file := filepath.Join(dir, "main.mk")

@@ -164,6 +164,7 @@ func time2Generate(t testing.TB) string {
 }
 
 func TestStdTime_TzdataUpToDate(t *testing.T) {
+	t.Parallel()
 	want := time2Generate(t)
 	p := filepath.Join("time", "tzdata", "zones.mk")
 	if *update {

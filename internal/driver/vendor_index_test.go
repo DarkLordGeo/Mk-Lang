@@ -44,6 +44,7 @@ func rewriteIndex(t *testing.T, app, index, id string) {
 }
 
 func TestVendor_IndexIDNotTrusted(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, id, reason string }{
 		// std would give the dependency std's module paths.
 		{"std", "std", "invalid"},
@@ -69,6 +70,7 @@ func TestVendor_IndexIDNotTrusted(t *testing.T) {
 }
 
 func TestVendor_CanonicalIDForm(t *testing.T) {
+	t.Parallel()
 	for id, ok := range map[string]bool{utilID: true, "std": false, "std_0123abcd": true, "main": false,
 		"util_0123ABCD": false, "util_0123abc": false, "../x_0123abcd": false, "_0123abcd": false} {
 		if canonicalIDForm(id) != ok {

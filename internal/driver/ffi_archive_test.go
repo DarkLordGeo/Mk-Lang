@@ -28,20 +28,20 @@ import (
 // std.dl, has the same size with std/dl in std as without it, on both
 // targets in dev and release, and holds none of std.dl's error names.
 func TestFFIM_HelloSize(t *testing.T) {
+	t.Parallel()
 	tools := needTools(t)
-	with, without := ffiStdCopy(t), ffiStdCopy(t)
+	with := ffiStd()
+	without := ffiStdCopy(t)
 	// Keep the Linux resolver in both trees for the system-libc pthread code.
 	for _, p := range []string{"dl", "sys/windows/dl.mk", "sys/nutshell/dl.mk"} {
 		if err := os.RemoveAll(filepath.Join(without, filepath.FromSlash(p))); err != nil {
 			t.Fatal(err)
 		}
 	}
-	// One cache per std copy: its four builds have keys of their own
-	// target and profile.
-	caches := map[string]string{with: t.TempDir(), without: t.TempDir()}
-	build := func(std string, tg types.Target, prof types.Profile) []byte {
+	withoutCache := t.TempDir()
+	build := func(t *testing.T, std, cache string, tg types.Target, prof types.Profile) []byte {
 		t.Helper()
-		s, err := NewSession(Config{Root: helloRoot(t), StdDir: std, Target: tg, Profile: prof, Tools: tools, CacheDir: caches[std], Jobs: 4})
+		s, err := NewSession(Config{Root: helloRoot(t), StdDir: std, Target: tg, Profile: prof, Tools: tools, CacheDir: cache, Jobs: 4})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -57,13 +57,16 @@ func TestFFIM_HelloSize(t *testing.T) {
 	}
 	for _, tg := range []types.Target{types.X86_64Windows, types.X86_64Linux} {
 		for _, prof := range []types.Profile{types.Dev, types.Release} {
-			a, b := build(with, tg, prof), build(without, tg, prof)
-			if len(a) != len(b) {
-				t.Errorf("%s %v: hello is %d bytes with std.dl in std, %d without", tg.Name, prof, len(a), len(b))
-			}
-			if bytes.Contains(a, []byte("dl.NotFound")) {
-				t.Errorf("%s %v: hello holds std.dl's error names", tg.Name, prof)
-			}
+			t.Run(tg.Name+"/"+prof.String(), func(t *testing.T) {
+				t.Parallel()
+				a, b := build(t, with, "", tg, prof), build(t, without, withoutCache, tg, prof)
+				if len(a) != len(b) {
+					t.Errorf("%s %v: hello is %d bytes with std.dl in std, %d without", tg.Name, prof, len(a), len(b))
+				}
+				if bytes.Contains(a, []byte("dl.NotFound")) {
+					t.Errorf("%s %v: hello holds std.dl's error names", tg.Name, prof)
+				}
+			})
 		}
 	}
 }
@@ -74,6 +77,7 @@ func TestFFIM_HelloSize(t *testing.T) {
 // add.dll.
 func TestFFI_VarPull(t *testing.T) {
 	needWindows(t)
+	t.Parallel()
 	tools := needTools(t)
 	root := writeTree(t, map[string]string{
 		"pkg.mk": ffiManifest([]string{linkLit("vp", "static", "lib/vp.lib", "x86_64-windows"),

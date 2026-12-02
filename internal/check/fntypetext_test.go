@@ -14,6 +14,7 @@ import (
 )
 
 func TestValueResultFnTypeText(t *testing.T) {
+	t.Parallel()
 	const pre = "error Bad\n\nCopy[T: Plain](x: &T): T {\n\treturn *x\n}\n\n" // lines 1-6
 	const value = "fn(&(Bad!int)): Bad!int (cannot fail)"
 	const fails = "fn(&(Bad!int)): Bad!int"

@@ -326,6 +326,7 @@ func splitBlock(src, name string) (before, body, after string, ok bool) {
 // -update rewrites it. The generator's first and last powers of ten are
 // pinned to Go 1.27's pow10tab.go, so the port of pow10gen is checked.
 func TestTextTablesUpToDate(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		e      int64
 		hi, lo uint64

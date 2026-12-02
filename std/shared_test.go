@@ -24,6 +24,7 @@ const sharedFile = "sync/mem_shared.mk"
 // export mark, in sync/mem_shared.mk; Shared is a linear view struct; and
 // pkg.mk lists sync among the unsafe modules.
 func TestSharedDeclaredAsReference(t *testing.T) {
+	t.Parallel()
 	ref := readText(t, "../doc/reference.md")
 	i := strings.Index(ref, "// std.sync. Shared below is sync.Shared\n")
 	if i < 0 {
@@ -65,17 +66,25 @@ var sharedUnits = []struct{ unit, want string }{
 	{"tests/conformance/codes/E0201_not_prelude.mk", "tests/conformance/codes/E0201_not_prelude.mk reject E0201 PASS"},
 }
 
-// mkCorpusUnit runs mk corpus --all -v over the one conformance unit,
-// with MK_STD at stdDir, and returns its output.
-func mkCorpusUnit(t *testing.T, stdDir, unit string) string {
+// mkCorpusUnit runs mk corpus --all -v over units matching only, with MK_STD at
+// stdDir when non-empty, and returns its output.
+func mkCorpusUnit(t *testing.T, stdDir, only string) string {
 	t.Helper()
 	root, err := filepath.Abs("..")
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command(mkExe(t), "corpus", "--all", "-v", "--root", root, "--only", unit+"*")
+	args := []string{"corpus", "--all", "-v", "--root", root}
+	if only != "" {
+		args = append(args, "--only", only)
+	}
+	cmd := exec.Command(mkExe(t), args...)
 	cmd.Dir = root
-	cmd.Env = append(os.Environ(), "MK_STD="+stdDir)
+	env := os.Environ()
+	if stdDir != "" {
+		env = append(env, "MK_STD="+stdDir)
+	}
+	cmd.Env = env
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out
 	if err := cmd.Run(); err != nil {
@@ -93,14 +102,18 @@ func mkCorpusUnit(t *testing.T, stdDir, unit string) string {
 // `Ring { next: Mutex[?sync.Shared[Ring]] }` is a layout cycle. So the
 // pass is a judgement of Shared's layout, not a skipped unit.
 func TestSharedUnitsPass(t *testing.T) {
-	stdDir := copyStd(t, t.TempDir(), nil)
+	t.Parallel()
+	stdDir := ""
+	if !mkIsInternal(t) {
+		stdDir = copyStd(t, t.TempDir(), nil)
+	}
+	out := mkCorpusUnit(t, stdDir, "tests/conformance/*")
+	if !stdClean.MatchString(out) {
+		t.Errorf("std is not judged with no std diagnostic:\n%s", out)
+	}
 	for _, u := range sharedUnits {
-		out := mkCorpusUnit(t, stdDir, u.unit)
 		if !strings.Contains(out, "\n"+u.want+"\n") && !strings.HasPrefix(out, u.want+"\n") {
 			t.Errorf("%s: want %q in mk corpus output:\n%s", u.unit, u.want, out)
-		}
-		if !stdClean.MatchString(out) {
-			t.Errorf("%s: std is not judged with no std diagnostic:\n%s", u.unit, out)
 		}
 	}
 
@@ -110,9 +123,9 @@ func TestSharedUnitsPass(t *testing.T) {
 		t.Fatalf("%s: the marker field %q is not found once", sharedFile, fixed)
 	}
 	planted := copyStd(t, t.TempDir(), map[string]string{sharedFile: strings.Replace(src, fixed, old, 1)})
-	out := mkCorpusUnit(t, planted, sharedUnits[0].unit)
-	if strings.Contains(out, sharedUnits[0].want) || !strings.Contains(out, "E0907") {
-		t.Errorf("with marker [0]T planted, want H33 to fail on E0907, got:\n%s", out)
+	pout := mkCorpusUnit(t, planted, sharedUnits[0].unit+"*")
+	if strings.Contains(pout, sharedUnits[0].want) || !strings.Contains(pout, "E0907") {
+		t.Errorf("with marker [0]T planted, want H33 to fail on E0907, got:\n%s", pout)
 	}
 }
 

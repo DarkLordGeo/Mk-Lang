@@ -47,8 +47,9 @@ func cacheFiles(t *testing.T, dir string, kind cache.Kind) int {
 // lib.F the unchanged lib.G is reused from lib's bundle through the index,
 // and the report equals a cold one's.
 func TestPerfBack_BundlesOneFuncEntryPerModule(t *testing.T) {
+	t.Parallel()
 	dir := writeTree(t, incPkg("x + 1"))
-	cfg := Config{Root: dir, CacheDir: t.TempDir(), Target: types.X86_64Windows}
+	cfg := Config{Root: dir, CacheDir: t.TempDir(), Target: types.X86_64Windows, LazyStd: true}
 	cold := frontCheck(t, cfg)
 	if len(cold.Report.Diags) > 0 || len(cold.Trace.NotStored) > 0 {
 		t.Fatalf("cold: %v, not stored %q", codes(cold), cold.Trace.NotStored)
@@ -88,6 +89,7 @@ func TestPerfBack_BundlesOneFuncEntryPerModule(t *testing.T) {
 // of its modules (a module whose bodies fail is still stored, with its
 // diagnostics, so it has a walk key, but the walk is not marked).
 func TestPerfBack_WalkMarkers(t *testing.T) {
+	t.Parallel()
 	dir := writeTree(t, incPkg("x + 1"))
 	cfg := Config{Root: dir, CacheDir: t.TempDir(), Target: types.X86_64Windows}
 	s, err := NewSession(cfg)
@@ -129,6 +131,7 @@ func TestPerfBack_WalkMarkers(t *testing.T) {
 // not decode is an ICE where the body is used and an E0000 at the join,
 // never a crash of the prefetch (lazybody.go).
 func TestPerfBack_LazyBodyDecodeFailure(t *testing.T) {
+	t.Parallel()
 	fc := &frontCache{}
 	e := fc.lazyEntry("lib", types.ItemKey("lib", "F"), []byte{0xff, 0xff, 0xff})
 	fc.prefetch([]*bodyEntry{e})
@@ -153,8 +156,9 @@ func TestPerfBack_LazyBodyDecodeFailure(t *testing.T) {
 // decoded once the stage is through (the join); the report equals the cold
 // one's.
 func TestPerfBack_WarmHitsDecodeLazily(t *testing.T) {
+	t.Parallel()
 	dir := writeTree(t, incPkg("x + 1"))
-	cfg := Config{Root: dir, CacheDir: t.TempDir(), Target: types.X86_64Windows}
+	cfg := Config{Root: dir, CacheDir: t.TempDir(), Target: types.X86_64Windows, LazyStd: true}
 	cold := frontCheck(t, cfg)
 	s, err := NewSession(cfg)
 	if err != nil {
@@ -192,6 +196,7 @@ func TestPerfBack_WarmHitsDecodeLazily(t *testing.T) {
 // its check, but a check that fails reports only its own diagnostics, and a
 // clean one with no usable LLVM still reports the E0001.
 func TestPerfBack_ToolsAfterCheck(t *testing.T) {
+	t.Parallel()
 	noLLVM := t.TempDir()
 	bad := writeTree(t, incPkg("x + true"))
 	s, err := NewSession(Config{Root: bad, LLVMDir: noLLVM, NoCache: true, Target: types.X86_64Windows})

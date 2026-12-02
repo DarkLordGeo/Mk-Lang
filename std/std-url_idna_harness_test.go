@@ -87,6 +87,7 @@ Case(a: &Arena, line: str): OutOfMemory!str from a {
 export Main(sys: &System): ReadError|WriteError|OutOfMemory!void {
     var r := sys.Stdin()
     var out := sys.Stdout()
+    line_flush := sys.args.Len() > 1 && sys.args[1] == "--line"
     var arena := try Arena.New(sys.heap)
     defer arena.Free()
     for {
@@ -96,6 +97,9 @@ export Main(sys: &System): ReadError|WriteError|OutOfMemory!void {
         answer := try Case(&arena, line)
         try out.Str(answer)
         try out.Str("\n")
+        if line_flush {
+            try out.Flush()
+        }
         arena.Reset()
     }
     try out.Flush()

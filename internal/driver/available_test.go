@@ -23,6 +23,7 @@ import (
 // error stops a given program; StageGen (gen.go) and StageIface (the caches)
 // are wired too. With every stage wired, the corpus allows no pending unit.
 func TestAvailableEveryStage(t *testing.T) {
+	t.Parallel()
 	want := []Stage{StageManifest, StageLoad, StageParse, StageResolve, StageGen, StageSignatures, StageBodies,
 		StageFlow, StageIface, StageInstances, StageCodegen, StageNative}
 	got := Available().Stages()
@@ -68,6 +69,7 @@ var walkUnits = []struct {
 // StageInstances was available. No case is an E0000, and StageInstances is
 // never in Skipped.
 func TestCheckUnitWalksThroughTypes(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"flow", "types"} {
 		t.Run(mode, func(t *testing.T) {
 			c, err := NewCorpusSession(Config{})

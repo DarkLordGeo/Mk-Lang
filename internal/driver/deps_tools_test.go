@@ -33,6 +33,7 @@ func depChangeApp(t *testing.T, gone string) string {
 
 // mk apidiff and mk doc see the package's own surface only.
 func TestQuery_DependencyItemsNotInAPIOrDoc(t *testing.T) {
+	t.Parallel()
 	a, b := depChangeApp(t, ""), depChangeApp(t, "x: int")
 	r, err := APIDiff(Config{Root: a, StdDir: fakeStd(t)}, Config{Root: b, StdDir: fakeStd(t)})
 	if err != nil {
@@ -59,6 +60,7 @@ func TestQuery_DependencyItemsNotInAPIOrDoc(t *testing.T) {
 // mk query find answers only names the root can import: no dependency's
 // internal module, no package the root does not name.
 func TestQuery_FindOnlyWhatTheRootImports(t *testing.T) {
+	t.Parallel()
 	s, err := NewSession(Config{Root: depChangeApp(t, ""), StdDir: fakeStd(t)})
 	if err != nil {
 		t.Fatal(err)
@@ -96,6 +98,7 @@ func TestReplace_SameSourcePin(t *testing.T) {
 
 // Replace entries that form a cycle are E0202 replace.
 func TestReplace_CycleRefused(t *testing.T) {
+	t.Parallel()
 	a, b := "example.com/x/a", "example.com/x/b"
 	ws := writeTree(t, map[string]string{
 		"app/pkg.mk": "const Package = pkg.Package(name: \"app\", deps: [" + srcDep("t", a, "1.0.0") + "], replace: [" +
@@ -109,6 +112,7 @@ func TestReplace_CycleRefused(t *testing.T) {
 // own code, read from its directory), so the next check is clean; mk vendor
 // at a workspace root with no dependency of its own succeeds.
 func TestVendor_WorkspaceMembers(t *testing.T) {
+	t.Parallel()
 	ws := writeTree(t, map[string]string{
 		"pkg.mk":        "const Package = pkg.Package(\n    name: \"ws\",\n    members: [\"app\", \"util\"],\n)\n",
 		"app/pkg.mk":    depManifest("app", pathDep("util", "../util")),
@@ -118,7 +122,7 @@ func TestVendor_WorkspaceMembers(t *testing.T) {
 	})
 	app := filepath.Join(ws, "app")
 	for _, dir := range []string{app, ws} {
-		s, err := NewSession(Config{Root: dir, StdDir: fakeStd(t), CacheDir: t.TempDir()})
+		s, err := NewSession(Config{Root: dir, StdDir: fakeStd(t)})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -167,6 +171,7 @@ func TestPkgCmd_TamperedSeedContentNeverRead(t *testing.T) {
 // Concurrent builds' pkg.sum lines merge: a line another build wrote after
 // this one read pkg.sum is kept, as Go merges go.sum.
 func TestSum_ConcurrentWritersMerge(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	ours := newPkgSum()
 	ours.add(sumLine{Source: "example.com/a/b", Version: "1.0.0", Commit: strings.Repeat("1", 40), Hash: "tree-sha256:" + strings.Repeat("1", 64)})
@@ -188,6 +193,7 @@ func TestSum_ConcurrentWritersMerge(t *testing.T) {
 // An edit of a manifest not in mk fmt form keeps its CRLF line ends (every
 // byte not edited stays).
 func TestPkgCmd_EditKeepsCRLF(t *testing.T) {
+	t.Parallel()
 	text := "const Package = pkg.Package(\r\n    name:   \"app\",\r\n    deps: [],\r\n)\r\n"
 	app := writeTree(t, map[string]string{"pkg.mk": text})
 	e, err := openManifest(app)
@@ -208,6 +214,7 @@ func TestPkgCmd_EditKeepsCRLF(t *testing.T) {
 
 // snapshotFiles never deletes a file it could not read.
 func TestPkgCmd_SnapshotKeepsUnreadable(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	p := filepath.Join(dir, "sub") // a directory: reading it fails, and it exists
 	if err := os.Mkdir(p, 0o755); err != nil {
@@ -222,6 +229,7 @@ func TestPkgCmd_SnapshotKeepsUnreadable(t *testing.T) {
 // A unit's dependency cycle is E0202 cycle, as the build's walk refuses it
 // (deps_walk.go).
 func TestCorpusUnit_DependencyCycle(t *testing.T) {
+	t.Parallel()
 	c, err := NewCorpusSession(Config{StdDir: fakeStd(t)})
 	if err != nil {
 		t.Fatal(err)
@@ -247,6 +255,7 @@ func TestCorpusUnit_DependencyCycle(t *testing.T) {
 
 // A member's replace is noted once.
 func TestWorkspace_MemberReplaceNotedOnce(t *testing.T) {
+	t.Parallel()
 	ws := writeTree(t, map[string]string{
 		"pkg.mk":        "const Package = pkg.Package(\n    name: \"ws\",\n    members: [\"app\", \"util\"],\n)\n",
 		"app/pkg.mk":    depManifest("app", pathDep("u", "../util")),

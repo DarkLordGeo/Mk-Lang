@@ -72,7 +72,7 @@ export Raw[const N: int](): int
 				"lib/lib.mk": lib,
 				"main.mk":    "import lib\n\nexport Main(sys: &System): int {\n    " + tc.main + "\n}\n",
 			})
-			r := frontCheck(t, Config{Root: dir, CacheDir: t.TempDir()})
+			r := frontCheck(t, Config{Root: dir})
 			if got := diagAt(r); got != tc.want {
 				t.Errorf("diagnostics %q, want %q:\n%s", got, tc.want, diagLines(r))
 			}

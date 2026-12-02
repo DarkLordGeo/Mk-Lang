@@ -23,6 +23,7 @@ import (
 )
 
 func TestLifetimeAuditBorrowedEscapeNoEnd(t *testing.T) {
+	t.Parallel()
 	c64 := types.ConstArg{Kind: types.CAValue, Value: newTestEnv().intConst(types.Int, 64), Type: types.Int}
 	_ = c64
 
@@ -130,6 +131,7 @@ func TestLifetimeAuditBorrowedEscapeNoEnd(t *testing.T) {
 }
 
 func TestLifetimeAuditLoopHeaderStarts(t *testing.T) {
+	t.Parallel()
 	e := newTestEnv()
 	c512 := types.ConstArg{Kind: types.CAValue, Value: e.intConst(types.Int, 512), Type: types.Int}
 	arr512 := e.tt.Array(c512, types.U8)
@@ -226,6 +228,7 @@ func TestLifetimeAuditLoopHeaderStarts(t *testing.T) {
 }
 
 func TestLifetimeAuditEscapedExecutionO3(t *testing.T) {
+	t.Parallel()
 	// Executable -O0 and -O3 runtime verification that an escaped borrowed inner
 	// array survives sibling stack re-use (which StackColoring would overwrite if
 	// lifetime.end were emitted!).

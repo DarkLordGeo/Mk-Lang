@@ -22,6 +22,7 @@ import (
 )
 
 func TestCoverCmpIREmission(t *testing.T) {
+	t.Parallel()
 	e := newTestEnv()
 	e.mods["std.rt"] = e.items.AddModule(&types.Module{Path: "std.rt", Std: true})
 	rtItem := e.itemIn("std.rt", types.ItemKey("std.rt", "CoverCmp"), "CoverCmp", types.KindFunc,
@@ -92,6 +93,7 @@ func TestCoverCmpIREmission(t *testing.T) {
 }
 
 func TestCoverCmpPackFacts(t *testing.T) {
+	t.Parallel()
 	hashWith := func(withCmp bool) source.Hash {
 		e := newTestEnv()
 		cmpEq := e.fn("CmpEq", []types.TypeID{types.U32}, types.Bool, 0)
@@ -125,6 +127,7 @@ func TestCoverCmpPackFacts(t *testing.T) {
 }
 
 func TestCoverCmpNotAlwaysInline(t *testing.T) {
+	t.Parallel()
 	e := newTestEnv()
 	e.mods["std.rt"] = e.items.AddModule(&types.Module{Path: "std.rt", Std: true})
 	rtItem := e.itemIn("std.rt", types.ItemKey("std.rt", "CoverCmp"), "CoverCmp", types.KindFunc,

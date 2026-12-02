@@ -104,6 +104,7 @@ func TestCImport_DotDotShadow(t *testing.T) {
 // hold a/inc/opt.h and a/x.h; one whose lookup goes through a macro has
 // none (false: the object is not cached).
 func TestCObj_ProbeCandidate(t *testing.T) {
+	t.Parallel()
 	st, err := cache.Open(t.TempDir(), cache.Options{})
 	if err != nil {
 		t.Fatal(err)
@@ -173,6 +174,7 @@ func TestCImport_DefinedLookup(t *testing.T) {
 
 // TestCObj_DefineLines: each -D form as the #define Clang reads.
 func TestCObj_DefineLines(t *testing.T) {
+	t.Parallel()
 	got := defineLines([]string{"-c", "-DA", "-DB=2", "-D", "C=x y", "-DF(x)=g(x)", "-UA", "-D"})
 	want := []string{"#define A 1\n", "#define B 2\n", "#define C x y\n", "#define F(x) g(x)\n"}
 	if !slices.Equal(got, want) {

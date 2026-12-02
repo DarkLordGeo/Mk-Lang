@@ -13,6 +13,7 @@ import (
 )
 
 func TestLexClasses(t *testing.T) {
+	t.Parallel()
 	text := "export Id(x: &str): &str from x { // c\n    return r\"a\\\" + b'z' + 0x1F + 1.5 + 0..8 /// doc\n}\n"
 	var got []string
 	for _, tk := range scan(text) {
@@ -42,6 +43,7 @@ func TestLexClasses(t *testing.T) {
 }
 
 func TestDeclScan(t *testing.T) {
+	t.Parallel()
 	text := `import util
 import j = std.json
 
@@ -126,6 +128,7 @@ gen derive.Eq(T)
 }
 
 func TestLocalDecl(t *testing.T) {
+	t.Parallel()
 	text := "F(a: int, const b: int): int {\n    c := a\n    var d := b\n    for i, e in xs {\n        _ = i + e\n    }\n    return c + d\n}\n"
 	ct := code(scan(text))
 	inLoop := strings.Index(text, "_ = i")
@@ -154,6 +157,7 @@ func TestLocalDecl(t *testing.T) {
 }
 
 func TestURIPath(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		for uri, want := range map[string]string{
 			"file:///C:/Mk/a%20b.mk": `C:\Mk\a b.mk`,
@@ -180,6 +184,7 @@ func TestURIPath(t *testing.T) {
 }
 
 func TestPositionEncodings(t *testing.T) {
+	t.Parallel()
 	l := newLines("ab\né😀x\n")
 	// x is byte 9 of the text: line 1, byte column 6, UTF-16 column 3.
 	if p := l.pos(9, true); p != (Position{1, 6}) {

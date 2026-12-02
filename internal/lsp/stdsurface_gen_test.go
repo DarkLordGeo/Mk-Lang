@@ -290,6 +290,7 @@ func trimSpan(s string) string {
 }
 
 func TestSurfaceKey(t *testing.T) {
+	t.Parallel()
 	for in, want := range map[string]string{
 		"str.Len(self): int":                     "str.Len",
 		"Slice[T].Get(&self, i: int): ?&T":       "Slice.Get",

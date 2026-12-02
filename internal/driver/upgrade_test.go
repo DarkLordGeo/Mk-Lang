@@ -161,6 +161,7 @@ func snapshot(t *testing.T, root string) string {
 }
 
 func TestUpgradeBetweenReleases(t *testing.T) {
+	t.Parallel()
 	if upgradeHost() == "" {
 		t.Skipf("SKIP: no release host for %s/%s", runtime.GOOS, runtime.GOARCH)
 	}
@@ -314,6 +315,7 @@ func TestUpgradeRefusals(t *testing.T) {
 // install, gets the new version beside its own directory, and nothing
 // else changes.
 func TestUpgradeSelfContained(t *testing.T) {
+	t.Parallel()
 	host := upgradeHost()
 	if host == "" {
 		t.Skipf("SKIP: no release host for %s/%s", runtime.GOOS, runtime.GOARCH)
@@ -359,6 +361,7 @@ func samePathFold(a, b string) bool {
 // pick on x86_64-macos fails and says how to build from source; the other
 // hosts' archives are found.
 func TestUpgradePickIntelMac(t *testing.T) {
+	t.Parallel()
 	sums := release.Sums{}
 	for _, h := range []string{release.HostWindows, release.HostLinux, release.HostMacOSARM64} {
 		sums[release.ArchiveName("0.2.0", h)] = strings.Repeat("a", 64)

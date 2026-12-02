@@ -24,6 +24,7 @@ interface Shape {
 `
 
 func TestE0704_ImplConflict(t *testing.T) {
+	t.Parallel()
 	t.Run("accepts", func(t *testing.T) {
 		w := newWorld(t, true)
 		checkCodes(t, w, "m", opt{}, "", shapeSrc+`
@@ -109,6 +110,7 @@ impl Shape for Sq {
 }
 
 func TestE0704_SameModuleDuplicateImpl(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, true)
 	b := checkCodes(t, w, "m", opt{}, "E0704@15:1", shapeSrc+`
 impl Shape for Square {
@@ -137,6 +139,7 @@ impl Shape for Square {
 }
 
 func TestE0707_ImplSignature(t *testing.T) {
+	t.Parallel()
 	cases := []struct{ name, impl, want string }{
 		{"missing method", "impl Shape for Square {\n}\n", "E0707@9:1"},
 		{"wrong result", "impl Shape for Square {\n\tArea(&self): f32 {\n\t\treturn 1.0\n\t}\n}\n", "E0707@10:2"},
@@ -208,6 +211,7 @@ impl Conv for P {
 }
 
 func TestE0608_ImplCoveredByHeld(t *testing.T) {
+	t.Parallel()
 	t.Run("interface H covers impl B", func(t *testing.T) {
 		w := newWorld(t, true)
 		checkCodes(t, w, "m", opt{}, "", `interface I {
@@ -248,6 +252,7 @@ impl I for Tok {
 }
 
 func TestBuiltinBoundImpls(t *testing.T) {
+	t.Parallel()
 	t.Run("accepts the asserted Share with bounds", func(t *testing.T) {
 		w := newWorld(t, true)
 		b := checkCodes(t, w, "std.sync", opt{std: true, unsafe: true}, "", `export struct Mutex2[T] {
@@ -297,6 +302,7 @@ unsafe impl[T: Send] Share for Mutex2[T] {
 }
 
 func TestAssertionMakesUnique(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, true)
 	b := checkCodes(t, w, "m", opt{unsafe: true}, "E0408@8:7", `struct P {
 	x: int
@@ -324,6 +330,7 @@ const C: P = P(x: 1)
 }
 
 func TestPhase_E1002GlobalIsTypes(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, true)
 	b := checkCodes(t, w, "m", opt{}, "E1002@1:5", "var Counter: Cell[i32] = Cell.New(0)\nvar Limit: int = 3\n")
 	d := b.m.Diags[0]
@@ -348,6 +355,7 @@ func TestPhase_E1002GlobalIsTypes(t *testing.T) {
 }
 
 func TestE0701_BoundUnmet(t *testing.T) {
+	t.Parallel()
 	t.Run("built-in bound at a type expression", func(t *testing.T) {
 		w := newWorld(t, true)
 		checkCodes(t, w, "m", opt{}, "E0701@6:5", "struct Hold[T: Plain] {\n\tv: T\n}\n\nstruct Use {\n\th: Hold[mut i32]\n\tok: Hold[int]\n}\n")
@@ -442,6 +450,7 @@ struct Use {
 }
 
 func TestMemberNamespace_E0206(t *testing.T) {
+	t.Parallel()
 	t.Run("impl method and a field that fold alike are two members", func(t *testing.T) {
 		w := newWorld(t, true)
 		b := checkBody(t, w, "", `struct S {
@@ -598,6 +607,7 @@ impl I for S {
 }
 
 func TestSiblingImplCollision(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, true)
 	w.add("m1", opt{}, "export struct C {\n\tn: int\n}\n")
 	checkCodes(t, w, "m2", opt{}, "", "import m1\nexport interface I {\n\tName(&self): str\n}\nimpl I for m1.C {\n\tName(&self): str {\n\t\treturn \"i\"\n\t}\n}\n")

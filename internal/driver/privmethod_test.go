@@ -19,6 +19,7 @@ import (
 )
 
 func TestInvalidation_MethodExportRemoved(t *testing.T) {
+	t.Parallel()
 	b := "export struct T {\n    n: int\n}\n\nexport New(): T {\n    return T(n: 1)\n}\n\n" +
 		"export T.Get(&self): int {\n    return self.n\n}\n"
 	files := map[string]string{

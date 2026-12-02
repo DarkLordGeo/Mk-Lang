@@ -51,7 +51,7 @@ func offlineCheck(t *testing.T, app string) (*Session, Result) {
 	if err := os.Remove(filepath.Join(app, sumFile)); err != nil && !os.IsNotExist(err) {
 		t.Fatal(err)
 	}
-	s, err := NewSession(Config{Root: app, StdDir: fakeStd(t), CacheDir: t.TempDir(), Offline: true})
+	s, err := NewSession(Config{Root: app, StdDir: fakeStd(t), Offline: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -163,7 +163,7 @@ func TestPkgCmd_VendoredPackage(t *testing.T) {
 		t.Errorf("remove: %q; pkg.sum:\n%s", res.Lines, sum)
 	}
 	// The build reads the index, which now holds an old toml.
-	s, err := NewSession(Config{Root: app, StdDir: fakeStd(t), CacheDir: t.TempDir(), Offline: true})
+	s, err := NewSession(Config{Root: app, StdDir: fakeStd(t), Offline: true})
 	if err != nil {
 		t.Fatal(err)
 	}

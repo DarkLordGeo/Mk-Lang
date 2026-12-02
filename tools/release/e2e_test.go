@@ -47,6 +47,7 @@ import (
 // without the overlay trusts only the release keys and refuses a release
 // the test key signed (fails closed).
 func TestReleaseEndToEnd(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("SKIP: -short (builds mk twice)")
 	}
@@ -352,6 +353,7 @@ func breakLastFile(t *testing.T, b, payload []byte, version, host string) []byte
 // interrupted unpack fails part way in both archive formats, after the
 // files before the payload.
 func TestBreakLastFile(t *testing.T) {
+	t.Parallel()
 	payload := make([]byte, 64<<10)
 	rand.Read(payload)
 	for _, host := range []string{release.HostWindows, release.HostLinux} {

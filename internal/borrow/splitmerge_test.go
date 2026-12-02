@@ -42,6 +42,7 @@ func (k *kit) ifaceItem(name string) types.TypeID {
 }
 
 func TestSplitMerge_SingleCarrierWithScalar(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	k.structItem(k.main, "Parser", 0, false, false, field("src", types.Str), field("pos", types.Int))
 	pt := k.named("Parser")
@@ -72,6 +73,7 @@ func TestSplitMerge_SingleCarrierWithScalar(t *testing.T) {
 }
 
 func TestSplitMerge_DisjointRefsPreserveSplit(t *testing.T) {
+	t.Parallel()
 	for _, dropScratch := range []bool{true, false} {
 		k := newKit(t)
 		k.structItem(k.main, "Graph", 0, false, false, field("nodes", types.Int))
@@ -111,6 +113,7 @@ func TestSplitMerge_DisjointRefsPreserveSplit(t *testing.T) {
 }
 
 func TestSplitMerge_AsymmetricStrAndInterner(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	bytesT := k.tab.Slice(types.U8)
 	k.structItem(k.main, "Interner", 0, false, false, field("buf", bytesT))
@@ -158,6 +161,7 @@ func TestSplitMerge_AsymmetricStrAndInterner(t *testing.T) {
 }
 
 func TestSplitMerge_ArenaIntoGraphRejected(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	k.structItem(k.main, "Graph", 0, false, false, field("nodes", types.Int))
 	gt := k.named("Graph")
@@ -187,6 +191,7 @@ func TestSplitMerge_ArenaIntoGraphRejected(t *testing.T) {
 }
 
 func TestSplitMerge_CompatibleAndSubfieldTransfersRejected(t *testing.T) {
+	t.Parallel()
 	t.Run("same referent inline A and B", func(t *testing.T) {
 		k := newKit(t)
 		k.structItem(k.main, "A", 0, false, false, field("s", types.Str))
@@ -307,6 +312,7 @@ func TestSplitMerge_CompatibleAndSubfieldTransfersRejected(t *testing.T) {
 }
 
 func TestSplitMerge_PlainViewAndInterfaceAndGenerics(t *testing.T) {
+	t.Parallel()
 	t.Run("PlainView merges other carrier into Sym while keeping other disjoint from Sym", func(t *testing.T) {
 		k := newKit(t)
 		sym := k.plainViewStruct("Sym", 0, field("id", types.U32))

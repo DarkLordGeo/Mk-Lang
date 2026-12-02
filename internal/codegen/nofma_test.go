@@ -92,6 +92,7 @@ export Main(sys: &System): WriteError!void {
 // time, dev and release, and the release binary holds no FMA instruction
 // (the program calls no Fma, so any vfmadd would be a contraction).
 func TestNoContraction(t *testing.T) {
+	t.Parallel()
 	bin := needLLVM(t)
 	if runtime.GOARCH != "amd64" {
 		t.Skip("x86_64 cpu contexts; this host is " + runtime.GOARCH)
@@ -122,7 +123,6 @@ func TestNoContraction(t *testing.T) {
 			}
 			cmd := exec.Command(exe, args...)
 			cmd.Dir = dir
-			cmd.Env = append(os.Environ(), "MK_CACHE="+filepath.Join(dir, ".mk-cache"))
 			if b, err := cmd.CombinedOutput(); err != nil {
 				t.Fatalf("mk %v: %v\n%s", args, err, b)
 			}

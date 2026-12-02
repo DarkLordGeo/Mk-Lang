@@ -179,6 +179,7 @@ done:
 // pack as the driver compiles it (-O3; the --profile size pack at -Oz) with
 // cmd/mk's frame pointers, which dev and release share, and without them.
 func TestSupportMemcpyEveryLengthAndOffset(t *testing.T) {
+	t.Parallel()
 	src := make([]byte, 432)
 	rand.New(rand.NewSource(13)).Read(src)
 	for i := range src {

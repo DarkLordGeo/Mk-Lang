@@ -385,7 +385,7 @@ func TestFFI_LazyStdSearch(t *testing.T) {
 	root := t.TempDir()
 	lazyWrite(t, filepath.Join(root, "pkg.mk"), lazyManifest())
 	lazyWrite(t, filepath.Join(root, "app", "main.mk"), "import std.dl\n\nextern MkStdLazy(): i32\n\nexport Main(sys: &System): WriteError!void {\n    p := dl.Present(sys.io, MkStdLazy)\n    try sys.Print(\"{p}\\n\", (p))\n}\n")
-	s, err := NewSession(Config{Root: root, StdDir: std, Target: types.X86_64Windows, Profile: types.Dev, Tools: tools, CacheDir: t.TempDir(), Jobs: 4})
+	s, err := NewSession(Config{Root: root, StdDir: std, Target: types.X86_64Windows, Profile: types.Dev, Tools: tools, Jobs: 4})
 	if err != nil {
 		t.Fatal(err)
 	}

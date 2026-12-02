@@ -82,6 +82,9 @@ test "ZzProbe-Fails must fail" {
 // same file is never run by a package's mk test (std's blocks are not the
 // package's).
 func TestMkTestStdCore(t *testing.T) {
+	if !linuxRun() {
+		t.Parallel()
+	}
 	dir := stdTree(t, map[string]string{"core/tests_zzprobe.mk": coreProbe})
 	// One cache for the three runs: they build the same std copy, and only
 	// the selection or the root differs, so the second and third reuse

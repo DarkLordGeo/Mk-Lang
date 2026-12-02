@@ -52,6 +52,7 @@ const clauseTokLibN = "export GN[const N: int](): int\n    requires CLAUSE\n{\n 
 const clauseTokKN = "import b\n\nK[const M: int](): int\n    requires M + SizeOf[u8]() < 4\n{\n    return b.GN[M]()\n}\n\nPick(): int {\n    return K[1]()\n}\n"
 
 func TestInvalidation_ClauseText(t *testing.T) {
+	t.Parallel()
 	const (
 		u8Form  = "SizeOf[T]() + SizeOf[u8]() < 4"
 		litForm = "SizeOf[T]() + 1 < 4"
@@ -131,6 +132,7 @@ func TestInvalidation_ClauseText(t *testing.T) {
 // changed is no longer reused, and neither is a caller that reads its
 // signature, but a function that names neither is.
 func TestInvalidation_ClauseTextReaderReused(t *testing.T) {
+	t.Parallel()
 	other := "Other[T](): int\n    requires SizeOf[T]() + SizeOf[u8]() < 4\n{\n    return 0\n}\n\n"
 	main := strings.Replace(clauseTokZ2, "CLAUSE", "SizeOf[T]() < 100", 1) + clauseTokPick
 	dir := writeTree(t, map[string]string{"pkg.mk": manifest(nil), "a/main.mk": main, "a/other.mk": other})

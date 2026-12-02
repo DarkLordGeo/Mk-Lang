@@ -92,6 +92,7 @@ func openInferFixture(t *testing.T) (*client, string) {
 // a local, `&` of one), and an operator's from the checker (exact.go);
 // none for a construction that spells its type.
 func TestLSPInlayTypeHints(t *testing.T) {
+	t.Parallel()
 	c, uri := openInferFixture(t)
 	var hints []inlayHint
 	c.result(c.call("textDocument/inlayHint", map[string]any{"textDocument": map[string]any{"uri": uri},
@@ -131,6 +132,7 @@ func TestLSPInlayTypeHints(t *testing.T) {
 // type, and the type's kind from `mk query kind` when it is a bare named
 // type.
 func TestLSPHoverLocalKind(t *testing.T) {
+	t.Parallel()
 	c, uri := openInferFixture(t)
 	for _, tc := range []struct {
 		sub  string
@@ -160,6 +162,7 @@ func TestLSPHoverLocalKind(t *testing.T) {
 // the unique modifier, a plain one none; the answer is cached, so a second
 // request gives the same tokens.
 func TestLSPSemanticTokensUnique(t *testing.T) {
+	t.Parallel()
 	c, uri := openInferFixture(t)
 	for round := 0; round < 2; round++ {
 		var st semanticTokens
@@ -182,6 +185,7 @@ func TestLSPSemanticTokensUnique(t *testing.T) {
 
 // TestInferHelpers: the pure pieces of the inference.
 func TestInferHelpers(t *testing.T) {
+	t.Parallel()
 	for in, want := range map[string]string{
 		"Alloc!&mut List[T]": "List",
 		"?Pt":                "Pt",

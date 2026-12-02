@@ -198,6 +198,7 @@ func fnDefText(ll, symbol string) string {
 }
 
 func TestPnoneTailTableIR(t *testing.T) {
+	t.Parallel()
 	e := newTestEnv()
 	u := pnone8Unit(e)
 	for _, target := range []types.Target{types.X86_64Windows, types.X86_64Linux, types.Aarch64Linux, types.Aarch64Macos} {
@@ -279,6 +280,7 @@ func TestPnoneTailTableIR(t *testing.T) {
 // return type (24-byte struct), an Indirect non-byval parameter (16-byte Pair
 // on Win64), and two tables sharing a handler.
 func TestPnoneTailTableSliceAndSret(t *testing.T) {
+	t.Parallel()
 	e := newTestEnv()
 	big := e.structT("Big", types.Int, types.Int, types.Int)
 	pair := e.structT("Pair", types.Int, types.Int)
@@ -366,6 +368,7 @@ func TestPnoneTailTableSliceAndSret(t *testing.T) {
 // TestPnoneTailTableRejections verifies every disqualification rule emits zero
 // preserve_nonecc definitions.
 func TestPnoneTailTableRejections(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name   string
 		target types.Target
@@ -698,6 +701,7 @@ func pnoneNIntUnit(e *testEnv, n int, retT types.TypeID) *Unit {
 // --frame-pointers=on, general-regs-only freestanding builds, and noreturn
 // (never) handler tables.
 func TestPnoneAdversarialEdgeCases(t *testing.T) {
+	t.Parallel()
 	t.Run("boundary-gp-counts", func(t *testing.T) {
 		big := func(e *testEnv) types.TypeID { return e.structT("Big", types.Int, types.Int, types.Int) }
 		for _, tc := range []struct {
@@ -787,6 +791,7 @@ func TestPnoneAdversarialEdgeCases(t *testing.T) {
 // AArch64, proving cross-target lowering and zero stack spills on the hot
 // handler dispatch path.
 func TestPnoneCrossTargetAsm(t *testing.T) {
+	t.Parallel()
 	dir := needLLVM(t)
 	e := newTestEnv()
 	u := pnone8Unit(e)
@@ -842,6 +847,7 @@ func TestPnoneCrossTargetAsm(t *testing.T) {
 // defines Op1 and Ops = [Op0, Op1], escaping Ops in pack 1 moves pack 0's
 // PackFacts hash, and both packs emit valid cross-pack preserve_nonecc IR.
 func TestPnonePackFactsCrossPack(t *testing.T) {
+	t.Parallel()
 	build := func(escape bool) (*testEnv, *Unit) {
 		e := newTestEnv()
 		u := pnone8Unit(e)

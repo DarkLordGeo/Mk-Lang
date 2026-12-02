@@ -266,6 +266,7 @@ func memberKeys(w *world, ms []Member) string {
 // and b's, for modules checked from source and for the same modules
 // loaded (Load rebuilds the tables, so it builds its own index).
 func TestImplIndexEqualsScan(t *testing.T) {
+	t.Parallel()
 	w, ids := indexWorld(t)
 	if n := compareIndex(t, w, w.c, ids, "checked"); n < 10 {
 		t.Fatalf("only %d nonempty answers: the fixture should spread impls over the modules", n)
@@ -302,6 +303,7 @@ func TestImplIndexEqualsScan(t *testing.T) {
 // visited (index builds and scans) are the same after 1 and after 400
 // lookups, where the scans visited every module's impls on every lookup.
 func TestImplScansDoNotGrowWithLookups(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, true)
 	w.add("m0", opt{}, "export struct S {\n\tx: int\n}\n")
 	prev := "m0"
@@ -350,6 +352,7 @@ func TestImplScansDoNotGrowWithLookups(t *testing.T) {
 // TestImplStateDoesNotPinModules: nothing outside a world keeps its
 // Modules (the state is their impls field), so a dropped world is collected.
 func TestImplStateDoesNotPinModules(t *testing.T) {
+	t.Parallel()
 	wp := func() weak.Pointer[Module] {
 		w, ids := indexWorld(t)
 		b := w.c.module(ids[3])

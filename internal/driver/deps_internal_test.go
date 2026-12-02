@@ -16,6 +16,7 @@ import (
 )
 
 func TestDep_InternalModule(t *testing.T) {
+	t.Parallel()
 	ws := writeTree(t, map[string]string{
 		"app/pkg.mk":  depManifest("app", pathDep("util", "../util")),
 		"app/a.mk":    "import util.src\n\nexport A(): int {\n    return src.Two()\n}\n",

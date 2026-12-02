@@ -15,6 +15,7 @@ import (
 // A member's own replace and unsafe_deps are the root's to give: they are
 // ignored, with a note.
 func TestWorkspace_MemberReplaceNoted(t *testing.T) {
+	t.Parallel()
 	ws := writeTree(t, map[string]string{
 		"pkg.mk":   "const Package = pkg.Package(\n    name: \"ws\",\n    members: [\"a\", \"b\"],\n)\n",
 		"a/pkg.mk": "const Package = pkg.Package(\n    name: \"a\",\n)\n",
@@ -32,6 +33,7 @@ func TestWorkspace_MemberReplaceNoted(t *testing.T) {
 // replace entries chain whatever their order: A to B and B to a path is
 // the path in both orders.
 func TestReplace_ChainOrderFree(t *testing.T) {
+	t.Parallel()
 	a, b := "example.com/x/a", "example.com/x/b"
 	for _, order := range []string{
 		`pkg.Dep(name: "` + a + `", source: "` + b + `", version: "1.0.0"), pkg.Dep(name: "` + b + `", path: "../local")`,
@@ -50,6 +52,7 @@ func TestReplace_ChainOrderFree(t *testing.T) {
 // With a non-empty vendor/index.txt, a path dependency it lacks is read
 // from its path, with a note naming mk vendor.
 func TestVendor_IndexMissNoted(t *testing.T) {
+	t.Parallel()
 	ws := workspace(t, []string{pathDep("util", "../util")}, nil)
 	app := filepath.Join(ws, "app")
 	writeFiles(t, app, map[string]string{"vendor/index.txt": "../other - other_00000000 tree-sha256:" + strings.Repeat("0", 64) + "\n"})

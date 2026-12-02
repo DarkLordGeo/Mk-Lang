@@ -45,6 +45,7 @@ export Main(sys: &System) {
 // that breaks the check, where the edit left the local's declaration
 // alone; and no answer starts a session of its own (QueryChecked).
 func TestLSPExactTypes(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "main.mk")
 	must(t, writeFile(path, exactFixture))
@@ -115,6 +116,7 @@ func TestLSPExactTypes(t *testing.T) {
 // TestTextDiffMapping: an offset maps across one changed region through
 // the common prefix and suffix, and not inside the region.
 func TestTextDiffMapping(t *testing.T) {
+	t.Parallel()
 	old := "abc XYZ def"
 	cur := "abc XYZ12 def"
 	for _, tc := range []struct {
@@ -172,6 +174,7 @@ export Main(sys: &System) {
 // use and from its declaration, and they follow an edit; definition of a
 // std method goes where the check resolves it (driver Lookup).
 func TestLSPExactReferences(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "main.mk")
 	must(t, writeFile(path, refsFixture))
@@ -245,6 +248,7 @@ func TestLSPExactReferences(t *testing.T) {
 // is renamed at its resolved uses only (the lexical rules refuse it: two
 // declarations share the name).
 func TestLSPExactRename(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "main.mk")
 	must(t, writeFile(path, refsFixture))

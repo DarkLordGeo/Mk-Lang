@@ -17,6 +17,7 @@ import (
 // "compiles:" action is offered for its E0802; a `try` that compiles keeps
 // its action.
 func TestLSPCodeActionsVerified(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name, text string
 		want       bool // a compiles action stays

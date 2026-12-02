@@ -51,6 +51,7 @@ func profileHooked(t *testing.T) {
 }
 
 func TestProfileCompileLevels(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		cfg     Config
 		inOpt   toolchain.OptLevel
@@ -99,6 +100,7 @@ func profileBuild(t *testing.T, cfg Config, out string) []byte {
 // hit release's), runs, and the second release image is byte for byte
 // the first, so the level is in the keys both ways.
 func TestProfileSizeWarmMixEqualsCold(t *testing.T) {
+	t.Parallel()
 	profileHooked(t)
 	tools := needTools(t)
 	root := testPkg(t, map[string]string{"main.mk": profileHello})
@@ -115,7 +117,7 @@ func TestProfileSizeWarmMixEqualsCold(t *testing.T) {
 	if !bytes.Equal(rel1, rel2) {
 		t.Error("release after size differs from release before it")
 	}
-	cold := profileBuild(t, Config{Root: root, Profile: types.Release, Size: true, Tools: tools, CacheDir: t.TempDir()}, filepath.Join(dir, "s2.exe"))
+	cold := profileBuild(t, Config{Root: root, Profile: types.Release, Size: true, Tools: tools}, filepath.Join(dir, "s2.exe"))
 	if !bytes.Equal(size, cold) {
 		t.Error("the warm size image differs from a cold one")
 	}
@@ -131,6 +133,7 @@ func TestProfileSizeWarmMixEqualsCold(t *testing.T) {
 // symbolizer perf and most profilers share, from the PDB on Windows and
 // DWARF on Linux; plain --release keeps none.
 func TestProfileSymbolsResolves(t *testing.T) {
+	t.Parallel()
 	profileHooked(t)
 	tools := needTools(t)
 	bin := filepath.Dir(tools.Clang)

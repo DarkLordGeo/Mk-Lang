@@ -26,6 +26,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 
 	"mk/internal/source"
 )
@@ -377,8 +378,38 @@ func isFile(p string) bool {
 // a caller that wraps it (the driver).
 func VersionOutput(clang string) (string, error) { return clangVersionLine(clang) }
 
-// clangVersionLine runs `clang --version` through the process runner.
+type versionCacheKey struct {
+	path  string
+	size  int64
+	mtime int64
+}
+
+var (
+	versionCacheMu sync.Mutex
+	versionCache   = map[versionCacheKey]string{}
+)
+
+// clangVersionLine runs `clang --version` through the process runner,
+// memoized per (path, size, mtime) within the process.
 func clangVersionLine(clang string) (string, error) {
+	if fi, err := os.Stat(clang); err == nil && fi.Mode().IsRegular() {
+		key := versionCacheKey{path: clang, size: fi.Size(), mtime: fi.ModTime().UnixNano()}
+		versionCacheMu.Lock()
+		cached, ok := versionCache[key]
+		versionCacheMu.Unlock()
+		if ok {
+			return cached, nil
+		}
+		out, err := run(context.Background(), NameClang, clang, []string{"--version"}, "")
+		if err != nil {
+			return string(out), err
+		}
+		s := string(out)
+		versionCacheMu.Lock()
+		versionCache[key] = s
+		versionCacheMu.Unlock()
+		return s, nil
+	}
 	out, err := run(context.Background(), NameClang, clang, []string{"--version"}, "")
 	return string(out), err
 }

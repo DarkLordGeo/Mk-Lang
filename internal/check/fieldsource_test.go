@@ -18,6 +18,7 @@ import (
 // type when x is not a place, so `fields(&Make())` was its ICE. It is the
 // reference to x's value, after any deref of x.
 func TestFieldsSourceIsTypedRef(t *testing.T) {
+	t.Parallel()
 	for _, src := range []string{
 		"A[A:Fields[Format]](args:A){for a,a0 in fields(&args){}}",
 		"F[T: Fields[Format]](args: &T) {\n\tfor n, v in fields(&args) {\n\t}\n}\n",

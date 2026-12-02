@@ -301,7 +301,7 @@ func TestFloatCastBoundaries(t *testing.T) {
 		if err := os.WriteFile(tsrc, []byte(fcProgram(pairs, nil, consts.String())), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		s, err := NewSession(Config{Root: tsrc, CacheDir: t.TempDir()})
+		s, err := NewSession(Config{Root: tsrc})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -400,7 +400,7 @@ func TestFloatCastTrapOrder(t *testing.T) {
 	if err := os.WriteFile(tsrc, []byte(evalSrc), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	s, err := NewSession(Config{Root: tsrc, CacheDir: t.TempDir()})
+	s, err := NewSession(Config{Root: tsrc})
 	if err != nil {
 		t.Fatal(err)
 	}

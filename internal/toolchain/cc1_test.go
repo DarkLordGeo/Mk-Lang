@@ -19,6 +19,7 @@ import (
 )
 
 func TestCC1MatchesDriver(t *testing.T) {
+	t.Parallel()
 	tl := realTools(t)
 	const triple = "x86_64-pc-windows-msvc"
 	cases := []struct {
@@ -72,6 +73,7 @@ func TestCC1MatchesDriver(t *testing.T) {
 }
 
 func TestCC1TemplatePersistence(t *testing.T) {
+	t.Parallel()
 	base := realTools(t)
 	store := map[source.Hash][]byte{}
 	var puts, hits atomic.Int32
@@ -106,6 +108,7 @@ func TestCC1TemplatePersistence(t *testing.T) {
 }
 
 func TestParseCC1ProbeFallback(t *testing.T) {
+	t.Parallel()
 	if tmpl := parseCC1Probe("no cc1 line here\n", "/a/in.ll", "/a/out.o", ""); tmpl != nil {
 		t.Errorf("expected nil for empty probe, got %+v", tmpl)
 	}

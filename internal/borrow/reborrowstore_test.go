@@ -56,6 +56,7 @@ func r12Deep(t *testing.T, k *kit, clause bool, extra ...fieldSpec) (*mb, mir.Sp
 // self.b into memory outside self. Without `*self into self` it is E0604 at
 // the call; with it, clean.
 func TestR12_PutStillRejected(t *testing.T) {
+	t.Parallel()
 	for _, clause := range []bool{false, true} {
 		k := newKit(t)
 		m, call := r12Deep(t, k, clause)
@@ -74,6 +75,7 @@ func TestR12_PutStillRejected(t *testing.T) {
 // into what r refers to, which Inner's signature does not declare. mk check
 // gives the same two on the source form.
 func TestR12_PutClauseCallerE0505(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	ri := refI32(k)
 	mri := k.tab.Mut(ri)
@@ -99,6 +101,7 @@ func TestR12_PutClauseCallerE0505(t *testing.T) {
 // into q and q's into p: E0604 at the call. With `*p into q, *q into p`,
 // clean.
 func TestR12_CrossRoot(t *testing.T) {
+	t.Parallel()
 	for _, clause := range []bool{false, true} {
 		k := newKit(t)
 		ri := refI32(k)
@@ -128,6 +131,7 @@ func TestR12_CrossRoot(t *testing.T) {
 // judged and is E0604 (the TestR12_PutStillRejected shape). With a List
 // or &Arena field it is the same verdict (allocnode_test.go's tests).
 func TestR12_ControlNoAllocatorField(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	m, call := r12Deep(t, k, false, field("n", types.I32))
 	m.expect(t, m.check(t), diag.E0604, call)
@@ -152,6 +156,7 @@ func r12Field(t *testing.T, k *kit, name string, extra ...fieldSpec) (*mb, mir.S
 // into t's contents: clean, as for a struct with no view, and with an
 // allocator field beside the view.
 func TestR12_FieldWriteBesideView(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		extra func(k *kit) []fieldSpec
@@ -175,6 +180,7 @@ func TestR12_FieldWriteBesideView(t *testing.T) {
 // deref into the deep node (Deep.Mix's `*self.b = self.a`) is still
 // E0604 without the clause.
 func TestR12_DeepWriteBesideViewStillRejected(t *testing.T) {
+	t.Parallel()
 	for _, clause := range []bool{false, true} {
 		k := newKit(t)
 		ri := refI32(k)
@@ -202,6 +208,7 @@ func TestR12_DeepWriteBesideViewStillRejected(t *testing.T) {
 // parameter's loan through a view-holding parameter's field: still E0604,
 // whichever node judges it.
 func TestR12_OtherParamBesideViewStillRejected(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	ri := refI32(k)
 	k.structItem(k.main, "VO", 0, false, false, field("x", ri), field("t", k.named("HeapList", ri)))
@@ -217,6 +224,7 @@ func TestR12_OtherParamBesideViewStillRejected(t *testing.T) {
 // { self.x = self.y } is still E0604. It fails if ownInline stops checking
 // that the type after the deref is not a view.
 func TestR12_ViewStructStillWalks(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	ri := refI32(k)
 	k.mutViewStruct(k.main, "VW", 0, false, field("x", ri), field("y", ri))
@@ -233,6 +241,7 @@ func TestR12_ViewStructStillWalks(t *testing.T) {
 // the view field p.t, is judged at both nodes. It asks ownInline directly,
 // as the kit cannot copy a T.
 func TestR12_TypeParamFieldKeepsWalk(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	p0 := k.tab.Param(0)
 	k.structItem(k.main, "GV", 1, false, false, field("g", p0), field("t", k.named("HeapList", types.I32)), field("x", refI32(k)))

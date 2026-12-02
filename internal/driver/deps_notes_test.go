@@ -14,6 +14,7 @@ import (
 )
 
 func TestDep_ManifestNotesOnBuild(t *testing.T) {
+	t.Parallel()
 	tools := needTools(t)
 	ws := writeTree(t, map[string]string{
 		"app/pkg.mk": manifest(map[string]string{"name": `"app"`,
@@ -24,7 +25,7 @@ func TestDep_ManifestNotesOnBuild(t *testing.T) {
 		"util/u.mk":       "export One(): int {\n    return 0\n}\n",
 		"util/sub/s.mk":   "export S(): int {\n    return 1\n}\n",
 	})
-	s, err := NewSession(Config{Root: filepath.Join(ws, "app"), Tools: tools, CacheDir: t.TempDir(), Target: types.X86_64Windows})
+	s, err := NewSession(Config{Root: filepath.Join(ws, "app"), Tools: tools, Target: types.X86_64Windows})
 	if err != nil {
 		t.Fatal(err)
 	}

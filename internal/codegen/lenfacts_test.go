@@ -30,6 +30,7 @@ func funcIR(t *testing.T, ll, symbol string) string {
 }
 
 func TestIndexAndLengthFacts(t *testing.T) {
+	t.Parallel()
 	e := newTestEnv()
 	zero := e.structT("Zero")
 	cases := []struct {

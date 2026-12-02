@@ -158,7 +158,6 @@ func TestStdEncodingCjk_LinksOnlyNamed(t *testing.T) {
 	gb := cjkDec(x.gb18030, 2)[4000:4064]
 	root := t.TempDir()
 	stdDir := encStdDir(t, root)
-	t.Setenv("MK_CACHE", filepath.Join(root, "cache"))
 	for _, c := range []struct {
 		name, imports, enc string
 		wantJis, wantGb    bool
@@ -237,6 +236,7 @@ func FuzzStdEncodingCjk_RoundTrip(f *testing.F) {
 			f.Add(b, uint8(k), uint8(3))
 		}
 	}
+	cjkExe(f, "release")
 	f.Fuzz(func(t *testing.T, b []byte, which, cut uint8) {
 		if len(b) > 2048 {
 			return
@@ -255,15 +255,11 @@ func FuzzStdEncodingCjk_RoundTrip(f *testing.F) {
 			cases = append(cases, cjkDecCase(m, name, out))
 		}
 		exe := cjkExe(t, "release")
-		var in strings.Builder
-		for _, cs := range cases {
-			in.WriteString(cs.in + "\n")
+		recs := make([]string, len(cases))
+		for i, cs := range cases {
+			recs[i] = cs.in
 		}
-		res := runNative(t, exe, in.String())
-		got := strings.Split(strings.TrimSuffix(strings.ReplaceAll(res.stdout, "\r\n", "\n"), "\n"), "\n")
-		if res.code != 0 || len(got) != len(cases) {
-			t.Fatalf("driver exit %d, %d answers for %d\nstderr %s", res.code, len(got), len(cases), res.stderr)
-		}
+		got := cjkFuzzPipe.AskLines(t, exe, []string{"--line"}, recs...)
 		for i, cs := range cases {
 			if got[i] != cs.want {
 				t.Fatalf("%s\n got  %s\n want %s", encShort(cs.in), encShort(got[i]), encShort(cs.want))
@@ -271,3 +267,5 @@ func FuzzStdEncodingCjk_RoundTrip(f *testing.F) {
 		}
 	})
 }
+
+var cjkFuzzPipe fuzzPipe

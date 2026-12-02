@@ -16,6 +16,7 @@ import (
 )
 
 func TestDocCheck(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	src := "/// ```mk\n/// // verdict: ok\n/// DocUse(): int {\n///     return 2\n/// }\n/// ```\nexport F(): int {\n    return 1\n}\n\n" +
 		"/// ```mk\n/// // verdict: reject E0301\n/// DocBad(): int {\n///     return \"s\" // <- E0301\n/// }\n/// ```\nexport G(): int {\n    return 0\n}\n\nexport Main() {\n}\n"
@@ -43,6 +44,7 @@ func TestDocCheck(t *testing.T) {
 // TestDocStdNeedsNoPackage: mk doc --std documents std from anywhere, the
 // prelude's names in std.core included.
 func TestDocStdNeedsNoPackage(t *testing.T) {
+	t.Parallel()
 	var so, se bytes.Buffer
 	if st := run([]string{"doc", "--std", "std.core"}, &so, &se); st != 0 {
 		t.Fatalf("status %d\n%s", st, se.String())
@@ -106,6 +108,7 @@ func TestDocStdModuleArg(t *testing.T) {
 // title: no top-level heading, no module heading, a stability line, items
 // at ###. It takes no --html. --std std.raw documents the std-only module.
 func TestDocEmbed(t *testing.T) {
+	t.Parallel()
 	var so, se bytes.Buffer
 	if st := run([]string{"doc", "--std", "std.testing", "--embed"}, &so, &se); st != 0 {
 		t.Fatalf("status %d\n%s", st, se.String())
@@ -128,6 +131,7 @@ func TestDocEmbed(t *testing.T) {
 // keeps its own; a failing block's diagnostics carry the file's line
 // numbers, not the block's.
 func TestDocCheckPerBlock(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	lines := []string{
 		"/// ```mk",

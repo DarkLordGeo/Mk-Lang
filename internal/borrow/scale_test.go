@@ -71,6 +71,7 @@ func checkNested(t testing.TB, r *Result, depth int) {
 }
 
 func TestNestedScopeSpawnsVerdict(t *testing.T) {
+	t.Parallel()
 	for _, depth := range []int{1, 2, 5} {
 		k := newKit(t)
 		m := nestedScopeSpawns(k, depth)
@@ -139,6 +140,7 @@ func seqMutBorrows(k *kit, ops int) *mb {
 }
 
 func TestSeqMutBorrowsClean(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	if r := seqMutBorrows(k, 30).check(t); r.Diags != nil {
 		t.Fatalf("%v", got(r))
@@ -200,6 +202,7 @@ func scaleSeeds(t testing.TB) [][]byte {
 // diagnostics, facts and locations included, as visiting every candidate,
 // unfiltered, and keeping the live one with the least loan ID.
 func TestAccessWinnerEqualsFullScan(t *testing.T) {
+	t.Parallel()
 	ran, diags := 0, 0
 	for _, data := range scaleSeeds(t) {
 		k := newKit(t)
@@ -233,6 +236,7 @@ func TestAccessWinnerEqualsFullScan(t *testing.T) {
 // of holders(root(l)) that hold l, so liveHolder's seeds are those of the
 // scan it replaced.
 func TestLoanHoldersSeedSameAsRootScan(t *testing.T) {
+	t.Parallel()
 	states, seeded := 0, 0
 	ran := solvedCheckers(t, 400, func(c *checker) {
 		eachState(c, func(st *state) {

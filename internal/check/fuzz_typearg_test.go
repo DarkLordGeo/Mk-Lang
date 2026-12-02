@@ -22,6 +22,7 @@ import (
 // (`0[0]`, `H()[0]`) in any type-argument bracket, a free function's too,
 // which typeOf read as Poison with no diagnostic.
 func TestFuzzValueAsMemberTypeArg(t *testing.T) {
+	t.Parallel()
 	const s = "struct S {\n\ta: int\n}\nS.G[U, const M: int](self): int {\n\treturn 1\n}\n"
 	for _, tc := range []struct{ name, src, want string }{
 		{"fn value", s + "const A = S.G[0, 8]\n", "E0301@7:15"},
@@ -64,6 +65,7 @@ func TestFuzzValueAsMemberTypeArg(t *testing.T) {
 // evaluates it, the receiver auto-referenced or not. The fake evaluator
 // applies eval's check.
 func TestFuzzMistypedContractArg(t *testing.T) {
+	t.Parallel()
 	const lib = "export struct O {\n\tv: u8\n}\n\nexport const A: O = O(v: 1)\nexport const B: O = O(v: 2)\n\n" +
 		"export O.CanLoad(self): bool {\n\treturn self.v != 2\n}\n\n" +
 		"export struct Atom[T: Plain] {\n\tx: T\n}\n\nexport Atom[T].New(x: T): Atom[T] {\n\treturn Atom(x: x)\n}\n\n" +

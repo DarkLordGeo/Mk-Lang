@@ -53,6 +53,7 @@ func pkgTestFuncs(t *testing.T, pkg string) map[string]bool {
 // function in its package's tests (std's, or the package untrustedTargetPkg
 // names), so a rename fails here before a gate.
 func TestListedTargetsExist(t *testing.T) {
+	t.Parallel()
 	funcs := map[string]map[string]bool{}
 	seen := map[string]bool{}
 	for _, e := range untrusted {
@@ -75,6 +76,7 @@ func TestListedTargetsExist(t *testing.T) {
 // TestListedTestsExist: every test of the cancel-safety list is a Test
 // function of its package's tests.
 func TestListedTestsExist(t *testing.T) {
+	t.Parallel()
 	fs := stdTestFuncs(t)
 	for _, c := range cancelSafety {
 		if c.pkg != "./std" || !fs[c.test] || !strings.HasPrefix(c.test, "Test") {
@@ -87,6 +89,7 @@ func TestListedTestsExist(t *testing.T) {
 // entry and an unrun target are notes in the quick tier and failures in
 // the full one; a failed target fails.
 func TestUntrustedJudgement(t *testing.T) {
+	t.Parallel()
 	var found []string
 	passed := map[string]bool{}
 	for _, e := range untrusted {
@@ -136,6 +139,7 @@ func TestUntrustedJudgement(t *testing.T) {
 // only skipped is a note in the quick tier and a failure in the full one;
 // an absent test fails; -only notes the packages it leaves out.
 func TestCancelJudgement(t *testing.T) {
+	t.Parallel()
 	all := func(string) bool { return true }
 	res := map[string]string{}
 	for _, c := range cancelSafety {
@@ -189,6 +193,7 @@ func TestCancelJudgement(t *testing.T) {
 // TestParseRecordsTopLevelResults: go test -json's top-level results
 // are kept by package and name, the last one winning; subtests are not.
 func TestParseRecordsTopLevelResults(t *testing.T) {
+	t.Parallel()
 	tp := newTestParse()
 	for _, l := range []string{
 		`{"Action":"run","Package":"mk/std","Test":"TestA"}`,
@@ -208,6 +213,7 @@ func TestParseRecordsTopLevelResults(t *testing.T) {
 // TestMathStep: the math checksum tests exist in std's tests, and the
 // quick tier and -skip test leave the step out without running anything.
 func TestMathStep(t *testing.T) {
+	t.Parallel()
 	fs := stdTestFuncs(t)
 	for _, m := range mathTests {
 		if !fs[m.test] {
@@ -274,6 +280,7 @@ func stdTestDecls(t *testing.T, mark string, whole bool) map[string]bool {
 // unjudged while its row says it is owed; an exempt name is no listed
 // target and still carries the marker.
 func TestFuzzTargetsListed(t *testing.T) {
+	t.Parallel()
 	listed := map[string]bool{}
 	for _, e := range untrusted {
 		for _, n := range e.targets {
@@ -301,6 +308,7 @@ func TestFuzzTargetsListed(t *testing.T) {
 // or exempt with a reason, so a cancel-safety test that is skipped, renamed or
 // removed cannot leave the cancel-safety step reporting every test passed.
 func TestCancelSafetyTestsListed(t *testing.T) {
+	t.Parallel()
 	listed := map[string]bool{}
 	for _, c := range cancelSafety {
 		if listed[c.test] {

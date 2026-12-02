@@ -17,6 +17,7 @@ import (
 )
 
 func TestFiniteConstGenerics(t *testing.T) {
+	t.Parallel()
 	const lib = "export F[const N: int](const i: int)\n\trequires i >= 0 && i < N {\n}\n"
 	const same = "S[const N: int](const i: int)\n\trequires i >= 0 && i < N {\n}\n"
 	cases := []struct{ name, src, want, clause string }{
@@ -89,6 +90,7 @@ func equalities(x string, n int) string {
 // TestCombinationLimitStated: the E0706 of a call over more
 // combinations than the finite check evaluates says so.
 func TestCombinationLimitStated(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, true)
 	src := "S3[const A: int, const B: int, const C: int](const i: int)\n\trequires i >= 0 && i < A + B + C {\n}\nG[const P: int, const Q: int, const R: int]()\n" +
 		"\trequires " + equalities("P", 17) + "\n\trequires " + equalities("Q", 17) + "\n\trequires " + equalities("R", 17) + " {\n\tS3[P, Q, R](0)\n}\n"
@@ -103,6 +105,7 @@ func TestCombinationLimitStated(t *testing.T) {
 // same-module callee is when its clause does not name T (the evaluator
 // gets a closed stand-in for T); a clause that names T is restated.
 func TestImportedCalleeOpenT(t *testing.T) {
+	t.Parallel()
 	const lib = "export F[T, const N: int](const i: int)\n\trequires i >= 0 && i < N {\n}\n" +
 		"export H[T, const N: int](const i: int)\n\trequires i >= 0 && i < N + SizeOf[T]() {\n}\n"
 	cases := []struct{ name, src, want, clause string }{

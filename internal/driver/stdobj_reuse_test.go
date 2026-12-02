@@ -22,6 +22,7 @@ import (
 )
 
 func TestStdObjCrossWorkspaceReuse(t *testing.T) {
+	t.Parallel()
 	tools := needTools(t)
 	ws1 := writeTree(t, map[string]string{
 		"pkg.mk": manifest(map[string]string{"name": `"alpha"`, "bins": `[pkg.Bin(name: "alpha", root: ".", link_script: "", cpu: "", subsystem: "console")]`}),

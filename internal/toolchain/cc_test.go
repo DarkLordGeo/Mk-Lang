@@ -16,6 +16,7 @@ import (
 // header (-nostdinc, -ffreestanding, no stack probe on Windows), and puts
 // the manifest's flags last; an assembly job gets no C flags.
 func TestCArgs(t *testing.T) {
+	t.Parallel()
 	abs := func(p string) string { a, _ := filepath.Abs(p); return a }
 	j := CJob{Triple: "x86_64-pc-windows-msvc", Input: abs("a.c"), Output: abs("a.o"), ResourceDir: abs("rd"),
 		Include: []string{abs("pkg")}, Flags: []string{"-DX=1"}}
@@ -44,6 +45,7 @@ func TestCArgs(t *testing.T) {
 }
 
 func TestWindowsClangTarget(t *testing.T) {
+	t.Parallel()
 	const triple = "x86_64-pc-windows-msvc"
 	const want = "--target=x86_64-pc-windows-msvc19.33.0"
 	dir := t.TempDir()
@@ -86,6 +88,7 @@ func TestWindowsClangTarget(t *testing.T) {
 // -ffreestanding, so __STDC_HOSTED__ is the translation's; a DepFile adds
 // -MD.
 func TestCArgs_ShimStd(t *testing.T) {
+	t.Parallel()
 	abs := func(p string) string { a, _ := filepath.Abs(p); return a }
 	j := CJob{Triple: "x86_64-pc-windows-msvc", Input: abs("a.c"), Output: abs("a.o")}
 	for _, hosted := range []bool{false, true} {

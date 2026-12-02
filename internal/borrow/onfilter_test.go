@@ -26,6 +26,7 @@ import (
 // and the sequential and nested shapes of scale_test.go, gives the
 // diagnostics, facts and locations of a check with the filter off.
 func TestOnFilterEqualsUnfiltered(t *testing.T) {
+	t.Parallel()
 	type cfg struct{ onMin, pruneMax int }
 	cfgs := []cfg{{0, onPruneMax}, {0, 0}, {0, 1}, {onFilterMin, onPruneMax}}
 	// The generated bodies seldom have a candidate the filter drops; the
@@ -79,6 +80,7 @@ func TestOnFilterEqualsUnfiltered(t *testing.T) {
 // (pruneMax unbounded) on is exactly the held loans of the root, so the
 // superset is only what the bound leaves.
 func TestOnSuperset(t *testing.T) {
+	t.Parallel()
 	for _, pruneMax := range []int{onPruneMax, 1 << 30} {
 		states, held := 0, 0
 		ran := 0
@@ -168,6 +170,7 @@ func copiedThenEnded(k *kit, n int) *mb {
 }
 
 func TestCopiedThenEndedVerdict(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	m := copiedThenEnded(k, 12)
 	r := m.check(t)

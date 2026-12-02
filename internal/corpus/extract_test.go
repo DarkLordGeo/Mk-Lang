@@ -43,6 +43,7 @@ func wantExtractError(t *testing.T, text, want string) {
 
 // A rejecting block is read with its codes and markers.
 func TestReadsARejectingBlock(t *testing.T) {
+	t.Parallel()
 	text := "Prose.\n\n" + F + "mk\n// verdict: reject E0502\nF() {\n    n = 2 // <- E0502\n}\n" + F + "\nMore prose.\n"
 	bs := mustExtract(t, text)
 	if len(bs) != 1 {
@@ -68,19 +69,23 @@ func TestReadsARejectingBlock(t *testing.T) {
 
 // A block with no verdict line is an error.
 func TestMissingVerdictIsAnError(t *testing.T) {
+	t.Parallel()
 	wantExtractError(t, F+"mk\nF() { }\n"+F+"\n", "doc.md:2: bad verdict line")
 }
 
 func TestFenceOnLastLineIsAnError(t *testing.T) {
+	t.Parallel()
 	wantExtractError(t, "x\n"+F+"mk\n", "doc.md:2: empty block at end of file")
 	wantExtractError(t, "x\n"+F+"mk", "doc.md:2: empty block at end of file")
 }
 
 func TestMissingClosingFenceIsAnError(t *testing.T) {
+	t.Parallel()
 	wantExtractError(t, F+"mk\n// verdict: ok\nF() { }\n", "doc.md:1: block has no closing fence")
 }
 
 func TestIndentedFenceIsNotABlock(t *testing.T) {
+	t.Parallel()
 	for _, text := range []string{
 		"  " + F + "mk\n// verdict: ok\n" + F + "\n",
 		"~~~mk\n// verdict: ok\n~~~\n",
@@ -104,6 +109,7 @@ func TestIndentedFenceIsNotABlock(t *testing.T) {
 }
 
 func TestTrailingCRStripped(t *testing.T) {
+	t.Parallel()
 	lf := "a\n" + F + "mk\n// verdict: reject E0502\nF() {\n    n = 2 // <- E0502\n}\n" + F + "\n"
 	crlf := strings.ReplaceAll(lf, "\n", "\r\n")
 	a, b := mustExtract(t, lf), mustExtract(t, crlf)
@@ -119,6 +125,7 @@ func TestTrailingCRStripped(t *testing.T) {
 }
 
 func TestTwoCodesOnOneMarker(t *testing.T) {
+	t.Parallel()
 	bs := mustExtract(t, F+"mk\n// verdict: reject E0502 E0501\nF() {\n    x // <- E0502  E0501\n}\n"+F+"\n")
 	want := []Marker{{Line: 2, Code: diag.E0501}, {Line: 2, Code: diag.E0502}}
 	if !slices.Equal(bs[0].Expected, want) {
@@ -135,6 +142,7 @@ func TestTwoCodesOnOneMarker(t *testing.T) {
 }
 
 func TestUnknownCodeIsAnError(t *testing.T) {
+	t.Parallel()
 	wantExtractError(t, F+"mk\n// verdict: reject E9999\nx // <- E9999\n"+F+"\n", `unknown code "E9999" in verdict`)
 	wantExtractError(t, F+"mk\n// verdict: reject E0501\nx // <- E0501 E05\n"+F+"\n", `doc.md:3: unknown code "E05" in marker`)
 	wantExtractError(t, F+"mk\n// verdict: reject E0501\nx // <- \n"+F+"\n", "marker with no code")
@@ -142,6 +150,7 @@ func TestUnknownCodeIsAnError(t *testing.T) {
 }
 
 func TestMarkerNotInVerdictIsAnError(t *testing.T) {
+	t.Parallel()
 	wantExtractError(t, F+"mk\n// verdict: reject E0501\nx // <- E0502\n"+F+"\n", "doc.md:3: marker E0502 is not in the verdict's codes")
 	wantExtractError(t, F+"mk\n// verdict: ok\nx // <- E0502\n"+F+"\n", "doc.md:3: marker E0502 in a block whose verdict is ok")
 	wantExtractError(t, F+"mk\n// verdict: parse\nx // <- E0502\n"+F+"\n", "verdict is parse")
@@ -151,6 +160,7 @@ func TestMarkerNotInVerdictIsAnError(t *testing.T) {
 
 // Prose is never a marker.
 func TestMarkerOutsideBlockIsNotAMarker(t *testing.T) {
+	t.Parallel()
 	text := "| `// verdict: reject E0501` | x // <- E0501 |\n\n" + F + "mk\n// verdict: ok\nF() { }\n" + F + "\nafter // <- E0502\n"
 	bs := mustExtract(t, text)
 	if len(bs) != 1 || len(bs[0].Expected) != 0 {
@@ -194,6 +204,7 @@ func TestMarkerOutsideBlockIsNotAMarker(t *testing.T) {
 // TestVerdictGrammar: the verdict line grammar. A reject verdict may name
 // codes of different phases.
 func TestVerdictGrammar(t *testing.T) {
+	t.Parallel()
 	good := []struct {
 		line  string
 		v     Verdict
@@ -234,6 +245,7 @@ func repoRoot(t testing.TB) string {
 }
 
 func TestFindRoot(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	if _, err := os.Stat(filepath.Join(root, "doc", "reference.md")); err != nil {
 		t.Fatal(err)
@@ -253,6 +265,7 @@ func TestFindRoot(t *testing.T) {
 // Every doc/**/*.md, the module pages of doc/std/ included, in byte order
 // of path, nothing else.
 func TestDocumentsAreAllDocFiles(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	docs, err := Documents(root)
 	if err != nil {
@@ -289,6 +302,7 @@ func TestDocumentsAreAllDocFiles(t *testing.T) {
 // Every document extracts cleanly, with more than 100 blocks; counts are
 // logged, never pinned.
 func TestDocCorpusWellFormed(t *testing.T) {
+	t.Parallel()
 	bs, err := DesignBlocks(repoRoot(t))
 	if err != nil {
 		t.Fatal(err)
@@ -329,6 +343,7 @@ func TestDocCorpusWellFormed(t *testing.T) {
 
 // The prelude is the reference's test prelude block.
 func TestPreludeFromReference(t *testing.T) {
+	t.Parallel()
 	p, err := Prelude(repoRoot(t))
 	if err != nil {
 		t.Fatal(err)

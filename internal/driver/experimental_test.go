@@ -27,6 +27,7 @@ func experimentalStd(t *testing.T) string {
 // imports an Experimental module, directly or through a dependency; a
 // module reached only through another Experimental one is not named again.
 func TestCheckNotesExperimentalImport(t *testing.T) {
+	t.Parallel()
 	std := experimentalStd(t)
 	ws := workspace(t, []string{pathDep("util", "../util")}, map[string]string{
 		"util/src/u.mk": "import h = src.help\nimport std.tls\nimport std.x509\n\nexport Two(): int {\n    c := x509.Certificate(n: 1)\n    return h.One() + tls.Version(&c) - 2\n}\n",
@@ -68,11 +69,12 @@ func TestCheckNotesExperimentalImport(t *testing.T) {
 // TestQueryShowsClass: mk query modules, sig and import show a
 // module's class when it is not Stable.
 func TestQueryShowsClass(t *testing.T) {
+	t.Parallel()
 	std := experimentalStd(t)
 	dir := testPkg(t, map[string]string{"q.mk": "export F(): int {\n    return 1\n}\n"})
 	q := func(query string, args ...string) string {
 		t.Helper()
-		s, err := NewSession(Config{Root: filepath.Join(dir, "q.mk"), CacheDir: t.TempDir(), StdDir: std})
+		s, err := NewSession(Config{Root: filepath.Join(dir, "q.mk"), StdDir: std})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -112,9 +114,10 @@ func TestQueryShowsClass(t *testing.T) {
 // Experimental module's items as of any other std module's, which
 // tools/dogfood cover reads.
 func TestQueryUsesExperimental(t *testing.T) {
+	t.Parallel()
 	std := experimentalStd(t)
 	dir := testPkg(t, map[string]string{"main.mk": "import std.tls\nimport std.x509\n\nexport F(): int {\n    c := x509.Certificate(n: 1)\n    return tls.Version(&c)\n}\n"})
-	s, err := NewSession(Config{Root: filepath.Join(dir, "main.mk"), CacheDir: t.TempDir(), StdDir: std})
+	s, err := NewSession(Config{Root: filepath.Join(dir, "main.mk"), StdDir: std})
 	if err != nil {
 		t.Fatal(err)
 	}

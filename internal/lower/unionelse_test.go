@@ -49,6 +49,7 @@ func wantUnionElse(t *testing.T, l *lowered, key string, frags ...string) string
 // TestElseBindingNoICE) word for word: a handler that binds the error of
 // a parameter, uses it, and returns.
 func TestElseBindingNoICE(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `error Bad
 
 Code(r: Bad!int): int {
@@ -72,6 +73,7 @@ Code(r: Bad!int): int {
 // TestElseNamedStatement: a named handler that does not fall through,
 // on a parameter and on a local, binds e from the SelErr downcast.
 func TestElseNamedStatement(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, unionSrc+`Param(r: Bad!int): int {
 	v := r else e {
 		_ = e
@@ -106,6 +108,7 @@ Void(r: Bad!void): int {
 // TestElsePlainStatement: an unnamed handler, dropped (`_ = r else
 // { }`, the shape that miscompiled) and returning.
 func TestElsePlainStatement(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, unionSrc+`Drop(r: Bad!int): int {
 	var n := 0
 	_ = r else {
@@ -137,6 +140,7 @@ Void(r: Bad!void): int {
 // TestElseValue: a handler that yields a value, named and not, on a
 // parameter and a local.
 func TestElseValue(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, unionSrc+`Named(r: Bad!int): int {
 	v := r else e {
 		_ = e
@@ -167,6 +171,7 @@ Local(n: int): int {
 // edge gives the payload, the handler runs only for err, and a named
 // handler sees the error (matched on its payload).
 func TestElseRuns(t *testing.T) {
+	t.Parallel()
 	shapes := map[string]string{
 		"param value named": `F(r: Bad!int): int {
 	v := r else e {
@@ -292,6 +297,7 @@ H(): int {
 // call result is: moved into the temporary the switch reads, its ok payload
 // moved out on the success edge, and its error moved into e.
 func TestElseMovesLinear(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, resSrc+`Named(r: E!Res) {
 	v := r else e {
 		_ = e
@@ -322,6 +328,7 @@ Bare(r: E!Res): int {
 // for an ok and an err value: the payload moved out on the ok edge is the
 // one the call made.
 func TestElseRunsLinear(t *testing.T) {
+	t.Parallel()
 	got, err := evalH(t, `error Bad(code: int)
 linear struct Res {
 	h: int

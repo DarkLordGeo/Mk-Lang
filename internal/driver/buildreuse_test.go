@@ -214,6 +214,7 @@ func fakeClang(t *testing.T, path, text string, mtime time.Time) {
 // verbatim and runs nothing; a replaced file (another size and mtime) runs
 // again; a failed run is not kept; with no store every call runs.
 func TestVersionLineMemo(t *testing.T) {
+	t.Parallel()
 	cacheDir := t.TempDir()
 	clang := filepath.Join(t.TempDir(), "clang.exe")
 	old := time.Now().Add(-time.Hour).Truncate(time.Second)

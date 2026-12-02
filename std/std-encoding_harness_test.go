@@ -13,7 +13,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 )
@@ -502,6 +501,7 @@ Case(a: &Arena into a, line: str): OutOfMemory!str from a {
 export Main(sys: &System): ReadError|WriteError|OutOfMemory!void {
     var r := sys.Stdin()
     var out := sys.Stdout()
+    line_flush := sys.args.Len() > 1 && sys.args[1] == "--line"
     var arena := try Arena.New(sys.heap)
     defer arena.Free()
     for {
@@ -511,6 +511,9 @@ export Main(sys: &System): ReadError|WriteError|OutOfMemory!void {
         answer := try Case(&arena, line)
         try out.Str(answer)
         try out.Str("\n")
+        if line_flush {
+            try out.Flush()
+        }
         arena.Reset()
     }
     try out.Flush()
@@ -540,16 +543,9 @@ export FxHexDecodeVec(dst: mut []u8, b: []u8): int {
 }
 `
 
-// encBuilt holds one driver executable per build mode.
-var encBuilt struct {
-	sync.Mutex
-	exe map[string]string
-	err map[string]string
-}
-
 // encStdDir builds the std directory a test's mk uses: the live tree, or
 // MK_ENCODING_BASE with this tree's std/encoding; both with encFixture.
-func encStdDir(t *testing.T, root string) string {
+func encStdDir(t testing.TB, root string) string {
 	t.Helper()
 	base := os.Getenv("MK_ENCODING_BASE")
 	if base == "" {
@@ -574,62 +570,44 @@ func encStdDir(t *testing.T, root string) string {
 }
 
 // encExe builds the driver for mode ("dev" or "release") once per test
-// binary and returns its path; a missing toolchain skips the test.
+// binary (and shares it across go test -fuzz workers via env) and returns its
+// path; a missing toolchain skips the test.
 func encExe(t testing.TB, mode string) string {
 	t.Helper()
-	encBuilt.Lock()
-	defer encBuilt.Unlock()
-	if encBuilt.exe == nil {
-		encBuilt.exe = map[string]string{}
-		encBuilt.err = map[string]string{}
-	}
-	if exe, ok := encBuilt.exe[mode]; ok {
-		return exe
-	}
-	if msg, ok := encBuilt.err[mode]; ok {
-		t.Skip(msg)
-	}
-	tt, ok := t.(*testing.T)
-	if !ok {
-		t.Fatal("encExe: the first build needs a *testing.T")
-	}
-	// A driver lives as long as its test binary, which no t.TempDir does, so
-	// each build leaves its std copy behind: remove those older than two
-	// hours (a fuzz run's workers share none and last minutes).
-	if old, _ := filepath.Glob(filepath.Join(os.TempDir(), "mk-encoding-*")); len(old) > 0 {
-		for _, d := range old {
-			if fi, err := os.Stat(d); err == nil && time.Since(fi.ModTime()) > 2*time.Hour {
-				os.RemoveAll(d)
+	return fuzzCachedExe(t, "ENC_"+strings.ToUpper(mode), func(tb testing.TB) (string, string, string) {
+		if old, _ := filepath.Glob(filepath.Join(os.TempDir(), "mk-encoding-*")); len(old) > 0 {
+			for _, d := range old {
+				if fi, err := os.Stat(d); err == nil && time.Since(fi.ModTime()) > 2*time.Hour {
+					os.RemoveAll(d)
+				}
 			}
 		}
-	}
-	dir, err := packageTempDir("mk-encoding-" + mode)
-	if err != nil {
-		t.Fatal(err)
-	}
-	stdDir := encStdDir(tt, dir)
-	if err := os.WriteFile(filepath.Join(dir, "main.mk"), []byte(encDriver), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	exe := filepath.Join(dir, "main")
-	if runtime.GOOS == "windows" {
-		exe += ".exe"
-	}
-	args := []string{"build"}
-	if mode == "release" {
-		args = append(args, "--release")
-	}
-	args = append(args, "-o", exe, "main.mk")
-	out, status := mkCmd(tt, dir, stdDir, args...)
-	if status != 0 {
-		if strings.Contains(out, "no usable LLVM") {
-			encBuilt.err[mode] = "needs the LLVM toolchain: " + out
-			t.Skip(encBuilt.err[mode])
+		dir, err := packageTempDir("mk-encoding-" + mode)
+		if err != nil {
+			tb.Fatal(err)
 		}
-		t.Fatalf("mk build of the encoding driver (%s): exit %d\n%s", mode, status, out)
-	}
-	encBuilt.exe[mode] = exe
-	return exe
+		stdDir := encStdDir(tb, dir)
+		if err := os.WriteFile(filepath.Join(dir, "main.mk"), []byte(encDriver), 0o644); err != nil {
+			tb.Fatal(err)
+		}
+		exe := filepath.Join(dir, "main")
+		if runtime.GOOS == "windows" {
+			exe += ".exe"
+		}
+		args := []string{"build"}
+		if mode == "release" {
+			args = append(args, "--release")
+		}
+		args = append(args, "-o", exe, "main.mk")
+		out, status := mkCmd(tb, dir, stdDir, args...)
+		if status != 0 {
+			if strings.Contains(out, "no usable LLVM") {
+				return "", "needs the LLVM toolchain: " + out, ""
+			}
+			return "", "", fmt.Sprintf("mk build of the encoding driver (%s): exit %d\n%s", mode, status, out)
+		}
+		return exe, "", ""
+	})
 }
 
 // encModes are the builds every differential runs.

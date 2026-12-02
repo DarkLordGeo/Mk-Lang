@@ -41,6 +41,7 @@ F(p: &P, a: [3]int, b: bool): int {
 `
 
 func TestPlaces(t *testing.T) {
+	t.Parallel()
 	f := lowerSrc(t, exprSrc).print("F")
 	// A field through a reference derefs it (check's Adjust); a var global
 	// is read through its static reference; an index through a reference
@@ -49,6 +50,7 @@ func TestPlaces(t *testing.T) {
 }
 
 func TestLiterals(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, exprSrc)
 	f := l.print("F")
 	// Integers, bools and chars are immediates; floats and strings consts.
@@ -75,6 +77,7 @@ func TestLiterals(t *testing.T) {
 }
 
 func TestExprShapes(t *testing.T) {
+	t.Parallel()
 	f := lowerSrc(t, exprSrc).print("F")
 	wantIn(t, f,
 		"(x: int, y: int)(int 2, int 1)", // a record in canonical (sorted) order

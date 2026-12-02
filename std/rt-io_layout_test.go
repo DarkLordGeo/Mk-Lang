@@ -19,6 +19,7 @@ import (
 // x86_64, 16 on aarch64), and the buffer holds that many events on both
 // (64 x 16 bytes did not fit the old 768-byte buffer on aarch64).
 func TestEpollEventBuffer(t *testing.T) {
+	t.Parallel()
 	b, err := os.ReadFile("sys/linux/poll_epoll.mk")
 	if err != nil {
 		t.Fatal(err)

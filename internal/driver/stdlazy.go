@@ -397,6 +397,13 @@ func (p *pipeline) loadLazyStd(testing bool) (fails, tooLarge []*diag.Diagnostic
 			enqueue(stdB.byName[imp])
 		}
 	}
+	if p.selectsStdTest != nil {
+		for _, m := range stdB.mods {
+			if p.selectsStdTest(m.name) {
+				enqueue(m)
+			}
+		}
+	}
 	for _, m := range p.lazyStdRoots(stdB, hasPercent, testing) {
 		enqueue(m)
 	}

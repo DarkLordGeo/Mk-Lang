@@ -20,6 +20,7 @@ import (
 // TestPanicDisplay_SitePath: the canonical id of a fetched or vendored
 // dependency's site path becomes its local name; other paths are kept.
 func TestPanicDisplay_SitePath(t *testing.T) {
+	t.Parallel()
 	names := map[string]string{"lib_dbf98d23": "lib", "own_00000000": ""}
 	for _, c := range [][2]string{
 		{"lib_dbf98d23@0123456789ab/src/a.mk", "lib@0123456789ab/src/a.mk"},
@@ -72,7 +73,7 @@ func TestPanicDisplay_DependencyByLocalName(t *testing.T) {
 	var exe []byte
 	var last *Session
 	run := func(dir string) (string, int) {
-		s, err := NewSession(Config{Root: filepath.Join(ws, dir), Target: target, Tools: tools, CacheDir: t.TempDir()})
+		s, err := NewSession(Config{Root: filepath.Join(ws, dir), Target: target, Tools: tools})
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -35,6 +35,7 @@ func failReturns(b *mir.Body, k mir.ExitKind) (n, fresh int) {
 // not on a fail of a bound error value (a parameter, a local bound from a
 // construction), and never on a try edge.
 func TestNewErrorOnlyOnConstruction(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `error NotFound(id: int)
 error Denied
 Load(id: int): NotFound|Denied!str {

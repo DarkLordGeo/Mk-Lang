@@ -121,7 +121,7 @@ func TestFFIM_OldManifestNeedsNoFix(t *testing.T) {
 			files[k] = v
 		}
 		dir := writeTree(t, files)
-		s, err := NewSession(Config{Root: dir, CacheDir: t.TempDir(), Target: types.X86_64Windows})
+		s, err := NewSession(Config{Root: dir, Target: types.X86_64Windows})
 		if err != nil {
 			t.Fatal(err)
 		}

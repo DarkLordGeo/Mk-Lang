@@ -95,6 +95,7 @@ func x509PinErrors(dir string) ([]string, error) {
 // only MakeCopy makes a PoolCopy). A new one fails here until the proof
 // covers it and this pin moves with it.
 func TestX509_UnsafeBlocksPinned(t *testing.T) {
+	t.Parallel()
 	errs, err := x509PinErrors("x509")
 	if err != nil {
 		t.Fatal(err)
@@ -109,6 +110,7 @@ func TestX509_UnsafeBlocksPinned(t *testing.T) {
 // than a block, the ends primitive among them), and over the unchanged
 // copy, which it must pass.
 func TestX509_UnsafeBlocksPinMutants(t *testing.T) {
+	t.Parallel()
 	ents, err := os.ReadDir("x509")
 	if err != nil {
 		t.Fatal(err)
@@ -176,6 +178,7 @@ var keptTypes = []struct {
 // premises (b) and (c) (no reference outside the block, no
 // interior-mutable field) are read again.
 func TestX509_KeptTypesPinned(t *testing.T) {
+	t.Parallel()
 	for _, k := range keptTypes {
 		b, err := os.ReadFile(filepath.FromSlash(k.file))
 		if err != nil {

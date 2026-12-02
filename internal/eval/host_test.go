@@ -39,6 +39,7 @@ func (w *world) runHost(e *Evaluator, fn types.ItemID, h Host) types.EvalResult 
 // gen.SameArena(a) }, where the host compares its argument with
 // Machine.Arena(): one run has one arena.
 func TestHost_ArenaIsEvalArena(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	rec, _ := w.arenaWorld()
 	ref := w.tab.Ref(rec)
@@ -79,6 +80,7 @@ func TestHost_ArenaIsEvalArena(t *testing.T) {
 // with E0902 when it does not fit; a host error ends the evaluation with the
 // call's trace.
 func TestHost_ChargeAndErrors(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	g := w.hostFn("Work", types.Int, types.Int)
 	f := w.fn("lib", "F", types.Int)

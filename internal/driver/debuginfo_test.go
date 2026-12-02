@@ -177,7 +177,7 @@ func TestSiblingScopes(t *testing.T) {
 	t.Parallel()
 	dir := writeTree(t, map[string]string{"main.mk": scopeProgram})
 	var mods []string
-	cfg := Config{Root: filepath.Join(dir, "main.mk"), Debug: true, Tools: needTools(t), CacheDir: t.TempDir()}
+	cfg := Config{Root: filepath.Join(dir, "main.mk"), Debug: true, Tools: needTools(t)}
 	cfg.TestHooks.OnLink = func(j toolchain.LinkJob) {
 		ents, _ := os.ReadDir(filepath.Dir(j.Output))
 		for _, e := range ents {

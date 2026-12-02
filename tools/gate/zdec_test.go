@@ -196,6 +196,7 @@ func TestEnvRunsTheStepOnce(t *testing.T) {
 // newest MSVC tools and SDK that hold the files zdec needs, an incomplete
 // newer one passed over; none gives the reason.
 func TestMsvcEnv(t *testing.T) {
+	t.Parallel()
 	none := func(string) string { return "" }
 	set := func(k string) string { return map[string]string{"INCLUDE": "i", "LIB": "l"}[k] }
 	if env, why := msvcEnv(set, nil); env != nil || why != "" {
@@ -267,6 +268,7 @@ func TestFindClangOrder(t *testing.T) {
 // TestZstdWanted: the unpacked files are the two public headers and
 // the files directly in common/ and decompress/.
 func TestZstdWanted(t *testing.T) {
+	t.Parallel()
 	for rel, want := range map[string]bool{
 		"zstd.h": true, "zstd_errors.h": true, "common/xxhash.c": true, "decompress/zstd_decompress.c": true,
 		"zdict.h": false, "compress/zstd_compress.c": false, "legacy/zstd_v01.c": false,
@@ -559,6 +561,7 @@ func TestCHeaders(t *testing.T) {
 // and LIB (msvcEnv's nil), the key changes with them; elsewhere, and with
 // msvcEnv's own environment, the key hashes that environment as given.
 func TestKeyHashesTheCallersCEnv(t *testing.T) {
+	t.Parallel()
 	env := func(inc, lib string) func(string) string {
 		return func(k string) string {
 			return map[string]string{"INCLUDE": inc, "LIB": lib}[k]
@@ -584,6 +587,7 @@ func TestKeyHashesTheCallersCEnv(t *testing.T) {
 // internal/toolchain's DefaultDirs, which tools/gate may not import: the
 // llvm-N list from MaxTestedMajor down to MinMajor, read from version.go.
 func TestClangDefaults(t *testing.T) {
+	t.Parallel()
 	src, err := os.ReadFile(filepath.Join("..", "..", "internal", "toolchain", "version.go"))
 	if err != nil {
 		t.Fatal(err)

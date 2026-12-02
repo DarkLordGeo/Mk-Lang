@@ -14,7 +14,6 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
-	"sync"
 	"testing"
 	"unicode/utf8"
 )
@@ -182,6 +181,7 @@ Case(a: &Arena into a, line: str): OutOfMemory!str from a {
 export Main(sys: &System): ReadError|WriteError|OutOfMemory!void {
     var r := sys.Stdin()
     var out := sys.Stdout()
+    line_flush := sys.args.Len() > 1 && sys.args[1] == "--line"
     var arena := try Arena.New(sys.heap)
     defer arena.Free()
     for {
@@ -191,64 +191,46 @@ export Main(sys: &System): ReadError|WriteError|OutOfMemory!void {
         answer := try Case(&arena, line)
         try out.Str(answer)
         try out.Str("\n")
+        if line_flush {
+            try out.Flush()
+        }
         arena.Reset()
     }
     try out.Flush()
 }
 `
 
-var cjkBuilt struct {
-	sync.Mutex
-	exe map[string]string
-	err map[string]string
-}
-
-// cjkExe builds the driver for mode once per test binary.
+// cjkExe builds the driver for mode once per test binary (and shares it across
+// go test -fuzz workers via env).
 func cjkExe(t testing.TB, mode string) string {
 	t.Helper()
-	cjkBuilt.Lock()
-	defer cjkBuilt.Unlock()
-	if cjkBuilt.exe == nil {
-		cjkBuilt.exe = map[string]string{}
-		cjkBuilt.err = map[string]string{}
-	}
-	if exe, ok := cjkBuilt.exe[mode]; ok {
-		return exe
-	}
-	if msg, ok := cjkBuilt.err[mode]; ok {
-		t.Skip(msg)
-	}
-	tt, ok := t.(*testing.T)
-	if !ok {
-		t.Fatal("cjkExe: the first build needs a *testing.T")
-	}
-	dir, err := packageTempDir("mk-encodingcjk-" + mode)
-	if err != nil {
-		t.Fatal(err)
-	}
-	stdDir := encStdDir(tt, dir)
-	if err := os.WriteFile(filepath.Join(dir, "main.mk"), []byte(cjkDriver), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	exe := filepath.Join(dir, "main")
-	if runtime.GOOS == "windows" {
-		exe += ".exe"
-	}
-	args := []string{"build"}
-	if mode == "release" {
-		args = append(args, "--release")
-	}
-	args = append(args, "-o", exe, "main.mk")
-	out, status := mkCmd(tt, dir, stdDir, args...)
-	if status != 0 {
-		if strings.Contains(out, "no usable LLVM") {
-			cjkBuilt.err[mode] = "needs the LLVM toolchain: " + out
-			t.Skip(cjkBuilt.err[mode])
+	return fuzzCachedExe(t, "CJK_"+strings.ToUpper(mode), func(tb testing.TB) (string, string, string) {
+		dir, err := packageTempDir("mk-encodingcjk-" + mode)
+		if err != nil {
+			tb.Fatal(err)
 		}
-		t.Fatalf("mk build of the cjk driver (%s): exit %d\n%s", mode, status, out)
-	}
-	cjkBuilt.exe[mode] = exe
-	return exe
+		stdDir := encStdDir(tb, dir)
+		if err := os.WriteFile(filepath.Join(dir, "main.mk"), []byte(cjkDriver), 0o644); err != nil {
+			tb.Fatal(err)
+		}
+		exe := filepath.Join(dir, "main")
+		if runtime.GOOS == "windows" {
+			exe += ".exe"
+		}
+		args := []string{"build"}
+		if mode == "release" {
+			args = append(args, "--release")
+		}
+		args = append(args, "-o", exe, "main.mk")
+		out, status := mkCmd(tb, dir, stdDir, args...)
+		if status != 0 {
+			if strings.Contains(out, "no usable LLVM") {
+				return "", "needs the LLVM toolchain: " + out, ""
+			}
+			return "", "", fmt.Sprintf("mk build of the cjk driver (%s): exit %d\n%s", mode, status, out)
+		}
+		return exe, "", ""
+	})
 }
 
 // cjkRun sends cases to mode's driver in batches and reports differences,

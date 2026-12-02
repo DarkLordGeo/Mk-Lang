@@ -50,6 +50,7 @@ func firstStdDiag(s *driver.CorpusSession) string {
 }
 
 func TestSoundGen_Deterministic(t *testing.T) {
+	t.Parallel()
 	const n = 1000
 	want := make([]string, n)
 	for i := range n {
@@ -82,6 +83,7 @@ func TestSoundGen_Deterministic(t *testing.T) {
 // (testdata/soundgen/<profile>.golden, rewritten only with -update). A
 // change that changes one bumps GenVersion.
 func TestSoundGen_Golden(t *testing.T) {
+	t.Parallel()
 	for _, p := range []Profile{ProfileFull, ProfileCore, ProfileTasks, ProfileReject, ProfileOracle, ProfileLang, ProfileVec, ProfileViews, ProfileReject7, ProfileFields, ProfileRejectF} {
 		var b strings.Builder
 		fmt.Fprintf(&b, "GenVersion %d\n", GenVersion)
@@ -112,6 +114,7 @@ func TestSoundGen_Golden(t *testing.T) {
 // TestSoundGen_HeaderFile keeps tests/soundness/header.mk equal to the
 // generator's copy (soundHeader); -update rewrites the file.
 func TestSoundGen_HeaderFile(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(repoRoot(t), "tests", "soundness", "header.mk")
 	if *update {
 		if err := os.WriteFile(path, []byte(soundHeader), 0o644); err != nil {
@@ -132,6 +135,7 @@ func TestSoundGen_HeaderFile(t *testing.T) {
 
 // TestSoundGen_HeaderAccepted checks the header alone: no diagnostic.
 func TestSoundGen_HeaderAccepted(t *testing.T) {
+	t.Parallel()
 	out := soundCheck(soundSess(t), soundHeader)
 	if len(out.Report.Diags) > 0 {
 		t.Fatalf("header.mk is not accepted:\n%s", out.Report.Text(out.Sources))
@@ -145,6 +149,7 @@ func soundImplemented(id int) bool { return id >= 1 && id <= nShapes }
 // TestSoundGen_ShapesReachable: each shape of a profile appears within
 // 2,000 of its programs, 6,000 for m7 and fields.
 func TestSoundGen_ShapesReachable(t *testing.T) {
+	t.Parallel()
 	for _, p := range []Profile{ProfileFull, ProfileCore, ProfileOracle, ProfileLang, ProfileVec, ProfileViews, ProfileFields} {
 		var seen [nShapes + 1]int
 		n := 2000
@@ -179,6 +184,7 @@ func soundClassifyTest(r diag.Report) string {
 // TestSoundGen_NoDefects: 300 programs of each profile, no diagnostic
 // outside phase flow and none the generator forbids.
 func TestSoundGen_NoDefects(t *testing.T) {
+	t.Parallel()
 	for _, p := range []Profile{ProfileCore, ProfileFull, ProfileOracle, ProfileLang, ProfileVec, ProfileViews, ProfileFields} {
 		t.Run(p.String(), func(t *testing.T) {
 			t.Parallel()
@@ -224,6 +230,7 @@ func numbered(s string) string {
 // TestSoundGen_AcceptanceReported logs the acceptance rate of 1,000 full
 // programs with the per-code table; below 20 percent fails.
 func TestSoundGen_AcceptanceReported(t *testing.T) {
+	t.Parallel()
 	s := soundSess(t)
 	for _, p := range []Profile{ProfileFull, ProfileCore} {
 		var accepted, rejected, other atomic.Int64
@@ -301,6 +308,7 @@ var _ = slices.Sort[[]string]
 // its helpers' signature lines; a program that dropped none is its own
 // twin, byte for byte.
 func TestSoundGen_Twin(t *testing.T) {
+	t.Parallel()
 	dropped := 0
 	for i := range 2000 {
 		seed := ProgramSeed(17, i)

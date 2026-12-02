@@ -53,6 +53,7 @@ func (m *mb) join(s mir.LocalID) {
 // Peek(io: Io) { var n: i32 = 0; scope s := io.Scope() { s.go Bump(mut n);
 // Use(&n) // <- E0504 } }; and after the scope, Use(&n) is fine.
 func TestR17_Peek(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	k.taskLib()
 	m := k.body(k.sig("Peek", []types.Param{k.param("io", k.Io)}, types.Void, types.EmptyErrors))
@@ -78,6 +79,7 @@ func TestR17_Peek(t *testing.T) {
 // Parallel(io: Io, a: []i32, b: []i32): i64 with two spawns of Sum into two
 // locals, read after the scope: ok.
 func TestR17_Parallel(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	k.taskLib()
 	si := k.tab.Slice(types.I32)
@@ -107,6 +109,7 @@ func TestR17_Parallel(t *testing.T) {
 // Helper(s: &Scope, x: mut i32) { s.go Bump(x) // <- E0604 }: a helper's
 // arguments need `into s`; with it, ok.
 func TestR17_Helper(t *testing.T) {
+	t.Parallel()
 	for _, into := range []bool{false, true} {
 		k := newKit(t)
 		k.taskLib()
@@ -127,6 +130,7 @@ func TestR17_Helper(t *testing.T) {
 
 // Helper(s: &Scope) { var n: i32 = 0; s.go Bump(mut n) // <- E0505 }.
 func TestR17_LocalSpawnedFromHelper(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	k.taskLib()
 	m := k.body(k.sig("Helper", []types.Param{k.param("s", k.tab.Ref(k.Scope))}, types.Void, types.EmptyErrors))
@@ -143,6 +147,7 @@ func TestR17_LocalSpawnedFromHelper(t *testing.T) {
 // Tie: struct Tie { a: Cell[?&Tie] }; Moves() { t := Tie(a: Cell.New(none));
 // t.a.Store(some(&t)); Take(t) // <- E0503 } (a self-loan never moves).
 func TestR18_Tie(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	k.lib()
 	k.cellNew()
@@ -181,6 +186,7 @@ func TestR18_Tie(t *testing.T) {
 // while O.Clear2(mut self) ends self { self.Reset2() } reborrows the
 // whole self and is ok; Clear in a permitted module is ok.
 func TestFieldEndsIsNoProof(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name      string
 		whole     bool
@@ -234,6 +240,7 @@ func TestFieldEndsIsNoProof(t *testing.T) {
 // some(&n) through the guard into the global is E0605. The guard
 // is modelled as a local Guard view holding the global's static loan.
 func TestR16_Stash(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	ori := k.tab.Optional(refI32(k))
 	mt := k.tab.Named(k.known.Mutex, []types.GenericArg{types.TypeArg(ori)})
@@ -277,6 +284,7 @@ func TestR16_Stash(t *testing.T) {
 
 // A write to a var global goes through *(&G), a shared step: E0507.
 func TestGlobalWritesAreE0507(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	gi := k.items.AddItem(&types.Item{Module: k.main.ID, Name: k.in.Intern("G"), Kind: types.KindGlobal,
 		Key: types.ItemKey("main", "G"), Decl: &types.GlobalDecl{Type: types.I32}})

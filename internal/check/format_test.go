@@ -16,6 +16,7 @@ import (
 // TestE0706_FormatString: the format string's scan and match, one E0706 per
 // call at the format argument, the first problem in the spec's order.
 func TestE0706_FormatString(t *testing.T) {
+	t.Parallel()
 	pre := "F(var out: Writer, i: int, s: str, x: f64): WriteError!void {\n"
 	cases := []bodyCase{
 		{"fizz", pre + "\ttry Print(mut out, \"fizzbuzz\\n\", ())\n\ttry Print(mut out, \"{i}\\n\", (i))\n}\n", ""},
@@ -47,6 +48,7 @@ func TestE0706_FormatString(t *testing.T) {
 // or a named str const, or a forwarded const str parameter; a
 // local, a plain parameter or a copy of the const parameter is E0705.
 func TestE0705_FormatArgument(t *testing.T) {
+	t.Parallel()
 	runBodyCases(t, []bodyCase{
 		{"local", "F(var out: Writer, fmt: str): WriteError!void {\n\ttry Print(mut out, fmt, (x: 1))\n}\n", "E0705@2:21"},
 		{"forwarded const", "F(var out: Writer, const f: str): WriteError!void {\n\ttry Print(mut out, f, (x: 1))\n}\n", ""},
@@ -60,6 +62,7 @@ func TestE0705_FormatArgument(t *testing.T) {
 // per instance (internal/mono TestForwardedFormat*); a literal format with a generic
 // record stays E0706, and a const parameter of another type is no format.
 func TestForwardedFormat(t *testing.T) {
+	t.Parallel()
 	runBodyCases(t, []bodyCase{
 		{"generic record", "G[A: Fields[Format] + Plain](var out: Writer, const f: str, a: A): WriteError!void {\n\ttry Print(mut out, f, a)\n}\n", ""},
 		{"short form", "F(var out: Writer, const f: str): WriteError!void {\n\ttry Print(mut out, f)\n}\n", ""},

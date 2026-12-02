@@ -111,20 +111,18 @@ func offAfter(t *testing.T, res Result, path, anchor, what string) uint32 {
 }
 
 func TestLSPAPI(t *testing.T) {
+	t.Parallel()
 	dir := writeTree(t, lspFiles)
-	cache := t.TempDir()
+	seed := stdSeedCheck(t, Config{})
 	for _, run := range []struct {
 		name       string
 		keep       bool
 		warmSyntax bool // the warm run keeps the package's syntax
 	}{{"plain", false, false}, {"keepsyntax", true, true}} {
+		c := seededCache(t, seed)
 		for _, warm := range []bool{false, true} {
 			name := run.name + map[bool]string{false: "/cold", true: "/warm"}[warm]
 			t.Run(name, func(t *testing.T) {
-				c := filepath.Join(cache, run.name)
-				if !warm {
-					os.RemoveAll(c)
-				}
 				s, res, reads := lspSession(t, dir, c, run.keep)
 				if warm && run.keep {
 					// KeepSyntax re-checks the package's signatures, not its
@@ -265,8 +263,9 @@ func lspCheckAll(t *testing.T, s *Session, res Result, syntax bool) {
 // Query (its own Check) and through QueryChecked over a session that
 // checked once, so the two dispatches cannot drift.
 func TestQueryChecked_SameAsQuery(t *testing.T) {
+	t.Parallel()
 	root := writeTree(t, lspFiles)
-	cache := t.TempDir()
+	cache := seededCache(t, stdSeedCheck(t, Config{}))
 	s, err := NewSession(Config{Root: root, CacheDir: cache})
 	if err != nil {
 		t.Fatal(err)
@@ -309,6 +308,7 @@ func TestQueryChecked_SameAsQuery(t *testing.T) {
 // TestQueryChecked_Partial: a package that stops before types answers the
 // same through both, Partial included; a parse error answers nil in both.
 func TestQueryChecked_Partial(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name, text string
 		nilAns     bool
@@ -318,7 +318,7 @@ func TestQueryChecked_Partial(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			root := writeTree(t, map[string]string{"m.mk": c.text})
-			cache := t.TempDir()
+			cache := seededCache(t, stdSeedCheck(t, Config{}))
 			s, err := NewSession(Config{Root: root, CacheDir: cache})
 			if err != nil {
 				t.Fatal(err)

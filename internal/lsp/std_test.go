@@ -36,6 +36,7 @@ export Main(sys: &System) {
 // parameter's type, and a std module's function resolve to declarations in
 // the read-only copy of std under the cache directory.
 func TestLSPDefinitionIntoStd(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "main.mk")
 	must(t, writeFile(path, stdFixture))
@@ -82,6 +83,7 @@ func TestLSPDefinitionIntoStd(t *testing.T) {
 }
 
 func TestLSPDefinitionSameNamedStdMethods(t *testing.T) {
+	t.Parallel()
 	const text = `import std.http.fields
 
 CoreField(core_field: &Field): str {
@@ -123,6 +125,7 @@ WireField(wire_field: &fields.Field): []u8 {
 // TestLSPDiagnosticCodeDescription: a published diagnostic links its code
 // to a file holding `mk explain`'s text.
 func TestLSPDiagnosticCodeDescription(t *testing.T) {
+	t.Parallel()
 	_, mainURI, _ := writeFixture(t)
 	c := start(t)
 	c.init(true)
@@ -148,6 +151,7 @@ func TestLSPDiagnosticCodeDescription(t *testing.T) {
 // TestMapReportTags: an unused local or import (E0208) is tagged
 // Unnecessary, so editors show it faded; other codes carry no tag.
 func TestMapReportTags(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	s := newServer(nil, Options{CacheDir: testCache})
 	r := s.rootFor("pkg:" + dir)
@@ -167,6 +171,7 @@ func TestMapReportTags(t *testing.T) {
 // TestLSPHoverStdSurface: a hover on a std item shows, below `mk query
 // sig`, its reference library line and the section's sentences on it.
 func TestLSPHoverStdSurface(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "main.mk")
 	must(t, writeFile(path, stdFixture))

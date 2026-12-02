@@ -43,6 +43,7 @@ func typeKeyCases(e *testEnv) []types.TypeID {
 // another order gives the same values), and the first values are pinned, so
 // a change of encoding is seen (internal/eval must give the same values).
 func TestTypeKeyDistinctAndStable(t *testing.T) {
+	t.Parallel()
 	e1 := newTestEnv()
 	ts1 := typeKeyCases(e1)
 	e2 := newTestEnv()
@@ -76,6 +77,7 @@ func TestTypeKeyDistinctAndStable(t *testing.T) {
 // is its type's key as an i64 constant, and that a key collision in the
 // program is an ICE naming both types.
 func TestTypeKeyIntrinsic(t *testing.T) {
+	t.Parallel()
 	e := newTestEnv()
 	key := e.stdFn("std.dyn.erased", "", "Key", 1, nil, types.U64)
 	pt := e.structIn("geo", "Point", types.I32, types.I32)

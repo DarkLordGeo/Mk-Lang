@@ -15,6 +15,7 @@ const staticSliceRoute = "struct Route {\n\tpath: str\n\tmethods: []str\n}\n\n"
 // expressions, nested constructor arguments, call arguments and `[]`
 // included.
 func TestStaticSliceInConst(t *testing.T) {
+	t.Parallel()
 	runBodyCases(t, []bodyCase{
 		{"top level", "const Xs: []int = [1, 2, 3]\n", ""},
 		{"empty", "const Xs: []int = []\n", ""},
@@ -33,6 +34,7 @@ func TestStaticSliceInConst(t *testing.T) {
 // and in the body of a fn literal that a const initializer holds (a body an
 // evaluation runs). An element of the wrong type is still E0301.
 func TestArrayLiteralElsewhere(t *testing.T) {
+	t.Parallel()
 	runBodyCases(t, []bodyCase{
 		{"call in a body", "First(xs: []int): int {\n\treturn xs[0]\n}\n\nOne(): int {\n\treturn First([1, 2])\n}\n", "E0301@6:15"},
 		{"empty in a body", "F(): int {\n\txs: []int = []\n\treturn xs.Len()\n}\n", "E0711@2:14"},

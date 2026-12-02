@@ -167,6 +167,7 @@ var resetProgs = []struct {
 // accepted form, which reads only objects put after the last Reset, runs
 // clean.
 func TestSB_ArenaResetEndsObjects(t *testing.T) {
+	t.Parallel()
 	s := soundSess(t)
 	for _, c := range resetProgs {
 		t.Run(c.name, func(t *testing.T) {
@@ -215,6 +216,7 @@ func TestSB_ArenaResetEndsObjects(t *testing.T) {
 // accepted full programs of the default base whose text calls Reset, on 2
 // run seeds each, one with FailAlloc as the runner sets it.
 func TestSB_ArenaResetGeneratedClean(t *testing.T) {
+	t.Parallel()
 	s := soundSess(t)
 	const want = 200
 	type hit struct {
@@ -274,6 +276,7 @@ func TestSB_ArenaResetGeneratedClean(t *testing.T) {
 // with no plain run to refuse the Io; the plain run is made for oracle and
 // core programs and for any entry that takes only k.
 func TestOracleEvalSeam_FullWithIo(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		p    SoundProgram
 		want bool
@@ -317,6 +320,7 @@ func TestOracleEvalSeam_FullWithIo(t *testing.T) {
 // executions ran and the programs all of whose calls they ran; a trapped
 // call is a difference.
 func TestOracle_ComparedCounts(t *testing.T) {
+	t.Parallel()
 	seeds := [][]uint64{{1, 2}, {3}, {4}}
 	mk := func() *NativeRun {
 		return &NativeRun{Vals: [][]int64{{10, 20}, {30}, {40}}, Got: [][]bool{{true, true}, {true}, {true}}, Trap: [2]int{-1, -1}}
@@ -351,6 +355,7 @@ func TestOracle_ComparedCounts(t *testing.T) {
 // every program whose values were compared and every build the bisection
 // made.
 func TestOracle_BisectTrap(t *testing.T) {
+	t.Parallel()
 	s := soundSess(t)
 	check := sessChecker(s)
 	progs, seeds, _ := oracleAccepted(t, check, "bisect", ProfileOracle, OracleQuickBase^0x424953454354, 0, 4, 1)

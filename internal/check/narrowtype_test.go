@@ -17,6 +17,7 @@ import (
 )
 
 func TestNarrowedTypeExpr(t *testing.T) {
+	t.Parallel()
 	const id = "Id[T](x: T): T {\n\treturn x\n}\n\n"                                                  // lines 1-4
 	const box = "struct Box[T: Plain] {\n\tv: T\n}\n\nBox[T].Get(&self): T {\n\treturn self.v\n}\n\n" // lines 5-12
 	runBodyCases(t, []bodyCase{
@@ -41,6 +42,7 @@ func TestNarrowedTypeExpr(t *testing.T) {
 // for its values and the types written T alike; between the two tests T is
 // U, still opaque.
 func TestNarrowedChain(t *testing.T) {
+	t.Parallel()
 	const id = "Id[T](x: T): T {\n\treturn x\n}\n\n" // lines 1-4
 	runBodyCases(t, []bodyCase{
 		{"type argument and value", id + "F[T: Plain, U: Plain](x: T): int {\n\tif T is U {\n\t\tif U is u32 {\n\t\t\ta := Id[T](x) + 1\n\t\t\tvar b: T = x + 2\n\t\t\treturn int(a + b + Cast[T](3))\n\t\t}\n\t}\n\treturn 0\n}\n", ""},
@@ -56,6 +58,7 @@ func TestNarrowedChain(t *testing.T) {
 // narrowing in its signature and its body, a captured value of type T
 // included; one in the else branch keeps T opaque.
 func TestNarrowedFnLit(t *testing.T) {
+	t.Parallel()
 	const id = "Id[T](x: T): T {\n\treturn x\n}\n\n"                // lines 1-4
 	const do = "Do(const f: fn(): int): int {\n\treturn f()\n}\n\n" // lines 5-8
 	runBodyCases(t, []bodyCase{
@@ -72,6 +75,7 @@ func TestNarrowedFnLit(t *testing.T) {
 // takes a *u32 and returns a u32, and its integer bound is judged at u32;
 // in `if T is f64` it is E0701, as ReadUnaligned[f64] is.
 func TestNarrowedTypeExprRaw(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, true)
 	raw := w.add("std.raw", opt{std: true}, rawDecls)
 	if len(raw.diags()) > 0 {

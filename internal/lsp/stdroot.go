@@ -207,6 +207,29 @@ func (s *Server) browseFile(r *root) (string, error) {
 	return path, nil
 }
 
+// openStdKeep returns a Config.KeepSyntaxFor predicate matching any std
+// source path ("std/...") whose directory holds an open document of r.
+func (s *Server) openStdKeep(r *root) func(string) bool {
+	dirs := map[string]bool{}
+	for _, d := range s.docs.all() {
+		if foldKey(rootKeyOf(d.path)) != foldKey(r.key) {
+			continue
+		}
+		if rel, err := filepath.Rel(r.dir, filepath.Dir(d.path)); err == nil && rel != "." && !strings.HasPrefix(rel, "..") {
+			dirs["std/"+filepath.ToSlash(rel)] = true
+		}
+	}
+	if len(dirs) == 0 {
+		return func(string) bool { return false }
+	}
+	return func(p string) bool {
+		if i := strings.LastIndexByte(p, '/'); i > 0 {
+			return dirs[p[:i]]
+		}
+		return false
+	}
+}
+
 // stdRootFiles are a std root's files: those of the open std files'
 // module directories (not their subdirectories, which are other modules).
 func (s *Server) stdRootFiles(r *root) []string {

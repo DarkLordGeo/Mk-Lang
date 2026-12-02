@@ -59,6 +59,7 @@ func openText(t *testing.T, c *client, name, text string) string {
 // of `Pt(x: x)` that spell its name, and not the local of a sibling `for
 // i` loop.
 func TestLSPLocalByScope(t *testing.T) {
+	t.Parallel()
 	c := start(t)
 	c.init(true)
 	uri := openText(t, c, "scope.mk", scopeFixture)
@@ -153,6 +154,7 @@ func semMods(t *testing.T, c *client, uri, text, sub string, off int) int {
 // that does not parse is not kept: once the buffer checks again, `struct
 // Pt` with a Mutex field is unique, as a fresh server says.
 func TestLSPStaleKinds(t *testing.T) {
+	t.Parallel()
 	c, uri := openInferFixture(t)
 	withM := strings.Replace(inferFixture, "struct Pt {\n    x: int\n", "struct Pt {\n    m: Mutex[int]\n    x: int\n", 1)
 	if withM == inferFixture {
@@ -205,6 +207,7 @@ func (c *client) lastPublish(uri string) (publishDiagnosticsParams, bool) {
 // its root from the disk text, so another open file loses the diagnostics
 // the discarded text caused.
 func TestLSPCloseRechecks(t *testing.T) {
+	t.Parallel()
 	_, mainURI, utilURI := writeFixture(t)
 	c := start(t)
 	c.init(true)
@@ -228,6 +231,7 @@ func TestLSPCloseRechecks(t *testing.T) {
 // TestLSPRangeFormatOtherHunk: a range is formatted although the
 // formatter also changes the line count elsewhere in the file.
 func TestLSPRangeFormatOtherHunk(t *testing.T) {
+	t.Parallel()
 	src := "import util\n\n\n\nA() {\n}\n\nB() {\n}\n\nC(): int {\n    return    3\n}\n"
 	out, err := format.Source("r4.mk", []byte(src))
 	must(t, err)
@@ -263,6 +267,7 @@ func TestLSPRangeFormatOtherHunk(t *testing.T) {
 // TestLineHunks: the diff's hunks, against a brute check that applying
 // them gives the new lines.
 func TestLineHunks(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ a, b string }{
 		{"a b c d e", "a c d e"},
 		{"a b c", "a x b c y"},
@@ -294,6 +299,7 @@ func TestLineHunks(t *testing.T) {
 // it costs none (that edit's check kept the syntax); and on a buffer that
 // does not reach types it costs none.
 func TestLSPNavChecks(t *testing.T) {
+	t.Parallel()
 	c, uri := openInferFixture(t)
 	line, col := lineOf(t, inferFixture, "p := MakePt(3)")
 	highlight := func() int {
@@ -343,6 +349,7 @@ func TestLSPNavChecks(t *testing.T) {
 // labels in the same order every time, and the roots one
 // didChangeWatchedFiles names are checked in key order.
 func TestLSPDeterministicOrder(t *testing.T) {
+	t.Parallel()
 	text := "import std.fs\nimport j = std.json\nimport std.strings\n\nF(): int {\n    \n    return 0\n}\n"
 	c := start(t)
 	c.init(true)
@@ -401,6 +408,7 @@ func TestLSPDeterministicOrder(t *testing.T) {
 // TestLSPDependantsRecheck: a change to a path dependency's buffer, or
 // to its file on disk, rechecks the open package that depends on it.
 func TestLSPDependantsRecheck(t *testing.T) {
+	t.Parallel()
 	ws := t.TempDir()
 	util := "export Two(): int {\n    return 2\n}\n"
 	app := "import u = util.src\n\nexport A(): int {\n    return u.Two()\n}\n"
@@ -448,6 +456,7 @@ func TestLSPDependantsRecheck(t *testing.T) {
 // TestLSPPullReusesCheck: a pull right after a change answers from the
 // change's check, so the text is checked once.
 func TestLSPPullReusesCheck(t *testing.T) {
+	t.Parallel()
 	_, mainURI, _ := writeFixture(t)
 	c := start(t)
 	c.init(true)

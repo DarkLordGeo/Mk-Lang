@@ -111,13 +111,13 @@ func csvAsk(t *testing.T, in []byte, o csvOpts) (string, string) {
 	csvSrv.Lock()
 	defer csvSrv.Unlock()
 	if csvSrv.cmd == nil {
-		// Built outside t.TempDir, which ends with the test that made it,
-		// while the server serves every later input; TestMain removes it.
-		dir, err := packageTempDir("mkcsv")
-		if err != nil {
-			t.Fatal(err)
-		}
-		exe := csvBuildIn(t, dir, csvServe)
+		exe := fuzzCachedExe(t, "CSV", func(tb testing.TB) (string, string, string) {
+			dir, err := packageTempDir("mkcsv")
+			if err != nil {
+				tb.Fatal(err)
+			}
+			return csvBuildIn(t, dir, csvServe), "", ""
+		})
 		cmd := exec.Command(exe)
 		stdin, err := cmd.StdinPipe()
 		if err != nil {

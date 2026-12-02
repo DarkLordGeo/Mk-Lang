@@ -128,7 +128,7 @@ func TestBecome_ByvalChain(t *testing.T) {
 	for _, target := range targets {
 		for _, prof := range []types.Profile{types.Dev, types.Release} {
 			t.Run(target.Name+"/"+prof.String(), func(t *testing.T) {
-				s, err := NewSession(Config{Root: dir, Target: target, Profile: prof, Tools: tools, CacheDir: t.TempDir()})
+				s, err := NewSession(Config{Root: dir, Target: target, Profile: prof, Tools: tools})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -190,6 +190,7 @@ func TestBecome_ByvalAcrossPacks(t *testing.T) {
 // (System V's registers run out). A Pair that fits in registers is
 // accepted, though Win64 passes it in memory, and so is an 8-byte struct.
 func TestBecome_ByvalThroughFnValue(t *testing.T) {
+	t.Parallel()
 	const big = "struct T {\n    a: int\n    b: int\n    c: int\n}\n"
 	const pair = "struct T {\n    a: int\n    b: int\n}\n"
 	const word = "struct T {\n    a: i32\n    b: i32\n}\n"
@@ -212,7 +213,7 @@ func TestBecome_ByvalThroughFnValue(t *testing.T) {
 					"export Main(sys: &System): WriteError!void {\n    g := G(" + zeros + c.lit + ", 0)\n" +
 					"    try sys.Print(\"{g}\\n\", (g: g))\n}\n"
 				dir := writeTree(t, map[string]string{"pkg.mk": fixBecomeManifest, "src/main.mk": main})
-				s, err := NewSession(Config{Root: dir, Target: target, CacheDir: t.TempDir()})
+				s, err := NewSession(Config{Root: dir, Target: target})
 				if err != nil {
 					t.Fatal(err)
 				}

@@ -19,6 +19,7 @@ import (
 // rechecks the open file that uses it; the client is asked to watch .mk
 // files when it registers watchers dynamically.
 func TestLSPWatchedFiles(t *testing.T) {
+	t.Parallel()
 	dir, mainURI, utilURI := writeFixture(t)
 	c := start(t)
 	var res map[string]any
@@ -56,6 +57,7 @@ func TestLSPWatchedFiles(t *testing.T) {
 // TestLSPManifestEdit: an edit of pkg.mk in the editor is checked with the
 // package, its error shown, and its fix clears it.
 func TestLSPManifestEdit(t *testing.T) {
+	t.Parallel()
 	dir, mainURI, _ := writeFixture(t)
 	c := start(t)
 	c.init(true)
@@ -97,6 +99,7 @@ func TestLSPManifestEdit(t *testing.T) {
 // TestLSPSeveralRoots: two packages open at once each get their own
 // check; fixing one leaves the other's diagnostic standing.
 func TestLSPSeveralRoots(t *testing.T) {
+	t.Parallel()
 	_, aURI, _ := writeFixture(t)
 	_, bURI, _ := writeFixture(t)
 	c := start(t)

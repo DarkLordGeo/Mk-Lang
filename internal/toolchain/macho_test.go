@@ -15,6 +15,7 @@ import (
 )
 
 func TestFormatOfMacOS(t *testing.T) {
+	t.Parallel()
 	for _, tr := range []string{"arm64-apple-macosx11.0.0", "x86_64-apple-macosx11.0.0"} {
 		if f := FormatOf(tr); f != MachO {
 			t.Errorf("FormatOf(%s) = %v, want Mach-O", tr, f)
@@ -62,6 +63,7 @@ func TestMachOArgs(t *testing.T) {
 // TestMachOArgsRefused: a Mach-O job with no arch, no stub, or an ELF or
 // COFF option is a job error.
 func TestMachOArgsRefused(t *testing.T) {
+	t.Parallel()
 	d := t.TempDir()
 	base := LinkJob{Format: MachO, MachOArch: "x86_64", Output: filepath.Join(d, "a"), Objects: []string{filepath.Join(d, "a.o")},
 		Libs: []string{filepath.Join(d, "libSystem.tbd")}}
@@ -85,6 +87,7 @@ func TestMachOArgsRefused(t *testing.T) {
 // architectures and exports each name once, with Mach-O's '_', sorted,
 // plus dyld_stub_binder; the order of the input does not matter.
 func TestTBD(t *testing.T) {
+	t.Parallel()
 	a := TBD([]string{"write", "__error", "write", "mmap"})
 	b := TBD([]string{"mmap", "__error", "write"})
 	if a != b {

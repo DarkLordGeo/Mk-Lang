@@ -165,6 +165,7 @@ func spawnCase(e *testEnv) ([]*mir.Body, []types.ItemID) {
 // equals the lowering of fn(*Io, *u8, *u8): bool as a CallValue through
 // that type prints it.
 func TestSpawnThunkABI(t *testing.T) {
+	t.Parallel()
 	head := regexp.MustCompile(`(?m)^define internal (.*) @"?mk\.main\.Work\.go"?\(([^)]*)\)`)
 	for _, target := range types.Targets() {
 		t.Run(target.Name, func(t *testing.T) {
@@ -352,6 +353,7 @@ define void @"mk.std.task.Start"(ptr %sp) noreturn nounwind {
 // returns true; a fn value travels in slot 0; ScopeWith passes l.tasks, or
 // -1 for tasks < 1, and l.stack.
 func TestSpawnThunkRun(t *testing.T) {
+	t.Parallel()
 	for _, target := range runTargets {
 		for _, opt := range []string{"-O0", "-O2"} {
 			t.Run(target.Name+opt, func(t *testing.T) {

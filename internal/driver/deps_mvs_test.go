@@ -49,6 +49,7 @@ func mustSemver(t *testing.T, s string) semver {
 }
 
 func TestSum_MVSHighestVisited(t *testing.T) {
+	t.Parallel()
 	// Go's example shape: A needs B 1.2 and C 1.2; B 1.2 needs D 1.3; C 1.2
 	// needs D 1.4; D 1.4 needs E 1.1 (and E 1.2 is never named). D 2.x is
 	// another identity.
@@ -87,6 +88,7 @@ func TestSum_MVSHighestVisited(t *testing.T) {
 }
 
 func TestSum_MVSNoVersion(t *testing.T) {
+	t.Parallel()
 	var reads []string
 	_, _, err := selectVersions([]requirement{{Source: "x.io/b", Version: mustSemver(t, "9.0.0")}}, fakeVersions{}.read(&reads))
 	var me *mvsError
@@ -96,6 +98,7 @@ func TestSum_MVSNoVersion(t *testing.T) {
 }
 
 func TestSum_MVSCycleTerminates(t *testing.T) {
+	t.Parallel()
 	f := fakeVersions{"x.io/a@1.0.0": {"x.io/b@1.0.0"}, "x.io/b@1.0.0": {"x.io/a@1.0.0"}}
 	var reads []string
 	list, _, err := selectVersions([]requirement{{Source: "x.io/a", Version: mustSemver(t, "1.0.0")}}, f.read(&reads))
@@ -107,6 +110,7 @@ func TestSum_MVSCycleTerminates(t *testing.T) {
 // A server that names versions without end stops the walk with E0202
 // fetch, naming the limit.
 func TestSum_MVSVisitLimit(t *testing.T) {
+	t.Parallel()
 	n := 0
 	read := func(source string, v semver) (*Manifest, error) {
 		n++

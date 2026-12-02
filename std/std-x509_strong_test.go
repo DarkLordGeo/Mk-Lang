@@ -140,6 +140,7 @@ func x509Md2(msg []byte) []byte {
 }
 
 func TestX509_Md2Vectors(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct{ in, want string }{
 		{"", "8350e5a3e24c153df2275c9f80692773"},
 		{"a", "32ec01ec4a6dac72c0ab96fb34c0b5d1"},

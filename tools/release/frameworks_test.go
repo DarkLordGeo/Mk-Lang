@@ -38,6 +38,10 @@ import (
 // under the test's temporary directory. The server listens on a loopback port
 // the test picks.
 func TestFrameworksRow(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds mk and runs kit web app")
+	}
+	t.Parallel()
 	repo, err := filepath.Abs(filepath.Join("..", ".."))
 	if err != nil {
 		t.Fatal(err)
@@ -51,11 +55,24 @@ func TestFrameworksRow(t *testing.T) {
 	// The toolchain: bin/mk.
 	tc := filepath.Join(root, "tc")
 	mk := filepath.Join(tc, "bin", "mk"+exe)
-	build := exec.Command(goTool(t), "build", "-o", mk, "./cmd/mk")
-	build.Dir = repo
-	build.Env = append(os.Environ(), "CGO_ENABLED=0")
-	if b, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("go build ./cmd/mk: %v\n%s", err, b)
+	if ext := os.Getenv("MK_TEST_EXE"); ext != "" {
+		raw, err := os.ReadFile(ext)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Dir(mk), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(mk, raw, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		build := exec.Command(goTool(t), "build", "-o", mk, "./cmd/mk")
+		build.Dir = repo
+		build.Env = append(os.Environ(), "CGO_ENABLED=0")
+		if b, err := build.CombinedOutput(); err != nil {
+			t.Fatalf("go build ./cmd/mk: %v\n%s", err, b)
+		}
 	}
 
 	// The seed: kits/web at the tag v0.1.0 of the synthetic repository.

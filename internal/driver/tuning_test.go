@@ -317,6 +317,7 @@ func TestMultiBinColdEqualsNoCache(t *testing.T) {
 // there, a hard link to a stored object above all, is refused and never
 // written through.
 func TestStagedCopyNeverWritesThrough(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	victim, src, dst := filepath.Join(dir, "stored"), filepath.Join(dir, "src.o"), filepath.Join(dir, "p0000.o")
 	if err := os.WriteFile(victim, []byte("A"), 0o644); err != nil {

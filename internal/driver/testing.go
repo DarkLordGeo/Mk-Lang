@@ -153,6 +153,11 @@ func (s *Session) runTestChild(out *TestCase, tc testCase, argv, env []string, i
 		return
 	}
 	env = childEnv(env, via, TestingExpectEnv+"="+opt.expectToken)
+	if opt.EnvForTest != nil {
+		if extra := opt.EnvForTest(tc.module, tc.name); len(extra) > 0 {
+			env = childEnv(env, via, extra...)
+		}
+	}
 	workDir := ""
 	if s.cfg.Target.OS == types.OSWindows && s.cfg.StdTests != "" {
 		if f := s.w.sm.File(s.w.items.Get(tc.item).Span.File); f != nil && slices.Contains(stdUnixScratchFiles, f.Path) {

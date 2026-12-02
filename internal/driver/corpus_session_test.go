@@ -24,6 +24,7 @@ func m1Std(t testing.TB) string {
 }
 
 func TestThroughLoweredByStd(t *testing.T) {
+	t.Parallel()
 	// A std with no std.core (an empty std): units are judged through parse.
 	c, err := NewCorpusSession(Config{StdDir: m1Std(t)})
 	if err != nil {
@@ -113,6 +114,7 @@ func codesOf(r diag.Report) []string {
 const sharedPrelude = "export struct Point {\n    x: int\n}\n"
 
 func TestCheckBlockSharesStd(t *testing.T) {
+	t.Parallel()
 	c, err := NewCorpusSession(Config{StdDir: fakeStd(t)})
 	if err != nil {
 		t.Fatal(err)
@@ -153,6 +155,7 @@ func TestCheckBlockSharesStd(t *testing.T) {
 }
 
 func TestCheckUnitPaths(t *testing.T) {
+	t.Parallel()
 	c, err := NewCorpusSession(Config{StdDir: fakeStd(t)})
 	if err != nil {
 		t.Fatal(err)
@@ -174,6 +177,7 @@ func TestCheckUnitPaths(t *testing.T) {
 }
 
 func TestCheckUnitDirectoryUnit(t *testing.T) {
+	t.Parallel()
 	// A conformance directory unit: modules named relative to the unit root,
 	// keyed under the unit's name; tests/conformance/codes/E0205.
 	c, _ := NewCorpusSession(Config{StdDir: fakeStd(t)})
@@ -198,6 +202,7 @@ func TestCheckUnitDirectoryUnit(t *testing.T) {
 }
 
 func TestCheckUnitParseOnlyAndPending(t *testing.T) {
+	t.Parallel()
 	// With an empty std, a names-phase unit reports nothing past parse.
 	c, _ := NewCorpusSession(Config{StdDir: m1Std(t)})
 	o := c.CheckUnit(UnitInput{Name: "doc/reference.md#17", Prelude: "prelude.mk",
@@ -216,6 +221,7 @@ func TestCheckUnitParseOnlyAndPending(t *testing.T) {
 // missing prelude names and layer 0 to 2 module paths; a unit's Skipped is
 // empty, because no stage past Available() is entered.
 func TestStdStateMissing(t *testing.T) {
+	t.Parallel()
 	// The empty std forms no module: every prelude name (Path too, which is
 	// not reserved) and every layer 0 to 2 module is missing.
 	c, err := NewCorpusSession(Config{StdDir: m1Std(t)})

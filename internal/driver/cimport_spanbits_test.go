@@ -142,7 +142,7 @@ func TestCImport_SpanBitfieldsLinux(t *testing.T) {
 	files["src/a.mk"] = "import c.u\n\nexport F(z: mut u.Z, s: mut u.S, n: mut u.N) {\n    z.SetW(z.W() + 1)\n    s.SetS(s.S() - 1)\n" +
 		"    n.SetE(n.E())\n    n.SetF(n.F())\n}\n"
 	dir := writeTree(t, files)
-	cfg := Config{Root: dir, Target: types.X86_64Linux, Tools: tools, CacheDir: t.TempDir()}
+	cfg := Config{Root: dir, Target: types.X86_64Linux, Tools: tools}
 	cfg.TestHooks.CImportWhole = true
 	s, err := NewSession(cfg)
 	if err != nil {

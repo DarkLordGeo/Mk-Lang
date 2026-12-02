@@ -107,6 +107,7 @@ var piEdge = []struct {
 // inliner on as off and as with the range pass off, inlines as many calls
 // as it says, and every pcEdge and pvEdge program agrees with it on.
 func TestPI_Agrees(t *testing.T) {
+	t.Parallel()
 	for _, e := range piEdge {
 		off := pcEval(t, e.src, nil)
 		none := pcEval(t, e.src, func(c *Config) { c.NoRanges = true })
@@ -134,6 +135,7 @@ func TestPI_Agrees(t *testing.T) {
 
 // TestPI_Proves: inlined, the leaf's checks see the arguments' ranges.
 func TestPI_Proves(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct{ name, key, want string }{
 		// A's four adds are proved in H, its * stays checked.
 		{"inl-sum", "H", "mul=1"},
@@ -160,6 +162,7 @@ func TestPI_Proves(t *testing.T) {
 // outcome, and the range mutant of rule 4's product (mutMulTrapHalf) is
 // caught through a splice too (inl-mul).
 func TestPI_MutantsCaught(t *testing.T) {
+	t.Parallel()
 	right := map[string]string{}
 	for _, e := range piEdge {
 		right[e.name] = pcEval(t, e.src, nil)
@@ -256,6 +259,7 @@ func piAgrees(t testing.TB, src string) (built bool, inlined int, diff string) {
 // TestPI_InlineAgrees runs 300 generated programs with the inliner on and
 // off: they must agree, and most must inline their call.
 func TestPI_InlineAgrees(t *testing.T) {
+	t.Parallel()
 	built, inlined, panics := 0, 0, 0
 	for i, data := range pcNestSeeds(300) {
 		src := genInlineProg(append(data, byte(i)))
@@ -297,25 +301,26 @@ func FuzzInlineAgrees(f *testing.F) {
 // is read, never updated blindly.
 var piKernelWant = map[string]string{
 	"binarytrees/mk":  "inlined 0 | off add=9 sub=0 mul=0 nowrap=6 casts=0 bounds=4/4 | on add=9 sub=0 mul=0 nowrap=6 casts=0 bounds=4/4",
-	"fannkuch/mk":     "inlined 0 | off add=4 sub=3 mul=1 nowrap=5 casts=0 bounds=5/17 | on add=4 sub=3 mul=1 nowrap=5 casts=0 bounds=5/17",
+	"fannkuch/mk":     "inlined 0 | off add=4 sub=2 mul=1 nowrap=6 casts=0 bounds=5/17 | on add=4 sub=2 mul=1 nowrap=6 casts=0 bounds=5/17",
 	"fasta/mk":        "inlined 0 | off add=8 sub=0 mul=5 nowrap=10 casts=0 bounds=9/12 | on add=8 sub=0 mul=5 nowrap=10 casts=0 bounds=9/12",
-	"fmtints/mk":      "inlined 0 | off add=2 sub=0 mul=1 nowrap=6 casts=1 bounds=6/11 | on add=2 sub=0 mul=1 nowrap=6 casts=1 bounds=6/11",
+	"fmtints/mk":      "inlined 0 | off add=2 sub=0 mul=0 nowrap=7 casts=1 bounds=6/11 | on add=2 sub=0 mul=0 nowrap=7 casts=1 bounds=6/11",
 	"intsum/mk":       "inlined 0 | off add=1 sub=0 mul=0 nowrap=1 casts=1 bounds=4/6 | on add=1 sub=0 mul=0 nowrap=1 casts=1 bounds=4/6",
 	"intsum/mkwrap":   "inlined 0 | off add=0 sub=0 mul=0 nowrap=0 casts=1 bounds=4/6 | on add=0 sub=0 mul=0 nowrap=0 casts=1 bounds=4/6",
 	"jsonscan/mk":     "inlined 0 | off add=1 sub=1 mul=0 nowrap=11 casts=0 bounds=2/10 | on add=1 sub=1 mul=0 nowrap=11 casts=0 bounds=2/10",
-	"knucleotide/mk":  "inlined 0 | off add=9 sub=8 mul=5 nowrap=0 casts=5 bounds=12/19 | on add=9 sub=8 mul=5 nowrap=0 casts=5 bounds=12/19",
+	"knucleotide/mk":  "inlined 0 | off add=9 sub=7 mul=5 nowrap=1 casts=5 bounds=12/19 | on add=9 sub=7 mul=5 nowrap=1 casts=5 bounds=12/19",
 	"mandelbrot/mk":   "inlined 0 | off add=4 sub=3 mul=8 nowrap=1 casts=0 bounds=1/1 | on add=4 sub=3 mul=8 nowrap=1 casts=0 bounds=1/1",
 	"matmul/mk":       "inlined 0 | off add=6 sub=0 mul=11 nowrap=0 casts=2 bounds=10/10 | on add=6 sub=0 mul=11 nowrap=0 casts=2 bounds=10/10",
 	"nbody/mk":        "inlined 0 | off add=13 sub=10 mul=29 nowrap=2 casts=1 bounds=6/49 | on add=13 sub=10 mul=29 nowrap=2 casts=1 bounds=6/49",
-	"sieve/mk":        "inlined 0 | off add=4 sub=0 mul=1 nowrap=2 casts=0 bounds=2/5 | on add=4 sub=0 mul=1 nowrap=2 casts=0 bounds=2/5",
-	"sieve/mkwrap":    "inlined 0 | off add=3 sub=0 mul=1 nowrap=0 casts=0 bounds=2/5 | on add=3 sub=0 mul=1 nowrap=0 casts=0 bounds=2/5",
-	"sortints/mk":     "inlined 0 | off add=30 sub=22 mul=2 nowrap=50 casts=2 bounds=42/102 | on add=30 sub=22 mul=2 nowrap=50 casts=2 bounds=42/102",
+	"sieve/mk":        "inlined 0 | off add=2 sub=0 mul=1 nowrap=4 casts=0 bounds=2/5 | on add=2 sub=0 mul=1 nowrap=4 casts=0 bounds=2/5",
+	"sieve/mkwrap":    "inlined 0 | off add=1 sub=0 mul=1 nowrap=2 casts=0 bounds=2/5 | on add=1 sub=0 mul=1 nowrap=2 casts=0 bounds=2/5",
+	"sortints/mk":     "inlined 0 | off add=30 sub=21 mul=2 nowrap=51 casts=2 bounds=42/102 | on add=30 sub=21 mul=2 nowrap=51 casts=2 bounds=42/102",
 	"spectralnorm/mk": "inlined 2 | off add=9 sub=0 mul=6 nowrap=0 casts=1 bounds=3/10 | on add=9 sub=0 mul=8 nowrap=10 casts=1 bounds=3/10",
 }
 
 // TestPI_BenchKernels inlines every bench kernel's bodies (validating each,
 // piInline) and pins the inlined calls and the checks left.
 func TestPI_BenchKernels(t *testing.T) {
+	t.Parallel()
 	var got []string
 	for _, f := range pcKernels(t) {
 		src, name := readKernel(t, f), kernelName(f)

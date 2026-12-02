@@ -30,6 +30,7 @@ import (
 // key and its name in the link key, so the two never share a pack or link
 // entry; its number and name are its own.
 func TestCheckedJobsAreRelease(t *testing.T) {
+	t.Parallel()
 	if types.Checked != 3 || types.Checked.String() != "checked" {
 		t.Fatalf("Checked is %d %q, want 3 checked (appended)", uint64(types.Checked), types.Checked)
 	}
@@ -189,6 +190,7 @@ func mkh144Main(t *testing.T, path string) string {
 // calls Sum. The planted Assert's PanicAt is in checked's Main and absent
 // from release's.
 func TestCheckedOptimizesHotLoop(t *testing.T) {
+	t.Parallel()
 	cache := t.TempDir()
 	lt := types.X86_64Linux
 	rel := mkh144Main(t, mkh144Build(t, mkh144Loop, lt, types.Release, cache, "loop-release"))

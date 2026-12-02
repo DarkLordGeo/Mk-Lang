@@ -80,7 +80,7 @@ func TestReleaseProtocol(t *testing.T) {
 	if err := os.WriteFile(file, []byte(releaseSrc), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	cfg := Config{Root: file, StdDir: std, CacheDir: t.TempDir()}
+	cfg := Config{Root: file, StdDir: std}
 	s, err := NewSession(cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -139,7 +139,7 @@ func TestReleaseLeavesUnprovable(t *testing.T) {
 	if err := os.WriteFile(file, []byte(src), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	cfg := Config{Root: file, StdDir: std, CacheDir: t.TempDir()}
+	cfg := Config{Root: file, StdDir: std}
 	s, err := NewSession(cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -199,7 +199,7 @@ func TestReleaseNeverTradesErrors(t *testing.T) {
 			if err := os.WriteFile(file, []byte(src), 0o644); err != nil {
 				t.Fatal(err)
 			}
-			s, err := NewSession(Config{Root: file, StdDir: std, CacheDir: t.TempDir()})
+			s, err := NewSession(Config{Root: file, StdDir: std})
 			if err != nil {
 				t.Fatal(err)
 			}

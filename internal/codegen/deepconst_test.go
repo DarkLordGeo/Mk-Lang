@@ -21,6 +21,7 @@ import (
 // a few frames per node and overflowed (a 2,000,000-node value died in
 // constGlobal once mono and borrow walked on explicit stacks).
 func TestDeepConstEmits(t *testing.T) {
+	t.Parallel()
 	const n = 200_000
 	e := newTestEnv()
 	arr := e.tt.Array(types.ConstArg{Kind: types.CAValue, Value: e.intConst(types.Int, 16)}, types.U8)

@@ -99,6 +99,7 @@ func otherLane(key, s string) bool {
 
 // TestEveryUnitLowers is FuzzLower's property on its seeds.
 func TestEveryUnitLowers(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("the seeds take a few seconds")
 	}
@@ -219,6 +220,7 @@ func TestFuzzBoundNeedsTiming(t *testing.T) {
 // by the file: about 1.09 MB allocated per 6-statement body of a
 // 2,000-function file.
 func TestSideTablesSizedByBody(t *testing.T) {
+	t.Parallel()
 	var sb strings.Builder
 	for i := 0; i < 200; i++ {
 		sb.WriteString("F" + itoa(i) + "(a: int, b: int): int {\n\tv := a + b\n\treturn v\n}\n")

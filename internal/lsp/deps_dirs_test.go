@@ -29,6 +29,7 @@ func writeLSPTree(t *testing.T, ws string, files map[string]string) {
 }
 
 func TestLSPCollectionDefinitionOpensRealFile(t *testing.T) {
+	t.Parallel()
 	ws := t.TempDir()
 	const a = "import units\n\nexport A(): int {\n    return units.One()\n}\n"
 	writeLSPTree(t, ws, map[string]string{
@@ -61,6 +62,7 @@ func TestLSPCollectionDefinitionOpensRealFile(t *testing.T) {
 }
 
 func TestLSPOwnKitFolderKeepsItsDiagnostics(t *testing.T) {
+	t.Parallel()
 	ws := t.TempDir()
 	const bad = "export Bad(): int {\n    return nope\n}\n"
 	writeLSPTree(t, ws, map[string]string{

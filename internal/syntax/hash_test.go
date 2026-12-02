@@ -120,6 +120,7 @@ func fragment(t *testing.T, text string, kind FragmentKind) (*ast.File, []ast.No
 }
 
 func TestParseFragment_Stmts(t *testing.T) {
+	t.Parallel()
 	_, nodes, ds := fragment(t, "x := 1\ny := x\n", FragStmts)
 	if len(ds) != 0 || len(nodes) != 2 {
 		t.Errorf("%d nodes, %v", len(nodes), ds)
@@ -127,6 +128,7 @@ func TestParseFragment_Stmts(t *testing.T) {
 }
 
 func TestParseFragment_Items(t *testing.T) {
+	t.Parallel()
 	_, nodes, ds := fragment(t, "F() {\n}\nstruct S { }\n", FragItems)
 	if len(ds) != 0 || len(nodes) != 2 {
 		t.Errorf("%d nodes, %v", len(nodes), ds)
@@ -134,6 +136,7 @@ func TestParseFragment_Items(t *testing.T) {
 }
 
 func TestParseFragment_Type(t *testing.T) {
+	t.Parallel()
 	_, nodes, ds := fragment(t, "?[]u8", FragType)
 	if len(ds) != 0 || len(nodes) != 1 {
 		t.Fatalf("%d nodes, %v", len(nodes), ds)
@@ -147,6 +150,7 @@ func TestParseFragment_Type(t *testing.T) {
 }
 
 func TestParseFragment_Expr(t *testing.T) {
+	t.Parallel()
 	_, nodes, ds := fragment(t, "a + b", FragExpr)
 	if len(ds) != 0 || len(nodes) != 1 {
 		t.Fatalf("%d nodes, %v", len(nodes), ds)
@@ -157,6 +161,7 @@ func TestParseFragment_Expr(t *testing.T) {
 }
 
 func TestParseFragment_GenRejected(t *testing.T) {
+	t.Parallel()
 	_, _, ds := fragment(t, "gen derive.Eq(T)\n", FragItems)
 	if len(ds) != 1 || ds[0] != "E0101 generated output holds no gen" {
 		t.Errorf("%v", ds)
@@ -164,6 +169,7 @@ func TestParseFragment_GenRejected(t *testing.T) {
 }
 
 func TestParseFragment_StrayBrace(t *testing.T) {
+	t.Parallel()
 	_, _, ds := fragment(t, "x := 1 }\n", FragStmts)
 	if len(ds) != 1 || ds[0] != "E0101 unmatched `}`" {
 		t.Errorf("%v", ds)

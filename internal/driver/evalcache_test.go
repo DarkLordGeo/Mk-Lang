@@ -29,6 +29,7 @@ func d07Pkg(b, f string) map[string]string {
 // E0203 that lists T's members. Adding the method T.Bar in b makes the
 // warm --json list Bar, as a cold check does.
 func TestReadMembersForE0203(t *testing.T) {
+	t.Parallel()
 	b := "export struct T {\n    export a: u32\n}\n\nexport T.Get(&self): u32 {\n    return self.a\n}\n"
 	f := "export F(t: &b.T): u32 {\n    return t.Frob()\n}\n"
 	warm, cold := warmAfter(t, d07Pkg(b, f), "b/b.mk", func(s string) string {
@@ -50,6 +51,7 @@ func TestReadMembersForE0203(t *testing.T) {
 // makes the construction an error, warm as cold, and a.Other, which reads
 // nothing of T, is not rechecked.
 func TestPrivateFieldBlocksForeignConstruction(t *testing.T) {
+	t.Parallel()
 	b := "export struct T {\n    export a: u64\n    export b: u8\n}\n"
 	f := "export F(): u64 {\n    t := b.T(a: 1, b: 2)\n    return t.a\n}\n"
 	warm, cold := warmAfter(t, d07Pkg(b, f), "b/b.mk", replace("    export b: u8\n", "    export b: u8\n    c: u8\n"))
@@ -70,6 +72,7 @@ func TestPrivateFieldBlocksForeignConstruction(t *testing.T) {
 // "return a / 0" to "return 0 + a / 0" moves the trace's tokens; the warm
 // --json equals a cold check's.
 func TestEvalTraceRebasesOrStale(t *testing.T) {
+	t.Parallel()
 	files := map[string]string{
 		"pkg.mk": manifest(nil),
 		"g/g.mk": "export Helper(): int {\n    a := 1\n    return a / 0\n}\n",

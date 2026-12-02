@@ -15,6 +15,7 @@ import (
 )
 
 func TestNutshellTriples(t *testing.T) {
+	t.Parallel()
 	for _, tr := range []string{"x86_64-unknown-nutshell-elf", "aarch64-unknown-nutshell-elf"} {
 		if !IsNutshellTriple(tr) || FormatOf(tr) != ELF {
 			t.Errorf("%s: IsNutshellTriple %v, FormatOf %v; want true, ELF", tr, IsNutshellTriple(tr), FormatOf(tr))
@@ -37,6 +38,7 @@ func TestNutshellTriples(t *testing.T) {
 }
 
 func TestNutshellLinkLine(t *testing.T) {
+	t.Parallel()
 	out, o1 := absPath(t, "a"), absPath(t, "1.o")
 	got, err := linkArgs(LinkJob{Format: ELF, Output: out, Objects: []string{o1}, Nutshell: true})
 	want := []string{"-static", "-nostdlib", "-e", "_start", "--build-id=none", "-z", "noexecstack",

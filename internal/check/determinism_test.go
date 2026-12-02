@@ -136,6 +136,7 @@ func TestDeterministicDiagnostics(t *testing.T) {
 // TestReadSets: a body's reads name signatures, shapes, fields, impls and
 // negative reads, and never another body.
 func TestReadSets(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, true)
 	w.add("lib", opt{}, "export struct Q {\n\texport n: int\n}\n\nexport Make(): Q {\n\treturn Q(n: 1)\n}\n\nexport interface Shape {\n\tArea(&self): f64\n}\n\nimpl Shape for Q {\n\tArea(&self): f64 {\n\t\treturn 1.0\n\t}\n}\n")
 	b := w.add("m", opt{}, "import lib\n\nArea[T: lib.Shape](x: &T): f64 {\n\treturn x.Area()\n}\n\nF(): int {\n\tq := lib.Make()\n\ta := Area(&q)\n\treturn q.n + q.Missing\n}\n")
@@ -189,6 +190,7 @@ func TestReadSets(t *testing.T) {
 }
 
 func TestPhase_E0204MemberIsTypes(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, true)
 	w.add("lib", opt{}, "export struct P {\n\tsecret: int\n\texport Name: int\n}\n\nexport Make(): P {\n\treturn P(secret: 1, Name: 2)\n}\n")
 	b := checkBody(t, w, "E0204@4:11 E0207@8:11 E0303@12:10",
@@ -203,6 +205,7 @@ func TestPhase_E0204MemberIsTypes(t *testing.T) {
 // TestNoDuplicateEmitters: each package runs on its input with no
 // phase barrier; every site gets exactly one diagnostic, from its owner.
 func TestNoDuplicateEmitters(t *testing.T) {
+	t.Parallel()
 	t.Run("resolve and check", func(t *testing.T) {
 		w := newWorld(t, true)
 		b := w.add("m", opt{}, "str.Shout(self): str {\n\treturn self\n}\n\ntest \"x\" {\n}\n\ntest \"x\" {\n}\n\nenum S {\n\tLen\n}\n\nS.Len(&self): int {\n\treturn 1\n}\n")

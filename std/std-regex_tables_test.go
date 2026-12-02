@@ -626,6 +626,7 @@ func TestSTDREGEX_UcdAgainstGo(t *testing.T) {
 // and literals is one where the UCD tables and Go's disagree, so Go's
 // regexp stays an exact model for them.
 func TestSTDREGEX_CorpusOffDiff(t *testing.T) {
+	t.Parallel()
 	var all []string
 	all = append(all, rxInputAlphabet...)
 	all = append(all, rxEdgeIns...)

@@ -10,7 +10,6 @@
 package driver
 
 import (
-	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -35,54 +34,37 @@ func TestStdRuntimeTests(t *testing.T) {
 	if h := HostTarget(); h.Name != targets[0].Name && h.Name != targets[1].Name {
 		targets = append(targets, h) // the host's own target, run natively
 	}
+	envFor := func(_, name string) []string {
+		if m := stdEnvTag.FindStringSubmatch(name); m != nil {
+			return strings.Fields(m[1])
+		}
+		return nil
+	}
 	for _, target := range targets {
 		t.Run(target.Name, func(t *testing.T) {
 			prefix := runner(t, target)
-			cache := t.TempDir()
+			viaRunner := len(prefix) > 0
 			for _, mod := range []string{"std.rt", "std.task"} {
-				rep := mkTest(t, Config{StdTests: mod, Target: target, CacheDir: cache}, TestOptions{})
-				if len(rep.Tests) == 0 {
-					t.Errorf("%s: no test blocks", mod)
-				}
-				for _, tc := range rep.Tests {
-					if tc.Module != mod {
-						t.Errorf("--std=%s ran %s %q", mod, tc.Module, tc.Name)
+				t.Run(mod, func(t *testing.T) {
+					if !viaRunner {
+						t.Parallel()
 					}
-					m := stdEnvTag.FindStringSubmatch(tc.Name)
-					timed := stdTimingBlock(tc.Name) && !timingRun()
-					if m == nil {
+					rep := mkTest(t, Config{StdTests: mod, Target: target}, TestOptions{EnvForTest: envFor})
+					if len(rep.Tests) == 0 {
+						t.Errorf("%s: no test blocks", mod)
+					}
+					for _, tc := range rep.Tests {
+						if tc.Module != mod {
+							t.Errorf("--std=%s ran %s %q", mod, tc.Module, tc.Name)
+						}
+						timed := stdTimingBlock(tc.Name) && !timingRun()
 						if timed {
 							t.Logf("%s %q: %s, status %d (not judged, %s: its verdict depends on wall-clock time)", tc.Module, tc.Name, tc.Result, tc.Status, timingOff)
 							continue
 						}
-						judgeStdTest(t, tc, len(prefix) > 0)
-						continue
+						judgeStdTest(t, tc, viaRunner)
 					}
-					// Run it again, alone, with its environment.
-					t.Run(tc.Name, func(t *testing.T) {
-						if timed {
-							t.Skip(timingOff + " (the block's verdict depends on wall-clock time)")
-						}
-						var keys []string
-						for _, kv := range strings.Fields(m[1]) {
-							k, v, _ := strings.Cut(kv, "=")
-							t.Setenv(k, v)
-							keys = append(keys, k)
-						}
-						if len(prefix) > 0 {
-							wslenv := strings.Join(keys, ":")
-							if old := os.Getenv("WSLENV"); old != "" {
-								wslenv = old + ":" + wslenv
-							}
-							t.Setenv("WSLENV", wslenv)
-						}
-						one := mkTest(t, Config{StdTests: mod, Target: target, CacheDir: cache}, TestOptions{Run: tc.Name})
-						if len(one.Tests) != 1 {
-							t.Fatalf("-run %q selected %d tests", tc.Name, len(one.Tests))
-						}
-						judgeStdTest(t, one.Tests[0], len(prefix) > 0)
-					})
-				}
+				})
 			}
 		})
 	}

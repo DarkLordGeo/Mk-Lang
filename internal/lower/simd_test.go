@@ -26,6 +26,7 @@ import (
 // the instance's arguments, Validate on; no RvBinary or RvUnary is left on
 // a vector.
 func TestOperatorIsIntrinsicCall(t *testing.T) {
+	t.Parallel()
 	vec, err := os.ReadFile("../check/testdata/simd/vec.mk")
 	if err != nil {
 		t.Fatal(err)
@@ -63,6 +64,7 @@ Floats(f: simd.Vec[f64, 2]): simd.Vec[f64, 2] {
 // x = Vec:AddWrap[T, N](copy x, w), and a shift's amount type is the third
 // generic argument.
 func TestCompoundAssignIsIntrinsicCall(t *testing.T) {
+	t.Parallel()
 	vec, err := os.ReadFile("../check/testdata/simd/vec.mk")
 	if err != nil {
 		t.Fatal(err)
@@ -92,6 +94,7 @@ Acc(a: simd.Vec[u8, 16], k: u8): simd.Vec[u8, 16] {
 // is the constant check folded, not a call; of a type parameter it stays a
 // call of the intrinsic, answered per instance.
 func TestLanesLowersToConstant(t *testing.T) {
+	t.Parallel()
 	vec, err := os.ReadFile("../check/testdata/simd/vec.mk")
 	if err != nil {
 		t.Fatal(err)

@@ -63,6 +63,7 @@ func evalH(t *testing.T, src string) (int64, *types.EvalError) {
 }
 
 func TestEvalHalves(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name, src string
 		want      int64
@@ -401,6 +402,7 @@ H(): int {
 }
 
 func TestEvalHalvesPanics(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name, src string
 		want      types.PanicCode

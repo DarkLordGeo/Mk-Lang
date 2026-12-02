@@ -19,6 +19,7 @@ import (
 const pointSrc = "struct Point {\n\tx: int\n\ty: int\n}\n\n"
 
 func TestE0304_ArgumentCount(t *testing.T) {
+	t.Parallel()
 	runBodyCases(t, []bodyCase{
 		{"accepts", "Add(a: int, b: int): int {\n\treturn a + b\n}\n\nF(): int {\n\treturn Add(1, Add(2, 3))\n}\n", ""},
 		{"too few", "Add(a: int, b: int): int {\n\treturn a + b\n}\n\nF(): int {\n\treturn Add(1)\n}\n", "E0304@6:9"},
@@ -30,6 +31,7 @@ func TestE0304_ArgumentCount(t *testing.T) {
 }
 
 func TestE0305_FieldNames(t *testing.T) {
+	t.Parallel()
 	runBodyCases(t, []bodyCase{
 		{"accepts", pointSrc + "F(): Point {\n\treturn Point(y: 2, x: 1)\n}\n", ""},
 		{"Short", pointSrc + "Short(): Point {\n\treturn Point(x: 1)\n}\n", "E0305@7:9"},
@@ -53,6 +55,7 @@ func TestE0305_FieldNames(t *testing.T) {
 }
 
 func TestNamedArguments(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, true)
 	b := checkBody(t, w, "E0305@6:11", "F(x: int, y: int): int {\n\treturn x + y\n}\n\nG(): int {\n\treturn F(x: 1, y: 2)\n}\n")
 	d := b.bodyDiags(t)[0]
@@ -67,6 +70,7 @@ func TestNamedArguments(t *testing.T) {
 }
 
 func TestE0711_CannotInfer(t *testing.T) {
+	t.Parallel()
 	const parse = "Parse[T](s: str): T {\n\treturn Parse(s)\n}\n\n"
 	runBodyCases(t, []bodyCase{
 		{"unbound", parse + "F() {\n\tx := Parse(\"1\")\n}\n", "E0711@6:7"},
@@ -84,6 +88,7 @@ func TestE0711_CannotInfer(t *testing.T) {
 }
 
 func TestE0701_CallSite(t *testing.T) {
+	t.Parallel()
 	runBodyCases(t, []bodyCase{
 		{"Bad", "struct Circle {\n\tr: f64\n}\n\ninterface Shape {\n\tArea(&self): f64\n}\n\nMeasure[T: Shape](x: &T): f64 {\n\treturn x.Area()\n}\n\nBad(c: &Circle): f64 {\n\treturn Measure(c)\n}\n", "E0701@14:9"},
 		{"Plain", "Dup[T: Plain](x: T): T {\n\treturn x\n}\n\nF(c: Cell[int]) {\n\td := Dup(c)\n}\n", "E0701@6:7"},
@@ -93,6 +98,7 @@ func TestE0701_CallSite(t *testing.T) {
 const shapeIface = "interface Shape {\n\tArea(&self): f64\n}\n\nstruct Square {\n\tside: f64\n}\n\nstruct Circle {\n\tr: f64\n}\n\nimpl Shape for Square {\n\tArea(&self): f64 {\n\t\treturn self.side * self.side\n\t}\n}\n\n"
 
 func TestE0702_NoImpl(t *testing.T) {
+	t.Parallel()
 	runBodyCases(t, []bodyCase{
 		{"Larger", shapeIface + "Larger[T: Shape](a: &T, b: &T): bool {\n\treturn a.Area() > b.Area()\n}\n\nF(s: Square): f64 {\n\treturn s.Area()\n}\n", ""},
 		{"no impl", shapeIface + "F(c: Circle): f64 {\n\treturn c.Area()\n}\n", "E0702@20:11"},
@@ -100,6 +106,7 @@ func TestE0702_NoImpl(t *testing.T) {
 }
 
 func TestE0703_NeedsBound(t *testing.T) {
+	t.Parallel()
 	runBodyCases(t, []bodyCase{
 		{"Biggest", "Biggest[T](a: &T, b: &T): bool {\n\treturn *a > *b\n}\n", "E0703@2:9"},
 		{"method of an unbounded parameter", shapeIface + "M[T](a: &T): f64 {\n\treturn a.Area()\n}\n", "E0703@20:11"},
@@ -122,6 +129,7 @@ func TestE0703_NeedsBound(t *testing.T) {
 }
 
 func TestE0203_E0207_Members(t *testing.T) {
+	t.Parallel()
 	runBodyCases(t, []bodyCase{
 		{"unknown", pointSrc + "F(p: Point): int {\n\treturn p.z\n}\n", "E0203@7:11"},
 		{"recase", pointSrc + "F(p: Point): int {\n\treturn p.X\n}\n", "E0207@7:11"},
@@ -177,6 +185,7 @@ func TestE0203_E0207_Members(t *testing.T) {
 }
 
 func TestE0204_PrivateField(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, true)
 	w.add("geo", opt{}, "export struct P {\n\texport x: int\n\ty: int\n}\n\nexport struct Q {\n\texport a: int\n}\n")
 	b := w.add("m", opt{}, "import geo\n\nF(p: &geo.P): int {\n\treturn p.x + p.y\n}\n\nG(): geo.P {\n\treturn geo.P(x: 1, y: 2)\n}\n\nH(): geo.Q {\n\treturn geo.Q(a: 1)\n}\n")
@@ -192,6 +201,7 @@ func TestE0204_PrivateField(t *testing.T) {
 }
 
 func TestReceiverAdjust(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, true)
 	b := checkBody(t, w, "", pointSrc+`Point.Get(&self): int {
 	return self.x
@@ -249,6 +259,7 @@ F(var p: Point, r: &Point, q: mut Point): int {
 }
 
 func TestConstructionAndLiterals(t *testing.T) {
+	t.Parallel()
 	runBodyCases(t, []bodyCase{
 		{"generic construction", "struct Stack2[T] {\n\titems: []T\n}\n\nF(xs: []u8): Stack2[u8] {\n\treturn Stack2(items: xs)\n}\n\nG(xs: []u8): Stack2[u8] {\n\treturn Stack2[u8](items: xs)\n}\n", ""},
 		{"generic method", "struct Stack2[T] {\n\titems: []T\n}\n\nStack2[T].First(&self): &T {\n\treturn &self.items[0]\n}\n\nF(s: &Stack2[u8]): u8 {\n\treturn *s.First()\n}\n", ""},
@@ -302,6 +313,7 @@ func TestUseSiteAmbiguous(t *testing.T) {
 }
 
 func TestCallRecordsGeneric(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, true)
 	b := checkBody(t, w, "", "Id[T](x: T): T {\n\treturn x\n}\n\nF(): i32 {\n\tx: i32 = 3\n\treturn Id(x)\n}\n")
 	body := w.c.Check(b.m, b.item("F"))
@@ -320,6 +332,7 @@ func TestCallRecordsGeneric(t *testing.T) {
 // adapts like a literal in any other expected position
 // (`var Counter: Cell[i32] = Cell.New(0)`).
 func TestLateLiteralArgs(t *testing.T) {
+	t.Parallel()
 	const src = "Max[T](a: T, b: T): T {\n\treturn a\n}\n\nstruct Pair[T] {\n\ta: T\n\tb: T\n}\n\nWrap[T](x: ?T): ?T {\n\treturn x\n}\n\n"
 	runBodyCases(t, []bodyCase{
 		{"Max literals adapt", src + "F() {\n\tx: u8 = Max(1, 2)\n}\n", ""},
@@ -337,6 +350,7 @@ func TestLateLiteralArgs(t *testing.T) {
 // field's name, by value and by reference, as a destructure would be.
 // Exported fields only are clean.
 func TestE0204_PrivateFieldInPattern(t *testing.T) {
+	t.Parallel()
 	const lib = "export struct P {\n\tsecret: int\n\texport Name: int\n}\n"
 	cases := []struct{ name, src, want string }{
 		{"by value", "F(p: lib.P): int {\n\tmatch p {\n\t\tlib.P(secret) {\n\t\t\treturn secret\n\t\t}\n\t}\n}\n", "E0204@5:9"},

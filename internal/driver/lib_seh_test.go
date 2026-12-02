@@ -80,9 +80,11 @@ func TestHostOverflowPassedOn(t *testing.T) {
 	if runtime.GOOS != "windows" {
 		t.Skip("SKIP: a Windows host runs the Windows leg")
 	}
+	t.Parallel()
 	tools := needTools(t)
 	for _, prof := range []types.Profile{types.Dev, types.Release} {
 		t.Run(prof.String(), func(t *testing.T) {
+			t.Parallel()
 			imp := t.TempDir()
 			k32 := filepath.Join(imp, "k32.lib")
 			if err := tools.ImportLib(context.Background(), "kernel32.dll", []string{"CreateThread", "ExitProcess", "GetCommandLineW",
@@ -188,7 +190,7 @@ func TestFnValueNamesThunk(t *testing.T) {
 	tools := needTools(t)
 	for _, prof := range []types.Profile{types.Dev, types.Release} {
 		t.Run(prof.String(), func(t *testing.T) {
-			s, err := NewSession(Config{Root: writeTree(t, fvFiles), Profile: prof, Tools: tools, CacheDir: t.TempDir()})
+			s, err := NewSession(Config{Root: writeTree(t, fvFiles), Profile: prof, Tools: tools})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -269,6 +271,7 @@ func TestRefusedStopKeepsCalls(t *testing.T) {
 // entry for x86_64-linux (system-libc mode) is E0202 when built for
 // x86_64-linux, never an E0001 at the link.
 func TestSystemLibcRefused(t *testing.T) {
+	t.Parallel()
 	root := writeTree(t, map[string]string{
 		"pkg.mk": manifest(map[string]string{"name": `"slc"`, "bins": `[` + libBin("slc", ".", "dynamic", "") + `]`,
 			"links": `[pkg.Link(name: "libz.so.1", kind: "dynamic", path: "", target: "x86_64-linux")]`}),
@@ -287,6 +290,7 @@ func TestSystemLibcRefused(t *testing.T) {
 // TestHeaderWording: the header says what a stop before any start
 // does, and gives stack_reserve's floor.
 func TestHeaderWording(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	buildLib(t, libPackage(t, "dynamic"), types.X86_64Windows, types.Dev, dir)
 	h := readFile(t, filepath.Join(dir, "mlib.h"))

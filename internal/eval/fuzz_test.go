@@ -257,6 +257,7 @@ func sameOutcome(x, y types.EvalResult) bool {
 // so FuzzEval covers the pointer intrinsics and does not silently drop them
 // at Validate.
 func TestFuzzEval_ReachesRaw(t *testing.T) {
+	t.Parallel()
 	rng := rand.New(rand.NewSource(1))
 	var withRaw, values, refused int
 	for i := 0; i < 3000; i++ {

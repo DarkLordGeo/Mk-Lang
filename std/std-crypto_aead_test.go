@@ -164,6 +164,7 @@ func goHmac(key, data []byte) []byte {
 // TestSTDCRYPTO_ModelsMatchPublishedVectors: the Go models (and Go's
 // crypto/hmac) give the published values, so they can judge the Mk code.
 func TestSTDCRYPTO_ModelsMatchPublishedVectors(t *testing.T) {
+	t.Parallel()
 	for i, v := range hmacVectors {
 		got := hex.EncodeToString(goHmac(cryptoUnhex(t, v.key), cryptoUnhex(t, v.data)))
 		if !strings.HasPrefix(got, v.mac) {

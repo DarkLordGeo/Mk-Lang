@@ -13,6 +13,7 @@ import (
 // TestDeriveDeclared: derive/derive.mk exports Eq, Hash and Format with
 // the generator signature (g: mut Gen, t: Type) shown on the library page.
 func TestDeriveDeclared(t *testing.T) {
+	t.Parallel()
 	src := readText(t, "derive/derive.mk")
 	doc := readText(t, "../doc/std/derive.md")
 	_, api, ok := strings.Cut(doc, "\n<!-- api:begin -->\n")

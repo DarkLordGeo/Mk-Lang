@@ -21,6 +21,7 @@ import (
 // without the clause is E0706 at the inner call with the clause as a fix;
 // with the clause, the outer call is judged (E0706 at W(9)).
 func TestForwardedConstRequires(t *testing.T) {
+	t.Parallel()
 	const lib = "export Lane(const i: int): int\n\trequires i >= 0 && i < 4 {\n\treturn i\n}\n\n" +
 		"export struct P {\n\texport n: int\n}\n\nexport Q(const p: P)\n\trequires p.n < 4 {\n}\n\n" +
 		"export F[const N: int](const i: int)\n\trequires i < N {\n}\n\n" +
@@ -71,6 +72,7 @@ func TestForwardedConstRequires(t *testing.T) {
 // of the imported method on the call's struct const; false is E0706 at the
 // outer call, true is clean, and a same-module method stays unchecked.
 func TestMethodClauseFolds(t *testing.T) {
+	t.Parallel()
 	const lib = "export struct O {\n\tv: u8\n}\n\nexport const A: O = O(v: 1)\nexport const B: O = O(v: 2)\n\n" +
 		"export O.CanLoad(self): bool {\n\treturn self.v != 2\n}\n\n" +
 		"export Load(const o: O)\n\trequires o.CanLoad() {\n}\n"
@@ -123,6 +125,7 @@ func TestMethodClauseFolds(t *testing.T) {
 // compiled once, and without the rule the call reached mono as "const
 // parameter argument is not a constant". Outside a literal it still is.
 func TestCapturedConstArg(t *testing.T) {
+	t.Parallel()
 	const lib = "export Lane(const i: int): int {\n\treturn i\n}\n"
 	const call = "Call(const f: fn(): int): int {\n\treturn f()\n}\n\n"
 	for _, tc := range []struct{ name, src, want string }{

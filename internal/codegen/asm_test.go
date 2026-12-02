@@ -33,6 +33,7 @@ func (f *fnb) asmBody(a mir.Asm, sp mir.SpanID) {
 // clobber, clobber_abi less the registers written, the flags and memory
 // clobbers, the template's ${n:m}, and the call's flags and attributes.
 func TestAsmIR(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		target types.Target
 		abi    string // a register only that target's clobber_abi holds
@@ -79,6 +80,7 @@ func TestAsmIR(t *testing.T) {
 // preserves_flags drops the flags clobbers; noreturn adds the
 // attribute, and the block's unreachable follows.
 func TestAsmOptionsIR(t *testing.T) {
+	t.Parallel()
 	e := newTestEnv()
 	f := e.body(e.fn("P", []types.TypeID{types.U64}, types.U64, 0))
 	r := f.local(types.U64)
@@ -112,6 +114,7 @@ func TestAsmOptionsIR(t *testing.T) {
 // stays in the object at clang -O0 and -O2. With memory(none) or
 // memory(read) LLVM deleted all three.
 func TestInputOnlyAsmSurvives(t *testing.T) {
+	t.Parallel()
 	e := newTestEnv()
 	f := e.body(e.fn("Out", []types.TypeID{types.U16, types.U8, types.U64}, types.Void, 0))
 	f.asmBody(mir.Asm{Template: "out dx, al", Options: mir.AsmNomem | mir.AsmNostack | mir.AsmPreservesFlags,
@@ -154,6 +157,7 @@ func TestInputOnlyAsmSurvives(t *testing.T) {
 // pasted as the symbol, kept in @llvm.used) and unreachable; its section
 // clause puts it in the section and in @llvm.used, never internal.
 func TestNakedIR(t *testing.T) {
+	t.Parallel()
 	e := newTestEnv()
 	h := e.body(e.fn("Handler", nil, types.Void, 0))
 	h.ret(h.at(1, 1))
@@ -213,6 +217,7 @@ func attrGroupOf(ll, def string) string {
 // const emitted with no reader); an extern var is an external declaration
 // under its own name; a global of an align(64) struct is aligned 64.
 func TestSectionGlobalsIR(t *testing.T) {
+	t.Parallel()
 	e := newTestEnv()
 	v := e.item("Boot", types.KindGlobal, &types.GlobalDecl{Type: types.U32, HasValue: true, Value: e.intConst(types.U32, 9), Section: ".data.boot"})
 	c := e.item("Header", types.KindConst, &types.ConstDecl{Type: types.U32, HasValue: true, Value: e.intConst(types.U32, 0x1BADB002), Section: ".multiboot"})
@@ -244,6 +249,7 @@ func TestSectionGlobalsIR(t *testing.T) {
 // string is printable ASCII), const, AT&T, xmm, Vec, clobber_abi with a
 // call through sym, and two naked functions.
 func TestCpuidNative(t *testing.T) {
+	t.Parallel()
 	needLLVM(t)
 	exe := simdMkExe(t)
 	src := filepath.Join("testdata", "asm", "hosted")
@@ -266,7 +272,6 @@ func TestCpuidNative(t *testing.T) {
 			}
 			cmd := exec.Command(exe, append(args, ".")...)
 			cmd.Dir = dir
-			cmd.Env = append(os.Environ(), "MK_CACHE="+filepath.Join(dir, ".mk-cache"))
 			out, err := cmd.CombinedOutput()
 			if err != nil {
 				t.Fatalf("mk %v: %v\n%s", args, err, out)
@@ -307,6 +312,7 @@ func TestCpuidNative(t *testing.T) {
 // PATH: -mgeneral-regs-only for x86_64-unknown-none-elf passes exactly
 // -x87, -mmx and -sse as target features.
 func TestGeneralRegsOnlyString(t *testing.T) {
+	t.Parallel()
 	dir := needLLVM(t)
 	src := filepath.Join(t.TempDir(), "x.c")
 	if err := os.WriteFile(src, []byte("int f(void) { return 0; }\n"), 0o644); err != nil {
@@ -333,6 +339,7 @@ func TestGeneralRegsOnlyString(t *testing.T) {
 // with its closure's +sse,+sse2; the module compiles for the freestanding
 // triple at -O2.
 func TestGeneralRegsOnlyIR(t *testing.T) {
+	t.Parallel()
 	e := newTestEnv()
 	f := e.body(e.fn("Plain", []types.TypeID{types.U64}, types.U64, 0))
 	f.assign(place(0), use(mir.Copy(place(1))), f.at(1, 1))
@@ -370,6 +377,7 @@ func TestGeneralRegsOnlyIR(t *testing.T) {
 // without GeneralRegsOnly does (the loop vectorizer's movups), so the
 // disassembly check can see the bug it guards against.
 func TestGeneralRegsOnlySupport(t *testing.T) {
+	t.Parallel()
 	emitSup := func(gro bool) string {
 		var b strings.Builder
 		cfg := Config{Target: types.X86_64Freestanding, Profile: types.Release, GeneralRegsOnly: gro}
@@ -429,6 +437,7 @@ func TestGeneralRegsOnlySupport(t *testing.T) {
 // itself, here simd.Cpu's mk.cpu.detect, carries groFeatures in a
 // general-regs-only bin like the instance that needs it.
 func TestGeneralRegsOnlyHelpers(t *testing.T) {
+	t.Parallel()
 	e := newTestEnv()
 	feats := e.structIn("std.simd", "CpuFeatures", e.tt.Array(types.ConstArg{Kind: types.CAValue, Value: e.intConst(types.Int, 2)}, types.U64))
 	cpu := e.stdFn("std.simd", "", "Cpu", 0, nil, feats)
@@ -459,6 +468,7 @@ func TestGeneralRegsOnlyHelpers(t *testing.T) {
 // the path where the cache is empty, which stores the bits and then the
 // ready word with release order.
 func TestCpuCached(t *testing.T) {
+	t.Parallel()
 	e := newTestEnv()
 	feats := e.structIn("std.simd", "CpuFeatures", e.tt.Array(types.ConstArg{Kind: types.CAValue, Value: e.intConst(types.Int, 2)}, types.U64))
 	cpu := e.stdFn("std.simd", "", "Cpu", 0, nil, feats)

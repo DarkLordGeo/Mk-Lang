@@ -70,6 +70,12 @@ type root struct {
 	// full check that did not reach types: it is not repeated over the
 	// same texts.
 	fullFailed map[string]string
+	// qExact is the last query-mode session (over good texts) cached for
+	// s.query when r.exact is nil; qFailed records that the query-mode check
+	// did not reach types on qGood, so repeated requests do not re-check.
+	qExact  *driver.Session
+	qFailed bool
+	qGood   map[string]string
 	// checked: a check of the root published diagnostics; served are the
 	// buffer texts it read, by path key (pull diagnostics).
 	checked bool
@@ -205,13 +211,18 @@ func (s *Server) sessionWith(r *root, query, keep bool) (*driver.Session, *overl
 		cfg.Root = r.file
 	}
 	if s.isStdRoot(r) {
-		// std checked as std through browse.mk (stdroot.go), from source.
+		// std checked as std through browse.mk (stdroot.go): only the open
+		// std module(s) are loaded from source with syntax kept, while
+		// transitive std dependencies reuse the front-end cache lazily.
 		p, err := s.browseFile(r)
 		if err != nil {
 			return nil, nil, err
 		}
 		cfg.Root, cfg.StdDir, cfg.CacheDir = p, stdCheckDir(r), s.stdCacheDir()
-		cfg.NoCache, cfg.KeepSyntax, cfg.BrowseStd = true, true, true
+		cfg.KeepSyntax, cfg.ReleaseFront, cfg.BrowseStd, cfg.LazyStd = false, true, true, true
+		cfg.KeepSyntaxFor = s.openStdKeep(r)
+	} else {
+		cfg.LazyStd = true
 	}
 	o := &overlay{s: s, query: query, served: map[string]servedText{}}
 	cfg.ReadFile = o.read
@@ -615,19 +626,38 @@ type srcFile struct {
 	decls []decl
 }
 
+// globalStdFiles shares immutable scanned std files across Server instances
+// in the same process, verified by size and mtime.
+var globalStdFiles sync.Map
+
 // fileOf is a file's current text and scans: the open buffer, else disk.
 func (s *Server) fileOf(path string) (srcFile, bool) {
 	if d := s.docs.get(path); d != nil {
 		t, ds := d.scan()
 		return srcFile{path: d.path, text: d.text, toks: t, decls: ds}, true
 	}
+	k := pathKey(path)
+	if s.stdCopy != "" && within(path, s.stdCopy) {
+		if c := s.files.m[k]; c != nil {
+			return srcFile{path: path, text: c.text, toks: c.toks, decls: c.decls}, true
+		}
+	}
 	fi, err := os.Stat(path)
 	if err != nil || fi.IsDir() {
 		return srcFile{}, false
 	}
-	k := pathKey(path)
 	if c := s.files.m[k]; c != nil && c.size == fi.Size() && c.mod.Equal(fi.ModTime()) {
 		return srcFile{path: path, text: c.text, toks: c.toks, decls: c.decls}, true
+	}
+	inStd := s.stdDisk() != "" && within(path, s.stdDisk())
+	if inStd {
+		if v, ok := globalStdFiles.Load(k); ok {
+			c := v.(*scanned)
+			if c.size == fi.Size() && c.mod.Equal(fi.ModTime()) {
+				s.files.m[k] = c
+				return srcFile{path: path, text: c.text, toks: c.toks, decls: c.decls}, true
+			}
+		}
 	}
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -637,6 +667,9 @@ func (s *Server) fileOf(path string) (srcFile, bool) {
 	toks := scan(l.s)
 	c := &scanned{size: fi.Size(), mod: fi.ModTime(), text: l, toks: toks, decls: decls(l.s, toks)}
 	s.files.m[k] = c
+	if inStd {
+		globalStdFiles.Store(k, c)
+	}
 	return srcFile{path: path, text: l, toks: c.toks, decls: c.decls}, true
 }
 

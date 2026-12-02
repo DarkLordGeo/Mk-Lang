@@ -21,6 +21,7 @@ import (
 const memchr = "Memchr(xs: []u8, x: u8): ?int {\n\tfor i, y in xs {\n\t\tif y == x {\n\t\t\treturn some(i)\n\t\t}\n\t}\n\treturn none\n}\n\n"
 
 func TestIfTypeIs(t *testing.T) {
+	t.Parallel()
 	runBodyCases(t, []bodyCase{
 		{"IndexOf", memchr + "IndexOf[T: Plain](xs: []T, x: &T): ?int {\n\tif T is u8 {\n\t\treturn Memchr(xs, *x)\n\t}\n\treturn none\n}\n", ""},
 		{"else stays opaque", memchr + "IndexOf[T: Plain](xs: []T, x: &T): ?int {\n\tif T is u8 {\n\t\treturn Memchr(xs, *x)\n\t} else {\n\t\ty := *x + 1\n\t}\n\treturn none\n}\n", "E0703@14:13"},
@@ -37,6 +38,7 @@ func TestIfTypeIs(t *testing.T) {
 }
 
 func TestE0705_NotConst(t *testing.T) {
+	t.Parallel()
 	const at = "At(const n: int, xs: []int): int {\n\treturn xs[n]\n}\n\n"
 	runBodyCases(t, []bodyCase{
 		{"literal", at + "F(xs: []int): int {\n\treturn At(1, xs)\n}\n", ""},
@@ -63,6 +65,7 @@ func TestE0705_NotConst(t *testing.T) {
 }
 
 func TestE0709_ConstArithmetic(t *testing.T) {
+	t.Parallel()
 	runBodyCases(t, []bodyCase{
 		{"N - 1", "F[const N: int]() {\n\tx: [N - 1]u8 = [0; 1]\n}\n", "E0709@2:6"},
 		{"N", "F[const N: int](): [N]u8 {\n\tx: [N]u8 = [0; N]\n\treturn x\n}\n", ""},
@@ -75,6 +78,7 @@ func TestE0709_ConstArithmetic(t *testing.T) {
 // evaluated at each concrete call (EvalContract, StageSignatures, the
 // call's generic arguments); false is E0706 at the call with clause.
 func TestE0706_RequiresFailed(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, true)
 	fe := w.withEval()
 	fe.fn = func(req *types.EvalRequest) (types.EvalResult, bool) {
@@ -106,6 +110,7 @@ func TestE0706_RequiresFailed(t *testing.T) {
 // const parameter on to a callee with a compile-time requires needs the
 // caller to state the substituted clause token for token.
 func TestE0706_RestatedClause(t *testing.T) {
+	t.Parallel()
 	const lib = "export F[const N: int](): int\n\trequires N > 0 {\n\treturn N\n}\n\nexport P[const A: int, const B: int](): int\n\trequires A < B {\n\treturn A\n}\n"
 	cases := []struct{ name, src, want, clause string }{
 		{"restated", "import lib\n\nH[const M: int](): int\n\trequires M > 0 {\n\treturn lib.F[M]()\n}\n", "", ""},
@@ -135,6 +140,7 @@ func TestE0706_RestatedClause(t *testing.T) {
 // body is StageSignatures, so a clause that reads a same-module const that
 // enters a same-module body is E0908 at the call.
 func TestStageRule_RequiresInBody(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, true)
 	fe := w.withEval()
 	fe.fn = func(req *types.EvalRequest) (types.EvalResult, bool) {

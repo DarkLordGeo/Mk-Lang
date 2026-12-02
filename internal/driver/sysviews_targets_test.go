@@ -38,7 +38,7 @@ export Main(sys: &System): WriteError!void {
 // sysBuild builds root for target with the fake views.
 func sysBuild(t *testing.T, root string, target types.Target) (Result, []string) {
 	t.Helper()
-	cfg := Config{Root: root, Target: target, Tools: needTools(t), CacheDir: t.TempDir()}
+	cfg := Config{Root: root, Target: target, Tools: needTools(t)}
 	cfg.TestHooks.SysViews = fakeSysViews(t)
 	s, err := NewSession(cfg)
 	if err != nil {
@@ -70,6 +70,7 @@ func TestSysView_AnyTargetGuarded(t *testing.T) {
 }
 
 func TestSysView_AnyTargetReached(t *testing.T) {
+	t.Parallel()
 	main := strings.Replace(sysGuardedMain, "if Target.os == Os.Windows {", "if true {", 1)
 	r, _ := sysBuild(t, writeTree(t, sysPkg(main, nil)), types.X86_64Linux)
 	found := false
@@ -120,13 +121,14 @@ func fakeVulkan(t *testing.T, differ bool) func(target, name string) ([]byte, bo
 }
 
 func TestSysView_AllTargets(t *testing.T) {
+	t.Parallel()
 	main := "import c.vulkan\nimport c.windows\n\nexport Main(sys: &System): WriteError!void {\n    var n: i32 = 0\n" +
 		"    var pid: windows.Dword = 0\n    if Target.os == Os.Windows {\n        unsafe \"test\" {\n            pid = windows.GetCurrentProcessId()\n        }\n    }\n" +
 		"    if Target.os == Os.Linux {\n        unsafe \"test\" {\n            n = vulkan.vkEnumerate(0)\n        }\n    }\n    try sys.Print(\"{n} {pid}\\n\", (n, pid))\n}\n"
 	dir := writeTree(t, sysPkg(main, nil))
 	std := sysViewTestStd(t, "")
 	for _, differ := range []bool{false, true} {
-		cfg := Config{Root: dir, Target: types.X86_64Windows, AllTargets: true, CacheDir: t.TempDir(), StdDir: std}
+		cfg := Config{Root: dir, Target: types.X86_64Windows, AllTargets: true, StdDir: std}
 		cfg.TestHooks.SysViews = fakeVulkan(t, differ)
 		s, err := NewSession(cfg)
 		if err != nil {

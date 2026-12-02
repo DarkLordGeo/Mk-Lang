@@ -17,6 +17,7 @@ import (
 // starts with the one JSON document, then the stage lines; in text form
 // the stage lines follow the summary line of the report.
 func TestTimingsAfterReportForRun(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	file := filepath.Join(dir, "bad.mk")
 	if err := os.WriteFile(file, []byte("import nothing.here\n\nexport Main(sys: &System) {\n}\n"), 0o644); err != nil {

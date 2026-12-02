@@ -121,7 +121,10 @@ export Main(sys: &System): int {
 // TestStdIo_TestBlocks runs every test block of ioBlockModules with
 // 1 and 8 carriers. A net block that panics with "net.Listen failed" is
 // BLOCKED while the runtime's socket entries are stubs.
-func TestStdIo_TestBlocks(t *testing.T) { stdIoBlocks(t, hostIo) }
+func TestStdIo_TestBlocks(t *testing.T) {
+	t.Parallel()
+	stdIoBlocks(t, hostIo)
+}
 
 func stdIoBlocks(t *testing.T, h ioHost) {
 	fixtures, blocks := ioBlocksRewrite(t)

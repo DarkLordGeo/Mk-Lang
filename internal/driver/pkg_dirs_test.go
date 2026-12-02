@@ -35,6 +35,7 @@ func libsTree() map[string]string {
 }
 
 func TestDirs_OwnKitAndCollectionFolders(t *testing.T) {
+	t.Parallel()
 	std := fakeStd(t)
 	// A package with its own module kit.web, beside a dependency on the kit
 	// web: the two used to share the SourceMap path kit/web/web.mk.
@@ -45,7 +46,7 @@ func TestDirs_OwnKitAndCollectionFolders(t *testing.T) {
 		"app/src/main.mk":    "import web\n\nexport Run(): str {\n    return web.Hello()\n}\n",
 		"app/kit/web/web.mk": "export Local(): str {\n    return \"own module\"\n}\n",
 	})
-	clean(t, depCheck(t, filepath.Join(ws, "app"), Config{StdDir: std, KitsDir: filepath.Join(ws, "kits"), CacheDir: t.TempDir()}))
+	clean(t, depCheck(t, filepath.Join(ws, "app"), Config{StdDir: std, KitsDir: filepath.Join(ws, "kits")}))
 
 	// The same with a collection: collection/team/units is the package's own.
 	ws = writeTree(t, map[string]string{
@@ -56,10 +57,11 @@ func TestDirs_OwnKitAndCollectionFolders(t *testing.T) {
 		"app/collection/team/units/units.mk": "export Own(): int {\n    return 2\n}\n",
 	})
 	clean(t, depCheck(t, filepath.Join(ws, "app"), Config{StdDir: std,
-		Collections: map[string]string{"team": filepath.Join(ws, "libs")}, CacheDir: t.TempDir()}))
+		Collections: map[string]string{"team": filepath.Join(ws, "libs")}}))
 }
 
 func TestDirs_InTreeCollection(t *testing.T) {
+	t.Parallel()
 	// The collection's root is inside the package: its files are the
 	// dependency's, and the module walk forms no module libs.units.
 	ws := writeTree(t, map[string]string{
@@ -70,7 +72,7 @@ func TestDirs_InTreeCollection(t *testing.T) {
 		"app/libs/units/pkg.mk":   "const Package = pkg.Package(name: \"units\")\n",
 		"app/libs/units/units.mk": "export One(): int {\n    return 1\n}\n",
 	})
-	clean(t, depCheck(t, filepath.Join(ws, "app"), Config{CacheDir: t.TempDir()}))
+	clean(t, depCheck(t, filepath.Join(ws, "app"), Config{}))
 	// The same through --collection, which no manifest sees.
 	ws = writeTree(t, map[string]string{
 		"app/pkg.mk":              "const Package = pkg.Package(\n    name: \"app\",\n    deps: [pkg.Dep(name: \"units\", collection: \"team\")],\n)\n",
@@ -79,17 +81,18 @@ func TestDirs_InTreeCollection(t *testing.T) {
 		"app/libs/units/units.mk": "export One(): int {\n    return 1\n}\n",
 	})
 	clean(t, depCheck(t, filepath.Join(ws, "app"), Config{
-		Collections: map[string]string{"team": filepath.Join(ws, "app", "libs")}, CacheDir: t.TempDir()}))
+		Collections: map[string]string{"team": filepath.Join(ws, "app", "libs")}}))
 }
 
 func TestDirs_OneDirectoryOnePackage(t *testing.T) {
+	t.Parallel()
 	files := libsTree()
 	files["app/pkg.mk"] = "const Package = pkg.Package(\n    name: \"app\",\n    deps: [\n" +
 		"        pkg.Dep(name: \"units\", collection: \"team\"),\n        pkg.Dep(name: \"common\", collection: \"team\"),\n    ],\n)\n"
 	files["app/src/main.mk"] = "import units\nimport common\n\nexport Run(): i64 {\n    m: common.Meters = units.Km(2)\n    return m.v\n}\n"
 	ws := writeTree(t, files)
 	app := filepath.Join(ws, "app")
-	cfg := Config{StdDir: fakeStd(t), Collections: map[string]string{"team": filepath.Join(ws, "libs")}, CacheDir: t.TempDir()}
+	cfg := Config{StdDir: fakeStd(t), Collections: map[string]string{"team": filepath.Join(ws, "libs")}}
 	clean(t, depCheck(t, app, cfg))
 	tree, err := cmdSession(t, cfg, app).Tree()
 	if err != nil {
@@ -115,7 +118,7 @@ func TestDirs_OneDirectoryOnePackage(t *testing.T) {
 		"app/src/main.mk": "import web\nimport web2\n\nexport Run(): str {\n    return web.Hello() + web2.Hello()\n}\n",
 	})
 	app = filepath.Join(ws, "app")
-	cfg = Config{StdDir: fakeStd(t), KitsDir: filepath.Join(ws, "kits"), CacheDir: t.TempDir()}
+	cfg = Config{StdDir: fakeStd(t), KitsDir: filepath.Join(ws, "kits")}
 	tree, err = cmdSession(t, cfg, app).Tree()
 	if err != nil {
 		t.Fatal(err)
@@ -128,13 +131,14 @@ func TestDirs_OneDirectoryOnePackage(t *testing.T) {
 }
 
 func TestDirs_VendorSurvivesMove(t *testing.T) {
+	t.Parallel()
 	files := libsTree()
 	files["app/pkg.mk"] = "const Package = pkg.Package(\n    name: \"app\",\n    deps: [pkg.Dep(name: \"units\", collection: \"team\")],\n)\n"
 	files["app/src/main.mk"] = "import units\n\nexport Run(): i64 {\n    m := units.Km(2)\n    return m.v\n}\n"
 	ws := writeTree(t, files)
 	app := filepath.Join(ws, "app")
 	std := fakeStd(t)
-	cfg := Config{StdDir: std, Collections: map[string]string{"team": filepath.Join(ws, "libs")}, CacheDir: t.TempDir()}
+	cfg := Config{StdDir: std, Collections: map[string]string{"team": filepath.Join(ws, "libs")}}
 	clean(t, depCheck(t, app, cfg))
 	vr, err := cmdSession(t, cfg, app).Vendor()
 	if err != nil {
@@ -154,13 +158,13 @@ func TestDirs_VendorSurvivesMove(t *testing.T) {
 	// Moved to a directory with no libs beside it and no mapping.
 	moved := filepath.Join(t.TempDir(), "moved")
 	copyDirAll(t, app, moved)
-	clean(t, depCheck(t, moved, Config{StdDir: std, Offline: true, Locked: true, CacheDir: t.TempDir()}))
+	clean(t, depCheck(t, moved, Config{StdDir: std, Offline: true, Locked: true}))
 
 	// team mapped to another copy of the libraries: vendor/ still decides,
 	// with no "has no line" note.
 	other := filepath.Join(t.TempDir(), "libs2")
 	copyDirAll(t, filepath.Join(ws, "libs"), other)
-	r := depCheck(t, moved, Config{StdDir: std, Offline: true, Locked: true, CacheDir: t.TempDir(),
+	r := depCheck(t, moved, Config{StdDir: std, Offline: true, Locked: true,
 		Collections: map[string]string{"team": other}})
 	clean(t, r)
 	if strings.Contains(strings.Join(r.Notes, "\n"), "has no line") {
@@ -197,6 +201,7 @@ func TestDirs_FetchedPackageNamesNoCollection(t *testing.T) {
 }
 
 func TestDirs_InstallOrderAndNames(t *testing.T) {
+	t.Parallel()
 	std := fakeStd(t)
 	kits := writeTree(t, map[string]string{
 		"web/pkg.mk": "const Package = pkg.Package(name: \"web\")\n",
@@ -209,7 +214,7 @@ func TestDirs_InstallOrderAndNames(t *testing.T) {
 		"web/pkg.mk": "const Package = pkg.Package(name: \"web\")\n",
 		"web/web.mk": "export Local(): int {\n    return 2\n}\n",
 	})
-	cfg := Config{StdDir: std, KitsDir: kits, Offline: true, CacheDir: t.TempDir()}
+	cfg := Config{StdDir: std, KitsDir: kits, Offline: true}
 	res, err := cmdSession(t, cfg, app).Install("web", PkgOptions{})
 	if err != nil {
 		t.Fatal(err)
@@ -249,6 +254,7 @@ func TestDirs_InstallOrderAndNames(t *testing.T) {
 }
 
 func TestDirs_KitsDirectoryOneAnswer(t *testing.T) {
+	t.Parallel()
 	std := fakeStd(t)
 	ws := writeTree(t, map[string]string{
 		"mykits/web/pkg.mk": "const Package = pkg.Package(name: \"web\")\n",
@@ -257,7 +263,7 @@ func TestDirs_KitsDirectoryOneAnswer(t *testing.T) {
 		"app/a.mk":          "export A(): int {\n    return 1\n}\n",
 	})
 	app := filepath.Join(ws, "app")
-	cfg := Config{Root: app, StdDir: std, Offline: true, CacheDir: t.TempDir()}
+	cfg := Config{Root: app, StdDir: std, Offline: true}
 	kits, err := ListKits(cfg)
 	if err != nil || len(kits) != 1 || kits[0].Name != "web" || !strings.Contains(kits[0].Path, "mykits") {
 		t.Fatalf("ListKits = %+v, %v: want the manifest's kits collection", kits, err)
@@ -270,13 +276,14 @@ func TestDirs_KitsDirectoryOneAnswer(t *testing.T) {
 }
 
 func TestDirs_SingleFileNoteOnlyWhenSiblingHelps(t *testing.T) {
+	t.Parallel()
 	std := fakeStd(t)
 	// A plain typo beside an unrelated script: no advice that cannot work.
 	dir := writeTree(t, map[string]string{
 		"a.mk": "export Main(sys: &System) {\n    n := lenght(\"abc\")\n    _ = n\n}\n",
 		"b.mk": "export Main(sys: &System) {\n}\n",
 	})
-	r := check(t, Config{Root: filepath.Join(dir, "a.mk"), StdDir: std, CacheDir: t.TempDir()})
+	r := check(t, Config{Root: filepath.Join(dir, "a.mk"), StdDir: std})
 	if len(r.Report.Diags) == 0 {
 		t.Fatal("the typo checked clean")
 	}
@@ -288,7 +295,7 @@ func TestDirs_SingleFileNoteOnlyWhenSiblingHelps(t *testing.T) {
 		"main.mk":   "export Run(): int {\n    return Helper()\n}\n",
 		"helper.mk": "Helper(): int {\n    return 7\n}\n",
 	})
-	r = check(t, Config{Root: filepath.Join(dir, "main.mk"), StdDir: std, CacheDir: t.TempDir()})
+	r = check(t, Config{Root: filepath.Join(dir, "main.mk"), StdDir: std})
 	notes := strings.Join(r.Notes, "\n")
 	if !strings.Contains(notes, "mk check .") || strings.Contains(notes, "mk run") {
 		t.Errorf("notes %q, want the mk check . advice", r.Notes)

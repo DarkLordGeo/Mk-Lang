@@ -22,6 +22,7 @@ import (
 // check's own ICE: a RefDeferred keeps no root kind, and its A, a type
 // parameter's index, was read as an item. Each is E0301 at the path.
 func TestFuzzPathPatternNotAPattern(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, src, want string }{
 		{"past a variant", "enum E { X }\nA(e: E) {\n\tmatch e {\n\t\tE.X.A {\n\t\t}\n\t}\n}\n", "E0301@4:3"},
 		{"past a variant, fields", "enum E { X }\nA(e: E) {\n\tmatch e {\n\t\tE.X.A(b) {\n\t\t\t_ = b\n\t\t}\n\t}\n}\n", "E0301@4:3"},
@@ -85,6 +86,7 @@ func TestFuzzPathPatternNotAPattern(t *testing.T) {
 // the generic form read the absent second name (a nil *ast.Ident) for its
 // hidden generic. The concrete form already tolerated it.
 func TestFuzzFieldsLoopOneName(t *testing.T) {
+	t.Parallel()
 	for _, src := range []string{
 		"A[A:Fields[FormAt]](Args:A {for A in fields(&Args",
 		"A[T: Fields[Format]](p: T) {\n\tfor v in fields(&p) {\n\t\t_ = v\n\t}\n}\n",
@@ -105,6 +107,7 @@ func TestFuzzFieldsLoopOneName(t *testing.T) {
 // Scope under any references, and lower's spawn then failed the MIR
 // validator's rule M9 ("neither a scope local nor a &Scope"), an E0000.
 func TestFuzzSpawnOnScopeValue(t *testing.T) {
+	t.Parallel()
 	const tick = "Tick() {\n}\n\n"
 	runBodyCases(t, []bodyCase{
 		{"the crasher", "Bump(a: mut i32) {\n}\n\nA(s: Scope, x: mut i32) {\n\ts.go Bump(x)\n}\n", "E0301@5:2"},

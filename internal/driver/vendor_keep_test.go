@@ -17,7 +17,7 @@ import (
 
 func vendorRun(t *testing.T, app string) VendorResult {
 	t.Helper()
-	s, err := NewSession(Config{Root: app, StdDir: fakeStd(t), CacheDir: t.TempDir()})
+	s, err := NewSession(Config{Root: app, StdDir: fakeStd(t)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -36,6 +36,7 @@ func exists(p string) bool {
 
 // A hand-made vendor/<dir> holding a pkg.mk survives mk vendor.
 func TestVendor_KeepsWhatItDidNotWrite(t *testing.T) {
+	t.Parallel()
 	ws := workspace(t, []string{pathDep("util", "../util")},
 		map[string]string{"app/vendor/handmade/pkg.mk": depManifest("handmade")})
 	app := filepath.Join(ws, "app")
@@ -49,6 +50,7 @@ func TestVendor_KeepsWhatItDidNotWrite(t *testing.T) {
 // A path dependency inside vendor/ is a package's source: mk vendor never
 // removes it, and runs twice.
 func TestVendor_KeepsADependencySource(t *testing.T) {
+	t.Parallel()
 	ws := writeTree(t, map[string]string{
 		"app/pkg.mk":          depManifest("app", pathDep("x", "vendor/x")),
 		"app/a.mk":            "import x\n\nexport A(): int {\n    return x.One()\n}\n",
@@ -67,6 +69,7 @@ func TestVendor_KeepsADependencySource(t *testing.T) {
 // A package that leaves the build loses its vendor/<id>, which the
 // previous index named.
 func TestVendor_RemovesWhatTheOldIndexNamed(t *testing.T) {
+	t.Parallel()
 	ws := workspace(t, []string{pathDep("util", "../util")}, nil)
 	app := filepath.Join(ws, "app")
 	vendorRun(t, app)
@@ -82,6 +85,7 @@ func TestVendor_RemovesWhatTheOldIndexNamed(t *testing.T) {
 
 // An old-layout vendor/<name> is never deleted; mk vendor notes it.
 func TestVendor_OldLayoutNoteNoDelete(t *testing.T) {
+	t.Parallel()
 	ws := workspace(t, []string{pathDep("util", "../util")}, nil)
 	app := filepath.Join(ws, "app")
 	if err := copyPackage(filepath.Join(ws, "util"), filepath.Join(app, "vendor", "util")); err != nil {

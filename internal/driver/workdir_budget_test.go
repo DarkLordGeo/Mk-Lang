@@ -130,6 +130,7 @@ func TestCacheStaysUnderBudgetRun(t *testing.T) {
 // than cache.Grace, by the next collection or by mk cache clean; a live
 // one stays.
 func TestStaleWorkDirRemoved(t *testing.T) {
+	t.Parallel()
 	for _, how := range []string{"gc", "clean"} {
 		t.Run(how, func(t *testing.T) {
 			dir := t.TempDir()
@@ -327,6 +328,7 @@ func TestProbeCachedInStore(t *testing.T) {
 // TestTimeoutAfter60s: the default --timeout prints as
 // "timeout after 60s", not time.Duration's "1m0s".
 func TestTimeoutAfter60s(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		d    time.Duration
 		want string

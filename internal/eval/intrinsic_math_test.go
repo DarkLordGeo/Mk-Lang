@@ -45,6 +45,7 @@ func bigWrap(v *big.Int, w int, signed bool) (uint64, bool) {
 }
 
 func TestEvalOverflowForms(t *testing.T) {
+	t.Parallel()
 	rng := rand.New(rand.NewSource(922))
 	edges := []uint64{0, 1, 2, 0x7f, 0x80, 0xff, 0x7fff, 0x8000, 0xffff, 0x7fffffff, 0x80000000, 0xffffffff, 1<<63 - 1, 1 << 63, ^uint64(0)}
 	for _, it := range vecIntWidths {
@@ -92,6 +93,7 @@ func ecmaToInt32(x float64) int32 {
 }
 
 func TestEvalWrap32(t *testing.T) {
+	t.Parallel()
 	edges := []float64{0, math.Copysign(0, -1), 0.5, -0.5, 1, -1, 1.9, -1.9, 2147483647, 2147483648, -2147483648, -2147483649,
 		4294967295, 4294967296, 4294967297.5, -4294967297.5, 1e10, -1e10, 9007199254740991, 9007199254740993, 1 << 63, 1e300, -1e300,
 		math.MaxFloat64, math.SmallestNonzeroFloat64, math.Inf(1), math.Inf(-1), math.NaN()}
@@ -118,6 +120,7 @@ func TestEvalWrap32(t *testing.T) {
 }
 
 func TestEvalCastSat(t *testing.T) {
+	t.Parallel()
 	f64 := &tinfo{class: cFloat, width: 8}
 	f32 := &tinfo{class: cFloat, width: 4}
 	rng := rand.New(rand.NewSource(3))
@@ -161,6 +164,7 @@ func TestEvalCastSat(t *testing.T) {
 }
 
 func TestEvalKeys(t *testing.T) {
+	t.Parallel()
 	for _, key := range []string{"std.math.AddOverflow", "std.math.SubOverflow", "std.math.MulOverflow", "std.math.WrapI32",
 		"std.math.WrapU32", "std.math.CastSat", "std.math.CastSatF32", "std.math.MulWide", "std.math.DivWide", "std.math.AddCarry",
 		"std.math.SubBorrow", "std.mem.OffsetOf", "std.mem.Prefetch", "std.mem.Zeroed", "std.mem.AsBytes", "std.mem.SliceAsBytes",

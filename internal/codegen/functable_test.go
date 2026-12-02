@@ -53,6 +53,7 @@ func funcTableUnit(e *testEnv) *Unit {
 // its own rows in .mkfn$B up to the .mkfn$Z sentinel), with kind-2 rows for
 // its routines and kind 1 for __chkstk.
 func TestFuncTableRows(t *testing.T) {
+	t.Parallel()
 	for _, target := range []types.Target{types.X86_64Windows, types.X86_64Linux, types.Aarch64Linux, types.Aarch64Macos} {
 		for _, prof := range []types.Profile{types.Dev, types.Release} {
 			t.Run(target.Name+"/"+prof.String(), func(t *testing.T) {
@@ -232,6 +233,7 @@ done:
 // names' sites (main/t.mk:3:1 and 7:1), each address calls its function,
 // and a second call returns the same slice (the copy is made once).
 func TestFuncTableRun(t *testing.T) {
+	t.Parallel()
 	for _, target := range runTargets {
 		for _, opt := range []string{"-O0", "-O2"} {
 			t.Run(target.Name+opt, func(t *testing.T) {

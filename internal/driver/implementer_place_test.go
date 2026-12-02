@@ -27,7 +27,7 @@ func buildRunText(t *testing.T, src string, args ...string) (string, string, int
 	if err := os.WriteFile(file, []byte(src), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	cfg := Config{Root: file, Target: target, Profile: types.Dev, CacheDir: t.TempDir()}
+	cfg := Config{Root: file, Target: target, Profile: types.Dev}
 	cfg.Tools = needTools(t)
 	s, err := NewSession(cfg)
 	if err != nil {

@@ -33,6 +33,7 @@ func mk(args ...string) (status int, stdout, stderr string) {
 }
 
 func TestUsageExit2(t *testing.T) {
+	t.Parallel()
 	st, out, errOut := mk()
 	if st != 2 || out != "" || !strings.Contains(errOut, "usage: mk") {
 		t.Errorf("mk: status %d stdout %q stderr %q", st, out, errOut)
@@ -46,6 +47,7 @@ func TestUsageExit2(t *testing.T) {
 }
 
 func TestUnknownFlagExit2(t *testing.T) {
+	t.Parallel()
 	for _, args := range [][]string{{"check", "--bogus"}, {"corpus", "--bogus"}, {"version", "--bogus"},
 		{"check", "a.mk", "b.mk"}, {"check", "a.mk", "--", "x"}, {"check", "--target=x86_64-plan9", "."}} {
 		if st, _, _ := mk(args...); st != 2 {
@@ -55,6 +57,7 @@ func TestUnknownFlagExit2(t *testing.T) {
 }
 
 func TestVersionPrintsToolchain(t *testing.T) {
+	t.Parallel()
 	st, out, _ := mk("version")
 	// The release and the commit first, then the build line.
 	if st != 0 || !strings.HasPrefix(out, "mk "+driver.Release+" commit ") || !strings.Contains(out, "\nmk build ") || !strings.Contains(out, runtime.Version()) {
@@ -66,6 +69,7 @@ func TestVersionPrintsToolchain(t *testing.T) {
 }
 
 func TestTestRunFlagAfterPath(t *testing.T) {
+	t.Parallel()
 	parse := func(args ...string) (testFlags, string, error) {
 		var tf testFlags
 		fs := newTestFlagSet(io.Discard, &tf)
@@ -123,16 +127,20 @@ func TestJSONToStdoutForCheck(t *testing.T) {
 }
 
 func TestEndToEnd(t *testing.T) {
+	t.Parallel()
 	// The built binary, as a user runs it.
 	if testing.Short() {
 		t.Skip("builds mk")
 	}
-	exe := filepath.Join(t.TempDir(), "mk")
-	if runtime.GOOS == "windows" {
-		exe += ".exe"
-	}
-	if out, err := exec.Command("go", "build", "-o", exe, ".").CombinedOutput(); err != nil {
-		t.Fatalf("go build: %v\n%s", err, out)
+	exe := os.Getenv("MK_TEST_EXE")
+	if exe == "" {
+		exe = filepath.Join(t.TempDir(), "mk")
+		if runtime.GOOS == "windows" {
+			exe += ".exe"
+		}
+		if out, err := exec.Command("go", "build", "-o", exe, ".").CombinedOutput(); err != nil {
+			t.Fatalf("go build: %v\n%s", err, out)
+		}
 	}
 	cmd := exec.Command(exe, "check", "--json", "../../tests/conformance/codes/E0202.mk")
 	var o, e bytes.Buffer
@@ -221,6 +229,7 @@ func writeFiles(t *testing.T, files map[string]string) string {
 // --max-diagnostics and --timings to every compiling one; mk corpus once
 // refused all three (exit 2), and mk check parsed --llvm but dropped it.
 func TestCorpusAcceptsLLVMFlag(t *testing.T) {
+	t.Parallel()
 	root := writeCorpusRoot(t, "// verdict: parse\nF() {\n}\n")
 	st, out, errOut := mk("corpus", "--llvm", t.TempDir(), "--max-diagnostics", "5", "--timings", "--root", root)
 	if st != 0 || !strings.Contains(out, "pass 2, fail 0") || strings.Contains(errOut, "not defined") {
@@ -275,6 +284,7 @@ func writeCorpusRoot(t *testing.T, blocks ...string) string {
 // report to stdout and returns corpus.ExitStatus (0 nothing failed, 1 a unit
 // failed); a root, pattern, extraction or usage error is exit 2 on stderr.
 func TestCorpusCommandWired(t *testing.T) {
+	t.Parallel()
 	good := "// verdict: parse\nF() {\n}\n"
 	bad := "// verdict: parse\nF( {\n"
 	root := writeCorpusRoot(t, good)
@@ -323,6 +333,7 @@ func TestCorpusCommandWired(t *testing.T) {
 // driver workers, not only corpus.Options.Jobs; a zero Jobs would normalize to
 // runtime.NumCPU().
 func TestCorpusJobsReachDriver(t *testing.T) {
+	t.Parallel()
 	var c corpusFlags
 	fs := newCorpusFlagSet(io.Discard, &c)
 	if _, _, err := parseArgs(fs, []string{"-j", "1"}, false); err != nil {
@@ -359,6 +370,7 @@ func TestTimingsOutsideDiagnostics(t *testing.T) {
 // TestJSONToStderrForRun: mk run writes its --json document to
 // stderr (stdout is the program's), and a compile failure runs nothing.
 func TestJSONToStderrForRun(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	file := filepath.Join(dir, "bad.mk")
 	if err := os.WriteFile(file, []byte("import nothing.here\n\nexport Main(sys: &System) {\n}\n"), 0o644); err != nil {
@@ -381,6 +393,7 @@ func TestJSONToStderrForRun(t *testing.T) {
 // stdout and exits 1 when a test failed; -run after the path selects;
 // --json gives one JSON object; a bad --timeout exits 2.
 func TestMkTestCommand(t *testing.T) {
+	t.Parallel()
 	if _, err := os.Stat(`C:\Program Files\LLVM\bin\clang.exe`); err != nil && os.Getenv("MK_LLVM") == "" {
 		if _, err := exec.LookPath("clang"); err != nil {
 			t.Skip("no clang")
@@ -408,7 +421,6 @@ func TestMkTestCommand(t *testing.T) {
 		t.Errorf("bad --timeout: status %d", st)
 	}
 	// --std: std's own test blocks, no path (Config.StdTests).
-	t.Setenv("MK_CACHE", t.TempDir())
 	st, out, errOut = mk("test", "--std=std.rt", "-run", "RT-F16-HeapZero")
 	if st != 0 || !strings.HasPrefix(out, "PASS std.rt \"RT-F16-HeapZero") || !strings.HasSuffix(out, "1 passed, 0 failed\n") {
 		t.Errorf("mk test --std=std.rt: status %d stdout %q stderr %q", st, out, errOut)
@@ -422,6 +434,7 @@ func TestMkTestCommand(t *testing.T) {
 // module with a gen line, and reports a hand edit of it as E0904 (exit 1),
 // leaving the edit in place.
 func TestCheckWritesGenView(t *testing.T) {
+	t.Parallel()
 	dir := writeFiles(t, map[string]string{
 		"pkg.mk": "const Package = pkg.Package(\n    name: \"p\",\n    bins: [],\n    deps: [],\n    c_sources: [],\n" +
 			"    c_imports: [],\n    asm_sources: [],\n    targets: [],\n    unsafe_modules: [],\n    links: [],\n)\n",
@@ -453,6 +466,7 @@ func TestCheckWritesGenView(t *testing.T) {
 // interface applied to arguments where a value is wanted. mk check reports
 // E0301 and exits 1; it was once a silent Poison and an ICE in lower (exit 3).
 func TestInterfaceHeadNotValueExit1(t *testing.T) {
+	t.Parallel()
 	file := filepath.Join(t.TempDir(), "fill.mk")
 	src := "export Main(sys: &System): void {\n    var xs := [1, 2, 3]\n    Slice[int].Fill(mut xs[..], 7)\n}\n"
 	if err := os.WriteFile(file, []byte(src), 0o644); err != nil {

@@ -151,6 +151,7 @@ func b64Enc(alph string, data []byte) encCase {
 // encoding/base64 in Strict mode, which also skips CR and LF: inputs here
 // hold neither, and Go's error offsets are not compared.
 func TestStdEncoding_Base64ModelAgreesWithGo(t *testing.T) {
+	t.Parallel()
 	r := &encRng{s: 1}
 	pool := []byte(b64Std + b64Url + "= !*é")
 	for k := 0; k < 200000; k++ {

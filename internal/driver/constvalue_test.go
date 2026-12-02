@@ -269,6 +269,7 @@ func baseLines(r Result) []string {
 // and a cycle do not, so their E0000 is reported (no silent failure, and an
 // unrelated diagnostic does not hide it).
 func TestAccounting(t *testing.T) {
+	t.Parallel()
 	const (
 		a types.ItemID = iota + 1 // E0301 in its own unit
 		b                         // reads a

@@ -14,6 +14,7 @@ import (
 
 // TestSTDCRYPTO_APIMatchesReference: both directions for std.crypto.
 func TestSTDCRYPTO_APIMatchesReference(t *testing.T) {
+	t.Parallel()
 	const mod = "std.crypto"
 	var want []string
 	for _, it := range parseReferenceAPI(t) {

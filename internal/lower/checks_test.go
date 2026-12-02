@@ -13,6 +13,7 @@ import (
 )
 
 func TestArchCounterIndexElided(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `Sum(xs: []int): int {
 	var s := 0
 	for i in 0..xs.Len() {
@@ -73,6 +74,7 @@ Offset(xs: []int): int {
 }
 
 func TestEnumTagFromC(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `enum Mode: u8 {
 	Read
 	Write
@@ -90,6 +92,7 @@ F(fd: i32): Mode {
 }
 
 func TestExportExternEntry(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `export enum Mode: u8 {
 	Read
 	Write

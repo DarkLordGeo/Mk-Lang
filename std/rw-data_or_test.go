@@ -15,6 +15,7 @@ import (
 )
 
 func TestRwData_OrOnlyInSimdIntrinsics(t *testing.T) {
+	t.Parallel()
 	allowed := map[string]bool{
 		"simd/vec.mk: Vec[T, N].Or(self, b: Vec[T, N]): Vec[T, N]":    true,
 		"simd/vec.mk: Mask[T, N].Or(self, b: Mask[T, N]): Mask[T, N]": true,

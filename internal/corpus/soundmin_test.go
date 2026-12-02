@@ -14,6 +14,7 @@ import (
 )
 
 func TestSoundMin_TreeRoundTrip(t *testing.T) {
+	t.Parallel()
 	for i := range 200 {
 		p := GenerateSound(ProfileFull, ProgramSeed(23, i))
 		if got := renderTree(parseTree(p.Text)); got != p.Text {
@@ -27,6 +28,7 @@ func TestSoundMin_TreeRoundTrip(t *testing.T) {
 // two lines within the budget, the same way twice (the candidate bound, not
 // the time, decides).
 func TestSoundMin_Shrinks(t *testing.T) {
+	t.Parallel()
 	var p SoundProgram
 	for i := 0; ; i++ {
 		p = GenerateSound(ProfileFull, ProgramSeed(29, i))
@@ -69,6 +71,7 @@ func TestSoundMin_Shrinks(t *testing.T) {
 // compiler's acceptance and a planted line never yields a rejected
 // candidate, and the result still holds the line.
 func TestSoundMin_KeepsAccepted(t *testing.T) {
+	t.Parallel()
 	s := soundSess(t)
 	var p SoundProgram
 	for i := 0; ; i++ {

@@ -24,6 +24,7 @@ import (
 // E0001's phase (native) is past Through (flow), and nothing is built.
 // Needs no LLVM.
 func TestCheckUnitKeepsBuildE0001(t *testing.T) {
+	t.Parallel()
 	c, err := NewCorpusSession(Config{LLVMDir: t.TempDir(), CacheDir: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
@@ -81,6 +82,7 @@ F(): int {
 // never a panic, before Check, for an unknown name, a generic struct, a
 // function, and an alias that did not check.
 func TestLayoutOf(t *testing.T) {
+	t.Parallel()
 	file := filepath.Join(t.TempDir(), "l.mk")
 	if err := os.WriteFile(file, []byte(layoutSrc), 0o644); err != nil {
 		t.Fatal(err)

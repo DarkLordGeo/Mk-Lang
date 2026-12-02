@@ -30,6 +30,7 @@ import (
 // check. The invalidation rows (invalidation_test.go) assert FilesParsed
 // for clean builds.
 func TestSummaryHitSameDiagnostics(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name   string
 		files  map[string]string
@@ -70,8 +71,9 @@ func TestSummaryHitSameDiagnostics(t *testing.T) {
 // that differs is an E0000 "cache verify" naming the parse entry, and the
 // build goes on with the recomputed summary.
 func TestCacheVerifyParseSummary(t *testing.T) {
+	t.Parallel()
 	cfg := Config{Root: writeTree(t, map[string]string{"pkg.mk": manifest(nil),
-		"lib/l.mk": "export Helper(): int {\n    return 1\n}\n"}), CacheDir: t.TempDir(), Target: types.X86_64Windows}
+		"lib/l.mk": "export Helper(): int {\n    return 1\n}\n"}), CacheDir: t.TempDir(), Target: types.X86_64Windows, LazyStd: true}
 	s, err := NewSession(cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -131,6 +133,7 @@ func TestCacheVerifyParseSummary(t *testing.T) {
 // terminator tokens gave an anchor with a repeated start, which the
 // decoder refuses, so its summary never hit.
 func TestParseSummaryOfEveryStdFileRoundTrips(t *testing.T) {
+	t.Parallel()
 	cfg, _ := Config{}.normalize()
 	w := newWorld(cfg)
 	n := 0

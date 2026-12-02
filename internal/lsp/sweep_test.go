@@ -132,6 +132,7 @@ func (r *p2Result) miss(what, kind, module, where string) {
 }
 
 func TestLSPStdSweep(t *testing.T) {
+	t.Parallel()
 	repo, err := filepath.Abs(filepath.Join("..", ".."))
 	must(t, err)
 	std := filepath.Join(repo, "std")
@@ -167,9 +168,14 @@ func TestLSPStdSweep(t *testing.T) {
 		mods = append(mods, m)
 	}
 	sort.Strings(mods)
-	// Two workers: four peaked near 15 GB, more than a CI runner has.
-	workers := 2
+	// Two workers for full sweeps: four peaked near 15 GB, more than a CI runner has.
+	// The default 14-file sample is small enough to use four workers safely.
+	workers, jobs := 4, 4
+	if os.Getenv("MK_LSP_FULL") != "" {
+		workers, jobs = 2, 2
+	}
 	res := &p2Result{kinds: map[string]*p2Tally{}, modules: map[string]*p2Tally{}, fails: map[string][]string{}, allowed: map[string]int{}}
+	fc := &p2FileCache{m: map[string]*p2FileInfo{}}
 	start := time.Now()
 	var wg sync.WaitGroup
 	for w := 0; w < workers; w++ {
@@ -182,10 +188,10 @@ func TestLSPStdSweep(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			c := startWith(t, Options{StdDir: std, CacheDir: testCache, Jobs: 2})
+			c := startWith(t, Options{StdDir: std, CacheDir: testCache, Jobs: jobs})
 			c.init(true)
 			for _, m := range mine {
-				p2Module(t, c, repo, byMod[m], res)
+				p2Module(t, c, repo, byMod[m], fc, res)
 			}
 			c.shutdown()
 		}()
@@ -195,8 +201,66 @@ func TestLSPStdSweep(t *testing.T) {
 	p2Report(t, res)
 }
 
+type p2FileInfo struct {
+	text     string
+	ls       lines
+	declKind map[int]string
+}
+
+type p2FileCache struct {
+	mu sync.Mutex
+	m  map[string]*p2FileInfo
+}
+
+func (fc *p2FileCache) get(path string) *p2FileInfo {
+	k := pathKey(path)
+	fc.mu.Lock()
+	info := fc.m[k]
+	fc.mu.Unlock()
+	if info != nil {
+		return info
+	}
+	raw, _ := os.ReadFile(path)
+	text := string(raw)
+	dk := map[int]string{}
+	p2IndexDecls(decls(text, scan(text)), dk)
+	info = &p2FileInfo{text: text, ls: newLines(text), declKind: dk}
+	fc.mu.Lock()
+	if cur := fc.m[k]; cur != nil {
+		fc.mu.Unlock()
+		return cur
+	}
+	fc.m[k] = info
+	fc.mu.Unlock()
+	return info
+}
+
+func p2IndexDecls(ds []decl, out map[int]string) {
+	for _, d := range ds {
+		if _, exists := out[d.NameStart]; !exists {
+			switch {
+			case d.Detail == "error":
+				out[d.NameStart] = "error"
+			case d.Kind == symField:
+				out[d.NameStart] = "field"
+			case d.Kind == symEnumMember:
+				out[d.NameStart] = "variant"
+			case d.Kind == symMethod:
+				out[d.NameStart] = "method"
+			case d.Kind == symFunction:
+				out[d.NameStart] = "function"
+			case d.Detail == "":
+				out[d.NameStart] = "decl"
+			default:
+				out[d.NameStart] = d.Detail
+			}
+		}
+		p2IndexDecls(d.Children, out)
+	}
+}
+
 // p2Module opens a module's files, sweeps each, and closes them.
-func p2Module(t *testing.T, c *client, repo string, files []string, res *p2Result) {
+func p2Module(t *testing.T, c *client, repo string, files []string, fc *p2FileCache, res *p2Result) {
 	sort.Strings(files)
 	texts := map[string]string{}
 	for i, p := range files {
@@ -214,7 +278,7 @@ func p2Module(t *testing.T, c *client, repo string, files []string, res *p2Resul
 		}
 	}
 	for _, p := range files {
-		p2File(t, c, repo, p, texts[p], res)
+		p2File(t, c, repo, p, texts[p], fc, res)
 	}
 	for _, p := range files {
 		c.notify("textDocument/didClose", doc(pathURI(p)))
@@ -222,7 +286,7 @@ func p2Module(t *testing.T, c *client, repo string, files []string, res *p2Resul
 }
 
 // p2File asks every name-bearing token of one file.
-func p2File(t *testing.T, c *client, repo, p, text string, res *p2Result) {
+func p2File(t *testing.T, c *client, repo, p, text string, fc *p2FileCache, res *p2Result) {
 	rel, _ := filepath.Rel(repo, p)
 	rel = filepath.ToSlash(rel)
 	module := filepath.ToSlash(filepath.Dir(rel))
@@ -240,13 +304,6 @@ func p2File(t *testing.T, c *client, repo, p, text string, res *p2Result) {
 		}
 	}
 	walk(ds)
-	textOf := func(path string) string {
-		if pathKey(path) == pathKey(p) {
-			return text
-		}
-		raw, _ := os.ReadFile(path)
-		return string(raw)
-	}
 	quotes := quoteRanges(text, ct)
 	cBinds := map[string]bool{}
 	for alias, mod := range imports(text, ct) {
@@ -301,7 +358,7 @@ func p2File(t *testing.T, c *client, repo, p, text string, res *p2Result) {
 		} else if syntactic == "" && cImport(text, ct, i, cBinds) {
 			kind = "c-import"
 		} else if kind == "" {
-			kind = p2KindOf(text, ct, i, declAt, defs, textOf, hoverText)
+			kind = p2KindOf(text, ct, i, declAt, defs, fc, hoverText)
 		}
 		res.mu.Lock()
 		for _, tl := range []*p2Tally{res.tally(res.kinds, kind), res.tally(res.modules, module)} {
@@ -333,7 +390,7 @@ func p2File(t *testing.T, c *client, repo, p, text string, res *p2Result) {
 			}
 			// The first answer is the declaration; a generated one's then
 			// lists its gen line and the generator (genLines).
-			if len(defs) > 0 && !p2Lands(defs[0], w, textOf) {
+			if len(defs) > 0 && !p2Lands(defs[0], w, fc) {
 				l := defs[0]
 				res.miss("lands", kind, module, fmt.Sprintf("%s -> %s:%d", where, l.URI, l.Range.Start.Line+1))
 			}
@@ -344,7 +401,7 @@ func p2File(t *testing.T, c *client, repo, p, text string, res *p2Result) {
 
 // p2KindOf names what a resolved name is, from the declaration its
 // definition lands on, its hover and its syntax.
-func p2KindOf(text string, ct []token, i int, declAt map[int]decl, defs []Location, textOf func(string) string, hv string) string {
+func p2KindOf(text string, ct []token, i int, declAt map[int]decl, defs []Location, fc *p2FileCache, hv string) string {
 	w := text[ct[i].Start:ct[i].End]
 	line := text[strings.LastIndexByte(text[:ct[i].Start], '\n')+1 : ct[i].Start]
 	switch {
@@ -375,24 +432,22 @@ func p2KindOf(text string, ct []token, i int, declAt map[int]decl, defs []Locati
 	if !ok {
 		return "unresolved name"
 	}
-	dt := textOf(p)
-	dl := newLines(dt)
-	off := dl.off(defs[0].Range.Start, true)
+	info := fc.get(p)
+	dt := info.text
+	off := info.ls.off(defs[0].Range.Start, true)
 	if off == 0 && defs[0].Range.Start.Line == 0 {
 		return "import"
 	}
-	for _, d := range decls(dt, scan(dt)) {
-		if k := p2DeclKind(d, off); k != "" {
-			if chain && k == "field" {
-				return "field"
-			}
-			if strings.HasPrefix(p, filepath.Join("std", "core")) || strings.Contains(filepath.ToSlash(p), "/std/core/") {
-				if k == "method" && chain {
-					return "method"
-				}
-			}
-			return k
+	if k := info.declKind[off]; k != "" {
+		if chain && k == "field" {
+			return "field"
 		}
+		if strings.HasPrefix(p, filepath.Join("std", "core")) || strings.Contains(filepath.ToSlash(p), "/std/core/") {
+			if k == "method" && chain {
+				return "method"
+			}
+		}
+		return k
 	}
 	// No declaration of the scan at the target: a generic parameter, a
 	// label, a pattern binding, a payload field.
@@ -404,33 +459,6 @@ func p2KindOf(text string, ct []token, i int, declAt map[int]decl, defs []Locati
 		return "generic"
 	}
 	return "binding"
-}
-
-// p2DeclKind is the kind of the declaration (or child) of d named at off.
-func p2DeclKind(d decl, off int) string {
-	if d.NameStart == off {
-		switch {
-		case d.Detail == "error":
-			return "error"
-		case d.Kind == symField:
-			return "field"
-		case d.Kind == symEnumMember:
-			return "variant"
-		case d.Kind == symMethod:
-			return "method"
-		case d.Kind == symFunction:
-			return "function"
-		case d.Detail == "":
-			return "decl"
-		}
-		return d.Detail
-	}
-	for _, ch := range d.Children {
-		if k := p2DeclKind(ch, off); k != "" {
-			return k
-		}
-	}
-	return ""
 }
 
 // p2Typed reports whether a hover says what the name is, for its kind: a
@@ -508,12 +536,12 @@ var p2Universe = setOf("true false some none ok err fields Assert Panic Cast Tru
 
 // p2Lands reports whether a definition's range spells name, or is a
 // module's start (an import binding's definition).
-func p2Lands(l Location, name string, textOf func(string) string) bool {
+func p2Lands(l Location, name string, fc *p2FileCache) bool {
 	p, ok := uriPath(l.URI)
 	if !ok {
 		return false
 	}
-	ls := newLines(textOf(p))
+	ls := fc.get(p).ls
 	a := ls.off(l.Range.Start, true)
 	b := ls.off(l.Range.End, true)
 	if a == b && l.Range.Start.Line == 0 && l.Range.Start.Character == 0 {

@@ -14,6 +14,7 @@ import (
 // no console; "" and "console" keep /subsystem:console; ELF refuses
 // "windows"; an unknown value is refused.
 func TestSubsystem(t *testing.T) {
+	t.Parallel()
 	out, o1 := absPath(t, "a.exe"), absPath(t, "1.o")
 	for _, c := range []struct{ sub, want string }{{"", "/subsystem:console"}, {"console", "/subsystem:console"}, {"windows", "/subsystem:windows"}} {
 		got, err := linkArgs(LinkJob{Format: COFF, Output: out, Objects: []string{o1}, Subsystem: c.sub})

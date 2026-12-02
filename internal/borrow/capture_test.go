@@ -71,6 +71,7 @@ func (k capKit) capturePlace(m *mb, env mir.LocalID, rec types.TypeID, i uint32)
 // beside the reborrow of xs is E0501 at the call, as xs.Sort(fn(..) { return
 // xs.Len() > 1 }) is.
 func TestCaptureConflictsAtCall(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		src  mir.LocalID // the captured parameter: 1 is xs, 2 is ys
@@ -123,6 +124,7 @@ func TestCaptureConflictsAtCall(t *testing.T) {
 // TestEnvLoansEndWithStatement: after the call and the end of its
 // temporaries, mut n and a write of n are accepted.
 func TestEnvLoansEndWithStatement(t *testing.T) {
+	t.Parallel()
 	k := capKit{newKit(t)}
 	ri := k.tab.Ref(types.Int)
 	f1 := k.tab.Fn(types.FnType{Params: []types.FnParam{{Type: ri}}, Result: types.Bool})
@@ -160,6 +162,7 @@ func (k capKit) literalBody(name string, ps []types.Param, result types.TypeID, 
 // returning a bool computed from a capture, or a loan from its own
 // parameter that its signature names, is clean.
 func TestE0609_ResultLoan(t *testing.T) {
+	t.Parallel()
 	ri := func(k capKit) types.TypeID { return k.tab.Ref(types.Int) }
 	t.Run("str", func(t *testing.T) {
 		k := capKit{newKit(t)}
@@ -219,6 +222,7 @@ func TestE0609_ResultLoan(t *testing.T) {
 // reference into its mut parameter is E0609 (store), not E0604; storing a
 // plain copy of a capture is clean.
 func TestE0609_StoredLoan(t *testing.T) {
+	t.Parallel()
 	ri := func(k capKit) types.TypeID { return k.tab.Ref(types.Int) }
 	t.Run("store-loan", func(t *testing.T) {
 		k := capKit{newKit(t)}
@@ -247,6 +251,7 @@ func TestE0609_StoredLoan(t *testing.T) {
 // moves through the hidden parameter is E0609 (write, mut-borrow, move),
 // never E0507 or E0409; a read and a shared borrow are clean.
 func TestE0609_Backstop(t *testing.T) {
+	t.Parallel()
 	ri := func(k capKit) types.TypeID { return k.tab.Ref(types.Int) }
 	for _, tc := range []struct {
 		name, reason string
@@ -367,6 +372,7 @@ func (k capKit) buildMutEnv(m *mb, rec, ref types.TypeID, srcs ...mir.Place) (mi
 //   - mut captures of two distinct locals are clean;
 //   - a mut capture's loan ends at the call's statement end (R14).
 func TestMutCaptureConflictsAtCall(t *testing.T) {
+	t.Parallel()
 	t.Run("mut-capture-beside-shared-arg", func(t *testing.T) {
 		k := capKit{newKit(t)}
 		ri := k.tab.Ref(types.Int)
@@ -440,6 +446,7 @@ func TestMutCaptureConflictsAtCall(t *testing.T) {
 // writing through a captured &int is E0507 naming *p (not E0609); moving a
 // var linear capture is E0609 (move).
 func TestMutCaptureBody(t *testing.T) {
+	t.Parallel()
 	t.Run("disjoint-mut-captures-and-write", func(t *testing.T) {
 		k := capKit{newKit(t)}
 		rec, rf := k.mutEnv([]string{"a", "b"}, []types.TypeID{types.Int, types.Int}, []bool{true, true})
@@ -512,6 +519,7 @@ func TestMutCaptureBody(t *testing.T) {
 //   - a literal-local loan stored into a capture is E0505;
 //   - a non-writable static loan stored into a capture is clean.
 func TestE0609_StoreIntoCapture(t *testing.T) {
+	t.Parallel()
 	ri := func(k capKit) types.TypeID { return k.tab.Ref(types.Int) }
 	t.Run("param-loan-into-capture", func(t *testing.T) {
 		k := capKit{newKit(t)}

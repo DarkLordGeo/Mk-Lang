@@ -13,6 +13,7 @@ import (
 )
 
 func TestTests(t *testing.T) {
+	t.Parallel()
 	runBodyCases(t, []bodyCase{
 		{"with sys", "test \"x\" (sys: &System) {\n\ts := sys\n}\n", ""},
 		{"without a parameter", "test \"x\" {\n\tx := 1\n}\n", ""},
@@ -25,6 +26,7 @@ func TestTests(t *testing.T) {
 const genSrc = "import std.core\n\nGenerate(g: mut core.Gen, t: core.Type) {\n\tg.Emit(Describe(t))\n}\n\nDescribe(t: core.Type): core.Code {\n\treturn quote {\n\t\tx := 1\n\t}\n}\n\n"
 
 func TestE0705_GenAtRunTime_Local(t *testing.T) {
+	t.Parallel()
 	runBodyCases(t, []bodyCase{
 		{"generator and helper", genSrc, ""},
 		{"a generator calls a generator", genSrc + "H(g: mut core.Gen, t: core.Type) {\n\tGenerate(g, t)\n}\n", ""},
@@ -39,6 +41,7 @@ func TestE0705_GenAtRunTime_Local(t *testing.T) {
 // unit that is not gen-only changes only that unit's diagnostics; H's
 // diagnostics and read set are the same.
 func TestE0705_GenAtRunTime_Incremental(t *testing.T) {
+	t.Parallel()
 	const h = "H(t: core.Type): core.Code {\n\treturn quote {\n\t\ty := 2\n\t}\n}\n\n"
 	unitOf := func(src string) (string, string, string) {
 		w := newWorld(t, true)
@@ -71,6 +74,7 @@ func TestE0705_GenAtRunTime_Incremental(t *testing.T) {
 }
 
 func TestContracts(t *testing.T) {
+	t.Parallel()
 	const span = "struct Span {\n\tlo: int\n\thi: int\n\tinvariant lo <= hi\n}\n\nSpan.Len(&self): int\n\tensures result >= 0\n{\n\treturn self.hi - self.lo\n}\n\nSafeDiv(a: i32, b: i32): i32\n\trequires b != 0\n{\n\treturn a / b\n}\n\n"
 	runBodyCases(t, []bodyCase{
 		{"the reference's Span test", span + "test \"len\" {\n\tAssert(Span(lo: 1, hi: 4).Len() == 3)\n}\n", ""},
@@ -90,6 +94,7 @@ func TestContracts(t *testing.T) {
 }
 
 func TestE0807(t *testing.T) {
+	t.Parallel()
 	const src = "linear struct H {\n\tn: int\n}\n\nH.Close(self) {\n}\n\nH.Peek(&self): int {\n\treturn self.n\n}\n\nLook(h: &H) {\n}\n\nerror E\n\n"
 	runBodyCases(t, []bodyCase{
 		{"two values", src + "F(a: H, b: H): E!void {\n\tonerr {\n\t\ta.Close()\n\t\tb.Close()\n\t}\n\tfail E\n}\n", "E0807@18:2"},

@@ -75,15 +75,23 @@ func wslGuard() {
 	}
 }
 
+var (
+	needToolsOnce sync.Once
+	needToolsVal  *toolchain.Tools
+	needToolsErr  error
+)
+
 // needTools stops the test (notRun) when no LLVM is found and returns the
-// tools.
+// tools, discovered once per test process.
 func needTools(t *testing.T) *toolchain.Tools {
 	t.Helper()
-	tools, err := toolchain.Discover(toolchain.Options{})
-	if err != nil {
-		notRun(t, "no LLVM: %v (the gate fails on this skip)", err)
+	needToolsOnce.Do(func() {
+		needToolsVal, needToolsErr = toolchain.Discover(toolchain.Options{})
+	})
+	if needToolsErr != nil {
+		notRun(t, "no LLVM: %v (the gate fails on this skip)", needToolsErr)
 	}
-	return tools
+	return needToolsVal
 }
 
 // runner is the argv prefix that runs target's executables here, or a skip.
@@ -123,12 +131,17 @@ const runnerWarmup = 90 * time.Second
 var (
 	warmOnce sync.Once
 	warmErr  string // set when the warm-up timed out
+	wslMu    sync.Mutex
 )
 
 // runExe runs exe with stdin and returns stdout, stderr and the status.
 func runExe(t *testing.T, target types.Target, exe string, stdin string, args ...string) (string, string, int) {
 	t.Helper()
 	prefix := runner(t, target)
+	if len(prefix) > 0 {
+		wslMu.Lock()
+		defer wslMu.Unlock()
+	}
 	argv := append(append([]string(nil), prefix...), toolchain.HostPathFor(prefix, exe))
 	argv = append(argv, args...)
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
@@ -154,7 +167,7 @@ func runExe(t *testing.T, target types.Target, exe string, stdin string, args ..
 func buildProgram(t *testing.T, file string, target types.Target, prof types.Profile, dir string) string {
 	t.Helper()
 	tools := needTools(t)
-	s, err := NewSession(Config{Root: file, Target: target, Profile: prof, Tools: tools, CacheDir: t.TempDir()})
+	s, err := NewSession(Config{Root: file, Target: target, Profile: prof, Tools: tools})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -415,7 +428,7 @@ func TestRunNamedBin(t *testing.T) {
 		"b/b.mk": "export Main(sys: &System): int {\n    return 4\n}\n",
 	}
 	dir := writeTree(t, files)
-	s, err := NewSession(Config{Root: dir, Tools: tools, CacheDir: t.TempDir()})
+	s, err := NewSession(Config{Root: dir, Tools: tools})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -424,7 +437,7 @@ func TestRunNamedBin(t *testing.T) {
 	if !errors.As(err, &ue) || !strings.Contains(ue.Msg, "a, b") {
 		t.Errorf("no --bin: err %v, want a usage error naming a, b", err)
 	}
-	s, err = NewSession(Config{Root: dir, Bin: "b", Tools: tools, CacheDir: t.TempDir()})
+	s, err = NewSession(Config{Root: dir, Bin: "b", Tools: tools})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -441,6 +454,7 @@ func TestRunNamedBin(t *testing.T) {
 // TestE0001_NoLLVM: a native build with no usable LLVM is one E0001 naming
 // the searched directories, exit 2, and nothing is written.
 func TestE0001_NoLLVM(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	src := filepath.Join(dir, "seven.mk")
 	if err := os.WriteFile(src, []byte("export Main(sys: &System): int {\n    return 7\n}\n"), 0o644); err != nil {
@@ -467,7 +481,7 @@ func TestE0001_NoLLVM(t *testing.T) {
 func unitSession(t *testing.T) *CorpusSession {
 	t.Helper()
 	tools := needTools(t)
-	c, err := NewCorpusSession(Config{Tools: tools, CacheDir: t.TempDir()})
+	c, err := NewCorpusSession(Config{Tools: tools})
 	if err != nil {
 		t.Fatal(err)
 	}

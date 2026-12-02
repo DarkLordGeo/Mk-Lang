@@ -26,6 +26,7 @@ import (
 // zero-extends, as the evaluator's clampTo does; to a wider signed type it
 // sign-extends with no clamp.
 func TestCastSatWidenClamps(t *testing.T) {
+	t.Parallel()
 	e := newTestEnv()
 	k := newSimdKit(e)
 	v8 := k.vec(types.I8, 8)
@@ -105,6 +106,7 @@ func (g *genericVec) at(lane types.TypeID, n int) types.TypeID {
 // so llvm.fma is the instruction, never an fmaf libcall; the module
 // compiles on both hosted targets.
 func TestIntrinsicFnValue(t *testing.T) {
+	t.Parallel()
 	e := newTestEnv()
 	g := newGenericVec(e)
 	tp := e.tt.Param(0)
@@ -188,6 +190,7 @@ func writeLL(t *testing.T, ll string) string {
 // one with it (so a kreg input still finds a register); win64 clobbers
 // none of them. An explicit k1 output keeps k1 out of the set.
 func TestClobberABIMaskRegisters(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		target types.Target
 		avx512 bool
@@ -248,6 +251,7 @@ func TestClobberABIMaskRegisters(t *testing.T) {
 // on both triples; the name form stays because older clangs were not
 // checked for it.
 func TestSymOperand(t *testing.T) {
+	t.Parallel()
 	for _, target := range []types.Target{types.X86_64Linux, types.X86_64Windows} {
 		t.Run(target.Name, func(t *testing.T) {
 			e := newTestEnv()
@@ -292,6 +296,7 @@ func TestSymOperand(t *testing.T) {
 // 64, and so is the stack slot of a local of it, at dev and release; the
 // module compiles.
 func TestGlobalAndAllocaAlign(t *testing.T) {
+	t.Parallel()
 	for _, prof := range []types.Profile{types.Dev, types.Release} {
 		t.Run(map[types.Profile]string{types.Dev: "dev", types.Release: "release"}[prof], func(t *testing.T) {
 			e := newTestEnv()

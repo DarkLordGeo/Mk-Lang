@@ -64,6 +64,7 @@ func treeOf(files map[string]string) *fetch.Tree {
 }
 
 func TestSeedBuildsLinesAndTrees(t *testing.T) {
+	t.Parallel()
 	kits := t.TempDir()
 	gs := newGitServer(t)
 	web := seedKit(t, kits, "web", "web")
@@ -131,6 +132,7 @@ func TestSeedBuildsLinesAndTrees(t *testing.T) {
 }
 
 func TestSeedRefuses(t *testing.T) {
+	t.Parallel()
 	kits := t.TempDir()
 	gs := newGitServer(t)
 	web := seedKit(t, kits, "web", "web")

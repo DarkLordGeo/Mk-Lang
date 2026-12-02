@@ -99,6 +99,7 @@ func wantIn(t *testing.T, text string, frags ...string) {
 }
 
 func TestEmptyBodies(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, "F() {\n}\nerror E\nG(): E!void {\n}\nconst C: int = 3\n")
 	for _, k := range []string{"F", "G", "C"} {
 		if l.body(k) == nil {
@@ -115,12 +116,14 @@ func TestEmptyBodies(t *testing.T) {
 }
 
 func TestSlice(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, "Add(a: int, b: int): int {\n\treturn a + b\n}\nF(): int {\n\tx := 1\n\tvar y := Add(x, 2)\n\ty += 3\n\treturn y\n}\n")
 	t.Log(l.print("F"))
 	wantIn(t, l.print("F"), "Add", "return")
 }
 
 func TestShowSample(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `error E
 error D
 Load(id: int): E!int {

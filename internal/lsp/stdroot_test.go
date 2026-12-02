@@ -55,6 +55,7 @@ export Use(): int {
 // reaches the file, and hover shows each name's declaration with its
 // comment and module.
 func TestLSPStdPackageBrowsed(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join(t.TempDir(), "std")
 	must(t, os.MkdirAll(filepath.Join(dir, "a"), 0o755))
 	must(t, writeFile(filepath.Join(dir, "pkg.mk"), stdPkgManifest))
@@ -102,6 +103,7 @@ func TestLSPStdPackageBrowsed(t *testing.T) {
 // would be E0202 and E0101), so it has no diagnostics, and its hovers
 // answer from that check and name the std module.
 func TestLSPStdCopyBrowsed(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "main.mk")
 	must(t, writeFile(path, stdFixture))

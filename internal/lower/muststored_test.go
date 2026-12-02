@@ -30,6 +30,7 @@ import (
 // else (value and named), match, and Must and else in a defer lower;
 // return and `_ =` of the value are check's E0802.
 func TestStoredUnionForms(t *testing.T) {
+	t.Parallel()
 	const pre = `error Bad
 
 Get(n: int): Bad!int {
@@ -123,6 +124,7 @@ F(c: bool, r: Bad!int, h: H, a: [2]H, sl: []H, t: (a: Bad!int, b: int), o: ?(Bad
 // TestMustStoredPanics: Must on a stored E!T switches on the value's
 // discriminant and panics with its error, as Must on a fallible call does.
 func TestMustStoredPanics(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `error Bad
 
 struct H {
@@ -165,6 +167,7 @@ Linear(t: Bad!Ticket): int {
 // (E0402 with Res's release facts), as a call's destination is, not an
 // E!Res with none.
 func TestMustDroppedLinearPayload(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, resSrc+`Stmt(r: E!Res) {
 	r.Must()
 }

@@ -18,6 +18,7 @@ import (
 )
 
 func TestDep_CanonicalIDForm(t *testing.T) {
+	t.Parallel()
 	id := canonicalID("util", "../util")
 	if !strings.HasPrefix(id, "util_") || len(id) != len("util_")+8 || !validDepName(id) {
 		t.Errorf("id %q", id)
@@ -36,6 +37,7 @@ func TestDep_CanonicalIDForm(t *testing.T) {
 // whose modules carry its canonical id; the id is the same in another
 // checkout (it is of the relative directory).
 func TestDep_LocalNamesAreAliases(t *testing.T) {
+	t.Parallel()
 	files := map[string]string{
 		"app/pkg.mk":    depManifest("app", pathDep("u", "../util"), pathDep("other", "../other")),
 		"app/a.mk":      "import u.src\nimport other\n\nexport A(): int {\n    return src.Two() + other.Four()\n}\n",
@@ -73,6 +75,7 @@ func TestDep_LocalNamesAreAliases(t *testing.T) {
 // A diagnostic names a dependency's module as the importer's manifest
 // does, never by its canonical id.
 func TestDep_DiagnosticUsesLocalName(t *testing.T) {
+	t.Parallel()
 	ws := writeTree(t, map[string]string{
 		"app/pkg.mk":    depManifest("app", pathDep("u", "../util")),
 		"app/a.mk":      "import u.src\n\nexport A(): int {\n    return src.Hidden()\n}\n",
@@ -99,6 +102,7 @@ func TestDep_DiagnosticUsesLocalName(t *testing.T) {
 // A canonical id equal to the first segment of one of the root's own
 // modules is E0202 id-clash at the Dep.
 func TestDep_IDClashWithRootModule(t *testing.T) {
+	t.Parallel()
 	ws := writeTree(t, map[string]string{
 		"app/pkg.mk":              depManifest("app", pathDep("util", "../util")),
 		"app/" + utilID + "/x.mk": "export X(): int {\n    return 1\n}\n",
@@ -111,6 +115,7 @@ func TestDep_IDClashWithRootModule(t *testing.T) {
 // A vendor/ in the old layout (vendor/<name>, no index.txt) is read, with
 // a note naming mk vendor.
 func TestDep_VendorOldLayoutNote(t *testing.T) {
+	t.Parallel()
 	ws := workspace(t, []string{pathDep("util", "../util")}, nil)
 	app := filepath.Join(ws, "app")
 	if err := copyPackage(filepath.Join(ws, "util"), filepath.Join(app, "vendor", "util")); err != nil {
@@ -130,6 +135,7 @@ func TestDep_VendorOldLayoutNote(t *testing.T) {
 }
 
 func TestVendor_IndexRoundTrip(t *testing.T) {
+	t.Parallel()
 	vi := &vendorIndex{entries: []vendorEntry{
 		{key: "https://example.com/ini.tar.gz", version: "-", cid: "ini_00000001"},
 		{key: "../util", version: "-", cid: utilID},

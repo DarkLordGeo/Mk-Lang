@@ -30,6 +30,7 @@ import (
 // clause of the caller can now meet. Each step is checked warm and cold,
 // with fresh caches per cycle, then a verify check.
 func TestInvalidation_RestateByMeaning(t *testing.T) {
+	t.Parallel()
 	const own = "enum Arch {\n    X64\n}\n\n"
 	lib := func(hidden bool) string {
 		s := "export F[const N: int](): int\n    requires N < 4 && Arch.X64 == Arch.X64\n{\n    return N\n}\n"

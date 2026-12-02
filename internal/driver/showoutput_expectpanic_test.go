@@ -18,6 +18,9 @@ import (
 )
 
 func TestShowOutputExpectedPanic(t *testing.T) {
+	if !linuxRun() {
+		t.Parallel()
+	}
 	src := "import std.testing\n\n" +
 		"Load(off: u64): u64 {\n    Assert(off & 7 == 0)\n    return off\n}\n\n" +
 		"test \"refused\" (sys: &System) {\n    sys.Print(\"checked 9\\n\") else {}\n" +

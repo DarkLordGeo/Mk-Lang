@@ -21,6 +21,8 @@ func TestMain(m *testing.M) {
 	os.Exit(runWithCache(m))
 }
 
+var testSeedRoot string
+
 func runWithCache(m *testing.M) int {
 	if os.Getenv("MK_CACHE") == "" {
 		dir, err := os.MkdirTemp("", "mk-driver-test-cache-")
@@ -31,5 +33,12 @@ func runWithCache(m *testing.M) int {
 		defer os.RemoveAll(dir)
 		os.Setenv("MK_CACHE", dir)
 	}
+	seedDir, err := os.MkdirTemp("", "mk-driver-test-seeds-")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	defer os.RemoveAll(seedDir)
+	testSeedRoot = seedDir
 	return m.Run()
 }

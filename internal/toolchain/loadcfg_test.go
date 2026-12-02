@@ -22,6 +22,7 @@ import (
 // after /out on a COFF line; 0 leaves the line TestLinkArchives pins; an
 // ELF link refuses it.
 func TestLoadConfigArgs(t *testing.T) {
+	t.Parallel()
 	out, o1 := absPath(t, "a.exe"), absPath(t, "1.o")
 	got, err := linkArgs(LinkJob{Format: COFF, Output: out, Objects: []string{o1}, DependentLoadFlags: 0xA00})
 	want := []string{"/nologo", "/nodefaultlib", "/entry:mk_start", "/subsystem:console", "/osversion:10.0", "/machine:x64", "/Brepro",
@@ -40,6 +41,7 @@ func TestLoadConfigArgs(t *testing.T) {
 // without has no load configuration; a second link leaves no mklc- directory. The plain image
 // runs (its exit code is the module's).
 func TestLoadConfigLink(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS != "windows" {
 		t.Skip("links and runs a Windows image")
 	}
@@ -145,6 +147,7 @@ func dependentLoadFlags(t *testing.T, exe string) (uint16, bool) {
 // TestLoadConfigObject: the object is a COFF x64 object whose one symbol
 // is _load_config_used, external, in section 1.
 func TestLoadConfigObject(t *testing.T) {
+	t.Parallel()
 	b := loadConfigObject()
 	f, err := pe.NewFile(strings.NewReader(string(b)))
 	if err != nil {

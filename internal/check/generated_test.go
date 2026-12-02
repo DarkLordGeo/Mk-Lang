@@ -39,6 +39,7 @@ func runM4Cases(t *testing.T, cases []bodyCase) {
 // of a type's function in namespace form, and needs `unsafe` as a call by
 // name does.
 func TestE1101_StrFromCNamespaceForm(t *testing.T) {
+	t.Parallel()
 	runM4Cases(t, []bodyCase{
 		{"outside unsafe", "F(p: *u8): str {\n\treturn str.FromC(p)\n}\n", "E1101@2:9"},
 		{"in unsafe", "F(p: *u8): str {\n\tunsafe \"p is a C string\" {\n\t\treturn str.FromC(p)\n\t}\n}\n", ""},
@@ -57,6 +58,7 @@ func zvCase(name, ty, want string) bodyCase {
 // TestArenaSliceZeroValid: Arena.Slice zero-fills, so its T must be
 // a type whose all-zero bytes are a value, else E0701 at the call.
 func TestArenaSliceZeroValid(t *testing.T) {
+	t.Parallel()
 	const at = "E0701@35:12"
 	runM4Cases(t, []bodyCase{
 		zvCase("u8", "u8", ""),
@@ -90,6 +92,7 @@ func TestArenaSliceZeroValid(t *testing.T) {
 // used as a fn value is E0705 at the use; a direct call, and a function
 // whose const is a generic argument, are not.
 func TestE0705_ConstParamFnValue(t *testing.T) {
+	t.Parallel()
 	const twice = "Twice(const k: int): int {\n\treturn k * 2\n}\n\nGet[const N: int](): int {\n\treturn N\n}\n\nstruct P {\n\tx: int\n}\n\nP.Scale(&self, const k: int): int {\n\treturn self.x * k\n}\n\n"
 	runM4Cases(t, []bodyCase{
 		{"by name", twice + "F(): int {\n\tf := Twice\n\treturn f(3)\n}\n", "E0705@18:7"},
@@ -106,6 +109,7 @@ func TestE0705_ConstParamFnValue(t *testing.T) {
 // the first impl's gen line, and `first_output` the first impl's generated
 // text. A handwritten first impl keeps `first` at its declaration.
 func TestE0704_GeneratedDuplicateCitesGenLine(t *testing.T) {
+	t.Parallel()
 	const src = "interface I {\n}\n\nstruct S {\n}\n\nimpl I for S {\n}\n\nimpl I for S {\n}\n"
 	for _, generated := range []bool{false, true} {
 		w := newWorld(t, true)
@@ -148,6 +152,7 @@ func TestE0704_GeneratedDuplicateCitesGenLine(t *testing.T) {
 // `reason: orphan`, at the impl in the generated text (gen.Wrap re-anchors
 // it at the gen line), whether or not the impl came from a generator.
 func TestE0704_GeneratedOrphanAtGenLine(t *testing.T) {
+	t.Parallel()
 	const lib = "export interface I {\n}\n\nexport struct S {\n}\n"
 	for _, generated := range []bool{false, true} {
 		w := newWorld(t, true)
@@ -184,6 +189,7 @@ func TestE0704_GeneratedOrphanAtGenLine(t *testing.T) {
 // included) survives stage 5, and check reports none of the gen line's
 // codes then; a line gen did not bind still gets check's own declaration.
 func TestGenDeclKeptFromStage4(t *testing.T) {
+	t.Parallel()
 	const lib = "export struct Gen {\n\tp: *u8\n}\n\nexport Eq(g: mut Gen, t: int) {\n}\n"
 	for _, staged := range []bool{false, true} {
 		w := newWorld(t, true)

@@ -18,6 +18,7 @@ import (
 )
 
 func TestLSPDocumentHighlight(t *testing.T) {
+	t.Parallel()
 	_, mainURI, _ := writeFixture(t)
 	c := start(t)
 	c.init(true)
@@ -31,6 +32,7 @@ func TestLSPDocumentHighlight(t *testing.T) {
 }
 
 func TestLSPFoldingRanges(t *testing.T) {
+	t.Parallel()
 	_, mainURI, _ := writeFixture(t)
 	c := start(t)
 	c.init(true)
@@ -50,6 +52,7 @@ func TestLSPFoldingRanges(t *testing.T) {
 }
 
 func TestLSPWorkspaceSymbols(t *testing.T) {
+	t.Parallel()
 	_, mainURI, _ := writeFixture(t)
 	c := start(t)
 	c.init(true)
@@ -72,6 +75,7 @@ func TestLSPWorkspaceSymbols(t *testing.T) {
 }
 
 func TestLSPSignatureHelp(t *testing.T) {
+	t.Parallel()
 	_, mainURI, _ := writeFixture(t)
 	c := start(t)
 	c.init(true)
@@ -103,6 +107,7 @@ func TestLSPSignatureHelp(t *testing.T) {
 }
 
 func TestLSPCompletionScope(t *testing.T) {
+	t.Parallel()
 	_, mainURI, _ := writeFixture(t)
 	c := start(t)
 	c.init(true)
@@ -129,6 +134,7 @@ func TestLSPCompletionScope(t *testing.T) {
 // TestLSPCapabilitiesGolden: the initialize capabilities an editor client
 // relies on change only with testdata/capabilities.golden.
 func TestLSPCapabilitiesGolden(t *testing.T) {
+	t.Parallel()
 	got, err := json.MarshalIndent(Capabilities("utf-16"), "", "  ")
 	if err != nil {
 		t.Fatal(err)
@@ -153,6 +159,7 @@ func TestLSPCapabilitiesGolden(t *testing.T) {
 // p50 and p95 over the fixture, warm. Logged, never
 // asserted.
 func TestLSPLatencyHoverCompletion(t *testing.T) {
+	t.Parallel()
 	_, mainURI, _ := writeFixture(t)
 	c := start(t)
 	c.init(true)

@@ -47,6 +47,7 @@ func wantSimdKnown(t *testing.T, s *Session, set bool) {
 }
 
 func TestSimdKnownItemsInDriverBuild(t *testing.T) {
+	t.Parallel()
 	stdDir := writeTree(t, simdStdFiles())
 	root := writeTree(t, pkgFiles(map[string]string{"a/a.mk": "import std.simd\n\n" +
 		"export Same(v: simd.Vec[i32, 4]): simd.Vec[i32, 4] {\n    return v\n}\n"}))
@@ -70,6 +71,7 @@ func TestSimdKnownItemsInDriverBuild(t *testing.T) {
 }
 
 func TestNoSimdModuleLeavesFieldsNoItem(t *testing.T) {
+	t.Parallel()
 	s, err := NewSession(Config{Root: writeTree(t, pkgFiles(map[string]string{"a/a.mk": "export F(): int {\n    return 1\n}\n"})),
 		StdDir: fakeStd(t), NoCache: true})
 	if err != nil {
@@ -80,6 +82,7 @@ func TestNoSimdModuleLeavesFieldsNoItem(t *testing.T) {
 }
 
 func TestSimdKnownItemsInCorpusSession(t *testing.T) {
+	t.Parallel()
 	c, err := NewCorpusSession(Config{StdDir: writeTree(t, simdStdFiles())})
 	if err != nil {
 		t.Fatal(err)

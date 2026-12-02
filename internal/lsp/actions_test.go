@@ -43,6 +43,7 @@ func titled(acts []codeAction, prefix string) (codeAction, bool) {
 // fill a match's missing arms, organise imports, and explain a code (the
 // command answers with window/showDocument of the explain file).
 func TestLSPCodeActionsExtra(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "a.mk")
 	uri := pathURI(path)

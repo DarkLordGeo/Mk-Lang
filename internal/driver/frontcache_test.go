@@ -22,6 +22,9 @@ import (
 // would turn it off).
 func frontCheck(t *testing.T, cfg Config) Result {
 	t.Helper()
+	if cfg.StdDir == "" && !cfg.BrowseStd && cfg.StdTests == "" {
+		cfg.LazyStd = true
+	}
 	s, err := NewSession(cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -55,10 +58,12 @@ func pkgOnly(ms []string) []string {
 // every module from the cache, and prints the same --json; a third does
 // the same (the candidate stored by the first build still validates).
 func TestFrontWarmCheckEqualsCold(t *testing.T) {
+	t.Parallel()
 	for _, target := range []types.Target{types.X86_64Windows, types.X86_64Linux} {
 		t.Run(target.Name, func(t *testing.T) {
+			t.Parallel()
 			dir := writeTree(t, incPkg("x + 1"))
-			cfg := Config{Root: dir, CacheDir: t.TempDir(), Target: target}
+			cfg := Config{Root: dir, CacheDir: t.TempDir(), Target: target, LazyStd: true}
 			cold := frontCheck(t, cfg)
 			if len(cold.Report.Diags) > 0 {
 				t.Fatalf("cold check:\n%s", cold.Report.Text(cold.Sources))
@@ -92,8 +97,13 @@ func TestFrontWarmCheckEqualsCold(t *testing.T) {
 // After each edit the warm --json equals a cold check of the edited source
 // into a fresh cache.
 func TestFrontBodyEditMissesOneModule(t *testing.T) {
+	t.Parallel()
 	dir := writeTree(t, incPkg("x + 1"))
-	cfg := Config{Root: dir, CacheDir: t.TempDir(), Target: types.X86_64Windows}
+	base := Config{Target: types.X86_64Windows, LazyStd: true}
+	seed := stdSeedCheck(t, base)
+	cfg := base
+	cfg.Root = dir
+	cfg.CacheDir = seededCache(t, seed)
 	cold := frontCheck(t, cfg)
 	if len(cold.Report.Diags) > 0 || len(cold.Trace.NotStored) > 0 {
 		t.Fatalf("cold check: not stored %q\n%s", cold.Trace.NotStored, cold.Report.Text(cold.Sources))
@@ -108,7 +118,7 @@ func TestFrontBodyEditMissesOneModule(t *testing.T) {
 		if got := pkgOnly(warm.Trace.ModulesResolved); !slices.Equal(got, missed) {
 			t.Errorf("resolved %q, want %q", got, missed)
 		}
-		fresh := frontCheck(t, Config{Root: dir, CacheDir: t.TempDir(), Target: cfg.Target})
+		fresh := frontCheck(t, Config{Root: dir, CacheDir: seededCache(t, seed), Target: cfg.Target, LazyStd: true})
 		if !bytes.Equal(jsonOf(t, warm), jsonOf(t, fresh)) {
 			t.Errorf("warm --json %s, cold %s", jsonOf(t, warm), jsonOf(t, fresh))
 		}
@@ -152,6 +162,7 @@ func frontBuild(t *testing.T, cfg Config, out string) (Result, []byte) {
 // package, dev and release, on both targets (a Linux build is a cross
 // build and runs nothing). The warm build compiles no pack either.
 func TestFrontWarmBuildEqualsCold(t *testing.T) {
+	t.Parallel()
 	tools := needTools(t)
 	fizz, err := filepath.Abs(filepath.Join("..", "..", "tests", "programs", "fizz.mk"))
 	if err != nil {
@@ -162,7 +173,8 @@ func TestFrontWarmBuildEqualsCold(t *testing.T) {
 		for _, prof := range []types.Profile{types.Dev, types.Release} {
 			for _, name := range []string{"fizz", "pkg"} {
 				t.Run(target.Name+"/"+prof.String()+"/"+name, func(t *testing.T) {
-					cfg := Config{Root: roots[name], CacheDir: t.TempDir(), Target: target, Profile: prof, Tools: tools}
+					t.Parallel()
+					cfg := Config{Root: roots[name], CacheDir: t.TempDir(), Target: target, Profile: prof, Tools: tools, LazyStd: true}
 					cold, coldExe := frontBuild(t, cfg, filepath.Join(t.TempDir(), "out.exe"))
 					if len(cold.Trace.NotStored) > 0 {
 						t.Errorf("not stored: %q", cold.Trace.NotStored)
@@ -188,11 +200,15 @@ func TestFrontWarmBuildEqualsCold(t *testing.T) {
 // a warm check loads it, checks no body, and prints the cold --json. Its
 // importer, computed against a failed module, is not stored (poison).
 func TestWarmCheckReplaysDiagnostics(t *testing.T) {
+	t.Parallel()
 	files := pkgFiles(map[string]string{
 		"lib/lib.mk": "export Widen(n: i32): i64 {\n    return n\n}\n\nexport Twice() {\n    var n := 1\n    a := mut n\n    b := mut n\n    *a += 1\n    *b += 1\n}\n",
 		"app/app.mk": "import lib\n\nexport Use(): i64 {\n    return lib.Widen(1)\n}\n",
 	})
-	cfg := Config{Root: writeTree(t, files), CacheDir: t.TempDir(), Target: types.X86_64Windows}
+	base := Config{Target: types.X86_64Windows, LazyStd: true}
+	cfg := base
+	cfg.Root = writeTree(t, files)
+	cfg.CacheDir = seededCache(t, stdSeedCheck(t, base))
 	cold := frontCheck(t, cfg)
 	if got := codes(cold); !slices.Equal(got, []string{"E0301"}) {
 		t.Fatalf("cold codes %q, want [E0301] (E0501 is dropped by the phase rule)\n%s", got, cold.Report.Text(cold.Sources))
@@ -234,10 +250,14 @@ func TestWarmCheckReplaysDiagnostics(t *testing.T) {
 // its module unstored, so a warm check reruns it and prints the cold bytes,
 // fixes included.
 func TestWarmCheckReplaysFixes(t *testing.T) {
+	t.Parallel()
 	files := pkgFiles(map[string]string{
 		"lib/lib.mk": "export Size(): int {\n    return 1\n}\n\nexport Size(): int {\n    return 2\n}\n",
 	})
-	cfg := Config{Root: writeTree(t, files), CacheDir: t.TempDir(), Target: types.X86_64Windows}
+	base := Config{Target: types.X86_64Windows, LazyStd: true}
+	cfg := base
+	cfg.Root = writeTree(t, files)
+	cfg.CacheDir = seededCache(t, stdSeedCheck(t, base))
 	cold := frontCheck(t, cfg)
 	if got := codes(cold); !slices.Equal(got, []string{"E0206"}) {
 		t.Fatalf("codes %q\n%s", got, cold.Report.Text(cold.Sources))

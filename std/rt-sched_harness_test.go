@@ -418,8 +418,12 @@ func TestRtSched_TestBlocks(t *testing.T) {
 			for _, n := range rtsCarriers {
 				b, n := b, n
 				t.Run(fmt.Sprintf("%s/%s/carriers=%d", profile, b.name, n), func(t *testing.T) {
-					if rtsTimingBlock(b.name) && !timingRun() {
-						t.Skip(timingOff + " (the block's verdict depends on wall-clock time)")
+					if rtsTimingBlock(b.name) {
+						if !timingRun() {
+							t.Skip(timingOff + " (the block's verdict depends on wall-clock time)")
+						}
+					} else if !linuxRun() {
+						t.Parallel()
 					}
 					r := rtsRun(t, exe, b.index, 60*time.Second, append(rtsEnv(b), fmt.Sprintf("MK_CARRIERS=%d", n))...)
 					rtsJudge(t, b, r, "")
@@ -464,8 +468,12 @@ func TestRtSched_Stress(t *testing.T) {
 		for _, n := range []int{2, 3, 8, 16} {
 			b, n := b, n
 			t.Run(fmt.Sprintf("%s/carriers=%d", b.name, n), func(t *testing.T) {
-				if rtsTimingBlock(b.name) && !timingRun() {
-					t.Skip(timingOff + " (the block's verdict depends on wall-clock time)")
+				if rtsTimingBlock(b.name) {
+					if !timingRun() {
+						t.Skip(timingOff + " (the block's verdict depends on wall-clock time)")
+					}
+				} else if !linuxRun() {
+					t.Parallel()
 				}
 				for seed := 1; seed <= seeds; seed++ {
 					r := rtsRun(t, exe, b.index, 120*time.Second, append(rtsEnv(b), fmt.Sprintf("MK_CARRIERS=%d", n),
@@ -775,6 +783,7 @@ func rtsLinuxLines(out string) map[string]rtsLinuxLine {
 // status kept when a stamp does not parse or one is missing, the old
 // four-field form, and other output ignored.
 func TestRtSched_LinuxResultLines(t *testing.T) {
+	t.Parallel()
 	out := "3 4 auto 101 1731650000000000000 1731650001250000000\r\n" +
 		"3 4 epoll 0 1731650000000000000N 1731650000500000000N\n" +
 		"5 1 auto 124\n" +

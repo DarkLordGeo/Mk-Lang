@@ -17,6 +17,7 @@ import (
 // written, nothing is exported without a line, and every type the
 // reference's import table names for the module is declared.
 func TestSTDCOLL_APIMatchesReference(t *testing.T) {
+	t.Parallel()
 	const mod = "std.coll"
 	var want []string // the reference's lines, as std.coll writes them
 	for _, it := range parseReferenceAPI(t) {

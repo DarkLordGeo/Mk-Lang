@@ -22,6 +22,7 @@ import (
 // slot before it runs, so the bounds check and the access use one value.
 // Before, ys[i][Bump(mut i)] checked ys[0] and read ys[5] unchecked.
 func TestNestedIndexStaleLocal(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `Bump(x: mut int): int {
 	*x += 5
 	return 0
@@ -66,6 +67,7 @@ Inert(ys: [][]int, j: int): int {
 // ys[Next(mut i)], i) passes the i read in pass 1 (0), not the one Next
 // wrote.
 func TestR13_EarlierBorrowFormSlotsLaterArg(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `Next(n: mut int): int {
 	*n += 1
 	return *n
@@ -99,6 +101,7 @@ H(xs: [4]int) {
 // or arguments (before: Validate M5, a Scope destination for an int
 // result).
 func TestScopeValueWithNestedCall(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `Pick(io: Io, n: int): Io {
 	return io
 }
@@ -153,6 +156,7 @@ S(io: Io) {
 // the loop. Before, m[j] was indexed live and j = 1 moved the loop to
 // another row past the one bounds check.
 func TestIndexedSourceIndexWritten(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `Arr(m: [2][3]int): int {
 	var s := 0
 	var j := 0
@@ -215,6 +219,7 @@ Keep(a: [2](mut []int), m: [2][3]int): int {
 // a destructure binds out of the one whole temporary. Before, it
 // was an ICE.
 func TestNestedStructDestructure(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, resSrc+`struct Point {
 	x: int
 	y: int
@@ -247,6 +252,7 @@ G(w: (q: Wrap, n: int)): int {
 // from it. Before, the payload was moved straight out of the parameter, an
 // E0409 to borrow.
 func TestOptElseTakesFromTemporary(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, resSrc+`F(o: ?Res) {
 	r := o else {
 		return
@@ -281,6 +287,7 @@ H(o: ?int): int {
 // OnerrGuard on that local, so the copy is skipped where the value has
 // moved (the release rule).
 func TestR21_OnerrGuardOnDestructure(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, resSrc+`Save(): E!void {
 	var f := try Open()
 	onerr {
@@ -314,6 +321,7 @@ func TestR21_OnerrGuardOnDestructure(t *testing.T) {
 // on the narrowed x'; a cleanup registered inside the branch still uses x'.
 // Before, the outer defer borrowed x' (Validate M4: &int to a &$0 place).
 func TestTypeTest_OuterDeferOnExitFromBranch(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `Show[T](x: &T) {
 }
 F[T](var n: T, c: bool) {
@@ -363,6 +371,7 @@ F[T](var n: T, c: bool) {
 // is entered through an OnerrGuard on f; g, the body's own local, is never
 // guarded.
 func TestR21_OnerrGuardBindingTwin(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, resSrc+`Save(): E!void {
 	var f := try Open()
 	onerr {

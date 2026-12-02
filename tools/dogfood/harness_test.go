@@ -34,6 +34,7 @@ func write(t *testing.T, dir string, files map[string]string) {
 // TestCaseFilesMostSpecificWins: a case's files resolve per target and
 // profile, target.profile before target before profile before none.
 func TestCaseFilesMostSpecificWins(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	write(t, dir, map[string]string{
 		"a.args":                     "one\ntwo words\n",
@@ -90,6 +91,7 @@ func TestCaseFilesMostSpecificWins(t *testing.T) {
 // TestCaseFileErrors: a bad qualifier, a bad case name and a bad
 // .sim are errors, never a silently skipped case.
 func TestCaseFileErrors(t *testing.T) {
+	t.Parallel()
 	for name, files := range map[string]map[string]string{
 		"qualifier": {"a.x86_64-macos.out": ""},
 		"name":      {"a b.out": ""},
@@ -114,6 +116,7 @@ func TestCaseFileErrors(t *testing.T) {
 // in either slash direction, and $SEED is the run's seed in the expected
 // output.
 func TestNormalizePaths(t *testing.T) {
+	t.Parallel()
 	x := Subst{Cases: `D:\src\mk\Dogfoods\x\cases`, Work: `V:\w\x\case`, Seed: "7"}
 	got := x.normalize([]byte(`open D:\src\mk\Dogfoods\x\cases/in.txt; wrote V:/w/x/case/out` + "\n"))
 	if want := "open $CASES/in.txt; wrote $WORK/out\n"; string(got) != want {
@@ -134,6 +137,7 @@ func TestNormalizePaths(t *testing.T) {
 }
 
 func TestLinuxPath(t *testing.T) {
+	t.Parallel()
 	for in, want := range map[string]string{`D:\src\mk\a b\c`: "/mnt/d/src/mk/a b/c", `c:/x`: "/mnt/c/x", `rel\p`: "rel/p"} {
 		if got := linuxPath(in); got != want {
 			t.Errorf("linuxPath(%q) = %q, want %q", in, got, want)
@@ -161,6 +165,7 @@ func mkprof(recs ...Record) []byte {
 // without the optional trailing MKVP value-profile section) and refuses a bad
 // magic, a truncated file, and malformed or trailing VP bytes.
 func TestReadProfile(t *testing.T) {
+	t.Parallel()
 	in := []Record{{"mk.std.hash.Crc32", 4}, {"mk.std.core.str:Trim", 0}}
 	b := mkprof(in...)
 	got, err := readProfile(b)
@@ -210,6 +215,7 @@ func TestReadProfile(t *testing.T) {
 // TestFuncsOfKey: the symbols a --pgo-gen build writes (observed on
 // mk build 4b809d32406018a1, 2026-11-11) read as the library's functions.
 func TestFuncsOfKey(t *testing.T) {
+	t.Parallel()
 	for key, want := range map[string]string{
 		"mk.std.hash.Crc32":                       "std.hash.Crc32",
 		"mk.std.core.str:Trim":                    "std.core.str:Trim",
@@ -237,6 +243,7 @@ func TestFuncsOfKey(t *testing.T) {
 // lines word for word, a block with its body, and `*`; a line the library
 // surface does not have is reported.
 func TestOwnedLines(t *testing.T) {
+	t.Parallel()
 	items := referenceItems(t)
 	readme := "# x\n\n## Section 18 lines\n\n```text\nstr.Trim(self): str\nstruct System {\n    export args: []str\n}\n// std.math\n*\n// std.fs\nfs.Nope(): void\n```\n"
 	owned, bad := ownedLines(readme, items)
@@ -250,6 +257,7 @@ func TestOwnedLines(t *testing.T) {
 }
 
 func TestCountLines(t *testing.T) {
+	t.Parallel()
 	src := "// a comment\nimport std.fs\n\nMain() {\n}\n\ntest \"x\" {\n    Assert(true)\n}\n"
 	if n := countLines([]byte(src)); n != 4 {
 		t.Errorf("countLines = %d, want 4 (blank lines and test blocks out)", n)
@@ -259,6 +267,7 @@ func TestCountLines(t *testing.T) {
 // TestExempt: EXEMPT.md entries name a library line under its
 // section's heading, a kind and where the line is covered instead.
 func TestExempt(t *testing.T) {
+	t.Parallel()
 	items := referenceItems(t)
 	text := "# Exempt\n\n## std.free, on x86_64-freestanding only\n\n## std.free\n\n" +
 		"- `free.Heap(): &Heap` (execution): freestanding only. Covered instead: Dogfoods/kernel.\n" +
@@ -285,6 +294,7 @@ func TestExempt(t *testing.T) {
 // uses answers; without it only execution counts; exemptions cover their
 // half.
 func TestVerdicts(t *testing.T) {
+	t.Parallel()
 	items := referenceItems(t)
 	h := &harness{items: items}
 	line := func(c *coverage, text string) *LineCov {
@@ -360,6 +370,7 @@ func TestVerdicts(t *testing.T) {
 // TestParseUses: mk query uses --json as internal/driver writes it
 // (TestQueryUses), and a site under gen/ is generated code.
 func TestParseUses(t *testing.T) {
+	t.Parallel()
 	// Taken from mk built at 27f93ba (2026-11-11) on a package with a gen
 	// regex.Matcher line: the generator is named at the gen line, its
 	// output's items at src/gen/<target>/gen.mk.
@@ -404,6 +415,7 @@ func TestParseUses(t *testing.T) {
 // TestWriteCoverage: COVERAGE.md has a table per section with the
 // pipes of error sets escaped.
 func TestWriteCoverage(t *testing.T) {
+	t.Parallel()
 	items := referenceItems(t)
 	h := &harness{items: items, targets: []string{targetWindows}, rep: &Report{MkVersion: "mk build x"}}
 	c := newCoverage(items)
@@ -453,6 +465,7 @@ func fsErrorID(items []Item) string {
 // lines (methods, free functions, generic instances) and the lines that
 // declare no function: a struct, an error, a type alias and a const.
 func TestStaticRefsReachEveryKind(t *testing.T) {
+	t.Parallel()
 	items := referenceItems(t)
 	refs, err := parseUses([]byte(`{"uses": [
 		{"item": "std.core.System", "sites": ["src/main.mk:1:1"]},
@@ -559,6 +572,7 @@ func TestTargetsFileAndsKinds(t *testing.T) {
 // TestFreestandingDetection: a link_script or the target's name in
 // pkg.mk makes a dogfood freestanding; a hosted pkg.mk does not.
 func TestFreestandingDetection(t *testing.T) {
+	t.Parallel()
 	for pkg, free := range map[string]bool{
 		`bins: [pkg.Bin(name: "k", root: "src", link_script: "link.ld", cpu: "", subsystem: "console")]`:                 true,
 		`bins: [pkg.Bin(name: "k", root: "src", link_script: "", cpu: "", subsystem: "console")] // x86_64-freestanding`: true,
@@ -579,6 +593,7 @@ func TestFreestandingDetection(t *testing.T) {
 // TestPartialName: a cover without its default target, or any -only
 // run, writes beside its report and never replaces Dogfoods/COVERAGE.md.
 func TestPartialName(t *testing.T) {
+	t.Parallel()
 	def := strings.Join(coverTargets(), ",")
 	other := targetLinux
 	if def == targetLinux {
@@ -607,6 +622,7 @@ func TestPartialName(t *testing.T) {
 // TestBuildID: mk version's build id, with or without the release
 // line mk 1.1 prints first.
 func TestBuildID(t *testing.T) {
+	t.Parallel()
 	for in, want := range map[string]string{
 		"mk 1.1.0 commit 84316e2949c4+dirty\nmk build c74a6b270757db62 (go1.27.3 windows/amd64)\nLLVM 21.1.8\n": "c74a6b270757db62",
 		"mk build 4b809d32406018a1 (go1.27.3 windows/amd64)\n":                                                  "4b809d32406018a1",
@@ -623,6 +639,7 @@ func TestBuildID(t *testing.T) {
 // dogfood fails, even with no gap, since its references fell back to
 // execution.
 func TestRefErrorsFailCover(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	for _, tc := range []struct {
 		sum  CoverSummary
@@ -644,6 +661,7 @@ func TestRefErrorsFailCover(t *testing.T) {
 // TestPackageDirs: a library package nested in a dogfood is queried
 // with it; generated code, cases and repros are not packages of it.
 func TestPackageDirs(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	write(t, dir, map[string]string{
 		"pkg.mk":            "",
@@ -667,6 +685,7 @@ func TestPackageDirs(t *testing.T) {
 // hosted targets; an unrestricted execution on one target, or a
 // non-hardware module, still reports the missing target.
 func TestHardwareBoundCoverage(t *testing.T) {
+	t.Parallel()
 	items := []Item{
 		{Mod: "std.gpu", Text: "gpu.Open(h: &Heap, io: Io): Error!Device", InSect: "std.gpu"},
 		{Mod: "std.window", Text: "window.Open(h: &Heap, io: Io): Error!Window", InSect: "std.window"},

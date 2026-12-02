@@ -100,6 +100,7 @@ func itoaBytes(n int) []byte {
 }
 
 func TestImplib_ParseAndFilter(t *testing.T) {
+	t.Parallel()
 	// Longnames, mixed case DLL, ordinal-hinted named export (like d3d12.lib),
 	// data export (ignored), C++ mangled export (ignored).
 	lib := makeShortImportLib([]shortImportSpec{
@@ -134,6 +135,7 @@ func TestImplib_ParseAndFilter(t *testing.T) {
 }
 
 func TestImplib_Precedence(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	write := func(name string, specs []shortImportSpec) {
 		if err := os.WriteFile(filepath.Join(dir, name), makeShortImportLib(specs), 0o644); err != nil {
@@ -193,6 +195,7 @@ func TestImplib_Precedence(t *testing.T) {
 }
 
 func TestImplib_RealSDK(t *testing.T) {
+	t.Parallel()
 	root := os.Getenv("MK_CIMPORT_WINDOWS_SDK")
 	if root == "" {
 		t.Skip("MK_CIMPORT_WINDOWS_SDK is not set")
@@ -229,6 +232,7 @@ func TestImplib_RealSDK(t *testing.T) {
 }
 
 func TestImplib_MalformedArchive(t *testing.T) {
+	t.Parallel()
 	badHeader := "!<arch>\n" + arHeader("m1", 2)
 	badHeader = badHeader[:len(badHeader)-2] + "XXab"
 	hugeSize := "!<arch>\n" + arHeader("m1", 0)[:48] + "1844674407`\n" + "ab"

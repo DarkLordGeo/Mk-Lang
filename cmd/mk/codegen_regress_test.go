@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -92,6 +93,7 @@ const unordRawPkg = `const Package = pkg.Package(
 // release. LLVM's loop idiom would otherwise turn it into a call to
 // __llvm_memcpy_element_unordered_atomic_8, which no Mk link provides.
 func TestUnorderedLoopLinks(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name  string
 		files map[string]string
@@ -100,25 +102,45 @@ func TestUnorderedLoopLinks(t *testing.T) {
 		{"fixed", map[string]string{"main.mk": unordFixedMain()}, "7\n"},
 		{"rawfix", map[string]string{"main.mk": unordRawMain, "pkg.mk": unordRawPkg, "k/k.mk": unordRawK()}, "3\n"},
 	} {
+		c := c
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			dir := t.TempDir()
 			writeTree(t, dir, c.files)
 			for _, prof := range [][]string{nil, {"--release"}} {
-				exe := filepath.Join(dir, c.name+strings.Join(prof, "")+".exe")
-				if st, out, errOut := mk(append(append([]string{"build"}, prof...), "-o", exe, dir)...); st != 0 {
-					t.Fatalf("mk build %v: status %d\n%s%s", prof, st, out, errOut)
+				prof := prof
+				pname := "dev"
+				if len(prof) > 0 {
+					pname = "release"
 				}
-				// The host's own build runs natively (Windows, or Linux on
-				// the Linux leg).
-				got, err := exec.Command(exe).Output()
-				if err != nil || strings.ReplaceAll(string(got), "\r\n", "\n") != c.want {
-					t.Errorf("%s %v: %v, output %q, want %q", c.name, prof, err, got, c.want)
-				}
-				elf := filepath.Join(dir, c.name+strings.Join(prof, "")+".elf")
-				args := append(append([]string{"build", "--target", "x86_64-linux"}, prof...), "-o", elf, dir)
-				if st, out, errOut := mk(args...); st != 0 {
-					t.Errorf("mk %v: status %d\n%s%s", args, st, out, errOut)
-				}
+				t.Run(pname, func(t *testing.T) {
+					t.Parallel()
+					var wg sync.WaitGroup
+					wg.Add(2)
+					go func() {
+						defer wg.Done()
+						exe := filepath.Join(dir, c.name+strings.Join(prof, "")+".exe")
+						if st, out, errOut := mk(append(append([]string{"build"}, prof...), "-o", exe, dir)...); st != 0 {
+							t.Errorf("mk build %v: status %d\n%s%s", prof, st, out, errOut)
+							return
+						}
+						// The host's own build runs natively (Windows, or Linux on
+						// the Linux leg).
+						got, err := exec.Command(exe).Output()
+						if err != nil || strings.ReplaceAll(string(got), "\r\n", "\n") != c.want {
+							t.Errorf("%s %v: %v, output %q, want %q", c.name, prof, err, got, c.want)
+						}
+					}()
+					go func() {
+						defer wg.Done()
+						elf := filepath.Join(dir, c.name+strings.Join(prof, "")+".elf")
+						args := append(append([]string{"build", "--target", "x86_64-linux"}, prof...), "-o", elf, dir)
+						if st, out, errOut := mk(args...); st != 0 {
+							t.Errorf("mk %v: status %d\n%s%s", args, st, out, errOut)
+						}
+					}()
+					wg.Wait()
+				})
 			}
 		})
 	}
@@ -146,6 +168,7 @@ func e1109Pkg(name, second string) string {
 // x86_64-freestanding: no library is built for that target, so its
 // MkPanicHook (`never`, no C form) and MkEntry are not judged by E1109.
 func TestE1109KernelHooks(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	writeTree(t, dir, map[string]string{
 		"pkg.mk": e1109Pkg("e1109k", "kernel"),
@@ -163,13 +186,19 @@ export extern MkEntry() {
 }
 `,
 	})
+	var wg sync.WaitGroup
 	for _, prof := range [][]string{nil, {"--release"}} {
-		out := filepath.Join(dir, "k"+strings.Join(prof, "")+".elf")
-		args := append(append([]string{"build", "--bin", "kernel", "--target", "x86_64-freestanding"}, prof...), "-o", out, dir)
-		if st, o, e := mk(args...); st != 0 {
-			t.Errorf("mk %v: status %d\n%s%s", args, st, o, e)
-		}
+		wg.Add(1)
+		go func(prof []string) {
+			defer wg.Done()
+			out := filepath.Join(dir, "k"+strings.Join(prof, "")+".elf")
+			args := append(append([]string{"build", "--bin", "kernel", "--target", "x86_64-freestanding"}, prof...), "-o", out, dir)
+			if st, o, e := mk(args...); st != 0 {
+				t.Errorf("mk %v: status %d\n%s%s", args, st, o, e)
+			}
+		}(prof)
 	}
+	wg.Wait()
 }
 
 // TestE1109AnotherBinsRoot: on a hosted target the library's
@@ -177,6 +206,7 @@ export extern MkEntry() {
 // root lies under the library's is not part of the library: its Count
 // takes a slice, and the executable builds and runs.
 func TestE1109AnotherBinsRoot(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	writeTree(t, dir, map[string]string{
 		"pkg.mk": e1109Pkg("hosted", "app"),
@@ -229,6 +259,7 @@ func TestCorpusFramePointers(t *testing.T) {
 // builds with this command's frame-pointer default for each target (its
 // cliFramePointersOff names the one target whose default is off).
 func TestCLIDefaultsInDriverTests(t *testing.T) {
+	t.Parallel()
 	b, err := os.ReadFile(filepath.Join("..", "..", "internal", "driver", "hellosize_test.go"))
 	if err != nil {
 		t.Fatal(err)
@@ -250,20 +281,28 @@ func TestCLIDefaultsInDriverTests(t *testing.T) {
 func TestHelloBudgetCLIDefault(t *testing.T) {
 	t.Setenv("MK_FRAME_POINTERS", "")
 	hello := filepath.Join("..", "..", "tests", "programs", "hello.mk")
+	var wg sync.WaitGroup
 	for _, target := range []string{"x86_64-windows", "x86_64-linux"} {
+		wg.Add(1)
 		out := filepath.Join(t.TempDir(), "hello-"+target)
-		if st, o, e := mk("build", "--release", "--target", target, "-o", out, hello); st != 0 {
-			t.Fatalf("mk build %s: status %d\n%s%s", target, st, o, e)
-		}
-		fi, err := os.Stat(out)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if fi.Size() > 66560 {
-			t.Errorf("release hello for %s is %d bytes with the CLI default, over the 66,560-byte budget", target, fi.Size())
-		}
-		t.Logf("release hello for %s: %d bytes", target, fi.Size())
+		go func(target, out string) {
+			defer wg.Done()
+			if st, o, e := mk("build", "--release", "--target", target, "-o", out, hello); st != 0 {
+				t.Errorf("mk build %s: status %d\n%s%s", target, st, o, e)
+				return
+			}
+			fi, err := os.Stat(out)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			if fi.Size() > 66560 {
+				t.Errorf("release hello for %s is %d bytes with the CLI default, over the 66,560-byte budget", target, fi.Size())
+			}
+			t.Logf("release hello for %s: %d bytes", target, fi.Size())
+		}(target, out)
 	}
+	wg.Wait()
 }
 
 // TestOverflowSiteFramePointers: with frame pointers on, a main-task
@@ -280,16 +319,22 @@ func TestOverflowSiteFramePointers(t *testing.T) {
 	}
 	for _, env := range []string{"", "on"} {
 		t.Setenv("MK_FRAME_POINTERS", env)
+		var wg sync.WaitGroup
 		for _, pad := range []string{"256", "264"} {
 			dir := t.TempDir()
 			text := strings.ReplaceAll(strings.ReplaceAll(string(src), "\r\n", "\n"), "256", pad)
 			writeTree(t, dir, map[string]string{"main.mk": text})
 			for _, prof := range [][]string{nil, {"--release"}} {
-				got := runPanic(t, dir, "sm"+pad+env+strings.Join(prof, ""), prof, "MK_BACKTRACE=0")
-				if want := "panic: stack limit at main.mk:5:1\n"; got != want {
-					t.Errorf("MK_FRAME_POINTERS=%q pad %s %v: stderr %q, want %q", env, pad, prof, got, want)
-				}
+				wg.Add(1)
+				go func(dir, pad string, prof []string) {
+					defer wg.Done()
+					got := runPanic(t, dir, "sm"+pad+env+strings.Join(prof, ""), prof, "MK_BACKTRACE=0")
+					if want := "panic: stack limit at main.mk:5:1\n"; got != want {
+						t.Errorf("MK_FRAME_POINTERS=%q pad %s %v: stderr %q, want %q", env, pad, prof, got, want)
+					}
+				}(dir, pad, prof)
 			}
 		}
+		wg.Wait()
 	}
 }

@@ -30,6 +30,7 @@ import (
 // and the flags every Clang run shares match the plain ParseTriple request
 // without SystemFor.
 func TestCImport_KeyUnchanged(t *testing.T) {
+	t.Parallel()
 	id := source.HashBytes("test.identity", []byte("clang 21"))
 	for _, tc := range [][]string{nil, {`C:\sys\include`}} {
 		sys, err := SystemFor("x86_64-windows", tc, "")
@@ -108,6 +109,7 @@ func sdkDirs(root string) []string {
 // winnt.h beside it, a directory named windows.h, no sysroot or another
 // target is no flavour.
 func TestCImport_SysrootFlavour(t *testing.T) {
+	t.Parallel()
 	sdk := fakeTree(t, fakeSDK)
 	mingw := fakeTree(t, map[string]string{"include/_mingw.h": "", "include/windows.h": "", "include/winnt.h": ""})
 	lone := fakeTree(t, map[string]string{"w/windows.h": "", "w/winntx.h": "", "d/windows.h/x": "", "d/winnt.h": ""})
@@ -166,6 +168,7 @@ func isystemArgs(args []string) []string {
 // again gives the same directory, other headers another one and so another
 // cache key. No other flavour writes anything.
 func TestCImport_MicrosoftHeaders(t *testing.T) {
+	t.Parallel()
 	sdk := fakeTree(t, fakeSDK)
 	dirs := append(sdkDirs(sdk), filepath.Join(sdk, "vc"))
 	base := t.TempDir()

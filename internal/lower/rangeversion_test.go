@@ -130,6 +130,7 @@ var pvChunks = []uint64{0, 1, 3}
 // versions on as off, with every chunk of pvChunks, and versions as many
 // loops as it says.
 func TestPV_Agrees(t *testing.T) {
+	t.Parallel()
 	for _, e := range pvEdge {
 		off := pcEval(t, e.src, nil)
 		on, l := pvEval(t, e.src, VersionOptions{})
@@ -245,6 +246,7 @@ var pvKernelWant = map[string]string{
 // TestPV_BenchKernels versions every bench kernel's bodies (validating
 // each, pvVersion) and pins how many loops each rewrite versions.
 func TestPV_BenchKernels(t *testing.T) {
+	t.Parallel()
 	srcs := pvCodegenKernels(t)
 	for _, f := range pcKernels(t) {
 		srcs[kernelName(f)] = readKernel(t, f)
@@ -336,6 +338,7 @@ func pvAgrees(t testing.TB, src string) (built bool, versioned bool, diff string
 // TestPC_VersionAgrees runs 300 generated programs with the versions on
 // and off; they must agree, and enough of them must version a loop.
 func TestPC_VersionAgrees(t *testing.T) {
+	t.Parallel()
 	r := rand.New(rand.NewSource(767))
 	built, versioned := 0, 0
 	for i := 0; i < 300; i++ {
@@ -373,6 +376,7 @@ func FuzzVersionAgrees(f *testing.F) {
 // TestPV_Off: with NoRanges, or both switches set, VersionLoops returns
 // its argument.
 func TestPV_Off(t *testing.T) {
+	t.Parallel()
 	src := pvEdge[len(pvEdge)-3].src
 	for _, o := range []pcOpt{
 		{fold: true, version: &VersionOptions{NoBounds: true, NoReduce: true}},

@@ -26,6 +26,7 @@ import (
 // signature. std.math.Rem32 and Rem64 are compared like the others; if std
 // lacks one, its absence is logged.
 func TestHookTableMatchesStd(t *testing.T) {
+	t.Parallel()
 	pending := map[string]bool{"std.math.Rem64": true, "std.math.Rem32": true}
 	keys := make([]string, 0, len(runtimeSigs))
 	for k := range runtimeSigs {
@@ -76,6 +77,7 @@ func TestHookTableMatchesStd(t *testing.T) {
 // that clang rejects or a wrong-width store: std.sys.Syscall with a0 of
 // type *u8, and std.raw.Compare returning i32.
 func TestIntrinsicTypesChecked(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct{ name, want string }{
 		{"syscall-ptr", "intrinsic std.sys.Syscall argument 1 is *u8"},
 		{"compare-i32", "intrinsic std.raw.Compare returns i32"},
@@ -109,6 +111,7 @@ func TestIntrinsicTypesChecked(t *testing.T) {
 
 // TestNormSig pins the normalizer the two signature tests rely on.
 func TestNormSig(t *testing.T) {
+	t.Parallel()
 	for in, want := range map[string]string{
 		"export Atomic[T].Cas(&self, old: T, new: T): bool":                                           "[T](&self, T, T): bool",
 		"export Io.ScopeOf[E](self): Scope[E]":                                                        "[E](self): Scope[E]",

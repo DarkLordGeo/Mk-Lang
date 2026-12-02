@@ -13,7 +13,10 @@ import (
 	"go/parser"
 	"go/token"
 	"path/filepath"
+	"runtime"
+	"sort"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -133,29 +136,66 @@ func (g *guardScan) allGuarded(name string) bool {
 // and is exempt with them, since the ICE convention Guard serves is the
 // compiler's and a tool is no part of the compiler.
 func TestGoroutinesAreGuarded(t *testing.T) {
-	scans := map[string]*guardScan{}
+	t.Parallel()
+	byPkg := map[string][]goFile{}
 	for _, f := range files(t) {
 		if f.test || strings.HasPrefix(f.pkg, "tools/") {
 			continue
 		}
-		g := scans[f.pkg]
-		if g == nil {
-			g = newGuardScan(f.pkg)
-			scans[f.pkg] = g
-		}
-		if err := g.add(filepath.FromSlash(f.rel), f.src); err != nil {
-			t.Fatal(err)
-		}
+		byPkg[f.pkg] = append(byPkg[f.pkg], f)
 	}
-	for _, g := range scans {
-		for _, at := range g.unguarded() {
-			t.Errorf("%s: goroutine does not start under source.Guard", at)
-		}
+	pkgs := make([]string, 0, len(byPkg))
+	for p := range byPkg {
+		pkgs = append(pkgs, p)
+	}
+	sort.Strings(pkgs)
+	var mu sync.Mutex
+	var bad []string
+	var parseErr error
+	workers := min(max(runtime.NumCPU(), 1), max(len(pkgs), 1))
+	work := make(chan string, len(pkgs))
+	for _, p := range pkgs {
+		work <- p
+	}
+	close(work)
+	var wg sync.WaitGroup
+	for range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for pkg := range work {
+				g := newGuardScan(pkg)
+				for _, f := range byPkg[pkg] {
+					if err := g.add(filepath.FromSlash(f.rel), f.src); err != nil {
+						mu.Lock()
+						if parseErr == nil {
+							parseErr = err
+						}
+						mu.Unlock()
+						return
+					}
+				}
+				if found := g.unguarded(); len(found) > 0 {
+					mu.Lock()
+					bad = append(bad, found...)
+					mu.Unlock()
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	if parseErr != nil {
+		t.Fatal(parseErr)
+	}
+	sort.Strings(bad)
+	for _, at := range bad {
+		t.Errorf("%s: goroutine does not start under source.Guard", at)
 	}
 }
 
 // TestGuardScanItself checks the scanner on accepted and rejected forms.
 func TestGuardScanItself(t *testing.T) {
+	t.Parallel()
 	src := `package p
 import "mk/internal/source"
 func work() { source.Guard("w", source.Span{}, func() {}) }

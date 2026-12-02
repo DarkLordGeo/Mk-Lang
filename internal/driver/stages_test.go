@@ -24,6 +24,7 @@ import (
 const three = "export Three(): int {\n    return 3\n}\n"
 
 func TestStageRuleE0908(t *testing.T) {
+	t.Parallel()
 	// A same-module const that calls a same-module function cannot appear in
 	// a type (the stage rule): E0908, from check, rendered from
 	// the evaluator's EvalStage.
@@ -63,6 +64,7 @@ func constValue(t *testing.T, s *Session, key string) (types.ConstID, bool) {
 }
 
 func TestTableEvaluatedAfterBodies(t *testing.T) {
+	t.Parallel()
 	// A same-module const that calls a same-module function, used in no
 	// type, is evaluated by the driver's declaration evaluation after the
 	// module's bodies, and its value is written into the ConstDecl.
@@ -90,6 +92,7 @@ func TestTableEvaluatedAfterBodies(t *testing.T) {
 }
 
 func TestE0902_FuelExhaustedAtDeclaration(t *testing.T) {
+	t.Parallel()
 	// A const whose initializer loops past its fuel is E0902, reported once,
 	// by the declaration evaluation.
 	src := "Spin(): int {\n    var n := 0\n    for {\n        n = n +% 1\n    }\n}\n\nconst N: int = Spin() fuel 1000\n"
@@ -100,6 +103,7 @@ func TestE0902_FuelExhaustedAtDeclaration(t *testing.T) {
 }
 
 func TestNoEvaluationOfFailedModule(t *testing.T) {
+	t.Parallel()
 	// a has a type error in the body N's initializer calls; b's type reads
 	// a.N. a is failed, so b's evaluation is poison: no diagnostic beyond
 	// a's own.
@@ -124,6 +128,7 @@ func phaseTree() map[string]string {
 }
 
 func TestPhaseRuleSameBytes(t *testing.T) {
+	t.Parallel()
 	// With a names error in the build, the report holds it alone,
 	// byte for byte the same whether stages 5 and 6 ran in the other
 	// modules or not, and whatever the worker count.
@@ -149,6 +154,7 @@ func TestPhaseRuleSameBytes(t *testing.T) {
 }
 
 func TestBodiesInParallelAreDeterministic(t *testing.T) {
+	t.Parallel()
 	// Every stage-6 error of every module is reported, merged in
 	// slot order whatever the completion order.
 	files := map[string]string{}
@@ -193,6 +199,7 @@ func TestBodiesInParallelAreDeterministic(t *testing.T) {
 }
 
 func TestE0000_UnitPanicBecomesDiagnostic(t *testing.T) {
+	t.Parallel()
 	// An ICE in one unit's stage 6 is an E0000 naming it (exit 3); the other
 	// units of the module still report.
 	r := check(t, Config{Root: writeTree(t, pkgFiles(map[string]string{
@@ -208,6 +215,7 @@ func TestE0000_UnitPanicBecomesDiagnostic(t *testing.T) {
 }
 
 func TestScheduleByDependencies(t *testing.T) {
+	t.Parallel()
 	// c imports only a; b is unrelated at a's depth. b's stage 6
 	// does not end until c has started stage 5, which a depth barrier (or a
 	// barrier between modules' stages 5 and 6) would never allow.
@@ -242,6 +250,7 @@ func TestScheduleByDependencies(t *testing.T) {
 }
 
 func TestOneDiagnosticForConstFailure(t *testing.T) {
+	t.Parallel()
 	// A const whose initializer panics is reported once, at its own
 	// declaration evaluation; a same-module const that reads it, and an
 	// importer's type that reads that one, get poison and say nothing
@@ -256,6 +265,7 @@ func TestOneDiagnosticForConstFailure(t *testing.T) {
 }
 
 func TestUnitWithGenLineRunsGen(t *testing.T) {
+	t.Parallel()
 	// Stage 4 runs (gen.go): a unit judged past parse that holds a gen line
 	// skips no stage, and neither does one without.
 	c, err := NewCorpusSession(Config{StdDir: fakeStd(t)})

@@ -46,6 +46,7 @@ func swapArgs(self mir.Arg) []mir.Arg {
 // the same []T is clean, and a mut []T reborrowed into Swap is clean. The
 // same row holds for a &T copied into a mut self (`swap-on-ref`).
 func TestMutSelfOnSharedSliceIsE0507(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		recv   types.Receiver
@@ -96,6 +97,7 @@ func TestMutSelfOnSharedSliceIsE0507(t *testing.T) {
 // is the user's `ys := mut xs[0..]` on `xs: []i32`, which was a
 // false accept. Twin: the shared view `xs[..]` is clean.
 func TestMutSliceOfSharedSliceIsE0507(t *testing.T) {
+	t.Parallel()
 	for _, excl := range []bool{true, false} {
 		name := "shared"
 		if excl {

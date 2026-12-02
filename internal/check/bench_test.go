@@ -222,6 +222,7 @@ func BenchmarkExhaustive(b *testing.B) {
 // TestBenchInputsClean: the benchmark inputs draw no diagnostic, so the
 // benchmarks measure the accepting path.
 func TestBenchInputsClean(t *testing.T) {
+	t.Parallel()
 	src, _ := plainModule(3)
 	checkBody(t, newWorld(t, true), "", src)
 }

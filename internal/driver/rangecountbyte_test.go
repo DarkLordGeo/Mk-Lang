@@ -78,7 +78,7 @@ func rangeFuncIR(t *testing.T, root, out string, head *regexp.Regexp) string {
 	tools := needTools(t)
 	var mu sync.Mutex
 	var fn string
-	cfg := Config{Root: root, Target: pkTarget(), Profile: types.Release, Tools: tools, CacheDir: t.TempDir()}
+	cfg := Config{Root: root, Target: pkTarget(), Profile: types.Release, Tools: tools}
 	cfg.TestHooks.OnLL = func(name, ll string) {
 		loc := head.FindStringIndex(ll)
 		if loc == nil {
@@ -120,6 +120,7 @@ func rangeFuncIR(t *testing.T, root, out string, head *regexp.Regexp) string {
 // It builds the countbyte kernel release and reads CountByte's IR as
 // codegen wrote it (TestHooks.OnLL).
 func TestRange_CountByteVectorLoopUnchecked(t *testing.T) {
+	t.Parallel()
 	src, err := os.ReadFile(filepath.Join("..", "..", "tests", "bench-lanes", "lang-sys", "countbyte", "mk", "countbyte.mk"))
 	if err != nil {
 		t.Fatal(err)
@@ -171,6 +172,7 @@ func TestRange_CountByteVectorLoopUnchecked(t *testing.T) {
 // proved, and no block on a cycle reaches a bounds panic (code 2). The
 // guard's own raw.Fail stays reachable.
 func TestRange_SortLomutoLoopUnchecked(t *testing.T) {
+	t.Parallel()
 	row := filepath.Join("..", "..", "tests", "bench", "idiomatic", "sort", "mk")
 	files := map[string]string{}
 	for _, name := range []string{"pkg.mk", "sort.mk"} {

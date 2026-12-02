@@ -14,6 +14,7 @@ import (
 )
 
 func TestDesignFmtBlocks(t *testing.T) {
+	t.Parallel()
 	blocks, err := designBlocks(filepath.Join("..", ".."))
 	if err != nil {
 		t.Fatal(err)
@@ -60,6 +61,7 @@ func TestDesignFmtBlocks(t *testing.T) {
 }
 
 func TestDesignFmtJudge(t *testing.T) {
+	t.Parallel()
 	blocks := []designBlock{
 		{name: "reference.md:1359", file: "reference_1359.mk"},
 		{name: "reference.md:2519", file: "reference_2519.mk"},

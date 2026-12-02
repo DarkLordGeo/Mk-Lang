@@ -36,6 +36,7 @@ const reproLL = `define i32 @f(i32 %x) !dbg !5 {
 // different name lengths and requires byte-identical objects (the flags
 // -mno-incremental-linker-compatible and -gno-codeview-command-line).
 func TestCOFFObjectsReproducible(t *testing.T) {
+	t.Parallel()
 	tl := realTools(t)
 	const triple = "x86_64-pc-windows-msvc"
 	root := t.TempDir()

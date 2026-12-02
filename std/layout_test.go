@@ -50,6 +50,7 @@ func referenceSection(t *testing.T, head string) string {
 // TestPreludeNamesMatchReference: PreludeNames equals the prelude
 // list of doc/reference.md's module map, in order.
 func TestPreludeNamesMatchReference(t *testing.T) {
+	t.Parallel()
 	sec := referenceSection(t, "## 17. Module map")
 	m := regexp.MustCompile("Prelude, no import needed: `([^`]*)`").FindStringSubmatch(sec)
 	if m == nil {
@@ -68,6 +69,7 @@ func TestPreludeNamesMatchReference(t *testing.T) {
 // block of doc/reference.md's test prelude heading after its verdict line,
 // byte for byte.
 func TestTestPreludeMatchesReference(t *testing.T) {
+	t.Parallel()
 	sec := referenceSection(t, "## 19. Test prelude")
 	start := strings.Index(sec, "```mk\n")
 	if start < 0 {
@@ -149,6 +151,7 @@ func mkDirs(t *testing.T) []string {
 // disk begins with "." or "_" (go:embed would skip it silently); corpus/
 // holds only the test prelude.
 func TestEmbedLayout(t *testing.T) {
+	t.Parallel()
 	for _, d := range mkDirs(t) {
 		if !slices.Contains(moduleDirs.modules, d) && !slices.Contains(moduleDirs.targetDirs, d) && d != moduleDirs.notModule {
 			t.Errorf("std/%s holds .mk files but is not in moduleDirs", d)
@@ -271,6 +274,7 @@ var wantTargets = [][]string{
 // std/sys/windows and std/sys/linux are missing, targets is empty
 // and the test checks that instead.
 func TestPerTargetSysModule(t *testing.T) {
+	t.Parallel()
 	got, body, ok := targetSelections(readText(t, "pkg.mk"))
 	if !ok {
 		t.Fatal("std/pkg.mk has no targets field")
@@ -316,6 +320,7 @@ const orderSampleManifest = `const Package = pkg.Package(
 // unsafe_modules as six names; and today's pkg.mk as no selection or exactly
 // those two. A regex that wanted targets first once failed on such text.
 func TestManifestScanIsOrderFree(t *testing.T) {
+	t.Parallel()
 	manifest := orderSampleManifest
 	got, _, ok := targetSelections(manifest)
 	if !ok || !slices.EqualFunc(got, hostTargets, slices.Equal[[]string]) {
@@ -342,6 +347,7 @@ var unsafeUse = regexp.MustCompile(`(?m)\bunsafe ("|impl\b)`)
 // block or unsafe impl is in pkg.mk's unsafe_modules, and no listed
 // directory lacks both.
 func TestManifestListsUnsafeModules(t *testing.T) {
+	t.Parallel()
 	listed := manifestList(t, readText(t, "pkg.mk"), "unsafe_modules")
 	uses := map[string]bool{}
 	err := fs.WalkDir(FS, ".", func(p string, d fs.DirEntry, err error) error {
@@ -381,6 +387,7 @@ const declarationKind = `(?:(?:linear (?:mut view |view )?|mut view |plain view 
 // (the module map's prelude list); Path is not reserved. A text
 // scan; the driver's own count (StdMissing) is the semantic check.
 func TestPreludeDeclared(t *testing.T) {
+	t.Parallel()
 	ents, err := FS.ReadDir("core")
 	if err != nil {
 		t.Fatal(err)
@@ -509,6 +516,7 @@ Param.Const(&self): bool
 // exported enums with genSurface's variants in order, and every method of
 // genSurface exported, bodiless, with its signature.
 func TestGeneratorAPIDeclared(t *testing.T) {
+	t.Parallel()
 	b, err := FS.ReadFile("core/core_gen.mk")
 	if err != nil {
 		t.Fatal(err)
@@ -563,6 +571,7 @@ func declaresEnum(src, name, variants string) bool {
 // variants and fails a reordered, a missing, an extra or a commented-out
 // one.
 func TestGeneratorAPIDeclared_SeesDrift(t *testing.T) {
+	t.Parallel()
 	const want = "    Struct\n    Enum\n    Error\n"
 	for _, c := range []struct {
 		name, src string
@@ -585,6 +594,7 @@ func TestGeneratorAPIDeclared_SeesDrift(t *testing.T) {
 // as Format does, and each &T impl reaches T's impl through **self,
 // never through *self (a &T, which would name the &T impl itself).
 func TestRefImpls(t *testing.T) {
+	t.Parallel()
 	b, err := FS.ReadFile("core/core_impls.mk")
 	if err != nil {
 		t.Fatal(err)

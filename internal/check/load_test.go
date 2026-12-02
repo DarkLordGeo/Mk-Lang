@@ -212,6 +212,7 @@ func checkApp(t *testing.T, w *world, c *Checker, b *built) checkedApp {
 }
 
 func TestLoadEqualsSignatures(t *testing.T) {
+	t.Parallel()
 	w, lib := loadWorld(t)
 	if ds := lib.diags(); codes(w, ds) != "E0206@23:2" {
 		t.Fatalf("lib: %s", dump(w, ds)) // the shadowed Name
@@ -277,6 +278,7 @@ func TestLoadEqualsSignatures(t *testing.T) {
 // names the clause too, from Contract.Text, as a callee checked from source
 // does.
 func TestLoadRequiresClauseText(t *testing.T) {
+	t.Parallel()
 	w, lib := loadWorld(t)
 	app := w.add("app", opt{stopBefore: true}, "import lib\nG(): int {\n\treturn lib.F[0]()\n}\n")
 	want := checkApp(t, w, w.c, app)
@@ -316,6 +318,7 @@ func setModuleImports(w *world) {
 // types.Module.Imports, not Config.Imports, which is nil here: Load must
 // work with Config.Imports nil.
 func TestLoadReadsModuleImports(t *testing.T) {
+	t.Parallel()
 	w, lib := loadWorld(t)
 	app := w.add("app", opt{stopBefore: true}, loadApp)
 	want := checkApp(t, w, w.c, app)

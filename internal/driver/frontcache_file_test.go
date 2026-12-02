@@ -18,6 +18,7 @@ import (
 // module hits when the file is unchanged and misses when only a comment
 // changed. A path outside the closure is not answered.
 func TestFrontWorldAnswersReadFile(t *testing.T) {
+	t.Parallel()
 	sm := source.NewSourceMap()
 	own := sm.Add("main.mk", []byte("struct Opts {\n    /// the count\n    n: int\n}\n"))
 	dep := sm.Add("util/u.mk", []byte("export Id(x: int): int { return x }\n"))

@@ -42,6 +42,7 @@ type goSize struct {
 // TestBudgetSourceSizes logs the borrow and std size rows. It fails only if
 // it cannot read the files it measures.
 func TestBudgetSourceSizes(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	b, err := measureGo(filepath.Join(root, "internal", "borrow"))
 	if err != nil {
@@ -216,6 +217,7 @@ func measureMk(dir string) (files, lines, code int, err error) {
 
 // TestCodeLinesOf pins the counting rule on a small file.
 func TestCodeLinesOf(t *testing.T) {
+	t.Parallel()
 	src := "package p\n\n// comment\nfunc F() { /* c */ }\n/*\nblock\n*/\nvar s = `a\nb`\n"
 	got := codeLinesOf(token.NewFileSet(), "p.go", []byte(src))
 	var ls []int

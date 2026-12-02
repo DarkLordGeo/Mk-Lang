@@ -21,6 +21,7 @@ import (
 )
 
 func TestPromoteConstLocal(t *testing.T) {
+	t.Parallel()
 	e := newTestEnv()
 	const n = 64 // 512 bytes, past any copy LLVM would scalarize
 	arr := e.tt.Array(types.ConstArg{Kind: types.CAValue, Value: e.intConst(types.Int, n)}, types.Int)
@@ -101,7 +102,7 @@ func TestPromoteConstLocal(t *testing.T) {
 	}
 	for _, prof := range []types.Profile{types.Dev, types.Release} {
 		ll := emit(t, e, unitOf(e, bodies, sum, fill, mk, sum64), types.X86_64Windows, prof)
-		copyOf := regexp.MustCompile(`call void @llvm\.memcpy[^(]*\(ptr %v[0-9]+, ptr @mk\.c\.[0-9]+, i64 512`)
+		copyOf := regexp.MustCompile(`call void @llvm\.memcpy[^(]*\(ptr (?:align \d+ )?%v[0-9]+, ptr (?:align \d+ )?@mk\.c\.[0-9]+, i64 512`)
 		for _, name := range []string{"Promoted", "Again"} {
 			fn := funcIR(t, ll, "mk.main."+name)
 			// The constant's 512 bytes are never copied; the 16-byte memcpy
@@ -138,6 +139,7 @@ func TestPromoteConstLocal(t *testing.T) {
 // each write is seen: 99, where a promoted local faults on .rdata or reads
 // the constant's 1.
 func TestRawWriteKeepsTheLocal(t *testing.T) {
+	t.Parallel()
 	e := newTestEnv()
 	const n = 64
 	arr := e.tt.Array(types.ConstArg{Kind: types.CAValue, Value: e.intConst(types.Int, n)}, types.Int)
@@ -241,7 +243,7 @@ func TestRawWriteKeepsTheLocal(t *testing.T) {
 		f.callTo(direct(wrap), place(f.local(cellT)), mir.NoLocal, f.at(2, 30), mir.Copy(place(x)))
 	}))
 	irBodiless := append(append([]types.ItemID(nil), bodiless...), wrap)
-	copyOf := regexp.MustCompile(`call void @llvm\.memcpy[^(]*\(ptr %v[0-9]+, ptr @mk\.c\.[0-9]+, i64 512`)
+	copyOf := regexp.MustCompile(`call void @llvm\.memcpy[^(]*\(ptr (?:align \d+ )?%v[0-9]+, ptr (?:align \d+ )?@mk\.c\.[0-9]+, i64 512`)
 	for _, prof := range []types.Profile{types.Dev, types.Release} {
 		ll := emit(t, e, unitOf(e, irBodies, irBodiless...), types.X86_64Windows, prof)
 		for _, name := range []string{"UserSum", "UserStash", "UserOf", "TempOf", "TempData", "TempLeak"} {

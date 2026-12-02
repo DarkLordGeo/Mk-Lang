@@ -12,6 +12,7 @@ package check
 import "testing"
 
 func TestE0802_AssignedFallible(t *testing.T) {
+	t.Parallel()
 	const pre = "error E\n\nF(): E!int {\n\treturn 1\n}\n\nstruct S {\n\tr: E!int\n}\n\n" // lines 1-10
 	runBodyCases(t, []bodyCase{
 		{"field from a call", pre + "G(s: mut S) {\n\ts.r = F()\n}\n", "E0802@12:8"},

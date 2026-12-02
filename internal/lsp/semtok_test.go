@@ -56,6 +56,7 @@ Twice(x: int): int {
 // TestLSPSemanticTokenClasses: the name classes and modifiers beyond the
 // highlighter's six, and full/delta answering one edit.
 func TestLSPSemanticTokenClasses(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "sem.mk")
 	must(t, writeFile(path, semFixture))

@@ -261,7 +261,7 @@ func TestF64ToF32CastBoundary(t *testing.T) {
 		if err := os.WriteFile(tsrc, []byte(f32cProgram(nil, consts.String())), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		s, err := NewSession(Config{Root: tsrc, CacheDir: t.TempDir()})
+		s, err := NewSession(Config{Root: tsrc})
 		if err != nil {
 			t.Fatal(err)
 		}

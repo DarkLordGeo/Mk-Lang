@@ -30,6 +30,7 @@ func oraclePath(target types.Target) string { return "testdata/clang/" + target.
 // is present, that each lowered signature equals clang's, and that the C
 // types the probe wrote have the layouts this package's tests assume.
 func TestABIAgreesWithClang(t *testing.T) {
+	t.Parallel()
 	for _, target := range abiTargets() {
 		t.Run(target.Name, func(t *testing.T) {
 			o, err := readOracle(oraclePath(target))

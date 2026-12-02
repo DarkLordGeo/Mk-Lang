@@ -47,6 +47,7 @@ func cr2RowSource(t *testing.T, dir, lang string, r cryptoBenchRow) string {
 // states the work per step and names each column's call, and every
 // language is a column or a labelled skip; nine rows.
 func TestSTDCRYPTO_TlsBenchRowsStateWorkPerColumn(t *testing.T) {
+	t.Parallel()
 	ents, err := os.ReadDir(cr2BenchDir)
 	if err != nil {
 		t.Fatal(err)
@@ -94,6 +95,7 @@ func TestSTDCRYPTO_TlsBenchRowsStateWorkPerColumn(t *testing.T) {
 // big.Int ecdsa.Verify (which re-encodes r and s to DER); Zig reads the
 // signature with Signature.fromDer.
 func TestSTDCRYPTO_SignatureRowsDerEverywhere(t *testing.T) {
+	t.Parallel()
 	for _, dir := range []string{"p256-sign", "p256-verify", "p384-verify"} {
 		r := cr2LoadRow(t, dir)
 		mk := cr2RowSource(t, dir, "mk", r)
@@ -123,6 +125,7 @@ func TestSTDCRYPTO_SignatureRowsDerEverywhere(t *testing.T) {
 // verification; Go's deterministic ECDSA signing does not recompute the
 // public point per call), and the corrected statements are there.
 func TestSTDCRYPTO_BenchNotesMatchGoSource(t *testing.T) {
+	t.Parallel()
 	ents, err := os.ReadDir(cr2BenchDir)
 	if err != nil {
 		t.Fatal(err)

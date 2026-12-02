@@ -62,6 +62,7 @@ func runCapCases(t *testing.T, cases []bodyCase) {
 // TestConstArgumentCaptures: a literal written as a const argument may
 // read the enclosing locals and parameters.
 func TestConstArgumentCaptures(t *testing.T) {
+	t.Parallel()
 	runCapCases(t, []bodyCase{
 		{"function", capDecls + "F(xs: mut []i32, origin: i32) {\n\tSort(xs, fn(a: &i32, b: &i32): bool { return *a - origin < *b - origin })\n}\n", ""},
 		{"generic callee", capDecls + "F(xs: mut []i32, origin: i32) {\n\tGSort(xs, fn(a: &i32, b: &i32): bool { return *a < origin })\n}\n", ""},
@@ -86,6 +87,7 @@ func TestConstArgumentCaptures(t *testing.T) {
 // (E0101: a bracket holds a type or a const expression, never a block), so
 // litContext's bracket reason has no source that reaches it.
 func TestE0609_Positions(t *testing.T) {
+	t.Parallel()
 	runCapCases(t, []bodyCase{
 		{"bound", capDecls + "F(limit: i32): int {\n\tf := fn(x: &i32): bool { return *x > limit }\n\t_ = f\n\treturn 0\n}\n", "E0609@23:39"},
 		{"var", capDecls + "F(limit: i32) {\n\tvar f: fn(&i32): bool = fn(x: &i32): bool { return *x > limit }\n\t_ = f\n}\n", "E0609@23:58"},
@@ -106,6 +108,7 @@ func TestE0609_Positions(t *testing.T) {
 // TestE0609_Above is the reference's Above block: one E0609 from
 // check, on the marked line, captured = [limit].
 func TestE0609_Above(t *testing.T) {
+	t.Parallel()
 	keys, texts := languageDocBlocks(t)
 	for _, k := range keys {
 		src := texts[k]
@@ -134,6 +137,7 @@ func containsAll(s string, parts ...string) bool {
 // is allowed (capturing it `mut`), while assigning a non-`var` capture is
 // E0508 in the flow group (with a proven `var ` fix for a local `:=`).
 func TestE0609_Writes(t *testing.T) {
+	t.Parallel()
 	pre := capDecls + "F(xs: mut []i32, b: Box) {\n\tvar n := 0\n\tm := 0\n"
 	runCapCases(t, []bodyCase{
 		{"assign var", pre + "\tSort(xs, fn(a: &i32, c: &i32): bool {\n\t\tn = 1\n\t\treturn true\n\t})\n\t_ = m\n}\n", ""},
@@ -154,6 +158,7 @@ func TestE0609_Writes(t *testing.T) {
 // TestEnvTypes: the enclosing unit's Body.Envs and the literal unit's
 // Captures and EnvRef: fields in byte order of the names, &T each.
 func TestEnvTypes(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, true)
 	b := w.add("m", opt{}, capDecls+"F(xs: mut []i32, zeta: i32, b: &Box) {\n\talpha := \"s\"\n\tSort(xs, fn(x: &i32, y: &i32): bool { return *x < zeta && b.n > 0 && alpha.Len() > 0 })\n}\n")
 	var outer, lit *Body
@@ -199,6 +204,7 @@ func TestEnvTypes(t *testing.T) {
 // a sequential run's; a parent with an error closes the record, so the
 // literal carries that error and never hangs.
 func TestLiteralUnitWaits(t *testing.T) {
+	t.Parallel()
 	src := capDecls + "F(xs: mut []i32, origin: i32) {\n\tSort(xs, fn(a: &i32, b: &i32): bool { return *a - origin < *b })\n}\n\n" +
 		"G(xs: mut []i32, limit: i32) {\n\tf := fn(a: &i32, b: &i32): bool { return *a < limit }\n\t_ = f\n}\n"
 	seq := func() map[string]string {
@@ -256,6 +262,7 @@ const useDecls = capDecls + "struct Bag {\n\tn: int\n}\n\nBag.Peek(&self): int {
 // capture (even a `var` linear local or a `mut []T` passed to `into`/generic)
 // and mutating a capture inside a contract are E0609 in the types group.
 func TestE0609_Uses(t *testing.T) {
+	t.Parallel()
 	pre := useDecls + "TakeInto(xs: mut []i32 into dst, dst: mut ?mut []i32) {\n}\n\n" +
 		"TakeGen[T](x: T) {\n}\n\n" +
 		"G(xs: mut []i32, zs: mut []i32, b: Bag, c: Cell[int], p: *i32, r: Res) {\n\tvar n := 0\n\tvar arr: [3]i32 = [1, 2, 3]\n\tvar vb := Bag(n: 0)\n\tvar vr := Res(id: 1)\n\tvar opt: ?mut []i32 = none\n"
@@ -304,6 +311,7 @@ func TestE0609_Uses(t *testing.T) {
 // TestMutCaptureEnvs checks Body.Envs, Modes, EnvRef and Captures for shared,
 // mut, reborrow, mixed, nested, and write-through-& captures.
 func TestMutCaptureEnvs(t *testing.T) {
+	t.Parallel()
 	checkEnv := func(t *testing.T, src, fnKey, litKey, wantEnv string, wantModes []CaptureMode) {
 		t.Helper()
 		w := newWorld(t, true)
@@ -401,6 +409,7 @@ const constFnDecls = "Fwd(x: &int, const f: fn(&int): bool): bool {\n\treturn f(
 // captured by a literal, or named in a contract, it is E0705 with the use's
 // kind.
 func TestE0705_ConstFnUses(t *testing.T) {
+	t.Parallel()
 	head := constFnDecls + "G(x: &int, s: &Scope, const less: fn(&int): bool): bool {\n"
 	runCapCases(t, []bodyCase{
 		{"call", head + "\treturn less(x)\n}\n", ""},
@@ -463,6 +472,7 @@ func captureSeeds() []string {
 // never typed it and reported nothing (a parse error recovered around it)
 // gets no environment and no ICE (FuzzCheck 63976af49801fb2b).
 func TestLiteralUnderParseError(t *testing.T) {
+	t.Parallel()
 	checkNoICE(t, "0000000000000000000000000000000000\nA(000000000){B00\nr:0000000\nfn(A:r")
 	checkNoICE(t, "A(r: int) {\n\tB(fn(): int { return r }\n}\n")
 }

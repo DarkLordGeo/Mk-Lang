@@ -9,6 +9,7 @@ package check
 import "testing"
 
 func TestE1103(t *testing.T) {
+	t.Parallel()
 	runBodyCases(t, []bodyCase{
 		{"return *p", "F(p: *int): int {\n\treturn *p\n}\n", "E1103@2:9"},
 		{"in unsafe", "F(p: *int): int {\n\tunsafe \"p is valid\" {\n\t\treturn *p\n\t}\n}\n", ""},
@@ -18,6 +19,7 @@ func TestE1103(t *testing.T) {
 }
 
 func TestE1101(t *testing.T) {
+	t.Parallel()
 	const ext = "extern Puts(s: *u8): i32\n\nextern Printf(f: *u8, ...): i32\n\nexport extern Twice(n: i32): i32 {\n\treturn n * 2\n}\n\n"
 	runBodyCases(t, []bodyCase{
 		{"bodiless extern", ext + "F(p: *u8): i32 {\n\treturn Puts(p)\n}\n", "E1101@10:9"},
@@ -31,6 +33,7 @@ func TestE1101(t *testing.T) {
 const scopeSrc = "error A\n\nstruct R {\n\tp: *int\n}\n\nWork(c: &Cell[int]) {\n}\n\nTake(r: R) {\n}\n\nPlainWork(n: int) {\n}\n\n"
 
 func TestE1001(t *testing.T) {
+	t.Parallel()
 	runBodyCases(t, []bodyCase{
 		{"Send argument", scopeSrc + "F(s: &Scope, n: int) {\n\ts.go PlainWork(n)\n}\n", ""},
 		{"not Send", scopeSrc + "F(s: &Scope, r: R) {\n\ts.go Take(r)\n}\n", "E1001@17:12"},
@@ -38,6 +41,7 @@ func TestE1001(t *testing.T) {
 }
 
 func TestE1002(t *testing.T) {
+	t.Parallel()
 	runBodyCases(t, []bodyCase{
 		// A bound's method with a const generic, `s.go x.Go[1]()` twice on a
 		// Ctr holding a Cell, raced in safe code before the method's receiver
@@ -83,6 +87,7 @@ func TestE1002(t *testing.T) {
 const ctrSrc = "struct Ctr {\n\tc: Cell[int]\n}\n\nCtr.BumpPlain(&self) {\n\tself.c.Store(self.c.Load() + 1)\n}\n\nCtr.Bump[const K: int](&self) {\n\tself.c.Store(self.c.Load() + K)\n}\n\n"
 
 func TestE1003(t *testing.T) {
+	t.Parallel()
 	runBodyCases(t, []bodyCase{
 		{"bound", scopeSrc + "F(s: &Scope) {\n\tx := *s\n}\n", "E1003@17:7"},
 		{"passed by reference", scopeSrc + "Watch(s: &Scope) {\n}\n\nF(s: &Scope) {\n\tWatch(s)\n}\n", ""},
@@ -98,6 +103,7 @@ func TestE1003(t *testing.T) {
 const scopeErrSrc = "error E1\n\nerror E2\n\nTick() {\n}\n\nClear(): E1!void {\n}\n\nBoth(): (E1 | E2)!void {\n}\n\nCount(): int {\n\treturn 1\n}\n\n"
 
 func TestScopeErrors(t *testing.T) {
+	t.Parallel()
 	runBodyCases(t, []bodyCase{
 		// A task under Scope[E] returns E!void.
 		{"reference block", scopeErrSrc + "Run(io: Io): E1!void {\n\ttry scope s := io.ScopeOf[E1]() {\n\t\ts.go Clear()\n\t\ts.go Tick()\n\t}\n}\n", "E0301@21:8"},
@@ -112,6 +118,7 @@ func TestScopeErrors(t *testing.T) {
 }
 
 func TestScopeLayout(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, true)
 	b := w.add("m", opt{}, "error E1\n\nF(s: &Scope, t: &Scope[E1]) {\n}\n")
 	_ = b
@@ -132,6 +139,7 @@ func TestScopeLayout(t *testing.T) {
 }
 
 func TestE1101_RawAndPacked(t *testing.T) {
+	t.Parallel()
 	const raw = "export Read[T](p: *T): T\nexport Of[T](r: &T): *T\nexport Str(p: *u8, n: int): str\n"
 	rawCase := func(src, want string) func(t *testing.T) {
 		return func(t *testing.T) {
@@ -156,6 +164,7 @@ func TestE1101_RawAndPacked(t *testing.T) {
 // not unsafe-permitted, check reports no E1102 (the driver's, in phase
 // imports) and checks the blocks' contents as if permitted.
 func TestE1102_TwoSitesOneModule(t *testing.T) {
+	t.Parallel()
 	runBodyCases(t, []bodyCase{
 		{"two blocks", "F(p: *int): int {\n\tunsafe \"one\" {\n\t\tx := *p\n\t}\n\tunsafe \"two\" {\n\t\treturn *p\n\t}\n}\n", ""},
 		{"contents checked", "F(p: *int) {\n\tunsafe \"one\" {\n\t\tx: u8 = *p\n\t}\n}\n", "E0301@3:11"},

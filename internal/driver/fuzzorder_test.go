@@ -70,6 +70,9 @@ test "partial" (sys: &System) {
 `
 
 func TestFuzzOutputOrder(t *testing.T) {
+	if !linuxRun() {
+		t.Parallel()
+	}
 	root := testPkg(t, map[string]string{"main.mk": fuzzOrderSource})
 	writeFiles(t, root, map[string]string{
 		"testdata/fuzz/both/one":   "abc",

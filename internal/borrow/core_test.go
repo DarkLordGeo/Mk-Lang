@@ -16,6 +16,7 @@ import (
 )
 
 func TestSetInternCanonical(t *testing.T) {
+	t.Parallel()
 	s := newSetStore()
 	a := s.fromUnsorted([]uint32{3, 1, 2, 3})
 	b := s.intern([]uint32{1, 2, 3})
@@ -41,6 +42,7 @@ func TestSetInternCanonical(t *testing.T) {
 }
 
 func TestStateCopyOnWrite(t *testing.T) {
+	t.Parallel()
 	s := newState(70)
 	s.set(3, entry{init: initI})
 	c := s.clone()
@@ -64,6 +66,7 @@ func TestStateCopyOnWrite(t *testing.T) {
 }
 
 func TestPathPrefix(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	m := k.body(k.sig("F", []types.Param{k.param("xs", k.tab.MutSlice(types.I32)), k.param("r", k.tab.Mut(k.Point))}, types.Void, types.EmptyErrors))
 	i := m.temp(types.Int)
@@ -94,6 +97,7 @@ func TestPathPrefix(t *testing.T) {
 // TestLivenessDeferAndJoin: a use in a defer copy keeps a root live across
 // the body, and liveness joins over both arms of a branch.
 func TestLivenessDeferAndJoin(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	m := k.body(k.sig("F", []types.Param{k.param("c", types.Bool)}, types.Void, types.EmptyErrors))
 	a := m.user("a", refI32(k), false)
@@ -124,6 +128,7 @@ func TestLivenessDeferAndJoin(t *testing.T) {
 // TestR15_MoveUnderDeref: moving r while a loan on *r is live is E0503, a
 // deep access through places.
 func TestR15_MoveUnderDeref(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	mi := k.tab.Mut(types.I32)
 	m := k.body(k.sig("F", []types.Param{k.param("r", mi)}, types.Void, types.EmptyErrors))

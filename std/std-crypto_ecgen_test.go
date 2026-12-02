@@ -888,6 +888,7 @@ __C__PtBaseMul(k: []u8): __C__Pt {
 //
 //	MK_ECGEN=1 go test ./std -run TestSTDCRYPTO_EcGeneration
 func TestSTDCRYPTO_EcGeneration(t *testing.T) {
+	t.Parallel()
 	for _, c := range cr2EcCurves {
 		want := cr2EcGenerate(c)
 		path := filepath.Join("crypto", c.file)

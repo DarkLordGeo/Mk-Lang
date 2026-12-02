@@ -25,6 +25,7 @@ const instDecls = "Same[T](x: T): T {\n\treturn x\n}\n\n" +
 const pairMap = "Pair[T].Map[U](x: T, y: U): U {\n\treturn y\n}\n\n"
 
 func TestE0711_GenericValue(t *testing.T) {
+	t.Parallel()
 	runBodyCases(t, []bodyCase{
 		{"instance", instDecls + "F(): i32 {\n\tf := Same[i32]\n\treturn f(4)\n}\n", ""},
 		{"instance argument", instDecls + "Ap(f: fn(i32): i32, x: i32): i32 {\n\treturn f(x)\n}\n\nF(): i32 {\n\treturn Ap(Same[i32], 4)\n}\n", ""},
@@ -42,6 +43,7 @@ func TestE0711_GenericValue(t *testing.T) {
 // TestE0711_Fix: the fix is proven only when the expected type fixes
 // every missing argument; it inserts them after the name they belong to.
 func TestE0711_Fix(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, src, fix string
 	}{

@@ -20,6 +20,7 @@ import (
 // for AddNoWrap), with the same results and steps. Without a case for these
 // forms the evaluator would raise "eval: integer binary".
 func TestNoWrapRunsAsWrap(t *testing.T) {
+	t.Parallel()
 	ti := func(w int, s bool) *tinfo {
 		return &tinfo{class: cInt, width: w, signed: s, ty: &types.Type{Kind: types.KInt}}
 	}

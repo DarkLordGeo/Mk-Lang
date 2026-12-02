@@ -15,6 +15,7 @@ package check
 import "testing"
 
 func TestE0303_ConstOperands(t *testing.T) {
+	t.Parallel()
 	runBodyCases(t, []bodyCase{
 		{"sum", "F(): u8 {\n\treturn 200 + 100\n}\n", "E0303@2:9"},
 		{"product", "F(): i32 {\n\treturn 70000 * 70000\n}\n", "E0303@2:9"},
@@ -53,6 +54,7 @@ func TestE0303_ConstOperands(t *testing.T) {
 // judges the type's minimum by -1 as a zero divisor, `%` too, typed or
 // untyped, as the evaluator and the run time do.
 func TestFoldMinByMinusOne(t *testing.T) {
+	t.Parallel()
 	const a = "const A: int = -9223372036854775807 - 1\n\n"
 	for _, tc := range []struct{ name, src, want, panic string }{
 		{"remainder", a + "struct S {\n\tx: [A % -1]u8\n}\n", "E0901@4:6", "divide by zero"},
@@ -78,6 +80,7 @@ func TestFoldMinByMinusOne(t *testing.T) {
 // TestE0303_ConstOperandsPanic: the diagnostic names the run-time panic,
 // `divide by zero` for the minimum by -1 as for a zero divisor.
 func TestE0303_ConstOperandsPanic(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, src, panic string }{
 		{"overflow", "F(): u8 {\n\treturn 200 + 100\n}\n", "overflow"},
 		{"zero", "F(): int {\n\treturn 7 / 0\n}\n", "divide by zero"},

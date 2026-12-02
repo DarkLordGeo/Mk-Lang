@@ -431,6 +431,7 @@ const pcAllSet64 = "G(simd.Vec[u8, 64].Splat(1) == simd.Vec[u8, 64].Splat(1))"
 // post-borrow bounds fold) and off, for every field count, type argument
 // and const argument; and some run of each panics.
 func TestGenericAgrees(t *testing.T) {
+	t.Parallel()
 	for _, g := range pcGeneric {
 		t.Run(g.name, func(t *testing.T) {
 			var srcs, names []string
@@ -467,6 +468,7 @@ func TestGenericAgrees(t *testing.T) {
 // fields loop is proved (AddNoWrap) and `s + 5` after it stays checked; in
 // fields/rule8-step the i8 `s += 1` stays checked (Add).
 func TestFieldsRule8(t *testing.T) {
+	t.Parallel()
 	want := map[string][]mir.BinOp{
 		"fields/rule8-acc":  {mir.AddNoWrap, mir.Add}, // s += 1, s + 5
 		"fields/rule8-step": {mir.Add},                // s += 1
@@ -497,6 +499,7 @@ func TestFieldsRule8(t *testing.T) {
 // the instance of fields/add for three fields has three adds and no
 // generic left, and with zero fields none.
 func TestInstanceModel(t *testing.T) {
+	t.Parallel()
 	for _, n := range []int{0, 1, 3} {
 		src := pcFieldStructs + fmt.Sprintf(pcGeneric[0].src, pcFieldArg(n))
 		l := pcLower(t, src, pcOpt{tweak: func(c *Config) { c.NoRanges = true }})
@@ -555,6 +558,7 @@ func pcReached(b *mir.Body, blk mir.BlockID) bool {
 // default are both the join, whose out-states may differ) it is none, as
 // it is with the rule's off switch.
 func TestSplitShapes(t *testing.T) {
+	t.Parallel()
 	src := "F(s: []u8, i: int): u8 {\n\tif i >= 0 && i < s.Len() {\n\t\treturn s[i]\n\t}\n\treturn 0\n}\n"
 	l := pcLower(t, src, pcOpt{tweak: func(c *Config) { c.NoRanges = true }})
 	b := l.body("F")
@@ -603,6 +607,7 @@ func TestSplitShapes(t *testing.T) {
 // stops analysing the body; an output to a real local still makes that
 // local untracked, since the asm writes it.
 func TestAsmDiscardedOutput(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, src string
 		toLocal   bool // the output writes the add's left operand

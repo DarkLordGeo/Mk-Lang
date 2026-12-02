@@ -20,6 +20,7 @@ import (
 // onerr once with an else-exit goto, as TestBreakFromBlockInsideHandler
 // pins for a call. On a parameter and on a local.
 func TestElseExitKinds(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, unionSrc+`Log() {
 }
 Param(xs: []int, r: Bad!int, c: bool): int {
@@ -109,6 +110,7 @@ U(k: int): int {
 // TestElseErrorSet: an error set of two members; each non-zero
 // discriminant reaches the handler and e holds the member that failed.
 func TestElseErrorSet(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, unionSetSrc)
 	s := wantUnionElse(t, l, "U", " as ok).0", " as err)")
 	found := false
@@ -134,6 +136,7 @@ func TestElseErrorSet(t *testing.T) {
 // through a reference), an else as the value of another's handler, and the
 // generic bodies (Bad!T, E!int with an error-set parameter).
 func TestElsePlaces(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, unionSrc+`error Other(n: int)
 
 struct Pair {
@@ -247,6 +250,7 @@ H(): int {
 // unconsumed payload is a Res for borrow (E0402 with Res's release facts),
 // not a E!Res. The value form keeps assigning its destination directly.
 func TestDroppedLinearPayload(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, resSrc+`Drop(r: E!Res) {
 	_ = r else { }
 }

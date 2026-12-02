@@ -225,6 +225,7 @@ const urlIdnaTablesPath = "url/idna_tables.mk"
 // TestStdUrl_IdnaTablesUpToDate: std/url/idna_tables.mk is what
 // IdnaMappingTable.txt gives; -update rewrites it.
 func TestStdUrl_IdnaTablesUpToDate(t *testing.T) {
+	t.Parallel()
 	d := urlLoadIdna(t)
 	want := urlGenIdnaTables(t, d)
 	tr := urlBuildTrie16(d.value)

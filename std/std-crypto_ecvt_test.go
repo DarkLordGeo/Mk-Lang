@@ -552,6 +552,7 @@ func TestSTDCRYPTO_EcVerifyMatchesOld(t *testing.T) {
 // per curve; TestSTDCRYPTO_WycheproofEcdsa runs them. Each curve's files
 // must hold at least one.
 func TestSTDCRYPTO_WycheproofLargeX(t *testing.T) {
+	t.Parallel()
 	counts := map[string]int{}
 	for _, name := range []string{"ecdsa_secp256r1_sha256_p1363_test.json", "ecdsa_secp384r1_sha384_p1363_test.json"} {
 		var wp cr2WpEcdsa
@@ -649,6 +650,7 @@ func cr2VtScan(files map[string]string) []string {
 // reaches the variable-time arithmetic. The scanner itself is checked on a
 // planted call from EcdhShared and on a clean file.
 func TestSTDCRYPTO_VtOnlyFromVerify(t *testing.T) {
+	t.Parallel()
 	planted := map[string]string{"x.mk": `// A file.
 EcdhShared(curve: Curve, secret: &EcSecret, peer: []u8, out: mut []u8): Error!void {
     p := P256VtDouble(&P256VtInf)

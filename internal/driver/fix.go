@@ -89,6 +89,9 @@ func (s *Session) Fix(opt FixOptions) (*FixResult, error) {
 	// The rounds read the package's syntax and typed bodies: the canonical
 	// ones, and fs.Info's (fix_fsinfo.go), which every mk fix runs.
 	cfg.KeepSyntax = true
+	if cfg.StdTests == "" {
+		cfg.LazyStd = true
+	}
 	check := func() (Result, *Session, error) {
 		ns, err := NewSession(cfg)
 		if err != nil {

@@ -685,6 +685,7 @@ func (f *fnb) localBin(t types.TypeID, op mir.BinOp, a, b mir.Operand, sp mir.Sp
 }
 
 func TestColdErrorBranchWeightsAndTailPlacement(t *testing.T) {
+	t.Parallel()
 	for _, target := range []types.Target{types.X86_64Windows, types.X86_64Linux, types.Aarch64Linux, types.Aarch64Macos} {
 		t.Run(target.Name, func(t *testing.T) {
 			e := newTestEnv()
@@ -737,6 +738,7 @@ func TestColdErrorBranchWeightsAndTailPlacement(t *testing.T) {
 }
 
 func TestColdErrorPGOOverridesStaticWeights(t *testing.T) {
+	t.Parallel()
 	e := newTestEnv()
 	u, _ := buildRetErrUnionUnit(e, false)
 	for _, f := range u.Funcs {
@@ -785,6 +787,7 @@ func TestColdErrorPGOOverridesStaticWeights(t *testing.T) {
 }
 
 func TestRet3InternalABIIRAndAsm(t *testing.T) {
+	t.Parallel()
 	for _, target := range types.Targets() {
 		t.Run(target.Name, func(t *testing.T) {
 			e := newTestEnv()
@@ -884,6 +887,7 @@ func TestRet3InternalABIIRAndAsm(t *testing.T) {
 }
 
 func TestRet3AndColdErrorRun(t *testing.T) {
+	t.Parallel()
 	for _, target := range runTargets {
 		for _, tc := range []struct {
 			name string

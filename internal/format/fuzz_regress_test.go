@@ -12,6 +12,7 @@ import "testing"
 // is tight, and the parser reads it so); the seed is
 // testdata/fuzz/FuzzFormat/acd97d1c25507615.
 func TestFuzzFormatBangInBracket(t *testing.T) {
+	t.Parallel()
 	if got := mustFormat(t, "A(A:A[A ![]])\n"); got != "A(A: A[A![]])\n" {
 		t.Errorf("got:\n%s", got)
 	}

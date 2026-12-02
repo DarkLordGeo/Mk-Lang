@@ -372,6 +372,7 @@ func simulate(t *testing.T, name string, ins []insn, row func(uint64) cfaRow) {
 // _start, mk_task_start and mk_sigreturn, and mk_clone's child path, mark
 // the return address undefined, the end of a walk).
 func TestSupportUnwind(t *testing.T) {
+	t.Parallel()
 	bin := needLLVM(t)
 	t.Run("x86_64-linux", func(t *testing.T) {
 		ll := supportLL(t, types.X86_64Linux)
@@ -959,6 +960,7 @@ func ehWalk(t *testing.T, fdes []fde, mem map[uint64][]byte, pc uint64, regs map
 // through mk_call_system, and one from a task suspended in mk_switch, each
 // reach the task's entry, frame by frame.
 func TestSupportWalk(t *testing.T) {
+	t.Parallel()
 	for _, target := range runTargets {
 		t.Run(target.Name, func(t *testing.T) {
 			walk := walkSysV
@@ -1043,6 +1045,7 @@ func exeFDEs(t *testing.T, exe string) []fde {
 // "frame-pointer"="non-leaf" under Config.FramePointers and minsize and
 // optsize under Config.Size, as Mk functions do, and none of them otherwise.
 func TestSupportAttrs(t *testing.T) {
+	t.Parallel()
 	for _, target := range []types.Target{types.X86_64Linux, types.X86_64Windows} {
 		emit := func(cfg Config) string {
 			var b bytes.Buffer

@@ -48,6 +48,7 @@ func debugTypes(e *testEnv) []*mir.Body {
 }
 
 func TestDebugTypes(t *testing.T) {
+	t.Parallel()
 	e := newTestEnv()
 	ll := emitDebug(t, e, unitOf(e, debugTypes(e)), types.X86_64Linux, types.Dev)
 	nodes := map[string]string{}

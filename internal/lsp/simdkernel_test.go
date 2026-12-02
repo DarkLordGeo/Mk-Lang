@@ -14,6 +14,7 @@ import (
 )
 
 func TestLSPSimdKernelBrowse(t *testing.T) {
+	t.Parallel()
 	tree := filepath.Join(t.TempDir(), "std")
 	for _, tc := range []struct {
 		file, module string

@@ -15,6 +15,7 @@ import (
 
 // A package two root names call is shown by one of them, every run.
 func TestDep_DisplayNameDeterministic(t *testing.T) {
+	t.Parallel()
 	ws := writeTree(t, map[string]string{
 		"app/pkg.mk":    depManifest("app", pathDep("u", "../util"), pathDep("v", "../util")),
 		"app/a.mk":      "import u.src\n\nexport A(): int {\n    return src.Hidden()\n}\n",
@@ -42,6 +43,7 @@ func TestDep_DisplayNameDeterministic(t *testing.T) {
 // Inside package other, which calls util helper, a diagnostic says
 // helper.src, not the root's name for it.
 func TestDep_DisplayNamePerHolder(t *testing.T) {
+	t.Parallel()
 	ws := writeTree(t, map[string]string{
 		"app/pkg.mk":    depManifest("app", pathDep("u", "../util"), pathDep("other", "../other")),
 		"app/a.mk":      "import u.src\nimport other\n\nexport A(): int {\n    return src.Two() + other.Four()\n}\n",
@@ -63,6 +65,7 @@ func TestDep_DisplayNamePerHolder(t *testing.T) {
 // Only whole ids are rewritten, and a name or an import the user wrote is
 // echoed as written.
 func TestDep_LocalizeWholeIDsOnly(t *testing.T) {
+	t.Parallel()
 	ws := workspace(t, []string{pathDep("u", "../util")}, map[string]string{
 		"app/src/a.mk": "import u.src\n\nexport A(): int {\n    return src.Two() + x" + utilID + "\n}\n",
 	})

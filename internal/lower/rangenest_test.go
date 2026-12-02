@@ -333,6 +333,7 @@ var nestEdge = []struct {
 }
 
 func TestNestVersion_Agrees(t *testing.T) {
+	t.Parallel()
 	for _, tc := range nestEdge {
 		t.Run(tc.name, func(t *testing.T) {
 			off := pcEval(t, tc.src, nil)

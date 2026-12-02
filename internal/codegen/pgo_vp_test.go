@@ -63,6 +63,9 @@ func pgoVPUnit(e *testEnv) (*Unit, map[string]*mir.Body, types.TypeID) {
 }
 
 func TestPGOVPInstrumentation(t *testing.T) {
+	if !linuxRun() {
+		t.Parallel()
+	}
 	for _, target := range runTargets {
 		t.Run(target.Name, func(t *testing.T) {
 			e := newTestEnv()
@@ -109,6 +112,7 @@ func TestPGOVPInstrumentation(t *testing.T) {
 }
 
 func TestPGOVPTargetsAndEmptyFold(t *testing.T) {
+	t.Parallel()
 	e := newTestEnv()
 	u, _, _ := pgoVPUnit(e)
 	vptID, ok := e.items.ByKey(types.ItemKey("std.rt", "ProfileVPTable"))
@@ -143,6 +147,7 @@ func TestPGOVPTargetsAndEmptyFold(t *testing.T) {
 }
 
 func TestPGOVPMetadataAndThinLTO(t *testing.T) {
+	t.Parallel()
 	e := newTestEnv()
 	u, by, _ := pgoVPUnit(e)
 	guidA := pgo.GUID("mk.main.TargetA")
@@ -252,6 +257,7 @@ define void @"mk.std.task.Start"(ptr %sp) noreturn nounwind {
 }
 
 func TestPGOVPNativeRun(t *testing.T) {
+	t.Parallel()
 	for _, target := range runTargets {
 		t.Run(target.Name, func(t *testing.T) {
 			if _, why := hostRunner(target); why != "" {

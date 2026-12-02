@@ -51,6 +51,7 @@ func compileLL(t *testing.T, tl *Tools, triple, dir, name, body string) string {
 
 // TestLibraryDynamicArgs: the command lines of each library kind and target.
 func TestLibraryDynamicArgs(t *testing.T) {
+	t.Parallel()
 	// The paths are the host's absolute ones (linkArgs refuses a relative
 	// output, and `C:\o` is relative on Linux), so the test holds there too.
 	r := filepath.Join(t.TempDir(), "o")
@@ -88,6 +89,7 @@ func TestLibraryDynamicArgs(t *testing.T) {
 // shared object on ELF link from a real object; the ELF one has its
 // soname and exports Twice only.
 func TestLibraryDynamicLinks(t *testing.T) {
+	t.Parallel()
 	tl := realTools(t)
 	ctx := context.Background()
 	t.Run("coff", func(t *testing.T) {

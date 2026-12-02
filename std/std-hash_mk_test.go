@@ -437,6 +437,7 @@ export Main(sys: &System): WriteError!void {
 // test blocks of tests_map.mk carry, and checks its closed forms
 // (foldHashU64, foldHashPair) against the stream form.
 func TestStdHash_ModelSelfCheck(t *testing.T) {
+	t.Parallel()
 	in := make([]byte, 64)
 	for i := range in {
 		in[i] = byte(i)

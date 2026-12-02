@@ -13,6 +13,7 @@ import (
 )
 
 func TestArrayPatternDiagnostics(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, src, want, says string }{
 		{"names every element", "F(xs: [2]int): int {\n\t[a, b] := xs\n\treturn a + b\n}\n", "", ""},
 		{"not an array", "F(r: (a: int, b: int)): int {\n\t[a, b] := r\n\treturn a + b\n}\n", "E0301@2:2", "needs a fixed array"},

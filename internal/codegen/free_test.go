@@ -33,6 +33,7 @@ func defineLines(ll string) []string {
 // an object whose three hooks are weak symbols. No hosted support pack has
 // any of the three or noredzone.
 func TestFreestandingSupport(t *testing.T) {
+	t.Parallel()
 	tg := types.X86_64Freestanding
 	ll := supportLL(t, tg)
 	if again := supportLL(t, tg); again != ll {
@@ -137,6 +138,7 @@ func freeHookUnit(e *testEnv) *Unit {
 // x86_64-linux pack of the same unit has no noredzone. Both compile with
 // clang -O2.
 func TestFreestandingPackAttrs(t *testing.T) {
+	t.Parallel()
 	tg := types.X86_64Freestanding
 	for _, prof := range []types.Profile{types.Dev, types.Release} {
 		t.Run(prof.String(), func(t *testing.T) {

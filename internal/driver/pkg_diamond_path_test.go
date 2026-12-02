@@ -37,10 +37,11 @@ func diamondSharedTree() map[string]string {
 }
 
 func TestDiamondPath_SharedTypeAndVendorOfflineLocked(t *testing.T) {
+	t.Parallel()
 	ws := writeTree(t, diamondSharedTree())
 	app := filepath.Join(ws, "app")
 	std := fakeStd(t)
-	cfg := Config{Root: app, StdDir: std, Offline: true, Locked: true, CacheDir: t.TempDir()}
+	cfg := Config{Root: app, StdDir: std, Offline: true, Locked: true}
 
 	s, err := NewSession(cfg)
 	if err != nil {
@@ -94,6 +95,7 @@ func TestDiamondPath_SharedTypeAndVendorOfflineLocked(t *testing.T) {
 }
 
 func TestDiamondPath_KitAndPathShareIdentity(t *testing.T) {
+	t.Parallel()
 	pathToKit := "../kits/shared"
 	if runtime.GOOS == "windows" {
 		// Different casing of the kit directory must still fold to kit:shared.
@@ -110,7 +112,7 @@ func TestDiamondPath_KitAndPathShareIdentity(t *testing.T) {
 	app := filepath.Join(ws, "app")
 	kits := filepath.Join(ws, "kits")
 	std := fakeStd(t)
-	cfg := Config{Root: app, StdDir: std, KitsDir: kits, Offline: true, Locked: true, CacheDir: t.TempDir()}
+	cfg := Config{Root: app, StdDir: std, KitsDir: kits, Offline: true, Locked: true}
 
 	s, err := NewSession(cfg)
 	if err != nil {
@@ -146,6 +148,7 @@ func TestDiamondPath_KitAndPathShareIdentity(t *testing.T) {
 }
 
 func TestDiamondPath_SymlinkAndCaseIdentity(t *testing.T) {
+	t.Parallel()
 	ws := writeTree(t, map[string]string{
 		"shared/pkg.mk":    "const Package = pkg.Package(name: \"shared\")\n",
 		"shared/shared.mk": "export struct Mark {\n    export n: i64\n}\n\nexport MakeMark(n: i64): Mark {\n    return Mark(n: n)\n}\n",
@@ -158,7 +161,7 @@ func TestDiamondPath_SymlinkAndCaseIdentity(t *testing.T) {
 	})
 	app := filepath.Join(ws, "app")
 	std := fakeStd(t)
-	s, err := NewSession(Config{Root: app, StdDir: std, Offline: true, Locked: true, CacheDir: t.TempDir()})
+	s, err := NewSession(Config{Root: app, StdDir: std, Offline: true, Locked: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -173,7 +176,7 @@ func TestDiamondPath_SymlinkAndCaseIdentity(t *testing.T) {
 		writeFiles(t, ws, map[string]string{
 			"b/pkg.mk": "const Package = pkg.Package(\n    name: \"b\",\n    deps: [pkg.Dep(name: \"s\", path: \"../shared_link\")],\n)\n",
 		})
-		s2, err := NewSession(Config{Root: app, StdDir: std, Offline: true, Locked: true, CacheDir: t.TempDir()})
+		s2, err := NewSession(Config{Root: app, StdDir: std, Offline: true, Locked: true})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -197,7 +200,7 @@ func TestDiamondPath_VendorRelocatedDepthAndBuild(t *testing.T) {
 	})
 	app := filepath.Join(ws, "deep", "sub", "app")
 	std := fakeStd(t)
-	cfg := Config{Root: app, StdDir: std, Offline: true, Locked: true, CacheDir: t.TempDir()}
+	cfg := Config{Root: app, StdDir: std, Offline: true, Locked: true}
 	vs, err := NewSession(cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -210,7 +213,7 @@ func TestDiamondPath_VendorRelocatedDepthAndBuild(t *testing.T) {
 
 	relocated := filepath.Join(t.TempDir(), "app")
 	copyDirAll(t, app, relocated)
-	relCfg := Config{Root: relocated, StdDir: std, Offline: true, Locked: true, CacheDir: t.TempDir()}
+	relCfg := Config{Root: relocated, StdDir: std, Offline: true, Locked: true}
 	rs, err := NewSession(relCfg)
 	if err != nil {
 		t.Fatal(err)
@@ -226,7 +229,7 @@ func TestDiamondPath_VendorRelocatedDepthAndBuild(t *testing.T) {
 		"app/src/main.mk": "import left\nimport right\n\nexport Main(sys: &System): WriteError!void {\n    tok := left.Produce(41)\n    ans := right.Consume(tok)\n    try sys.Print(\"{ans}\\n\", (ans))\n}\n",
 	})
 	app2 := filepath.Join(ws2, "app")
-	ncfg := Config{Root: app2, Target: target, Tools: tools, Offline: true, Locked: true, CacheDir: t.TempDir()}
+	ncfg := Config{Root: app2, Target: target, Tools: tools, Offline: true, Locked: true}
 	s2, err := NewSession(ncfg)
 	if err != nil {
 		t.Fatal(err)

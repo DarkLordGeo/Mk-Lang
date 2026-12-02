@@ -22,6 +22,7 @@ import (
 // another seed gives another text, the size follows kloc, and the files are
 // sorted by path.
 func TestGenerateDeterministic(t *testing.T) {
+	t.Parallel()
 	for _, kloc := range []int{1, 10, 100} {
 		a, b := Generate(1, kloc), Generate(1, kloc)
 		if !slices.Equal(a, b) {
@@ -53,6 +54,7 @@ func TestGenerateDeterministic(t *testing.T) {
 // stage skipped, PASS by the one rule set), for three seeds and sizes; and
 // the 100 KLOC package spreads over many modules.
 func TestGenerateChecksClean(t *testing.T) {
+	t.Parallel()
 	comp := DriverCompiler(repoRoot(t), driver.Config{})
 	info, err := comp.Start()
 	if err != nil {
@@ -109,6 +111,7 @@ func TestGenerateChecksClean(t *testing.T) {
 // package must also check clean as a directory through driver.Session, with
 // no manifest, not only as a corpus unit.
 func TestGenerateChecksOnDisk(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	for _, f := range Generate(1, 8) {
 		p := filepath.Join(dir, filepath.FromSlash(f.Path))

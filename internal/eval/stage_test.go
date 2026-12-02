@@ -64,6 +64,7 @@ func wantPoison(t *testing.T, r types.EvalResult) {
 }
 
 func TestE0908_SameModuleBody(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	h := w.retConst("main", "Helper", 3)
 	x := w.constCalling("main", "X", h, 0, 0)
@@ -91,6 +92,7 @@ func TestE0908_SameModuleBody(t *testing.T) {
 }
 
 func TestE0908_SameModuleLayout(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	loc, lt := w.structType("main", "Local", types.Int)
 	k := w.constItem("main", "K", types.Int, 0)
@@ -146,6 +148,7 @@ func (w *world) constCallingInst(mod, name string, f types.ItemID, args []types.
 }
 
 func TestE0908_ViaImportedGeneric(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	loc, lt := w.structType("main", "Local", types.Int, types.Int)
 	wrap, args := w.wrapInstance(lt)
@@ -158,6 +161,7 @@ func TestE0908_ViaImportedGeneric(t *testing.T) {
 }
 
 func TestCachedBodyStillStops(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	loc, lt := w.structType("m", "Local", types.Int)
 	wrap, args := w.wrapInstance(lt)
@@ -183,6 +187,7 @@ func TestCachedBodyStillStops(t *testing.T) {
 }
 
 func TestE0908_ViaFnValue(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	h := w.retConst("main", "Helper", 3)
 	ft := w.tab.Fn(types.FnType{Result: types.Int})
@@ -207,6 +212,7 @@ func TestE0908_ViaFnValue(t *testing.T) {
 }
 
 func TestE0908_SameModuleConstNoBodyAllowed(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	h := w.retConst("main", "Helper", 1)
 	w.forbidBody[h] = true
@@ -226,6 +232,7 @@ func TestE0908_SameModuleConstNoBodyAllowed(t *testing.T) {
 }
 
 func TestNestedConstStageStop(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	h := w.retConst("main", "Helper", 3)
 	n := w.constItem("main", "N", types.Int, 0)
@@ -247,6 +254,7 @@ func TestNestedConstStageStop(t *testing.T) {
 }
 
 func TestOneDiagnosticForConstFailure(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	boom := w.panicking("Boom", func(x *bb) { x.term(0, mir.Terminator{Kind: mir.TermPanic, Panic: types.PanicAssert}) })
 	spin, _ := w.spinFn("Spin")
@@ -280,6 +288,7 @@ func TestOneDiagnosticForConstFailure(t *testing.T) {
 }
 
 func TestDeclarationEvalAfterBorrow(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	bad := w.retConst("main", "Bad", 1)
 	w.setState(bad, BodyPoisoned)
@@ -337,6 +346,7 @@ func TestDeclarationEvalAfterBorrow(t *testing.T) {
 }
 
 func TestE0909_SelfCycle(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	x := w.constItem("main", "X", types.Int, 0)
 	y := w.body(x, types.Int)
@@ -367,6 +377,7 @@ func (w *world) cycleAB() (types.ItemID, types.ItemID) {
 }
 
 func TestE0909_TwoConsts(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	a, b := w.cycleAB()
 	e := w.evaluator(0)
@@ -378,6 +389,7 @@ func TestE0909_TwoConsts(t *testing.T) {
 }
 
 func TestE0909_CanonicalWhateverEntry(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	a, b := w.cycleAB()
 	var first *types.EvalError
@@ -401,6 +413,7 @@ func TestE0909_CanonicalWhateverEntry(t *testing.T) {
 }
 
 func TestReaderOfCycleIsPoison(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	a, _ := w.cycleAB()
 	c := w.constPlus("main", "C", a, 0)
@@ -412,6 +425,7 @@ func TestReaderOfCycleIsPoison(t *testing.T) {
 }
 
 func TestPoisonedBody(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	g := w.retConst("lib", "G", 1)
 	w.setState(g, BodyPoisoned)
@@ -427,6 +441,7 @@ func TestPoisonedBody(t *testing.T) {
 }
 
 func TestEvalConcurrent(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	f := w.loopFn("lib", "Loop")
 	var ks []types.ItemID

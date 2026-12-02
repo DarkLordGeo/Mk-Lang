@@ -75,6 +75,7 @@ func twiceCaller(e *testEnv, name string, callees ...types.ItemID) *fnb {
 // operation more, a loop, or a dev build leaves it unmarked; and the IR
 // compiles.
 func TestSmallFunctionMarked(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name    string
 		k       int // statements: bodyOps is k + 1
@@ -118,6 +119,7 @@ func TestSmallFunctionMarked(t *testing.T) {
 // large function (which the sole-call rule inlines into it) is not small.
 // A wrapper of a large function called twice is: its call stays a call.
 func TestSmallEffectCountsInlinedCallees(t *testing.T) {
+	t.Parallel()
 	e := newTestEnv()
 	half, h := smallLeaf(e, "Half", smallOps/2-1) // bodyOps smallOps/2
 	mid := twiceCaller(e, "Mid", half)            // Mid calls Half twice
@@ -148,6 +150,7 @@ func TestSmallEffectCountsInlinedCallees(t *testing.T) {
 // TestSmallExclusions: each eligibility condition alone keeps a
 // two-operation leaf unmarked; the same unit without it marks it.
 func TestSmallExclusions(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name string
 		edit func(e *testEnv, u *Unit)
@@ -210,6 +213,7 @@ func TestSmallExclusions(t *testing.T) {
 // calling each other, and a function returning never are not small, while
 // a small function beside them is.
 func TestSmallCyclesAndNever(t *testing.T) {
+	t.Parallel()
 	e := newTestEnv()
 	rec := e.fn("Rec", []types.TypeID{types.Int}, types.Int, 0)
 	r := e.body(rec)
@@ -247,6 +251,7 @@ func TestSmallCyclesAndNever(t *testing.T) {
 // caller whose effect counts a small callee of another pack is judged with
 // that callee's operations.
 func TestSmallAcrossPacks(t *testing.T) {
+	t.Parallel()
 	e := newTestEnv()
 	leaf, l := smallLeaf(e, "Leaf", smallOps-2) // bodyOps smallOps - 1
 	mid := e.body(e.fn("Mid", []types.TypeID{types.Int}, types.Int, 0))
@@ -312,6 +317,7 @@ func addFar(e *testEnv, u *Unit) {
 // a std.libc callee in a caller outside std.libc, and a dev build. Each
 // bound has its twin at the bound, marked.
 func TestCrossPackSole(t *testing.T) {
+	t.Parallel()
 	big := 200 // past smallOps: only the cross-pack rule can mark it
 	libc := func(e *testEnv, u *Unit, i int, name string) {
 		e.items.Get(u.Funcs[i].Item).Key = types.ItemKey("std.libc", name)
@@ -396,6 +402,7 @@ func TestCrossPackSole(t *testing.T) {
 // TestCrossPackSoleNever: a function returning never whose one call
 // is in another pack gets no mark: a panic path stays one cold call.
 func TestCrossPackSoleNever(t *testing.T) {
+	t.Parallel()
 	e := newTestEnv()
 	stop := e.fn("Stop", []types.TypeID{types.Int}, types.Never, 0)
 	nv := e.body(stop)
@@ -421,6 +428,7 @@ func TestCrossPackSoleNever(t *testing.T) {
 // call of Step must stay unmarked: otherwise Step would go into Main's loop
 // and Advance, imported into it, with it.
 func TestCrossPackSoleLoopReachesCaller(t *testing.T) {
+	t.Parallel()
 	e := newTestEnv()
 	adv, a := soleLeaf(e, "Advance", 1, true)
 	s := soleCaller(e, "Step", adv, false, 0)
@@ -450,6 +458,7 @@ func TestCrossPackSoleLoopReachesCaller(t *testing.T) {
 // function outside them calls, is still small. The cross-pack shapes are
 // TestConstantTimeAcrossPacks.
 func TestConstantTimeModulesKeptOut(t *testing.T) {
+	t.Parallel()
 	e := newTestEnv()
 	leaf, l := smallLeaf(e, "Leaf", 1)
 	leaf2, l2 := smallLeaf(e, "Leaf2", 1)

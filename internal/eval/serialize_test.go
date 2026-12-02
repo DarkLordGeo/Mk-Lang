@@ -24,6 +24,7 @@ import (
 // consts, under a Go stack limit far below what one host frame per node
 // would need, instead of a fatal stack overflow no Guard recovers.
 func TestSerializeDeepChainNoGoStack(t *testing.T) {
+	t.Parallel()
 	n := 300_000
 	if testing.Short() {
 		n = 50_000
@@ -80,6 +81,7 @@ func TestSerializeDeepChainNoGoStack(t *testing.T) {
 // TestCyclicValueStillRefused: a node whose next points at itself is
 // refused as a cyclic value, with the walk off the Go stack.
 func TestCyclicValueStillRefused(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	w.arenaWorld()
 	pu8 := w.tab.RawPtr(types.U8)
@@ -110,6 +112,7 @@ func TestCyclicValueStillRefused(t *testing.T) {
 // eval's intrinsic or refuses, never the ICE "request to run
 // bodiless".
 func TestE0901_EvalCallOfBodiless(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	pop := w.raw("Popcount64", types.Int, types.U64)
 	ext := w.fn("lib", "CFunc", types.Int, types.Int)
@@ -156,6 +159,7 @@ func TestE0901_EvalCallOfBodiless(t *testing.T) {
 // or after work, gives poison, Value NoConst with no error, so gen never
 // splices a partial run's output.
 func TestEvalGen_SuccessDistinctFromPoison(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	gen := func(name string) types.ItemID { return w.fn("lib", name, types.Void) }
 	ok := gen("Ok")
@@ -214,6 +218,7 @@ func errWorld(t *testing.T, payload ...types.TypeID) (*world, []types.Read) {
 // its hash changes when lib.E gains a payload field, so a cached value is
 // not replayed over a changed union layout.
 func TestReads_ErrorPayloadLayout(t *testing.T) {
+	t.Parallel()
 	read := func(w *world, rs []types.Read) types.Read {
 		t.Helper()
 		key := types.ItemKey("lib", "E")
@@ -271,6 +276,7 @@ func chainWorld(t *testing.T, n int, root func(w *world, x *bb)) (*world, []type
 // segment. Each segment's chain is its suffix of one trace, capped at 65
 // entries, built in time linear in the chain.
 func TestLongChainStageStopLinear(t *testing.T) {
+	t.Parallel()
 	n := 200_000
 	if testing.Short() {
 		n = 20_000
@@ -315,6 +321,7 @@ func TestLongChainStageStopLinear(t *testing.T) {
 // poisoned after stage 5, A(n/2) and every const above it are poison and every
 // const below keeps its value, in both orders.
 func TestSigReuseLinear(t *testing.T) {
+	t.Parallel()
 	n := 100_000
 	if testing.Short() {
 		n = 10_000

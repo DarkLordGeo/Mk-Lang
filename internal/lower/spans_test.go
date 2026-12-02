@@ -14,6 +14,7 @@ import (
 )
 
 func TestSpansForDiagnostics(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `Log() {
 }
 Get(xs: []int, i: int): int {
@@ -112,6 +113,7 @@ func wantList(t *testing.T, what string, got []string, want ...string) {
 // automatic borrow"), an explicit &p or mut p its own borrow expression, so
 // borrow reports E0505 at the call for one and at the & for the other.
 func TestSpans_ReceiverBorrowAtCall(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `struct P {
 	x: int
 }

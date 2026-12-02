@@ -33,6 +33,7 @@ export Serve(handle: fn(r: mut Resp): OutOfMemory!void) {
 // parameter is a breaking "fn flows" change on each item, while the
 // signature, fields and methods facts stay as they were.
 func TestAPIDIFF_FN_FLOWS_INVISIBLE(t *testing.T) {
+	t.Parallel()
 	const clause = "(fn(r: mut Resp): OutOfMemory!void *r into r)"
 	v2 := strings.ReplaceAll(f1APIFnV1, "fn(r: mut Resp): OutOfMemory!void", clause)
 	if v2 == f1APIFnV1 {
@@ -63,6 +64,7 @@ func TestAPIDIFF_FN_FLOWS_INVISIBLE(t *testing.T) {
 }
 
 func TestAPIDIFF_FN_FLOWS_MULTI_AND_PATHED_INTO(t *testing.T) {
+	t.Parallel()
 	const v1 = `export struct State {
     export r: &i32
 }

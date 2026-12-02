@@ -347,6 +347,7 @@ func cr2FiatTranslate(t *testing.T, dir string, f cr2Fiat) string {
 //
 //	MK_FIATGEN=1 go test ./std -run TestSTDCRYPTO_FiatTranslation
 func TestSTDCRYPTO_FiatTranslation(t *testing.T) {
+	t.Parallel()
 	dir := cr2FiatEvidence()
 	if dir == "" {
 		t.Skip("Mk-evidence/fiat-crypto not found (set MK_EVIDENCE)")

@@ -183,6 +183,7 @@ func supercopVectors(t *testing.T) [][4]string {
 // TestSTDCRYPTO_Ed25519ModelMatchesRFC8032: Go's crypto/ed25519 gives RFC
 // 8032's signatures, so it can judge the Mk code.
 func TestSTDCRYPTO_Ed25519ModelMatchesRFC8032(t *testing.T) {
+	t.Parallel()
 	for i, v := range rfc8032Vectors {
 		k := ed25519.NewKeyFromSeed(cryptoUnhex(t, v.seed))
 		if got := hex.EncodeToString(k[32:]); got != v.pub {

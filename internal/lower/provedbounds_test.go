@@ -16,6 +16,7 @@ import (
 // and Fold give exactly the bodies Lower and FoldProvedBounds give, and
 // with NoRanges nothing is proved.
 func TestPM_ProvedBoundsMatchFold(t *testing.T) {
+	t.Parallel()
 	folded := 0
 	for _, f := range pcKernels(t) {
 		src, name := readKernel(t, f), kernelName(f)

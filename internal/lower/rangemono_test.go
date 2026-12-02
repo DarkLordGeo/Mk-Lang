@@ -17,6 +17,7 @@ import (
 )
 
 func TestMonoVersion_Agrees(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name      string
 		src       string

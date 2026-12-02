@@ -280,6 +280,7 @@ func judgeCheckCodes(t *testing.T, own map[diag.Code]bool, core, prelude, src st
 }
 
 func TestCorpusRejectBlocksCheckCodes(t *testing.T) {
+	t.Parallel()
 	own := map[diag.Code]bool{}
 	for _, s := range snaps {
 		own[s.code] = true
@@ -396,6 +397,7 @@ func genBlock(src string) bool {
 // code with the test prelude, but for the std members the fake prelude
 // does not declare (stdGap), which are counted.
 func TestCorpusOkBlocksCheckClean(t *testing.T) {
+	t.Parallel()
 	own := map[diag.Code]bool{}
 	for _, s := range snaps {
 		own[s.code] = true
@@ -628,6 +630,7 @@ func freeImplOf(l string) (string, bool) {
 // diagnostic at all through stages 1 to 6 with the corpus prelude
 // (corpusPrelude, the std.fs stub), and std.core itself draws no E0000.
 func TestGateProgramsTypeCheck(t *testing.T) {
+	t.Parallel()
 	core := corpusPrelude(t)
 	w := newWorldCore(t, true, core)
 	for _, d := range w.mods["std.core"].diags() {

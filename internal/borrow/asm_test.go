@@ -43,6 +43,7 @@ func asmInOut(p mir.Place) mir.AsmOperand {
 // local that is read after, an inout of a var, a discarded output) and the
 // three rejections.
 func TestAsmTransfer(t *testing.T) {
+	t.Parallel()
 	t.Run("out initializes, inout of a var", func(t *testing.T) {
 		k := newKit(t)
 		m := k.body(k.sig("F", nil, types.U64, types.EmptyErrors))

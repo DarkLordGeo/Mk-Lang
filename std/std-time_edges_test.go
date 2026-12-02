@@ -129,6 +129,7 @@ func time2NyRecords() []time2Tzi {
 // IANA zone at every transition of 1970 to 2100 and either side, where one
 // record for every year (Go's time.Local on Windows) is not.
 func TestStdTime_PerYearModelAgainstIana(t *testing.T) {
+	t.Parallel()
 	zones, _, _ := time2Zones(t)
 	ny := mustLoc(t, zones, "America/New_York")
 	recs := time2NyRecords()

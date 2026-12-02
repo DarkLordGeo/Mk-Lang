@@ -22,6 +22,7 @@ func small(lines int) config { return config{Lines: lines, Packages: 8, Seed: 1}
 // TestDeterminism: two runs with one set of flags write byte-identical trees,
 // and another seed writes another tree.
 func TestDeterminism(t *testing.T) {
+	t.Parallel()
 	cfg := small(30000)
 	a, b := t.TempDir(), t.TempDir()
 	for _, d := range []string{a, b} {
@@ -63,6 +64,7 @@ func TestDeterminism(t *testing.T) {
 // a deep chain over a common leaf, every module imports prim, and the
 // program imports every module.
 func TestSizeAndShape(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []config{small(20000), small(200000), {Lines: 1000000, Packages: 8, Seed: 1}, {Lines: 50000, Packages: 3, Seed: 7}, {Lines: 80000, Packages: 12, Seed: 3}} {
 		o := generate(tc, state{})
 		if d := o.lines - tc.Lines; d < -tc.Lines/20 || d > tc.Lines/20 {
@@ -122,6 +124,7 @@ func contains(xs []int, x int) bool {
 // call in every ordinary module, reset restores the baseline's bytes, and
 // noop writes nothing.
 func TestEditsText(t *testing.T) {
+	t.Parallel()
 	cfg := small(30000)
 	base := generate(cfg, state{})
 	body := generate(cfg, state{Body: 1})
@@ -205,6 +208,7 @@ func lineDiff(a, b string) int {
 // TestWorkspaceForm: -workspace writes the 1.3 root manifest with a members
 // list naming every package; the members' own manifests are unchanged.
 func TestWorkspaceForm(t *testing.T) {
+	t.Parallel()
 	cfg := small(20000)
 	plain := generate(cfg, state{})
 	cfg.Workspace = true

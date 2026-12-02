@@ -107,6 +107,7 @@ func TestProc_ReplaceGivesNoSystemRoot(t *testing.T) {
 // TestProc_DetachDocStack: Child.Detach's doc states the reaper
 // thread's stack as std.rt's ReaperStack sets it.
 func TestProc_DetachDocStack(t *testing.T) {
+	t.Parallel()
 	rt, err := os.ReadFile(filepath.FromSlash("rt/proc.mk"))
 	if err != nil {
 		t.Fatal(err)
@@ -138,6 +139,7 @@ func TestProc_DetachDocStack(t *testing.T) {
 // TestProc_NotFoundDoc: proc.NotFound's doc names the missing
 // directory, which Spawn and Run answer NotFound for.
 func TestProc_NotFoundDoc(t *testing.T) {
+	t.Parallel()
 	b, err := os.ReadFile(filepath.FromSlash("proc/errors.mk"))
 	if err != nil {
 		t.Fatal(err)
@@ -151,6 +153,7 @@ func TestProc_NotFoundDoc(t *testing.T) {
 // TestProc_FilterMatchesNone: a block filter that matches no block
 // is an error, so a run that tests nothing cannot pass.
 func TestProc_FilterMatchesNone(t *testing.T) {
+	t.Parallel()
 	_, blocks := proc3Rewrite(t)
 	if _, err := proc3Select(blocks, "zz-none"); err == nil {
 		t.Fatal("MK_PROC3_ONLY=zz-none was accepted")

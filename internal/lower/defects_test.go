@@ -13,6 +13,7 @@ package lower
 import "testing"
 
 func TestChatCancelOnScopeOf(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `error Wake
 
 Stop(w: &Scope[Wake]) {
@@ -31,6 +32,7 @@ Body(io: Io): Wake!void {
 }
 
 func TestProcmanBindVoidElse(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `error Full
 
 Push(n: int): Full!void {
@@ -51,6 +53,7 @@ Keep(n: int) {
 }
 
 func TestProcmanDestructureValue(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `error Bad(line: int, col: int)
 
 Where(e: Bad, c: bool): int {

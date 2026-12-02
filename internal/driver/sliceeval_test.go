@@ -59,6 +59,7 @@ ThreeFirst(): int {
 // error. Before the fix, ArrayFirst evaluated to 1 (the array, unreversed)
 // with no diagnostic, while the executable returned 3.
 func TestSliceCallerAtCompileTime(t *testing.T) {
+	t.Parallel()
 	src := sliceThree + `
 const A: int = [0; 1][ArrayFirst() - 3]
 const B: int = [0; 1][ThreeFirst() - 3]
@@ -107,6 +108,7 @@ export Main(sys: &System): int {
 // A runaway chain elsewhere in the module is still E0708, so the walk is not
 // skipped.
 func TestWalkLeavesFailedConstReaders(t *testing.T) {
+	t.Parallel()
 	src := nest + `
 Boom(): int {
     Assert(false)

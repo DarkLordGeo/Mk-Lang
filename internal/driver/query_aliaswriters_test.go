@@ -33,7 +33,7 @@ func TestQueryFindsAliasWriters(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "src", "main.mk"), []byte(src), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	s, err := NewSession(Config{Root: dir, Target: types.X86_64Freestanding, CacheDir: t.TempDir()})
+	s, err := NewSession(Config{Root: dir, Target: types.X86_64Freestanding})
 	if err != nil {
 		t.Fatal(err)
 	}

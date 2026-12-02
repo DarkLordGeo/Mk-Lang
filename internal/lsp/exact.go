@@ -46,6 +46,7 @@ func (s *Server) keepExact(r *root, sess *driver.Session, sm *source.SourceMap, 
 		}
 	}
 	r.exact = x
+	r.qExact, r.qFailed, r.qGood = nil, false, nil
 	if full {
 		r.full = x
 	}
@@ -146,13 +147,51 @@ func (s *Server) sameTexts(r *root, texts map[string]string) bool {
 	return n == len(texts)
 }
 
+// goodTexts are the root's files' query-mode texts (last good buffer text,
+// else open buffer text, else disk) by path key.
+func (s *Server) goodTexts(r *root) map[string]string {
+	out := map[string]string{}
+	for _, p := range s.rootFiles(r) {
+		if g, ok := s.docs.goodText(p); ok {
+			out[pathKey(p)] = g
+		} else if f, ok := s.fileOf(p); ok {
+			out[pathKey(p)] = f.text.s
+		}
+	}
+	return out
+}
+
+func sameTextMap(a, b map[string]string) bool {
+	if a == nil || b == nil || len(a) != len(b) {
+		return false
+	}
+	for k, v := range a {
+		if bv, ok := b[k]; !ok || bv != v {
+			return false
+		}
+	}
+	return true
+}
+
 // query answers `mk query q args` for the root: from the last check that
-// reached the types phase when there is one, else from a session of its
-// own (which checks first).
+// reached the types phase when there is one, else from a cached query session
+// over the root's last good texts (so repeated requests over an unparseable
+// buffer do not re-check the root on every call).
 func (s *Server) query(r *root, q string, args []string) (*driver.QueryAnswer, error) {
 	if r.exact != nil {
 		if a, err := r.exact.sess.QueryChecked(q, args); err == nil && a != nil {
 			return a, nil
+		}
+	}
+	gt := s.goodTexts(r)
+	if sameTextMap(gt, r.qGood) {
+		if r.qFailed {
+			return nil, nil
+		}
+		if r.qExact != nil {
+			if a, err := r.qExact.QueryChecked(q, args); err == nil && a != nil {
+				return a, nil
+			}
 		}
 	}
 	sess, err := s.session(r)
@@ -160,6 +199,14 @@ func (s *Server) query(r *root, q string, args []string) (*driver.QueryAnswer, e
 		return nil, err
 	}
 	a, _, err := sess.Query(q, args)
+	if err == nil {
+		r.qGood = gt
+		if a == nil {
+			r.qExact, r.qFailed = nil, true
+		} else {
+			r.qExact, r.qFailed = sess, false
+		}
+	}
 	return a, err
 }
 

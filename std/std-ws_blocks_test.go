@@ -19,7 +19,6 @@ package std
 
 import (
 	"fmt"
-	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -45,18 +44,25 @@ func wsJudge(t *testing.T, where, out string, status int) {
 }
 
 func TestStdWs_Blocks(t *testing.T) {
+	if !linuxRun() {
+		t.Parallel()
+	}
 	root := t.TempDir()
-	stdDir := copyStd(t, root, nil)
-	t.Setenv("MK_CACHE", filepath.Join(root, "cache"))
+	stdDir := ""
+	if !mkIsInternal(t) {
+		stdDir = copyStd(t, root, nil)
+	}
 	for _, c := range []struct {
 		carriers int
 		flags    []string
 	}{{1, nil}, {16, nil}, {16, []string{"--release"}}} {
 		where := fmt.Sprintf("carriers=%d%s", c.carriers, strings.Join(c.flags, ""))
 		t.Run(where, func(t *testing.T) {
-			t.Setenv("MK_CARRIERS", fmt.Sprint(c.carriers))
+			if !linuxRun() {
+				t.Parallel()
+			}
 			args := append([]string{"test", "--std=std.websocket"}, c.flags...)
-			out, status := mkCmd(t, root, stdDir, args...)
+			out, status := mkCmdEnv(t, root, stdDir, []string{"MK_CARRIERS=" + fmt.Sprint(c.carriers)}, args...)
 			if strings.Contains(out, "no usable LLVM") {
 				t.Skipf("needs the LLVM toolchain: %s", out)
 			}
@@ -65,28 +71,20 @@ func TestStdWs_Blocks(t *testing.T) {
 	}
 }
 
-// TestStdWs_LinuxBlocks runs the same blocks on x86_64-linux, one wsl.exe
-// per block, at 16 carriers under io_uring (the default) and epoll.
-// MK_LINUX=1 only, under the WSL lock with go test -p 1.
+// TestStdWs_LinuxBlocks runs the same blocks on x86_64-linux at 16 carriers
+// under io_uring (the default) and epoll. MK_LINUX=1 only, under the WSL lock
+// with go test -p 1.
 func TestStdWs_LinuxBlocks(t *testing.T) {
 	linuxGate(t)
 	root := t.TempDir()
-	stdDir := copyStd(t, root, nil)
-	t.Setenv("MK_CACHE", filepath.Join(root, "cache"))
-	t.Setenv("MK_CARRIERS", "16")
-	t.Setenv("WSLENV", "MK_CARRIERS/u:MK_IO/u")
+	stdDir := ""
+	if !mkIsInternal(t) {
+		stdDir = copyStd(t, root, nil)
+	}
 	for _, backend := range []string{"", "epoll"} {
 		t.Run("io="+backend, func(t *testing.T) {
-			t.Setenv("MK_IO", backend)
-			var out string
-			status := 0
-			for _, n := range ioBlockNames(t, wsBlockFiles) {
-				o, st := mkCmd(t, root, stdDir, "test", "--std=std.websocket", "--target", "x86_64-linux", "-run", n)
-				out += o
-				if st != 0 {
-					status = st
-				}
-			}
+			env := []string{"MK_CARRIERS=16", "MK_IO=" + backend, "WSLENV=MK_CARRIERS/u:MK_IO/u"}
+			out, status := mkCmdEnv(t, root, stdDir, env, "test", "--std=std.websocket", "--target", "x86_64-linux")
 			wsJudge(t, "x86_64-linux io="+backend, out, status)
 		})
 	}

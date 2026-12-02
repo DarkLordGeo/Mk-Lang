@@ -176,6 +176,7 @@ func sysText(s *Session, name string) string {
 }
 
 func TestSysView_Resolves(t *testing.T) {
+	t.Parallel()
 	s, r := sysSession(t, writeTree(t, sysPkg(sysPidMain, nil)), types.X86_64Windows, nil)
 	clean(t, r)
 	text := sysText(s, "windows")
@@ -227,6 +228,7 @@ func TestSysView_RequiredView(t *testing.T) {
 // TestSysView_ManifestWins: a pkg.CImport named windows is the package's
 // c.windows; no view is formed.
 func TestSysView_ManifestWins(t *testing.T) {
+	t.Parallel()
 	needTools(t)
 	main := "import c.windows\n\nexport Main(sys: &System): WriteError!void {\n    try sys.Print(\"{x}\\n\", (x: windows.OwnOnly))\n}\n"
 	files := sysPkg(main, map[string]string{"c_imports": `[pkg.CImport(name: "windows", headers: ["mk_absent_own.h"], defines: [], macros: [], vendor: true, include_dirs: [])]`})
@@ -240,6 +242,7 @@ func TestSysView_ManifestWins(t *testing.T) {
 }
 
 func TestSysView_NoCImportHint(t *testing.T) {
+	t.Parallel()
 	_, r := sysSession(t, writeTree(t, sysPkg("import c.nothing\n\nexport Main(sys: &System) {\n}\n", nil)), types.X86_64Windows, nil)
 	expectLines(t, r, "app/main.mk:1:8:E0202")
 	if len(r.Report.Diags) == 1 {
@@ -253,6 +256,7 @@ func TestSysView_NoCImportHint(t *testing.T) {
 // TestSysView_MissingArchive: a view this mk carries no archive of is
 // E0202 that says how to make it, never a crash.
 func TestSysView_MissingArchive(t *testing.T) {
+	t.Parallel()
 	_, r := sysSession(t, writeTree(t, sysPkg(sysPidMain, nil)), types.X86_64Windows, func(c *Config) {
 		c.TestHooks.SysViews = func(string, string) ([]byte, bool) { return nil, false }
 	})
@@ -269,6 +273,7 @@ func TestSysView_MissingArchive(t *testing.T) {
 // TestSysView_FnPointer: reading a view struct's C function pointer outside
 // unsafe is E1101, from a package and from a std module.
 func TestSysView_FnPointer(t *testing.T) {
+	t.Parallel()
 	user := "import c.windows\nimport std.mem\n\nexport Main(sys: &System): WriteError!void {\n" +
 		"    wc := mem.Zeroed[windows.Wndclass]()\n    f := wc.lpfn_wnd_proc\n    _ = f\n}\n"
 	_, r := sysSession(t, writeTree(t, sysPkg(user, nil)), types.X86_64Windows, nil)
@@ -283,6 +288,7 @@ func TestSysView_FnPointer(t *testing.T) {
 // TestSysView_ExternVar: a view's extern var is C's: the build never
 // defines it, whether a package or a std module names it.
 func TestSysView_ExternVar(t *testing.T) {
+	t.Parallel()
 	user := "import c.windows\n\nexport Main(sys: &System): WriteError!void {\n    var n: i32 = 0\n" +
 		"    unsafe \"test\" {\n        n = *(&windows.mkGlobalCount)\n    }\n    try sys.Print(\"{n}\\n\", (n))\n}\n"
 	std := sysViewTestStd(t, "import c.windows\n\nexport Count(): i32 {\n"+
@@ -306,6 +312,7 @@ func TestSysView_ExternVar(t *testing.T) {
 // module, checks under a lazy and a full std, and its windows.Hwnd is the
 // package's.
 func TestSysView_StdModule(t *testing.T) {
+	t.Parallel()
 	std := sysViewTestStd(t, "import c.windows\n\n"+
 		"export Close(h: windows.Hwnd): i32 {\n    unsafe \"DestroyWindow takes any handle\" {\n        return windows.DestroyWindow(h)\n    }\n}\n")
 	main := "import c.windows\nimport std.gfxprobe\nimport std.raw\n\nNull(): windows.Hwnd {\n    unsafe \"test\" {\n" +
@@ -335,6 +342,7 @@ func TestSysView_StdModule(t *testing.T) {
 // TestSysView_TextStable: the module text is a function of the names used,
 // whatever order the files use them in.
 func TestSysView_TextStable(t *testing.T) {
+	t.Parallel()
 	a := "import c.windows\n\nexport Main(sys: &System): WriteError!void {\n    _ = windows.DestroyWindow\n    _ = windows.GetCurrentProcessId\n}\n"
 	b := "import c.windows\n\nexport Main(sys: &System): WriteError!void {\n    _ = windows.GetCurrentProcessId\n    _ = windows.DestroyWindow\n}\n"
 	s1, _ := sysSession(t, writeTree(t, sysPkg(a, nil)), types.X86_64Windows, nil)
@@ -347,6 +355,7 @@ func TestSysView_TextStable(t *testing.T) {
 // TestSysView_Cache: a second check hits the extraction cache, an edit
 // that uses nothing new hits, a new use misses.
 func TestSysView_Cache(t *testing.T) {
+	t.Parallel()
 	dir := writeTree(t, sysPkg(sysPidMain, map[string]string{}))
 	cache := t.TempDir()
 	std := sysViewTestStd(t, "")
@@ -380,6 +389,7 @@ func TestSysView_Cache(t *testing.T) {
 // TestSysView_CorpusStd checks a library with a system-view dependency in
 // the shared corpus world, before any example units are read.
 func TestSysView_CorpusStd(t *testing.T) {
+	t.Parallel()
 	if _, ok := sysview.Embedded("x86_64-windows", "vulkan"); !ok {
 		t.Skip("this mk carries no Vulkan system view")
 	}

@@ -259,6 +259,7 @@ func TestProc_SpawnLinuxBlocks(t *testing.T) {
 // TestProc_SpawnBlockNames: every block has a function and a name of its own
 // (the runner names subtests by block name and MK_PROC3_ONLY selects by it).
 func TestProc_SpawnBlockNames(t *testing.T) {
+	t.Parallel()
 	_, blocks := proc3Rewrite(t)
 	if len(blocks) == 0 {
 		t.Fatal("no blocks")

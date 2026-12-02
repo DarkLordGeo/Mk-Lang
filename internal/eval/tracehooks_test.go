@@ -19,6 +19,7 @@ import (
 // over int locals, as loopFn with AddNoWrap for the sum), with the same
 // result and the same steps as AddWrap.
 func TestAddNoWrapRunsAsAddWrap(t *testing.T) {
+	t.Parallel()
 	ti := func(w int, s bool) *tinfo {
 		return &tinfo{class: cInt, width: w, signed: s, ty: &types.Type{Kind: types.KInt}}
 	}
@@ -72,6 +73,7 @@ func TestAddNoWrapRunsAsAddWrap(t *testing.T) {
 // the steps of G, the same body without the calls, and records no read of
 // either hook.
 func TestTraceHooksAreFree(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	site := w.tab.Ref(types.U8)
 	tf := w.fn("std.rt", "TraceFail", types.Void, site)

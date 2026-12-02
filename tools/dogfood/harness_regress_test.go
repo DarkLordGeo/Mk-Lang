@@ -29,7 +29,11 @@ func TestMain(m *testing.M) {
 	if os.Getenv("DFH_FAKE") == "1" {
 		os.Exit(fakeMain(os.Args[1:]))
 	}
-	os.Exit(m.Run())
+	code := m.Run()
+	if sharedMkDir != "" {
+		_ = os.RemoveAll(sharedMkDir)
+	}
+	os.Exit(code)
 }
 
 // fakeMain is the test binary as mk or as a dogfood's program.
@@ -312,6 +316,7 @@ func TestUnrunBinIsNotInline(t *testing.T) {
 
 // TestTestSite: a site in a test block or a tests_ file is test code.
 func TestTestSite(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	write(t, dir, map[string]string{
 		"src/main.mk":     "a\n\ntest \"t\" {\n    b\n}\nc\n",
@@ -332,6 +337,7 @@ func TestTestSite(t *testing.T) {
 // TestRenamedImport: a renamed import, `import h = std.hash`, reaches
 // std.hash, so the digest follows it.
 func TestRenamedImport(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	files := dogfoodFiles("x")
 	files["src/main.mk"] = "import h = std.hash\nimport  t=std.text.width\nimport std.fs\n// import std.net\n"
@@ -544,6 +550,7 @@ func TestSuiteBudget(t *testing.T) {
 // left of its case's budget and starts none once it is spent; a probe that
 // fails runs nothing.
 func TestLinuxJobBudgets(t *testing.T) {
+	t.Parallel()
 	self := selfExe(t)
 	job := Job{Argv: []string{self, "sleep", "400ms"}, Dir: t.TempDir(), Env: []string{"DFH_FAKE=1"}, Case: "c", CaseSeconds: 1, Suite: "s", SuiteSeconds: 60}
 	res := runJobs([]Job{job, job, job}, func() string { return "" })
@@ -625,6 +632,7 @@ func TestStateIsTheGatesAndKeysOnMk(t *testing.T) {
 // std, which each digest follows on its own), a test file or a commit
 // does not.
 func TestCompilerID(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	write(t, root, map[string]string{
 		"go.mod":               "module mk\n",
@@ -657,6 +665,7 @@ func TestCompilerID(t *testing.T) {
 // not the machine lock is held, kept when a run skips the dogfood, and
 // reset when the bench case's files change.
 func TestBenchBaselineLasts(t *testing.T) {
+	t.Parallel()
 	work := t.TempDir()
 	dir := filepath.Join(t.TempDir(), "x")
 	write(t, dir, map[string]string{"pkg.mk": "", "cases/bench.out": "a\n"})
@@ -696,6 +705,7 @@ func TestBenchBaselineLasts(t *testing.T) {
 // TestExcerptReachesTheDifference: the excerpt of a long line shows
 // the bytes that differ.
 func TestExcerptReachesTheDifference(t *testing.T) {
+	t.Parallel()
 	x := strings.Repeat("x", 80)
 	got := diff("stdout", []byte(x+"WANT\n"), []byte(x+"GOT!\n"))
 	if !strings.Contains(got, "WANT") || !strings.Contains(got, "GOT!") || !strings.Contains(got, "at byte 80 (line 1)") {
@@ -710,6 +720,7 @@ func TestExcerptReachesTheDifference(t *testing.T) {
 // module the dogfood reaches, through a renamed import and std's own
 // imports, reselects it; a change elsewhere in std does not.
 func TestStdDependencyReselects(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	write(t, root, map[string]string{
 		"std/hash/crc.mk": "import std.text\n",
@@ -756,6 +767,7 @@ func TestStdDependencyReselects(t *testing.T) {
 // TestKernelELFCheck: without QEMU, a file that is not a static
 // x86_64 ELF with a PT_NOTE fails the check.
 func TestKernelELFCheck(t *testing.T) {
+	t.Parallel()
 	p := filepath.Join(t.TempDir(), "k.elf")
 	write(t, filepath.Dir(p), map[string]string{"k.elf": "MZ not an ELF"})
 	if err := checkKernelELF(p); err == nil {
@@ -767,6 +779,7 @@ func TestKernelELFCheck(t *testing.T) {
 // referenced only through its EXEMPT.md reference entry is counted as
 // exempt, not covered, whether it declares a function or not.
 func TestReferenceExemptIsExempt(t *testing.T) {
+	t.Parallel()
 	items := referenceItems(t)
 	h := &harness{items: items}
 	c := newCoverage(items)

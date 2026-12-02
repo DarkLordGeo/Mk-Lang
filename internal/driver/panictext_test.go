@@ -25,6 +25,7 @@ import (
 // types.PanicCode(c).String() gives. std.rt is internal to std, so no user
 // program can call PanicText; the block is the runtime's own probe.
 func TestPanicTextsMatchPanicCode(t *testing.T) {
+	t.Parallel()
 	src, err := fs.ReadFile(std.FS, "rt/tests_panic.mk")
 	if err != nil {
 		t.Fatal(err)

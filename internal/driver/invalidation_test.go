@@ -107,7 +107,11 @@ func runInvRow(t *testing.T, row invRow) {
 	t.Helper()
 	files := invPkg()
 	dir := writeTree(t, files)
-	cfg := Config{Root: dir, CacheDir: t.TempDir(), Target: types.X86_64Windows, BuildID: source.HashString("test", "mk")}
+	base := Config{Target: types.X86_64Windows, BuildID: source.HashString("test", "mk"), LazyStd: true}
+	seed := stdSeedCheck(t, base)
+	cfg := base
+	cfg.Root = dir
+	cfg.CacheDir = seededCache(t, seed)
 	cold := frontCheck(t, cfg)
 	if len(cold.Report.Diags) > 0 || len(cold.Trace.NotStored) > 0 {
 		t.Fatalf("cold check: not stored %q\n%s", cold.Trace.NotStored, cold.Report.Text(cold.Sources))
@@ -154,7 +158,11 @@ func runInvRow(t *testing.T, row invRow) {
 		t.Errorf("rechecked %q, want %q (from cache %q)", got, row.checked, pkgItems(warm.Trace.ItemsFromCache))
 	}
 	fresh := cfg
-	fresh.CacheDir = t.TempDir()
+	if row.cfg == nil {
+		fresh.CacheDir = seededCache(t, seed)
+	} else {
+		fresh.CacheDir = seededCache(t, stdSeedCheck(t, fresh))
+	}
 	cold2 := frontCheck(t, fresh)
 	if !bytes.Equal(jsonOf(t, warm), jsonOf(t, cold2)) {
 		t.Errorf("warm --json %s, cold %s", jsonOf(t, warm), jsonOf(t, cold2))
@@ -171,22 +179,26 @@ func runInvRow(t *testing.T, row invRow) {
 
 // Row 1: comment and whitespace. Nothing.
 func TestInvalidation_Comment(t *testing.T) {
+	t.Parallel()
 	runInvRow(t, invRow{edits: edit("b/b.mk", replace("    return x + 1\n", "    return x + 1   // trailing\n\n// between\n\n"))})
 }
 
 // Row 2: a line added above a function. Nothing.
 func TestInvalidation_LineAbove(t *testing.T) {
+	t.Parallel()
 	runInvRow(t, invRow{edits: edit("b/b.mk", replace("export F(x: int)", "\nexport F(x: int)"))})
 }
 
 // Row 3: the body of a non-generic function. That function.
 func TestInvalidation_NonGenericBody(t *testing.T) {
+	t.Parallel()
 	runInvRow(t, invRow{edits: edit("b/b.mk", replace("return x + 1", "return x + 2")),
 		missed: []string{"b"}, checked: []string{"b.F", "b.K"}})
 }
 
 // Row 4: the body of a generic. That function.
 func TestInvalidation_GenericBody(t *testing.T) {
+	t.Parallel()
 	runInvRow(t, invRow{edits: edit("b/b.mk", replace("export Wrap[X](x: X): X {\n    return x\n}", "export Wrap[X](x: X): X {\n    y := x\n    return y\n}")),
 		missed: []string{"b"}, checked: []string{"b.K", "b.Wrap"}})
 }
@@ -194,6 +206,7 @@ func TestInvalidation_GenericBody(t *testing.T) {
 // Row 5: a body that ran in a const evaluation. The evaluation reruns;
 // dependents only when the value changed.
 func TestInvalidation_ConstEvalBody(t *testing.T) {
+	t.Parallel()
 	t.Run("SameValue", func(t *testing.T) {
 		runInvRow(t, invRow{edits: edit("g/g.mk", replace("return 4", "return 2 + 2")),
 			missed: []string{"g"}, checked: []string{"g.Helper", "g.N"}})
@@ -208,12 +221,14 @@ func TestInvalidation_ConstEvalBody(t *testing.T) {
 // check walked the field (a.P borrows a b.T: borrow's ReadFields "all",
 // since the shape alone cannot tell whether the field holds a Cell).
 func TestInvalidation_PrivateFieldShapeSame(t *testing.T) {
+	t.Parallel()
 	runInvRow(t, invRow{edits: edit("b/b.mk", func(s string) string { return strings.ReplaceAll(s, "hidden", "secret") }),
 		missed: []string{"a", "b"}, checked: []string{"a.P", "b.K", "b.NewT"}})
 }
 
 // Row 8: a private field, shape changed. Importers using the type.
 func TestInvalidation_PrivateFieldShapeChanged(t *testing.T) {
+	t.Parallel()
 	runInvRow(t, invRow{edits: edit("b/b.mk", replace("hidden: u32", "hidden: u64")),
 		missed: []string{"a", "b"}, checked: []string{"a.P", "b.K", "b.NewT"}})
 }
@@ -222,12 +237,14 @@ func TestInvalidation_PrivateFieldShapeChanged(t *testing.T) {
 // the type; importers' functions are not rechecked (the private type is in
 // neither b's API nor its shape part), only their instances recompile.
 func TestInvalidation_PrivateTypeInGeneric(t *testing.T) {
+	t.Parallel()
 	runInvRow(t, invRow{edits: edit("b/b.mk", replace("    pv: u32\n", "    pv: u64\n")),
 		missed: []string{"b"}, checked: []string{"b.K", "b.Keep"}})
 }
 
 // Row 10: an exported signature. The functions that read it.
 func TestInvalidation_ExportedSignature(t *testing.T) {
+	t.Parallel()
 	runInvRow(t, invRow{edits: map[string]func(string) string{
 		"b/b.mk": replace("export G(x: int): int {\n    return x * 3", "export G(x: int, y: int): int {\n    return x * y"),
 		"a/a.mk": replace("b.G(2)", "b.G(2, 3)"),
@@ -237,6 +254,7 @@ func TestInvalidation_ExportedSignature(t *testing.T) {
 // Row 11: an exported item added. The functions with a negative read of
 // its name.
 func TestInvalidation_AddExportedItem(t *testing.T) {
+	t.Parallel()
 	runInvRow(t, invRow{edits: edit("b/b.mk", func(s string) string { return s + "\nexport H(): int {\n    return 0\n}\n" }),
 		missed: []string{"a", "b"}, checked: []string{"b.H", "b.K"}})
 }
@@ -246,6 +264,7 @@ func TestInvalidation_AddExportedItem(t *testing.T) {
 // method and the const b.K are checked (TestFuncReuseImplReads has a
 // reader that keeps its result).
 func TestInvalidation_ImplAdded(t *testing.T) {
+	t.Parallel()
 	runInvRow(t, invRow{edits: edit("b/b.mk", func(s string) string {
 		return s + "\nimpl Show for T {\n    Show(&self): int {\n        return 1\n    }\n}\n"
 	}), missed: []string{"a", "b"}, checked: []string{"b#impl(b.Show for b.T):Show", "b.K"}})
@@ -253,6 +272,7 @@ func TestInvalidation_ImplAdded(t *testing.T) {
 
 // Row 13: a const value changed. Readers of the value.
 func TestInvalidation_ConstValueChanged(t *testing.T) {
+	t.Parallel()
 	runInvRow(t, invRow{edits: edit("b/b.mk", replace("export const K: int = 7", "export const K: int = 8")),
 		missed: []string{"a", "b"}, checked: []string{"a.Q", "b.K"}})
 }
@@ -260,6 +280,7 @@ func TestInvalidation_ConstValueChanged(t *testing.T) {
 // Row 14: pkg.mk. Whatever read the changed field: unsafe_modules is read
 // by cc's context; the package name by nothing.
 func TestInvalidation_PkgMk(t *testing.T) {
+	t.Parallel()
 	t.Run("ReadField", func(t *testing.T) {
 		runInvRow(t, invRow{edits: edit("pkg.mk", replace(`unsafe_modules: [],`, `unsafe_modules: ["cc"],`)),
 			missed: []string{"cc"}, checked: []string{"cc.MakeU"}})
@@ -271,6 +292,7 @@ func TestInvalidation_PkgMk(t *testing.T) {
 
 // Row 15: another compiler. Everything.
 func TestInvalidation_CompilerVersion(t *testing.T) {
+	t.Parallel()
 	runInvRow(t, invRow{cfg: func(c *Config) { c.BuildID = source.HashString("test", "another compiler") },
 		missed: []string{"a", "b", "cc", "g"}, checked: []string{"a.P", "a.Q", "a.R", "b.F", "b.G", "b.K", "b.Keep",
 			"b.NewT", "b.UseU", "b.Wrap", "cc.MakeU", "g.Helper", "g.N"}})
@@ -288,12 +310,16 @@ const constFoldSrc = "const Flag: bool = false\n\n" +
 // (funccache.go sameModuleConstValues); reused, it would keep the old
 // branch, and a build from MK_CACHE, dev or release, would run it.
 func TestInvalidation_SameModuleConstFolded(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	file := filepath.Join(dir, "flag.mk")
 	if err := os.WriteFile(file, []byte(constFoldSrc), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	cfg := Config{Root: file, CacheDir: t.TempDir(), Target: types.X86_64Windows, BuildID: source.HashString("test", "mk")}
+	base := Config{Target: types.X86_64Windows, BuildID: source.HashString("test", "mk"), LazyStd: true}
+	cfg := base
+	cfg.Root = file
+	cfg.CacheDir = seededCache(t, stdSeedCheck(t, base))
 	if cold := frontCheck(t, cfg); len(cold.Report.Diags) > 0 {
 		t.Fatalf("cold check:\n%s", cold.Report.Text(cold.Sources))
 	}
@@ -313,13 +339,20 @@ func TestInvalidation_SameModuleConstFolded(t *testing.T) {
 // The same edit end to end: dev and release builds from one cache run the
 // branch of the current value.
 func TestInvalidation_SameModuleConstFoldedNative(t *testing.T) {
+	if !linuxRun() {
+		t.Parallel()
+	}
 	tools := needTools(t)
 	target := HostTarget()
 	for _, prof := range []types.Profile{types.Dev, types.Release} {
 		t.Run(prof.String(), func(t *testing.T) {
+			if !linuxRun() {
+				t.Parallel()
+			}
 			dir := t.TempDir()
 			file := filepath.Join(dir, "flag.mk")
-			cache := t.TempDir()
+			seed := stdSeedBuild(t, Config{Target: target, Profile: prof, Tools: tools})
+			cache := seededCache(t, seed)
 			for i, c := range []struct{ src, want string }{
 				{constFoldSrc, "0\n"},
 				{strings.Replace(constFoldSrc, "Flag: bool = false", "Flag: bool = true", 1), "1\n"},
@@ -352,13 +385,18 @@ func TestInvalidation_SameModuleConstFoldedNative(t *testing.T) {
 // function of its module changes (the value read validates against the
 // const's value, which the module's always-checked const has by then).
 func TestInvalidation_SameModuleConstReaderReused(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	file := filepath.Join(dir, "flag.mk")
 	src := constFoldSrc + "\nOther(): int {\n    return 2\n}\n"
 	if err := os.WriteFile(file, []byte(src), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	cfg := Config{Root: file, CacheDir: t.TempDir(), Target: types.X86_64Windows, BuildID: source.HashString("test", "mk")}
+	base := Config{Target: types.X86_64Windows, BuildID: source.HashString("test", "mk"), LazyStd: true}
+	seed := stdSeedCheck(t, base)
+	cfg := base
+	cfg.Root = file
+	cfg.CacheDir = seededCache(t, seed)
 	if cold := frontCheck(t, cfg); len(cold.Report.Diags) > 0 {
 		t.Fatalf("cold check:\n%s", cold.Report.Text(cold.Sources))
 	}
@@ -370,7 +408,7 @@ func TestInvalidation_SameModuleConstReaderReused(t *testing.T) {
 		if got := pkgItems(warm.Trace.ItemsChecked); slices.Contains(got, "main.Pick") {
 			t.Fatalf("run %d rechecked %q: main.Pick should be reused", i, got)
 		}
-		cfg.CacheDir = t.TempDir()
+		cfg.CacheDir = seededCache(t, seed)
 		if err := os.WriteFile(file, []byte(src), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -384,13 +422,17 @@ func TestInvalidation_SameModuleConstReaderReused(t *testing.T) {
 // The const part is transitive: Pick folds Flag, whose initializer names
 // Base; an edit of Base alone rechecks Pick.
 func TestInvalidation_SameModuleConstTransitive(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	file := filepath.Join(dir, "flag.mk")
 	src := strings.Replace(constFoldSrc, "const Flag: bool = false", "const Base: bool = false\n\nconst Flag: bool = Base", 1)
 	if err := os.WriteFile(file, []byte(src), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	cfg := Config{Root: file, CacheDir: t.TempDir(), Target: types.X86_64Windows, BuildID: source.HashString("test", "mk")}
+	base := Config{Target: types.X86_64Windows, BuildID: source.HashString("test", "mk"), LazyStd: true}
+	cfg := base
+	cfg.Root = file
+	cfg.CacheDir = seededCache(t, stdSeedCheck(t, base))
 	if cold := frontCheck(t, cfg); len(cold.Report.Diags) > 0 {
 		t.Fatalf("cold check:\n%s", cold.Report.Text(cold.Sources))
 	}
@@ -410,6 +452,7 @@ func TestInvalidation_SameModuleConstTransitive(t *testing.T) {
 // and a check with no edit rechecks nothing. A stale warm check of Max = 0
 // would be clean where the cold one is E0706.
 func TestInvalidation_SameModuleClauseFolded(t *testing.T) {
+	t.Parallel()
 	const g = "G(): int\n    requires Max > 0\n{\n    return 1\n}\n\n"
 	for _, c := range []struct {
 		name, main, file string
@@ -457,14 +500,18 @@ func TestInvalidation_SameModuleClauseFolded(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			dir := writeTree(t, map[string]string{"pkg.mk": manifest(nil), "a/main.mk": c.main, c.file: c.vals[0]})
-			cfg := Config{Root: dir, CacheDir: t.TempDir(), Target: types.X86_64Windows, BuildID: source.HashString("test", "mk")}
+			base := Config{Target: types.X86_64Windows, BuildID: source.HashString("test", "mk"), LazyStd: true}
+			seed := stdSeedCheck(t, base)
+			cfg := base
+			cfg.Root = dir
+			cfg.CacheDir = seededCache(t, seed)
 			for i, v := range c.vals {
 				if err := os.WriteFile(filepath.Join(dir, filepath.FromSlash(c.file)), []byte(v), 0o644); err != nil {
 					t.Fatal(err)
 				}
 				warm := frontCheck(t, cfg)
 				coldCfg := cfg
-				coldCfg.CacheDir = t.TempDir()
+				coldCfg.CacheDir = seededCache(t, seed)
 				cold := frontCheck(t, coldCfg)
 				wc, cc := codes(warm), codes(cold)
 				if !slices.Equal(wc, cc) {
@@ -495,9 +542,14 @@ func TestInvalidation_SameModuleClauseFolded(t *testing.T) {
 // take the no-AST fallback, which made the verify check report "cache verify
 // ... the stored interface differs".
 func TestInvalidation_SameModuleClauseVerify(t *testing.T) {
+	t.Parallel()
 	main := "G(): int\n    requires Max > 0\n{\n    return 1\n}\n\nPick(): int {\n    return G()\n}\n"
 	dir := writeTree(t, map[string]string{"pkg.mk": manifest(nil), "a/main.mk": main, "a/max.mk": "const Max: int = 1\n"})
-	cfg := Config{Root: dir, CacheDir: t.TempDir(), Target: types.X86_64Windows, BuildID: source.HashString("test", "mk"), ReleaseFront: true}
+	base := Config{Target: types.X86_64Windows, BuildID: source.HashString("test", "mk"), ReleaseFront: true, LazyStd: true}
+	seed := stdSeedCheck(t, base)
+	cfg := base
+	cfg.Root = dir
+	cfg.CacheDir = seededCache(t, seed)
 	if cold := frontCheck(t, cfg); len(cold.Report.Diags) > 0 {
 		t.Fatalf("cold check:\n%s", cold.Report.Text(cold.Sources))
 	}
@@ -511,7 +563,7 @@ func TestInvalidation_SameModuleClauseVerify(t *testing.T) {
 	}
 	warm := frontCheck(t, cfg)
 	coldCfg := cfg
-	coldCfg.CacheDir = t.TempDir()
+	coldCfg.CacheDir = seededCache(t, seed)
 	cold := frontCheck(t, coldCfg)
 	if wc, cc := codes(warm), codes(cold); !slices.Equal(wc, cc) || !slices.Equal(cc, []string{"E0706"}) {
 		t.Errorf("Max = 0: warm %q, cold %q, want E0706 alone on both", wc, cc)
@@ -525,12 +577,18 @@ func TestInvalidation_SameModuleClauseVerify(t *testing.T) {
 // a callee names, edited in the same file, leaves Pick reused, and so does
 // a const named only in the callee's body.
 func TestInvalidation_SameModuleClauseReaderReused(t *testing.T) {
+	t.Parallel()
 	main := "G(): int\n    requires Max > 0\n{\n    return Body\n}\n\nPick(): int {\n    return G()\n}\n"
 	consts := "const Max: int = 1\n\nconst Other: int = 1\n\nconst Body: int = 1\n"
+	base := Config{Target: types.X86_64Windows, BuildID: source.HashString("test", "mk"), LazyStd: true}
+	seed := stdSeedCheck(t, base)
 	for _, ed := range []string{"Other: int = 2", "Body: int = 2"} {
 		t.Run(ed, func(t *testing.T) {
+			t.Parallel()
 			dir := writeTree(t, map[string]string{"pkg.mk": manifest(nil), "a/main.mk": main, "a/max.mk": consts})
-			cfg := Config{Root: dir, CacheDir: t.TempDir(), Target: types.X86_64Windows, BuildID: source.HashString("test", "mk")}
+			cfg := base
+			cfg.Root = dir
+			cfg.CacheDir = seededCache(t, seed)
 			if cold := frontCheck(t, cfg); len(cold.Report.Diags) > 0 {
 				t.Fatalf("cold check:\n%s", cold.Report.Text(cold.Sources))
 			}

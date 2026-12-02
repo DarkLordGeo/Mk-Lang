@@ -337,6 +337,7 @@ func generateKeywordTable(t *testing.T) []byte {
 // (stdsurface_table.go and its parts, stdsurface_gen_test.go). A part file
 // the generator no longer writes is stale too, and -update removes it.
 func TestKeywordTable(t *testing.T) {
+	t.Parallel()
 	files := generateSurfaceTable(t)
 	files["keywords_table.go"] = generateKeywordTable(t)
 	old, _ := filepath.Glob("stdsurface_table*.go")
@@ -368,6 +369,7 @@ func TestKeywordTable(t *testing.T) {
 // TestKeywordTableCoversTheConstructList: every construct of a fixed list
 // of the words and operators a reader meets first has a hover.
 func TestKeywordTableCoversTheConstructList(t *testing.T) {
+	t.Parallel()
 	var missing []string
 	for _, w := range strings.Fields("from into ends view linear unsafe asm gen quote scope try else fail onerr defer const requires ensures cpu section + * & == && .. ?") {
 		if len(keywordDocs[w]) == 0 {
@@ -382,6 +384,7 @@ func TestKeywordTableCoversTheConstructList(t *testing.T) {
 // TestKeywordTablePinnedRows: each pinned term's first hover is the row
 // pinnedRows names, not a row that only mentions the term.
 func TestKeywordTablePinnedRows(t *testing.T) {
+	t.Parallel()
 	for term, text := range pinnedRows {
 		docs := keywordDocs[term]
 		if len(docs) == 0 || !strings.HasPrefix(docs[0].Text, text) {
@@ -398,6 +401,7 @@ func TestKeywordTablePinnedRows(t *testing.T) {
 // the reference's own words: each part between ": " and " | " (the
 // generated rows' joints) is in the reference as it is.
 func TestUniverseDocsQuoteTheReference(t *testing.T) {
+	t.Parallel()
 	raw, err := os.ReadFile("../../doc/reference.md")
 	must(t, err)
 	ref := string(raw)

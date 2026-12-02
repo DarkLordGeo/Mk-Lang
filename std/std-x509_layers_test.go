@@ -117,6 +117,7 @@ func x509DiskFiles(t *testing.T) []mkFile {
 // TestX509_LayerNoStableImportsExperimental is the layer check over
 // today's std.
 func TestX509_LayerNoStableImportsExperimental(t *testing.T) {
+	t.Parallel()
 	exp := x509Experimental(t)
 	for _, g := range x509Guarded {
 		if !slices.Contains(exp, g) {
@@ -137,6 +138,7 @@ func TestX509_LayerNoStableImportsExperimental(t *testing.T) {
 // reported, and the same imports from Experimental modules, from a module
 // under one, from corpus/ and from testdata are not.
 func TestX509_LayerCheckCatches(t *testing.T) {
+	t.Parallel()
 	exp := []string{"std.x509", "std.tls"}
 	files := []mkFile{
 		{"http/client.mk", "import std.core\nimport std.tls\n"},

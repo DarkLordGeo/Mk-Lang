@@ -38,6 +38,7 @@ func fldPerField(k *kit, name string, result types.TypeID, r, s types.ParamIndex
 // are skipped and the next field names the field; any other step
 // there is a whole read.
 func TestFieldKey(t *testing.T) {
+	t.Parallel()
 	sf := func(a uint32) step { return step{kind: stField, a: a} }
 	sv := func(sel mir.VariantSel) step { return step{kind: stVariant, sel: sel} }
 	cases := []struct {
@@ -68,6 +69,7 @@ func TestFieldKey(t *testing.T) {
 // TestFieldVectors: the join is field-wise between two split
 // vectors of one shape and whole otherwise; a removal narrows every field.
 func TestFieldVectors(t *testing.T) {
+	t.Parallel()
 	s := newSetStore()
 	a, b := s.of(1), s.of(2)
 	v1 := s.internFV([]setID{a, emptySet})
@@ -107,6 +109,7 @@ func fldCallee(k *kit, sig *types.Signature, pair types.TypeID, x0, x1 mir.Local
 // field (E0602 when the fields are crossed, clean when they match); a field
 // the clause leaves out holds every source of the clause, and no more.
 func TestCalleeFieldByField(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	pair := fldPair(k)
 	m, _ := fldCallee(k, fldPerField(k, "F", pair, 1, 2), pair, 1, 2)
@@ -130,6 +133,7 @@ func TestCalleeFieldByField(t *testing.T) {
 // TestCalleeWholeOperand: a whole value at `_0` (here the result of
 // a flat clause) must be covered by every named field's sources.
 func TestCalleeWholeOperand(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	pair := fldPair(k)
 	ri := refI32(k)
@@ -150,6 +154,7 @@ func TestCalleeWholeOperand(t *testing.T) {
 // sources' sets, so a take of field r holds only x's loan, of s only y's,
 // also through a `?Pair` payload (`(_t as some).0.1`).
 func TestCallerSplitsAtDestructuring(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		opt     bool
@@ -207,6 +212,7 @@ func TestCallerSplitsAtDestructuring(t *testing.T) {
 // field: p.r holds only x's loan, so y may end while u is live (a whole local
 // would keep y's loan: E0505 at y's borrow).
 func TestBoundWholeSplit(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	pair := fldPair(k)
 	ri := refI32(k)
@@ -238,6 +244,7 @@ func TestBoundWholeSplit(t *testing.T) {
 // Pair from (r: a, s: b); field r reads argH[a] after step 3 stored c's
 // loan into it, so r holds y's loan (E0505), never a's entry set.
 func TestStepFiveAfterStores(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	pair := fldPair(k)
 	ri := refI32(k)
@@ -270,6 +277,7 @@ func TestStepFiveAfterStores(t *testing.T) {
 // field and may repeat a loan another field holds, so the root becomes
 // whole (fields.go, put and addHeld); a removal narrows every field.
 func TestStoreMakesWhole(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	pair := fldPair(k)
 	m := k.body(fldPerField(k, "F", pair, 1, 2))

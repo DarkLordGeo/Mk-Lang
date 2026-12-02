@@ -87,6 +87,7 @@ func members(nodes map[string]string, comp string) ([]string, map[string][]strin
 // accepts the pack for both formats (it refused "unsigned enumerator with
 // negative value" before).
 func TestDebugEnumeratorUnsigned(t *testing.T) {
+	t.Parallel()
 	build := func(e *testEnv) []*mir.Body {
 		m := e.enumT("M", types.U64, []uint64{0, 1 << 63, ^uint64(0)})
 		s := e.enumT("SI", types.I64, []uint64{0, ^uint64(0)})
@@ -140,6 +141,7 @@ func debugTagged(e *testEnv) []*mir.Body {
 // (VA: struct {fa: int}); E!T stays {code, ok: T}. debug/dwarf reads the
 // same shapes back from an ELF object.
 func TestDebugTaggedMembers(t *testing.T) {
+	t.Parallel()
 	e := newTestEnv()
 	ll := emitDebug(t, e, unitOf(e, debugTagged(e)), types.X86_64Linux, types.Dev)
 	nodes := mdNodes(ll)
@@ -271,6 +273,7 @@ func debugLoop(e *testEnv) []*mir.Body {
 // the other, and the code after the loop (y2's return) is not in the
 // first y's block. clang accepts the pack for both formats.
 func TestDebugLoopSiblingScopes(t *testing.T) {
+	t.Parallel()
 	e := newTestEnv()
 	ll := emitDebug(t, e, unitOf(e, debugLoop(e)), types.X86_64Linux, types.Dev)
 	nodes := mdNodes(ll)
@@ -318,6 +321,7 @@ func TestDebugLoopSiblingScopes(t *testing.T) {
 // the entry block, are two distinct variables, each declared once, and the
 // ELF object has two DW_TAG_variable x at two locations.
 func TestDebugSameLineLocals(t *testing.T) {
+	t.Parallel()
 	build := func(e *testEnv) []*mir.Body {
 		f := e.body(e.fn("Same", nil, types.Void, 0))
 		x1 := f.userLocal("x", types.Int, f.at(2, 7))
@@ -380,6 +384,7 @@ func TestDebugSameLineLocals(t *testing.T) {
 // give identical executables that do not name their directory, and the PDB
 // is beside each.
 func TestDebugLTONativeDebugLink(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS != "windows" {
 		t.Skip("lld-link's PDB on a Windows host only")
 	}
@@ -411,6 +416,7 @@ func TestDebugLTONativeDebugLink(t *testing.T) {
 // COFF ThinLTO link's index link carries no /debug even when the job has
 // Debug.
 func TestLinkArgsDebug(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	out, o1, o2 := filepath.Join(dir, "t.exe"), filepath.Join(dir, "a.o"), filepath.Join(dir, "b.o")
 	lib := filepath.Join(dir, "kernel32.lib")
@@ -479,6 +485,7 @@ func TestLinkArgsDebug(t *testing.T) {
 // defined function has one, and clang's verifier accepts the packs at -O0
 // and -O2 for both formats.
 func TestDebugThunkSubprograms(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name  string
 		build func(e *testEnv) ([]*mir.Body, []types.ItemID)

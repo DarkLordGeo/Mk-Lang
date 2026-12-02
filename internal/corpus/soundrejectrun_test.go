@@ -99,6 +99,7 @@ func unitIndex(unit string) int {
 // seeds are in progress, the program is not judged: the report counts only
 // programs that ran on every seed, so Runs is Seeds times Accepted.
 func TestSound_BudgetCutNotJudged(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	var calls atomic.Int64
@@ -124,6 +125,7 @@ func TestSound_BudgetCutNotJudged(t *testing.T) {
 // whatever the workers, and its record's oracle section names them; the
 // reject profile hands none.
 func TestSound_OracleHandoff(t *testing.T) {
+	t.Parallel()
 	const ran = `{"ran":true}`
 	for _, w := range []int{1, 4} {
 		f := &scriptSound{reject: func(unit string) bool { return unitIndex(unit)%3 == 0 }}
@@ -178,6 +180,7 @@ func TestSound_OracleHandoff(t *testing.T) {
 // checked (a program's and its twin's), and starts a new session between
 // windows, so a session never holds more than one window's units.
 func TestSound_RejectForgetsAndRecycles(t *testing.T) {
+	t.Parallel()
 	f := &scriptSound{reject: func(string) bool { return true }}
 	cfg := SoundConfig{Base: DefaultSoundBase, Reject: 50, Recycle: 10, Workers: 2, Label: fmt.Sprintf("t7win-%d", soundUnitN.Add(1))}
 	rep, t7, err := RunReject(context.Background(), cfg, f)
@@ -210,6 +213,7 @@ func TestSound_RejectForgetsAndRecycles(t *testing.T) {
 // then), the same with 1 and 3 workers: two checkers are compared over one
 // index range.
 func TestSound_RejectGenerated(t *testing.T) {
+	t.Parallel()
 	for _, reject := range []int{0, 1, 1000} {
 		var got []string
 		for _, w := range []int{1, 3} {
@@ -245,6 +249,7 @@ func TestSound_RejectGenerated(t *testing.T) {
 // evaluator error (a panic) is not clean and stays in the denominator, and
 // the t7 section counts it apart from the Skipped runs.
 func TestSound_RejectErroredNotClean(t *testing.T) {
+	t.Parallel()
 	label := fmt.Sprintf("t7err-%d", soundUnitN.Add(1))
 	f := &scriptSound{reject: func(string) bool { return true }, run: func(spec SoundRunSpec) SoundRunResult {
 		if spec.Unit == soundUnitName(label, 3) {
@@ -279,6 +284,7 @@ func (r *tbErrors) Errorf(format string, args ...any) {
 // first five program indexes and seeds; rejectFailICE, which TestSound_Reject
 // calls, fails on it, and passes a run with none.
 func TestSoundRejectCountsICE(t *testing.T) {
+	t.Parallel()
 	crash := map[int]bool{2: true, 9: true}
 	f := &scriptSound{
 		reject: func(string) bool { return true },
@@ -315,6 +321,7 @@ func TestSoundRejectCountsICE(t *testing.T) {
 // as program index and seed (ice_seeds), which TestSound_Run's failure
 // names.
 func TestSound_RunICESeeds(t *testing.T) {
+	t.Parallel()
 	f := &scriptSound{ice: func(unit string) bool { return unitIndex(unit)%2 == 1 }}
 	cfg := SoundConfig{Profile: ProfileCore, Base: 91, Generated: 20, Seeds: 1, Workers: 1, Label: fmt.Sprintf("runice-%d", soundUnitN.Add(1))}
 	rep, err := RunSound(context.Background(), cfg, f)

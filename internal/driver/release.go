@@ -38,6 +38,17 @@ func (w *world) loadsWhole(m *modNode) bool {
 		// subject, so they keep their syntax and typed bodies.
 		return true
 	}
+	if m.std && w.cfg.BrowseStd {
+		if keep := w.cfg.KeepSyntaxFor; keep != nil {
+			for _, f := range m.files {
+				if f.src != nil && keep(f.src.Path) {
+					return true
+				}
+			}
+			return false
+		}
+		return w.cfg.KeepSyntax
+	}
 	if m.std || m.cimport {
 		return false
 	}

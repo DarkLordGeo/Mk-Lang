@@ -27,6 +27,7 @@ type encBenchRow struct {
 }
 
 func TestStdEncoding_BenchRows(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join("..", "tests", "bench-lanes", "std-encoding")
 	files, err := filepath.Glob(filepath.Join(dir, "*", "bench.json"))
 	if err != nil || len(files) == 0 {

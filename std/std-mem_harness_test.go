@@ -244,6 +244,7 @@ func publicNames(t *testing.T) (total int, per map[string]int) {
 // TestStdPublicNameBudget: what user code can name stays within 1,500
 // public names; the test reports the count.
 func TestStdPublicNameBudget(t *testing.T) {
+	t.Parallel()
 	total, per := publicNames(t)
 	t.Logf("std: %d public names (budget 1,500): %v", total, per)
 	if total > 1500 {

@@ -15,6 +15,7 @@ import (
 )
 
 func TestE0209_DroppedValue(t *testing.T) {
+	t.Parallel()
 	runBodyCases(t, []bodyCase{
 		{"dropped int", "G(): int {\n\treturn 1\n}\n\nF() {\n\tG()\n}\n", "E0209@6:2"},
 		{"discard", "G(): int {\n\treturn 1\n}\n\nF() {\n\t_ = G()\n}\n", ""},
@@ -34,6 +35,7 @@ func TestE0209_DroppedValue(t *testing.T) {
 }
 
 func TestE0309_RecordNames(t *testing.T) {
+	t.Parallel()
 	runBodyCases(t, []bodyCase{
 		{"record", "F(r: (a: int, b: bool)): int {\n\t(a, b) := r\n\treturn a\n}\n", ""},
 		{"renamed field", "F(r: (a: int, b: bool)): int {\n\t(a: x, b: _) := r\n\treturn x\n}\n", ""},
@@ -56,6 +58,7 @@ func TestE0309_RecordNames(t *testing.T) {
 }
 
 func TestE0805(t *testing.T) {
+	t.Parallel()
 	runBodyCases(t, []bodyCase{
 		{"falls off", "F(x: int): int {\n\tif x > 0 {\n\t\treturn 1\n\t}\n}\n", "E0805@5:1"},
 		{"both branches", "F(x: int): int {\n\tif x > 0 {\n\t\treturn 1\n\t} else {\n\t\treturn 2\n\t}\n}\n", ""},
@@ -84,6 +87,7 @@ func TestE0805(t *testing.T) {
 const fallible = "error E\n\nG(): E!int {\n\treturn 1\n}\n\nH(): E!void {\n}\n\n"
 
 func TestE0803(t *testing.T) {
+	t.Parallel()
 	runBodyCases(t, []bodyCase{
 		{"value needed", fallible + "F(): int {\n\tx := G() else {\n\t}\n\treturn x\n}\n", "E0803@11:11"},
 		{"handler diverges", fallible + "F(): int {\n\tx := G() else {\n\t\treturn 0\n\t}\n\treturn x\n}\n", ""},
@@ -97,6 +101,7 @@ func TestE0803(t *testing.T) {
 }
 
 func TestE0806(t *testing.T) {
+	t.Parallel()
 	runBodyCases(t, []bodyCase{
 		{"return", "F() {\n\tdefer {\n\t\treturn\n\t}\n}\n", "E0806@3:3"},
 		{"try", fallible + "F(): E!void {\n\tdefer {\n\t\tx := try G()\n\t}\n}\n", "E0806@12:8"},
@@ -108,6 +113,7 @@ func TestE0806(t *testing.T) {
 }
 
 func TestStatements(t *testing.T) {
+	t.Parallel()
 	runBodyCases(t, []bodyCase{
 		{"for range", "F(n: u8): u8 {\n\tvar s: u8 = 0\n\tfor i in 0..n {\n\t\ts += i\n\t}\n\treturn s\n}\n", ""},
 		{"for over a slice", "F(xs: []int, ys: &[3]u8): int {\n\tvar s := 0\n\tfor x in xs {\n\t\ts += x\n\t}\n\tfor i, y in ys {\n\t\ts += i + int(y)\n\t}\n\treturn s\n}\n", ""},
@@ -133,6 +139,7 @@ func TestStatements(t *testing.T) {
 }
 
 func TestDivergesRecorded(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, true)
 	b := checkBody(t, w, "", "F(x: int): int {\n\tif x > 0 {\n\t\treturn 1\n\t}\n\treturn 2\n}\n")
 	body := w.c.Check(b.m, b.item("F"))
@@ -147,6 +154,7 @@ func TestDivergesRecorded(t *testing.T) {
 // forms are defined on integers only, and a shift amount is any integer
 // type, as for the infix operators.
 func TestCompoundAssignOperators(t *testing.T) {
+	t.Parallel()
 	f64 := func(stmt string) string { return "F() {\n\tvar x: f64 = 1.0\n\t" + stmt + "\n}\n" }
 	runBodyCases(t, []bodyCase{
 		{"&= on f64", f64("x &= 2.0"), "E0308@3:2"},

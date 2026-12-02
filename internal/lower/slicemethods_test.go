@@ -37,6 +37,7 @@ func lowerCorpusSrc(t *testing.T, src string) *lowered {
 // is borrowed by the receiver mode, and a field path is not a reborrow (no
 // projection, as for arguments).
 func TestSliceMethodReceiverReborrows(t *testing.T) {
+	t.Parallel()
 	l := lowerCorpusSrc(t, `Less(a: &int, b: &int): bool {
 	return *a < *b
 }
@@ -102,6 +103,7 @@ K(b: mut Box2) {
 // (the corpus prelude), .Len() on []T, mut []T, [N]T and str is still the
 // builtin (RvLen, no call), so the counter-index elision still applies.
 func TestLenStaysBuiltinUnderSliceLen(t *testing.T) {
+	t.Parallel()
 	l := lowerCorpusSrc(t, `F(xs: []int, ys: mut []int, a: [3]int, s: str): int {
 	return xs.Len() + ys.Len() + a.Len() + s.Len()
 }
@@ -129,6 +131,7 @@ T(xs: []int): int {
 // f(ys) twice reborrows ys both times; before, the first call moved it. A
 // const fn parameter's calls (CallValue on its local) do the same.
 func TestR12_ReborrowThroughFnValue(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `Apply(f: fn(mut []int), ys: mut []int) {
 	f(ys)
 	f(ys)
@@ -150,6 +153,7 @@ Apply2(const g: fn(mut int), n: mut int) {
 // the trim pass and Validate: the &self view of a mut []T is a plain []T
 // temporary, whose scope end trim may drop, and no corpus seed has it.
 func TestSliceMethodShapesTrimmed(t *testing.T) {
+	t.Parallel()
 	w := newWorldCore(t, true, corpusPrelude(t))
 	b := w.add("m", opt{}, `F(xs: mut []int): int {
 	xs.Swap(0, 1)
@@ -184,6 +188,7 @@ Apply(f: fn(mut []int), ys: mut []int) {
 // borrow's does); a &self method on a []T is still a copy, and a []T value
 // receiver (a call result) gets the same exclusive view of its temporary.
 func TestMutSelfOnSharedSliceIsExclusiveView(t *testing.T) {
+	t.Parallel()
 	l := lowerCorpusSrc(t, `View(xs: []i32): []i32 {
 	return xs
 }
@@ -228,6 +233,7 @@ Bad(xs: []i32): bool {
 // is still reborrowed into Swap and viewed shared for Has, and a []T is
 // still the exclusive view for Swap.
 func TestReceiverIntoKeepsReceiverForm(t *testing.T) {
+	t.Parallel()
 	pre := corpusPrelude(t)
 	for _, r := range [][2]string{
 		{"Slice[T].Swap(mut self, i: int, j: int)", "Slice[T].Swap(mut self into self, i: int, j: int)"},

@@ -53,6 +53,7 @@ func TestCacheCommand(t *testing.T) {
 }
 
 func TestProfileCommand(t *testing.T) {
+	t.Parallel()
 	if st, _, errOut := mk("profile"); st != 2 || !strings.Contains(errOut, "usage: mk profile merge") {
 		t.Errorf("mk profile: status %d stderr %q", st, errOut)
 	}

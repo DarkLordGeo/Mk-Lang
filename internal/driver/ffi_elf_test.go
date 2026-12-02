@@ -547,6 +547,7 @@ func TestFFI_CMix(t *testing.T) {
 // Linux link's .def lists is E0001 at its declaration before the link,
 // naming the shared object; ld.lld would bind it to the stub's function.
 func TestFFI_ExternVar(t *testing.T) {
+	t.Parallel()
 	root := writeTree(t, map[string]string{
 		"pkg.mk":       ffiManifest([]string{linkLit("libdata.so.1", "dynamic", "lib/data.def", linuxT.Name)}),
 		"lib/data.def": "Counter\n",
@@ -860,6 +861,7 @@ func TestFFI_StaticThreads(t *testing.T) {
 // thread start: the libc-mode build's module keys and walk are keyed apart
 // (frontcache.go), and its objects' keys are their IR's.
 func TestFFI_LibcBuildCache(t *testing.T) {
+	t.Parallel()
 	tools := needTools(t)
 	cache := t.TempDir()
 	tasks := "export Main(sys: &System): WriteError!void {\n    scope s := sys.io.Scope() {\n        s.go Work()\n    }\n}\n\nWork() {\n}\n"
@@ -1000,6 +1002,7 @@ func threadStarts(syms []elf.Symbol) []string {
 // tail jump (0xE9), a PLT32 call, a GOT load, a 64-bit word in a writable
 // section and an unlisted name are not reported.
 func TestFFI_DirectRefs(t *testing.T) {
+	t.Parallel()
 	tools := needTools(t)
 	dir := t.TempDir()
 	src := filepath.Join(dir, "r.s")
@@ -1045,6 +1048,7 @@ func TestFFI_DirectRefs(t *testing.T) {
 // a GOT load (ADR_GOT_PAGE, LD64_GOT_LO12_NC), a 64-bit word in a writable
 // section and an unlisted name are not reported.
 func TestFFI_DirectRefsAArch64(t *testing.T) {
+	t.Parallel()
 	tools := needTools(t)
 	dir := t.TempDir()
 	src := filepath.Join(dir, "r.s")

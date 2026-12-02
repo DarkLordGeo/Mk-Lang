@@ -37,6 +37,7 @@ func (m *mb) boundsCheck(p mir.Place, i mir.LocalID) {
 // ; *a += *b }, with lower's bounds checks: the second check's Len(xs)
 // while a is live is no E0504.
 func TestR4_IndexesBoundsCheckIsNoAccess(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	m := k.body(k.sig("Indexes", []types.Param{k.param("xs", k.tab.MutSlice(types.I32))}, types.Void, types.EmptyErrors))
 	mi := k.tab.Mut(types.I32)
@@ -59,6 +60,7 @@ func TestR4_IndexesBoundsCheckIsNoAccess(t *testing.T) {
 // a user Len reads the length of xs.*, which the loop's holder loan covers;
 // an element loan does not (TestR4_IndexesBoundsCheckIsNoAccess).
 func TestR20_LenInsideLoopIsE0504(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	m := k.body(k.sig("Inside", []types.Param{k.param("xs", k.tab.MutSlice(types.I32))}, types.Void, types.EmptyErrors))
 	var bad mir.SpanID
@@ -74,6 +76,7 @@ func TestR20_LenInsideLoopIsE0504(t *testing.T) {
 // Lens(xs: mut []i32) { a := mut xs[0]; n := xs.Len(); *a = 1 }: ok, the
 // length is not an element (rustc's Shallow(ArrayLength)).
 func TestLenBesideElementLoan(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	m := k.body(k.sig("Lens", []types.Param{k.param("xs", k.tab.MutSlice(types.I32))}, types.Void, types.EmptyErrors))
 	i0 := m.temp(types.Int)
@@ -94,6 +97,7 @@ func TestLenBesideElementLoan(t *testing.T) {
 // edge restores r, not t, so t's scope end is no E0402 and the guard runs
 // the Close: ok.
 func TestSlotRestoredOnErrorEdge(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	g := k.guardedSig("Guarded")
 	s := k.fn("Caller", []types.Param{k.param("a", k.tab.Ref(k.Alloc)), k.param("list", k.tab.Mut(k.named("HeapList", k.Res)))},
@@ -137,6 +141,7 @@ func TestSlotRestoredOnErrorEdge(t *testing.T) {
 // for r in rs { Use(&r) } over rs: []Res: `r = copy rs[i]` is E0409,
 // and r's scope end adds no E0402 (error hygiene): E0409 alone.
 func TestE0409_ForCopyNonPlain(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	m := k.body(k.sig("Each", []types.Param{k.param("rs", k.tab.Slice(k.Res))}, types.Void, types.EmptyErrors))
 	i := m.temp(types.Int)
@@ -152,6 +157,7 @@ func TestE0409_ForCopyNonPlain(t *testing.T) {
 // Bump(x: mut i32) { UseMut(x); *x += 1 }: the reborrow slot's path x.* has
 // the referent's type, i32, so the later plain copy of *x is no E0409.
 func TestReborrowSlotPathHasReferentType(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	m := k.body(k.sig("Bump", []types.Param{k.param("x", k.tab.Mut(types.I32))}, types.Void, types.EmptyErrors))
 	m.callv("UseMut", []types.TypeID{types.I32}, argReborrow(m.local(1)))
@@ -166,6 +172,7 @@ func TestReborrowSlotPathHasReferentType(t *testing.T) {
 // ok. The view's element loan reaches v's referent node, an i32, which is no
 // carrier and receives nothing (before the fix: E0604 "a loan of v into v").
 func TestViewElementLoanNotWritten(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	ri := refI32(k)
 	list := k.named("List", ri)
@@ -197,6 +204,7 @@ func TestViewElementLoanNotWritten(t *testing.T) {
 // s reaches p through a (`into` chains, the cookbook's AddChild); without
 // `a into p` the store is E0604.
 func TestIntoChainDeclaresStore(t *testing.T) {
+	t.Parallel()
 	for _, chain := range []bool{true, false} {
 		k := newKit(t)
 		k.lib()
@@ -222,6 +230,7 @@ func TestIntoChainDeclaresStore(t *testing.T) {
 // from a covers what was declared into a (the caller computes it from a's
 // argument after the call's stores); with no `into`, E0602.
 func TestFromCoversDeclaredInto(t *testing.T) {
+	t.Parallel()
 	for _, into := range []bool{true, false} {
 		k := newKit(t)
 		k.lib()
@@ -249,6 +258,7 @@ func TestFromCoversDeclaredInto(t *testing.T) {
 // store into the arena's node is no E0604 (std.fs ReadBytes); at a generic
 // T = &i32 the store stands.
 func TestStoreOfPlainContentsAtCall(t *testing.T) {
+	t.Parallel()
 	for _, elem := range []types.TypeID{types.U8, types.NoType} {
 		k := newKit(t)
 		p0 := k.tab.Param(0)
@@ -283,6 +293,7 @@ func TestStoreOfPlainContentsAtCall(t *testing.T) {
 // length of xs.*, which a's loan covers, but a bounds check is part of the
 // borrow it guards, so it adds no E0504 at the line.
 func TestSubsliceBoundsCheckAddsNothing(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	ms := k.tab.MutSlice(types.I32)
 	m := k.body(k.sig("Twice", []types.Param{k.param("xs", ms)}, types.Void, types.EmptyErrors))
@@ -305,6 +316,7 @@ func TestSubsliceBoundsCheckAddsNothing(t *testing.T) {
 // the comparison's left operand; only the right operand's length read is the
 // bounds check's, so the loop holder's conflict on ys stays.
 func TestR20_LenInIndexInsideLoopIsE0504(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	ms := k.tab.MutSlice(types.I32)
 	m := k.body(k.sig("Both", []types.Param{k.param("ys", ms), k.param("xs", ms)}, types.Void, types.EmptyErrors))

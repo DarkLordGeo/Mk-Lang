@@ -20,6 +20,7 @@ func walkerOf(k *kit, rs *types.ReadSet) *walker {
 // p: mut &mut i32 gives p.outer exclusive, p.inner shared, p#2's
 // types {mut i32, i32}, not writable.
 func TestRefStepsAndNodeModes(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	w := walkerOf(k, nil)
 	mi := k.tab.Mut(types.I32)
@@ -58,6 +59,7 @@ func TestRefStepsAndNodeModes(t *testing.T) {
 // Recursive types terminate: Node { value: i32, link: ?mut Node },
 // Tie { a: Cell[?&Tie] }.
 func TestRecursiveTypesTerminate(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	node := k.items.AddItem(&types.Item{Module: k.main.ID, Name: k.in.Intern("Node"), Kind: types.KindStruct,
 		Key: types.ItemKey("main", "Node")})
@@ -88,6 +90,7 @@ func TestRecursiveTypesTerminate(t *testing.T) {
 // holdsMutexNonPlain sees Mutex[Res] inline, not Mutex[i32], and not
 // behind a reference.
 func TestHoldsMutexNonPlain(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	w := walkerOf(k, nil)
 	mres := k.tab.Named(k.known.Mutex, []types.GenericArg{types.TypeArg(k.Res)})
@@ -105,6 +108,7 @@ func TestHoldsMutexNonPlain(t *testing.T) {
 
 // Scope[E] is {hdr: Scope, err: E!void}, never its declaration.
 func TestScopeOfErrorsInline(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	es := k.errs("Closed")
 	se := k.tab.Named(k.known.Scope, []types.GenericArg{types.TypeArg(k.tab.ErrorSetType(es))})
@@ -119,6 +123,7 @@ func TestScopeOfErrorsInline(t *testing.T) {
 // ReadShape for every named type whose facts it consults, nested ones
 // included.
 func TestReadsRecordWalkedDecls(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	mi := k.tab.Named(k.known.Mutex, []types.GenericArg{types.TypeArg(types.I32)})
 	k.structItem(k.main, "W", 0, false, false, field("m", mi))
@@ -143,6 +148,7 @@ func TestReadsRecordWalkedDecls(t *testing.T) {
 
 // subst replaces generic parameters through every constructor.
 func TestSubst(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	w := walkerOf(k, nil)
 	p0 := k.tab.Param(0)
@@ -155,6 +161,7 @@ func TestSubst(t *testing.T) {
 }
 
 func TestMutViewAndNonCarrierTypewalk(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	w := walkerOf(k, nil)
 	roView := k.structItem(k.main, "RoV", 0, true, false, field("s", types.Str))
@@ -195,6 +202,7 @@ func TestMutViewAndNonCarrierTypewalk(t *testing.T) {
 }
 
 func TestReachesAlloc(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	w := walkerOf(k, nil)
 	refArena := k.tab.Ref(k.Arena)

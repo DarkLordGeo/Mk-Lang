@@ -30,6 +30,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"mk/tools/machinelock"
@@ -100,6 +101,9 @@ func (g *gate) envWith(sp spec, zenv []string) []string {
 	if g.work != "" {
 		drop = append(drop, "TMP", "TEMP", "GOTMPDIR", "GOCACHE", "MK_CACHE")
 	}
+	if g.mkExe != "" {
+		drop = append(drop, "MK_TEST_EXE")
+	}
 	for _, kv := range sp.set {
 		// A step's own entry replaces the inherited one.
 		k, _, _ := strings.Cut(kv, "=")
@@ -117,6 +121,9 @@ func (g *gate) envWith(sp spec, zenv []string) []string {
 		tmp := filepath.Join(g.work, "tmp")
 		// MK_CACHE: no mk a step starts reaches the per-user cache.
 		out = append(out, "TMP="+tmp, "TEMP="+tmp, "GOTMPDIR="+tmp, "GOCACHE="+filepath.Join(g.work, "gocache"), "MK_CACHE="+filepath.Join(g.work, "mkcache"))
+	}
+	if g.mkExe != "" {
+		out = append(out, "MK_TEST_EXE="+g.mkExe)
 	}
 	out = append(out, machinelock.WorkEnv+"="+machinelock.WorkRoot())
 	out = append(out, sp.set...)
@@ -275,6 +282,37 @@ func tail(l []string, n int) []string {
 	return l
 }
 
+// mkArgv runs mk with args, using the prebuilt binary when available and
+// falling back to `go run ./cmd/mk` otherwise (such as in unit tests).
+func (g *gate) mkArgv(args ...string) []string {
+	if g.mkExe != "" {
+		return append([]string{g.mkExe}, args...)
+	}
+	return append([]string{g.goExe, "run", "./cmd/mk"}, args...)
+}
+
+// prepareMkExe builds ./cmd/mk once into <work>/bin/mk(.exe) so later steps
+// (corpus, design fmt, apidiff, dogfood, ./std tests, fuzzing) reuse one binary.
+func (g *gate) prepareMkExe() {
+	if g.work == "" || g.runCmd != nil || g.goExe == "" {
+		return
+	}
+	binDir := filepath.Join(g.work, "bin")
+	if err := os.MkdirAll(binDir, 0o755); err != nil {
+		return
+	}
+	exe := filepath.Join(binDir, "mk")
+	if runtime.GOOS == "windows" {
+		exe += ".exe"
+	}
+	cmd := exec.Command(g.goExe, "build", "-o", exe, "./cmd/mk")
+	cmd.Dir = g.root
+	cmd.Env = g.env(spec{tripwire: true})
+	if err := cmd.Run(); err == nil {
+		g.mkExe = exe
+	}
+}
+
 // buildSteps: go build and go vet for the host and for linux, gofmt -l.
 func (g *gate) buildSteps() {
 	names := []string{"build", "build GOOS=linux", "vet", "vet GOOS=linux", "gofmt -l"}
@@ -284,25 +322,58 @@ func (g *gate) buildSteps() {
 		}
 		return
 	}
-	for _, c := range []struct {
+	type cmdSpec struct {
 		name string
 		args []string
 		set  []string
-	}{
+	}
+	cmds := []cmdSpec{
 		{names[0], []string{"build", "./..."}, nil},
 		{names[1], []string{"build", "./..."}, []string{"GOOS=linux", "GOARCH=amd64"}},
 		{names[2], []string{"vet", "./..."}, nil},
 		{names[3], []string{"vet", "./..."}, []string{"GOOS=linux", "GOARCH=amd64"}},
-	} {
-		s := g.newStep(c.name)
-		g.plain(s, spec{argv: append([]string{g.goExe}, c.args...), set: c.set, tripwire: true})
 	}
-	s := g.newStep(names[4])
-	out, _ := g.plain(s, spec{argv: []string{g.gofmtExe, "-l", "."}, tripwire: true})
-	if len(out) > 0 {
-		s.Failed = out
-		fail(s, fmt.Sprintf("%d files are not gofmt-formatted", len(out)))
+	if g.runCmd != nil {
+		for _, c := range cmds {
+			s := g.newStep(c.name)
+			g.plain(s, spec{argv: append([]string{g.goExe}, c.args...), set: c.set, tripwire: true})
+		}
+		s := g.newStep(names[4])
+		out, _ := g.plain(s, spec{argv: []string{g.gofmtExe, "-l", "."}, tripwire: true})
+		if len(out) > 0 {
+			s.Failed = out
+			fail(s, fmt.Sprintf("%d files are not gofmt-formatted", len(out)))
+		}
+		return
 	}
+	// Pre-register steps in deterministic report order, then run three
+	// independent lanes concurrently: host (build->vet), linux (build->vet),
+	// and gofmt.
+	steps := make([]*Step, len(names))
+	for i, n := range names {
+		steps[i] = g.newStep(n)
+	}
+	var wg sync.WaitGroup
+	wg.Add(3)
+	go func() {
+		defer wg.Done()
+		g.plain(steps[0], spec{argv: append([]string{g.goExe}, cmds[0].args...), tripwire: true, tripLog: filepath.Join(g.work, "tripwire-build.log")})
+		g.plain(steps[2], spec{argv: append([]string{g.goExe}, cmds[2].args...), tripwire: true, tripLog: filepath.Join(g.work, "tripwire-vet.log")})
+	}()
+	go func() {
+		defer wg.Done()
+		g.plain(steps[1], spec{argv: append([]string{g.goExe}, cmds[1].args...), set: cmds[1].set, tripwire: true, tripLog: filepath.Join(g.work, "tripwire-build-linux.log")})
+		g.plain(steps[3], spec{argv: append([]string{g.goExe}, cmds[3].args...), set: cmds[3].set, tripwire: true, tripLog: filepath.Join(g.work, "tripwire-vet-linux.log")})
+	}()
+	go func() {
+		defer wg.Done()
+		out, _ := g.plain(steps[4], spec{argv: []string{g.gofmtExe, "-l", "."}, tripwire: true, tripLog: filepath.Join(g.work, "tripwire-gofmt.log")})
+		if len(out) > 0 {
+			steps[4].Failed = out
+			fail(steps[4], fmt.Sprintf("%d files are not gofmt-formatted", len(out)))
+		}
+	}()
+	wg.Wait()
 }
 
 // pkgTimeout is go test's -timeout for every run but a whole-package run
@@ -699,15 +770,16 @@ func probeArgs() []string {
 // --strict (with the conformance units).
 func (g *gate) corpusSteps() {
 	runs := []struct{ name, args string }{{"corpus", "corpus"}, {"corpus --all --strict", "corpus --all --strict"}}
-	for _, r := range runs {
-		if g.skip["corpus"] {
+	if g.skip["corpus"] {
+		for _, r := range runs {
 			g.skipStep(r.name, "-skip corpus")
-			continue
 		}
-		s := g.newStep(r.name)
+		return
+	}
+	runOne := func(s *Step, args, trip string) {
 		// mk corpus judges verdict blocks and conformance units; it runs no
 		// Linux program, so it needs no lock (the tripwire checks that).
-		out, _ := g.plain(s, spec{argv: append([]string{g.goExe, "run", "./cmd/mk"}, strings.Fields(r.args)...), set: g.corpusSet(), tripwire: true})
+		out, _ := g.plain(s, spec{argv: g.mkArgv(strings.Fields(args)...), set: g.corpusSet(), tripwire: true, tripLog: trip})
 		for _, l := range out {
 			if m := corpusTotals.FindStringSubmatch(l); m != nil {
 				c := &CorpusCounts{}
@@ -722,6 +794,30 @@ func (g *gate) corpusSteps() {
 			fail(s, "no totals line in mk corpus's output")
 		}
 	}
+	if g.runCmd != nil {
+		for _, r := range runs {
+			s := g.newStep(r.name)
+			runOne(s, r.args, "")
+		}
+		return
+	}
+	steps := make([]*Step, len(runs))
+	for i, r := range runs {
+		steps[i] = g.newStep(r.name)
+	}
+	var wg sync.WaitGroup
+	for i, r := range runs {
+		wg.Add(1)
+		go func(i int, args string) {
+			defer wg.Done()
+			trip := ""
+			if g.work != "" {
+				trip = filepath.Join(g.work, fmt.Sprintf("tripwire-corpus-%d.log", i))
+			}
+			runOne(steps[i], args, trip)
+		}(i, r.args)
+	}
+	wg.Wait()
 }
 
 var corpusTotals = regexp.MustCompile(`^pass (\d+), fail (\d+), pending (\d+) \(listed (\d+)\)`)

@@ -17,6 +17,7 @@ import (
 const fldPair = "struct Pair {\n\ta: &i32\n\tb: &i32\n\tn: int\n}\n\n"
 
 func TestPerFieldClauseChecks(t *testing.T) {
+	t.Parallel()
 	runBodyCases(t, []bodyCase{
 		{"two fields", fldPair + "F(x: &i32, y: &i32): Pair from (a: x, b: y) {\n\treturn Pair(a: x, b: y, n: 1)\n}\n", ""},
 		{"several sources and a field left out", fldPair + "F(x: &i32, y: &i32): Pair from (a: x, y) {\n\treturn Pair(a: x, b: y, n: 1)\n}\n", ""},
@@ -36,6 +37,7 @@ func TestPerFieldClauseChecks(t *testing.T) {
 }
 
 func TestPrivateFieldOfAnotherModule(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, true)
 	w.add("lib", opt{}, "export struct P {\n\texport a: &i32\n\tb: &i32\n}\n\nexport Mk(x: &i32, y: &i32): P from (a: x, b: y) {\n\treturn P(a: x, b: y)\n}\n")
 	b := w.add("m", opt{}, "import lib\n\nexport Mk2(x: &i32, y: &i32): lib.P from (a: x, b: y) {\n\treturn lib.Mk(x, y)\n}\n")
@@ -45,6 +47,7 @@ func TestPrivateFieldOfAnotherModule(t *testing.T) {
 }
 
 func TestFieldsAndUnion(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, true)
 	b := w.add("m", opt{}, fldPair+"F(x: &i32, y: &i32, z: &i32): Pair from (b: z, y, a: x) {\n\treturn Pair(a: x, b: y, n: 1)\n}\n\nG(x: &i32, y: &i32, z: &i32): Pair from (a: x, b: z, y) {\n\treturn Pair(a: x, b: y, n: 1)\n}\n")
 	if ds := b.diags(); len(ds) != 0 {
@@ -75,6 +78,7 @@ func TestFieldsAndUnion(t *testing.T) {
 }
 
 func TestE0608_PerField(t *testing.T) {
+	t.Parallel()
 	const fns = "struct Pair {\n\tr: &i32\n\ts: &i32\n}\n\nApply(g: fn(a: &i32, b: &i32): Pair from (r: a, s: b)) {\n}\n\nApplyW(g: fn(a: &i32, b: &i32): Pair from a, b) {\n}\n\nG(a: &i32, b: &i32): Pair from a, b {\n\treturn Pair(r: b, s: a)\n}\n\nG2(a: &i32, b: &i32): Pair from (r: a, s: b) {\n\treturn Pair(r: a, s: b)\n}\n\nG3(a: &i32, b: &i32): Pair from (r: b, s: a) {\n\treturn Pair(r: b, s: a)\n}\n\n"
 	runBodyCases(t, []bodyCase{
 		{"W4: a whole value for a per-field fn type", fns + "Run() {\n\tApply(G)\n}\n", "E0608@25:8"},
@@ -94,6 +98,7 @@ func TestE0608_PerField(t *testing.T) {
 // E0608. Check alone: borrow judges the literal's body field by field
 // (tests/soundness/witness/fnlit*.mk).
 func TestE0608_PerFieldInstanceAndLiteral(t *testing.T) {
+	t.Parallel()
 	const s2 = "struct S2[T] {\n\ta: T\n\tb: &i32\n}\n\nApply(g: fn(x: i32, y: &i32): S2[i32] from (a: x, b: y), y: &i32) {\n}\n\n"
 	const pair = "struct Pair {\n\tr: &i32\n\ts: &i32\n}\n\nApply(g: fn(a: &i32, b: &i32): Pair from (r: a, s: b)) {\n}\n\n"
 	runBodyCases(t, []bodyCase{
@@ -108,6 +113,7 @@ func TestE0608_PerFieldInstanceAndLiteral(t *testing.T) {
 // facts spell a per-field clause by field, for a fn value (positionally)
 // and an impl method (by name); a flat clause is spelled as before.
 func TestE0608_PerFieldFacts(t *testing.T) {
+	t.Parallel()
 	const fns = "struct Pair {\n\tr: &i32\n\ts: &i32\n}\n\nApply(g: fn(a: &i32, b: &i32): Pair from (r: a, s: b)) {\n}\n\nG(a: &i32, b: &i32): Pair from a, b {\n\treturn Pair(r: a, s: b)\n}\n\nG3(a: &i32, b: &i32): Pair from (r: b, s: a) {\n\treturn Pair(r: b, s: a)\n}\n\n"
 	const impl = "struct Pair {\n\tr: &i32\n\ts: &i32\n}\n\ninterface Mk {\n\tMake(&self, a: &i32, b: &i32): Pair from (r: a, s: b)\n}\n\nstruct T {\n\tn: int\n}\n\nimpl Mk for T {\n\tMake(&self, a: &i32, b: &i32): Pair from (r: b, s: a) {\n\t\treturn Pair(r: b, s: a)\n\t}\n}\n"
 	cases := []struct{ name, src, at, expected, found string }{
@@ -131,6 +137,7 @@ func TestE0608_PerFieldFacts(t *testing.T) {
 }
 
 func TestMultiAndPathedInto_Check(t *testing.T) {
+	t.Parallel()
 	const defs = `struct State {
 	r: &i32
 }
@@ -284,6 +291,7 @@ Run() {
 }
 
 func TestFreezeBound_Check(t *testing.T) {
+	t.Parallel()
 	const defs = `struct PlainData {
 	export n: i32
 	export s: &i32

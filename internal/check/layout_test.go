@@ -39,6 +39,7 @@ func offsets(l types.Layout) []uint64 {
 }
 
 func TestLayoutMatchesArchitecture(t *testing.T) {
+	t.Parallel()
 	for _, target := range []types.Target{types.X86_64Windows, types.X86_64Linux} {
 		t.Run(target.Name, func(t *testing.T) {
 			h := newHand(t)
@@ -270,6 +271,7 @@ func evalTerm(h *hand, t types.ShapeTerm, args []types.Shape, argTypes []types.T
 }
 
 func TestShapeTermInstantiates(t *testing.T) {
+	t.Parallel()
 	h := newHand(t)
 	tab := h.tab
 	p0, p1 := tab.Param(0), tab.Param(1)
@@ -319,6 +321,7 @@ func TestShapeTermInstantiates(t *testing.T) {
 }
 
 func TestE0907_LayoutCycle(t *testing.T) {
+	t.Parallel()
 	h := newHand(t)
 	tab := h.tab
 	// struct Node { next: ?&Node } is finite.
@@ -383,6 +386,7 @@ func itemAt(h *hand, d *diag.Diagnostic) types.ItemID {
 }
 
 func TestShape_OpaqueAlwaysFalse(t *testing.T) {
+	t.Parallel()
 	h := newHand(t)
 	u := h.strct("User", 0, "", types.Str, types.Int)
 	h.items.Get(u).Decl.(*types.StructDecl).Fields[1].Exported = true
@@ -394,6 +398,7 @@ func TestShape_OpaqueAlwaysFalse(t *testing.T) {
 }
 
 func TestLayoutMemoConcurrent(t *testing.T) {
+	t.Parallel()
 	h := newHand(t)
 	pair := h.strct("Pair", 2, "", h.tab.Param(0), h.tab.Param(1))
 	var ts []types.TypeID
@@ -431,6 +436,7 @@ func TestLayoutMemoConcurrent(t *testing.T) {
 // union's own bytes; the set is never larger or more aligned than the
 // union, and no union is larger than a common payload offset would make it.
 func TestErrorSideInPlace(t *testing.T) {
+	t.Parallel()
 	h := newHand(t)
 	tab := h.tab
 	a16 := h.strct("A16", 0, "", types.U8)

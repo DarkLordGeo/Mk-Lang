@@ -26,6 +26,7 @@ func bodyText(l *lowered, key string) string {
 // TestMIREqualsStatementForm: a value construct bound to a local lowers
 // to exactly the MIR of the hand-written statement form.
 func TestMIREqualsStatementForm(t *testing.T) {
+	t.Parallel()
 	pairs := []struct{ name, value, stmt string }{
 		{"if", "V(c: bool): int {\n\tx := if c { 1 } else { 2 }\n\treturn x\n}\n",
 			"S(c: bool): int {\n\tx: int\n\tif c {\n\t\tx = 1\n\t} else {\n\t\tx = 2\n\t}\n\treturn x\n}\n"},
@@ -63,6 +64,7 @@ func TestMIREqualsStatementForm(t *testing.T) {
 // TestTempPositions: a value construct outside a binding goes through
 // one temporary, assigned in each arm and moved or copied once.
 func TestTempPositions(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct{ name, src string }{
 		{"return", "F(c: bool): int {\n\treturn if c { 1 } else { 2 }\n}\n"},
 		{"argument", "G(x: int): int {\n\treturn x\n}\nF(c: bool): int {\n\treturn G(if c { 1 } else { 2 })\n}\n"},
@@ -82,6 +84,7 @@ func TestTempPositions(t *testing.T) {
 // TestElseValueLowers: an else handler that yields joins the success
 // edge with one temporary.
 func TestElseValueLowers(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, "F(o: ?int): int {\n\tn := o else { 8 }\n\treturn n\n}\nerror Bad\nG(): Bad!int {\n\treturn 1\n}\nH(): int {\n\tn := G() else e {\n\t\t_ = e\n\t\t9\n\t}\n\treturn n\n}\n")
 	wantIn(t, l.print("F"), "= int 8", "goto")
 	wantIn(t, l.print("H"), "= int 9", "goto")
@@ -90,6 +93,7 @@ func TestElseValueLowers(t *testing.T) {
 // TestEvalAgrees: each value form and its statement form evaluate to
 // the same value at compile time.
 func TestEvalAgrees(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name, src string
 		want      int64
@@ -113,6 +117,7 @@ func TestEvalAgrees(t *testing.T) {
 
 // TestFoldedArm: a constant condition lowers only the taken arm.
 func TestFoldedArm(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, "const On = true\nF(): int {\n\tx := if On { 1 } else { 2 }\n\treturn x\n}\n")
 	text := l.print("F")
 	if strings.Contains(text, "int 2") || strings.Contains(text, "switch") {
@@ -122,6 +127,7 @@ func TestFoldedArm(t *testing.T) {
 
 // TestElseDefaultLowers: the default `x := o else { v }` lowers.
 func TestElseDefaultLowers(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, "F(o: ?int): int {\n\tx := o else { 3 }\n\treturn x\n}\n")
 	_ = l.print("F")
 }
@@ -129,6 +135,7 @@ func TestElseDefaultLowers(t *testing.T) {
 // TestImplementerReceiver: a mut self call on an implementer's xs[i]
 // borrows the element through ItemsMut, bounds-checked once.
 func TestImplementerReceiver(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `struct Counter {
 	n: int
 }
@@ -174,6 +181,7 @@ func destLocal(t *testing.T, text, name string) string {
 // by CastNarrow; Validate runs on every body. The same holds for a
 // statement-form `if T is X` before an arm's last line.
 func TestTypeTestBindingDest(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct{ name, src, key string }{
 		{"optional", "Opt[T: Plain](v: T): ?T {\n\tx: ?T = if T is int { none } else { some(v) }\n\treturn x\n}\n", "Opt"},
 		{"no expected type", "Pick[T: Plain](v: T, w: T): T {\n\tx := if T is int { w } else { v }\n\treturn x\n}\n", "Pick"},
@@ -199,6 +207,7 @@ func TestTypeTestBindingDest(t *testing.T) {
 // narrowed local and retyped back by CastNarrow, narrowed to a linear X it
 // is not narrowed at all. Both forms validate (lowerSrc runs Validate).
 func TestNonPlainNarrowedArm(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct{ name, src, want string }{
 		{"plain X, return", "Id[T](v: T): T {\n\treturn if T is int { v } else { v }\n}\n", "Narrow[int](move _1)"},
 		{"plain X, binding", "Id[T](v: T): T {\n\tx := if T is int { v } else { v }\n\treturn x\n}\n", "Narrow[$0](copy"},

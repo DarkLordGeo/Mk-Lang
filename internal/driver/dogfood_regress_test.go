@@ -23,7 +23,7 @@ func fixToClean(t *testing.T, src string) string {
 	if err := os.WriteFile(file, []byte(src), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	s, err := NewSession(Config{Root: file, CacheDir: t.TempDir()})
+	s, err := NewSession(Config{Root: file})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -598,7 +598,7 @@ func TestQueryStdRaw(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "src", "main.mk"), []byte("export Main(sys: &System) {\n}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	s, err := NewSession(Config{Root: dir, CacheDir: t.TempDir()})
+	s, err := NewSession(Config{Root: dir})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -676,7 +676,7 @@ func TestNestedPackageNoModule(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	s, err := NewSession(Config{Root: dir, CacheDir: t.TempDir()})
+	s, err := NewSession(Config{Root: dir})
 	if err != nil {
 		t.Fatal(err)
 	}

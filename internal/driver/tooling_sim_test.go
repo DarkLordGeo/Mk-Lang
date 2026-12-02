@@ -66,8 +66,9 @@ func TestTestSimSeedReachesChild(t *testing.T) {
 // carries the generator's seed. Release is a usage error: contracts are off
 // there.
 func TestPropNoContracts(t *testing.T) {
+	t.Parallel()
 	dir := testPkg(t, map[string]string{"t.mk": "test \"x\" {\n    Assert(false)\n}\n"})
-	s, err := NewSession(Config{Root: filepath.Join(dir, "t.mk"), CacheDir: t.TempDir()})
+	s, err := NewSession(Config{Root: filepath.Join(dir, "t.mk")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +76,7 @@ func TestPropNoContracts(t *testing.T) {
 	if err != nil || rep == nil || len(rep.Tests) != 0 || rep.PropSeed == nil || *rep.PropSeed != PropDefaultSeed || rep.ExitStatus() != 0 {
 		t.Fatalf("--prop: rep %+v err %v", rep, err)
 	}
-	s, err = NewSession(Config{Root: filepath.Join(dir, "t.mk"), CacheDir: t.TempDir(), Profile: ProfileRelease})
+	s, err = NewSession(Config{Root: filepath.Join(dir, "t.mk"), Profile: ProfileRelease})
 	if err != nil {
 		t.Fatal(err)
 	}

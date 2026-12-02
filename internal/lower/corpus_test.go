@@ -212,6 +212,7 @@ func docExcepted(t testing.TB, texts map[string]string, list map[string]string) 
 // "every lowered body of the corpus" silently shrinks (PageSize was once
 // dropped this way, by a fake TargetInfo with no fields).
 func TestCorpusLowersAndValidates(t *testing.T) {
+	t.Parallel()
 	core, pre := corpusPrelude(t), testPrelude(t)
 	units := corpusUnits(t)
 	blocks, lowered := 0, 0

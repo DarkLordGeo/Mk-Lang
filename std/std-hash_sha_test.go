@@ -321,6 +321,7 @@ func h2Want() string {
 // Mk tests compare against with Go's crypto/sha1 and crypto/sha512, so a
 // mistyped vector fails here and not as a false failure of std.hash.
 func TestSTDHASH_FipsVectorsAgreeWithGo(t *testing.T) {
+	t.Parallel()
 	for m, want := range h2FipsWant {
 		in := []byte(m)
 		if m == "M" {

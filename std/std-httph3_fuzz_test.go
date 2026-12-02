@@ -219,6 +219,32 @@ var hh3Srv struct {
 	failed string
 }
 
+func hh3Exe(t testing.TB) string {
+	t.Helper()
+	return fuzzCachedExe(t, "HH3", func(tb testing.TB) (string, string, string) {
+		dir, err := packageTempDir("mkhh3z")
+		if err != nil {
+			tb.Fatal(err)
+		}
+		stdDir := copyStd(tb, dir, map[string]string{hh3ShimPath: hh3Shim})
+		if err := os.WriteFile(filepath.Join(dir, "main.mk"), []byte(hh3Serve), 0o644); err != nil {
+			tb.Fatal(err)
+		}
+		exe := filepath.Join(dir, "hh3z")
+		if runtime.GOOS == "windows" {
+			exe += ".exe"
+		}
+		out, status := mkCmd(tb, dir, stdDir, "build", "--release", "-o", exe, "main.mk")
+		if status != 0 {
+			if strings.Contains(out, "no usable LLVM") {
+				return "", "needs the LLVM toolchain: " + out, ""
+			}
+			return "", "", fmt.Sprintf("mk build: exit %d\n%s", status, out)
+		}
+		return exe, "", ""
+	})
+}
+
 func hh3Ask(t *testing.T, in []byte) []string {
 	t.Helper()
 	hh3Srv.Lock()
@@ -227,27 +253,7 @@ func hh3Ask(t *testing.T, in []byte) []string {
 		t.Fatal(hh3Srv.failed)
 	}
 	if hh3Srv.cmd == nil {
-		dir, err := packageTempDir("mkhh3z")
-		if err != nil {
-			t.Fatal(err)
-		}
-		stdDir := copyStd(t, dir, map[string]string{hh3ShimPath: hh3Shim})
-		if err := os.WriteFile(filepath.Join(dir, "main.mk"), []byte(hh3Serve), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		exe := filepath.Join(dir, "hh3z")
-		if runtime.GOOS == "windows" {
-			exe += ".exe"
-		}
-		t.Setenv("MK_CACHE", filepath.Join(dir, "cache"))
-		out, status := mkCmd(t, dir, stdDir, "build", "--release", "-o", exe, "main.mk")
-		if status != 0 {
-			if strings.Contains(out, "no usable LLVM") {
-				t.Skipf("needs the LLVM toolchain: %s", out)
-			}
-			hh3Srv.failed = fmt.Sprintf("mk build: exit %d\n%s", status, out)
-			t.Fatal(hh3Srv.failed)
-		}
+		exe := hh3Exe(t)
 		cmd := exec.Command(exe)
 		stdin, err := cmd.StdinPipe()
 		if err != nil {
@@ -325,6 +331,7 @@ var hh3Seeds = []string{
 
 func FuzzStdHttpH3_Frames(f *testing.F) {
 	f.Cleanup(hh3Stop)
+	hh3Exe(f)
 	for _, s := range hh3Seeds {
 		f.Add(hh3Unhex(s))
 	}
@@ -343,6 +350,7 @@ func FuzzStdHttpH3_Frames(f *testing.F) {
 // FuzzStdHttp_AltSvc checks the parser and its bounded output over peer bytes.
 func FuzzStdHttp_AltSvc(f *testing.F) {
 	f.Cleanup(hh3Stop)
+	hh3Exe(f)
 	for _, seed := range []string{
 		"clear", "h3=\":443\"; ma=86400", "h3=\"evil.test:444\"",
 		"h3=\"example.test:9443\"; unknown=\"x,y\"", "h3=\":65536\"", "h3=\"\\",

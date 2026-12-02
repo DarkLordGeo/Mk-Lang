@@ -28,6 +28,7 @@ var wideRead = regexp.MustCompile(`raw\.Read\(\s*raw\.(?:PtrCast|Cast)\[\s*u8\s*
 // internal/stdtest's. std/sys and std/rt read OS structures at their natural
 // alignment through the same cast, so they are outside this scan.
 func TestStdColl_NoAlignedWideByteLoads(t *testing.T) {
+	t.Parallel()
 	files, err := filepath.Glob(filepath.Join("core", "*.mk"))
 	if err != nil || len(files) == 0 {
 		t.Fatalf("no std/core files: %v", err)

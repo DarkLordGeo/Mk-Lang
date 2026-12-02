@@ -64,6 +64,7 @@ func (f *fakeCompiler) Available() driver.StageSet { return f.avail }
 // TestOnlyModulePages: a block of doc/std/ is keyed by its path under the
 // root, and --only "doc/std/*.md:*" selects it and nothing of doc/*.md.
 func TestOnlyModulePages(t *testing.T) {
+	t.Parallel()
 	root := writeRoot(t, twoOKBlocks)
 	page := filepath.Join(root, "doc", "std", "x.md")
 	if err := os.MkdirAll(filepath.Dir(page), 0o755); err != nil {
@@ -89,6 +90,7 @@ func TestOnlyModulePages(t *testing.T) {
 // usage error (exit 2), not the enclosing repository; the empty root still
 // walks up from the working directory.
 func TestExplicitRootIsNotWalked(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	for _, dir := range []string{filepath.Join(root, "internal"), filepath.Join(root, "internal", "corpus"), t.TempDir()} {
 		if r, err := Run(Options{Root: dir}); err == nil {
@@ -112,6 +114,7 @@ func TestExplicitRootIsNotWalked(t *testing.T) {
 // PENDING with its reason. Without NoPending both stay PENDING and the exit
 // status is 0.
 func TestNoPendingFailsUnlisted(t *testing.T) {
+	t.Parallel()
 	root := writeRoot(t, twoOKBlocks)
 	const listed, unlisted = "doc/reference.md:4", "doc/reference.md:11"
 	allow, err := ParseAllowlist(listed + " waits for signatures\n")
@@ -150,6 +153,7 @@ func TestNoPendingFailsUnlisted(t *testing.T) {
 // CorpusSession) exactly once, however many units and workers, and checks
 // every unit once.
 func TestRunStartsCompilerOnce(t *testing.T) {
+	t.Parallel()
 	root := writeRoot(t, twoOKBlocks)
 	for _, jobs := range []int{1, 8} {
 		c := &fakeCompiler{avail: stagesResolve}
@@ -193,6 +197,7 @@ func BenchmarkCorpus(b *testing.B) {
 // have yet to fix. Without -race it checks that every unit reports its one
 // E0402 with the release fact.
 func TestParallelUnitsDoNotRace(t *testing.T) {
+	t.Parallel()
 	// workers goroutines each check n/workers units one after another, so
 	// one unit's stage 7 overlaps another's resolve (units started all at
 	// once run in step and miss the overlap).

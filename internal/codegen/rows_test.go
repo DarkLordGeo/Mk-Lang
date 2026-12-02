@@ -58,6 +58,7 @@ func rowGroups(out string) ([]string, string) {
 // ThinLTO link fills its cache directory, and a second link from the cache
 // gives the same executable.
 func TestRowsFollowFunctions(t *testing.T) {
+	t.Parallel()
 	sections := "-ffunction-sections -fdata-sections"
 	for _, target := range runTargets {
 		for _, mode := range []string{"dev", "release", "thinlto"} {

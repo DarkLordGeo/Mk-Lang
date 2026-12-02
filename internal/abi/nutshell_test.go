@@ -17,6 +17,7 @@ import (
 )
 
 func TestNutshellIsSysV(t *testing.T) {
+	t.Parallel()
 	w := loadSuite(t)
 	pairs := []struct{ nut, ref types.Target }{
 		{types.X86_64Nutshell, types.X86_64Linux},

@@ -27,6 +27,7 @@ func membersTree(t *testing.T, aImport string) string {
 }
 
 func TestWorkspace_DotDotDotChecksEveryMember(t *testing.T) {
+	t.Parallel()
 	ws := membersTree(t, "import nothing.ay\n\n")
 	// From the root and from a member, with either separator: every member
 	// is checked, and the status is the highest of theirs.

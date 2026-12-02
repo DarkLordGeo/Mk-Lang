@@ -100,6 +100,7 @@ func (r *raceWorld) twoTasks(name string, lock bool) types.ItemID {
 // TestSBRace_InteriorUnordered: two tasks writing one interior byte with no
 // edge between them is VRace in every schedule, naming both tasks.
 func TestSBRace_InteriorUnordered(t *testing.T) {
+	t.Parallel()
 	r := newRaceWorld(t)
 	f := r.twoTasks("Unordered", false)
 	e := r.evaluator(0)
@@ -118,6 +119,7 @@ func TestSBRace_InteriorUnordered(t *testing.T) {
 // clean in every schedule, and the parent's read after the join is ordered
 // after both.
 func TestSBRace_AtomicOrders(t *testing.T) {
+	t.Parallel()
 	r := newRaceWorld(t)
 	f := r.twoTasks("Locked", true)
 	e := r.evaluator(0)

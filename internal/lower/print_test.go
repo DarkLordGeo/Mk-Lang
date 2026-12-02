@@ -15,6 +15,7 @@ import (
 // temporary through a field projection; a top-level field used only by
 // paths gets no FmtArg of its own, and a path used twice gets one.
 func TestPrintFieldPath(t *testing.T) {
+	t.Parallel()
 	src := `struct P {
 	export x: int
 	export y: int
@@ -53,6 +54,7 @@ One(w: mut Writer, p: P): WriteError!void {
 // FmtSpecValue only when a valued spec reads it, and the spec words are
 // fmtspec.Encode's.
 func TestRunnerChoice(t *testing.T) {
+	t.Parallel()
 	src := `Flat(w: mut Writer, n: int, s: str): WriteError!void {
 	try Print(w, "{n} {s}", (n, s))
 }

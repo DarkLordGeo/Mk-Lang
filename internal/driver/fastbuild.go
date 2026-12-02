@@ -162,15 +162,7 @@ func (s *Session) fastBuildID(st *cache.Store) (source.Hash, bool) {
 	if !s.cfg.BuildID.IsZero() {
 		return s.cfg.BuildID, true
 	}
-	exe, err := os.Executable()
-	if err != nil {
-		return source.Hash{}, false
-	}
-	h, err := st.FileHash(exe)
-	if err != nil {
-		return source.Hash{}, false
-	}
-	return iface.BuildIDFrom(h), true
+	return processExeBuildID(st)
 }
 
 // fastBuildKey hashes every build-affecting configuration field plus build ID

@@ -21,6 +21,7 @@ import (
 // internal error, with the check switched on as every test of this package
 // has it.
 func TestSplitUnionJoinChecked(t *testing.T) {
+	t.Parallel()
 	ss := newSetStore()
 	one, two := ss.of(1), ss.of(2)
 	old := newState(1)

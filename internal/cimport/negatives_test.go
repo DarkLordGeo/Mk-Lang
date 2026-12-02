@@ -41,6 +41,7 @@ func writeText(t *testing.T, p, text string) {
 // fallback's definition, text in comments and literals, a wrapper macro
 // and its calls, and the forms not modelled.
 func TestCImport_Probes(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name  string
 		texts []string
@@ -119,6 +120,7 @@ func TestCImport_Probes(t *testing.T) {
 // and opt.h is nowhere: the name under every search directory and beside
 // the includer is a negative; one that exists is none.
 func TestCImport_NegativesHasInclude(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	a, b, c := filepath.Join(root, "a"), filepath.Join(root, "b"), filepath.Join(root, "c")
 	api := filepath.Join(c, "api.h")
@@ -144,6 +146,7 @@ func TestCImport_NegativesHasInclude(t *testing.T) {
 // name under the first, a/inc/../x.h, and beside the includer, c/../x.h,
 // are negatives.
 func TestCImport_NegativesDotDot(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	a, b, c := filepath.Join(root, "a", "inc"), filepath.Join(root, "b", "inc"), filepath.Join(root, "c")
 	api, x := filepath.Join(c, "api.h"), filepath.Join(root, "b", "x.h")
@@ -176,6 +179,7 @@ func TestCImport_NegativesDotDot(t *testing.T) {
 // spelling that begins in no search or includer directory, leave the unit
 // not described (false).
 func TestCImport_NegativesNotModelled(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	h := filepath.Join(root, "inc", "h.h")
 	writeText(t, h, "#define OPT \"opt.h\"\n#if __has_include(OPT)\n#endif\n")
@@ -193,6 +197,7 @@ func TestCImport_NegativesNotModelled(t *testing.T) {
 // TestCImport_SaveUnmodelled: a translation whose headers look a file up
 // through a macro is not stored, so the next run translates again.
 func TestCImport_SaveUnmodelled(t *testing.T) {
+	t.Parallel()
 	st, err := cache.Open(t.TempDir(), cache.Options{})
 	if err != nil {
 		t.Fatal(err)
@@ -220,6 +225,7 @@ func TestCImport_SaveUnmodelled(t *testing.T) {
 // path as its negative, not the name under each directory; a rooted name
 // without a volume, on Windows, is not modelled.
 func TestCImport_NegativesAbsoluteName(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	inc, h := filepath.Join(root, "inc"), filepath.Join(root, "inc", "h.h")
 	opt := filepath.ToSlash(filepath.Join(root, "x", "opt.h"))
@@ -239,6 +245,7 @@ func TestCImport_NegativesAbsoluteName(t *testing.T) {
 // TestCImport_SaveUnitText: the unit's own text (tu.c's defines) is read
 // for lookups: HAS, defined there, looks opt.h up in h.h.
 func TestCImport_SaveUnitText(t *testing.T) {
+	t.Parallel()
 	st, err := cache.Open(t.TempDir(), cache.Options{})
 	if err != nil {
 		t.Fatal(err)
@@ -260,6 +267,7 @@ func TestCImport_SaveUnitText(t *testing.T) {
 // TestCImport_ParseDepFileUnit: only the unit itself, named as the
 // command line names it, is left out; a header named tu.c is kept.
 func TestCImport_ParseDepFileUnit(t *testing.T) {
+	t.Parallel()
 	hdr := filepath.Join(t.TempDir(), "tu.c")
 	got := parseDepFile("tu: tu.c " + hdr + "\n")
 	if !slices.Equal(got, []string{hdr}) {

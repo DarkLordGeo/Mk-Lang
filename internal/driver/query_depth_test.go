@@ -219,6 +219,7 @@ export H(): int {
 // constant or by another parameter, of a wide type, or kept around some
 // cycle of the recursion is not.
 func TestQuery_StackDepthBounded(t *testing.T) {
+	t.Parallel()
 	dir := testPkg(t, map[string]string{"q.mk": depthSource})
 	answerHas(t, queryOne(t, dir, "stack", "A"), "bounded: no indirect call in the 2 function(s) A reaches",
 		"deepest direct chain: 257 frame(s): A -> Fib (depth-bounded, 256 frames)",
@@ -293,6 +294,7 @@ export OpSqrt(a: &Arena, x: &big.Int): OutOfMemory!int {
 // in calls: each of its recursions is depth-bounded, and the answer names
 // the deepest chain (the arena's own indirect calls aside).
 func TestQuery_StackStdBig(t *testing.T) {
+	t.Parallel()
 	dir := testPkg(t, map[string]string{"q.mk": bigOpsSource})
 	for _, op := range []string{"OpAdd", "OpSub", "OpMul", "OpDivMod", "OpMod", "OpText", "OpParse", "OpGcd",
 		"OpModInverse", "OpModPow", "OpSqrt"} {
@@ -311,6 +313,7 @@ func TestQuery_StackStdBig(t *testing.T) {
 // static bound, even when every function it saw is bounded: the recursion
 // here is in the last leaf, past the cut.
 func TestQuery_StackWalkCut(t *testing.T) {
+	t.Parallel()
 	const fan = 100
 	leaves := maxReach/fan + 1
 	var b strings.Builder

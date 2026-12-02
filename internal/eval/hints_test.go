@@ -14,6 +14,7 @@ import (
 )
 
 func TestRuntimeHintsEval(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	likely := w.fn("std.runtime", "Likely", types.Bool)
 	w.items.Get(likely).Decl.(*types.FuncDecl).Sig.Params = []types.Param{{Name: w.in.Intern("cond"), Type: types.Bool}}

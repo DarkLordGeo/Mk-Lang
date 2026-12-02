@@ -17,6 +17,7 @@ import (
 )
 
 func TestFuzzDirOfNeverSharedNorDevice(t *testing.T) {
+	t.Parallel()
 	tests := []testCase{
 		{module: "main", name: "parse bytes"},
 		{module: "main", name: "NUL"},
@@ -52,6 +53,7 @@ func TestFuzzDirOfNeverSharedNorDevice(t *testing.T) {
 }
 
 func TestFuzzSignature(t *testing.T) {
+	t.Parallel()
 	a := fuzzRun{reason: "panic", output: "fuzz input x\npanic: index 7 out of range [0, 3) at main.mk:4:5\n"}
 	b := fuzzRun{reason: "panic", output: "panic: index 9 out of range [0, 2) at main.mk:4:5\n"}
 	c := fuzzRun{reason: "panic", output: "panic: magic at main.mk:9:9\n"}
@@ -99,6 +101,9 @@ test "NUL" {
 // failing run, however slowly the machine starts a child (and a target
 // that stopped failing fails the test in minutes, not at go test's limit).
 func TestMkTestFuzzOneSavePerFailureAndDeviceName(t *testing.T) {
+	if !linuxRun() {
+		t.Parallel()
+	}
 	root := testPkg(t, map[string]string{"main.mk": fuzzNamesSource})
 	rep := mkTest(t, Config{Root: root}, TestOptions{Fuzz: "NUL", FuzzTime: 2 * time.Minute})
 	if len(rep.Tests) != 1 || rep.Tests[0].Result != "fail" || !strings.Contains(rep.Tests[0].Output, "not saved again") ||
@@ -129,6 +134,9 @@ func TestMkTestFuzzOneSavePerFailureAndDeviceName(t *testing.T) {
 // report names the unread plain directory under each test even when it
 // passes (not a PASS with no note).
 func TestMkTestMovedCorpusNamedInText(t *testing.T) {
+	if !linuxRun() {
+		t.Parallel()
+	}
 	root := testPkg(t, map[string]string{
 		"pkg.mk":                "const Package = pkg.Package(\n    name: \"fz4\",\n)\n",
 		"src/main.mk":           "import std.testing\n\nTwo(b: []u8) {\n    Assert(b.Len() < 2)\n}\n\ntest \"dup\" {\n    testing.Fuzz(Two)\n}\n",
@@ -148,6 +156,7 @@ func TestMkTestMovedCorpusNamedInText(t *testing.T) {
 // TestFuzzDirMapLinear: the map gives each test what one scan per test
 // gave, for many tests at once.
 func TestFuzzDirMapLinear(t *testing.T) {
+	t.Parallel()
 	var tests []testCase
 	for i := 0; i < 10000; i++ {
 		tests = append(tests, testCase{module: "main", name: "t" + strings.Repeat("x", i%7) + string(rune('a'+i%26)) + strconv.Itoa(i)})

@@ -100,6 +100,7 @@ func runHabits(t *testing.T, cases []hcase) {
 
 // TestWholeTargetLine: one diagnostic per line with the whole target.
 func TestWholeTargetLine(t *testing.T) {
+	t.Parallel()
 	runHabits(t, []hcase{
 		{name: "fn arrow", src: "fn add(a: int, b: int) -> int {\n    return a + b\n}\n", code: "E1205", habits: "[E1205 E1211]", target: "Add(a: int, b: int): int {"},
 		{name: "push", src: "F() {\n    v.push(x);\n}\n", code: "E1206", habits: "[E1206]", target: "    v.push(x)"},
@@ -110,6 +111,7 @@ func TestWholeTargetLine(t *testing.T) {
 // TestOneDiagnosticPerLine: several habits on one line merge into one
 // diagnostic.
 func TestOneDiagnosticPerLine(t *testing.T) {
+	t.Parallel()
 	runHabits(t, []hcase{
 		{name: "let mut amp", src: "F() {\n    let mut x = &mut y;\n}\n", code: "E1207", habits: "[E1207 E1212 E1206]", target: "    var x := mut y"},
 	})
@@ -117,6 +119,7 @@ func TestOneDiagnosticPerLine(t *testing.T) {
 
 // TestE1208_ChainTargets: a postfix ? chain becomes nested try.
 func TestE1208_ChainTargets(t *testing.T) {
+	t.Parallel()
 	runHabits(t, []hcase{
 		{name: "one", src: "F() {\n    x := f(x)?\n}\n", code: "E1208", target: "    x := try f(x)"},
 		{name: "two", src: "F() {\n    x := a.b()?.c()?\n}\n", code: "E1208", target: "    x := try (try a.b()).c()"},
@@ -127,6 +130,7 @@ func TestE1208_ChainTargets(t *testing.T) {
 
 // TestE1206_TargetsReparse: stray semicolons, and the forms with alternatives only.
 func TestE1206_TargetsReparse(t *testing.T) {
+	t.Parallel()
 	runHabits(t, []hcase{
 		{name: "brackets", src: "F() { G(a; b) }\n", code: "E1206", target: "F() { G(a, b) }"},
 		{name: "end", src: "F() {\n    x := 1;\n}\n", code: "E1206", target: "    x := 1"},
@@ -143,6 +147,7 @@ func TestE1206_TargetsReparse(t *testing.T) {
 // head kinds; the first case is the conformance unit
 // tests/conformance/codes/E1206_c_for.mk.
 func TestCStyleFor(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name, src, want string
 		bodyStmts       int
@@ -202,6 +207,7 @@ func TestCStyleFor(t *testing.T) {
 
 // TestE1220_TargetsReparse: an inclusive range ..= becomes an exclusive one.
 func TestE1220_TargetsReparse(t *testing.T) {
+	t.Parallel()
 	runHabits(t, []hcase{
 		{name: "plain", src: "F() {\n    for i in 0..=n {\n    }\n}\n", code: "E1220", target: "    for i in 0..n + 1 {"},
 		{name: "loose", src: "F() {\n    for i in 0..=m.Get(k) else { return } {\n    }\n}\n", code: "E1220", target: "    for i in 0..(m.Get(k) else { return }) + 1 {"},
@@ -211,6 +217,7 @@ func TestE1220_TargetsReparse(t *testing.T) {
 
 // TestE1214_ArmsWithCommas: match arms written with => and commas.
 func TestE1214_ArmsWithCommas(t *testing.T) {
+	t.Parallel()
 	runHabits(t, []hcase{
 		{name: "arms", src: "F(x: E) { match x {\n.A => 1,\n.B => { g() },\n} }\n", code: "E1214", target: ".A { 1 }", count: 2},
 	})
@@ -218,6 +225,7 @@ func TestE1214_ArmsWithCommas(t *testing.T) {
 
 // TestMultiLineTarget: an impl block's target spans several lines.
 func TestMultiLineTarget(t *testing.T) {
+	t.Parallel()
 	runHabits(t, []hcase{
 		{name: "impl", src: "impl Point {\n    fn len(&self) -> f64 { return 0 }\n    fn zero() -> int { return 0 }\n}\n", code: "E1219",
 			target: "    Point.Len(&self): f64 { return 0 }\n    Point.Zero(): int { return 0 }", count: 3, noReparse: true},
@@ -230,6 +238,7 @@ func TestMultiLineTarget(t *testing.T) {
 
 // TestNoTargetWithoutEdit: a habit with no edit has no target.
 func TestNoTargetWithoutEdit(t *testing.T) {
+	t.Parallel()
 	runHabits(t, []hcase{
 		// A try block's E1210 is a habit with alternatives and no edit.
 		{name: "try block", src: "F() {\n    try {\n    }\n}\n", code: "E1210", habits: "[E1210]", target: ""},
@@ -238,6 +247,7 @@ func TestNoTargetWithoutEdit(t *testing.T) {
 
 // TestAsCastAlternatives: an `as` cast offers Cast[T] and a conversion.
 func TestAsCastAlternatives(t *testing.T) {
+	t.Parallel()
 	runHabits(t, []hcase{
 		{name: "as", src: "F() {\n    y := n as f64\n}\n", code: "E1222", target: "    y := Cast[f64](n)", alts: []string{"Cast[f64](n)", "f64(n)"}, wantNoFixes: true},
 	})
@@ -245,6 +255,7 @@ func TestAsCastAlternatives(t *testing.T) {
 
 // TestLetThenType: let bindings, only the parse-phase rewrite.
 func TestLetThenType(t *testing.T) {
+	t.Parallel()
 	runHabits(t, []hcase{
 		{name: "let", src: "F() {\n    let one = 1\n}\n", code: "E1207", target: "    one := 1"},
 		{name: "let typed", src: "F() {\n    let x: i32 = 1\n}\n", code: "E1207", target: "    x: i32 = 1"},
@@ -255,11 +266,13 @@ func TestLetThenType(t *testing.T) {
 
 // TestE1203_Lifetimes: a lifetime in a reference type is dropped.
 func TestE1203_Lifetimes(t *testing.T) {
+	t.Parallel()
 	runHabits(t, []hcase{{name: "ref", src: "F(a: &'a T) {\n}\n", code: "E1203", target: "F(a: &T) {"}})
 }
 
 // TestE1204_Async: async and await are dropped.
 func TestE1204_Async(t *testing.T) {
+	t.Parallel()
 	runHabits(t, []hcase{
 		{name: "async fn", src: "async fn Get() {\n}\n", code: "E1204", habits: "[E1204 E1205]", target: "Get() {"},
 		{name: "await", src: "F() {\n    x := await G()\n}\n", code: "E1204", target: "    x := G()"},
@@ -268,6 +281,7 @@ func TestE1204_Async(t *testing.T) {
 
 // TestE1210_ExceptionWords: throw, panic! and try/catch.
 func TestE1210_ExceptionWords(t *testing.T) {
+	t.Parallel()
 	runHabits(t, []hcase{
 		{name: "throw", src: "F() {\n    throw E\n}\n", code: "E1210", target: "", alts: []string{"fail E"}},
 		{name: "panic", src: "F() {\n    panic!(\"x\")\n}\n", code: "E1210", target: ""},
@@ -277,11 +291,13 @@ func TestE1210_ExceptionWords(t *testing.T) {
 
 // TestE1213_DoubleColon: a :: path becomes a dotted one.
 func TestE1213_DoubleColon(t *testing.T) {
+	t.Parallel()
 	runHabits(t, []hcase{{name: "path", src: "F() {\n    x := std::io::Read()\n}\n", code: "E1213", target: "    x := std.io.Read()"}})
 }
 
 // TestE1215_Pub: pub becomes export.
 func TestE1215_Pub(t *testing.T) {
+	t.Parallel()
 	runHabits(t, []hcase{
 		{name: "item", src: "pub struct S { }\n", code: "E1215", target: "export struct S { }"},
 		{name: "crate", src: "pub(crate) F() {\n}\n", code: "E1215", target: "export F() {"},
@@ -291,6 +307,7 @@ func TestE1215_Pub(t *testing.T) {
 
 // TestE1216_Loops: while and loop become for; the words stay legal names.
 func TestE1216_Loops(t *testing.T) {
+	t.Parallel()
 	runHabits(t, []hcase{
 		{name: "while", src: "F() {\n    while c {\n    }\n}\n", code: "E1216", target: "    for c {"},
 		{name: "loop", src: "F() {\n    loop {\n    }\n}\n", code: "E1216", target: "    for {"},
@@ -301,17 +318,20 @@ func TestE1216_Loops(t *testing.T) {
 
 // TestE1217_IfLet: if let becomes a binding condition.
 func TestE1217_IfLet(t *testing.T) {
+	t.Parallel()
 	runHabits(t, []hcase{{name: "if let", src: "F() {\n    if let Some(x) = e {\n    }\n}\n", code: "E1217", target: "    if x := e {"}})
 }
 
 // TestE1221_Macros: the macro forms, phase parse.
 func TestE1221_Macros(t *testing.T) {
+	t.Parallel()
 	runHabits(t, []hcase{{name: "println", src: "F() {\n    println!(\"x\")\n}\n", code: "E1221", target: ""}})
 	runCases(t, []pcase{{name: "other macro", src: "F() {\n    foo!(x)\n}\n", codes: "E0101", msg: "Mk has no macros"}})
 }
 
 // TestE0609_Closures: Mk has no closures; |x| forms are E0609.
 func TestE0609_Closures(t *testing.T) {
+	t.Parallel()
 	runHabits(t, []hcase{
 		{name: "pipes", src: "F() {\n    g := |x| x + 1\n}\n", code: "E0609", target: ""},
 		{name: "empty", src: "F() {\n    g := || 1\n}\n", code: "E0609"},
@@ -320,6 +340,7 @@ func TestE0609_Closures(t *testing.T) {
 
 // TestForeignForms: E0101 with a hint, no code of their own.
 func TestForeignForms(t *testing.T) {
+	t.Parallel()
 	runCases(t, []pcase{
 		{name: "mut bind", src: "F() {\n    mut x := 1\n}\n", codes: "E0101", msg: "write `var x := e`"},
 		{name: "plusplus", src: "F() {\n    x++\n}\n", codes: "E0101", msg: "x += 1"},
@@ -336,6 +357,7 @@ func TestForeignForms(t *testing.T) {
 
 // TestAngleBrackets: facts.target rewrites <…> to […].
 func TestAngleBrackets(t *testing.T) {
+	t.Parallel()
 	r := parse(t, "F(a: List<int>) {\n}\n", Options{})
 	if r.codeList() != "E0101" || factText(r.diags[0], "target") != "F(a: List[int]) {" {
 		t.Errorf("%v %q", r.codes(), factText(r.diags[0], "target"))

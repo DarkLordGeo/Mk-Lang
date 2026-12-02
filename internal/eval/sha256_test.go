@@ -66,6 +66,7 @@ func sha256Compress(msg []byte) [32]byte {
 }
 
 func TestEvalSha256MatchesCryptoSha256(t *testing.T) {
+	t.Parallel()
 	if got := sha256Compress([]byte("abc")); hex.EncodeToString(got[:]) != "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" {
 		t.Fatalf("SHA-256(abc) = %x", got)
 	}

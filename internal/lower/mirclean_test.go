@@ -21,6 +21,7 @@ import (
 )
 
 func TestCleanMIR_PrunesOrphanedPanic(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `Sum(xs: []int, i: int): int {
 	if i >= 0 && i < xs.Len() {
 		return xs[i]
@@ -56,6 +57,7 @@ func TestCleanMIR_PrunesOrphanedPanic(t *testing.T) {
 }
 
 func TestCleanMIR_CopyPropAndDCE(t *testing.T) {
+	t.Parallel()
 	tab := types.NewTable(source.NewInterner(), types.NewItems(), types.NewConstTable())
 	b := mir.NewBody(1, source.Span{File: 1, Start: 0, End: 10}, types.Int)
 	b.AddParam(types.Int, 0, 0) // _1
@@ -124,6 +126,7 @@ func TestCleanMIR_CopyPropAndDCE(t *testing.T) {
 }
 
 func TestCleanMIR_PreservesReassignedCopyAndTraps(t *testing.T) {
+	t.Parallel()
 	tab := types.NewTable(source.NewInterner(), types.NewItems(), types.NewConstTable())
 	b := mir.NewBody(2, source.Span{File: 1, Start: 0, End: 10}, types.Int)
 	b.AddParam(types.Int, 0, 0) // _1

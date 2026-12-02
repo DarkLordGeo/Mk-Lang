@@ -79,6 +79,7 @@ func TestCache_PruneKeepsReferencedTrees(t *testing.T) {
 // A vendored tree is verified against vendor/index.txt under
 // MK_CACHE_VERIFY.
 func TestVendor_VerifiedUnderCacheVerify(t *testing.T) {
+	t.Parallel()
 	app, _ := vendoredUtil(t)
 	p := filepath.Join(app, "vendor", utilID, "src", "u.mk")
 	b, err := os.ReadFile(p)
@@ -139,6 +140,7 @@ func TestCache_TwoPackagesOneCache(t *testing.T) {
 // records its line: the first fetch records it and fills the cache, a
 // later build reads the cached tree with no fetch, offline too.
 func TestCache_URLTreeCachedBySumLine(t *testing.T) {
+	t.Parallel()
 	arch := tarGzOf(t, "", iniFiles())
 	srv, n := archiveServer(t, map[string][]byte{"/ini.tar.gz": arch})
 	url := srv.URL + "/ini.tar.gz"

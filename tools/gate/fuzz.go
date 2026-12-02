@@ -237,14 +237,42 @@ func (g *gate) fuzzTargets(s *Step) ([]fuzzTarget, error) {
 	}
 	sort.Strings(pkgs)
 	var out []fuzzTarget
-	for _, p := range pkgs {
-		lines, err := g.goOut("test", "-list", "^Fuzz", p)
+	if len(pkgs) > 0 && g.runCmd == nil {
+		args := append([]string{"test", "-json", "-list", "^Fuzz"}, pkgs...)
+		lines, err := g.goOut(args...)
 		if err != nil {
-			return nil, fmt.Errorf("go test -list ^Fuzz %s: %v", p, err)
+			return nil, fmt.Errorf("go test -json -list ^Fuzz %s: %v", strings.Join(pkgs, " "), err)
 		}
 		for _, l := range lines {
-			if strings.HasPrefix(l, "Fuzz") && !strings.ContainsAny(l, " \t") {
-				out = append(out, fuzzTarget{pkg: p, name: l})
+			var ev struct {
+				Action  string `json:"Action"`
+				Package string `json:"Package"`
+				Output  string `json:"Output"`
+			}
+			if json.Unmarshal([]byte(l), &ev) != nil || ev.Action != "output" || ev.Package == "" {
+				continue
+			}
+			name := strings.TrimSpace(ev.Output)
+			if strings.HasPrefix(name, "Fuzz") && !strings.ContainsAny(name, " \t") {
+				out = append(out, fuzzTarget{pkg: normPkg(ev.Package), name: name})
+			}
+		}
+		sort.Slice(out, func(i, j int) bool {
+			if out[i].pkg != out[j].pkg {
+				return out[i].pkg < out[j].pkg
+			}
+			return out[i].name < out[j].name
+		})
+	} else {
+		for _, p := range pkgs {
+			lines, err := g.goOut("test", "-list", "^Fuzz", p)
+			if err != nil {
+				return nil, fmt.Errorf("go test -list ^Fuzz %s: %v", p, err)
+			}
+			for _, l := range lines {
+				if strings.HasPrefix(l, "Fuzz") && !strings.ContainsAny(l, " \t") {
+					out = append(out, fuzzTarget{pkg: p, name: l})
+				}
 			}
 		}
 	}
@@ -275,6 +303,11 @@ func (g *gate) outZ(argv []string) ([]string, error) {
 // rev in the working tree, committed or not, and every untracked file that
 // is not ignored: git diff --name-only <rev> and git status --porcelain -uall.
 func (g *gate) changedFiles(rev string) ([]string, error) {
+	if g.changedCache != nil {
+		if cached, ok := g.changedCache[rev]; ok {
+			return cached, nil
+		}
+	}
 	diff, err := g.outZ([]string{"git", "diff", "--name-only", "-z", rev})
 	if err != nil {
 		return nil, err
@@ -284,8 +317,10 @@ func (g *gate) changedFiles(rev string) ([]string, error) {
 		return nil, err
 	}
 	var out []string
+	seen := map[string]bool{}
 	add := func(f string) {
-		if f != "" && !slices.Contains(out, f) {
+		if f != "" && !seen[f] {
+			seen[f] = true
 			out = append(out, f)
 		}
 	}
@@ -307,12 +342,19 @@ func (g *gate) changedFiles(rev string) ([]string, error) {
 		}
 	}
 	sort.Strings(out)
+	if g.changedCache == nil {
+		g.changedCache = map[string][]string{}
+	}
+	g.changedCache[rev] = out
 	return out, nil
 }
 
 // pkgDirs maps each package directory of the module (absolute, cleaned)
 // to its "./dir" name.
 func (g *gate) pkgDirs() (map[string]string, error) {
+	if g.pkgDirsCache != nil {
+		return g.pkgDirsCache, nil
+	}
 	dirs, err := g.goOut("list", "-f", "{{.Dir}}", "./...")
 	if err != nil {
 		return nil, err
@@ -326,6 +368,7 @@ func (g *gate) pkgDirs() (map[string]string, error) {
 		}
 		m[d] = normPkg(rel)
 	}
+	g.pkgDirsCache = m
 	return m, nil
 }
 
@@ -385,11 +428,17 @@ func (g *gate) affected(pkgs []string) (map[string]bool, string, error) {
 
 // deps are p and the module packages it imports with its tests, as "./dir".
 func (g *gate) deps(p string) ([]string, error) {
+	if g.depsCache != nil {
+		if cached, ok := g.depsCache[p]; ok {
+			return cached, nil
+		}
+	}
 	ds, err := g.goOut("list", "-deps", "-test", "-f", "{{if not .Standard}}{{.Dir}}{{end}}", p)
 	if err != nil {
 		return nil, err
 	}
 	var out []string
+	seen := map[string]bool{}
 	for _, d := range ds {
 		if d == "" {
 			continue
@@ -398,11 +447,16 @@ func (g *gate) deps(p string) ([]string, error) {
 		if err != nil || strings.HasPrefix(rel, "..") {
 			continue
 		}
-		if n := normPkg(rel); !slices.Contains(out, n) {
+		if n := normPkg(rel); !seen[n] {
+			seen[n] = true
 			out = append(out, n)
 		}
 	}
 	sort.Strings(out)
+	if g.depsCache == nil {
+		g.depsCache = map[string][]string{}
+	}
+	g.depsCache[p] = out
 	return out, nil
 }
 
@@ -423,28 +477,66 @@ func (g *gate) packageDigests() (map[string]string, error) {
 		return nil, err
 	}
 	files := map[string][]string{}
+	seen := map[string]bool{}
 	for _, f := range append(tracked, untracked...) {
-		if p := g.owner(f, dirs); p != "" && !slices.Contains(files[p], f) {
+		if seen[f] {
+			continue
+		}
+		seen[f] = true
+		if p := g.owner(f, dirs); p != "" {
 			files[p] = append(files[p], f)
 		}
 	}
-	out := map[string]string{}
+	pkgs := make([]string, 0, len(dirs))
 	for _, p := range dirs {
-		list := files[p]
-		sort.Strings(list)
-		h := sha256.New()
-		for _, f := range list {
-			b, err := os.ReadFile(filepath.Join(g.root, filepath.FromSlash(f)))
-			sum := "deleted"
-			if err == nil {
-				s := sha256.Sum256(b)
-				sum = hex.EncodeToString(s[:])
-			} else if !errors.Is(err, fs.ErrNotExist) {
-				return nil, err
+		pkgs = append(pkgs, p)
+	}
+	type pkgHash struct {
+		pkg  string
+		hash string
+		err  error
+	}
+	results := make([]pkgHash, len(pkgs))
+	workers := min(len(pkgs), max(1, runtime.GOMAXPROCS(0)))
+	ch := make(chan int, len(pkgs))
+	for i := range pkgs {
+		ch <- i
+	}
+	close(ch)
+	var wg sync.WaitGroup
+	for range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := range ch {
+				p := pkgs[i]
+				list := files[p]
+				sort.Strings(list)
+				h := sha256.New()
+				var herr error
+				for _, f := range list {
+					b, err := os.ReadFile(filepath.Join(g.root, filepath.FromSlash(f)))
+					sum := "deleted"
+					if err == nil {
+						s := sha256.Sum256(b)
+						sum = hex.EncodeToString(s[:])
+					} else if !errors.Is(err, fs.ErrNotExist) {
+						herr = err
+						break
+					}
+					fmt.Fprintf(h, "%s\x00%s\n", f, sum)
+				}
+				results[i] = pkgHash{pkg: p, hash: hex.EncodeToString(h.Sum(nil)), err: herr}
 			}
-			fmt.Fprintf(h, "%s\x00%s\n", f, sum)
+		}()
+	}
+	wg.Wait()
+	out := make(map[string]string, len(pkgs))
+	for _, r := range results {
+		if r.err != nil {
+			return nil, r.err
 		}
-		out[p] = hex.EncodeToString(h.Sum(nil))
+		out[r.pkg] = r.hash
 	}
 	return out, nil
 }
@@ -482,48 +574,68 @@ func (g *gate) fuzzPool(chosen []fuzzTarget, record func(fuzzTarget, bool)) {
 		}
 		return
 	}
-	var rest []fuzzTarget
+	var socketTargets, normalTargets []fuzzTarget
 	for _, t := range chosen {
-		if fuzzUnderLock[t.pkg+" "+t.name] {
+		switch {
+		case fuzzUnderLock[t.pkg+" "+t.name]:
 			record(t, g.fuzzOne(t, 0, ""))
-		} else {
-			rest = append(rest, t)
+		case fuzzOneAtATime[t.pkg+" "+t.name]:
+			socketTargets = append(socketTargets, t)
+		default:
+			normalTargets = append(normalTargets, t)
 		}
 	}
 	par := max(1, runtime.NumCPU()/g.fuzzJobs)
-	var sockets sync.Mutex
-	work := make(chan fuzzTarget)
+	normalWork := make(chan fuzzTarget, len(normalTargets))
+	for _, t := range normalTargets {
+		normalWork <- t
+	}
+	close(normalWork)
 	var wg sync.WaitGroup
-	for range g.fuzzJobs {
+	workers := g.fuzzJobs
+	if len(socketTargets) > 0 {
+		// Dedicated worker drains socket targets sequentially (never two at
+		// once) and then helps drain remaining normal targets, so other
+		// workers never block waiting on a socket mutex.
+		workers--
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			for t := range work {
+			for _, t := range socketTargets {
 				trip := filepath.Join(g.work, "tripwire-"+fileName(t.name)+".log")
-				if fuzzOneAtATime[t.pkg+" "+t.name] {
-					sockets.Lock()
-					record(t, g.fuzzOne(t, par, trip))
-					sockets.Unlock()
-				} else {
-					record(t, g.fuzzOne(t, par, trip))
-				}
+				record(t, g.fuzzOne(t, par, trip))
+			}
+			for t := range normalWork {
+				trip := filepath.Join(g.work, "tripwire-"+fileName(t.name)+".log")
+				record(t, g.fuzzOne(t, par, trip))
 			}
 		}()
 	}
-	for _, t := range rest {
-		work <- t
+	for range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for t := range normalWork {
+				trip := filepath.Join(g.work, "tripwire-"+fileName(t.name)+".log")
+				record(t, g.fuzzOne(t, par, trip))
+			}
+		}()
 	}
-	close(work)
 	wg.Wait()
 }
 
 // fuzzArgv is the go test command that fuzzes t for the tier's time: -timeout
 // covers the whole binary, seed corpus and fuzzing alike; par above 0 sets
-// -parallel; a target of fuzzMinimizeTime gets -fuzzminimizetime.
+// -parallel; every ./std target (each runs an external Mk driver over pipes)
+// and any target of fuzzMinimizeTime gets -fuzzminimizetime.
 func (g *gate) fuzzArgv(t fuzzTarget, par int) []string {
 	argv := []string{g.goExe, "test", "-run=^$", "-fuzz=^" + t.name + "$", "-fuzztime=" + g.fuzzTime.String(),
 		"-timeout=" + (g.fuzzTime + 30*time.Minute).String(), t.pkg}
-	if d, ok := fuzzMinimizeTime[t.pkg+" "+t.name]; ok {
+	d, ok := fuzzMinimizeTime[t.pkg+" "+t.name]
+	if !ok && t.pkg == stdPkg {
+		d, ok = "100x", true
+	}
+	if ok {
 		argv = slices.Insert(argv, 4, "-fuzzminimizetime="+d)
 	}
 	if par > 0 {

@@ -20,6 +20,7 @@ var bigImport = regexp.MustCompile(`(?m)^\s*import\s+(\w+\s*=\s*)?std\.big\s*$`)
 // TestSTDBIG_NoOtherStdModuleImportsBig: std.big is imported by no other
 // std module (RSA verification is std.crypto's own arithmetic).
 func TestSTDBIG_NoOtherStdModuleImportsBig(t *testing.T) {
+	t.Parallel()
 	var bad []string
 	err := fs.WalkDir(os.DirFS("."), ".", func(p string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() || !strings.HasSuffix(p, ".mk") || strings.HasPrefix(p, "big/") || strings.HasPrefix(p, "corpus/") {
@@ -46,6 +47,7 @@ func TestSTDBIG_NoOtherStdModuleImportsBig(t *testing.T) {
 // and nothing else in std/big is; std/big has no unsafe block and imports only
 // std.raw's safe intrinsics (it is not in unsafe_modules).
 func TestSTDBIG_OpenSetAndNoUnsafe(t *testing.T) {
+	t.Parallel()
 	files, err := filepath.Glob(filepath.Join("big", "*.mk"))
 	if err != nil || len(files) == 0 {
 		t.Fatalf("no std/big files: %v", err)

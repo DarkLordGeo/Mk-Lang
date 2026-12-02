@@ -21,6 +21,7 @@ import (
 // storesFirstGen, G[?&Cell[i32]] and an H[T] whose declaration holds a
 // Mutex do.
 func TestClosureTakesFromHeads(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	p0 := k.tab.Param(0)
 	k.structItem(k.main, "H", 1, false, false, field("m", k.tab.Optional(k.tab.Ref(k.tab.Named(k.known.Mutex, []types.GenericArg{types.TypeArg(p0)})))))
@@ -70,6 +71,7 @@ func TestClosureTakesFromHeads(t *testing.T) {
 }
 
 func TestClosureTakesConcreteSkipsForeignParamFacts(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	p0 := k.tab.Param(0)
 	g := k.structItem(k.main, "GRec", 1, false, false)

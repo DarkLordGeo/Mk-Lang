@@ -428,6 +428,7 @@ func TestStd_PropsTablesUpToDate(t *testing.T) {
 // TestStd_PropsTableBytes logs the data's size: the trie, the records
 // and the script-extension sets.
 func TestStd_PropsTableBytes(t *testing.T) {
+	t.Parallel()
 	src, err := os.ReadFile(filepath.FromSlash(std10PropsFile))
 	if err != nil {
 		t.Fatal(err)

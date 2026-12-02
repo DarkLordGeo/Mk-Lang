@@ -42,6 +42,7 @@ func (k *kit) mentionsParamT(ty types.TypeID) bool {
 // callee's declared `x: T` (check's FactsIn raises an ICE on a parameter
 // outside the body's generics).
 func TestGenericCalleePlainOfArgumentType(t *testing.T) {
+	t.Parallel()
 	{
 		k := newKit(t)
 		elem := "Res"
@@ -92,6 +93,7 @@ func e1102Count(t *testing.T, res *Result) int {
 // (blockEndsWhole's CallValue arm); with `reset: fn(mut O)` (no ends) the
 // wrapper proves nothing and is E1102 outside an unsafe-permitted module.
 func TestEndsThroughFnValue(t *testing.T) {
+	t.Parallel()
 	for _, ends := range []bool{true, false} {
 		k := newKit(t)
 		k.structItem(k.main, "O", 0, false, false, field("arena", k.Arena))
@@ -124,6 +126,7 @@ func TestEndsThroughFnValue(t *testing.T) {
 // through Env.Method) ends the whole o; a Reset without ends leaves Wrap an
 // unproven primitive, E1102.
 func TestEndsThroughInterfaceMethod(t *testing.T) {
+	t.Parallel()
 	for _, ends := range []bool{true, false} {
 		k := newKit(t)
 		rs := k.items.AddItem(&types.Item{Module: k.main.ID, Name: k.in.Intern("Resettable"), Kind: types.KindInterface,
@@ -174,6 +177,7 @@ func TestEndsThroughInterfaceMethod(t *testing.T) {
 //	temp      *out = &MakePoint().x                         E0506 at the borrow
 //	deref     *out = &(*q)         through a deref, q into out: no target, ok
 func TestStoreCasesTotal(t *testing.T) {
+	t.Parallel()
 	type row struct {
 		name  string
 		build func(k *kit, m *mb, out, q, n mir.LocalID) (diag.Code, mir.SpanID)
@@ -267,6 +271,7 @@ func TestStoreCasesTotal(t *testing.T) {
 // formed, read and ended before the reborrow of list for Push (borrow
 // operands are formed after all others).
 func TestR13_Grow(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	k.lib()
 	p0 := k.tab.Param(0)
@@ -309,6 +314,7 @@ func TestR13_Grow(t *testing.T) {
 // h holds). n holds the loan of t through h, so t.Clear()'s mut t conflicts.
 // Without the final Use(&n) n is dead and the Clear is fine.
 func TestR8_StillHolds(t *testing.T) {
+	t.Parallel()
 	for _, useAfter := range []bool{true, false} {
 		k := newKit(t)
 		text := k.named("Text")
@@ -363,6 +369,7 @@ func TestR8_StillHolds(t *testing.T) {
 // struct containing str hold non-static stores and mut borrows to E0605,
 // while reads out of them carry no loan.
 func TestRecursiveErrorStrPayloads(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	pos := k.structItem(k.main, "Pos", 0, false, false, field("name", types.Str))
 	pt := k.tab.Named(pos, nil)

@@ -26,6 +26,7 @@ func (m *mb) switchOn(d mir.LocalID, def mir.BlockID, cases ...mir.SwitchCase) m
 // enum E { A(&i32), B(Res) }; F() { var n := 1; e := E.A(&n); match e { A(r)
 // => { n = 2 // <- E0502; Use(r) }, B(x) => x.Close() } }.
 func TestVariantNarrowingPlainPayloadKeepsLoans(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	ri := refI32(k)
 	k.enumItem("E", 0, []fieldSpec{field("0", ri)}, []fieldSpec{field("0", k.Res)})
@@ -68,6 +69,7 @@ func TestVariantNarrowingPlainPayloadKeepsLoans(t *testing.T) {
 // F(o: ?Res) { match o { none => {}, _ => {} } } is E0402 at o's temporary:
 // the Default edge's variant is some, whose payload is linear.
 func TestVariantNarrowingDefaultEdge(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	or := k.tab.Optional(k.Res)
 	m := k.body(k.sig("F", []types.Param{k.param("o", or)}, types.Void, types.EmptyErrors))
@@ -90,6 +92,7 @@ func TestVariantNarrowingDefaultEdge(t *testing.T) {
 // match e { A(r) => r.Close(), _ => {} } over enum { A(Res), B, C }: ok; the
 // Default edge's variants carry nothing.
 func TestVariantNarrowingDefaultEdgeComplement(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	k.enumItem("E", 0, []fieldSpec{field("0", k.Res)}, nil, nil)
 	et := k.named("E")
@@ -117,6 +120,7 @@ func TestVariantNarrowingDefaultEdgeComplement(t *testing.T) {
 // enum E { V(?Res), W }; F(e: E) { match e { V(some(r)) => r.Close(), V(none)
 // => {}, W => {} } }: ok; the inner test is on t.V.0 in its own block.
 func TestVariantNarrowingNested(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	or := k.tab.Optional(k.Res)
 	k.enumItem("E", 0, []fieldSpec{field("0", or)}, nil)
@@ -152,6 +156,7 @@ func TestVariantNarrowingNested(t *testing.T) {
 // struct Job { r: Res, id: i32 }; Run(j: Job) { Job(r, id) := j; Use(&id);
 // r.Close() }: ok, with t = move j; r = move t.r; id = copy t.id.
 func TestTakeThenPlainCopy(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	k.structItem(k.main, "Job", 0, false, false, field("r", k.Res), field("id", types.I32))
 	job := k.named("Job")
@@ -171,6 +176,7 @@ func TestTakeThenPlainCopy(t *testing.T) {
 
 // A whole use of a taken temporary is a use of a moved value.
 func TestTakenTemporaryWholeUseIsE0401(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	k.structItem(k.main, "Job", 0, false, false, field("r", k.Res), field("id", types.I32))
 	job := k.named("Job")
@@ -189,6 +195,7 @@ func TestTakenTemporaryWholeUseIsE0401(t *testing.T) {
 // Both(a, b) := p with the second take in a later block with one
 // predecessor: the T survives the single-predecessor edge.
 func TestTakeInLaterSinglePredBlock(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	bt := k.both()
 	m := k.body(k.sig("Release", []types.Param{k.param("p", bt)}, types.Void, types.EmptyErrors))
@@ -210,6 +217,7 @@ func TestTakeInLaterSinglePredBlock(t *testing.T) {
 
 // f := Acquire("a"); defer f.Close(); Take(f) // <- E0406.
 func TestE0406_AtTheMove(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	m := k.body(k.sig("F", nil, types.Void, types.EmptyErrors))
 	f := m.user("f", k.Res, false)
@@ -229,6 +237,7 @@ func TestE0406_AtTheMove(t *testing.T) {
 // only move is in an earlier iteration; the join at the header is also
 // E0402 at f.
 func TestE0405_PreviousIteration(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	m := k.body(k.sig("F", nil, types.Void, types.EmptyErrors))
 	f := m.user("f", k.Res, false)

@@ -499,6 +499,7 @@ func hmB3Input(n int) []byte {
 // TestSTDHASHMOD_ModelsMatchPublishedVectors checks the Go models before any
 // Mk code is compared with them.
 func TestSTDHASHMOD_ModelsMatchPublishedVectors(t *testing.T) {
+	t.Parallel()
 	for _, v := range hmXxVectors {
 		if got := hmXxh3([]byte(v.in)); got != v.xx3 {
 			t.Errorf("hmXxh3(len %d) = %#x, want %#x", len(v.in), got, v.xx3)

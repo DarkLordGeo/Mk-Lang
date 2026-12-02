@@ -14,14 +14,12 @@ import (
 	"testing"
 )
 
-// tlsFuzzOne runs one record through the release driver.
+var tlsFuzzPipe fuzzPipe
+
+// tlsFuzzOne runs one record through the persistent release driver.
 func tlsFuzzOne(t *testing.T, record string) string {
 	t.Helper()
-	r := runNative(t, tlsExe(t, "release"), record+"\n")
-	if r.code != 0 {
-		t.Fatalf("driver exit %d on %.80s\nstderr: %s", r.code, record, r.stderr)
-	}
-	return strings.TrimSpace(r.stdout)
+	return strings.TrimSpace(tlsFuzzPipe.AskLines(t, tlsExe(t, "release"), nil, record)[0])
 }
 
 // tlsFuzzSeeds is every handshake message and record of RFC 8448's two
@@ -53,6 +51,7 @@ func FuzzStdTls_Messages(f *testing.F) {
 	for _, m := range tlsBigSeeds() {
 		f.Add(m)
 	}
+	tlsExe(f, "release")
 	f.Fuzz(func(t *testing.T, msg []byte) {
 		// Up to the largest message std.tls reads: a Certificate, 4 +
 		// MaxCertificate bytes.
@@ -83,6 +82,7 @@ func FuzzStdTls_Records(f *testing.F) {
 	for _, r := range recs {
 		f.Add(append([]byte{2, byte(len(r))}, r[5:]...))
 	}
+	tlsExe(f, "release")
 	f.Fuzz(func(t *testing.T, b []byte) {
 		if len(b) > 17000 {
 			return
@@ -104,6 +104,7 @@ func FuzzStdTls_Logic(f *testing.F) {
 	for _, m := range msgs {
 		f.Add(m)
 	}
+	tlsExe(f, "release")
 	f.Fuzz(func(t *testing.T, msg []byte) {
 		if len(msg) > 16384 {
 			return
@@ -128,6 +129,7 @@ func FuzzStdTls_QuicHandshake(f *testing.F) {
 	}
 	f.Add([]byte{2, 24, 0, 0, 1, 1})
 	f.Add([]byte{2, 13, 0, 0, 4, 0, 2, 0, 0})
+	tlsExe(f, "release")
 	f.Fuzz(func(t *testing.T, b []byte) {
 		if len(b) > 16384 {
 			return

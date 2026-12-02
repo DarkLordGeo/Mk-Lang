@@ -18,6 +18,7 @@ func refI32(k *kit) types.TypeID { return k.tab.Ref(types.I32) }
 
 // Shared() { var n := 1; a := &n; b := &n; Use(a); Use(b); n = 2 }: ok.
 func TestR5_Shared(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	m := k.body(k.sig("Shared", nil, types.Void, types.EmptyErrors))
 	n := m.user("n", types.I32, true)
@@ -36,6 +37,7 @@ func TestR5_Shared(t *testing.T) {
 
 // Frozen() { var n := 1; a := &n; n = 2 // <- E0502; Use(a) }.
 func TestR5_ConflictTable(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	m := k.body(k.sig("Frozen", nil, types.Void, types.EmptyErrors))
 	n := m.user("n", types.I32, true)
@@ -51,6 +53,7 @@ func TestR5_ConflictTable(t *testing.T) {
 
 // LastUseEndsIt() { var p := MakePoint(); a := &p.x; Use(a); p.x = 2 }: ok.
 func TestR6_LastUseEndsIt(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	m := k.body(k.sig("LastUseEndsIt", nil, types.Void, types.EmptyErrors))
 	p := m.user("p", k.Point, true)
@@ -68,6 +71,7 @@ func TestR6_LastUseEndsIt(t *testing.T) {
 
 // DeferKeepsIt() { var n := 1; a := &n; defer Use(a); n = 2 // <- E0502 }.
 func TestR6_DeferKeepsIt(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	m := k.body(k.sig("DeferKeepsIt", nil, types.Void, types.EmptyErrors))
 	n := m.user("n", types.I32, true)
@@ -99,6 +103,7 @@ func (k *kit) cellNew() *types.Signature {
 // long: i32 = 1; c := Cell.New(&long); var out := &long; if Cond() { short:
 // i32 = 2; out = Both(&c, &c, &short) // <- E0505 }; Use(out).
 func TestR6_Hole(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	k.cellNew()
 	ri := refI32(k)
@@ -147,6 +152,7 @@ func TestR6_Hole(t *testing.T) {
 
 // Replace() { var n := 1; var m := 2; var r := &n; r = &m; n = 3; Use(r) }: ok.
 func TestR7_Replace(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	m := k.body(k.sig("Replace", nil, types.Void, types.EmptyErrors))
 	n := m.user("n", types.I32, true)
@@ -166,6 +172,7 @@ func TestR7_Replace(t *testing.T) {
 // Held: struct Pair { a: &i32 }; var n: i32 = 1; p := Pair(a: &n); n = 2
 // // <- E0502; Use(&p).
 func TestR7_Held(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	k.structItem(k.main, "Pair", 0, false, false, field("a", refI32(k)))
 	pair := k.named("Pair")
@@ -187,6 +194,7 @@ func TestR7_Held(t *testing.T) {
 // ReadOut(h: &Holder): str { return h.name }: ok; the automatic source is
 // B(h) (name is reached through a shared reference).
 func TestR8_ReadOut(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	k.structItem(k.main, "Holder", 0, false, false, field("name", types.Str))
 	holder := k.named("Holder")
@@ -200,6 +208,7 @@ func TestR8_ReadOut(t *testing.T) {
 
 // Twice(r: mut i32) { UseMut(r); UseMut(r) }: ok, each a reborrow.
 func TestR12_Twice(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	m := k.body(k.sig("Twice", []types.Param{k.param("r", k.tab.Mut(types.I32))}, types.Void, types.EmptyErrors))
 	m.callv("UseMut", []types.TypeID{types.I32}, argReborrow(m.local(1)))
@@ -210,6 +219,7 @@ func TestR12_Twice(t *testing.T) {
 
 // Stored(r: mut i32) { s := r; UseMut(r) // <- E0401; UseMut(s) }.
 func TestR12_Stored(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	mi := k.tab.Mut(types.I32)
 	m := k.body(k.sig("Stored", []types.Param{k.param("r", mi)}, types.Void, types.EmptyErrors))
@@ -224,6 +234,7 @@ func TestR12_Stored(t *testing.T) {
 
 // Bad(s: &Sink) { s.out[0] = 1 // <- E0507 } with struct Sink { out: mut []u8 }.
 func TestR12_Bad(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	ms := k.tab.MutSlice(types.U8)
 	k.structItem(k.main, "Sink", 0, false, false, field("out", ms))
@@ -240,6 +251,7 @@ func TestR12_Bad(t *testing.T) {
 // Same() { var n := 1; Exchange(mut n, mut n) // <- E0501 }: the second
 // borrow conflicts with the first, which the call still uses.
 func TestR13_Same(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	m := k.body(k.sig("Same", nil, types.Void, types.EmptyErrors))
 	mi := k.tab.Mut(types.I32)
@@ -256,6 +268,7 @@ func TestR13_Same(t *testing.T) {
 
 // Passes() { Use(&MakePoint()) }: ok.
 func TestR14_Passes(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	m := k.body(k.sig("Passes", nil, types.Void, types.EmptyErrors))
 	tp := m.temp(k.Point)
@@ -271,6 +284,7 @@ func TestR14_Passes(t *testing.T) {
 // TooLong() { r := &MakePoint() // <- E0506; Use(r) }: the temporary ends at
 // its statement while r still holds its loan.
 func TestR14_TooLong(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	m := k.body(k.sig("TooLong", nil, types.Void, types.EmptyErrors))
 	rp := k.tab.Ref(k.Point)
@@ -289,6 +303,7 @@ func TestR14_TooLong(t *testing.T) {
 
 // Pinned(a: &i32, b: &i32) { var r := a; q := &r; r = b // <- E0502; Use(q) }.
 func TestR15_Pinned(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	ri := refI32(k)
 	m := k.body(k.sig("Pinned", []types.Param{k.param("a", ri), k.param("b", ri)}, types.Void, types.EmptyErrors))
@@ -306,6 +321,7 @@ func TestR15_Pinned(t *testing.T) {
 // Reads(): &i32 { return &Limit } with const Limit: i32 = 10: ok, a static
 // loan passes the boundary.
 func TestR16_Reads(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	lim := k.items.AddItem(&types.Item{Module: k.main.ID, Name: k.in.Intern("Limit"), Kind: types.KindConst,
 		Key: types.ItemKey("main", "Limit"), Decl: &types.ConstDecl{Type: types.I32}})

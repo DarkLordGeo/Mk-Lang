@@ -143,89 +143,140 @@ func runAllFiveProfilesOn(
 	progRoot := filepath.Join(repoRoot, filepath.FromSlash(programRel))
 	kitsDir := filepath.Join(repoRoot, "kits")
 
-	baseCfg := func(cacheSub string) Config {
+	baseCfg := func() Config {
 		return Config{
-			Root:     progRoot,
-			Target:   target,
-			Tools:    tools,
-			KitsDir:  kitsDir,
-			CacheDir: filepath.Join(t.TempDir(), cacheSub),
+			Root:    progRoot,
+			Target:  target,
+			Tools:   tools,
+			KitsDir: kitsDir,
+			Jobs:    4,
 		}
 	}
 
 	checksums := make(map[string]string, 5)
+	var csMu sync.Mutex
+	var pgoGenCS string
+	setCS := func(k, v string) {
+		csMu.Lock()
+		checksums[k] = v
+		csMu.Unlock()
+	}
 
-	// 1. Dev (-O0, BackendLLVM)
-	cfgDev := baseCfg("dev-llvm")
-	cfgDev.Profile = types.Dev
-	cfgDev.Backend = BackendLLVM
-	checksums["dev-llvm"] = buildAndRunCrucible(t, name+"/dev-llvm", cfgDev, name+"_dev", "")
+	nativeHost := target == HostTarget()
+	var warmTasks, restTasks []func()
+
+	// 1. Dev (-O0, BackendLLVM) — warms Dev frontend + std packs.
+	warmTasks = append(warmTasks, func() {
+		cfgDev := baseCfg()
+		cfgDev.Profile = types.Dev
+		cfgDev.Backend = BackendLLVM
+		setCS("dev-llvm", buildAndRunCrucible(t, name+"/dev-llvm", cfgDev, name+"_dev", ""))
+	})
 
 	// 2. Direct Native (--backend=native, ProfileDev)
 	if target.Arch == types.ArchX64 {
-		cfgNat := baseCfg("dev-native")
-		cfgNat.Profile = types.Dev
-		cfgNat.Backend = BackendNative
-		checksums["dev-native"] = buildAndRunCrucible(t, name+"/dev-native", cfgNat, name+"_native", "")
-	} else {
-		checksums["dev-native"] = checksums["dev-llvm"]
+		restTasks = append(restTasks, func() {
+			cfgNat := baseCfg()
+			cfgNat.Profile = types.Dev
+			cfgNat.Backend = BackendNative
+			setCS("dev-native", buildAndRunCrucible(t, name+"/dev-native", cfgNat, name+"_native", ""))
+		})
 	}
 
-	// 3. Release non-LTO
-	cfgNoLTO := baseCfg("release-no-lto")
-	cfgNoLTO.Profile = ProfileRelease
-	cfgNoLTO.Backend = BackendLLVM
-	cfgNoLTO.ReleaseFront = true
-	cfgNoLTO.LTOOff = true
-	checksums["release-no-lto"] = buildAndRunCrucible(t, name+"/release-no-lto", cfgNoLTO, name+"_nolto", "")
+	// 3. Release non-LTO — warms ReleaseFront frontend + std packs.
+	warmTasks = append(warmTasks, func() {
+		cfgNoLTO := baseCfg()
+		cfgNoLTO.Profile = ProfileRelease
+		cfgNoLTO.Backend = BackendLLVM
+		cfgNoLTO.ReleaseFront = true
+		cfgNoLTO.LTOOff = true
+		setCS("release-no-lto", buildAndRunCrucible(t, name+"/release-no-lto", cfgNoLTO, name+"_nolto", ""))
+	})
 
 	// 4. Release ThinLTO (plus optional IR inspection)
-	cfgThin := baseCfg("release-thinlto")
-	cfgThin.Profile = ProfileRelease
-	cfgThin.Backend = BackendLLVM
-	cfgThin.ReleaseFront = true
-	cfgThin.LTOOff = false
-	var llsMu sync.Mutex
-	lls := make(map[string]string)
-	if verifyThinLTOIR != nil {
-		cfgThin.TestHooks = TestHooks{
-			OnLL: func(packName, ll string) {
-				llsMu.Lock()
-				lls[packName] = ll
-				llsMu.Unlock()
-			},
+	restTasks = append(restTasks, func() {
+		cfgThin := baseCfg()
+		cfgThin.Profile = ProfileRelease
+		cfgThin.Backend = BackendLLVM
+		cfgThin.ReleaseFront = true
+		cfgThin.LTOOff = false
+		var llsMu sync.Mutex
+		lls := make(map[string]string)
+		if verifyThinLTOIR != nil {
+			cfgThin.TestHooks = TestHooks{
+				OnLL: func(packName, ll string) {
+					llsMu.Lock()
+					lls[packName] = ll
+					llsMu.Unlock()
+				},
+			}
 		}
-	}
-	checksums["release-thinlto"] = buildAndRunCrucible(t, name+"/release-thinlto", cfgThin, name+"_thinlto", "")
-	if verifyThinLTOIR != nil {
-		verifyThinLTOIR(t, lls)
-	}
+		setCS("release-thinlto", buildAndRunCrucible(t, name+"/release-thinlto", cfgThin, name+"_thinlto", ""))
+		if verifyThinLTOIR != nil {
+			verifyThinLTOIR(t, lls)
+		}
+	})
 
 	// 5. Release PGO: PGOGen -> run with MK_PROFILE_DIR -> MergeProfiles -> PGOUse
-	profDir := t.TempDir()
-	cfgPGOGen := baseCfg("release-pgo-gen")
-	cfgPGOGen.Profile = ProfileRelease
-	cfgPGOGen.Backend = BackendLLVM
-	cfgPGOGen.ReleaseFront = true
-	cfgPGOGen.PGO = PGOGen
-	pgoGenCS := buildAndRunCrucible(t, name+"/release-pgo-gen", cfgPGOGen, name+"_pgogen", profDir)
+	restTasks = append(restTasks, func() {
+		profDir := t.TempDir()
+		cfgPGOGen := baseCfg()
+		cfgPGOGen.Profile = ProfileRelease
+		cfgPGOGen.Backend = BackendLLVM
+		cfgPGOGen.ReleaseFront = true
+		cfgPGOGen.PGO = PGOGen
+		genCS := buildAndRunCrucible(t, name+"/release-pgo-gen", cfgPGOGen, name+"_pgogen", profDir)
+		csMu.Lock()
+		pgoGenCS = genCS
+		csMu.Unlock()
 
-	profFiles, err := filepath.Glob(filepath.Join(profDir, "*.mkprof"))
-	if err != nil || len(profFiles) == 0 {
-		t.Fatalf("%s: PGOGen produced no .mkprof files in %s (err=%v)", name, profDir, err)
-	}
-	mergedProf := filepath.Join(t.TempDir(), name+".merged.mkprof")
-	if _, err := MergeProfiles(mergedProf, profFiles); err != nil {
-		t.Fatalf("%s: MergeProfiles: %v", name, err)
-	}
+		profFiles, err := filepath.Glob(filepath.Join(profDir, "*.mkprof"))
+		if err != nil || len(profFiles) == 0 {
+			t.Errorf("%s: PGOGen produced no .mkprof files in %s (err=%v)", name, profDir, err)
+			return
+		}
+		mergedProf := filepath.Join(t.TempDir(), name+".merged.mkprof")
+		if _, err := MergeProfiles(mergedProf, profFiles); err != nil {
+			t.Errorf("%s: MergeProfiles: %v", name, err)
+			return
+		}
 
-	cfgPGOUse := baseCfg("release-pgo-use")
-	cfgPGOUse.Profile = ProfileRelease
-	cfgPGOUse.Backend = BackendLLVM
-	cfgPGOUse.ReleaseFront = true
-	cfgPGOUse.PGO = PGOUse
-	cfgPGOUse.PGOFile = mergedProf
-	checksums["release-pgo"] = buildAndRunCrucible(t, name+"/release-pgo", cfgPGOUse, name+"_pgouse", "")
+		cfgPGOUse := baseCfg()
+		cfgPGOUse.Profile = ProfileRelease
+		cfgPGOUse.Backend = BackendLLVM
+		cfgPGOUse.ReleaseFront = true
+		cfgPGOUse.PGO = PGOUse
+		cfgPGOUse.PGOFile = mergedProf
+		setCS("release-pgo", buildAndRunCrucible(t, name+"/release-pgo", cfgPGOUse, name+"_pgouse", ""))
+	})
+
+	runWave := func(wave []func()) {
+		if nativeHost {
+			var wg sync.WaitGroup
+			for _, fn := range wave {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					fn()
+				}()
+			}
+			wg.Wait()
+		} else {
+			for _, fn := range wave {
+				fn()
+			}
+		}
+	}
+	runWave(warmTasks)
+	if !t.Failed() {
+		runWave(restTasks)
+	}
+	if t.Failed() {
+		return
+	}
+	if target.Arch != types.ArchX64 {
+		checksums["dev-native"] = checksums["dev-llvm"]
+	}
 
 	want := checksums["dev-llvm"]
 	if pgoGenCS != want {
@@ -240,6 +291,9 @@ func runAllFiveProfilesOn(
 }
 
 func TestCrucibleJSVM(t *testing.T) {
+	if !linuxRun() {
+		t.Parallel()
+	}
 	runAllFiveProfiles(t, "crucible_jsvm", "tests/programs/crucible_jsvm", func(t *testing.T, lls map[string]string) {
 		t.Helper()
 		var all strings.Builder
@@ -273,9 +327,15 @@ func TestCrucibleJSVM(t *testing.T) {
 }
 
 func TestCrucibleBrowser(t *testing.T) {
+	if !linuxRun() {
+		t.Parallel()
+	}
 	runAllFiveProfiles(t, "crucible_browser", "tests/programs/crucible_browser", nil)
 }
 
 func TestCrucibleMetaprog(t *testing.T) {
+	if !linuxRun() {
+		t.Parallel()
+	}
 	runAllFiveProfiles(t, "crucible_metaprog", "tests/programs/crucible_metaprog", nil)
 }

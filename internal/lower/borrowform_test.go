@@ -21,6 +21,7 @@ import (
 // Before, Fill(mut a[I()..], G()) called I, checked and formed the
 // exclusive slice, then called G with the slice live.
 func TestR13_SliceBorrowFormedLast(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `I(): int {
 	return 0
 }
@@ -62,6 +63,7 @@ S() {
 // once. Before, matchStmt called placeProper (which fell back to tempOf)
 // and then tempOf again, so Get ran twice.
 func TestMatch_RefScrutineeOnce(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `enum Shape {
 	Circle(r: int)
 	Square(w: int)
@@ -122,6 +124,7 @@ H(): int {
 // is called once, for l. Before, o went through ItemsMut(mut *o), which
 // borrow rejects (E0507 through a shared reference).
 func TestIndexInsideWriteTargetReads(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `Get(l: &List[int], i: int): &List[int] from l {
 	return l
 }
@@ -158,6 +161,7 @@ Val(l: mut List[int], o: &List[int]) {
 // reads that view's length. Before, the RvSlice's place was the List
 // itself, which Validate rejects (M4).
 func TestSliceOfImplementer(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `F(o: &List[int]): []int from o {
 	return o[0..1]
 }
@@ -191,6 +195,7 @@ P(o: mut List[int]) {
 // isPlaceExpr said no, so both moved the global into a temporary and
 // borrowed the temporary.
 func TestQualifiedGlobalIsPlace(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, true)
 	o := w.add("other", opt{}, `export view struct Counter {
 	m: Mutex[int]

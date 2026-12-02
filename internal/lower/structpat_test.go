@@ -12,6 +12,7 @@ import "testing"
 // TestLowerStructPattern: the crasher's seed lowers and validates, and
 // struct patterns bind, test their fields and nest as the reference says.
 func TestLowerStructPattern(t *testing.T) {
+	t.Parallel()
 	// The seed, byte for byte.
 	seed := "struct P {\n\tx: int\n}\n\nA(p: P) {\n\tmatch p {\n\t\tP(x) {\n\t\t\t_ = x\n\t\t}\n\t}\n}\n"
 	l := lowerSrc(t, seed)

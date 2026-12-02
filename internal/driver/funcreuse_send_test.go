@@ -53,6 +53,7 @@ func sendPkg() map[string]string {
 // verdict change (the case is then not vacuous). The cases run in
 // parallel, each in its own directories.
 func TestFuncReuseUnsafeImplSend(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		edit func(string) string
@@ -114,6 +115,7 @@ func TestFuncReuseUnsafeImplSend(t *testing.T) {
 // a spawn of a Q is E1001 cold; adding unsafe impl Send for Q makes it
 // clean, warm as cold.
 func TestFuncReuseUnsafeImplSendAdded(t *testing.T) {
+	t.Parallel()
 	files := sendPkg()
 	files["a/a.mk"] += "\nPokeQ(q: b.Q) {\n}\n\nexport SpawnQ(io: Io, q: b.Q) {\n    scope s := io.Scope() {\n        s.go PokeQ(q)\n    }\n}\n"
 	first := frontCheck(t, Config{Root: writeTree(t, files), CacheDir: t.TempDir()})

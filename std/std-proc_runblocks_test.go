@@ -276,6 +276,7 @@ func TestProc_RunLinuxBlocks(t *testing.T) {
 // and no two share a name (the runner names its subtests by block name and
 // MK_PROC2_ONLY selects by it).
 func TestProc_RunBlockNames(t *testing.T) {
+	t.Parallel()
 	_, blocks := proc2Rewrite(t, ".")
 	if len(blocks) == 0 {
 		t.Fatal("no blocks")

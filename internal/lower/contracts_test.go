@@ -12,6 +12,7 @@ import (
 )
 
 func TestContracts_InvariantOnDirectStore(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `struct Span {
 	lo: int
 	hi: int
@@ -31,6 +32,7 @@ Make(): int {
 }
 
 func TestContracts_ReturningInvariant(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `error Bad
 struct Span {
 	lo: int
@@ -63,6 +65,7 @@ Width(s: Span): int {
 }
 
 func TestContracts_MutSelfInvariant(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `error Bad
 struct Span {
 	lo: int

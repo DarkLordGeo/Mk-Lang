@@ -73,7 +73,7 @@ func TestPrintStraightLine_ReleaseIR(t *testing.T) {
 		t.Fatal(err)
 	}
 	llDir := filepath.Join(t.TempDir(), "ll")
-	cfg := Config{Root: file, Profile: types.Release, Tools: tools, CacheDir: t.TempDir()}
+	cfg := Config{Root: file, Profile: types.Release, Tools: tools}
 	cfg.TestHooks.LLDir = llDir
 	s, err := NewSession(cfg)
 	if err != nil {

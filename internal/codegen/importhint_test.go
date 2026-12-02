@@ -53,6 +53,7 @@ func hintUnit(e *testEnv, ct bool, ctPack int) *Unit {
 // --profile size, a std.crypto caller of Get in pack 0 and one in pack 1
 // (Get then reached from a constant-time function) each leave it out.
 func TestImportHintGates(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name   string
 		cfg    Config

@@ -44,6 +44,7 @@ export T(): int {
 // dependency is not a dependant; the rename works from a dependant's use
 // too, and a field renames with its uses in the dependants.
 func TestLSPRenameAcrossRoots(t *testing.T) {
+	t.Parallel()
 	ws := t.TempDir()
 	dep := `pkg.Dep(name: "util", path: "../util", url: "", hash: "")`
 	files := map[string]string{

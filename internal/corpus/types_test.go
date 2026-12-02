@@ -94,6 +94,7 @@ func knownTypesFinding(u *Unit) int {
 }
 
 func TestCorpusThroughTypes(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	r, err := Run(Options{Driver: driver.Config{StdDir: standInStd(t, root)}})
 	if err != nil {
@@ -171,6 +172,7 @@ func TestCorpusThroughTypes(t *testing.T) {
 // waits for flow (E0507's write-through-shared form is flow's); once
 // flow lands it must PASS.
 func TestCorpusThroughTypesSinkBlockHasNoICE(t *testing.T) {
+	t.Parallel()
 	flowBlockPastTypes(t, "    s.out[0] = 1 // <- E0507", diag.E0000)
 }
 
@@ -181,6 +183,7 @@ func TestCorpusThroughTypesSinkBlockHasNoICE(t *testing.T) {
 // like the Sink block, wait for flow while flow is not wired and PASS once
 // it is.
 func TestCorpusThroughTypesDanglingBlockIsNotE0301(t *testing.T) {
+	t.Parallel()
 	flowBlockPastTypes(t, "    return &n // <- E0603", diag.E0000, diag.E0301)
 }
 

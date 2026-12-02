@@ -15,6 +15,7 @@ import (
 )
 
 func TestE1202_IteratorChain(t *testing.T) {
+	t.Parallel()
 	const dbl = "Double(x: &i32): i32 {\n\treturn *x * 2\n}\n\n"
 	runBodyCases(t, []bodyCase{
 		{"map on a slice", dbl + "All(xs: []i32): int {\n\tys := xs.map(Double)\n\treturn ys.Len()\n}\n", "E1202@6:11"},
@@ -51,6 +52,7 @@ func TestE1202_IteratorChain(t *testing.T) {
 }
 
 func TestE1204_Await(t *testing.T) {
+	t.Parallel()
 	const src = "Wait(n: int): int {\n\treturn n.await\n}\n"
 	runBodyCases(t, []bodyCase{
 		{"field form", src, "E1204@2:11"},
@@ -88,6 +90,7 @@ func TestE1204_Await(t *testing.T) {
 // impl method whose `into` the target does not declare is E0608, not E0301
 // or E0707, and one with fewer flows than the target fits.
 func TestE0608_IntoFlow(t *testing.T) {
+	t.Parallel()
 	const put = "Put(c: &Cell[&i32], v: &i32 into c) {\n\tc.Store(v)\n}\n\n"
 	const peek = "Peek(c: &Cell[&i32], v: &i32) {\n}\n\n"
 	runBodyCases(t, []bodyCase{
@@ -121,6 +124,7 @@ func TestE0608_IntoFlow(t *testing.T) {
 // TestPoisonedArgumentNoE0711: `Use(&s)` with `s` poisoned by
 // E1003 meets `&T` with Poison; T has no other source, so no E0711 joins.
 func TestPoisonedArgumentNoE0711(t *testing.T) {
+	t.Parallel()
 	const use = "Use[T](x: &T) {\n}\n\n"
 	runBodyCases(t, []bodyCase{
 		{"H17", use + "Bad(io: Io) {\n\ts := io.Scope()\n\tUse(&s)\n}\n", "E1003@5:7"},
@@ -135,6 +139,7 @@ func TestPoisonedArgumentNoE0711(t *testing.T) {
 // naming the Mk member (`.unwrap` on `?T` renamed to `.Must` by a proven
 // fix) or the Mk call; on a type without `Must`, `.unwrap` stays E0203.
 func TestE1221_MemberSynonyms(t *testing.T) {
+	t.Parallel()
 	const unwrap = "F(x: ?int): int {\n\treturn x.unwrap()\n}\n"
 	runBodyCases(t, []bodyCase{
 		{"unwrap", unwrap, "E1221@2:11"},

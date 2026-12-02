@@ -57,7 +57,7 @@ func provenApplied(t *testing.T, src string) Result {
 			}
 		}
 	}
-	s, err := NewSession(Config{Root: file, CacheDir: t.TempDir()})
+	s, err := NewSession(Config{Root: file})
 	if err != nil {
 		t.Fatal(err)
 	}

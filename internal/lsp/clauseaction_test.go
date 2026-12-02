@@ -20,6 +20,7 @@ import (
 // preferred proven action, and so does the receiver's `&self into arena`
 // on Names.Keys.
 func TestLSPClauseActionsVerified(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name, text string
 		want       bool // a proven action stays

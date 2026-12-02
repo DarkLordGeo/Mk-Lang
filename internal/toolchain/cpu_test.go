@@ -15,6 +15,7 @@ import (
 )
 
 func TestTargetCPUParse(t *testing.T) {
+	t.Parallel()
 	out := " \"C:\\\\LLVM\\\\bin\\\\clang.exe\" \"-cc1\" \"-triple\" \"x86_64-pc-windows-msvc19.33.0\" \"-target-cpu\" \"znver5\" \"-target-feature\" \"+avx\"\n"
 	if got, ok := targetCPU(out); !ok || got != "znver5" {
 		t.Errorf("targetCPU = %q, %v; want znver5", got, ok)

@@ -78,8 +78,9 @@ type Session struct {
 	deferWalk bool
 	// testing: the session is mk test (testexec.go): the package build gains
 	// the runner module, and no module is a bin root unless it declares Main.
-	testing bool
-	runner  *modNode
+	testing  bool
+	exactStd bool
+	runner   *modNode
 	// prop: the session is mk test --prop or one of its rounds (prop.go):
 	// as testing for the Main rule, with no runner.
 	prop bool
@@ -202,7 +203,7 @@ func (w *world) stdTree() *srcTree {
 		t.sitePrefix = "std/"
 		return t
 	}
-	return w.wrapTree(&srcTree{fsys: std.FS, prefix: "std/", sitePrefix: "std/"})
+	return w.wrapTree(&srcTree{fsys: std.FS, prefix: "std/", sitePrefix: "std/", embeddedStd: w.cfg.TestHooks.WrapFS == nil})
 }
 
 // pipeline is the shared front of every build: std, then the package or a
@@ -229,8 +230,9 @@ type pipeline struct {
 	tail      *walkTail
 	walkBad   bool // the joined walk reported something
 	// lazyStd loads only transitively reached std modules (stdlazy.go).
-	lazyStd bool
-	testing bool
+	lazyStd        bool
+	selectsStdTest func(mod string) bool
+	testing        bool
 }
 
 // step runs one barrier: f's diagnostics are recorded, and the pipeline
@@ -419,12 +421,18 @@ func (s *Session) run(p *pipeline, stdT, pkgT *srcTree, stdMan, pkgMan *Manifest
 	// A plain Check (mk lsp, the Query APIs) loads all of std unless the
 	// caller opts in with Config.LazyStd; build, run and test are lazy.
 	lazyCaller := s.forBuild || s.testing || s.prop || s.cfg.LazyStd
-	fullStd := !lazyCaller || s.fullStd || s.cfg.StdTests != "" || s.cfg.BrowseStd || s.cfg.KeepSyntax || s.root.kind == rootNone || (!s.forBuild && s.cfg.StdDir != "")
+	lazyStdTests := s.testing && s.cfg.StdTests != "" && s.cfg.StdTests != "std" && !s.fullStd && !s.cfg.BrowseStd
+	stdTestsFull := s.cfg.StdTests != "" && !lazyStdTests
+	fullStd := !lazyCaller || s.fullStd || stdTestsFull || (s.cfg.BrowseStd && !s.cfg.LazyStd) || s.root.kind == rootNone || (!s.forBuild && !s.testing && !s.cfg.LazyStd && s.cfg.StdDir != "")
 	s.lastFullStd = fullStd
 	// A std directory of the caller's (MK_STD, --std) may carry test
 	// fixtures (tests_*.mk) its programs use, so only the embedded std,
 	// which carries none a program can reach, skips its test files.
 	stdB.skipStdTests = !fullStd && s.cfg.StdDir == ""
+	if lazyStdTests {
+		stdB.keepStdTests = s.selectsStdTest
+		p.selectsStdTest = s.selectsStdTest
+	}
 	p.lazyStd = !fullStd
 	p.testing = s.testing
 	if err := stdB.listStd(stdT, stdMan); err != nil {

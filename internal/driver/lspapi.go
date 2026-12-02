@@ -637,6 +637,14 @@ func (s *Session) QueryChecked(q string, args []string) (*QueryAnswer, error) {
 		return nil, usagef("query %s: the session has not checked", q)
 	}
 	if !s.lastFullStd {
+		if q != "modules" && q != "find" && q != "import" {
+			if qx := s.index(); qx != nil {
+				a := answerQuery(qx, q, args, !reachedTypes(s.p.diags))
+				if a != nil && (a.Found || q == "perimeter") {
+					return a, nil
+				}
+			}
+		}
 		s.fullStd = true
 		s.Check()
 	}

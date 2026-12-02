@@ -32,7 +32,7 @@ func mainDefine(t *testing.T, src string) (string, string) {
 	}
 	var mu sync.Mutex
 	var lls []string
-	s, err := NewSession(Config{Root: file, Profile: types.Release, Tools: needTools(t), CacheDir: t.TempDir(),
+	s, err := NewSession(Config{Root: file, Profile: types.Release, Tools: needTools(t),
 		TestHooks: TestHooks{OnLL: func(_, ll string) { mu.Lock(); lls = append(lls, ll); mu.Unlock() }}})
 	if err != nil {
 		t.Fatal(err)

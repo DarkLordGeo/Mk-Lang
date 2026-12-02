@@ -23,6 +23,7 @@ import (
 )
 
 func TestReleaseLTOOff(t *testing.T) {
+	t.Parallel()
 	tools := needTools(t)
 	root := writeTree(t, map[string]string{
 		"pkg.mk": manifest(map[string]string{"bins": `[pkg.Bin(name: "app", root: ".", link_script: "", cpu: "", subsystem: "console")]`}),

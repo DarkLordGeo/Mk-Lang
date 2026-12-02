@@ -155,6 +155,7 @@ func crossModTableUnit(e *testEnv, asSlice, withEscape bool) *Unit {
 }
 
 func TestPnoneExportedCrossModuleTable(t *testing.T) {
+	t.Parallel()
 	for _, asSlice := range []bool{false, true} {
 		name := "array"
 		if asSlice {
@@ -214,6 +215,7 @@ func TestPnoneExportedCrossModuleTable(t *testing.T) {
 }
 
 func TestPnoneCrossModuleScopedPackFacts(t *testing.T) {
+	t.Parallel()
 	cfg := Config{Target: types.X86_64Windows, Profile: types.Release}
 
 	// Changing, swapping, or poisoning an exported table must invalidate packs
@@ -279,6 +281,7 @@ func TestPnoneCrossModuleScopedPackFacts(t *testing.T) {
 }
 
 func TestPnoneWin64TailABI16ByteUnpacking(t *testing.T) {
+	t.Parallel()
 	e := newTestEnv()
 	sliceU8 := e.tt.Slice(types.U8)
 	mutSliceI32 := e.tt.MutSlice(types.I32)
@@ -553,6 +556,7 @@ func TestPnoneWin64TailABI16ByteUnpacking(t *testing.T) {
 }
 
 func TestPnoneWin64TailABIAndSretMix(t *testing.T) {
+	t.Parallel()
 	// Verify Win64 LowerTail keeps >16B (24B Big) as sret on $pnone while
 	// unpacking 16B []u8 parameter into GP registers without E0313.
 	e := newTestEnv()
@@ -601,6 +605,7 @@ func TestPnoneWin64TailABIAndSretMix(t *testing.T) {
 }
 
 func TestPnoneProbeStackStrippingAndSysVR11Asm(t *testing.T) {
+	t.Parallel()
 	// Small static frame (<4096B) must strip probe-stack from $pnone clone while
 	// preserving it on the C-ABI wrapper, unlocking 11 GP register args on SysV.
 	e := newTestEnv()
@@ -667,6 +672,7 @@ func TestPnoneProbeStackStrippingAndSysVR11Asm(t *testing.T) {
 }
 
 func TestPnoneWin64TailABINativeExecution(t *testing.T) {
+	t.Parallel()
 	if _, why := hostRunner(types.X86_64Windows); why != "" {
 		t.Skip(why)
 	}

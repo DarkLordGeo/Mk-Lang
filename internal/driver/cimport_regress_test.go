@@ -142,6 +142,7 @@ func TestCImport_RedeclaredVarRuns(t *testing.T) {
 // unwrapped first; an extern's function-pointer parameter still takes a Mk
 // function.
 func TestCImport_FuncPtrNotCallable(t *testing.T) {
+	t.Parallel()
 	tools := needTools(t)
 	pkg := func(body string) map[string]string {
 		return map[string]string{
@@ -200,6 +201,7 @@ func hasCode(r Result, c diag.Code) bool {
 // TestCImport_PaddedMacro: a macros entry with blanks around it is
 // the trimmed prototype, never an internal error.
 func TestCImport_PaddedMacro(t *testing.T) {
+	t.Parallel()
 	tools := needTools(t)
 	r := check(t, Config{Root: writeTree(t, map[string]string{
 		"pkg.mk": manifest(map[string]string{"name": `"pm"`, "unsafe_modules": `["src"]`,
@@ -216,6 +218,7 @@ func TestCImport_PaddedMacro(t *testing.T) {
 // only when the package declares that C import and a C source; with the
 // import alone its importer's import line is E0202 needs-cimport.
 func TestCImport_NeedsCSource(t *testing.T) {
+	t.Parallel()
 	tools := needTools(t)
 	std := fakeStdFiles()
 	std["pkg.mk"] = strings.Replace(std["pkg.mk"], `unsafe_modules: ["core"`, `unsafe_modules: ["db", "core"`, 1)
@@ -240,6 +243,7 @@ func TestCImport_NeedsCSource(t *testing.T) {
 // target and those naming exactly its own, never another architecture's of
 // the same OS.
 func TestCImport_AsmSourcesFor(t *testing.T) {
+	t.Parallel()
 	man := &Manifest{AsmSources: []AsmSource{{Path: "a.s", Target: "x86_64-linux"}, {Path: "b.s", Target: "aarch64-linux"},
 		{Path: "c.s", Target: "x86_64-freestanding"}, {Path: "d.s", Target: ""}}}
 	for _, tc := range []struct {
@@ -256,6 +260,7 @@ func TestCImport_AsmSourcesFor(t *testing.T) {
 // asm_sources entry, target x86_64-freestanding, is a valid manifest field
 // on a hosted build too (its file is not assembled there).
 func TestCImport_FreestandingAsmTarget(t *testing.T) {
+	t.Parallel()
 	r := check(t, Config{Root: writeTree(t, map[string]string{
 		"pkg.mk":     manifest(map[string]string{"asm_sources": `[pkg.AsmSource(path: "src/boot.s", target: "x86_64-freestanding")]`}),
 		"src/boot.s": "\t.text\n",
@@ -312,6 +317,7 @@ func TestCImport_VendorNoShim(t *testing.T) {
 // header that is found is still E0001; only a header not found falls back
 // on the view.
 func TestCImport_VendorHeaderError(t *testing.T) {
+	t.Parallel()
 	tools := needTools(t)
 	dir := writeTree(t, map[string]string{
 		"pkg.mk": manifest(map[string]string{"name": `"vh"`,

@@ -29,6 +29,7 @@ func pkgFiles(files map[string]string) map[string]string {
 }
 
 func TestE0202_UnknownModule(t *testing.T) {
+	t.Parallel()
 	r := check(t, Config{Root: writeTree(t, pkgFiles(map[string]string{
 		"src/a.mk":      "import src.utill\n\nexport F(): int {\n    return 1\n}\n",
 		"src/Util/u.mk": "export U(): int {\n    return 1\n}\n",
@@ -51,6 +52,7 @@ func TestE0202_UnknownModule(t *testing.T) {
 }
 
 func TestE0202_NotImplementedStdModule(t *testing.T) {
+	t.Parallel()
 	// The stand-in std, which provides no std.http, though the real std does.
 	r := check(t, Config{Root: writeTree(t, map[string]string{"a.mk": "import std.http\n\nG() {\n}\n"}), StdDir: fakeStd(t)})
 	expectLines(t, r, "a.mk:1:8:E0202")
@@ -62,6 +64,7 @@ func TestE0202_NotImplementedStdModule(t *testing.T) {
 // An import of c.<name> with no pkg.CImport of that name (here, no
 // package at all) is E0202 no-cimport (cimport.go).
 func TestE0202_NoCImport(t *testing.T) {
+	t.Parallel()
 	r := check(t, Config{Root: writeTree(t, map[string]string{"a.mk": "import c.stdio\n\nG() {\n}\n"})})
 	expectLines(t, r, "a.mk:1:8:E0202")
 	if len(r.Report.Diags) == 1 && fact(r.Report.Diags[0].Diag, "reason") != "no-cimport" {
@@ -70,6 +73,7 @@ func TestE0202_NoCImport(t *testing.T) {
 }
 
 func TestE0202_StdInternal(t *testing.T) {
+	t.Parallel()
 	stdDir := fakeStd(t)
 	// Every module of std.Internal, whether the std at hand provides it (the
 	// stand-in's core, raw, sys) or not (std.rt, std.task).
@@ -93,6 +97,7 @@ func TestE0202_StdInternal(t *testing.T) {
 }
 
 func TestE0202_StdCorpusNotAModule(t *testing.T) {
+	t.Parallel()
 	stdDir := fakeStd(t)
 	for _, tc := range []struct{ path, reason string }{{"std.corpus", "not-found"}, {"std.pkg", "manifest-only"}} {
 		r := check(t, Config{Root: writeTree(t, map[string]string{"a.mk": "import " + tc.path + "\n\nG() {\n}\n"}),
@@ -105,6 +110,7 @@ func TestE0202_StdCorpusNotAModule(t *testing.T) {
 }
 
 func TestE0205_ImportCycle(t *testing.T) {
+	t.Parallel()
 	// tests/conformance/codes/E0205 as a package.
 	r := check(t, Config{Root: writeTree(t, pkgFiles(map[string]string{
 		"main.mk": "import a\n\nGet(): int {\n    return a.One()\n}\n",
@@ -130,6 +136,7 @@ func TestE0205_ImportCycle(t *testing.T) {
 }
 
 func TestE1102_UnsafeNotPermitted(t *testing.T) {
+	t.Parallel()
 	src := "export F(): int {\n    unsafe \"why\" {\n    }\n    return 1\n}\n"
 	r := check(t, Config{Root: writeTree(t, pkgFiles(map[string]string{"ffi/a.mk": src}))})
 	expectLines(t, r, "ffi/a.mk:2:5:E1102")
@@ -149,6 +156,7 @@ func TestE1102_UnsafeNotPermitted(t *testing.T) {
 }
 
 func TestDepths(t *testing.T) {
+	t.Parallel()
 	cfg, _ := Config{}.normalize()
 	w := newWorld(cfg)
 	b := newBuild(w, nil)
@@ -168,6 +176,7 @@ func TestDepths(t *testing.T) {
 }
 
 func TestEarliestPhaseOnly(t *testing.T) {
+	t.Parallel()
 	r := check(t, Config{Root: writeTree(t, pkgFiles(map[string]string{
 		"a/a.mk": "export F(): int {\n    return (\n}\n",
 		"b/b.mk": "export G(): int {\n    return Missing()\n}\n",
@@ -181,6 +190,7 @@ func TestEarliestPhaseOnly(t *testing.T) {
 }
 
 func TestEveryErrorOfThePhase(t *testing.T) {
+	t.Parallel()
 	r := check(t, Config{Root: writeTree(t, pkgFiles(map[string]string{
 		"a/a.mk": "export A(): int {\n    return MissingA()\n}\n",
 		"b/b.mk": "import a\n\nexport B(): int {\n    return a.A() + MissingB()\n}\n",
@@ -190,6 +200,7 @@ func TestEveryErrorOfThePhase(t *testing.T) {
 }
 
 func TestE0000_WorkerPanicBecomesDiagnostic(t *testing.T) {
+	t.Parallel()
 	r := check(t, Config{Root: writeTree(t, pkgFiles(map[string]string{
 		"lib/l.mk":   "export L(): int {\n    return 1\n}\n",
 		"other/o.mk": "export O(): int {\n    return Missing()\n}\n",
@@ -204,6 +215,7 @@ func TestE0000_WorkerPanicBecomesDiagnostic(t *testing.T) {
 }
 
 func TestBinRootsPassedToResolve(t *testing.T) {
+	t.Parallel()
 	files := pkgFiles(map[string]string{
 		"a/main.mk": "export Main(sys: &int) {\n}\n",
 		"b/b1.mk":   "export B(): int {\n    return 1\n}\n",
@@ -215,6 +227,7 @@ func TestBinRootsPassedToResolve(t *testing.T) {
 }
 
 func TestBinRootDotIsPackageRoot(t *testing.T) {
+	t.Parallel()
 	// tests/bench/<k>/pkg.mk writes root: "." for a bin rooted at the
 	// package directory; it names the root's own module, so a missing Main
 	// there is the bin root's E0201; "./" and "lib/" are cleaned alike (an
@@ -247,6 +260,7 @@ func TestBinRootDotIsPackageRoot(t *testing.T) {
 }
 
 func TestScheduleIsDeterministic(t *testing.T) {
+	t.Parallel()
 	// The same package, checked many times on several workers, gives the
 	// same bytes.
 	dir := writeTree(t, pkgFiles(map[string]string{

@@ -49,6 +49,7 @@ const (
 )
 
 func TestTagged(t *testing.T) {
+	t.Parallel()
 	dir := os.Getenv("MK_C3_TAGGED")
 	if dir == "" {
 		t.Skip("MK_C3_TAGGED not set")
@@ -205,6 +206,7 @@ func c3Flatten(src string) (string, int) {
 // a directory that receives the first 300 programs with a clause and their
 // twins, for the one-set twin on the snapshot's compiler (mk-old.exe).
 func TestFlatTwin(t *testing.T) {
+	t.Parallel()
 	n := soundInt(t, "MK_C3_FLAT", 0)
 	if n == 0 {
 		t.Skip("MK_C3_FLAT not set")

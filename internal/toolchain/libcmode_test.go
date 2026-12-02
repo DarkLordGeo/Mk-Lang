@@ -19,6 +19,7 @@ import (
 // version script after --hash-style=gnu; an Interp link without an absolute
 // one, and a version script on a static line, are job errors.
 func TestLibcModeArgs(t *testing.T) {
+	t.Parallel()
 	out, o1, libc, libm, ver := absPath(t, "a"), absPath(t, "1.o"), absPath(t, "so000.so"), absPath(t, "so001.so"), absPath(t, "exe.ver")
 	j := LinkJob{Format: ELF, Output: out, Objects: []string{o1}, Entry: "mk_libc_start", Interp: "/lib64/ld-linux-x86-64.so.2",
 		Shared: []string{libc, libm}, VersionScript: ver}
@@ -46,6 +47,7 @@ func TestLibcModeArgs(t *testing.T) {
 // to the executable's copy. The reference to the stub's other name stays
 // versioned.
 func TestLibcModeExportsNothing(t *testing.T) {
+	t.Parallel()
 	tl := realTools(t)
 	dir := t.TempDir()
 	write := func(name, text string) string {

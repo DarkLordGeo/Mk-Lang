@@ -485,7 +485,7 @@ func x509StdDir(t *testing.T, root string) string {
 }
 
 // mkFilesIn lists the .mk files of one std directory on disk.
-func mkFilesIn(t *testing.T, dir string) []string {
+func mkFilesIn(t testing.TB, dir string) []string {
 	t.Helper()
 	m, err := filepath.Glob(filepath.Join(dir, "*.mk"))
 	if err != nil {

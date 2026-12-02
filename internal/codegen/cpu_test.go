@@ -15,6 +15,7 @@ import (
 )
 
 func TestKeyCPU(t *testing.T) {
+	t.Parallel()
 	for key, want := range map[string]string{
 		"m.G@c544 @cpu(avx,avx2)": "avx,avx2",
 		"m.G@c544":                "",
@@ -32,6 +33,7 @@ func TestKeyCPU(t *testing.T) {
 // Base the first; only the second and Fast carry target-features, and the
 // module compiles.
 func TestVariantCallIR(t *testing.T) {
+	t.Parallel()
 	e := newTestEnv()
 	g := e.fn("G", []types.TypeID{types.I64}, types.I64, 0)
 	ga := []types.GenericArg{types.TypeArg(types.I64)}
@@ -91,6 +93,7 @@ func TestVariantCallIR(t *testing.T) {
 // setcc"), first seen on a std.simd AVX-512 function. An avx2 clause gets
 // no +evex512.
 func TestAvx512BringsEvex512(t *testing.T) {
+	t.Parallel()
 	g := &packGen{cfg: &Config{Target: types.X86_64Windows}}
 	closure := func(n string) []string {
 		set, bad := types.CPUClosure(types.ArchX64, []string{n})

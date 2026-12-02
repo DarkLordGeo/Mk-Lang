@@ -14,6 +14,7 @@ import (
 )
 
 func TestFindColdGuardsNestedOnly(t *testing.T) {
+	t.Parallel()
 	// Build a minimal function with a guard chain targeting a cloned fast header
 	// vs slow header. When nested == true, slow encloses an inner loop.
 	build := func(nested bool) (*testEnv, *mir.Body) {
@@ -77,12 +78,12 @@ func TestFindColdGuardsNestedOnly(t *testing.T) {
 	}
 
 	e1, b1 := build(false)
-	if g := findColdGuards(b1); len(g) != 0 {
-		t.Fatalf("1D loop guard should not be marked cold, got %v", g)
+	if g := findColdGuards(b1); len(g) != 1 {
+		t.Fatalf("1D loop guard should be marked cold (1 block), got %v", g)
 	}
 	ll1 := emit(t, e1, unitOf(e1, []*mir.Body{b1}), types.X86_64Linux, types.Release)
-	if strings.Contains(fnText(ll1, "mk.main.F"), "!prof") {
-		t.Fatalf("1D loop guard unexpectedly emitted !prof:\n%s", fnText(ll1, "mk.main.F"))
+	if !strings.Contains(fnText(ll1, "mk.main.F"), "!prof") {
+		t.Fatalf("1D loop guard missing !prof:\n%s", fnText(ll1, "mk.main.F"))
 	}
 
 	e2, b2 := build(true)
@@ -96,6 +97,7 @@ func TestFindColdGuardsNestedOnly(t *testing.T) {
 }
 
 func TestBitmaskSwitch(t *testing.T) {
+	t.Parallel()
 	makeSwitch := func(vals []uint64, sameTarget bool) string {
 		e := newTestEnv()
 		fn := e.fn("S", []types.TypeID{types.U8}, types.Bool, 0)

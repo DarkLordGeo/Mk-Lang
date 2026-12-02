@@ -61,6 +61,7 @@ func constReq(w *world, item types.ItemID, stage types.Stage) *types.EvalRequest
 }
 
 func TestConstFromFunction(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	f := w.mulAdd("lib", "F", 3, 1)
 	x := w.constCalling("main", "X", f, 1, 0)
@@ -93,6 +94,7 @@ func TestConstFromFunction(t *testing.T) {
 }
 
 func TestIntegerTraps(t *testing.T) {
+	t.Parallel()
 	ti := func(w int, s bool) *tinfo {
 		return &tinfo{class: cInt, width: w, signed: s, ty: &types.Type{Kind: types.KInt}}
 	}
@@ -177,6 +179,7 @@ func TestIntegerTraps(t *testing.T) {
 }
 
 func TestCasts(t *testing.T) {
+	t.Parallel()
 	ti := func(c tclass, w int, s bool) *tinfo { return &tinfo{class: c, width: w, signed: s, ty: &types.Type{}} }
 	i8, i64, u8, u64 := ti(cInt, 1, true), ti(cInt, 8, true), ti(cInt, 1, false), ti(cInt, 8, false)
 	f64, f32, ch := ti(cFloat, 8, false), ti(cFloat, 4, false), ti(cChar, 4, false)
@@ -217,6 +220,7 @@ func TestCasts(t *testing.T) {
 // panics only when a finite value rounds to an infinity; NaN and the
 // infinities pass through (the same rule codegen follows).
 func TestF64ToF32Overflow(t *testing.T) {
+	t.Parallel()
 	ti := func(w int) *tinfo { return &tinfo{class: cFloat, width: w, ty: &types.Type{}} }
 	f64, f32 := ti(8), ti(4)
 	max := float64(math.MaxFloat32)
@@ -247,6 +251,7 @@ func TestF64ToF32Overflow(t *testing.T) {
 }
 
 func TestFloatNoFusion(t *testing.T) {
+	t.Parallel()
 	a := 1 + math.Ldexp(1, -27)
 	b := 1 - math.Ldexp(1, -27)
 	p := floatBinary(mir.Mul, 8, math.Float64bits(a), math.Float64bits(b))
@@ -261,6 +266,7 @@ func TestFloatNoFusion(t *testing.T) {
 }
 
 func TestCanonicalNaN(t *testing.T) {
+	t.Parallel()
 	zero64, zero32 := math.Float64bits(0), uint64(math.Float32bits(0))
 	if got := floatBinary(mir.Div, 8, zero64, zero64); got != types.CanonicalNaN64 {
 		t.Errorf("0/0 f64 = %#x", got)
@@ -300,6 +306,7 @@ func (w *world) panicking(name string, mk func(x *bb)) types.ItemID {
 }
 
 func TestE0901_Panics(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	arr := w.array(4, types.Int)
 	str := w.strConst("boom")
@@ -373,6 +380,7 @@ func (w *world) strConst(s string) types.ConstID {
 }
 
 func TestE0901_PanicTraceThroughCalls(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	inner := w.panicking("Inner", func(x *bb) { x.term(0, mir.Terminator{Kind: mir.TermPanic, Panic: types.PanicAssert}) })
 	outer := w.fn("lib", "Outer", types.Int)
@@ -391,6 +399,7 @@ func TestE0901_PanicTraceThroughCalls(t *testing.T) {
 }
 
 func TestStackLimit(t *testing.T) {
+	t.Parallel()
 	old := debug.SetMaxStack(1 << 20) // a Go recursion per Mk call would crash
 	defer debug.SetMaxStack(old)
 	w := newWorld(t)
@@ -420,6 +429,7 @@ func TestStackLimit(t *testing.T) {
 }
 
 func TestOnerrFromBorrowFacts(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	f := w.fn("lib", "G", types.Int)
 	x := w.body(f, types.Int)
@@ -451,6 +461,7 @@ func TestOnerrFromBorrowFacts(t *testing.T) {
 }
 
 func TestContractArgsAreRefs(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	ref := w.tab.Ref(types.Int)
 	pred := w.fn("lib", "F#requires0", types.Bool, ref)
@@ -481,6 +492,7 @@ func TestContractArgsAreRefs(t *testing.T) {
 // last, evaluates from its far end with a Go stack of 1 MiB, about 5 bytes
 // per link: a Go call per link would overflow it.
 func TestLongConstChainNoGoStack(t *testing.T) {
+	t.Parallel()
 	n := 200_000
 	if testing.Short() {
 		n = 20_000
@@ -536,6 +548,7 @@ func itoa(i int) string {
 }
 
 func TestPayloadEnumTagsAndNiches(t *testing.T) {
+	t.Parallel()
 	t.Run("explicit payload enum tags", func(t *testing.T) {
 		for _, tc := range []struct {
 			name  string

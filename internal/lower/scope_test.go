@@ -78,6 +78,7 @@ Run(io: Io, n: int): E|D!void {
 // onerr, and returns ExitTry; the early return and fail join with cancel
 // and never read err.
 func TestTryScopeFinish(t *testing.T) {
+	t.Parallel()
 	l, validate := lowerNoValidate(t, tryScopeSrc)
 	f := l.print("Run")
 	t.Log(f)

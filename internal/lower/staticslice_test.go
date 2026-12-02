@@ -36,6 +36,7 @@ H(): int {
 // Today each literal is its array and a shared slice of it; it may become
 // one array aggregate of type []T. Both forms pass.
 func TestLowersToStaticSlice(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, staticSliceSrc)
 	got := l.print("Routes")
 	for _, want := range []string{"str(const str \"GET\", const str \"POST\")", "str()", "Route(copy ", "_0 = copy "} {
@@ -50,6 +51,7 @@ func TestLowersToStaticSlice(t *testing.T) {
 // has 4 bytes), and the const's value relocates each slice to an interned
 // [N]T value, the empty one to a [0]str.
 func TestEvaluatesAsStaticData(t *testing.T) {
+	t.Parallel()
 	if v, err := evalH(t, staticSliceSrc); err != nil || v != 3204 {
 		t.Fatalf("H() = %d, %v; want 3204", v, err)
 	}

@@ -33,6 +33,7 @@ func dg7r5Tree(t *testing.T) string {
 // Session.Load, which binds each import by its path's last segment, would
 // make the warm check E0905 "unknown name `l`".
 func TestWarmAliasedGeneratorImport(t *testing.T) {
+	t.Parallel()
 	dir := dg7r5Tree(t)
 	cfg := Config{Root: dir, CacheDir: t.TempDir()}
 	cold := frontCheck(t, cfg)
@@ -53,6 +54,7 @@ func TestWarmAliasedGeneratorImport(t *testing.T) {
 // (l to m: E0208 at the import, E0905 at the gen line) and re-point (a.lib
 // to b.lib: E0905, no item One).
 func TestImportEditMissesGeneratorModule(t *testing.T) {
+	t.Parallel()
 	for _, edit := range []struct{ name, line string }{
 		{"realias", "import m = a.lib"},
 		{"repoint", "import l = b.lib"},

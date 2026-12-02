@@ -232,10 +232,32 @@ func buildBounded(r *Runner, program, target, profile string) (string, error) {
 	return r.Build(program, target, profile)
 }
 
+var (
+	corpusCacheOnce sync.Once
+	corpusCacheDir  string
+	corpusCacheErr  error
+)
+
+// corpusCache returns a shared build/front cache directory for corpus tests,
+// removed by TestMain.
+func corpusCache(t *testing.T) string {
+	t.Helper()
+	corpusCacheOnce.Do(func() {
+		corpusCacheDir, corpusCacheErr = os.MkdirTemp("", "mk-corpus-cache-")
+	})
+	if corpusCacheErr != nil {
+		t.Fatal(corpusCacheErr)
+	}
+	return corpusCacheDir
+}
+
 func TestMain(m *testing.M) {
 	code := m.Run()
 	if programsDir != "" {
 		os.RemoveAll(programsDir)
+	}
+	if corpusCacheDir != "" {
+		os.RemoveAll(corpusCacheDir)
 	}
 	os.Exit(code)
 }
@@ -500,6 +522,7 @@ func knownMismatchOf(c ProgramCase) *knownMismatch {
 // stderr file holds the entry's want, so an entry cannot outlive its case
 // or excuse a logged program.
 func TestKnownProgramMismatchesAreCurrent(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	cases, err := LoadCases(root)
 	if err != nil {
@@ -561,6 +584,7 @@ func TestRunArgv(t *testing.T) {
 // wslKilled takes timeout's statuses for a timeout only once the run
 // lasted its limit.
 func TestWSLKilled(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		exit     int
 		ran, lim time.Duration
@@ -686,6 +710,7 @@ func TestProbeWSL(t *testing.T) {
 // executions and releases its slot after normal exits, panics, and setup
 // errors alike.
 func TestRunSlots(t *testing.T) {
+	t.Parallel()
 	if runtime.GOARCH != "amd64" || (runtime.GOOS != "windows" && runtime.GOOS != "linux") {
 		t.Skipf("no direct host runner on %s/%s", runtime.GOOS, runtime.GOARCH)
 	}

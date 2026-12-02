@@ -16,6 +16,7 @@ import (
 )
 
 func TestSum_URLHashNoteAndSumLine(t *testing.T) {
+	t.Parallel()
 	arch := tarGzOf(t, "", iniFiles())
 	srv, _ := archiveServer(t, map[string][]byte{"/ini.tar.gz": arch})
 	url := srv.URL + "/ini.tar.gz"
@@ -32,6 +33,7 @@ func TestSum_URLHashNoteAndSumLine(t *testing.T) {
 }
 
 func TestSum_URLWithoutHashCheckedAgainstSum(t *testing.T) {
+	t.Parallel()
 	arch := tarGzOf(t, "", iniFiles())
 	srv, _ := archiveServer(t, map[string][]byte{"/ini.tar.gz": arch})
 	url := srv.URL + "/ini.tar.gz"
@@ -50,12 +52,13 @@ func TestSum_URLWithoutHashCheckedAgainstSum(t *testing.T) {
 }
 
 func TestSum_FixMovesArchiveHash(t *testing.T) {
+	t.Parallel()
 	arch := tarGzOf(t, "", iniFiles())
 	srv, _ := archiveServer(t, map[string][]byte{"/ini.tar.gz": arch})
 	url := srv.URL + "/ini.tar.gz"
 	app := urlApp(t, url, sha(arch))
 	before := readFile(t, filepath.Join(app, "pkg.mk"))
-	s, err := NewSession(Config{Root: app, StdDir: fakeStd(t), CacheDir: t.TempDir()})
+	s, err := NewSession(Config{Root: app, StdDir: fakeStd(t)})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -36,6 +36,7 @@ func absPath(t *testing.T, name string) string {
 }
 
 func TestCompileCommandLine(t *testing.T) {
+	t.Parallel()
 	in, out := absPath(t, "p.ll"), absPath(t, "p.o")
 	tail := []string{"-ffunction-sections", "-fdata-sections", "-fno-addrsig", "-fdebug-compilation-dir=."}
 	coff := append(append([]string{}, tail...), "-mno-incremental-linker-compatible", "-Xclang", "-gno-codeview-command-line")
@@ -68,6 +69,7 @@ func TestCompileCommandLine(t *testing.T) {
 }
 
 func TestLinkCommandLine(t *testing.T) {
+	t.Parallel()
 	out, o1, o2, lib := absPath(t, "a.exe"), absPath(t, "1.o"), absPath(t, "2.o"), absPath(t, "kernel32.lib")
 	got, err := linkArgs(LinkJob{Format: COFF, Output: out, Objects: []string{o1, o2}, Libs: []string{lib}, StackReserve: 8 << 20})
 	want := []string{"/nologo", "/nodefaultlib", "/entry:mk_start", "/subsystem:console", "/osversion:10.0", "/machine:x64", "/Brepro",
@@ -109,6 +111,7 @@ func TestLinkCommandLine(t *testing.T) {
 // TestLinkPassesLTOCachePolicy: release links with ThinLTO carry
 // the cache directory and the pruning bound of LTOCacheSize.
 func TestLinkPassesLTOCachePolicy(t *testing.T) {
+	t.Parallel()
 	out, o1, dir := absPath(t, "a.exe"), absPath(t, "1.o"), absPath(t, "thinlto")
 	const size = 268435456
 	coff, err := linkArgs(LinkJob{Format: COFF, Output: out, Objects: []string{o1}, Release: true, LTO: true,
@@ -144,6 +147,7 @@ func TestLinkPassesLTOCachePolicy(t *testing.T) {
 }
 
 func TestParseDefList(t *testing.T) {
+	t.Parallel()
 	got, err := ParseDefList("ExitProcess\r\nGetStdHandle\n\n  WriteFile  \n")
 	if err != nil || !reflect.DeepEqual(got, []string{"ExitProcess", "GetStdHandle", "WriteFile"}) {
 		t.Errorf("ParseDefList = %q, %v", got, err)
@@ -154,6 +158,7 @@ func TestParseDefList(t *testing.T) {
 }
 
 func TestDefText(t *testing.T) {
+	t.Parallel()
 	got, err := DefText("kernel32.dll", []string{"ExitProcess", "WriteFile"})
 	if err != nil || got != "LIBRARY kernel32.dll\nEXPORTS\nExitProcess\nWriteFile\n" {
 		t.Errorf("DefText = %q, %v", got, err)
@@ -173,6 +178,7 @@ func TestDefText(t *testing.T) {
 // kernel32.dll; an executable linked against it imports kernel32.dll (the
 // smoke test checks the executable side with debug/pe).
 func TestImportLibFromDef(t *testing.T) {
+	t.Parallel()
 	tl := realTools(t)
 	dir := t.TempDir()
 	def, err := os.ReadFile(filepath.Join("testdata", "kernel32.def"))
@@ -289,6 +295,7 @@ func TestRunner(t *testing.T) {
 // even when the link does not use LTO; with a size, such a link is accepted
 // and carries no cache flags.
 func TestLTOCacheSizeWithoutLTO(t *testing.T) {
+	t.Parallel()
 	out, o1, dir := absPath(t, "a.exe"), absPath(t, "1.o"), absPath(t, "thinlto")
 	for _, f := range []Format{COFF, ELF} {
 		if _, err := linkArgs(LinkJob{Format: f, Output: out, Objects: []string{o1}, LTOCacheDir: dir}); err == nil {
@@ -306,6 +313,7 @@ func TestLTOCacheSizeWithoutLTO(t *testing.T) {
 // ordinal, a keyword), so DefText and ParseDefList take plain identifiers
 // only.
 func TestDefNamesAreIdentifiers(t *testing.T) {
+	t.Parallel()
 	for _, n := range []string{"A;B", "A=B", "A@1", "DATA", "data", "PRIVATE", "NONAME", "EXPORTS",
 		"LIBRARY", "1A", "A.B", "A-B", "\"A\"", "A,B", "Ä"} {
 		if _, err := DefText("k.dll", []string{n}); err == nil {
@@ -332,6 +340,7 @@ func TestDefNamesAreIdentifiers(t *testing.T) {
 
 // TestImportLibCommandLine: llvm-lib's arguments as text.
 func TestImportLibCommandLine(t *testing.T) {
+	t.Parallel()
 	def, out := absPath(t, "implib-1.def"), absPath(t, "kernel32.lib")
 	got := importLibArgs(def, "x64", out)
 	want := []string{"/def:" + def, "/machine:x64", "/out:" + out}
@@ -343,6 +352,7 @@ func TestImportLibCommandLine(t *testing.T) {
 // TestProbeCommandLine: the probe reads an empty IR file, never C, and
 // prints the module to stdout.
 func TestProbeCommandLine(t *testing.T) {
+	t.Parallel()
 	empty := absPath(t, "empty.ll")
 	got := probeArgs("x86_64-unknown-linux-gnu", empty)
 	want := []string{"--target=x86_64-unknown-linux-gnu", "-x", "ir", "-S", "-emit-llvm", "-o", "-", empty}

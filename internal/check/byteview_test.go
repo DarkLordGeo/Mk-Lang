@@ -22,6 +22,7 @@ export SliceAsBytes[T](xs: []T): []u8 from xs
 `
 
 func TestByteViewBounds(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, true)
 	mem := w.add("std.mem", opt{std: true}, memByteViewDecls)
 	if len(mem.diags()) > 0 {

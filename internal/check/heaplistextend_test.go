@@ -14,6 +14,7 @@ import "testing"
 // element is not plain is E0701 at the method name, by a value or in the
 // namespace form.
 func TestHeapListExtendPlain(t *testing.T) {
+	t.Parallel()
 	core := fakePrelude() + "export Slice[T].CopyFrom(mut self, src: []T) {\n}\n" +
 		"export struct HeapList[T] {\n\tn: int\n}\n" +
 		"export HeapList[T].Extend(mut self, xs: []T, d: mut []T) {\n\td.CopyFrom(xs)\n}\n" +
@@ -43,6 +44,7 @@ func TestHeapListExtendPlain(t *testing.T) {
 // clean) and every call whose element is not plain is E0701 at the method
 // name, by a value or in the namespace form.
 func TestListResizePlain(t *testing.T) {
+	t.Parallel()
 	core := fakePrelude() + "export struct List[T] {\n\tn: int\n}\n" +
 		"Copy[U: Plain](x: U) {\n}\n" +
 		"export List[T].Resize(mut self, n: int, x: T) {\n\tCopy(x)\n}\n" +
@@ -71,6 +73,7 @@ func TestListResizePlain(t *testing.T) {
 // `CopyFrom` checks clean) and every call whose element is not plain is
 // E0701 at the method name; a HeapList method named Resize gains no bound.
 func TestListExtendPlain(t *testing.T) {
+	t.Parallel()
 	core := fakePrelude() + "export Slice[T].CopyFrom(mut self, src: []T) {\n}\n" +
 		"export struct List[T] {\n\tn: int\n}\n" +
 		"export List[T].Extend(mut self, xs: []T, d: mut []T) {\n\td.CopyFrom(xs)\n}\n" +
@@ -99,6 +102,7 @@ func TestListExtendPlain(t *testing.T) {
 // `HeapSmallList[T, N].Extend` copy slice elements, so their bodies see
 // implicit `T: Plain` and non-plain or unbounded generic calls reject with E0701.
 func TestSmallListExtendPlain(t *testing.T) {
+	t.Parallel()
 	core := fakePrelude() + "export Slice[T].CopyFrom(mut self, src: []T) {\n}\n"
 	coll := "import std.core\n" +
 		"export struct SmallList[T, const N: int] {\n\tn: int\n}\n" +

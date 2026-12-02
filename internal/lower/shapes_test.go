@@ -31,6 +31,7 @@ func wantAll(t *testing.T, text string, frags ...string) {
 func count(text, frag string) int { return strings.Count(text, frag) }
 
 func TestR13_BorrowsFormedLast(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `I(): int {
 	return 0
 }
@@ -47,6 +48,7 @@ H(xs: mut [4]int) {
 }
 
 func TestR13_NestedBorrowFormedWithOperand(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `G(p: &int): int {
 	return *p
 }
@@ -61,6 +63,7 @@ H() {
 }
 
 func TestR13_SameExchange(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `Exchange(a: mut int, b: mut int) {
 }
 H() {
@@ -75,6 +78,7 @@ H() {
 }
 
 func TestR13_AssignRightFirst(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `I(): int {
 	return 0
 }
@@ -89,6 +93,7 @@ H(xs: mut [4]int) {
 }
 
 func TestR13_CompoundPlaceOnce(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `I(): int {
 	return 0
 }
@@ -107,6 +112,7 @@ H(xs: mut [4]int) {
 }
 
 func TestR13_ByValueLocalReadInOrder(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `Next(n: mut int): int {
 	*n += 1
 	return *n
@@ -132,6 +138,7 @@ D(a: int, b: int): int {
 }
 
 func TestR13_ConstructorWrittenOrder(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `struct Point {
 	x: int
 	y: int
@@ -150,6 +157,7 @@ H(): Point {
 }
 
 func TestR14_TempEndsAtStatement(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `struct Point {
 	x: int
 }
@@ -168,6 +176,7 @@ H() {
 }
 
 func TestR21_DeferOnEveryExit(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `error E
 Log() {
 }
@@ -199,6 +208,7 @@ F(n: int): E!int {
 }
 
 func TestR21_OnerrOnErrorExitsOnly(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `error E
 Log() {
 }
@@ -228,6 +238,7 @@ F(n: int): E!int {
 }
 
 func TestReturnInElseRunsNoOnerr(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `error E
 Log() {
 }
@@ -250,6 +261,7 @@ F(): E!int {
 }
 
 func TestBreakLeavingElseRunsOnerr(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `error E
 Log() {
 }
@@ -272,6 +284,7 @@ Use(v: int) {
 }
 
 func TestBreakFromOptionalElse(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `Log() {
 }
 Next(): ?int {
@@ -296,6 +309,7 @@ Use(v: int) {
 }
 
 func TestBreakInsideHandlerLoop(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `error E
 Log() {
 }
@@ -320,6 +334,7 @@ F(): int {
 }
 
 func TestCleanupEntrySinglePred(t *testing.T) {
+	t.Parallel()
 	l, validate := lowerNoValidate(t, `error E
 Log(n: int) {
 }
@@ -435,6 +450,7 @@ func cleanupCopies(b *mir.Body) (entries []mir.BlockID, joins int, err string) {
 }
 
 func TestTry(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `error NotFound
 error Denied
 Load(id: int): NotFound!int {
@@ -449,6 +465,7 @@ Show(id: int): NotFound|Denied!int {
 }
 
 func TestElseAndMatch(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `error E
 F(x: int): E!int {
 	return x
@@ -479,6 +496,7 @@ M(x: int): int {
 }
 
 func TestFailAndReturn(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `error NotFound(id: int)
 error Denied
 Load(id: int): NotFound|Denied!str {
@@ -496,6 +514,7 @@ Load(id: int): NotFound|Denied!str {
 }
 
 func TestIfBind(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `Next(): ?int {
 	return none
 }
@@ -517,6 +536,7 @@ F(o: ?int): int {
 }
 
 func TestForForms(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `F(xs: []int, ys: mut []int, var a: [3]int): int {
 	var s := 0
 	for x in xs {
@@ -545,6 +565,7 @@ func TestForForms(t *testing.T) {
 }
 
 func TestR14_ForHeaderPerIteration(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `Next(n: int): ?int {
 	return none
 }
@@ -565,6 +586,7 @@ F() {
 // overflow check; it is AddNoWrap, which never traps and lets codegen mark
 // it nsw or nuw.
 func TestArchCounterIncrementWraps(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `F(n: int): int {
 	var s := 0
 	for i in 0..n {
@@ -580,6 +602,7 @@ func TestArchCounterIncrementWraps(t *testing.T) {
 }
 
 func TestIndexCheckExplicit(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `A(xs: []u8, i: i32): u8 {
 	return xs[i]
 }
@@ -602,6 +625,7 @@ D(xs: []u8, i: uint): u8 {
 }
 
 func TestTrapsAreImplicit(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `F(a: int, b: int): int {
 	return -(a + b - a * b / b % b << 1 >> 1)
 }
@@ -614,6 +638,7 @@ func TestTrapsAreImplicit(t *testing.T) {
 }
 
 func TestMust(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `error Denied
 Load(id: int): Denied!int {
 	return id
@@ -629,6 +654,7 @@ F(): int {
 }
 
 func TestAssertAndPanic(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `F(c: bool) {
 	Assert(c)
 	if !c {
@@ -640,6 +666,7 @@ func TestAssertAndPanic(t *testing.T) {
 }
 
 func TestCastLosslessByType(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `A(x: i32): i64 {
 	return Cast[i64](x)
 }
@@ -652,6 +679,7 @@ B(x: i32): i8 {
 }
 
 func TestOrOrder(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `Next(): ?int {
 	return none
 }
@@ -666,6 +694,7 @@ F(): int {
 }
 
 func TestScopeJoin(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `Work(io: Io) {
 }
 F(io: Io, n: int) {
@@ -685,6 +714,7 @@ F(io: Io, n: int) {
 }
 
 func TestContracts_CallsPredicates(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `SafeDiv(a: int, b: int): int
 	requires b != 0
 	ensures result <= a
@@ -711,6 +741,7 @@ Make(): Span {
 // the member access must deref both (a property test found it; it was an
 // E0000).
 func TestContractsReceiverFields(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `struct Span {
 	lo: int
 	hi: int
@@ -737,6 +768,7 @@ Span.Get(&self): int
 }
 
 func TestFieldsLoop_Generic(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `Dump[A: Fields[Format]](w: mut Writer, args: A): WriteError!void {
 	for name, value in fields(&args) {
 		try w.Str(name)
@@ -756,6 +788,7 @@ func TestFieldsLoop_Generic(t *testing.T) {
 }
 
 func TestTypeTest(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `Memchr(xs: []u8, x: u8): int {
 	return 0
 }
@@ -770,6 +803,7 @@ IndexOf[T: Eq](xs: []T, x: &T): int {
 }
 
 func TestDestructure(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `struct Point {
 	x: int
 	y: int
@@ -784,6 +818,7 @@ F(p: Point, r: (a: int, b: int)): int {
 }
 
 func TestMatch_BoolPatterns(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `F(b: bool): int {
 	match b {
 		true {

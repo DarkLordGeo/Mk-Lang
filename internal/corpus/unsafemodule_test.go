@@ -15,6 +15,7 @@ import (
 )
 
 func TestDocBlockIsUnsafeModule(t *testing.T) {
+	t.Parallel()
 	c := DriverCompiler(repoRoot(t), driver.Config{})
 	info, err := c.Start()
 	if err != nil {

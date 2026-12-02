@@ -45,6 +45,7 @@ const pageSizeSrc = "PageSize(): int {\n    if Target.arch == Arch.Arm64 {\n    
 	"export const Win: bool = OnWindows()\n"
 
 func TestTargetConstPerBuild(t *testing.T) {
+	t.Parallel()
 	stdDir := writeTree(t, targetStdFiles(t))
 	root := writeTree(t, pkgFiles(map[string]string{"a/a.mk": pageSizeSrc}))
 	for _, tc := range []struct {
@@ -98,6 +99,7 @@ func TestTargetConstPerBuild(t *testing.T) {
 // buildTarget stores the target's fixed VectorBits, so a const reading
 // Target.vector_bits is 128 on every current target, never zero.
 func TestTargetVectorBits(t *testing.T) {
+	t.Parallel()
 	files := targetStdFiles(t)
 	files["core/core.mk"] = strings.Replace(files["core/core.mk"], "    export pointer_bytes: int\n}\n",
 		"    export pointer_bytes: int\n    export vector_bits: int\n}\n", 1)
@@ -135,6 +137,7 @@ func TestTargetVectorBits(t *testing.T) {
 }
 
 func TestTargetConstInCorpusUnit(t *testing.T) {
+	t.Parallel()
 	// The corpus session synthesizes the item once, with std, and a unit's
 	// body that reads Target (the reference's PageSize) lowers.
 	c, err := NewCorpusSession(Config{StdDir: writeTree(t, targetStdFiles(t))})
@@ -149,6 +152,7 @@ func TestTargetConstInCorpusUnit(t *testing.T) {
 }
 
 func TestNoTargetItemWithoutTargetInfo(t *testing.T) {
+	t.Parallel()
 	// A std whose prelude has no TargetInfo leaves KnownItems.Target NoItem
 	// (the inert case of types.KnownItems): no item is synthesized.
 	files := fakeStdFiles()

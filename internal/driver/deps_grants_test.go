@@ -118,6 +118,7 @@ func TestGrant_PathAndTransitive(t *testing.T) {
 }
 
 func TestGrant_URLPackage(t *testing.T) {
+	t.Parallel()
 	files := iniFiles()
 	files["pkg.mk"] = "const Package = pkg.Package(\n    name: \"ini\",\n    c_sources: [pkg.CSource(path: \"c/ini.c\", flags: [])],\n)\n"
 	files["c/ini.c"] = "int ini_c(void) { return 1; }\n"

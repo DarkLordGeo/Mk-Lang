@@ -355,6 +355,7 @@ var unRefs = map[string]unRef{
 var counts = []int{2, 4, 16, 64}
 
 func TestLaneWise(t *testing.T) {
+	t.Parallel()
 	v := newVWorld(t)
 	r := rand.New(rand.NewPCG(12, 34))
 	for _, l := range laneTypes {
@@ -707,6 +708,7 @@ func laneWiseShift(t *testing.T, v *vworld, l lt, n int, gen func() []uint64, r 
 // TestConversions checks Cast, Trunc, CastSat, Reinterpret, the
 // widening forms and NarrowSat on chosen lanes.
 func TestConversions(t *testing.T) {
+	t.Parallel()
 	v := newVWorld(t)
 	i8, i16, u8, u16, i32, f32, f64 := laneTypes[0], laneTypes[1], laneTypes[4], laneTypes[5], laneTypes[2], laneTypes[10], laneTypes[11]
 	conv := func(key string, from lt, n int, to lt, m int, a []uint64) []uint64 {
@@ -776,6 +778,7 @@ func TestConversions(t *testing.T) {
 // result, reading past the source (a larger source was a Go index panic in
 // Reinterpret) or converting across lane classes.
 func TestUnjudgedSizeClausePanics(t *testing.T) {
+	t.Parallel()
 	v := newVWorld(t)
 	i8, u8, u16, u32, u64, f32, f64 := laneTypes[0], laneTypes[4], laneTypes[5], laneTypes[6], laneTypes[7], laneTypes[10], laneTypes[11]
 	for _, c := range []struct {
@@ -830,6 +833,7 @@ func TestUnjudgedSizeClausePanics(t *testing.T) {
 }
 
 func TestReduceSumTreeOrder(t *testing.T) {
+	t.Parallel()
 	v := newVWorld(t)
 	f32 := laneTypes[10]
 	vt := v.vecT(f32, 4)
@@ -844,6 +848,7 @@ func TestReduceSumTreeOrder(t *testing.T) {
 }
 
 func TestMinMaxNaNAndZero(t *testing.T) {
+	t.Parallel()
 	v := newVWorld(t)
 	for _, l := range laneTypes[10:] {
 		vt := v.vecT(l, 4)
@@ -868,6 +873,7 @@ func TestMinMaxNaNAndZero(t *testing.T) {
 }
 
 func TestFmaF32OneRounding(t *testing.T) {
+	t.Parallel()
 	// a*b = 1 + 2^-11 + 2^-24 exactly, a tie between two f32 values; c =
 	// 2^-70 puts the exact sum above the tie, so one rounding gives
 	// 1 + 2^-11 + 2^-23, while rounding to f64 first loses c and the tie
@@ -901,6 +907,7 @@ func TestFmaF32OneRounding(t *testing.T) {
 }
 
 func TestPanicsBeforeWrite(t *testing.T) {
+	t.Parallel()
 	v := newVWorld(t)
 	i8 := laneTypes[0]
 	vt := v.vecT(i8, 4)
@@ -932,6 +939,7 @@ func TestPanicsBeforeWrite(t *testing.T) {
 }
 
 func TestCpuIsBaseline(t *testing.T) {
+	t.Parallel()
 	v := newVWorld(t)
 	_, cf := v.structType("std.simd", "CpuFeatures", v.array(2, types.U64))
 	r := v.run("std.simd.Cpu", nil, cf, nil, nil)
@@ -966,6 +974,7 @@ func TestCpuIsBaseline(t *testing.T) {
 // TestMmioRefused: every std.mmio intrinsic is refused with
 // RefuseVolatile (E0901, refused: volatile).
 func TestMmioRefused(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"Load", "Store", "Fence", "Reg:New", "Reg:Read", "Reg:Write"} {
 		v := newVWorld(t)
 		f := v.fn("std.mmio", name, types.Void)
@@ -986,6 +995,7 @@ func TestMmioRefused(t *testing.T) {
 // fixed is Target.vector_bits / (8 * SizeOf[T]()), 16 for u8 down to 2 for
 // f64, recorded as a read of vector_bits.
 func TestLanesIsVectorBitsOverSize(t *testing.T) {
+	t.Parallel()
 	v := newVWorld(t)
 	for _, tc := range []struct {
 		lane types.TypeID

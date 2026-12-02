@@ -67,7 +67,7 @@ func (g *gate) apidiffStep() {
 	}
 	listed := apidiffBreaking
 	var doc []byte
-	code := g.exec(s, spec{argv: []string{g.goExe, "run", "./cmd/mk", "apidiff", "--std", "--json", filepath.Join(old, "std"), "std"}}, func(l string) {
+	code := g.exec(s, spec{argv: g.mkArgv("apidiff", "--std", "--json", filepath.Join(old, "std"), "std")}, func(l string) {
 		if strings.HasPrefix(strings.TrimSpace(l), `{"changes"`) {
 			doc = []byte(l)
 			return

@@ -32,6 +32,7 @@ func checkShallow(t *testing.T, k *kit, cases []shallowCase) {
 
 // 18 types, with their verdicts under the structural predicate.
 func TestShallowBundle(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	p0 := k.tab.Param(0)
 	fn := k.tab.Fn(types.FnType{Result: types.Void})
@@ -65,6 +66,7 @@ func TestShallowBundle(t *testing.T) {
 // options, arrays, error unions, records, structs of shallow fields and types
 // with no reference at all are shallow.
 func TestShallowAdditions(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	ri := refI32(k)
 	k.structItem(k.main, "SS", 0, false, false, field("s", types.Str), field("r", ri))
@@ -104,6 +106,7 @@ func TestShallowAdditions(t *testing.T) {
 // carrier referent, a referent writable by type, an allocator, an opaque type
 // inline or as a referent.
 func TestShallowExclusions(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	p0 := k.tab.Param(0)
 	self := k.tab.SelfType()
@@ -180,6 +183,7 @@ func TestShallowExclusions(t *testing.T) {
 
 // A recursive type terminates, whatever its verdict.
 func TestShallowRecursive(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	node := k.items.AddItem(&types.Item{Module: k.main.ID, Name: k.in.Intern("Node"), Kind: types.KindStruct,
 		Key: types.ItemKey("main", "Node")})
@@ -197,6 +201,7 @@ func TestShallowRecursive(t *testing.T) {
 // walk, so it is never judged shallow, by value, inline or as a referent
 // (a conservative choice).
 func TestShallowUnreadDecl(t *testing.T) {
+	t.Parallel()
 	k := newKit(t)
 	u := k.items.AddItem(&types.Item{Module: k.main.ID, Name: k.in.Intern("U"), Kind: types.KindStruct,
 		Key: types.ItemKey("main", "U")})

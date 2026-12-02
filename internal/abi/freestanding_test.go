@@ -38,9 +38,13 @@ func isSysV(t types.Target) bool {
 // TestFreestandingSuite is the suite golden of x86_64-freestanding; it
 // must equal x86_64-linux's line for line (one SysV classification), which
 // TestFreestandingIsSysV checks without the golden.
-func TestFreestandingSuite(t *testing.T) { suiteGolden(t, types.X86_64Freestanding) }
+func TestFreestandingSuite(t *testing.T) {
+	t.Parallel()
+	suiteGolden(t, types.X86_64Freestanding)
+}
 
 func TestFreestandingIsSysV(t *testing.T) {
+	t.Parallel()
 	w := loadSuite(t)
 	for _, r := range w.rows {
 		free := printSig(w, types.X86_64Freestanding, r, lowerRow(w, types.X86_64Freestanding, r))

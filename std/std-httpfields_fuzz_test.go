@@ -536,6 +536,32 @@ var hfSrv struct {
 
 // hfAsk returns the driver's answer lines for in under mode, starting the
 // driver first; a driver that dies fails the test with its stderr.
+func hfExe(t testing.TB) string {
+	t.Helper()
+	return fuzzCachedExe(t, "HF", func(tb testing.TB) (string, string, string) {
+		dir, err := packageTempDir("mkhfz")
+		if err != nil {
+			tb.Fatal(err)
+		}
+		stdDir := copyStd(tb, dir, map[string]string{hfShimPath: hfShim})
+		if err := os.WriteFile(filepath.Join(dir, "main.mk"), []byte(hfServe), 0o644); err != nil {
+			tb.Fatal(err)
+		}
+		exe := filepath.Join(dir, "hfz")
+		if runtime.GOOS == "windows" {
+			exe += ".exe"
+		}
+		out, status := mkCmd(tb, dir, stdDir, "build", "--release", "-o", exe, "main.mk")
+		if status != 0 {
+			if strings.Contains(out, "no usable LLVM") {
+				return "", "needs the LLVM toolchain: " + out, ""
+			}
+			return "", "", fmt.Sprintf("mk build: exit %d\n%s", status, out)
+		}
+		return exe, "", ""
+	})
+}
+
 func hfAsk(t *testing.T, mode byte, in []byte) []string {
 	t.Helper()
 	hfSrv.Lock()
@@ -544,29 +570,7 @@ func hfAsk(t *testing.T, mode byte, in []byte) []string {
 		t.Fatal(hfSrv.failed)
 	}
 	if hfSrv.cmd == nil {
-		// Built outside t.TempDir, which ends with the test that made it,
-		// while the driver serves every later input; TestMain removes it.
-		dir, err := packageTempDir("mkhfz")
-		if err != nil {
-			t.Fatal(err)
-		}
-		stdDir := copyStd(t, dir, map[string]string{hfShimPath: hfShim})
-		if err := os.WriteFile(filepath.Join(dir, "main.mk"), []byte(hfServe), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		exe := filepath.Join(dir, "hfz")
-		if runtime.GOOS == "windows" {
-			exe += ".exe"
-		}
-		t.Setenv("MK_CACHE", filepath.Join(dir, "cache"))
-		out, status := mkCmd(t, dir, stdDir, "build", "--release", "-o", exe, "main.mk")
-		if status != 0 {
-			if strings.Contains(out, "no usable LLVM") {
-				t.Skipf("needs the LLVM toolchain: %s", out)
-			}
-			hfSrv.failed = fmt.Sprintf("mk build: exit %d\n%s", status, out)
-			t.Fatal(hfSrv.failed)
-		}
+		exe := hfExe(t)
 		cmd := exec.Command(exe)
 		stdin, err := cmd.StdinPipe()
 		if err != nil {
@@ -648,6 +652,7 @@ var hfBlocks = []string{
 
 func FuzzStdHttpFields_Hpack(f *testing.F) {
 	f.Cleanup(hfStop)
+	hfExe(f)
 	for k, s := range hfBlocks {
 		b := hfUnhex(s)
 		// Whole, under each table size and list limit; then cut in three.
@@ -678,6 +683,7 @@ func FuzzStdHttpFields_Hpack(f *testing.F) {
 
 func FuzzStdHttpFields_Huffman(f *testing.F) {
 	f.Cleanup(hfStop)
+	hfExe(f)
 	for _, s := range []string{"www.example.com", "no-cache", "custom-key", "custom-value", "302", "307", "Mon, 21 Oct 2013 20:13:21 GMT", "https://www.example.com", "gzip", "foo=ASDJKHQKBZXOQWEOPIUAXQWEOIU; max-age=3600; version=1", ""} {
 		f.Add(hfHuffEncodeRef([]byte(s)))
 	}
@@ -740,6 +746,7 @@ func FuzzStdHttpFields_Huffman(f *testing.F) {
 
 func FuzzStdHttpFields_Check(f *testing.F) {
 	f.Cleanup(hfStop)
+	hfExe(f)
 	f.Add([]byte("\x07\x03:methodGET\x07\x05:schemehttps\x06\x01:path/\x0a\x0b:authorityexample.com"))
 	f.Add([]byte("\x07\x03:status200\x0e\x02content-length42"))
 	f.Add([]byte("\x0a\x05connectionclose\x02\x08te\x08trailers"))
@@ -758,6 +765,7 @@ func FuzzStdHttpFields_Check(f *testing.F) {
 
 func FuzzStdHttpFields_Qpack(f *testing.F) {
 	f.Cleanup(hfStop)
+	hfExe(f)
 	// Appendix B vectors and edge-case sections.
 	f.Add(append([]byte{0x03, 0x00, 0x00, 0x10}, hfUnhex("0000 510b 2f69 6e64 6578 2e68 746d 6c")...))
 	f.Add(append([]byte{0x0b, 0x20, 0x20, 0x25}, hfUnhex("3fbd01 c00f 7777 772e 6578 616d 706c 652e 636f 6d c10c 2f73 616d 706c 652f 7061 7468 0381 10 11 84")...))

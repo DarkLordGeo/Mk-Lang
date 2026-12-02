@@ -30,6 +30,7 @@ func writeGateFiles(t *testing.T, root string, files map[string]string) {
 }
 
 func TestGateMkFuzzTargets(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeGateFiles(t, root, map[string]string{
 		"pkgs/parser/pkg.mk":                   "pkg.Package()\n",
@@ -74,10 +75,15 @@ func TestGateMkFuzzTargets(t *testing.T) {
 // pool sets it and -fuzzminimizetime for the targets of fuzzMinimizeTime,
 // each of which is a listed untrusted-input target.
 func TestGateFuzzArgv(t *testing.T) {
+	t.Parallel()
 	g := &gate{goExe: "go", fuzzTime: 5 * time.Minute}
-	plain := strings.Join(g.fuzzArgv(fuzzTarget{"./std", "FuzzStdUrl_Parse", false}, 0), " ")
-	if plain != "go test -run=^$ -fuzz=^FuzzStdUrl_Parse$ -fuzztime=5m0s -timeout=35m0s ./std" {
+	plain := strings.Join(g.fuzzArgv(fuzzTarget{"./internal/git", "FuzzPktLine", false}, 0), " ")
+	if plain != "go test -run=^$ -fuzz=^FuzzPktLine$ -fuzztime=5m0s -timeout=35m0s ./internal/git" {
 		t.Errorf("argv %s", plain)
+	}
+	stdDefault := strings.Join(g.fuzzArgv(fuzzTarget{"./std", "FuzzStdUrl_Parse", false}, 0), " ")
+	if stdDefault != "go test -run=^$ -fuzz=^FuzzStdUrl_Parse$ -fuzzminimizetime=100x -fuzztime=5m0s -timeout=35m0s ./std" {
+		t.Errorf("std argv %s", stdDefault)
 	}
 	capped := strings.Join(g.fuzzArgv(fuzzTarget{"./std", "FuzzStdHttpFields_Huffman", false}, 4), " ")
 	if capped != "go test -run=^$ -fuzz=^FuzzStdHttpFields_Huffman$ -parallel=4 -fuzzminimizetime=100x -fuzztime=5m0s -timeout=35m0s ./std" {
@@ -97,6 +103,7 @@ func TestGateFuzzArgv(t *testing.T) {
 }
 
 func TestGateApidiffBreakingList(t *testing.T) {
+	t.Parallel()
 	// The first release has no earlier std, so nothing is announced as
 	// breaking.
 	if apidiffBase == "" && len(apidiffBreaking) != 0 {
@@ -114,6 +121,7 @@ func TestGateApidiffBreakingList(t *testing.T) {
 }
 
 func TestGateApidiffVerdict(t *testing.T) {
+	t.Parallel()
 	listed := []string{"Method.Flows"}
 	doc := []byte(`{"changes":[{"severity":"breaking","key":"std.core.Method.Flows","what":"signature","old":"a","new":"b"},` +
 		`{"severity":"breaking","key":"std.fs.Open","what":"removed","old":"x","new":""},` +
@@ -136,10 +144,20 @@ func TestGateApidiffVerdict(t *testing.T) {
 // TestGateApidiffExtract: extractStd writes a revision's std/ from git
 // archive, in a scratch repository.
 func TestGateApidiffExtract(t *testing.T) {
+	t.Parallel()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("no git")
 	}
 	root := t.TempDir()
+	t.Cleanup(func() {
+		// git marks object files read-only; make them writable before TempDir removes them on Windows.
+		_ = filepath.Walk(root, func(p string, info os.FileInfo, err error) error {
+			if err == nil && !info.IsDir() {
+				_ = os.Chmod(p, 0o600)
+			}
+			return nil
+		})
+	})
 	writeGateFiles(t, root, map[string]string{"std/core/a.mk": "export A() {}\n", "std/pkg.mk": "x\n", "other.txt": "o"})
 	for _, a := range [][]string{{"init", "-q"}, {"add", "."}, {"-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "x"}, {"tag", "v0"}} {
 		cmd := exec.Command("git", a...)
@@ -164,6 +182,7 @@ func TestGateApidiffExtract(t *testing.T) {
 // TestGateMkFuzzTargetsOfTheTree pins the repository's Mk fuzz targets: none
 // (the conformance units that call testing.Fuzz are no targets).
 func TestGateMkFuzzTargetsOfTheTree(t *testing.T) {
+	t.Parallel()
 	got, err := mkFuzzTargets(filepath.Join("..", ".."), func(string) bool { return true })
 	if err != nil {
 		t.Fatal(err)

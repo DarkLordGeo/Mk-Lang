@@ -24,6 +24,7 @@ import (
 )
 
 func TestDebugLineTables(t *testing.T) {
+	t.Parallel()
 	for _, c := range emitCases {
 		for _, target := range []types.Target{types.X86_64Linux, types.X86_64Windows} {
 			for _, prof := range []types.Profile{types.Dev, types.Release} {
@@ -89,6 +90,7 @@ func checkDebugText(t *testing.T, ll string, target types.Target, prof types.Pro
 // reads its line table: main/t.mk rows at the statements' lines and
 // columns (Use's call at 2:8 and its add at 3:10).
 func TestDebugLineTablesDWARF(t *testing.T) {
+	t.Parallel()
 	var calls emitCase
 	for _, c := range emitCases {
 		if c.name == "calls" {
@@ -144,6 +146,7 @@ func TestDebugLineTablesDWARF(t *testing.T) {
 // once cold, then by 8 goroutines at once over the same unit and env under
 // GOMAXPROCS 1 and 8, gives the same bytes every time.
 func TestPackBytesDeterministic(t *testing.T) {
+	t.Parallel()
 	for _, c := range emitCases {
 		t.Run(c.name, func(t *testing.T) {
 			e := newTestEnv()

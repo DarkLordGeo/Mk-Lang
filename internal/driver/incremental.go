@@ -88,18 +88,53 @@ func (w *world) seedStore(st *cache.Store, id source.Hash) {
 	})
 }
 
+var (
+	exeBuildIDMu  sync.Mutex
+	exeBuildIDSet bool
+	exeBuildIDVal source.Hash
+)
+
+// processExeBuildID returns the compiler executable's BuildID, hashing
+// os.Executable() at most once per process.
+func processExeBuildID(st *cache.Store) (source.Hash, bool) {
+	exeBuildIDMu.Lock()
+	if exeBuildIDSet {
+		id := exeBuildIDVal
+		exeBuildIDMu.Unlock()
+		return id, !id.IsZero()
+	}
+	exeBuildIDMu.Unlock()
+	exe, err := os.Executable()
+	if err != nil {
+		return source.Hash{}, false
+	}
+	h, err := st.FileHash(exe)
+	if err != nil {
+		return source.Hash{}, false
+	}
+	id := iface.BuildIDFrom(h)
+	exeBuildIDMu.Lock()
+	exeBuildIDVal = id
+	exeBuildIDSet = true
+	exeBuildIDMu.Unlock()
+	return id, true
+}
+
 func (w *world) startBuildID(st *cache.Store) {
+	exeBuildIDMu.Lock()
+	if exeBuildIDSet {
+		w.store.id = exeBuildIDVal
+		exeBuildIDMu.Unlock()
+		return
+	}
+	exeBuildIDMu.Unlock()
 	done := make(chan struct{})
 	w.store.idDone = done
 	go func() {
 		defer close(done)
 		_ = source.Guard("build id", source.Span{}, func() {
-			exe, err := os.Executable()
-			if err != nil {
-				return
-			}
-			if h, err := st.FileHash(exe); err == nil {
-				w.store.id = iface.BuildIDFrom(h)
+			if id, ok := processExeBuildID(st); ok {
+				w.store.id = id
 			}
 		})
 	}()

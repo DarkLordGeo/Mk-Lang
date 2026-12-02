@@ -35,6 +35,7 @@ func lazyLL(t *testing.T) string {
 
 // TestLazyGolden: the object's text, emitted twice the same.
 func TestLazyGolden(t *testing.T) {
+	t.Parallel()
 	got := lazyLL(t)
 	if again := lazyLL(t); again != got {
 		t.Fatal("two emissions of the lazy object differ")
@@ -60,6 +61,7 @@ func TestLazyGolden(t *testing.T) {
 // walk from MkLazyResolve (a panic's backtrace, a fault) steps through it
 // to the caller; every name gets its thunk S and its slot __imp_S.
 func TestLazyUnwind(t *testing.T) {
+	t.Parallel()
 	obj := clangC(t, types.X86_64Windows, t.TempDir(), "lazy", lazyLL(t), "-O2")
 	unw := runTool(t, filepath.Join(needLLVM(t), "llvm-readobj"), "--unwind", obj)
 	i := strings.Index(unw, "StartAddress: "+symLazyStub)
@@ -104,6 +106,7 @@ func TestLazyUnwind(t *testing.T) {
 // TestLazyRefusals: a name that is not a C identifier, and any target but
 // x86_64-windows, are internal errors, never assembly.
 func TestLazyRefusals(t *testing.T) {
+	t.Parallel()
 	for _, n := range []string{"", "1x", "a.b", "a b", "?f@@YAXXZ"} {
 		if LazySymOK(n) {
 			t.Errorf("LazySymOK(%q)", n)

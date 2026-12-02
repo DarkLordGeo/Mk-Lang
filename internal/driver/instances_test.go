@@ -28,6 +28,7 @@ func instStd(t testing.TB) string {
 }
 
 func TestGenericEvaluationUsesInstance(t *testing.T) {
+	t.Parallel()
 	// A compile-time call of a generic evaluates mono's instance body
 	// (mono.Instantiate through program.Body), so nothing is skipped and no
 	// E0000 appears.
@@ -66,6 +67,7 @@ func TestGenericEvaluationUsesInstance(t *testing.T) {
 }
 
 func TestGenericEvaluationInPackage(t *testing.T) {
+	t.Parallel()
 	// The same in a package build: the const gets the instance's value.
 	dir := writeTree(t, map[string]string{"a.mk": "const N: int = Box[int].Of(2)\n\nexport Main(sys: &System) {\n}\n"})
 	s, err := NewSession(Config{Root: dir, StdDir: instStd(t)})
@@ -85,6 +87,7 @@ func TestGenericEvaluationInPackage(t *testing.T) {
 // std.core.Mutex:New", nothing skipped. Each unit's E0605 is stage 7's, so
 // it appears exactly when Through reaches flow.
 func TestMutexGlobalUnits(t *testing.T) {
+	t.Parallel()
 	c, err := NewCorpusSession(Config{})
 	if err != nil {
 		t.Fatal(err)

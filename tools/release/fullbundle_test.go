@@ -33,6 +33,7 @@ import (
 // names a directory the archive is copied into, for the clean-machine
 // check (tools/release/cleancheck.ps1).
 func TestBuildRealBundle(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("SKIP: -short (builds mk and two archives of about 90 MB)")
 	}

@@ -45,6 +45,7 @@ func appManifest(field, dep string) string {
 const testDepUse = "import h.src\n\nexport A(): int {\n    return 2\n}\n\ntest \"uses h\" {\n    Assert(src.H() == 1)\n}\n"
 
 func TestTestDeps_ResolvedForTestBlocks(t *testing.T) {
+	t.Parallel()
 	r := depCheck(t, testDepApp(t, false, testDepUse), Config{})
 	clean(t, r)
 	if !slices.ContainsFunc(r.Trace.ModulesResolved, func(m string) bool { return strings.HasPrefix(m, "h_") }) {
@@ -53,6 +54,7 @@ func TestTestDeps_ResolvedForTestBlocks(t *testing.T) {
 }
 
 func TestE0217_TestDepOutsideTest(t *testing.T) {
+	t.Parallel()
 	src := "import h.src\n\nexport A(): int {\n    return src.H()\n}\n\nexport G(x: src.T): int {\n    return x.v\n}\n\ntest \"uses h\" {\n    Assert(src.H() == 1)\n}\n"
 	r := depCheck(t, testDepApp(t, false, src), Config{})
 	got := lines(r)
@@ -71,6 +73,7 @@ func TestE0217_TestDepOutsideTest(t *testing.T) {
 // Moving h between deps and test_deps flips E0217 on an unchanged a.mk:
 // warm must equal cold at each step.
 func TestTestDeps_WarmMatchesColdAcrossMove(t *testing.T) {
+	t.Parallel()
 	src := "import h.src\n\nexport A(): int {\n    return src.H()\n}\n"
 	ws := writeTree(t, map[string]string{
 		"h/pkg.mk":   depManifest("h"),
@@ -94,6 +97,7 @@ func TestTestDeps_WarmMatchesColdAcrossMove(t *testing.T) {
 
 // A test-only package's links are mk test's alone.
 func TestTestDeps_LinkedOnlyForTest(t *testing.T) {
+	t.Parallel()
 	ws := writeTree(t, map[string]string{
 		"h/pkg.mk": "const Package = pkg.Package(\n    name: \"h\",\n" +
 			"    links: [pkg.Link(name: \"hlib\", kind: \"dynamic\", path: \"\", target: \"x86_64-windows\")],\n)\n",
@@ -127,6 +131,7 @@ func TestTestDeps_LinkedOnlyForTest(t *testing.T) {
 // The perimeter lists what a test-only package asks for in every command
 // (mk query perimeter is no test session), though only mk test links it.
 func TestTestDeps_PerimeterShowsTestOnlyAsks(t *testing.T) {
+	t.Parallel()
 	ws := writeTree(t, map[string]string{
 		"h/pkg.mk": "const Package = pkg.Package(\n    name: \"h\",\n" +
 			"    links: [pkg.Link(name: \"hlib\", kind: \"dynamic\", path: \"\", target: \"x86_64-windows\")],\n)\n",
@@ -152,6 +157,7 @@ func TestTestDeps_PerimeterShowsTestOnlyAsks(t *testing.T) {
 // outside a test block is E0217 in the dependency, and mk vendor copies
 // the test dependency.
 func TestTestDeps_DependencyOwnTestDeps(t *testing.T) {
+	t.Parallel()
 	p := func(body string) map[string]string {
 		return map[string]string{
 			"h/pkg.mk":   depManifest("h"),

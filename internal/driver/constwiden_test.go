@@ -206,7 +206,7 @@ func TestImportedConstMatchesLocal(t *testing.T) {
 	dir := writeTree(t, widenPackage())
 	for _, prof := range []types.Profile{types.Dev, types.Release} {
 		t.Run(prof.String(), func(t *testing.T) {
-			s, err := NewSession(Config{Root: dir, Tools: tools, CacheDir: t.TempDir(), Profile: prof})
+			s, err := NewSession(Config{Root: dir, Tools: tools, Profile: prof})
 			if err != nil {
 				t.Fatal(err)
 			}

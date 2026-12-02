@@ -71,6 +71,7 @@ var declLine = regexp.MustCompile(`^(?:export )?(?:([A-Z]\w*)(?:\[[^\]]*\])?\.)?
 // (WriterTable, ReaderTable, FmtArg.f) are not visible to a text scan;
 // FmtRun's call of FmtArg.f is outside the layering rule as written.
 func TestLayerZeroTextScan(t *testing.T) {
+	t.Parallel()
 	files := mkFiles(t, "core")
 	freeAt := map[string][]int{}   // free function name -> layers declaring it
 	methodAt := map[string][]int{} // method name -> layers declaring it
@@ -142,6 +143,7 @@ const unsafeCeiling = 23
 // per-file table. It passes at 3 per KLOC or below; above, it fails when
 // the count exceeds unsafeCeiling.
 func TestUnsafeBudget(t *testing.T) {
+	t.Parallel()
 	exempt := func(p string) bool {
 		// simd, free, mmio and libc are the boundary the language puts
 		// behind unsafe (a cpu call, the hardware, the C ABI), as rt and

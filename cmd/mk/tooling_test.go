@@ -20,6 +20,7 @@ import (
 // writing; a file that does not parse is reported and left alone; mk fmt
 // rewrites; a second --check is clean apart from the syntax error.
 func TestFmtCommand(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	ugly := "A( ) {\n\tx:=1+2\n}\n"
 	bad := "A( {\n"
@@ -57,6 +58,7 @@ func TestFmtCommand(t *testing.T) {
 // TestTestSimAndPropFlags: --sim takes an unsigned decimal (else usage, exit
 // 2); --prop runs the property tester.
 func TestTestSimAndPropFlags(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	f := filepath.Join(dir, "t.mk")
 	if err := os.WriteFile(f, []byte("test \"x\" {\n    Assert(true)\n}\n"), 0o644); err != nil {
@@ -74,6 +76,7 @@ func TestTestSimAndPropFlags(t *testing.T) {
 // TestExplainCommand: a code answers in text and JSON; an unknown code or
 // none is a usage error.
 func TestExplainCommand(t *testing.T) {
+	t.Parallel()
 	st, out, _ := mk("explain", "E0501")
 	if st != 0 || !strings.HasPrefix(out, "E0501 exclusive-conflict (flow)\n") || !strings.Contains(out, "rejected (") {
 		t.Fatalf("status %d out %q", st, out)
@@ -91,6 +94,7 @@ func TestExplainCommand(t *testing.T) {
 // TestFixCommand: mk fix prints the chain and the files it wrote, exits 1
 // with the compiles fix left on stderr.
 func TestFixCommand(t *testing.T) {
+	t.Parallel()
 	src, err := os.ReadFile(filepath.Join("..", "..", "internal", "driver", "testdata", "fix", "habits.mk"))
 	if err != nil {
 		t.Fatal(err)
@@ -112,6 +116,7 @@ func TestFixCommand(t *testing.T) {
 // the chain and the final report (itself the mk check --json object,
 // version first), with no text line before or after it.
 func TestFixCommandJSON(t *testing.T) {
+	t.Parallel()
 	src, err := os.ReadFile(filepath.Join("..", "..", "internal", "driver", "testdata", "fix", "habits.mk"))
 	if err != nil {
 		t.Fatal(err)
@@ -158,6 +163,7 @@ func TestFixCommandJSON(t *testing.T) {
 // TestAPIDiffCommand: two roots give one line per change and exit 1 on a
 // breaking one; one root is a usage error.
 func TestAPIDiffCommand(t *testing.T) {
+	t.Parallel()
 	a, b := t.TempDir(), t.TempDir()
 	os.WriteFile(filepath.Join(a, "p.mk"), []byte("export F(a: int): int {\n    return a\n}\n"), 0o644)
 	os.WriteFile(filepath.Join(b, "p.mk"), []byte("export F(a: i64): i64 {\n    return a\n}\n"), 0o644)
@@ -175,6 +181,7 @@ func TestAPIDiffCommand(t *testing.T) {
 
 // TestQueryCommand: an answer exits 0, an unknown name 1, an unknown query 2.
 func TestQueryCommand(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	f := filepath.Join(dir, "q.mk")
 	os.WriteFile(f, []byte("export struct P {\n    export x: int\n}\n"), 0o644)
@@ -193,6 +200,7 @@ func TestQueryCommand(t *testing.T) {
 // order; the hidden --no-bounds-checks and --no-overflow-checks set the two
 // TestHooks fields and are left out of -h.
 func TestBuildBenchFlags(t *testing.T) {
+	t.Parallel()
 	var nf nativeFlags
 	var errb strings.Builder
 	fs := newNativeFlagSet("build", &errb, &nf)
@@ -229,6 +237,7 @@ func TestBuildBenchFlags(t *testing.T) {
 // TestBuildEmitLLFlag: the hidden --emit-ll <dir> sets TestHooks.LLDir, is
 // left out of -h, and is mk build's only.
 func TestBuildEmitLLFlag(t *testing.T) {
+	t.Parallel()
 	var nf nativeFlags
 	var errb strings.Builder
 	fs := newNativeFlagSet("build", &errb, &nf)

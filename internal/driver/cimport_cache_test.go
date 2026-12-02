@@ -28,7 +28,7 @@ import (
 // translation was a cache hit and the DepMagic its view binds.
 func checkHit(t *testing.T, dir, cache string) (bool, string) {
 	t.Helper()
-	s, err := NewSession(Config{Root: dir, Tools: needTools(t), CacheDir: cache})
+	s, err := NewSession(Config{Root: dir, Tools: needTools(t), CacheDir: cache, LazyStd: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,6 +46,7 @@ func checkHit(t *testing.T, dir, cache string) (bool, string) {
 // check translates and the second hits; restored, the old content hits
 // at once (a key keeps one candidate per content).
 func TestCImport_EditedHeaderHits(t *testing.T) {
+	t.Parallel()
 	files := cBin("edh", "#define DEP_MAGIC 1\nint k_fn(void);\n", "", cMain("", "", "{c}", "c: k.DepMagic"))
 	dir := writeTree(t, files)
 	cache := t.TempDir()
@@ -194,6 +195,7 @@ func TestCObj_LinksWhenCacheWriteFails(t *testing.T) {
 // the path, joined or separate, a relative one under the compile's working
 // directory, beside plain flags; any other flag is not modelled.
 func TestCObj_SearchDirsFlags(t *testing.T) {
+	t.Parallel()
 	abs := func(p string) string {
 		if runtime.GOOS == "windows" {
 			return filepath.Join(`C:\`, filepath.FromSlash(p))

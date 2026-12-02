@@ -70,6 +70,7 @@ func cryptoRowSource(t *testing.T, dir, lang string, r cryptoBenchRow) string {
 // written where the reader of the table finds it),
 // and every language is a column or a labelled skip.
 func TestSTDCRYPTO_BenchRowsStateWorkPerColumn(t *testing.T) {
+	t.Parallel()
 	ents, err := os.ReadDir(cryptoBenchDir)
 	if err != nil {
 		t.Fatal(err)
@@ -151,6 +152,7 @@ func cryptoX25519Chain(t *testing.T, n int, seed uint64, both bool) string {
 // shared-secret chain alone), so a column that skipped a ladder fails
 // tools/bench verify; and the Mk and Zig sources call the two ladders.
 func TestSTDCRYPTO_X25519RowTwoLaddersPerStep(t *testing.T) {
+	t.Parallel()
 	r := cryptoLoadRow(t, "x25519")
 	check := func(args []string, want string) {
 		n, err1 := strconv.Atoi(args[0])
@@ -192,6 +194,7 @@ func TestSTDCRYPTO_X25519RowTwoLaddersPerStep(t *testing.T) {
 // Mk and Go verify, and the row labels what Zig still does more (it
 // decodes R and refuses small-order A and R).
 func TestSTDCRYPTO_VerifyRowZigCofactorless(t *testing.T) {
+	t.Parallel()
 	r := cryptoLoadRow(t, "ed25519-verify")
 	zig := cryptoRowSource(t, "ed25519-verify", "zig", r)
 	if !strings.Contains(zig, "sig.verifyStrict(") || strings.Contains(zig, "sig.verify(") {
@@ -209,6 +212,7 @@ func TestSTDCRYPTO_VerifyRowZigCofactorless(t *testing.T) {
 // row has a Zig column through it (no "no standard facility" skip), and
 // the row labels that it computes an ordering.
 func TestSTDCRYPTO_EqualRowZig(t *testing.T) {
+	t.Parallel()
 	r := cryptoLoadRow(t, "equal")
 	if _, ok := r.Skip["zig"]; ok {
 		t.Error("Zig is skipped, but timing_safe.compare is its standard facility")
@@ -230,6 +234,7 @@ func TestSTDCRYPTO_EqualRowZig(t *testing.T) {
 // the bytes drawn, n * size, so every column agrees whatever the random
 // bytes are; Mk calls crypto.Random, Go crypto/rand.Read, Zig Io.random.
 func TestSTDCRYPTO_RandomRow(t *testing.T) {
+	t.Parallel()
 	r := cryptoLoadRow(t, "random")
 	got := map[string]bool{}
 	for _, v := range r.Variants {

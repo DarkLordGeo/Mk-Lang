@@ -236,7 +236,10 @@ func m5rdCheck(in string, ps []m5rdPiece) error {
 // TestSTDIO_ConcurrentStdinReaders: 8 reader tasks over 1 MiB of input
 // (16 refills of the 64 KiB stdin buffer), pieces of at most 7, 64 and 200
 // bytes, at 1, 8 and 16 carriers.
-func TestSTDIO_ConcurrentStdinReaders(t *testing.T) { ioConcurrentStdinReaders(t, hostIo) }
+func TestSTDIO_ConcurrentStdinReaders(t *testing.T) {
+	t.Parallel()
+	ioConcurrentStdinReaders(t, hostIo)
+}
 
 func ioConcurrentStdinReaders(t *testing.T, h ioHost) {
 	exe := h.build(t, map[string]string{"core/io_zrd.mk": m5rdCore, "proc/zrd.mk": m5rdProc}, m5rdProgram)

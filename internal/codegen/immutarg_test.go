@@ -19,6 +19,7 @@ import (
 )
 
 func TestImmutIndirectParams(t *testing.T) {
+	t.Parallel()
 	e := newTestEnv()
 	big := e.structT("Big2", e.tt.Ref(types.Int), types.Int, types.Int, types.Int)
 	cell := e.structT("Cell2", types.Int)
@@ -84,6 +85,7 @@ func TestImmutIndirectParams(t *testing.T) {
 // write through a slice parameter's data pointer (an index) is not a write
 // of the parameter.
 func TestImmutParamWrittenIsICE(t *testing.T) {
+	t.Parallel()
 	e := newTestEnv()
 	big := e.structT("Big3", types.Int, types.Int, types.Int, types.Int)
 	f := e.body(e.fn("Writes", []types.TypeID{big}, types.Void, 0))

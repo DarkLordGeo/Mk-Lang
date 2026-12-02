@@ -86,6 +86,7 @@ PureReads(a: &C, b: &C, xs: []int): bool {
 // bound check and the RvSlice read two different values of i). The
 // evaluator halves (evalhalves_test.go) run the same shapes.
 func TestR13_PlaceReadSlots(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, r13Src)
 	wantIn(t, l.print("Field"), "_2 = copy _1.0", "_3 = mut _1", "call m.Bump(move _3)", "Add(copy _2, copy _4)")
 	wantIn(t, l.print("FieldArg"), "_2 = copy _1.0", "_3 = mut _1", "call m.Pair(copy _2, copy _4)")
@@ -114,6 +115,7 @@ func TestR13_PlaceReadSlots(t *testing.T) {
 // test is emitted against it (0 <= u for every uint, len <= len), so xs[..]
 // has no check and xs[..b], xs[a..] test one comparison each.
 func TestSliceOmittedBounds(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `Whole(xs: []int): []int from xs {
 	return xs[..]
 }
@@ -148,6 +150,7 @@ Both(xs: []int, a: int, b: int): []int from xs {
 // before the arguments run (h.f(Reset(mut h)) calls the f read first), and
 // a const fn parameter stays CallValue on its own local (mono resolves it).
 func TestR13_CalleeValueFirst(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `struct H {
 	f: fn(int): int
 }
@@ -180,6 +183,7 @@ Apply(const k: fn(int): int): int {
 // not inert (only a borrow of a place other than x is), so Look(n, &n)
 // reads n into a slot first and Look(n, &m) passes n directly.
 func TestR13_BorrowOfSameLocal(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `Look(n: int, p: &int): int {
 	return n + *p
 }
@@ -204,6 +208,7 @@ OtherShared(): int {
 // an inert b keeps a direct. The evaluator half is R13RangeLo in
 // evalhalves_test.go (11; 0 without the slot).
 func TestR13_RangeLoBeforeHi(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `Next(n: mut int): int {
 	*n += 1
 	return *n

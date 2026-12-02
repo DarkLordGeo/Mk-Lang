@@ -18,6 +18,7 @@ import (
 )
 
 func TestScanStdImports(t *testing.T) {
+	t.Parallel()
 	src := `// import std.fake_comment
 /* nested /* import std.fake_nested */ still comment import std.fake2 */
 import std.json
@@ -35,6 +36,7 @@ export F(): str {
 }
 
 func TestLazyStdPrunesUnimported(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	mainPath := filepath.Join(dir, "main.mk")
 	src := "import std.hash\n\nexport Main(sys: &System): int {\n    _ = hash.Sha256(b\"hi\")\n    return 0\n}\n"
@@ -42,7 +44,7 @@ func TestLazyStdPrunesUnimported(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	s, err := NewSession(Config{Root: mainPath, CacheDir: t.TempDir(), LazyStd: true})
+	s, err := NewSession(Config{Root: mainPath, LazyStd: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,6 +78,7 @@ func TestLazyStdPrunesUnimported(t *testing.T) {
 }
 
 func TestScanStdSourcePercent(t *testing.T) {
+	t.Parallel()
 	noRem := `// 50% faster with +% -% *%
 /* comment % */
 export F(x: u64): u64 {
@@ -101,13 +104,14 @@ export F(x: u64): u64 {
 }
 
 func TestLazyStdWrappingSkipsMath(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	mainPath := filepath.Join(dir, "main.mk")
 	src := "export Main(sys: &System): int {\n    var x: u64 = 7\n    x = (x +% 3) *% 5 -% 1\n    return 0\n}\n"
 	if err := os.WriteFile(mainPath, []byte(src), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	s, err := NewSession(Config{Root: mainPath, CacheDir: t.TempDir(), LazyStd: true})
+	s, err := NewSession(Config{Root: mainPath, LazyStd: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,7 +131,7 @@ func TestLazyStdWrappingSkipsMath(t *testing.T) {
 	if err := os.WriteFile(remPath, []byte(remSrc), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	s2, err := NewSession(Config{Root: remPath, CacheDir: t.TempDir(), LazyStd: true})
+	s2, err := NewSession(Config{Root: remPath, LazyStd: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,6 +151,7 @@ func TestLazyStdWrappingSkipsMath(t *testing.T) {
 }
 
 func TestScanStdImports_SpacedAndEscapedMultiline(t *testing.T) {
+	t.Parallel()
 	src := "const S = \"\"\"\n    quote: \\\"\"\"\n    \"\"\"\nimport std . fs\nimport t = std.time.\n    tzdata\n"
 	got := scanStdImports([]byte(src))
 	if !slices.Equal(got, []string{"std.fs", "std.time.tzdata"}) {

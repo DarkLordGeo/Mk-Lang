@@ -126,6 +126,7 @@ func (w *world) constMax(mod, name string, max types.ItemID, t types.TypeID, a, 
 // those arguments; each is entered as its own body (ReadBody of lib.Max with
 // the instance's hash), at either stage, because lib is a lower module.
 func TestGenericMaxConst(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	max := w.maxGeneric()
 	a := w.constMax("main", "A", max, types.Int, 3, 7)
@@ -217,6 +218,7 @@ func (w *world) sumFields() types.ItemID {
 // TestFieldsLoopUnrolled: the instance of a fields loop runs as mono
 // unrolls it, field names included: 6·100 + 6.
 func TestFieldsLoopUnrolled(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	f := w.sumFields()
 	r := w.call(w.evaluator(0), f, 0)
@@ -259,6 +261,7 @@ func (w *world) constArgs() types.ItemID {
 // TestConstArgsInInstance: a const generic argument reaches the instance
 // as an array length, an RvConstArg value and a SizeOf of the type argument.
 func TestConstArgsInInstance(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	k := w.constArgs()
 	r := w.evaluator(0).Eval(constReq(w, k, types.StageSignatures))
@@ -298,6 +301,7 @@ func (w *world) mutexNew(arg types.TypeID) (types.TypeID, types.ItemID) {
 // raw.Atomic[u32].New, and gives a 16-byte zero value (a 4-byte lock word,
 // padding, and the none of the niche ?&i32) with no reloc.
 func TestMutexNewAtCompileTime(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	opt := w.tab.Optional(w.tab.Ref(types.I32))
 	mt, mNew := w.mutexNew(opt)
@@ -339,6 +343,7 @@ func TestMutexNewAtCompileTime(t *testing.T) {
 // same-module type stops at StageSignatures, through a method of a generic
 // type as through a function, and runs at StageBodies.
 func TestSameModuleTypeArgStops(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	loc, lt := w.structType("main", "Local", types.Int)
 	mt, mNew := w.mutexNew(lt)
@@ -370,6 +375,7 @@ func TestSameModuleTypeArgStops(t *testing.T) {
 // *mir.Body, as the driver must serve it) is compiled once per Evaluator; the
 // second evaluation's steps and value are the first's.
 func TestInstanceCompiledOncePerBody(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	max := w.maxGeneric()
 	a := w.constMax("main", "A", max, types.Int, 3, 7)

@@ -56,6 +56,7 @@ func packageTempDir(prefix string) (string, error) {
 }
 
 func TestPackageTempDirsAreRemoved(t *testing.T) {
+	t.Parallel()
 	var r tempRegistry
 	var made []string
 	for _, p := range []string{"mksd7a", "mksd7b"} {
@@ -83,6 +84,7 @@ func TestPackageTempDirsAreRemoved(t *testing.T) {
 // tests is either packageTempDir's, removed by TestMain, or followed by a
 // Cleanup or deferred RemoveAll within a few lines.
 func TestNoUnownedTempDirs(t *testing.T) {
+	t.Parallel()
 	files, err := filepath.Glob("*_test.go")
 	if err != nil {
 		t.Fatal(err)

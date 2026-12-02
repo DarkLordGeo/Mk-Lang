@@ -35,6 +35,7 @@ func TestQueryStdWithoutPackage(t *testing.T) {
 // stderr and a closing note; another query still says the package does not
 // check far enough.
 func TestQueryStdInBrokenPackage(t *testing.T) {
+	t.Parallel()
 	f := filepath.Join(writeFiles(t, map[string]string{"main.mk": "export Main(sys: &System) {\n    x := (\n}\n"}), "main.mk")
 	st, out, errOut := mk("query", "find", "append", "--root", f)
 	if st != 0 || !strings.Contains(out, "List.Push  func  std.core") || !strings.Contains(out, "(the package does not parse: these are std's names alone; run mk check)") || !strings.Contains(errOut, "E0101") {

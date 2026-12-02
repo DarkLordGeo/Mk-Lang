@@ -28,6 +28,7 @@ import (
 // loop-carried chain (as the release disassembly shows); written last,
 // four are.
 func TestSTDHASHMOD_CrcCarriedTermsLast(t *testing.T) {
+	t.Parallel()
 	b, err := os.ReadFile(filepath.Join("hash", "crc32.mk"))
 	if err != nil {
 		t.Fatal(err)
@@ -275,6 +276,7 @@ export Main(sys: &System): WriteError|OutOfMemory!void {
 // checksums; the stream row's quick checksum equals hash-crc32's, since
 // both print the CRCs of the same bytes.
 func TestSTDHASHMOD_ShortAndStreamRows(t *testing.T) {
+	t.Parallel()
 	type row struct {
 		Name     string            `json:"name"`
 		Args     []string          `json:"args"`

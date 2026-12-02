@@ -22,6 +22,7 @@ import (
 )
 
 func TestFuzzDirName(t *testing.T) {
+	t.Parallel()
 	for in, want := range map[string]string{
 		"parse bytes":   "parse bytes",
 		`a/b\c:d*e?"f"`: `a_b_c_d_e__f_`,
@@ -41,6 +42,7 @@ var fuzzSavedRe = regexp.MustCompile(`^fuzz: (1 failing run|([02-9]|\d\d+) faili
 
 // TestFuzzCounted: the fuzz log's nouns agree with their counts.
 func TestFuzzCounted(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		got, want string
 	}{{counted(1, "call"), "1 call"}, {counted(uint64(0), "call"), "0 calls"}, {counted(uint64(18), "call"), "18 calls"},
@@ -52,6 +54,7 @@ func TestFuzzCounted(t *testing.T) {
 }
 
 func TestFuzzDictionary(t *testing.T) {
+	t.Parallel()
 	got := fuzzDictionary(`Parse(b: []u8) {
     if b[0] == 77 && b[1] == b'K' && b.Len() > 0x1234 && x == 0x01020304 {
         Panic("MK\x21\n")
@@ -74,6 +77,7 @@ func TestFuzzDictionary(t *testing.T) {
 }
 
 func TestBenchMedianCI(t *testing.T) {
+	t.Parallel()
 	if _, _, _, ok := medianCI([]float64{1, 2, 3, 4, 5}); ok {
 		t.Error("an interval from 5 values; the binomial interval needs 6")
 	}
@@ -191,6 +195,9 @@ test "plain" {
 // panicking file fails the test with its name in the output. Without the
 // corpus hook the target is never called, so every test passes.
 func TestMkTestFuzzCorpus(t *testing.T) {
+	if !linuxRun() {
+		t.Parallel()
+	}
 	root := testPkg(t, map[string]string{"main.mk": fuzzSource})
 	writeFiles(t, root, map[string]string{
 		"testdata/fuzz/bad target/a-good":       "good",
@@ -228,6 +235,9 @@ func TestMkTestFuzzCorpus(t *testing.T) {
 // panicking input, saves it with its report into the corpus, and fails;
 // plain mk test then fails on the saved input.
 func TestMkTestFuzzLoopSavesPanic(t *testing.T) {
+	if !linuxRun() {
+		t.Parallel()
+	}
 	root := testPkg(t, map[string]string{"main.mk": fuzzSource})
 	rep := mkTest(t, Config{Root: root}, TestOptions{Fuzz: "two", FuzzTime: 30 * time.Second})
 	if len(rep.Tests) != 1 || rep.Tests[0].Result != "fail" || !fuzzSavedRe.MatchString(rep.Tests[0].Detail) {
@@ -257,6 +267,9 @@ func TestMkTestFuzzLoopSavesPanic(t *testing.T) {
 // fuzz time ends without a finding passes; a test that never calls
 // testing.Fuzz is refused.
 func TestMkTestFuzzLoopHangAndLimits(t *testing.T) {
+	if !linuxRun() {
+		t.Parallel()
+	}
 	root := testPkg(t, map[string]string{"main.mk": fuzzSource})
 	rep := mkTest(t, Config{Root: root}, TestOptions{Fuzz: "spin", FuzzTime: 20 * time.Second, FuzzHang: time.Second})
 	if len(rep.Tests) != 1 || rep.Tests[0].Result != "fail" || !strings.Contains(rep.Tests[0].Output, "hang (no call finished in 1s)") {
@@ -305,6 +318,9 @@ test "magic" {
 // minutes, by the loop the package's live counters guide (Guided). An
 // unguided loop finds nothing in that time.
 func TestFuzzPlantedMagic(t *testing.T) {
+	if !linuxRun() {
+		t.Parallel()
+	}
 	root := testPkg(t, map[string]string{"main.mk": plantedMagic})
 	start := time.Now()
 	rep := mkTest(t, Config{Root: root, TestTimeout: 10 * time.Minute}, TestOptions{Fuzz: "magic", FuzzTime: 5 * time.Minute})
@@ -336,6 +352,9 @@ func TestFuzzPlantedMagic(t *testing.T) {
 // TestBenchRunsBenchmarksOnly: mk bench selects the tests whose block
 // calls testing.Bench, runs their repetitions and fills the statistics.
 func TestBenchRunsBenchmarksOnly(t *testing.T) {
+	if !linuxRun() {
+		t.Parallel()
+	}
 	root := testPkg(t, map[string]string{"main.mk": fuzzSource})
 	rep := mkTest(t, Config{Root: root}, TestOptions{Bench: true, BenchLimit: 3 * time.Second})
 	if len(rep.Tests) != 1 || rep.Tests[0].Name != "count" || rep.Tests[0].Result != "pass" {
@@ -353,6 +372,7 @@ func TestBenchRunsBenchmarksOnly(t *testing.T) {
 }
 
 func TestBlockText(t *testing.T) {
+	t.Parallel()
 	src := "test \"a { b\" {\n    x := \"}\" // }\n    if y { z }\n}\nAfter() {}"
 	if got, want := blockText(src), src[:strings.Index(src, "\nAfter")]; got != want {
 		t.Errorf("blockText = %q, want %q", got, want)
@@ -365,6 +385,9 @@ func TestBlockText(t *testing.T) {
 // on while its count is unmoved), not killed 5 s after the deadline as a
 // normal stop that lets the run pass.
 func TestMkTestFuzzLateHang(t *testing.T) {
+	if !linuxRun() {
+		t.Parallel()
+	}
 	root := testPkg(t, map[string]string{"main.mk": fuzzSource})
 	rep := mkTest(t, Config{Root: root}, TestOptions{Fuzz: "spin", FuzzTime: time.Second, FuzzHang: 7 * time.Second})
 	if len(rep.Tests) != 1 || rep.Tests[0].Result != "fail" || !strings.Contains(rep.Tests[0].Output, "hang (no call finished in 7s)") {
@@ -379,6 +402,9 @@ func TestMkTestFuzzLateHang(t *testing.T) {
 // requiring a loop body (matching XOR-obfuscated bytes so fuzzDictionary cannot
 // guess the constant) to iterate 8 times before panicking.
 func TestFuzzHitCountLoopDepth(t *testing.T) {
+	if !linuxRun() {
+		t.Parallel()
+	}
 	const src = `import std.testing
 
 LoopDepth(b: []u8) {
@@ -418,6 +444,9 @@ test "loop_depth" {
 // Redqueen/splice mutation solve runtime-computed 4-byte and 8-byte comparisons
 // whose values do not appear literally in the fuzz dictionary.
 func TestFuzzCoverCmpMagic4And8(t *testing.T) {
+	if !linuxRun() {
+		t.Parallel()
+	}
 	const src = `import std.testing
 
 ReadU32LE(b: []u8, at: int): u32 {
@@ -540,6 +569,9 @@ test "no target" (sys: &System) {
 // target. The failure it guards against: a FuzzSys whose plain run or
 // loop does not call f, or calls it on other bytes, still passing.
 func TestMkTestFuzzSys(t *testing.T) {
+	if !linuxRun() {
+		t.Parallel()
+	}
 	root := testPkg(t, map[string]string{"main.mk": fuzzSysSource})
 	writeFiles(t, root, map[string]string{
 		"testdata/fuzz/echo/a": "abc",

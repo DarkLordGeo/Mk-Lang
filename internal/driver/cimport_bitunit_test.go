@@ -120,7 +120,7 @@ func TestCImport_BitfieldUnitLinux(t *testing.T) {
 	files["src/a.mk"] = "import c.u\n\nexport F(p: mut u.P, b: mut u.B, r: mut u.R, g: mut u.G) {\n    p.SetWide(p.Wide() + 1)\n" +
 		"    b.SetTop(b.Top() - 1)\n    r.SetB(r.B())\n    g.SetA(g.A())\n}\n"
 	dir := writeTree(t, files)
-	cfg := Config{Root: dir, Target: types.X86_64Linux, Tools: tools, CacheDir: t.TempDir()}
+	cfg := Config{Root: dir, Target: types.X86_64Linux, Tools: tools}
 	cfg.TestHooks.CImportWhole = true
 	s, err := NewSession(cfg)
 	if err != nil {

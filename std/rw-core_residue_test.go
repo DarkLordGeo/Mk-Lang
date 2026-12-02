@@ -408,6 +408,7 @@ func TestStdNoProcessResidue(t *testing.T) {
 // TestStdNoProcessResidue_Rules pins the rules: each positive is reported
 // and each negative is not, and the walk reaches a top-level Mk file.
 func TestStdNoProcessResidue_Rules(t *testing.T) {
+	t.Parallel()
 	rules := loadResidueRules()
 	text := []struct {
 		s    string

@@ -15,6 +15,7 @@ import (
 )
 
 func TestZeroValidIdentity(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, true)
 	if raw := w.add("std.raw", opt{std: true}, rawAtomicDecls); len(raw.diags()) > 0 {
 		t.Fatalf("std.raw:\n%s", dump(w, raw.diags()))

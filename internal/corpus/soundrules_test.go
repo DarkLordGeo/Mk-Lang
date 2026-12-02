@@ -153,6 +153,7 @@ var rulesRejected = []struct {
 // TestSoundRules_Accepted: each form checks clean and runs clean in the
 // tagged mode on seeds 0 to 15, with FailAlloc 0 and 3.
 func TestSoundRules_Accepted(t *testing.T) {
+	t.Parallel()
 	s := soundSess(t)
 	for _, c := range rulesAccepted {
 		t.Run(c.mutant, func(t *testing.T) {
@@ -176,6 +177,7 @@ func TestSoundRules_Accepted(t *testing.T) {
 // TestSoundRules_Rejected: each program is rejected by its code alone, and
 // a Rejected tagged run on some seed of 0 to 15 reports one of its kinds.
 func TestSoundRules_Rejected(t *testing.T) {
+	t.Parallel()
 	s := soundSess(t)
 	for _, c := range rulesRejected {
 		t.Run(c.code, func(t *testing.T) {
@@ -222,6 +224,7 @@ func calibRejected(t *testing.T, s *driver.CorpusSession, code string, want []st
 // is rejected by E0503 with S42 among its shapes (M-R18-live's programs).
 // It logs the acceptance of the programs with each shape and their codes.
 func TestSoundRules_Generated(t *testing.T) {
+	t.Parallel()
 	s := soundSess(t)
 	n := soundInt(t, "MK_SOUND_MOVES", 3000)
 	type tally struct {

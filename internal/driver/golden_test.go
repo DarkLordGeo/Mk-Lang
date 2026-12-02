@@ -23,6 +23,7 @@ import (
 // from the documented object (message, kept_live_by, the signature named,
 // alternatives) are the emitter's.
 func TestExampleObject(t *testing.T) {
+	t.Parallel()
 	src, err := os.ReadFile(filepath.Join("testdata", "e0501-example.mk"))
 	if err != nil {
 		t.Fatal(err)

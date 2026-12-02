@@ -64,6 +64,7 @@ func memTypeNames(items []apiItem) map[string]bool {
 // the lines do not name, no exported field. A renamed Counting.Peak fails it
 // (planted by hand).
 func TestSTDMEM_APIMatchesReference(t *testing.T) {
+	t.Parallel()
 	items := memSection(t)
 	if len(items) < 9 {
 		t.Fatalf("the reference has %d std.mem lines, want at least the 9 of Fixed, Counting and Null", len(items))

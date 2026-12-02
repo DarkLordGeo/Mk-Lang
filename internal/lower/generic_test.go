@@ -17,6 +17,7 @@ import (
 )
 
 func TestFieldsLoop_UnrolledConcrete(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `struct P {
 	a: int
 	b: int
@@ -88,6 +89,7 @@ Empty() {
 // TestEveryUnitLowers on tests/conformance/model/H23.mk). The same for an
 // E!T result, where the narrowed value is AggOk's operand.
 func TestTypeTest_ReturnNarrowsBack(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `struct Wrap[T: Plain] {
 	v: T
 	f: i32
@@ -121,6 +123,7 @@ Pick[T: Plain](v: T, n: i32): Bad!T {
 // whose type is the result type with each enclosing branch's T replaced by
 // its X; any other mismatch is returned unchanged for Validate's M4.
 func TestTypeTest_NarrowBackOnlyBySubstitution(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `Id[T: Plain](v: T): T {
 	return v
 }
@@ -159,6 +162,7 @@ func TestTypeTest_NarrowBackOnlyBySubstitution(t *testing.T) {
 // (through its cleanup copies). mono cannot tell the latch from a break
 // block by shape, so a change of allocation order must change mono too.
 func TestFieldsLoop_GenericLatch(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, `Log() {
 }
 Dump[A: Fields[Format]](w: mut Writer, args: A): WriteError!void {

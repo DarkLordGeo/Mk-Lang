@@ -25,6 +25,7 @@ const stdAtomicSrc = "import std.raw\n\nexport struct Atomic[T: Plain] {\n\tv: r
 	"export Atomic[T].FetchAdd(&self, x: T): T {\n\treturn self.v.AddOrd(x, 4)\n}\n"
 
 func TestAtomicBounds(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, true)
 	raw := w.add("std.raw", opt{std: true}, rawAtomicDecls)
 	if len(raw.diags()) > 0 {

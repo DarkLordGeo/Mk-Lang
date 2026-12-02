@@ -40,6 +40,7 @@ export A(): int {
 // the check's SourceMap: definition into the dependency, the members of
 // its module after `u.`, and its exported names in workspace symbols.
 func TestLSPDependencies(t *testing.T) {
+	t.Parallel()
 	ws := t.TempDir()
 	files := map[string]string{
 		"app/pkg.mk":         depsManifest("app", `pkg.Dep(name: "util", path: "../util", url: "", hash: "")`),
@@ -91,6 +92,7 @@ func TestLSPDependencies(t *testing.T) {
 
 // TestManifestDeps: pkg.mk's dependencies, read lexically.
 func TestManifestDeps(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	must(t, writeFile(filepath.Join(dir, "pkg.mk"), depsManifest("app",
 		`pkg.Dep(name: "util", path: "../util", url: "", hash: ""), pkg.Dep(name: "ini", path: "", url: "https://example.com/ini.zip", hash: "sha256:00")`)))
@@ -107,6 +109,7 @@ func TestManifestDeps(t *testing.T) {
 // mk lsp reports E0217 for a test dependency's name used
 // outside a test block, as mk check does.
 func TestLSPTestDepE0217(t *testing.T) {
+	t.Parallel()
 	ws := t.TempDir()
 	app := "import u = util.src\n\nexport A(): int {\n    return u.Two()\n}\n"
 	files := map[string]string{
@@ -135,6 +138,7 @@ func TestLSPTestDepE0217(t *testing.T) {
 // 1.3 source package is found through vendor/index.txt by the driver's
 // canonical id, and definition goes into its files.
 func TestLSPSourceDependencyVendored(t *testing.T) {
+	t.Parallel()
 	ws := t.TempDir()
 	src := "example.com/someone/toml"
 	cid := sourceCIDOf(src, "1.0.0")

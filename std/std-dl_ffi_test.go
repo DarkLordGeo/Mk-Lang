@@ -547,6 +547,7 @@ func TestFFI_LinuxUnsupported(t *testing.T) {
 // hosted target (nutshell_sys_test.go covers Linux and Nutshell; this adds
 // Windows).
 func TestFFI_Module(t *testing.T) {
+	t.Parallel()
 	ents, err := os.ReadDir("dl")
 	if err != nil {
 		t.Fatal(err)

@@ -16,6 +16,7 @@ import (
 const loadSrc = "error NotFound(id: i64)\nerror Denied\n\nLoad(id: i64): NotFound!int {\n\tif id < 0 {\n\t\tfail NotFound(id: id)\n\t}\n\treturn 1\n}\n\n"
 
 func TestE0801(t *testing.T) {
+	t.Parallel()
 	runBodyCases(t, []bodyCase{
 		{"Load", loadSrc + "Show(id: i64): NotFound | Denied!int {\n\tn := try Load(id)\n\treturn n\n}\n", ""},
 		{"try not covered", loadSrc + "Quiet(id: i64): Denied!int {\n\tn := try Load(id)\n\treturn n\n}\n", "E0801@12:7"},
@@ -36,6 +37,7 @@ func TestE0801(t *testing.T) {
 }
 
 func TestE0802(t *testing.T) {
+	t.Parallel()
 	runBodyCases(t, []bodyCase{
 		{"dropped", loadSrc + "Save() {\n\tLoad(1)\n}\n", "E0802@12:2"},
 		{"bound", loadSrc + "Save() {\n\tx := Load(1)\n}\n", "E0802@12:7"},
@@ -48,6 +50,7 @@ func TestE0802(t *testing.T) {
 }
 
 func TestE0804(t *testing.T) {
+	t.Parallel()
 	runBodyCases(t, []bodyCase{
 		{"plain value", "G(): int {\n\treturn 1\n}\n\nF(): int {\n\treturn try G()\n}\n", "E0804@6:9"},
 		{"optional", "G(): ?int {\n\treturn none\n}\n\nF(): ?int {\n\tx := try G()\n\treturn x\n}\n", "E0804@6:7"},
@@ -65,6 +68,7 @@ func TestE0804(t *testing.T) {
 const iterSrc = "struct C {\n\tn: int\n}\n\nC.Next(mut self): ?int {\n\treturn none\n}\n\nerror E\n\nF2(): E!int {\n\treturn 1\n}\n\nF3(): E!?int {\n\treturn none\n}\n\n"
 
 func TestE0307_NotOptional(t *testing.T) {
+	t.Parallel()
 	runBodyCases(t, []bodyCase{
 		{"Next", iterSrc + "G(var c: C): int {\n\tif x := c.Next() {\n\t\treturn x\n\t}\n\treturn 0\n}\n", ""},
 		{"error union", iterSrc + "G(): int {\n\tif x := F2() {\n\t\treturn x\n\t}\n\treturn 0\n}\n", "E0307@20:10"},
@@ -73,6 +77,7 @@ func TestE0307_NotOptional(t *testing.T) {
 }
 
 func TestElseForms(t *testing.T) {
+	t.Parallel()
 	runBodyCases(t, []bodyCase{
 		{"try F() else on E!?T", iterSrc + "G(): E!int {\n\tx := try F3() else {\n\t\treturn 0\n\t}\n\treturn x\n}\n", ""},
 		{"else binds the error", iterSrc + "G(): int {\n\tx := F2() else e {\n\t\tmatch e {\n\t\t\tE {\n\t\t\t\treturn 0\n\t\t\t}\n\t\t}\n\t}\n\treturn x\n}\n", ""},
@@ -82,6 +87,7 @@ func TestElseForms(t *testing.T) {
 }
 
 func TestWidenRecorded(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, true)
 	b := checkBody(t, w, "", "error A\nerror B\n\nH(e: A | B) {\n}\n\nF() {\n\tH(A)\n}\n")
 	body := w.c.Check(b.m, b.item("F"))
@@ -97,6 +103,7 @@ func TestWidenRecorded(t *testing.T) {
 // argument is also E0802 (an E!T is used only under try, else or
 // match) unless E0301 already stands at it.
 func TestWidenAtGenericArgument(t *testing.T) {
+	t.Parallel()
 	pre := "error A\nerror B\nL1(): A!int { return 1 }\nL2(): (A | B)!int { return 1 }\n"
 	runBodyCases(t, []bodyCase{
 		{"narrower set", pre + "Get[T](r: A!T): int { return 0 }\nF(): int {\n\treturn Get(L2())\n}\n", "E0301@7:13"},

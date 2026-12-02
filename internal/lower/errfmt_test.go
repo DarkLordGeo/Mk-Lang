@@ -25,6 +25,7 @@ Quiet(w: mut Writer, e: S) {
 // TestProvidedBody: the name and punctuation through Writer.Str, each field
 // through its type's Format, and an error-set field through the switch.
 func TestProvidedBody(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, efSrc)
 	a := l.print("#impl(std.core.Format for m.A):Format")
 	wantIn(t, a, `const str "A(n: "`, "&((*_1) as m.A).0", "#impl(std.core.Format for int):Format(", `const str ")"`, "return normal")
@@ -39,6 +40,7 @@ func TestProvidedBody(t *testing.T) {
 // with one direct call per member, under try and under else alike; no
 // interface call remains.
 func TestConcreteSiteSwitch(t *testing.T) {
+	t.Parallel()
 	l := lowerSrc(t, efSrc)
 	for _, f := range []string{"Show", "Quiet"} {
 		p := l.print(f)

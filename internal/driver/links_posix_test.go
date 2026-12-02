@@ -50,6 +50,7 @@ func fakePosix(t *testing.T) TestHooks {
 }
 
 func TestPOSIXAutoLinkReachability(t *testing.T) {
+	t.Parallel()
 	hooks := fakePosix(t)
 	for _, target := range []types.Target{types.X86_64Linux, types.Aarch64Linux} {
 		spec := libcSpecs[target.Name]
@@ -137,6 +138,7 @@ func TestPOSIXAutoLinkPrecedence(t *testing.T) {
 }
 
 func TestPOSIXAutoLinkDiagnostics(t *testing.T) {
+	t.Parallel()
 	hooks := fakePosix(t)
 	bad := strings.Replace(posixCall, "getuid()", "posixUnavailable()", 1)
 	safe := "import c.posix\n\nexport Main(system: &System): int {\n    _ = system\n    return int(posix.getuid())\n}\n"
@@ -171,8 +173,9 @@ func TestPOSIXAutoLinkDiagnostics(t *testing.T) {
 }
 
 func TestPOSIXAutoLinkSelectedModeSurvivesFolding(t *testing.T) {
+	t.Parallel()
 	main := "export Main(system: &System) {\n    _ = system\n}\n"
-	s, err := NewSession(Config{Root: writeTree(t, sysPkg(main, nil)), Target: types.X86_64Linux, CacheDir: t.TempDir()})
+	s, err := NewSession(Config{Root: writeTree(t, sysPkg(main, nil)), Target: types.X86_64Linux})
 	if err != nil {
 		t.Fatal(err)
 	}

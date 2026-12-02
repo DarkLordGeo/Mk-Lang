@@ -52,28 +52,42 @@ func (s *Server) cacheDirOf(r *root) string {
 }
 
 // materializeStd writes the std files of a check's SourceMap, read-only,
-// under <cache>/lsp/std-<hash>/, where the hash covers every std path and
-// text, so an edited MK_STD or a new embedded std gets a new directory. A
-// directory already there is used as it is. Worker only.
+// under <cache>/lsp/std-<hash>/, where the hash covers every materialized std
+// path and text, so an edited MK_STD, a new embedded std, or a newly imported
+// lazy std module gets a clean immutable directory. A directory already there
+// is used as it is. Worker only.
 func (s *Server) materializeStd(r *root, sm *source.SourceMap) {
-	if s.opt.StdDir != "" || s.stdCopy != "" || sm == nil || s.isStdRoot(r) {
+	if s.opt.StdDir != "" || sm == nil || s.isStdRoot(r) {
 		return
 	}
-	var files []*source.File
+	changed := false
 	for _, f := range sm.Files() {
-		if strings.HasPrefix(f.Path, "std/") {
-			files = append(files, f)
+		if !strings.HasPrefix(f.Path, "std/") {
+			continue
+		}
+		if s.stdSeen == nil {
+			s.stdSeen = map[string]*source.File{}
+		}
+		if prev, ok := s.stdSeen[f.Path]; !ok || prev.Text != f.Text {
+			s.stdSeen[f.Path] = f
+			changed = true
 		}
 	}
-	if len(files) == 0 {
+	if !changed || len(s.stdSeen) == 0 {
 		return
 	}
 	cache := s.cacheDirOf(r)
 	if cache == "" {
 		return
 	}
+	paths := make([]string, 0, len(s.stdSeen))
+	for p := range s.stdSeen {
+		paths = append(paths, p)
+	}
+	sort.Strings(paths)
 	h := sha256.New()
-	for _, f := range files {
+	for _, p := range paths {
+		f := s.stdSeen[p]
 		h.Write([]byte(f.Path))
 		h.Write([]byte{0})
 		h.Write([]byte(f.Text))
@@ -82,6 +96,7 @@ func (s *Server) materializeStd(r *root, sm *source.SourceMap) {
 	dir := filepath.Join(cache, "lsp", "std-"+hex.EncodeToString(h.Sum(nil))[:16])
 	if fi, err := os.Stat(dir); err == nil && fi.IsDir() {
 		s.stdCopy = dir
+		s.stdList = nil
 		return
 	}
 	// Write a temporary sibling and rename it, so a second server sharing
@@ -93,9 +108,10 @@ func (s *Server) materializeStd(r *root, sm *source.SourceMap) {
 	if err != nil {
 		return
 	}
-	for _, f := range files {
-		p := filepath.Join(tmp, filepath.FromSlash(strings.TrimPrefix(f.Path, "std/")))
-		if os.MkdirAll(filepath.Dir(p), 0o755) != nil || os.WriteFile(p, []byte(f.Text), 0o444) != nil {
+	for _, p := range paths {
+		f := s.stdSeen[p]
+		dst := filepath.Join(tmp, filepath.FromSlash(strings.TrimPrefix(f.Path, "std/")))
+		if os.MkdirAll(filepath.Dir(dst), 0o755) != nil || os.WriteFile(dst, []byte(f.Text), 0o444) != nil {
 			removeTree(tmp)
 			return
 		}

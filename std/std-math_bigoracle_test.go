@@ -464,6 +464,7 @@ func mathCR32(fn string, xb uint32) uint32 {
 // tables: mathCR32 on every row, and the 512-bit evaluation alone on every
 // 16th finite row.
 func TestSTDMATH_BigOracleMatchesEvidence(t *testing.T) {
+	t.Parallel()
 	dir := mathEvidence()
 	if dir == "" {
 		t.Skip("Mk-evidence/math not found (set MK_EVIDENCE)")
@@ -513,6 +514,7 @@ func TestSTDMATH_BigOracleMatchesEvidence(t *testing.T) {
 // oracle's f64 path got wrong cannot hide behind the pinned digests that
 // the same oracle produced.
 func TestSTDMATH_ExceptionsAreCorrect(t *testing.T) {
+	t.Parallel()
 	src, err := os.ReadFile(filepath.Join("math", "trans32.mk"))
 	if err != nil {
 		t.Fatal(err)

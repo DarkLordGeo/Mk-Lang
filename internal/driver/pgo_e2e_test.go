@@ -38,7 +38,7 @@ func pgoBuildExe(t *testing.T, target types.Target, root string, mode PGOMode, f
 	t.Helper()
 	var mu sync.Mutex
 	lls := map[string]string{}
-	cfg := Config{Root: root, CacheDir: t.TempDir(), Target: target, Profile: types.Release, PGO: mode, PGOFile: file,
+	cfg := Config{Root: root, Target: target, Profile: types.Release, PGO: mode, PGOFile: file,
 		Tools: needTools(t), TestHooks: TestHooks{OnLL: func(name, ll string) {
 			mu.Lock()
 			lls[name] = ll

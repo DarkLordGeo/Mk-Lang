@@ -24,6 +24,7 @@ const recvIntoSrc = "struct Names {\n\tall: List[str]\n}\n\n" +
 // as the function's n does, and every other flow of the two signatures is
 // equal; `mut self into self` names the receiver itself.
 func TestReceiverIntoIsParamFlow(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, true)
 	b := checkCodes(t, w, "m", opt{}, "", recvIntoSrc)
 	m, f := b.sigOf("Names:Keys"), b.sigOf("Keys")
@@ -56,6 +57,7 @@ func TestReceiverIntoIsParamFlow(t *testing.T) {
 // Into with Param the target and Path `self`, read from the AST of a module
 // still before step 5 and from the checked signature of another module.
 func TestReceiverIntoGenFlows(t *testing.T) {
+	t.Parallel()
 	want := []GenFlow{{Kind: FlowInto, Param: "arena", Path: "self"}}
 	w := newWorld(t, true)
 	lib := checkCodes(t, w, "lib", opt{}, "", recvIntoSrc)

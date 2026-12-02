@@ -62,6 +62,7 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"mk/tools/machinelock"
@@ -111,6 +112,8 @@ type harness struct {
 	// ptyrun is ptyrun's executable per target, built at the first
 	// terminal case ("!" and the error when its build failed).
 	ptyrun map[string]string
+	mu     sync.Mutex
+	ptyMu  sync.Mutex
 }
 
 // newHarness is a harness with the default limits: 30 s a case, 3 min a
@@ -616,7 +619,9 @@ func writeAtomic(path string, b []byte) error {
 }
 
 func (h *harness) say(format string, args ...any) {
+	h.mu.Lock()
 	fmt.Fprintf(h.out, format+"\n", args...)
+	h.mu.Unlock()
 }
 
 func exeSuffix() string {

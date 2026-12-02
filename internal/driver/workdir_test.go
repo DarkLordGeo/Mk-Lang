@@ -25,6 +25,7 @@ import (
 // tmp, <cache>/v1/tmp, where GC removes a crashed process's work
 // directory; without one (--no-cache) it is the OS temporary directory.
 func TestWorkParent(t *testing.T) {
+	t.Parallel()
 	if got, err := workParent(nil); err != nil || got != os.TempDir() {
 		t.Errorf(`workParent(nil) = %q, %v; want %q`, got, err, os.TempDir())
 	}
@@ -67,6 +68,7 @@ func otherVolumeDir(t *testing.T) string {
 // drive" that broke mk build -o on another drive than %TEMP%), keeps the
 // mode, replaces an existing file, and leaves no temporary on failure.
 func TestMoveFile(t *testing.T) {
+	t.Parallel()
 	src := t.TempDir()
 	write := func(name, text string) string {
 		p := filepath.Join(src, name)
@@ -135,6 +137,7 @@ func TestMoveFile(t *testing.T) {
 // world (toolchain.Probe's contract; mk corpus --build otherwise ran one
 // clang per unit to read the data layout).
 func TestProbeCachedPerWorld(t *testing.T) {
+	t.Parallel()
 	tools := needTools(t)
 	w := newWorld(Config{Jobs: 2})
 	ctx := context.Background()
