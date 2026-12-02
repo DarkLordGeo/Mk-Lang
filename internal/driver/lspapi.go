@@ -55,12 +55,16 @@ type ItemInfo struct {
 
 // lspMemo is what the answers computed over one world (one Check).
 type lspMemo struct {
+	useIdx *useIndex
 	w      *world
 	qx     *queryIndex
 	nodes  map[*ast.File][]ast.Node
 	bodies map[types.ItemID]*checker.Body
 	early  map[types.ItemID]*checker.Body
 	uses   map[types.ItemID][]source.Position
+
+	// onUseSpanVisit observes recursive span lookup, when set in a test.
+	onUseSpanVisit func()
 }
 
 // memo is the memo of the last Check, nil before any.
@@ -292,7 +296,8 @@ func (s *Session) LookupExact(name string) (ItemInfo, bool) {
 // ReadText). A name resolve binds (a type, a function, a const, a
 // module-qualified name) is read from resolve's side tables; a method, which
 // check resolves (x.Sum(), Point.New()), from the Uses of every checked
-// body. Nil when the name is unknown or before a Check.
+// body. The first query for a member indexes those sites once per Check.
+// Nil when the name is unknown or before a Check.
 func (s *Session) UsesOf(name string) []source.Position {
 	qx := s.index()
 	if qx == nil {
@@ -307,97 +312,171 @@ func (s *Session) UsesOf(name string) []source.Position {
 		return out
 	}
 	it := s.w.items.Get(e.id)
-	seen := map[source.Pos]bool{}
-	var found []source.Pos
-	add := func(sp source.Span) {
-		p := sp.StartPos()
-		if sp.File != source.NoFile && !seen[p] && sp != it.Span {
+	if mm.useIdx == nil && ownedItem(it) {
+		mm.useIdx = s.buildUseIndex(mm)
+	}
+	var sites []source.Pos
+	var deferred []ast.Node
+	var builtin []source.Span
+	if idx := mm.useIdx; idx != nil {
+		sites = idx.items[e.id]
+		deferred = idx.deferred[e.id]
+		delete(idx.deferred, e.id)
+		if it.OwnerPrim != types.NoType {
+			builtin = idx.builtins[primKey{it.OwnerPrim, it.Name}]
+		}
+	} else {
+		for _, m := range s.useModules() {
+			s.walkResolvedUses(mm, m, e.id, func(_ *types.Item, n ast.Node, segs int) {
+				if sp, ok := useSpanWithVisit(n, it.Name, segs, mm.onUseSpanVisit); ok && sp.File != source.NoFile && sp != it.Span {
+					sites = append(sites, sp.StartPos())
+				}
+			})
+		}
+	}
+	count := len(sites) + len(deferred) + len(builtin)
+	out := make([]source.Position, 0, count)
+	seen := make(map[source.Pos]bool, count)
+	add := func(p source.Pos) {
+		if !seen[p] {
 			seen[p] = true
-			found = append(found, p)
+			out = append(out, s.w.sm.Position(p))
 		}
 	}
-	owned := it.Owner != types.NoItem || it.OwnerPrim != types.NoType
-	mods := s.pkgMods()
-	if s.cfg.BrowseStd && s.stdB != nil {
-		// std is the code being read: its uses count.
-		mods = append(append([]*modNode(nil), mods...), s.stdB.mods...)
+	for _, p := range sites {
+		add(p)
 	}
-	for _, m := range mods {
-		if m.info == nil {
-			continue
-		}
-		for _, fi := range m.info.Files {
-			nodes := mm.nodesOf(fi.File)
-			for nid, r := range fi.Refs {
-				if r.Kind != resolve.RefItem || types.ItemID(r.A) != e.id || nid >= len(nodes) || nodes[nid] == nil {
-					continue
-				}
-				if sp, ok := useSpan(nodes[nid], it.Name, int(r.Segs)); ok {
-					add(sp)
-				}
-			}
-		}
-		if !owned || m.cmod == nil {
-			continue
-		}
-		for _, id := range s.unitsOf(m) {
-			b := s.body(m, id)
-			if b == nil || b.File == nil {
-				continue
-			}
-			nodes := mm.nodesOf(b.File)
-			for i, u := range b.Uses {
-				nid := int(b.Base) + i
-				if nid >= len(nodes) || nodes[nid] == nil {
-					continue
-				}
-				switch {
-				case (u.Kind == checker.UseMethod || u.Kind == checker.UseItem) && u.Item == e.id:
-				case u.Kind == checker.UseBuiltin && s.builtinIs(b, nodes[nid], it):
-				default:
-					continue
-				}
-				if sp, ok := useSpan(nodes[nid], it.Name, 0); ok {
-					add(sp)
-				}
-			}
+	for _, n := range deferred {
+		if sp := lastIdent(n, it.Name, mm.onUseSpanVisit); sp.File != source.NoFile && sp != it.Span {
+			add(sp.StartPos())
 		}
 	}
-	out := make([]source.Position, len(found))
-	for i, p := range found {
-		out[i] = s.w.sm.Position(p)
+	for _, sp := range builtin {
+		if sp != it.Span {
+			add(sp.StartPos())
+		}
 	}
-	slices.SortFunc(out, func(a, b source.Position) int {
-		if c := cmp.Compare(a.Path, b.Path); c != 0 {
-			return c
-		}
-		if c := cmp.Compare(a.Line, b.Line); c != 0 {
-			return c
-		}
-		return cmp.Compare(a.Col, b.Col)
-	})
+	slices.SortFunc(out, comparePos)
 	mm.uses[e.id] = out
 	return out
 }
 
-// builtinIs reports whether a builtin use node of b is a call of the
-// primitive's method it (str.Len: check resolves s.Len() to its builtin,
-// not to std.core's item): the member's name is it's, and the receiver's
-// type, references removed, is it's primitive.
-func (s *Session) builtinIs(b *checker.Body, n ast.Node, it *types.Item) bool {
-	if it.OwnerPrim == types.NoType {
-		return false
+// useIndex holds compact source sites until the next Check. Sites that
+// need a subtree walk keep the node until their item is requested. A
+// builtin member use names its receiver type and member, not an item.
+type useIndex struct {
+	items    map[types.ItemID][]source.Pos
+	deferred map[types.ItemID][]ast.Node
+	builtins map[primKey][]source.Span
+}
+
+func ownedItem(it *types.Item) bool {
+	return it.Owner != types.NoItem || it.OwnerPrim != types.NoType
+}
+
+func (s *Session) useModules() []*modNode {
+	mods := s.pkgMods()
+	if s.cfg.BrowseStd && s.stdB != nil {
+		return append(slices.Clone(mods), s.stdB.mods...)
 	}
+	return mods
+}
+
+// buildUseIndex visits the use tables of the selected modules once.
+func (s *Session) buildUseIndex(mm *lspMemo) *useIndex {
+	idx := &useIndex{
+		items:    map[types.ItemID][]source.Pos{},
+		deferred: map[types.ItemID][]ast.Node{},
+		builtins: map[primKey][]source.Span{},
+	}
+	for _, m := range s.useModules() {
+		if m.info == nil {
+			continue
+		}
+		s.walkResolvedUses(mm, m, types.NoItem, idx.addItem)
+		if m.cmod == nil {
+			continue
+		}
+		for _, id := range s.unitsOf(m) {
+			s.indexBodyUses(mm, idx, s.body(m, id))
+		}
+	}
+	return idx
+}
+
+func (idx *useIndex) addItem(it *types.Item, n ast.Node, segs int) {
+	sp, deferred, ok := useSpanSite(n, segs)
+	if deferred != nil {
+		idx.deferred[it.ID] = append(idx.deferred[it.ID], deferred)
+		return
+	}
+	if ok && sp.File != source.NoFile && sp != it.Span {
+		idx.items[it.ID] = append(idx.items[it.ID], sp.StartPos())
+	}
+}
+
+// walkResolvedUses visits the resolver's sites for only, or for every item
+// when only is NoItem.
+func (s *Session) walkResolvedUses(mm *lspMemo, m *modNode, only types.ItemID, add func(*types.Item, ast.Node, int)) {
+	if m.info == nil {
+		return
+	}
+	for _, fi := range m.info.Files {
+		nodes := mm.nodesOf(fi.File)
+		for nid, r := range fi.Refs {
+			id := types.ItemID(r.A)
+			if r.Kind != resolve.RefItem || id == types.NoItem || only != types.NoItem && only != id || nid >= len(nodes) || nodes[nid] == nil {
+				continue
+			}
+			add(s.w.items.Get(id), nodes[nid], int(r.Segs))
+		}
+	}
+}
+
+func (s *Session) indexBodyUses(mm *lspMemo, idx *useIndex, b *checker.Body) {
+	if b == nil || b.File == nil {
+		return
+	}
+	nodes := mm.nodesOf(b.File)
+	for i, u := range b.Uses {
+		nid := int(b.Base) + i
+		if nid >= len(nodes) || nodes[nid] == nil {
+			continue
+		}
+		n := nodes[nid]
+		switch u.Kind {
+		case checker.UseMethod, checker.UseItem:
+			if u.Item == types.NoItem {
+				continue
+			}
+			it := s.w.items.Get(u.Item)
+			if !ownedItem(it) {
+				continue
+			}
+			idx.addItem(it, n, 0)
+		case checker.UseBuiltin:
+			if k, ok := s.builtinUseKey(b, n); ok {
+				if sp, _, ok := useSpanSite(n, 0); ok && sp.File != source.NoFile {
+					idx.builtins[k] = append(idx.builtins[k], sp)
+				}
+			}
+		}
+	}
+}
+
+// builtinUseKey is the name and unwrapped receiver type of a builtin
+// member use, such as s.Len().
+func (s *Session) builtinUseKey(b *checker.Body, n ast.Node) (primKey, bool) {
 	if c, ok := n.(*ast.CallExpr); ok {
 		n = c.Fun
 	}
 	fe, ok := n.(*ast.FieldExpr)
-	if !ok || fe.Name == nil || fe.Name.Name != it.Name || fe.X == nil {
-		return false
+	if !ok || fe.Name == nil || fe.X == nil {
+		return primKey{}, false
 	}
 	i := int(fe.X.ID()) - int(b.Base)
 	if i < 0 || i >= len(b.Types) {
-		return false
+		return primKey{}, false
 	}
 	t := b.Types[i]
 	for k := 0; k < 8 && t != types.NoType && t != types.Poison; k++ {
@@ -406,7 +485,7 @@ func (s *Session) builtinIs(b *checker.Body, n ast.Node, it *types.Item) bool {
 		}
 		t = s.w.tab.Get(t).Elem
 	}
-	return t == it.OwnerPrim
+	return primKey{t, fe.Name.Name}, t >= types.Void && t <= types.Str
 }
 
 // useSpan is the span of the name a use node spells: the segs-th segment
@@ -414,50 +493,77 @@ func (s *Session) builtinIs(b *checker.Body, n ast.Node, it *types.Item) bool {
 // name, else the last identifier inside spelling sym. False for a
 // declaring node.
 func useSpan(n ast.Node, sym source.Symbol, segs int) (source.Span, bool) {
+	return useSpanWithVisit(n, sym, segs, nil)
+}
+
+func useSpanWithVisit(n ast.Node, sym source.Symbol, segs int, visit func()) (source.Span, bool) {
+	sp, deferred, ok := useSpanSite(n, segs)
+	if deferred != nil {
+		return lastIdent(deferred, sym, visit), true
+	}
+	return sp, ok
+}
+
+// useSpanSite returns a direct span or the subtree to search for the name.
+func useSpanSite(n ast.Node, segs int) (sp source.Span, deferred ast.Node, ok bool) {
 	switch n := n.(type) {
 	case *ast.Ident:
-		return n.Span(), true
+		return n.Span(), nil, true
 	case *ast.Path:
 		if segs >= 1 && segs <= len(n.Names) {
-			return n.Names[segs-1].Span(), true
+			return n.Names[segs-1].Span(), nil, true
 		}
-		return lastIdent(n, sym)
+		return source.Span{}, n, true
 	case *ast.PathType:
-		return useSpan(n.Path, sym, segs)
+		return useSpanSite(n.Path, segs)
 	case *ast.PathPattern:
-		return useSpan(n.Path, sym, segs)
+		return useSpanSite(n.Path, segs)
 	case *ast.NamePattern:
-		return n.Name.Span(), true
+		return n.Name.Span(), nil, true
 	case *ast.FieldExpr:
-		return n.Name.Span(), true
+		return n.Name.Span(), nil, true
 	case *ast.CallExpr:
 		if n.Fun != nil {
-			return useSpan(n.Fun, sym, 0)
+			return useSpanSite(n.Fun, 0)
 		}
 	}
-	if _, ok := n.(ast.Expr); ok {
-		return lastIdent(n, sym)
+	switch n.(type) {
+	case ast.Expr, ast.Pattern:
+		return source.Span{}, n, true
 	}
-	if _, ok := n.(ast.Pattern); ok {
-		return lastIdent(n, sym)
-	}
-	return source.Span{}, false
+	return source.Span{}, nil, false
 }
 
 // lastIdent is the span of the last identifier under n spelling sym, or
 // n's own span when there is none.
-func lastIdent(n ast.Node, sym source.Symbol) (source.Span, bool) {
+func lastIdent(n ast.Node, sym source.Symbol, visit func()) source.Span {
 	sp := n.Span()
-	ast.Inspect(n, func(c ast.Node) bool {
+	var walk func(ast.Node)
+	walk = func(c ast.Node) {
 		if c == nil {
-			return false
+			return
 		}
-		if id, ok := c.(*ast.Ident); ok && id.Name == sym {
-			sp = id.Span()
+		if visit != nil {
+			visit()
 		}
-		return true
-	})
-	return sp, true
+		switch c := c.(type) {
+		case *ast.Ident:
+			if c.Name == sym {
+				sp = c.Span()
+			}
+			return
+		case *ast.FieldExpr:
+			if c.Name != nil && c.Name.Name == sym {
+				// A matching selector comes after its receiver. Skipping
+				// the receiver avoids rewalking a chained call's prefix.
+				walk(c.Name)
+				return
+			}
+		}
+		ast.EachChild(c, walk)
+	}
+	walk(n)
+	return sp
 }
 
 // nodesOf is f's nodes by NodeID.
