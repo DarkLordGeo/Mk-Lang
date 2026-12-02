@@ -21,7 +21,8 @@
 // path[0] (a split holds top-level fields only), and the loan of a reference
 // parameter's own referent re-tags its inner loan with the whole path, as a
 // read of that path in the body does. Every other loan keeps behindKeep's
-// set, with its allocator and global keeps.
+// set, with its allocator and global keeps, read as a call's value (deepOf,
+// deep.go): the value may come from below the place the loan borrows.
 
 package borrow
 
@@ -32,18 +33,22 @@ import (
 
 // behindOrigin is the caller's set for B(i, path) of an argument with loans
 // src whose referent has type base (argReferent; NoType narrows nothing).
+// What it reads whole, B(i, *) and every share left unnarrowed, is a value
+// from any depth below the argument's referent, read as a call's value
+// (deepOf).
 func (c *checker) behindOrigin(st *state, src setID, path []uint32, alloc bool, base types.TypeID) setID {
 	if len(path) == 0 {
-		return c.behindKeep(st, src, alloc)
+		return c.deepOf(c.behindKeep(st, src, alloc))
 	}
 	if narrowed := c.fieldBehindPath(st, src, path, alloc, base); narrowed != emptySet {
 		return narrowed
 	}
-	return c.behindKeep(st, src, alloc)
+	return c.deepOf(c.behindKeep(st, src, alloc))
 }
 
-// fieldBehindPath is the union over src's loans of loanBehindPath: a subset
-// of behindKeep(st, src, alloc) that keeps every loan behindKeep keeps.
+// fieldBehindPath is the union over src's loans of loanBehindPath, each share
+// loanBehindPath leaves whole read as a call's value (deepOf): it keeps every
+// loan behindKeep(st, src, alloc) keeps.
 func (c *checker) fieldBehindPath(st *state, src setID, path []uint32, alloc bool, base types.TypeID) setID {
 	if src == emptySet || len(path) == 0 || base == types.NoType {
 		return emptySet
@@ -51,60 +56,64 @@ func (c *checker) fieldBehindPath(st *state, src setID, path []uint32, alloc boo
 	out := emptySet
 	for _, l := range c.sets.get(src) {
 		whole := c.behindKeep(st, c.sets.of(l), alloc)
-		out = c.sets.unite(out, c.loanBehindPath(st, loanID(l), whole, path, base))
+		s, narrowed := c.loanBehindPath(st, loanID(l), whole, path, base)
+		if !narrowed {
+			s = c.deepOf(s)
+		}
+		out = c.sets.unite(out, s)
 	}
 	return out
 }
 
 // loanBehindPath narrows whole, behindKeep's set for loan l, to what the
 // place path behind l's target holds, when the argument points at the whole
-// of what l borrows (its type is base).
-func (c *checker) loanBehindPath(st *state, l loanID, whole setID, path []uint32, base types.TypeID) setID {
+// of what l borrows (its type is base); narrowed reports that it did.
+func (c *checker) loanBehindPath(st *state, l loanID, whole setID, path []uint32, base types.TypeID) (s setID, narrowed bool) {
 	lo := &c.loans[l]
 	t := lo.target
 	if t == noRoot || whole == emptySet {
-		return whole
+		return whole, false
 	}
 	ri := &c.roots[t]
 	if ri.allocator {
 		// Behind an allocator loan is the allocator's memory, not its own
 		// fields: path indexes the value read out of that memory.
-		return whole
+		return whole, false
 	}
 	if ri.nfields > 0 {
 		return c.splitBehindPath(st, l, whole, path[0], base)
 	}
 	if ri.kind == rkAbstract && ri.param != types.NoParam && int(ri.param) < len(c.params) && t == c.params[ri.param].n1 {
 		if c.paramReferent(ri.param) != base {
-			return whole
+			return whole, false
 		}
 		last, ok := c.paramReferentFieldType(ri.param, path)
 		if !ok {
-			return whole
+			return whole, false
 		}
-		return c.tagFields(whole, path, last, true, ri.param)
+		return c.tagFields(whole, path, last, true, ri.param), true
 	}
-	return whole
+	return whole, false
 }
 
 // splitBehindPath is field f's set of split root t when l borrows t whole
 // (or its payload) and the argument points at that whole place, behindPath's
 // condition (wholePlaceLoan), with l itself when behindKeep keeps it; else
-// whole.
-func (c *checker) splitBehindPath(st *state, l loanID, whole setID, f uint32, base types.TypeID) setID {
+// whole. narrowed reports which.
+func (c *checker) splitBehindPath(st *state, l loanID, whole setID, f uint32, base types.TypeID) (setID, bool) {
 	lo := &c.loans[l]
 	ri := &c.roots[lo.target]
 	if lo.place == noPath {
-		return whole
+		return whole, false
 	}
 	fs := c.sets.fieldSets(st.get(lo.target).fv)
 	if fs == nil || int(f) >= len(fs) || ri.rest && (int(f) >= len(ri.fcar) || !ri.fcar[f]) {
-		return whole
+		return whole, false
 	}
 	if !c.wholePlaceLoan(l, base) {
-		return whole
+		return whole, false
 	}
-	return c.sets.meet(whole, c.sets.add(fs[f], uint32(l)))
+	return c.sets.meet(whole, c.sets.add(fs[f], uint32(l))), true
 }
 
 // argReferent is the type argument a points at: the element of its

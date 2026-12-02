@@ -42,7 +42,11 @@
 // it. A call's result holds what its flow gives, and a flow from p covers
 // B(p): a declared `from p`, or the automatic source of a result that refers
 // to p's referent type, holds p's loans whatever the callee returned below
-// p's referent, and both rules read such a result at the place's level.
+// p's referent. So a call's result, and what a call stores, holds with a
+// reference parameter's loan of its referent that parameter's inner loan
+// when the referent's type can reach a value of its own type (deepOf,
+// deep.go): a read behind it is a read below the referent as well as at it,
+// and the level rule tags only the first.
 
 package borrow
 

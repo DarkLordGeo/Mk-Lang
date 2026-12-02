@@ -402,8 +402,9 @@ func (c *checker) aggregateFV(rv *mir.Rvalue, sets []setID, fvs []fvID, dst type
 // gets the union over its sources (a field the clause leaves out,
 // Flows.Sources), read from argH after the rounds of steps 3 and 4, never from
 // the entry sets; a field of a type that is no carrier holds nothing. A view's
-// rest, which no clause names, holds the union, Flows.Sources. 0 when the
-// callee has no per-field clause or Dest keeps no field sets.
+// rest, which no clause names, holds the union, Flows.Sources. Each source is
+// read as a call's value (deepOf). 0 when the callee has no per-field clause
+// or Dest keeps no field sets.
 func (c *checker) resultFV(st *state, fv *flowView, argH []setID, dest types.TypeID, destRoot rootID) fvID {
 	if fv == nil || len(fv.fields) == 0 || c.roots[destRoot].nfields == 0 {
 		return 0
@@ -429,7 +430,7 @@ func (c *checker) resultFV(st *state, fv *flowView, argH []setID, dest types.Typ
 			if s.Behind {
 				h = c.behind(st, h)
 			}
-			out[i] = c.sets.unite(out[i], h)
+			out[i] = c.sets.unite(out[i], c.deepOf(h))
 		}
 	}
 	return c.sets.internFV(out)
@@ -447,7 +448,7 @@ func (c *checker) fieldSources(fl types.Flows, f uint32) ([]types.Source, bool) 
 }
 
 // sourcesSet is step 5's union over sources: argH[p] for H(p), B(argH[p])
-// for B(p).
+// for B(p), each read as a call's value (deepOf).
 func (c *checker) sourcesSet(st *state, srcs []types.Source, argH []setID) setID {
 	res := emptySet
 	for _, s := range srcs {
@@ -455,9 +456,9 @@ func (c *checker) sourcesSet(st *state, srcs []types.Source, argH []setID) setID
 			continue
 		}
 		if s.Behind {
-			res = c.sets.unite(res, c.behind(st, argH[s.Param-1]))
+			res = c.sets.unite(res, c.deepOf(c.behind(st, argH[s.Param-1])))
 		} else {
-			res = c.sets.unite(res, argH[s.Param-1])
+			res = c.sets.unite(res, c.deepOf(argH[s.Param-1]))
 		}
 	}
 	return res
