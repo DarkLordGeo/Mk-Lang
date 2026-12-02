@@ -30,6 +30,10 @@ Peek(e: &A): int {
     return 0
 }
 
+PeekB(e: &B): int {
+    return 0
+}
+
 Sink(e: A): A!void {
     fail e
 }
@@ -38,7 +42,7 @@ Call[E](f: fn(int): E!int, s: fn(&E): int, n: int): E!int {
     return try f(n)
 }
 
-CallSetFirst[E](e: E, f: fn(int): (E | A)!int, n: int): (E | A)!int {
+CallSetFirst[E](s: fn(&E): int, f: fn(int): (E | A)!int, n: int): (E | A)!int {
     return try f(n)
 }
 
@@ -51,8 +55,12 @@ Run[E](b: &Box[E], n: int): E!int {
     return try b.f(n)
 }
 
-Apply[E](s: fn(E): E!void, e: E): int {
-    s(e) else {
+Apply[E](s: fn(E): E!void, e: E): E!void {
+    try s(e)
+}
+
+Applied(): int {
+    Apply(Sink, A) else {
         return 1
     }
     return 0
@@ -66,7 +74,7 @@ Called(n: int): int {
 }
 
 CalledSetFirst(n: int): int {
-    r := CallSetFirst(B, Twice, n) else {
+    r := CallSetFirst(PeekB, Twice, n) else {
         return -2
     }
     return r
@@ -81,5 +89,5 @@ Boxed(n: int): int {
 }
 
 export Main(sys: &System): WriteError!void {
-    try sys.Print("{a} {b} {c} {d} {e} {f} {g} {h}\n", (a: Called(41), b: Called(-1), c: CalledSetFirst(5), d: CalledSetFirst(0), e: CalledSetFirst(-3), f: Boxed(6), g: Boxed(-6), h: Apply(Sink, A)))
+    try sys.Print("{a} {b} {c} {d} {e} {f} {g} {h}\n", (a: Called(41), b: Called(-1), c: CalledSetFirst(5), d: CalledSetFirst(0), e: CalledSetFirst(-3), f: Boxed(6), g: Boxed(-6), h: Applied()))
 }

@@ -7,7 +7,8 @@
 //
 // How: each generic parameter not written in brackets is a variable;
 // arguments are unified structurally left to right, error sets inside a
-// type included, untyped literals last, then the expected type. A variable
+// type included; untyped literals, and arguments open only through an
+// unbound error-set parameter, come last, after the expected type. A variable
 // left unbound is E0711; each unified argument is judged against its final
 // parameter type, bounds are judged after inference, and the instance is
 // recorded in Body.Generic.
@@ -47,8 +48,14 @@ type infer struct {
 	badExplicit bool
 	self        types.TypeID
 	// later are untyped-literal arguments whose parameter type was open when
-	// reached; they are checked after the call's expected type (lateArgs).
+	// reached, and arguments whose parameter type was open only through an
+	// unbound error-set parameter; they are checked after the call's
+	// expected type (lateArgs).
 	later []lateArg
+	// argSets is set while unify judges an argument: recheck judges every
+	// unified argument again, so sameSets may accept a set still missing
+	// members.
+	argSets bool
 	// unified are the arguments checked against an open parameter type and
 	// unified with it; finish judges each against its final type (recheck).
 	unified []unifiedArg
@@ -148,8 +155,11 @@ func (in *infer) open(t types.TypeID) bool {
 // literal, negated or not, `none`, `[]`) for a parameter type still open is
 // deferred until the call's expected type has been unified (lateArgs), so
 // that `var c: Cell[i32] = Cell.New(0)` binds T to i32 as the literal adapts.
+// An argument whose parameter type is open only through an unbound
+// error-set parameter (`f: fn(int): E!int` before E's argument) is deferred
+// too, so that it is checked against the set E is bound to.
 func (in *infer) argOrLater(e ast.Expr, p types.TypeID) {
-	if in.open(in.at(p)) && in.u.untypedLit(e) {
+	if w := in.at(p); in.open(w) && in.u.untypedLit(e) || !in.open(w) && in.setsOpen(p) {
 		in.later = append(in.later, lateArg{e, p})
 		return
 	}
@@ -159,7 +169,7 @@ func (in *infer) argOrLater(e ast.Expr, p types.TypeID) {
 // lateArgs checks the deferred arguments, in order.
 func (in *infer) lateArgs() {
 	for _, l := range in.later {
-		if in.open(in.at(l.p)) && !in.u.numericLit(l.e) {
+		if in.u.untypedLit(l.e) && !in.u.numericLit(l.e) && in.openDecl(l.p) {
 			// `none` or `[]` with nothing to bind T: the callee's E0711 is
 			// the one diagnostic, so the literal adds none.
 			in.u.expr(l.e, types.Poison)
@@ -203,16 +213,24 @@ func (u *unit) untypedLit(e ast.Expr) bool {
 
 // arg checks argument e against callee parameter type p: with the
 // substituted type as the expectation when it is closed, else on its own
-// and unified. A failed unification is E0301 at the argument.
+// and unified. A type whose error sets name an unbound error-set parameter
+// is open: at drops the parameter from them. A failed unification is E0301
+// at the argument; a unified argument is judged again by recheck.
 func (in *infer) arg(e ast.Expr, p types.TypeID) types.TypeID {
 	u := in.u
 	w := in.at(p)
 	var t types.TypeID
-	if !in.open(w) {
+	if !in.open(w) && !in.setsOpen(p) {
 		t = u.expr(e, w)
 	} else {
 		t = u.expr(e, types.NoType)
-		if !in.unify(w, t) {
+		if t == types.Poison {
+			in.poisonSets(p)
+		}
+		in.argSets = true
+		ok := in.unify(w, t)
+		in.argSets = false
+		if !ok {
 			u.mismatchExpr(e, w, t)
 		} else {
 			if wt, tt := u.tab.Get(w), u.tab.Get(t); wt.Kind == types.KFn && tt.Kind == types.KFn {
@@ -243,13 +261,15 @@ func (in *infer) unify(w, t types.TypeID) bool {
 
 // sameSets reports whether error set w of the callee type, as bound so far,
 // can be error set t at a position where no widening applies. An error-set
-// parameter not yet bound is missing from w (at drops it), so while a slot
-// is unbound a w within t is accepted, and recheck compares the final sets.
+// parameter not yet bound when at substituted w is missing from it, though
+// unify may bind it since (`fn(E): E!void`), so a w within t is accepted
+// for an argument (argSets), which recheck judges against its final type,
+// and elsewhere while a slot is unbound.
 func (in *infer) sameSets(w, t types.ErrorSetID) bool {
 	if w == t {
 		return true
 	}
-	return in.u.tab.Subset(w, t) && in.firstUnbound() >= 0
+	return in.u.tab.Subset(w, t) && (in.argSets || in.firstUnbound() >= 0)
 }
 
 // unifyAt is unify; nested is set below the outermost type.
