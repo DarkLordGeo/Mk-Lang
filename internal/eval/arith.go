@@ -370,7 +370,11 @@ func cast(k mir.CastKind, from, to *tinfo, a uint64) (uint64, types.PanicCode) {
 		if to.class == cChar && k == mir.CastChecked && (val >= 0xd800 && val <= 0xdfff) {
 			return 0, types.PanicCast
 		}
-		return val & mask(to.width), types.PanicNone
+		r := val & mask(to.width)
+		if to.enum && k == mir.CastChecked && !isDiscr(to, r) {
+			return 0, types.PanicCast
+		}
+		return r, types.PanicNone
 	case from.class == cFloat && to.class == cFloat:
 		if from.width == to.width {
 			return a, types.PanicNone
@@ -439,6 +443,17 @@ func cast(k mir.CastKind, from, to *tinfo, a uint64) (uint64, types.PanicCode) {
 
 func isIntLike(ti *tinfo) bool {
 	return ti.class == cInt || ti.class == cBool || ti.class == cChar
+}
+
+// isDiscr reports whether the tag bits x are a discriminant of the
+// payload-free enum ti, which Cast[E](n) requires as native code does.
+func isDiscr(ti *tinfo, x uint64) bool {
+	for _, v := range ti.layout.Variants {
+		if v.Discr == x {
+			return true
+		}
+	}
+	return false
 }
 
 // intFits reports whether the source value v (sign-extended, negative
