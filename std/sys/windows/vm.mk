@@ -2,26 +2,19 @@
 // code at run time, and on Windows that must hold to W^X: no page is ever
 // writable and executable at once.
 //
-// What: VmProtect, VmCode with VmCodeNew, VmCodeCommit, VmCodeDecommit,
-// VmCodePerPage, VmCodeBeginWrite, VmCodeEndWrite, VmCodeProtect,
-// VmCodeTestGrowFault, VmCodeFree and VmFlush.
+// What: VmProtect, VmCode with VmCodeNew, VmCodeCommit, VmCodePerPage,
+// VmCodeBeginWrite, VmCodeEndWrite, VmCodeProtect and VmCodeFree, and VmFlush.
 //
 // How: protection changes on committed pages (VirtualProtect), a code
 // region's two views of one pagefile-backed section (the writable view kept
 // PAGE_READWRITE and never executable, the executable view PAGE_EXECUTE_READ
-// and never writable, so Edit/EditRange/Done need zero protection system
-// calls; a decommitted page is MEM_RESET and no-access in both until it is
-// committed again, when it is zeroed), and the instruction-cache flush
-// (FlushInstructionCache).
-// An executable view aligned past the 64 KiB allocation granularity comes
-// from a section oversized by the alignment, used from its first aligned
-// address. Each returns GetLastError's code or 0, so the caller can make
-// vm.Error.Os.
+// and never writable throughout, so Edit/EditRange/Done need zero protection
+// system calls), and the instruction-cache flush (FlushInstructionCache).
+// Each returns GetLastError's code or 0, so the caller can make vm.Error.Os.
 
 import std.raw
 
 const VmPageReadOnly: u32 = 0x02
-const VmPageExecuteRead: u32 = 0x20
 const VmPageExecuteReadWrite: u32 = 0x40
 const VmFileMapWrite: u32 = 0x0002
 const VmFileMapRead: u32 = 0x0004
@@ -29,14 +22,8 @@ const VmFileMapExecute: u32 = 0x0020
 // SEC_RESERVE: a section whose pages are reserved, each committed later by
 // VirtualAlloc(MEM_COMMIT) through a view (VmCodeCommit).
 const VmSecReserve: u32 = 0x0400_0000
-// MEM_RESET: the contents of committed pages are no longer wanted; they
-// stay committed, and may read as before or as zero.
-const VmMemReset: u32 = 0x8_0000
 // INVALID_HANDLE_VALUE: a section backed by the paging file.
 const VmPagefile: uint = 0xFFFF_FFFF_FFFF_FFFF
-// The allocation granularity: MapViewOfFile places every view at a multiple
-// of 64 KiB.
-const VmGranule: int = 0x1_0000
 
 /// VmProtect sets the protection of the committed pages [p, p + size):
 /// prot 0 none, 1 read, 2 read-write (never executable: std.vm's Prot has no
@@ -57,133 +44,56 @@ export VmProtect(p: *u8, size: int, prot: u32): i64 {
 /// VmCode is a code region's two views of one section: w the writable view
 /// (read-write on committed pages, never executable), x read-execute (never
 /// writable), each size bytes; err GetLastError's code when it could not be
-/// made (then both are null). wv and xv are the views as mapped, which w and
-/// x start inside when the region is aligned past 64 KiB.
+/// made (then both are null).
 export struct VmCode {
     export w: *u8
     export x: *u8
     export err: i64
-    wv: *u8
-    xv: *u8
 }
 
-// VmCodeErr is a VmCode that could not be made, with the code e.
-VmCodeErr(e: i64): VmCode {
-    return VmCode(w: raw.Null[u8](), x: raw.Null[u8](), err: e, wv: raw.Null[u8](), xv: raw.Null[u8]())
-}
-
-/// VmCodeNew makes a code region of size bytes whose executable view starts
-/// at a multiple of align (a power of two): a pagefile-backed section
+/// VmCodeNew makes a code region of size bytes: a pagefile-backed section
 /// created PAGE_EXECUTE_READWRITE (the most any view may take), committed
 /// whole (commit) or SEC_RESERVE (not commit: every page reserved until
 /// VmCodeCommit), mapped once FILE_MAP_WRITE and once FILE_MAP_READ |
-/// FILE_MAP_EXECUTE; the section handle is closed, the views keep it. An
-/// align past 64 KiB makes the section align bytes larger and uses it from
-/// the executable view's first aligned address, w at the same section
-/// offset (committed whole, the extra bytes are charged too). Because w is
-/// never executable and x is never writable, W^X holds without calling
+/// FILE_MAP_EXECUTE; the section handle is closed, the views keep it. Because
+/// w is never executable and x is never writable, W^X holds without calling
 /// VirtualProtect on Edit or Done. On any failure what was made is undone
 /// and err holds the code.
 /// O(1): three system calls (four on failure); commits nothing until written.
-export VmCodeNew(size: int, align: int, commit: bool): VmCode {
-    slack := if align > VmGranule { align } else { 0 }
-    total := size + slack
-    u := Trunc[u64](total)
+export VmCodeNew(size: int, commit: bool): VmCode {
+    u := Trunc[u64](size)
     prot: u32 = if commit { VmPageExecuteReadWrite } else { VmPageExecuteReadWrite | VmSecReserve }
     unsafe "kernel32 on a handle this function owns and closes; the views are new and the caller's" {
         h := CreateFileMappingW(VmPagefile, raw.Null[u8](), prot, Trunc[u32](u >> 32), Trunc[u32](u), raw.Null[u16]())
         if h == 0 {
-            return VmCodeErr(i64(GetLastError()))
+            return VmCode(w: raw.Null[u8](), x: raw.Null[u8](), err: i64(GetLastError()))
         }
-        w := MapViewOfFile(h, VmFileMapWrite, 0, 0, Trunc[uint](total))
+        w := MapViewOfFile(h, VmFileMapWrite, 0, 0, Trunc[uint](size))
         if raw.IsNull(w) {
             e := i64(GetLastError())
             _ = CloseHandle(h)
-            return VmCodeErr(e)
+            return VmCode(w: raw.Null[u8](), x: raw.Null[u8](), err: e)
         }
-        x := MapViewOfFile(h, VmFileMapRead | VmFileMapExecute, 0, 0, Trunc[uint](total))
+        x := MapViewOfFile(h, VmFileMapRead | VmFileMapExecute, 0, 0, Trunc[uint](size))
         e := i64(GetLastError())
         _ = CloseHandle(h)
         if raw.IsNull(x) {
             _ = UnmapViewOfFile(w)
-            return VmCodeErr(e)
+            return VmCode(w: raw.Null[u8](), x: raw.Null[u8](), err: e)
         }
-        var d: uint = 0
-        if slack > 0 {
-            m := Trunc[uint](align) - 1
-            d = ((raw.Addr(x) + m) & ~m) - raw.Addr(x)
-        }
-        return VmCode(w: raw.FromAddr[u8](raw.Addr(w) + d), x: raw.FromAddr[u8](raw.Addr(x) + d), err: 0, wv: w, xv: x)
+        return VmCode(w: w, x: x, err: 0)
     }
 }
 
-/// VmCodeCommit commits [offset, offset + size) of a region VmCodeNew made,
-/// page-aligned and inside it, pages VmCodeDecommit took included, so that
-/// every page reads zero. By runs of pages in one state (VirtualQuery on the
-/// writable view): a run the section has not committed is committed through
-/// the writable view with PAGE_READWRITE (VirtualAlloc(MEM_COMMIT)) and is
-/// zero already; a run it has committed is one VmCodeDecommit made
-/// no-access, whose contents MEM_RESET may have left, so its writable view
-/// is made read-write and it is zeroed. Only then is the executable view
-/// made PAGE_EXECUTE_READ over the whole range, so no stale byte runs. 0, or
+/// VmCodeCommit commits [offset, offset + size) of a region VmCodeNew made
+/// with commit false, page-aligned and inside it: VirtualAlloc(MEM_COMMIT)
+/// through the writable view with PAGE_READWRITE, which commits the
+/// section's pages so the executable view sees them PAGE_EXECUTE_READ. 0, or
 /// GetLastError's code.
-/// O(size) for the runs VmCodeDecommit took, which are zeroed, O(1) for the
-/// rest: two system calls per run, plus one.
+/// O(1): one system call; commits size bytes.
 export VmCodeCommit(c: &VmCode, offset: int, size: int): i64 {
-    var old: u32 = 0
-    var mbi: [6]u64 = [0; 6]
-    unsafe "kernel32; [w + offset, w + offset + size) and [x + offset, x + offset + size) lie in the caller's views, and mbi and old are locals" {
-        var at := raw.Addr(c.w) + Trunc[uint](offset)
-        end := at + Trunc[uint](size)
-        for at < end {
-            // MEMORY_BASIC_INFORMATION: BaseAddress, AllocationBase,
-            // AllocationProtect, RegionSize, then State (the low half of
-            // the fifth word).
-            if VirtualQuery(raw.FromAddr[u8](at), raw.PtrCast[u64, u8](raw.DataMut(mut mbi[..])), 48) == 0 {
-                return i64(GetLastError())
-            }
-            var stop := Trunc[uint](mbi[0]) + Trunc[uint](mbi[3])
-            if stop > end || stop <= at {
-                stop = end
-            }
-            p := raw.FromAddr[u8](at)
-            if raw.IsNull(VirtualAlloc(p, stop - at, MemCommit, PageReadWrite)) {
-                return i64(GetLastError())
-            }
-            if Trunc[u32](mbi[4]) == MemCommit {
-                raw.Fill(p, 0, Trunc[int](stop - at))
-            }
-            at = stop
-        }
-        if VirtualProtect(raw.FromAddr[u8](raw.Addr(c.x) + Trunc[uint](offset)), Trunc[uint](size), VmPageExecuteRead, raw.OfMut(mut old)) == 0 {
-            return i64(GetLastError())
-        }
-        return 0
-    }
-}
-
-/// VmCodeDecommit drops the contents of the committed pages [offset, offset
-/// + size) of c and takes away all access: the executable view becomes
-/// PAGE_NOACCESS, the writable view's pages are marked MEM_RESET (their
-/// contents are no longer wanted: the memory manager may drop them without
-/// writing them to the paging file, and touches none that are not in
-/// memory), then the writable view becomes PAGE_NOACCESS too, so a read,
-/// write or call through either faults until VmCodeCommit, which zeroes
-/// them. A section's committed page cannot be decommitted on its own
-/// (VirtualFree refuses a mapped view, 87), so the pages keep their commit
-/// charge until VmCodeFree. 0, or GetLastError's code.
-/// O(1): three system calls; touches no page and allocates nothing.
-export VmCodeDecommit(c: &VmCode, offset: int, size: int): i64 {
-    var old: u32 = 0
-    unsafe "kernel32; [w + offset, w + offset + size) is committed and read-write in the caller's writable view, [x + offset, x + offset + size) in its executable view, and old is a local" {
-        w := raw.FromAddr[u8](raw.Addr(c.w) + Trunc[uint](offset))
-        if VirtualProtect(raw.FromAddr[u8](raw.Addr(c.x) + Trunc[uint](offset)), Trunc[uint](size), PageNoAccess, raw.OfMut(mut old)) == 0 {
-            return i64(GetLastError())
-        }
-        if raw.IsNull(VirtualAlloc(w, Trunc[uint](size), VmMemReset, PageNoAccess)) {
-            return i64(GetLastError())
-        }
-        if VirtualProtect(w, Trunc[uint](size), PageNoAccess, raw.OfMut(mut old)) == 0 {
+    unsafe "kernel32; [w + offset, w + offset + size) lies in the caller's writable view" {
+        if raw.IsNull(VirtualAlloc(raw.FromAddr[u8](raw.Addr(c.w) + Trunc[uint](offset)), Trunc[uint](size), MemCommit, PageReadWrite)) {
             return i64(GetLastError())
         }
         return 0
@@ -209,13 +119,6 @@ export VmCodeBeginWrite(c: &VmCode): i64 {
 export VmCodeEndWrite(c: &VmCode) {
 }
 
-/// VmCodeTestGrowFault has std/sys/macos's contract; Windows keeps no table of
-/// threads holding a JIT write window, so it returns false. For tests only.
-/// O(1); allocates nothing.
-export VmCodeTestGrowFault(on: bool): bool {
-    return false
-}
-
 /// VmCodeProtect sets the writable view's committed pages [offset, offset +
 /// size) to PAGE_READWRITE (writable) or PAGE_READONLY (sealed); the
 /// executable view is untouched. 0, or GetLastError's code.
@@ -236,8 +139,8 @@ export VmCodeProtect(c: &VmCode, offset: int, size: int, writable: bool): i64 {
 /// O(1): two system calls; gives back the region. Allocates nothing.
 export VmCodeFree(c: &VmCode, size: int) {
     unsafe "kernel32; both views are the caller's and no longer used" {
-        _ = UnmapViewOfFile(c.wv)
-        _ = UnmapViewOfFile(c.xv)
+        _ = UnmapViewOfFile(c.w)
+        _ = UnmapViewOfFile(c.x)
     }
 }
 

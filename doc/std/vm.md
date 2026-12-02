@@ -30,11 +30,9 @@ import std.vm
 | Make pages usable, or drop them | `Region.Commit`, `Region.Decommit` |
 | Make pages read-only or inaccessible | `Region.Protect` with a `Prot` |
 | Give the space back | `Region.Release` |
-| Memory for generated code | `CodeRegion.New` (committed), `CodeRegion.Reserve` (committed by the page) or `CodeRegion.ReserveAligned` (committed by the page, at an aligned address) |
-| Add or drop code pages | `CodeRegion.Commit`, `CodeRegion.Decommit` |
+| Memory for generated code | `CodeRegion.New` (committed) or `CodeRegion.Reserve` (committed by the page) |
 | Write code, then run it | `CodeRegion.Edit`, `CodeRegion.EditRange` -> `CodeWriter` (`Bytes`, `Flush`, `Done`), then `CodeRegion.Entry` |
 | Register JIT unwind data | `CodeRegion.RegisterUnwind`, `CodeRegion.UnregisterUnwind` |
-| Emit code on several tasks at once | `CodeRegion.Split` -> `CodeSlice` (`Entry`, `Commit`, `Decommit`, `Edit`, `EditRange`, `Done`) |
 | Shared memory across processes | `SharedRegion.New`, `SharedRegion.FromHandle`, `SharedRegion.FromFile`, `SharedRegion.AsFile`, `SharedRegion.Handle`, `SharedRegion.Size`, `SharedRegion.View`, `SharedRegion.Release` |
 | Tear-safe peer byte transfer | `VolatileSlice` (`Len`, `Slice`, `CopyIn`, `CopyOut` over `raw.AtomicCopy`) |
 
@@ -65,11 +63,8 @@ A `CodeRegion` is memory for code that the program generates, enforcing W^X on e
 - `CodeWriter` is linear and borrows `CodeRegion` mutably (`mut self`), so the compiler prevents forgetting `Done` (E0402), prevents holding `w.Bytes()` past `Done` (E0503), and prevents calling `Entry`, `Commit`, `Edit`, `RegisterUnwind`, `UnregisterUnwind` or `Release` while a write window is open.
 - Do not hold a `CodeWriter` across an `Io` wait or task suspension: on arm64 macOS JIT write protection belongs to the calling OS thread, so resuming on another carrier would leave the original carrier write-enabled.
 - `CodeRegion.New(size)` commits every page ready to execute at `Entry`. `CodeRegion.Reserve(size)` commits none, and `Commit(offset, len)` adds committed pages as code grows. A write to a page not committed faults, and so does a read or call into one (a call faults as a fault in a code region).
-- `CodeRegion.ReserveAligned(size, align)` is `Reserve` with `Entry(0)` a multiple of `align`, a power of two: a JIT can find a code address's region by masking. An `align` past the page size (past 64 KiB on Windows) holds `align` more bytes of address space, never committed.
-- `Decommit(offset, len)` takes committed pages away: their contents go and any access faults until `Commit` takes them again, when they read as zero. On Linux and macOS their memory goes back to the OS. Windows cannot decommit part of a section, so there the pages are made inaccessible and their contents marked unwanted (`MEM_RESET`: the OS may drop them from memory without writing them to the paging file), they keep their commit charge until `Release`, and `Commit` zeroes them when it takes them back. `Decommit` touches no page, so decommitting pages that were never written brings none into memory.
 - A fault in a code region goes to the fault filters of [std.runtime](runtime.md#fault-filters), never to Mk's report of a fault in Mk code. The runtime tracks live code regions in a dynamically growable lock-free table with no fixed region count cap.
 - `Entry` panics with code 2 for an offset outside `[0, Size())`.
-- `Split(offset, len)` claims whole pages of a region as a `CodeSlice`, a linear handle: only its holder commits, decommits and writes them (`Commit`, `Decommit`, `Edit`, `EditRange`, with offsets in the slice), and `Done` gives them back. No two live slices share a page: a `Split` that overlaps one fails with `Os(170)` (Windows' `ERROR_BUSY`, the same code on every target) and claims nothing. A slice borrows the region shared, so `Entry` and further `Split`s stay open while it lives, and the region's `Edit`, `EditRange`, `Commit`, `Decommit` and `Release` wait until every slice is done (E0501, E0503). So compiler tasks can each emit into their own slice while other tasks run code anywhere in the region.
 - On Windows a code region is a pagefile-backed section mapped twice (the writable view read-write and never executable, the executable view read-execute and never writable throughout, so `Edit`, `EditRange` and `Done` perform zero `VirtualProtect` system calls); on Linux a memfd mapped twice the same way (`Edit`, `EditRange` and `Done` perform zero `mprotect` system calls); on arm64 macOS a `MAP_JIT` mapping whose write-vs-execute mode switches per thread through `pthread_jit_write_protect_np` when the host supports it (other threads stay in execute mode while one thread edits), falling back to a private anonymous mapping toggled between read-write during `Edit` and read-execute outside it via `mprotect` (as on x86_64 macOS) when per-thread JIT write protection is unavailable or `MAP_JIT` is refused by policy.
 
 ## Shared memory
@@ -90,7 +85,6 @@ A reservation, shared region or code mapping belongs to the process, not to a th
 | `SharedRegion` | yes | yes | Asserted: the backing mapping stays open until linear `Release`, and concurrent peer-safe `CopyIn` / `CopyOut` run through `VolatileSlice` |
 | `VolatileSlice` | no | no | `view` slice over untrusted peer pages borrowing `&SharedRegion`, preventing it from outliving `Release` |
 | `CodeRegion` | yes | yes | Asserted, since it holds the views as raw pointers. Every change takes `mut self` or `self`, and `Size` and `Entry`, its `&self` methods, only read. So a code space can sit behind a `Mutex` or `atomic.Spin` that compile tasks share, and many tasks can run its code through a `&` |
-| `CodeSlice` | yes | yes | Asserted: it changes only its own pages, through OS calls that are safe beside calls on other pages and atomic bitmap words, and its `&self` method, `Entry`, only reads. It borrows its region, so it lives inside a `scope` that joins before the region changes |
 | `CodeWriter` | no | no | arm64 macOS's JIT write mode belongs to the thread that opened the window, so a writer stays on its task: it holds a raw pointer to its region and asserts nothing (E1001, E1002) |
 | `Prot`, `Error` | yes | yes | Plain values |
 
@@ -106,13 +100,13 @@ A reservation, shared region or code mapping belongs to the process, not to a th
 | `Misaligned` | An offset, length or size is not whole pages (or 4-byte / 12-byte aligned for `RegisterUnwind`), or is outside the region |
 | `OutOfMemory` | The OS has no such range, or refuses the commit charge (including dynamic region or unwind metadata slabs) |
 | `Unsupported` | This target cannot do it |
-| `Os(code)` | Any other refusal, with the OS's code (`GetLastError` on Windows, `errno` on Linux and macOS); `Os(487)` for a page that is not committed and `Os(170)` for a `Split` over a live slice's page, on every target |
+| `Os(code)` | Any other refusal, with the OS's code (`GetLastError` on Windows, `errno` on Linux and macOS) |
 
 A `Commit` that fails part way leaves the pages it committed before the failure committed.
 
 ## Memory and cost
 
-`std.vm` never allocates from a Mk allocator. A `Region` keeps one bit per page in a bitmap of its own, a second reservation rounded up to a page. That is one page for up to 128 MiB of 4 KiB pages, 1 MiB for 32 GiB. On Linux the reservation is made with `MAP_NORESERVE`, so even a 32 GiB reservation costs no commit charge, and the bitmap is not charged either. On Windows the bitmap is charged. A `CodeRegion` keeps two such bitmaps in one reservation, which pages are committed and which a live `CodeSlice` holds; `Split` and `CodeSlice.Done` cost one atomic operation per 64 pages and no system call.
+`std.vm` never allocates from a Mk allocator. A `Region` keeps one bit per page in a bitmap of its own, a second reservation rounded up to a page. That is one page for up to 128 MiB of 4 KiB pages, 1 MiB for 32 GiB. On Linux the reservation is made with `MAP_NORESERVE`, so even a 32 GiB reservation costs no commit charge, and the bitmap is not charged either. On Windows the bitmap is charged.
 
 `Reserve` and `Release` are a few system calls. `Commit`, `Decommit` and `Protect` cost one system call per run of pages they change, plus a scan of the bitmap at 64 pages per word. `CodeRegion.Edit`, `CodeRegion.EditRange` and `CodeWriter.Done` are O(1) with zero protection system calls on Windows, Linux, and arm64 macOS when `MAP_JIT` per-thread write protection is active; on x86_64 macOS and arm64 macOS fallback they cost one system call per run of committed pages (or one `mprotect` call for `EditRange`) plus the bitmap scan.
 
@@ -307,8 +301,7 @@ is writable and executable at once. To emit or patch code, call Edit or
 EditRange to open a linear CodeWriter, write through CodeWriter.Bytes,
 flush the instruction cache with CodeWriter.Flush, close the window with
 CodeWriter.Done, register optional unwind data with RegisterUnwind, and run
-at Entry. To let several tasks emit code at once while others run it,
-Split hands out CodeSlices, linear handles on disjoint page ranges.
+at Entry.
 
 On Windows it is a pagefile-backed section mapped twice (a read-write
 view that is never executable, and a read-execute view that is never
@@ -320,9 +313,8 @@ pthread_jit_write_protect_np when the host supports it, falling back to a
 private anonymous mapping toggled between read-write during Edit and
 read-execute outside it via mprotect (as on x86_64 macOS) when it does not.
 
-A region from New is committed whole; one from Reserve or ReserveAligned
-has no page committed until Commit takes it, and Decommit gives pages
-back. Linear: end it with Release.
+A region from New is committed whole; one from Reserve has no page
+committed until Commit takes it. Linear: end it with Release.
 
 Send and Share: a task may own it, edit it and release it, and several
 tasks may run its code through a & while none edits. A CodeWriter is
@@ -336,44 +328,17 @@ export CodeRegion.Commit(mut self, offset: int, len: int): Error!void
 
 - Errors: Error (OutOfMemory, Misaligned, Os(code: i64), Unsupported)
 
-Commits [offset, offset + len). Its pages not yet committed read as zero
-and become sealed (non-writable until Edit) and executable at Entry.
-Pages already committed keep their contents and protection. On a region
-from New, whose pages are all committed until Decommit, it only checks
-the range. Taking mut self prevents Commit from racing with Edit, Entry
-or a live CodeSlice.
+Commits [offset, offset + len) of a region from Reserve. Its pages not
+yet committed read as zero and become sealed (non-writable until Edit)
+and executable at Entry. Pages already committed keep their contents and
+protection. On a region from New, whose pages are all committed, it only
+checks the range. Taking mut self prevents Commit from racing with Edit
+or Entry.
 
 Fails with Misaligned for a range that is not whole pages inside the
 region, and Os when the OS refuses; the runs committed before it stay
 committed. O(len / (64 pages)) bitmap words, plus one system call per
-run of uncommitted pages (two on Linux; on Windows two per run of pages
-in one OS state, plus one, and the pages Decommit took are zeroed:
-O(len) for those); allocates nothing.
-
-### `CodeRegion.Decommit`
-
-```
-export CodeRegion.Decommit(mut self, offset: int, len: int): Error!void
-```
-
-- Errors: Error (OutOfMemory, Misaligned, Os(code: i64), Unsupported)
-
-Decommits [offset, offset + len): its committed pages lose their
-contents and all access, so a read, write or call into one faults (as a
-fault in a code region) until Commit takes it again, when it reads as
-zero. Pages not committed are left alone. On Linux and macOS the pages'
-memory is given back; on Windows a section's page cannot be decommitted
-on its own, so Decommit takes away access and marks the page's contents
-unwanted (MEM_RESET: the OS may drop it from memory without writing it
-to the paging file), and the page keeps its commit charge until Release;
-Commit zeroes it when it takes it back. Decommit touches no page. Code a
-task still runs there faults: the fn values made from Entry into the
-range are dead.
-
-Fails with Misaligned for a range that is not whole pages inside the
-region, and Os when the OS refuses; the runs decommitted before it stay
-decommitted. O(len / (64 pages)) bitmap words, plus three system calls
-per run of committed pages; allocates nothing.
+run of uncommitted pages (two on Linux); allocates nothing.
 
 ### `CodeRegion.Edit`
 
@@ -424,9 +389,8 @@ protection, JIT write mode is still per calling thread.
 
 Fails with Misaligned when offset or len is negative, not a multiple of
 PageSize(), or outside the region; fails with Os(487) when any page in
-`[offset, offset + len)` is uncommitted; fails with Os when the OS
-refuses protection. O(len / (64 pages)) bitmap words and O(1) system
-calls; allocates nothing.
+`[offset, offset + len)` of a reserved region is uncommitted; fails with Os
+when the OS refuses protection. O(1) system calls; allocates nothing.
 
 ### `CodeRegion.Entry`
 
@@ -450,10 +414,9 @@ A code region of size bytes, rounded up to whole pages, committed whole
 and executable at Entry.
 
 Fails with Misaligned for a size that is not positive, Os when the OS
-refuses (Os(38), ENOSYS, on x86_64-nutshell), and OutOfMemory if its
-bitmaps (two bits per page rounded up to a page) or the dynamic region
-table cannot commit an additional backing page. O(Size / (64 pages))
-bitmap words and O(1) system calls; allocates nothing on the heap.
+refuses (Os(38), ENOSYS, on x86_64-nutshell), and OutOfMemory if the
+dynamic region table cannot commit an additional backing page. Allocates
+nothing on the heap.
 
 ### `CodeRegion.RegisterUnwind`
 
@@ -477,9 +440,9 @@ Format by target:
 
 Fails with Misaligned if offset or len is negative, not 4-byte aligned on
 offset, out of bounds, len <= 0 (or not a multiple of 12 on Windows);
-Os(487) if any page in `[offset, offset + len)` is uncommitted;
-OutOfMemory if unwind tracking allocation fails; Os or Unsupported if OS
-registration fails. Callable only in unsafe (E1101).
+Os(487) if any page in `[offset, offset + len)` of a reserved region is
+uncommitted; OutOfMemory if unwind tracking allocation fails; Os or
+Unsupported if OS registration fails. Callable only in unsafe (E1101).
 
 ### `CodeRegion.Release`
 
@@ -488,8 +451,8 @@ export CodeRegion.Release(self)
 ```
 
 Unregisters any unwind metadata, removes the region from the fault path's
-table, unmaps the region's view(s), and gives back its bitmaps. O(1)
-system calls plus unwind cleanup; allocates nothing.
+table, unmaps the region's view(s), and gives back a reserved region's
+commit bitmap. O(1) system calls plus unwind cleanup; allocates nothing.
 
 ### `CodeRegion.Reserve`
 
@@ -507,28 +470,9 @@ region, which goes to runtime.AddFaultFilter's filters). On Windows it is
 a section made SEC_RESERVE; on Linux a memfd with both views mapped with
 no access; on macOS a mapping with PROT_NONE (MAP_JIT on arm64).
 
-Fails as New does. O(1) system calls; allocates nothing on the heap.
-
-### `CodeRegion.ReserveAligned`
-
-```
-export CodeRegion.ReserveAligned(size: int, align: int): Error!CodeRegion
-```
-
-- Errors: Error (OutOfMemory, Misaligned, Os(code: i64), Unsupported)
-
-A code region as Reserve makes, whose executable view starts at a
-multiple of align, so Entry(0) % align == 0: a JIT can find a code
-address's region by masking, or place code within a branch's reach of an
-aligned base. align is a power of two; an align below a page acts as a
-page. An align past the page size (past 64 KiB on Windows) reserves
-align more bytes of address space, never committed, for the life of the
-region.
-
-Fails with Misaligned for a size that is not positive or an align that
-is not a positive power of two, OutOfMemory when size and align together
-pass 2^62, and as New does. O(1) system calls; allocates nothing on the
-heap.
+Fails as New does, and with OutOfMemory when its commit bitmap (one bit
+per page rounded up to a page, as a Region's) or a region-table chunk
+cannot be made. Allocates nothing on the heap.
 
 ### `CodeRegion.Size`
 
@@ -538,24 +482,6 @@ export CodeRegion.Size(&self): int
 
 The region's size in bytes, a whole number of pages. O(1); allocates
 nothing.
-
-### `CodeRegion.Split`
-
-```
-export CodeRegion.Split(&self, offset: int, len: int): Error!CodeSlice from self
-```
-
-- Flows: The result borrows from self.
-- Errors: Error (OutOfMemory, Misaligned, Os(code: i64), Unsupported)
-
-Claims [offset, offset + len), whole pages inside the region, as a
-CodeSlice. The pages keep their contents and commit state.
-
-Fails with Misaligned for a range that is not whole pages inside the
-region or is empty, and with Os(170) (Windows' ERROR_BUSY, the same code
-on every target) when a live CodeSlice holds a page of the range; then
-no page is claimed. O(len / (64 pages)) atomic bitmap words; no system
-call; allocates nothing.
 
 ### `CodeRegion.UnregisterUnwind`
 
@@ -567,136 +493,24 @@ Unregisters all unwind tables registered on self by RegisterUnwind.
 Safe when nothing is registered; Release also unregisters automatically.
 Callable only in unsafe (E1101).
 
-### `CodeSlice`
-
-```
-export linear view struct CodeSlice
-```
-
-A claim on whole pages of a CodeRegion, made by CodeRegion.Split: only
-its holder commits, decommits and writes those pages, and no other
-CodeSlice holds any of them, so two tasks that each hold a slice emit
-code at once without excluding each other, while any task runs code
-anywhere in the region through Entry.
-
-Linear: end it with Done, which gives its pages back to the region. It
-borrows the region shared while live, so the region's Edit, Commit,
-Decommit and Release wait for every slice to end. Send and Share: a
-slice may go to the task that compiles into it, and tasks may read its
-Entry through a &. Offsets its methods take are relative to the slice.
-
-### `CodeSlice.Commit`
-
-```
-export CodeSlice.Commit(mut self, offset: int, len: int): Error!void
-```
-
-- Errors: Error (OutOfMemory, Misaligned, Os(code: i64), Unsupported)
-
-Commits [offset, offset + len) of the slice, as CodeRegion.Commit does,
-while tasks run code in other pages of the region.
-
-Fails with Misaligned for a range that is not whole pages inside the
-slice, and Os when the OS refuses; the runs committed before it stay
-committed. O(len / (64 pages)) bitmap words, plus one system call per
-run of uncommitted pages (two on Linux; on Windows two per run of pages
-in one OS state, plus one, and the pages Decommit took are zeroed:
-O(len) for those); allocates nothing.
-
-### `CodeSlice.Decommit`
-
-```
-export CodeSlice.Decommit(mut self, offset: int, len: int): Error!void
-```
-
-- Errors: Error (OutOfMemory, Misaligned, Os(code: i64), Unsupported)
-
-Decommits [offset, offset + len) of the slice, as CodeRegion.Decommit
-does: the pages lose their contents and all access until Commit takes
-them again.
-
-Fails with Misaligned for a range that is not whole pages inside the
-slice, and Os when the OS refuses. O(len / (64 pages)) bitmap words,
-plus three system calls per run of committed pages; touches no page and
-allocates nothing.
-
-### `CodeSlice.Done`
-
-```
-export CodeSlice.Done(self)
-```
-
-Ends the slice: its pages go back to the region, keeping their contents
-and commit state, and a later Split may claim them. O(len / (64 pages))
-atomic bitmap words; allocates nothing.
-
-### `CodeSlice.Edit`
-
-```
-export CodeSlice.Edit(mut self): Error!CodeWriter from self
-```
-
-- Flows: The result borrows from self.
-- Errors: Error (OutOfMemory, Misaligned, Os(code: i64), Unsupported)
-
-Opens an exclusive write window over the whole slice, as
-CodeRegion.Edit does over a region: Bytes is the slice's len bytes,
-index 0 at the slice's first byte, and Flush takes offsets in the
-slice. A write to a page not committed faults. On x86_64 macOS and the
-arm64 mprotect fallback only the slice's committed pages become
-writable, and stop being executable, until Done.
-
-Fails with Os when the OS refuses. O(1) on Windows, Linux and arm64 macOS
-with MAP_JIT; elsewhere O(len / (64 pages)) bitmap words plus one system
-call per run of committed pages; allocates nothing.
-
-### `CodeSlice.EditRange`
-
-```
-export CodeSlice.EditRange(mut self, offset: int, len: int): Error!CodeWriter from self
-```
-
-- Flows: The result borrows from self.
-- Errors: Error (OutOfMemory, Misaligned, Os(code: i64), Unsupported)
-
-Opens an exclusive write window over [offset, offset + len) of the
-slice, as CodeRegion.EditRange does: every page of it committed, len 0 a
-window that touches nothing.
-
-Fails with Misaligned for a range that is not whole pages inside the
-slice, Os(487) when a page of it is not committed, and Os when the OS
-refuses. O(len / (64 pages)) bitmap words and O(1) system calls;
-allocates nothing.
-
-### `CodeSlice.Entry`
-
-```
-export CodeSlice.Entry(&self, offset: int): uint
-```
-
-The executable address of the byte at offset in the slice, as
-CodeRegion.Entry gives it for the slice's offset in the region plus
-offset. An offset outside the slice's len bytes panics with the bounds
-code (2). O(1); allocates nothing.
-
 ### `CodeWriter`
 
 ```
 export linear view struct CodeWriter
 ```
 
-An open exclusive write window into a CodeRegion or a CodeSlice, returned
-by Edit or EditRange. It borrows the region or slice mutably while live,
-so no concurrent Edit, Commit, Decommit, Entry or Release can touch it
-until Done closes the window. Write code through Bytes, flush the
-instruction cache with Flush, and end the window with Done.
+An open exclusive write window into a CodeRegion, returned by
+CodeRegion.Edit. It borrows the CodeRegion mutably while live, so no
+concurrent Edit, Commit, Entry or Release can touch the region until Done
+closes the window. Write code through Bytes, flush the instruction cache
+with Flush, and end the window with Done.
 
 Linear: every path must close it with Done (use `defer w.Done()`). Do not
 hold a CodeWriter across an Io wait or task suspension: on arm64 macOS
 JIT write protection belongs to the calling OS thread, so resuming on
 another carrier would leave the original carrier write-enabled. For the
-same reason it is neither Send nor Share (its raw pointers to the views
-assert nothing), so it never passes to another task. The checker lets
+same reason it is neither Send nor Share (its raw pointer to the region
+asserts nothing), so it never passes to another task. The checker lets
 its Bytes go to a task, but the scope's join, a wait, then comes before
 Done, and on arm64 macOS with MAP_JIT a write from a thread other than
 the one that opened the window faults: write them on this task.
@@ -709,9 +523,10 @@ export CodeWriter.Bytes(mut self): mut []u8 from self
 
 - Flows: The result borrows from self.
 
-The window's writable bytes while this CodeWriter lives. What they hold
+The region's writable bytes while this CodeWriter lives. What they hold
 is seen through the executable view after Flush and Done. A write to a
-page that is not committed faults. O(1); allocates nothing.
+page that a region from Reserve has not committed faults. O(1); allocates
+nothing.
 
 ### `CodeWriter.Done`
 
@@ -728,7 +543,7 @@ when no nested window remains).
 Infallible so `defer w.Done()` works on every path; if the OS refuses a
 page protection change, Done still attempts every remaining committed
 run. O(1) on Windows, Linux, and arm64 macOS with MAP_JIT; on x86_64 macOS
-and arm64 macOS fallback O(window / (64 pages)) bitmap words for Edit or
+and arm64 macOS fallback O(Size / (64 pages)) bitmap words for Edit or
 O(1) system call for EditRange; allocates nothing.
 
 ### `CodeWriter.Flush`
@@ -741,11 +556,10 @@ Makes the bytes written at [offset, offset + len) visible to execution:
 FlushInstructionCache on Windows, sys_icache_invalidate on arm64 macOS,
 data-cache clean and instruction-cache invalidate on arm64 Linux, and a
 fence on x86_64 Linux and macOS, whose caches are coherent. Call it after
-writing code and before Done. Offset is relative to the window (to the
-edited range for EditRange, to the slice for a CodeSlice's Edit). A
-range outside the writer window is clipped to it; on arm64 only
-committed pages may be flushed. O(len / cache line) on arm64, O(1) on
-x86_64; allocates nothing.
+writing code and before Done. For an EditRange writer, offset is relative
+to the edited range. A range outside the writer window is clipped to it;
+on arm64 only committed pages may be flushed. O(len / cache line) on arm64,
+O(1) on x86_64; allocates nothing.
 
 ### `Error`
 

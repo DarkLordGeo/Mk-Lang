@@ -11814,7 +11814,7 @@ This table lists the importable modules and the names each one exports. The [lib
 | `std.csv` | `Records Record Options DefaultOptions WriteRecord Codec Error` |
 | `std.dl` | `Open Present Library Search Error`, Provisional |
 | `std.runtime` | `Processors Carriers StackBounds StackRemaining ExternalStack EnterExternalStack WithExternalStack RootScope Root Blocking Stop BlockingStop YieldIfNeeded ReadyRead ReadyWrite Ready Waker PanicInfo AddFaultFilter RemoveFaultFilter FaultContext FaultAction FaultKind FilterId RegCount ForeignIo Foreign ForeignContext IoTable IoResult SysErr IoStat IoAddr IoChild IoCallArgs IoWords InertTable Dedicated Thread Joined TaskIo Cycles Likely Unlikely Cold WriteDump Unsupported OsError Error`; `AddFaultFilter`, `RemoveFaultFilter`, `ForeignIo` and `ForeignContext` only inside an unsafe block, and `ForeignIo` and the `Io` table Provisional |
-| `std.vm` | `PageSize Reserve Region CodeRegion CodeSlice CodeWriter SharedRegion VolatileSlice Prot Misaligned Unsupported Os Error`, every call inside an unsafe block |
+| `std.vm` | `PageSize Reserve Region CodeRegion CodeWriter SharedRegion VolatileSlice Prot Misaligned Unsupported Os Error`, every call inside an unsafe block |
 | `std.linux` | `Syscall`, `Syscall0`..`Syscall5`, `Nr`, `NrX64`, `NrA64`, `Nrs`, unsafe blocks only, on `x86_64-linux` and `aarch64-linux` only |
 | `std.testing` | `Fuzz FuzzSys Bench BenchSys ExpectPanic` |
 | `std.image` | `Compare DecodeLimits DecodePng DefaultDecodeLimits Difference EncodePng Error Image Invalid Pixels TooLarge Unsupported Why`, Provisional |
@@ -14190,7 +14190,7 @@ struct PanicInfo {
     export column: int
 }
 
-// std.vm, unsafe only. Region, CodeRegion, CodeSlice, CodeWriter, SharedRegion, VolatileSlice, Prot and Error below are vm's
+// std.vm, unsafe only. Region, CodeRegion, CodeWriter, SharedRegion, VolatileSlice, Prot and Error below are vm's
 error Misaligned
 error Unsupported
 error Os(code: i64)
@@ -14205,23 +14205,14 @@ Region.Protect(&self, offset: int, len: int, p: Prot): vm.Error!void
 Region.Release(self)
 CodeRegion.New(size: int): vm.Error!CodeRegion
 CodeRegion.Reserve(size: int): vm.Error!CodeRegion
-CodeRegion.ReserveAligned(size: int, align: int): vm.Error!CodeRegion
 CodeRegion.Size(&self): int
 CodeRegion.Entry(&self, offset: int): uint
 CodeRegion.Commit(mut self, offset: int, len: int): vm.Error!void
-CodeRegion.Decommit(mut self, offset: int, len: int): vm.Error!void
 CodeRegion.Edit(mut self): vm.Error!CodeWriter from self
 CodeRegion.EditRange(mut self, offset: int, len: int): vm.Error!CodeWriter from self
 CodeRegion.RegisterUnwind(mut self, offset: int, len: int): vm.Error!void
 CodeRegion.UnregisterUnwind(mut self)
 CodeRegion.Release(self)
-CodeRegion.Split(&self, offset: int, len: int): vm.Error!CodeSlice from self
-CodeSlice.Entry(&self, offset: int): uint
-CodeSlice.Commit(mut self, offset: int, len: int): vm.Error!void
-CodeSlice.Decommit(mut self, offset: int, len: int): vm.Error!void
-CodeSlice.Edit(mut self): vm.Error!CodeWriter from self
-CodeSlice.EditRange(mut self, offset: int, len: int): vm.Error!CodeWriter from self
-CodeSlice.Done(self)
 CodeWriter.Bytes(mut self): mut []u8 from self
 CodeWriter.Flush(&self, offset: int, len: int)
 CodeWriter.Done(self)

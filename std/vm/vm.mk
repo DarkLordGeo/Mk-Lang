@@ -2,10 +2,9 @@
 // the program manages itself: reserved, committed and protected by page.
 //
 // What: Reserve, and Region with Base, Size, Commit, Decommit, Protect and
-// Release; Prot; CodeRegion (New, Reserve, ReserveAligned, Size, Entry,
-// Commit, Decommit, Edit, EditRange, RegisterUnwind, UnregisterUnwind,
-// Release) and CodeWriter (Bytes, Flush, Done); PageSize; and the Error set.
-// CodeRegion.Split and CodeSlice are codeslice.mk's.
+// Release; Prot; CodeRegion (New, Reserve, Size, Entry, Commit, Edit,
+// EditRange, Release) and CodeWriter (Bytes, Flush, Done); PageSize; and the
+// Error set.
 //
 // How: every function and method is callable only in `unsafe` (E1101),
 // as fs.Map is: a Region hands out raw
@@ -19,12 +18,11 @@
 // one MAP_JIT mapping whose write-vs-execute mode switches per thread via
 // pthread_jit_write_protect_np when the host supports it, else a private
 // anonymous mapping toggled between read-write and read-execute via mprotect
-// (as on x86_64 macOS). A code region keeps a commit bitmap as a Region
-// does, and a claim bitmap of the pages live CodeSlices hold. Built on
-// std.sys's pages (Reserve, Commit, Decommit, Release, PageSize, VmProtect,
-// VmCodeNew, VmCodeCommit, VmCodeDecommit, VmCodePerPage, VmCodeBeginWrite,
-// VmCodeEndWrite, VmCodeProtect, VmCodeFree, VmFlush, VmCodeRegisterUnwind,
-// VmCodeUnregisterUnwind). There is no large-page support.
+// (as on x86_64 macOS). Built on std.sys's pages (Reserve, Commit, Decommit,
+// Release, PageSize, VmProtect, VmCodeNew, VmCodeCommit, VmCodePerPage,
+// VmCodeBeginWrite, VmCodeEndWrite, VmCodeProtect, VmCodeFree, VmFlush,
+// VmCodeRegisterUnwind, VmCodeUnregisterUnwind). There is no large-page
+// support.
 
 import std.raw
 import std.rt
@@ -131,7 +129,7 @@ NewBits(bitn: int): *u8 {
 }
 
 // BitWord is word w of the commit bitmap at bits (pages 64 * w to
-// 64 * w + 63), a Region's or a CodeRegion's, as an atomic.
+// 64 * w + 63), a Region's or a reserved CodeRegion's, as an atomic.
 BitWord(bits: uint, w: int): &raw.Atomic[u64] {
     unsafe "word w lies in the bitmap at bits, committed whole when its region was made and live until the region is released; every access to it is atomic" {
         return &*raw.FromAddr[raw.Atomic[u64]](bits + Trunc[uint](w * 8))
@@ -333,8 +331,7 @@ export enum Prot {
 /// EditRange to open a linear CodeWriter, write through CodeWriter.Bytes,
 /// flush the instruction cache with CodeWriter.Flush, close the window with
 /// CodeWriter.Done, register optional unwind data with RegisterUnwind, and run
-/// at Entry. To let several tasks emit code at once while others run it,
-/// Split hands out CodeSlices, linear handles on disjoint page ranges.
+/// at Entry.
 ///
 /// On Windows it is a pagefile-backed section mapped twice (a read-write
 /// view that is never executable, and a read-execute view that is never
@@ -346,9 +343,8 @@ export enum Prot {
 /// private anonymous mapping toggled between read-write during Edit and
 /// read-execute outside it via mprotect (as on x86_64 macOS) when it does not.
 ///
-/// A region from New is committed whole; one from Reserve or ReserveAligned
-/// has no page committed until Commit takes it, and Decommit gives pages
-/// back. Linear: end it with Release.
+/// A region from New is committed whole; one from Reserve has no page
+/// committed until Commit takes it. Linear: end it with Release.
 ///
 /// Send and Share: a task may own it, edit it and release it, and several
 /// tasks may run its code through a & while none edits. A CodeWriter is
@@ -356,11 +352,9 @@ export enum Prot {
 export linear struct CodeRegion {
     c: sys.VmCode
     n: int
-    // bits: the region's two bitmaps, one bit per page each, BitBytes(n)
-    // bytes apiece in one reservation of bitn bytes: first the commit
-    // bitmap (as a Region's: set while the page is committed; New sets
-    // every bit), then the claim bitmap (set while a live CodeSlice holds
-    // the page).
+    // bits: the commit bitmap of a region from Reserve, one bit per page,
+    // set while the page is committed (as a Region's), of bitn bytes; 0
+    // for a region from New, every page of which is committed.
     bits: uint
     bitn: int
 }
@@ -368,34 +362,34 @@ export linear struct CodeRegion {
 // A CodeRegion owns its OS mapping, which belongs to the process and not to a
 // thread on any target, so whichever task holds it may Commit, Edit and
 // Release it: Send. Only its raw view pointers (sys.VmCode's w and x) stop the
-// derivation. Its methods on &self are Size and Entry, which read fields that
-// never change after New or Reserve, and Split, which changes only the claim
-// bitmap, atomically; every other change takes mut self or self: Share. The
-// one per-thread state, arm64 macOS's JIT write mode, is the thread's, not
-// the region's: a thread is in execute mode outside a window (New puts its
-// own back there), and only a CodeWriter switches it. A CodeWriter holds raw
-// pointers, so it is neither Send nor Share.
+// derivation. Its only methods on &self, Size and Entry, read fields that never
+// change after New or Reserve, and every change takes mut self or self: Share.
+// CodeProtect and CodeSealAll take a & but change protections only for Edit,
+// under its mut self, and for Done, under the writer's exclusive loan. The one
+// per-thread state, arm64 macOS's JIT write mode, is the thread's, not the
+// region's: a thread is in execute mode outside a window (New puts its own
+// back there), and only a CodeWriter switches it. A CodeWriter holds a raw
+// pointer, so it is neither Send nor Share.
 unsafe impl Send for CodeRegion {}
 unsafe impl Share for CodeRegion {}
 
-/// An open exclusive write window into a CodeRegion or a CodeSlice, returned
-/// by Edit or EditRange. It borrows the region or slice mutably while live,
-/// so no concurrent Edit, Commit, Decommit, Entry or Release can touch it
-/// until Done closes the window. Write code through Bytes, flush the
-/// instruction cache with Flush, and end the window with Done.
+/// An open exclusive write window into a CodeRegion, returned by
+/// CodeRegion.Edit. It borrows the CodeRegion mutably while live, so no
+/// concurrent Edit, Commit, Entry or Release can touch the region until Done
+/// closes the window. Write code through Bytes, flush the instruction cache
+/// with Flush, and end the window with Done.
 ///
 /// Linear: every path must close it with Done (use `defer w.Done()`). Do not
 /// hold a CodeWriter across an Io wait or task suspension: on arm64 macOS
 /// JIT write protection belongs to the calling OS thread, so resuming on
 /// another carrier would leave the original carrier write-enabled. For the
-/// same reason it is neither Send nor Share (its raw pointers to the views
-/// assert nothing), so it never passes to another task. The checker lets
+/// same reason it is neither Send nor Share (its raw pointer to the region
+/// asserts nothing), so it never passes to another task. The checker lets
 /// its Bytes go to a task, but the scope's join, a wait, then comes before
 /// Done, and on arm64 macOS with MAP_JIT a write from a thread other than
 /// the one that opened the window faults: write them on this task.
 export linear view struct CodeWriter {
-    c: sys.VmCode
-    bits: uint
+    r: *CodeRegion
     off: int
     len: int
     ranged: bool
@@ -405,13 +399,19 @@ export linear view struct CodeWriter {
 /// and executable at Entry.
 ///
 /// Fails with Misaligned for a size that is not positive, Os when the OS
-/// refuses (Os(38), ENOSYS, on x86_64-nutshell), and OutOfMemory if its
-/// bitmaps (two bits per page rounded up to a page) or the dynamic region
-/// table cannot commit an additional backing page. O(Size / (64 pages))
-/// bitmap words and O(1) system calls; allocates nothing on the heap.
+/// refuses (Os(38), ENOSYS, on x86_64-nutshell), and OutOfMemory if the
+/// dynamic region table cannot commit an additional backing page. Allocates
+/// nothing on the heap.
 export CodeRegion.New(size: int): Error!CodeRegion {
     n := try CodeSize(size)
-    return try CodeMake(n, sys.PageSize(), true)
+    c := sys.VmCodeNew(n, true)
+    if c.err != 0 {
+        fail Os(code: c.err)
+    }
+    if !CodeAdd(&c, n) {
+        fail OutOfMemory
+    }
+    return CodeRegion(c: c, n: n, bits: 0, bitn: 0)
 }
 
 /// A code region of size bytes, rounded up to whole pages, reserved with
@@ -422,49 +422,17 @@ export CodeRegion.New(size: int): Error!CodeRegion {
 /// a section made SEC_RESERVE; on Linux a memfd with both views mapped with
 /// no access; on macOS a mapping with PROT_NONE (MAP_JIT on arm64).
 ///
-/// Fails as New does. O(1) system calls; allocates nothing on the heap.
+/// Fails as New does, and with OutOfMemory when its commit bitmap (one bit
+/// per page rounded up to a page, as a Region's) or a region-table chunk
+/// cannot be made. Allocates nothing on the heap.
 export CodeRegion.Reserve(size: int): Error!CodeRegion {
     n := try CodeSize(size)
-    return try CodeMake(n, sys.PageSize(), false)
-}
-
-/// A code region as Reserve makes, whose executable view starts at a
-/// multiple of align, so Entry(0) % align == 0: a JIT can find a code
-/// address's region by masking, or place code within a branch's reach of an
-/// aligned base. align is a power of two; an align below a page acts as a
-/// page. An align past the page size (past 64 KiB on Windows) reserves
-/// align more bytes of address space, never committed, for the life of the
-/// region.
-///
-/// Fails with Misaligned for a size that is not positive or an align that
-/// is not a positive power of two, OutOfMemory when size and align together
-/// pass 2^62, and as New does. O(1) system calls; allocates nothing on the
-/// heap.
-export CodeRegion.ReserveAligned(size: int, align: int): Error!CodeRegion {
-    n := try CodeSize(size)
-    if align <= 0 || (align & (align - 1)) != 0 {
-        fail Misaligned
-    }
-    var al := align
-    if al < sys.PageSize() {
-        al = sys.PageSize()
-    }
-    if al > (1 << 62) - n {
-        fail OutOfMemory
-    }
-    return try CodeMake(n, al, false)
-}
-
-// CodeMake makes a code region of n bytes (whole pages) whose executable
-// view starts at a multiple of align (a power of two, at least a page),
-// committed whole (commit) or not at all, with its bitmaps.
-CodeMake(n: int, align: int, commit: bool): Error!CodeRegion {
-    bitn := 2 * BitBytes(n)
+    bitn := BitBytes(n)
     b := NewBits(bitn)
     if raw.IsNull(b) {
         fail OutOfMemory
     }
-    c := sys.VmCodeNew(n, align, commit)
+    c := sys.VmCodeNew(n, false)
     if c.err != 0 {
         sys.Release(b, bitn)
         fail Os(code: c.err)
@@ -472,9 +440,6 @@ CodeMake(n: int, align: int, commit: bool): Error!CodeRegion {
     if !CodeAdd(&c, n) {
         sys.Release(b, bitn)
         fail OutOfMemory
-    }
-    if commit {
-        MarkPages(raw.Addr(b), 0, n / sys.PageSize(), true)
     }
     return CodeRegion(c: c, n: n, bits: raw.Addr(b), bitn: bitn)
 }
@@ -504,12 +469,6 @@ CodeAdd(c: &sys.VmCode, n: int): bool {
     return true
 }
 
-// Inside is whether [offset, offset + len) is whole pages inside n bytes,
-// len 0 included.
-Inside(offset: int, len: int, n: int): bool {
-    return Pages(offset) && Pages(len) && offset <= n && len <= n - offset
-}
-
 /// The region's size in bytes, a whole number of pages. O(1); allocates
 /// nothing.
 export CodeRegion.Size(&self): int {
@@ -526,81 +485,35 @@ export CodeRegion.Entry(&self, offset: int): uint {
     return raw.Addr(self.c.x) + Trunc[uint](offset)
 }
 
-/// Commits [offset, offset + len). Its pages not yet committed read as zero
-/// and become sealed (non-writable until Edit) and executable at Entry.
-/// Pages already committed keep their contents and protection. On a region
-/// from New, whose pages are all committed until Decommit, it only checks
-/// the range. Taking mut self prevents Commit from racing with Edit, Entry
-/// or a live CodeSlice.
+/// Commits [offset, offset + len) of a region from Reserve. Its pages not
+/// yet committed read as zero and become sealed (non-writable until Edit)
+/// and executable at Entry. Pages already committed keep their contents and
+/// protection. On a region from New, whose pages are all committed, it only
+/// checks the range. Taking mut self prevents Commit from racing with Edit
+/// or Entry.
 ///
 /// Fails with Misaligned for a range that is not whole pages inside the
 /// region, and Os when the OS refuses; the runs committed before it stay
 /// committed. O(len / (64 pages)) bitmap words, plus one system call per
-/// run of uncommitted pages (two on Linux; on Windows two per run of pages
-/// in one OS state, plus one, and the pages Decommit took are zeroed:
-/// O(len) for those); allocates nothing.
+/// run of uncommitted pages (two on Linux); allocates nothing.
 export CodeRegion.Commit(mut self, offset: int, len: int): Error!void {
-    if len == 0 || !Inside(offset, len, self.n) {
+    if !Pages(offset) || !Pages(len) || len == 0 || offset > self.n - len {
         fail Misaligned
     }
-    try CodeCommitRuns(&self.c, self.bits, offset, len)
-}
-
-/// Decommits [offset, offset + len): its committed pages lose their
-/// contents and all access, so a read, write or call into one faults (as a
-/// fault in a code region) until Commit takes it again, when it reads as
-/// zero. Pages not committed are left alone. On Linux and macOS the pages'
-/// memory is given back; on Windows a section's page cannot be decommitted
-/// on its own, so Decommit takes away access and marks the page's contents
-/// unwanted (MEM_RESET: the OS may drop it from memory without writing it
-/// to the paging file), and the page keeps its commit charge until Release;
-/// Commit zeroes it when it takes it back. Decommit touches no page. Code a
-/// task still runs there faults: the fn values made from Entry into the
-/// range are dead.
-///
-/// Fails with Misaligned for a range that is not whole pages inside the
-/// region, and Os when the OS refuses; the runs decommitted before it stay
-/// decommitted. O(len / (64 pages)) bitmap words, plus three system calls
-/// per run of committed pages; allocates nothing.
-export CodeRegion.Decommit(mut self, offset: int, len: int): Error!void {
-    if len == 0 || !Inside(offset, len, self.n) {
-        fail Misaligned
+    if self.bits == 0 {
+        return
     }
-    try CodeDecommitRuns(&self.c, self.bits, offset, len)
-}
-
-// CodeCommitRuns commits each run of uncommitted pages in [offset, offset +
-// len), whole pages inside the region whose views are c and whose commit
-// bitmap is at bits.
-CodeCommitRuns(c: &sys.VmCode, bits: uint, offset: int, len: int): Error!void {
     ps := sys.PageSize()
     end := (offset + len) / ps
-    var at := NextPage(bits, offset / ps, end, false)
+    var at := NextPage(self.bits, offset / ps, end, false)
     for at < end {
-        stop := NextPage(bits, at, end, true)
-        e := sys.VmCodeCommit(c, at * ps, (stop - at) * ps)
+        stop := NextPage(self.bits, at, end, true)
+        e := sys.VmCodeCommit(&self.c, at * ps, (stop - at) * ps)
         if e != 0 {
             fail Os(code: e)
         }
-        MarkPages(bits, at, stop - at, true)
-        at = NextPage(bits, stop, end, false)
-    }
-}
-
-// CodeDecommitRuns decommits each run of committed pages in [offset, offset
-// + len), as CodeCommitRuns commits.
-CodeDecommitRuns(c: &sys.VmCode, bits: uint, offset: int, len: int): Error!void {
-    ps := sys.PageSize()
-    end := (offset + len) / ps
-    var at := NextPage(bits, offset / ps, end, true)
-    for at < end {
-        stop := NextPage(bits, at, end, false)
-        e := sys.VmCodeDecommit(c, at * ps, (stop - at) * ps)
-        if e != 0 {
-            fail Os(code: e)
-        }
-        MarkPages(bits, at, stop - at, false)
-        at = NextPage(bits, stop, end, true)
+        MarkPages(self.bits, at, stop - at, true)
+        at = NextPage(self.bits, stop, end, false)
     }
 }
 
@@ -620,7 +533,18 @@ CodeDecommitRuns(c: &sys.VmCode, bits: uint, offset: int, len: int): Error!void 
 /// fallback O(Size / (64 pages)) bitmap words plus one system call per run of
 /// committed pages; allocates nothing.
 export CodeRegion.Edit(mut self): Error!CodeWriter from self {
-    return try CodeOpen(self.c, self.bits, 0, self.n)
+    e := sys.VmCodeBeginWrite(&self.c)
+    if e != 0 {
+        fail Os(code: e)
+    }
+    if sys.VmCodePerPage(&self.c) {
+        CodeProtect(&*self, true) else err {
+            CodeSealAll(&*self)
+            sys.VmCodeEndWrite(&self.c)
+            fail err
+        }
+    }
+    return CodeWriter(r: raw.OfMut(self), off: 0, len: self.n, ranged: false)
 }
 
 /// Opens an exclusive write window covering only `[offset, offset + len)`,
@@ -638,101 +562,87 @@ export CodeRegion.Edit(mut self): Error!CodeWriter from self {
 ///
 /// Fails with Misaligned when offset or len is negative, not a multiple of
 /// PageSize(), or outside the region; fails with Os(487) when any page in
-/// `[offset, offset + len)` is uncommitted; fails with Os when the OS
-/// refuses protection. O(len / (64 pages)) bitmap words and O(1) system
-/// calls; allocates nothing.
+/// `[offset, offset + len)` of a reserved region is uncommitted; fails with Os
+/// when the OS refuses protection. O(1) system calls; allocates nothing.
 export CodeRegion.EditRange(mut self, offset: int, len: int): Error!CodeWriter from self {
-    if !Inside(offset, len, self.n) {
+    if offset < 0 || len < 0 || !Pages(offset) || !Pages(len) || offset > self.n || len > self.n - offset {
         fail Misaligned
     }
-    return try CodeOpenRange(self.c, self.bits, offset, len)
-}
-
-// CodeOpen opens a window over [offset, offset + len), whole pages of the
-// region whose views are c and whose commit bitmap is at bits: on targets
-// with per-page protections, each committed run in it becomes writable, and
-// Done seals the runs committed then.
-CodeOpen(c: sys.VmCode, bits: uint, offset: int, len: int): Error!CodeWriter {
-    e := sys.VmCodeBeginWrite(&c)
-    if e != 0 {
-        fail Os(code: e)
+    if len == 0 {
+        return CodeWriter(r: raw.OfMut(self), off: offset, len: 0, ranged: true)
     }
-    if sys.VmCodePerPage(&c) {
-        CodeProtect(&c, bits, offset, len, true) else err {
-            CodeSeal(&c, bits, offset, len)
-            sys.VmCodeEndWrite(&c)
-            fail err
+    if self.bits != 0 {
+        ps := sys.PageSize()
+        if !AllCommitted(self.bits, offset / ps, len / ps) {
+            fail Os(code: 487)
         }
     }
-    return CodeWriter(c: c, bits: bits, off: offset, len: len, ranged: false)
-}
-
-// CodeOpenRange opens a window over [offset, offset + len), whole pages of
-// the region, every one of them committed (else Os(487)); len 0 is a window
-// that touches nothing.
-CodeOpenRange(c: sys.VmCode, bits: uint, offset: int, len: int): Error!CodeWriter {
-    if len == 0 {
-        return CodeWriter(c: c, bits: bits, off: offset, len: 0, ranged: true)
-    }
-    ps := sys.PageSize()
-    if !AllCommitted(bits, offset / ps, len / ps) {
-        fail Os(code: 487)
-    }
-    e := sys.VmCodeBeginWrite(&c)
+    e := sys.VmCodeBeginWrite(&self.c)
     if e != 0 {
         fail Os(code: e)
     }
-    if sys.VmCodePerPage(&c) {
-        ep := sys.VmCodeProtect(&c, offset, len, true)
+    if sys.VmCodePerPage(&self.c) {
+        ep := sys.VmCodeProtect(&self.c, offset, len, true)
         if ep != 0 {
-            sys.VmCodeEndWrite(&c)
+            sys.VmCodeEndWrite(&self.c)
             fail Os(code: ep)
         }
     }
-    return CodeWriter(c: c, bits: bits, off: offset, len: len, ranged: true)
+    return CodeWriter(r: raw.OfMut(self), off: offset, len: len, ranged: true)
 }
 
-// CodeProtect sets each run of committed pages in [offset, offset + len) of
-// the views c to writable (true) or sealed (false); uncommitted pages stay
-// inaccessible (and Windows refuses a protection change that spans one,
-// 487). Stops at the first OS refusal.
-CodeProtect(c: &sys.VmCode, bits: uint, offset: int, len: int, writable: bool): Error!void {
-    ps := sys.PageSize()
-    end := (offset + len) / ps
-    var at := NextPage(bits, offset / ps, end, true)
-    for at < end {
-        stop := NextPage(bits, at, end, false)
-        e := sys.VmCodeProtect(c, at * ps, (stop - at) * ps, writable)
+// CodeProtect sets the committed pages of r to writable (true) or sealed
+// (false): the whole region for New, else each run of committed pages, since
+// uncommitted pages stay inaccessible (and Windows refuses a protection
+// change that spans one, 487). Stops at the first OS refusal.
+CodeProtect(r: &CodeRegion, writable: bool): Error!void {
+    if r.bits == 0 {
+        e := sys.VmCodeProtect(&r.c, 0, r.n, writable)
         if e != 0 {
             fail Os(code: e)
         }
-        at = NextPage(bits, stop, end, true)
+        return
     }
-}
-
-// CodeSeal seals each run of committed pages in [offset, offset + len) of
-// the views c, continuing past any OS refusal so remaining committed runs
-// are still sealed.
-CodeSeal(c: &sys.VmCode, bits: uint, offset: int, len: int) {
     ps := sys.PageSize()
-    end := (offset + len) / ps
-    var at := NextPage(bits, offset / ps, end, true)
+    end := r.n / ps
+    var at := NextPage(r.bits, 0, end, true)
     for at < end {
-        stop := NextPage(bits, at, end, false)
-        _ = sys.VmCodeProtect(c, at * ps, (stop - at) * ps, false)
-        at = NextPage(bits, stop, end, true)
+        stop := NextPage(r.bits, at, end, false)
+        e := sys.VmCodeProtect(&r.c, at * ps, (stop - at) * ps, writable)
+        if e != 0 {
+            fail Os(code: e)
+        }
+        at = NextPage(r.bits, stop, end, true)
     }
 }
 
-/// The window's writable bytes while this CodeWriter lives. What they hold
+// CodeSealAll seals every committed run of r, continuing past any OS refusal
+// so remaining committed runs are still sealed.
+CodeSealAll(r: &CodeRegion) {
+    if r.bits == 0 {
+        _ = sys.VmCodeProtect(&r.c, 0, r.n, false)
+        return
+    }
+    ps := sys.PageSize()
+    end := r.n / ps
+    var at := NextPage(r.bits, 0, end, true)
+    for at < end {
+        stop := NextPage(r.bits, at, end, false)
+        _ = sys.VmCodeProtect(&r.c, at * ps, (stop - at) * ps, false)
+        at = NextPage(r.bits, stop, end, true)
+    }
+}
+
+/// The region's writable bytes while this CodeWriter lives. What they hold
 /// is seen through the executable view after Flush and Done. A write to a
-/// page that is not committed faults. O(1); allocates nothing.
+/// page that a region from Reserve has not committed faults. O(1); allocates
+/// nothing.
 export CodeWriter.Bytes(mut self): mut []u8 from self {
-    unsafe "the CodeWriter's region or slice is borrowed exclusively until Done; w + off spans len bytes of its writable view" {
+    unsafe "r is the live CodeRegion this CodeWriter borrowed exclusively until Done; w + off spans len writable bytes" {
         if self.len == 0 {
-            return raw.SliceMut(self.c.w, 0)
+            return raw.SliceMut((*self.r).c.w, 0)
         }
-        return raw.SliceMut(raw.FromAddr[u8](raw.Addr(self.c.w) + Trunc[uint](self.off)), self.len)
+        return raw.SliceMut(raw.FromAddr[u8](raw.Addr((*self.r).c.w) + Trunc[uint](self.off)), self.len)
     }
 }
 
@@ -740,13 +650,12 @@ export CodeWriter.Bytes(mut self): mut []u8 from self {
 /// FlushInstructionCache on Windows, sys_icache_invalidate on arm64 macOS,
 /// data-cache clean and instruction-cache invalidate on arm64 Linux, and a
 /// fence on x86_64 Linux and macOS, whose caches are coherent. Call it after
-/// writing code and before Done. Offset is relative to the window (to the
-/// edited range for EditRange, to the slice for a CodeSlice's Edit). A
-/// range outside the writer window is clipped to it; on arm64 only
-/// committed pages may be flushed. O(len / cache line) on arm64, O(1) on
-/// x86_64; allocates nothing.
+/// writing code and before Done. For an EditRange writer, offset is relative
+/// to the edited range. A range outside the writer window is clipped to it;
+/// on arm64 only committed pages may be flushed. O(len / cache line) on arm64,
+/// O(1) on x86_64; allocates nothing.
 export CodeWriter.Flush(&self, offset: int, len: int) {
-    unsafe "the CodeWriter's region or slice is borrowed exclusively until Done; the address lies inside its executable view [off, off + len), clipped below" {
+    unsafe "r is the live CodeRegion this CodeWriter borrowed exclusively until Done; the address lies inside its executable view [off, off + len), clipped below" {
         wn := self.len
         if wn == 0 {
             return
@@ -765,7 +674,7 @@ export CodeWriter.Flush(&self, offset: int, len: int) {
         if n == 0 {
             return
         }
-        sys.VmFlush(raw.FromAddr[u8](raw.Addr(self.c.x) + Trunc[uint](self.off + o)), n)
+        sys.VmFlush(raw.FromAddr[u8](raw.Addr((*self.r).c.x) + Trunc[uint](self.off + o)), n)
     }
 }
 
@@ -778,21 +687,23 @@ export CodeWriter.Flush(&self, offset: int, len: int) {
 /// Infallible so `defer w.Done()` works on every path; if the OS refuses a
 /// page protection change, Done still attempts every remaining committed
 /// run. O(1) on Windows, Linux, and arm64 macOS with MAP_JIT; on x86_64 macOS
-/// and arm64 macOS fallback O(window / (64 pages)) bitmap words for Edit or
+/// and arm64 macOS fallback O(Size / (64 pages)) bitmap words for Edit or
 /// O(1) system call for EditRange; allocates nothing.
 export CodeWriter.Done(self) {
-    CodeWriter(c, bits, off, len, ranged) := self
+    CodeWriter(r, off, len, ranged) := self
     if ranged && len == 0 {
         return
     }
-    if sys.VmCodePerPage(&c) {
-        if !ranged {
-            CodeSeal(&c, bits, off, len)
-        } else {
-            _ = sys.VmCodeProtect(&c, off, len, false)
+    unsafe "r is the live CodeRegion this linear CodeWriter borrowed exclusively until Done" {
+        if sys.VmCodePerPage(&(*r).c) {
+            if !ranged {
+                CodeSealAll(&*r)
+            } else {
+                _ = sys.VmCodeProtect(&(*r).c, off, len, false)
+            }
         }
+        sys.VmCodeEndWrite(&(*r).c)
     }
-    sys.VmCodeEndWrite(&c)
 }
 
 /// Registers unwind metadata in `[offset, offset + len)` of self's executable
@@ -809,9 +720,9 @@ export CodeWriter.Done(self) {
 ///
 /// Fails with Misaligned if offset or len is negative, not 4-byte aligned on
 /// offset, out of bounds, len <= 0 (or not a multiple of 12 on Windows);
-/// Os(487) if any page in `[offset, offset + len)` is uncommitted;
-/// OutOfMemory if unwind tracking allocation fails; Os or Unsupported if OS
-/// registration fails. Callable only in unsafe (E1101).
+/// Os(487) if any page in `[offset, offset + len)` of a reserved region is
+/// uncommitted; OutOfMemory if unwind tracking allocation fails; Os or
+/// Unsupported if OS registration fails. Callable only in unsafe (E1101).
 export CodeRegion.RegisterUnwind(mut self, offset: int, len: int): Error!void {
     if offset < 0 || len <= 0 || (offset & 3) != 0 || offset > self.n || len > self.n - offset {
         fail Misaligned
@@ -819,11 +730,13 @@ export CodeRegion.RegisterUnwind(mut self, offset: int, len: int): Error!void {
     if sys.UnwindsFrames && len % 12 != 0 {
         fail Misaligned
     }
-    ps := sys.PageSize()
-    first := offset / ps
-    last := (offset + len - 1) / ps
-    if !AllCommitted(self.bits, first, last - first + 1) {
-        fail Os(code: 487)
+    if self.bits != 0 {
+        ps := sys.PageSize()
+        first := offset / ps
+        last := (offset + len - 1) / ps
+        if !AllCommitted(self.bits, first, last - first + 1) {
+            fail Os(code: 487)
+        }
     }
     x_base := raw.Addr(self.c.x)
     e := sys.VmCodeRegisterUnwind(x_base, self.n, offset, len)
@@ -856,8 +769,8 @@ export CodeRegion.UnregisterUnwind(mut self) {
 }
 
 /// Unregisters any unwind metadata, removes the region from the fault path's
-/// table, unmaps the region's view(s), and gives back its bitmaps. O(1)
-/// system calls plus unwind cleanup; allocates nothing.
+/// table, unmaps the region's view(s), and gives back a reserved region's
+/// commit bitmap. O(1) system calls plus unwind cleanup; allocates nothing.
 export CodeRegion.Release(self) {
     CodeRegion(c, n, bits, bitn) := self
     x_base := raw.Addr(c.x)
@@ -867,7 +780,9 @@ export CodeRegion.Release(self) {
     sys.VmCodeUnregisterUnwind(x_base)
     sys.CodeRegionRemove(x_base)
     sys.VmCodeFree(&c, n)
-    unsafe "bits is the bitmaps' reservation CodeMake made, of bitn bytes, released once: Release takes the linear region" {
-        sys.Release(raw.FromAddr[u8](bits), bitn)
+    if bits != 0 {
+        unsafe "bits is the bitmap Reserve made, of bitn bytes, released once: Release takes the linear region" {
+            sys.Release(raw.FromAddr[u8](bits), bitn)
+        }
     }
 }
