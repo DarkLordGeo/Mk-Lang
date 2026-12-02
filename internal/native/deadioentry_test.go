@@ -294,6 +294,53 @@ func TestNativeDeadIoEntryFallback(t *testing.T) {
 	}
 }
 
+// TestNativeFnConstWithoutInstanceFallback: a fn-typed const naming an
+// inline intrinsic (LLVM wraps it; the unit holds no instance), stored to a
+// local or called through, falls back instead of raising an internal error.
+func TestNativeFnConstWithoutInstanceFallback(t *testing.T) {
+	t.Parallel()
+	for _, call := range []bool{false, true} {
+		for _, target := range []types.Target{types.X86_64Windows, types.X86_64Linux} {
+			name := "store/"
+			if call {
+				name = "call-value/"
+			}
+			t.Run(name+target.Name, func(t *testing.T) {
+				e := newTestEnv()
+				fnT := e.tt.Fn(types.FnType{Params: []types.FnParam{{Type: types.U64}}, Result: types.U64})
+				clz := e.fnIn("std.raw", "", "Clz64", []types.TypeID{types.U64}, types.U64, true)
+				fc := e.consts.Intern(types.ConstValue{Type: fnT, Align: 8, Bytes: make([]byte, 8),
+					Relocs: []types.Reloc{{Offset: 0, Kind: types.RelocFn, Fn: types.FnRef{Item: clz}}}})
+				id := e.fn("UseFn", nil, types.U64, 0)
+				f := e.body(id)
+				sp := f.at(1, 1)
+				if call {
+					done := f.newBlock()
+					f.term(mir.Terminator{Kind: mir.TermCall, Spawn: mir.NoLocal,
+						Callee: mir.Callee{Kind: mir.CallValue, Value: mir.Const(fnT, fc)},
+						Args:   f.b.AddArgs(mir.Arg{Mode: mir.ArgMove, Operand: mir.Imm(types.U64, 8)}),
+						Dest:   place(0), Target: done, Span: sp})
+					f.cur = done
+				} else {
+					l := f.local(fnT)
+					f.assign(place(l), use(mir.Const(fnT, fc)), sp)
+					f.assign(place(0), use(mir.Imm(types.U64, 0)), sp)
+				}
+				f.ret(sp)
+				u := unitOf(e, []*mir.Body{f.b})
+				validateUnit(t, e, u)
+				res, err := EmitPack(u, 0, e, Config{Target: target, Profile: types.Dev})
+				if err != nil {
+					t.Fatalf("EmitPack: %v", err)
+				}
+				if !strings.Contains(res.FallbackReason, "without an instance") {
+					t.Fatalf("FallbackReason %q (object of %d bytes), want a function value without an instance", res.FallbackReason, len(res.Object))
+				}
+			})
+		}
+	}
+}
+
 func TestNativeDeadIoEntryWindows(t *testing.T) {
 	t.Parallel()
 	if runtime.GOOS != "windows" {
