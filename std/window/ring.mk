@@ -385,6 +385,10 @@ struct Accumulator {
     has_pending: bool
     pending: RawEvent
     dropped: int
+    // dropped_at is the stamp of the last event counted in dropped, which the
+    // Dropped marker carries: no earlier than what entered the ring before
+    // the losses, no later than what enters after.
+    dropped_at: i64
 }
 
 AccumulatorNew(): Accumulator {
@@ -392,6 +396,7 @@ AccumulatorNew(): Accumulator {
         has_pending: false,
         pending: RawEvent(at_nanos: 0, tag: 0, b0: 0, b1: 0, b2: 0, u32_0: 0, p0: 0, p1: 0),
         dropped: 0,
+        dropped_at: 0,
     )
 }
 
@@ -400,7 +405,7 @@ Accumulator.FlushDropped(mut self, r: &Ring): bool {
     if self.dropped == 0 {
         return true
     }
-    d := RawEvent(at_nanos: self.pending.at_nanos, tag: TagDropped, b0: 0, b1: 0, b2: 0, u32_0: 0, p0: Trunc[u64](Cast[i64](self.dropped)), p1: 0)
+    d := RawEvent(at_nanos: self.dropped_at, tag: TagDropped, b0: 0, b1: 0, b2: 0, u32_0: 0, p0: Trunc[u64](Cast[i64](self.dropped)), p1: 0)
     if r.RingPush(d) {
         self.dropped = 0
         return true
@@ -456,7 +461,7 @@ Accumulator.RecordOwned(mut self, r: &Ring, ev: RawEvent): (pushed: bool, wrote:
             if self.FlushDropped(r) && r.RingPush(self.pending) {
                 wrote = true
             } else {
-                self.dropped += 1
+                self.Count(self.pending.at_nanos)
             }
         }
         self.pending = ev
@@ -469,7 +474,7 @@ Accumulator.RecordOwned(mut self, r: &Ring, ev: RawEvent): (pushed: bool, wrote:
         if self.FlushDropped(r) && r.RingPush(self.pending) {
             wrote = true
         } else {
-            self.dropped += 1
+            self.Count(self.pending.at_nanos)
         }
         self.has_pending = false
     }
@@ -477,13 +482,32 @@ Accumulator.RecordOwned(mut self, r: &Ring, ev: RawEvent): (pushed: bool, wrote:
         if self.FlushDropped(r) {
             wrote = true
         } else {
-            self.dropped += 1
+            self.Count(ev.at_nanos)
             return (pushed: false, wrote: wrote)
         }
     }
     if r.RingPush(ev) {
         return (pushed: true, wrote: true)
     }
-    self.dropped += 1
+    self.Count(ev.at_nanos)
     return (pushed: false, wrote: wrote)
+}
+
+// Drop counts an event stamped at_nanos that never reached the accumulator;
+// a pending coalesced event, earlier, goes to the ring first so the Dropped
+// marker follows it.
+Accumulator.Drop(mut self, r: &Ring, at_nanos: i64) {
+    if self.has_pending {
+        if !(self.FlushDropped(r) && r.RingPush(self.pending)) {
+            self.Count(self.pending.at_nanos)
+        }
+        self.has_pending = false
+    }
+    self.Count(at_nanos)
+}
+
+// Count counts one lost event stamped at_nanos.
+Accumulator.Count(mut self, at_nanos: i64) {
+    self.dropped += 1
+    self.dropped_at = at_nanos
 }
