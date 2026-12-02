@@ -10,8 +10,9 @@
 //
 // How: bsProgram's argument picks a run that ends normally, one that panics
 // in Leaf reached through two becomes, and one that panics in a spawned
-// Work. The panic test builds it with each backend for the host, runs each
-// mode and compares stdout, stderr and the status. The line test builds it
+// Work. The panic test builds it with each backend for the host (and for
+// x86_64-linux under MK_LINUX=1), runs each mode and compares stdout,
+// stderr and the status. The line test builds it
 // natively for x86_64-linux (not run: ld.lld keeps DWARF in a dev link) and,
 // on a Windows host, for x86_64-windows, linking that build's own objects
 // again with a PDB (a dev link writes none). It disassembles each main
@@ -153,7 +154,7 @@ func bsMainNative(t *testing.T, events []PackEvent) {
 // TestNativeBecomeSpawnPanicSite: a panic in Leaf, reached from Hop through
 // a become of a fn value and a direct become, and a panic in a spawned Work
 // print the same position, backtrace and status from the native build as
-// from LLVM's.
+// from LLVM's: on the host, and on x86_64-linux under MK_LINUX=1.
 func TestNativeBecomeSpawnPanicSite(t *testing.T) {
 	tools := needTools(t)
 	dir := t.TempDir()
@@ -161,15 +162,29 @@ func TestNativeBecomeSpawnPanicSite(t *testing.T) {
 	if err := os.WriteFile(src, []byte(bsProgram), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	targets := []types.Target{HostTarget()}
+	if HostTarget().OS == types.OSWindows {
+		targets = append(targets, types.X86_64Linux)
+	}
+	for _, target := range targets {
+		t.Run(target.Name, func(t *testing.T) {
+			if target.OS != HostTarget().OS && !linuxRun() {
+				t.Skip(linuxOff)
+			}
+			bsPanicSite(t, tools, src, target)
+		})
+	}
+}
+
+// bsPanicSite builds src for target with each backend and compares the
+// runs of every mode.
+func bsPanicSite(t *testing.T, tools *toolchain.Tools, src string, target types.Target) {
+	t.Helper()
 	modes := []string{"ok", "become", "spawn"}
 	got := map[BackendMode][]string{}
-	ext := ""
-	if runtime.GOOS == "windows" {
-		ext = ".exe"
-	}
 	for _, be := range []BackendMode{BackendLLVM, BackendNative} {
-		out := filepath.Join(dir, strconv.Itoa(int(be)), "main"+ext)
-		exe, target, events := bsBuild(t, Config{Root: src, Tools: tools, NoCache: true, Backend: be}, out)
+		out := filepath.Join(t.TempDir(), "main"+exeSuffix(target))
+		exe, _, events := bsBuild(t, Config{Root: src, Target: target, Tools: tools, NoCache: true, Backend: be}, out)
 		if be == BackendNative {
 			bsMainNative(t, events)
 		}
