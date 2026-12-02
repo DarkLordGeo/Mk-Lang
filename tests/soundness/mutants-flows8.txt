@@ -419,15 +419,15 @@ file internal/borrow/sharedwhole.go
 anchor \treturn m, false\n
 replace \treturn nil, false\n
 note while a shared loan on the whole of a local with a Cell inline is held, a store into one field through a field loan lands in that field alone; a callee given the whole loan moves it into another field unseen
-witness SWB-cell-held.mk SWB-cell-method.mk SWB-cell-fnvalue.mk SWB-cell-fieldref-first.mk SWB-cell-record.mk SWB-cell-nested.mk SWB-cell-returned-self.mk SWB-cell-dead-then-live.mk SWB-cell-compatible-live.mk
+witness SWB-cell-held.mk SWB-cell-method.mk SWB-cell-fnvalue.mk SWB-cell-fieldref-first.mk SWB-cell-record.mk SWB-cell-nested.mk SWB-cell-returned-self.mk SWB-cell-dead-then-live.mk SWB-cell-compatible-live.mk SWB-cell-many-loans.mk
 end
 
 mutant M-A5-shared-held
 rule R7
 class R
 file internal/borrow/sharedwhole.go
-anchor \t\t\t\treturn true\n\t\t\t}\n\t\t}\n\t\treturn false\n\t}\n
-replace \t\t\t\treturn false\n\t\t\t}\n\t\t}\n\t\treturn false\n\t}\n
+anchor \t\t\tif c.sets.has(c.held(st, h), uint32(l)) {\n\t\t\t\treturn true\n
+replace \t\t\tif c.sets.has(c.held(st, h), uint32(l)) {\n\t\t\t\treturn false\n
 note a shared loan on the whole of a local that some root holds does not count as held: a store into one field lands in that field alone while the whole loan lives, and a callee given it moves the loan into another field unseen
-witness SWB-cell-held.mk SWB-cell-method.mk SWB-cell-fnvalue.mk SWB-cell-fieldref-first.mk SWB-cell-record.mk SWB-cell-nested.mk SWB-cell-returned-self.mk SWB-cell-dead-then-live.mk SWB-cell-compatible-live.mk
+witness SWB-cell-held.mk SWB-cell-method.mk SWB-cell-fnvalue.mk SWB-cell-fieldref-first.mk SWB-cell-record.mk SWB-cell-nested.mk SWB-cell-returned-self.mk SWB-cell-dead-then-live.mk SWB-cell-compatible-live.mk SWB-cell-many-loans.mk
 end
