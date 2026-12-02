@@ -188,19 +188,18 @@ func writeLL(t *testing.T, ll string) string {
 // clobber_abi("C") clobbers the AVX-512 mask registers k0 to k7, as
 // ~{kN} in a function without avx512f and as discarded ={kN} lateouts in
 // one with it (so a kreg input still finds a register); win64 clobbers
-// none of them. An explicit k1 output keeps k1 out of the set.
+// them the same way. An explicit k1 output keeps k1 out of the set.
 func TestClobberABIMaskRegisters(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		target types.Target
 		avx512 bool
 		want   []string
-		none   bool
 	}{
-		{types.X86_64Linux, false, []string{"~{k0}", "~{k7}"}, false},
-		{types.X86_64Freestanding, false, []string{"~{k0}", "~{k7}"}, false},
-		{types.X86_64Linux, true, []string{"={k0}", "={k7}"}, false},
-		{types.X86_64Windows, false, nil, true},
+		{types.X86_64Linux, false, []string{"~{k0}", "~{k7}"}},
+		{types.X86_64Freestanding, false, []string{"~{k0}", "~{k7}"}},
+		{types.X86_64Linux, true, []string{"={k0}", "={k7}"}},
+		{types.X86_64Windows, false, []string{"~{k0}", "~{k7}"}},
 	} {
 		name := tc.target.Name
 		if tc.avx512 {
@@ -224,15 +223,9 @@ func TestClobberABIMaskRegisters(t *testing.T) {
 			f.ret(f.at(3, 1))
 			ll := emit(t, e, cCallable(unitOf(e, []*mir.Body{f.b})), tc.target, types.Release) // sym: AddrTaken
 			text := fnText(ll, "mk.main.K")
-			if tc.none {
-				if strings.Contains(text, "{k") {
-					t.Errorf("win64's clobber_abi names a mask register:\n%s", text)
-				}
-			} else {
-				for _, w := range tc.want {
-					if !strings.Contains(text, w) {
-						t.Errorf("no %q in:\n%s", w, text)
-					}
+			for _, w := range tc.want {
+				if !strings.Contains(text, w) {
+					t.Errorf("no %q in:\n%s", w, text)
 				}
 			}
 			if tc.avx512 && strings.Count(text, "{k1}") != 1 {
