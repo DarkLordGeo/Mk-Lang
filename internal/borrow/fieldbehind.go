@@ -14,9 +14,10 @@
 // reborrow `&r.inner` and a result held from `&o` keep o's loan), so a loan
 // is read at the path's level only when its place has the type the path
 // starts in, the argument's referent: no value contains a value of its own
-// type by value, so the argument then points at the whole place. Such a loan
-// of a whole split root or payload keeps the set of field path[0] (a split
-// holds top-level fields only), and the loan of a reference parameter's own
+// type by value, so the argument then points at the whole place
+// (wholePlaceLoan, subplace.go, as a read in the body). Such a loan of a
+// whole split root or payload keeps the set of field path[0] (a split holds
+// top-level fields only), and the loan of a reference parameter's own
 // referent re-tags its inner loan with the whole path, as a read of that path
 // in the body does. Every other loan keeps behindKeep's set, with its
 // allocator and global keeps.
@@ -86,8 +87,9 @@ func (c *checker) loanBehindPath(st *state, l loanID, whole setID, path []uint32
 }
 
 // splitBehindPath is field f's set of split root t when l borrows t whole
-// (or its payload), behindPath's condition, and its place has type base,
-// with l itself when behindKeep keeps it; else whole.
+// (or its payload) and the argument points at that whole place, behindPath's
+// condition (wholePlaceLoan), with l itself when behindKeep keeps it; else
+// whole.
 func (c *checker) splitBehindPath(st *state, l loanID, whole setID, f uint32, base types.TypeID) setID {
 	lo := &c.loans[l]
 	ri := &c.roots[lo.target]
@@ -98,11 +100,7 @@ func (c *checker) splitBehindPath(st *state, l loanID, whole setID, f uint32, ba
 	if fs == nil || int(f) >= len(fs) || ri.rest && (int(f) >= len(ri.fcar) || !ri.fcar[f]) {
 		return whole
 	}
-	pi := c.paths.get(lo.place)
-	if k, _, _ := fieldKey(pi); k != keyPayload && (k != keyWhole || len(pi.steps) != 0) {
-		return whole
-	}
-	if pi.typ() != base {
+	if !c.wholePlaceLoan(l, base) {
 		return whole
 	}
 	return c.sets.meet(whole, c.sets.add(fs[f], uint32(l)))
