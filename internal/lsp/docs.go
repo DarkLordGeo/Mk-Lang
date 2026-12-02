@@ -31,18 +31,28 @@ type document struct {
 	text    lines  // normalized
 	toks    []token
 	decls   []decl
-	scanned bool
+	scanned sync.Once
+	indexed sync.Once
+	info    *fileInfo
 }
 
-// scanned returns the buffer's tokens and declarations, scanning once per
+// scan returns the buffer's tokens and declarations, scanning once per
 // version.
 func (d *document) scan() ([]token, []decl) {
-	if !d.scanned {
+	d.scanned.Do(func() {
 		d.toks = scan(d.text.s)
 		d.decls = decls(d.text.s, d.toks)
-		d.scanned = true
-	}
+	})
 	return d.toks, d.decls
+}
+
+// fileInfo returns the lexical index of this version of the buffer.
+func (d *document) fileInfo() *fileInfo {
+	d.indexed.Do(func() {
+		toks, _ := d.scan()
+		d.info = newFileInfo(d.text.s, toks)
+	})
+	return d.info
 }
 
 // store holds the open documents by path key.

@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -18,15 +19,37 @@ import (
 func TestFileInfo_CorpusParity(t *testing.T) {
 	files, identifiers, lookups, resolved := 0, 0, 0, 0
 	check := func(path, text string) {
-		ct := code(scan(text))
+		toks := scan(text)
+		ct := code(toks)
+		f := newFileInfo(text, toks)
+		if !slices.Equal(f.ct, ct) {
+			t.Fatalf("%s: code tokens differ", path)
+		}
+		var indexed []*fileItem
+		for i := range f.items {
+			indexed = append(indexed, &f.items[i])
+		}
+		for i := range f.items {
+			for j := range f.items[i].methods {
+				indexed = append(indexed, &f.items[i].methods[j])
+			}
+		}
+		ranges := fileInfoOracleRanges(text, ct)
+		if len(indexed) != len(ranges) {
+			t.Fatalf("%s: %d indexed ranges, want %d", path, len(indexed), len(ranges))
+		}
 		files++
 		for _, tok := range ct {
 			if tok.Kind == tIdent {
 				identifiers++
 			}
 		}
-		for _, r := range fileInfoOracleRanges(text, ct) {
+		for i, r := range ranges {
 			a, b := r[0], r[1]
+			item := indexed[i]
+			if item.first != a || item.last != b {
+				t.Fatalf("%s: range %d is [%d,%d], want %v", path, i, item.first, item.last, r)
+			}
 			for k := a; k <= b; k++ {
 				if !isIdent(ct, k) {
 					continue
@@ -34,7 +57,11 @@ func TestFileInfo_CorpusParity(t *testing.T) {
 				n := word(text, ct, k)
 				for _, off := range [2]int{ct[k].Start, ct[k].End} {
 					lookups++
-					if at, ok := localDecl(text, ct, a, b, off, n); ok {
+					at, ok := localDecl(text, ct, a, b, off, n)
+					if got, found := f.localDecl(item, off, n); got != at || found != ok {
+						t.Fatalf("%s:%d: local %q = (%d, %v), want (%d, %v), item [%d,%d]", path, off, n, got, found, at, ok, a, b)
+					}
+					if ok {
 						resolved++
 						if i := tokenIndex(ct, at); i < a || i > b || word(text, ct, i) != n {
 							t.Fatalf("%s:%d: local %q points outside its declarations at %d", path, off, n, at)
@@ -129,7 +156,11 @@ func TestFileInfo_LocalScopeBoundaries(t *testing.T) {
 			}
 			a, b := itemOf(text, ct, k)
 			if got, ok := localDecl(text, ct, a, b, off, word(text, ct, k)); got != want || ok != tt.want {
-				t.Errorf("local at %d = (%d, %v), want (%d, %v)", off, got, ok, want, tt.want)
+				t.Errorf("legacy local at %d = (%d, %v), want (%d, %v)", off, got, ok, want, tt.want)
+			}
+			f := newFileInfo(text, scan(text))
+			if got, ok := f.localDecl(f.itemOf(k), off, word(text, ct, k)); got != want || ok != tt.want {
+				t.Errorf("indexed local at %d = (%d, %v), want (%d, %v)", off, got, ok, want, tt.want)
 			}
 		})
 	}
@@ -139,12 +170,17 @@ func TestFileInfo_LargeItem(t *testing.T) {
 	const uses = 2048
 	text := "F(p: int) {\n" + strings.Repeat("    _ = p\n", uses) + "}\n"
 	ct := code(scan(text))
+	f := newFileInfo(text, scan(text))
+	item := f.itemOf(0)
 	queries := 0
 	for k, tok := range ct {
 		if k > 6 && word(text, ct, k) == "p" {
 			queries++
 			if at, ok := localDecl(text, ct, 0, len(ct)-1, tok.End, "p"); !ok || at != 2 {
-				t.Fatalf("local at %d = (%d, %v), want (2, true)", tok.End, at, ok)
+				t.Fatalf("legacy local at %d = (%d, %v), want (2, true)", tok.End, at, ok)
+			}
+			if at, ok := f.localDecl(item, tok.End, "p"); !ok || at != 2 {
+				t.Fatalf("indexed local at %d = (%d, %v), want (2, true)", tok.End, at, ok)
 			}
 		}
 	}
@@ -152,4 +188,128 @@ func TestFileInfo_LargeItem(t *testing.T) {
 		t.Fatalf("%d queries, want %d", queries, uses)
 	}
 	t.Logf("%d queries over %d item tokens (%d legacy loop visits)", queries, len(ct), queries*len(ct))
+}
+
+func TestFileInfo_VisibilityTransitions(t *testing.T) {
+	// In unfinished text the same name can be declared in overlapping scopes.
+	// Two expire together below, exposing the earliest declaration again.
+	text := `F() {
+    p := 0
+    if yes {
+        p := 1
+        if yes { p := 2 }
+        p := 3
+    }
+    for p in xs { _ = p }
+    _ = p
+}
+`
+	ct := code(scan(text))
+	f := newFileInfo(text, scan(text))
+	item := f.itemOf(0)
+	for off := 0; off <= len(text)+1; off++ {
+		want, found := localDecl(text, ct, 0, len(ct)-1, off, "p")
+		if got, ok := f.localDecl(item, off, "p"); got != want || ok != found {
+			t.Fatalf("local at %d = (%d, %v), want (%d, %v)", off, got, ok, want, found)
+		}
+	}
+	end := strings.Index(text, "}\n    for") + 1
+	for _, tt := range []struct {
+		off  int
+		decl string
+	}{{end, "p := 3"}, {end + 1, "p := 0"}} {
+		if at, ok := f.localDecl(item, tt.off, "p"); !ok || at != strings.Index(text, tt.decl) {
+			t.Errorf("local at %d = (%d, %v), want %s", tt.off, at, ok, tt.decl)
+		}
+	}
+}
+
+func TestFileInfo_TokenStructure(t *testing.T) {
+	for _, tt := range []struct{ name, text string }{
+		{"empty", "// comment"},
+		{"continuations", "F(p: int): int\nrequires p > 0\n{ return p }\nG()\nsection \"hot\"\n{ }\n"},
+		{"methods", "export interface I[T] {\n    F(v: T): T\n}\nimpl I[int] for T {\n    export\n    F(v: int) { _ = v }\n    G() {}\n}\n"},
+		{"unsafe blocks", "F() {\n    unsafe \"outer\" { unsafe \"inner\" { _ = p } }\n    _ = q\n    unsafe \"other\" { _ = r }\n}\nunsafe F() {}\n"},
+		{"incomplete brackets", "]\nF() {\n    unsafe \"unfinished\" { f([here)\n"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			ct := code(scan(tt.text))
+			f := newFileInfo(tt.text, scan(tt.text))
+			if !slices.Equal(ct, f.ct) {
+				t.Fatal("code tokens differ")
+			}
+			for k := 0; k <= len(ct); k++ {
+				if got, want := f.depth[k], depthAt(tt.text, ct, k); got != want {
+					t.Fatalf("depth before %d = %d, want %d", k, got, want)
+				}
+				if k < len(ct) {
+					a, b := itemOf(tt.text, ct, k)
+					if item := f.itemOf(k); item.first != a || item.last != b {
+						t.Fatalf("item at %d = [%d,%d], want [%d,%d]", k, item.first, item.last, a, b)
+					}
+				}
+			}
+			var ranges [][2]int
+			for k := 0; k+2 < len(ct); k++ {
+				if word(tt.text, ct, k) == "unsafe" && ct[k+1].Kind == tString && word(tt.text, ct, k+2) == "{" {
+					ranges = append(ranges, [2]int{ct[k].Start, ct[matching(tt.text, ct, k+2)].End})
+				}
+			}
+			for off := 0; off <= len(tt.text); off++ {
+				want := slices.ContainsFunc(ranges, func(r [2]int) bool { return r[0] <= off && off < r[1] })
+				if got := f.inUnsafe(off); got != want {
+					t.Fatalf("unsafe at %d = %v, want %v", off, got, want)
+				}
+			}
+		})
+	}
+}
+
+func TestFileInfo_DocumentVersion(t *testing.T) {
+	s := newStore()
+	path := filepath.Join(t.TempDir(), "version.mk")
+	uri := pathURI(path)
+	old := s.open(uri, path, 1, "F() {\r\n    x := 1\r\n    _ = x\r\n}\r\n")
+	if old.info != nil {
+		t.Fatal("analysis must be lazy")
+	}
+	var indexes [8]*fileInfo
+	t.Run("concurrent reads", func(t *testing.T) {
+		for i := range indexes {
+			t.Run("snapshot", func(t *testing.T) {
+				t.Parallel()
+				if i%2 == 0 {
+					old.scan()
+				}
+				indexes[i] = old.fileInfo()
+			})
+		}
+	})
+	f := indexes[0]
+	for i, index := range indexes {
+		if index == nil || index != f {
+			t.Fatalf("read %d did not reuse the index", i)
+		}
+	}
+	newDoc := s.open(uri, path, 2, "// edit\nF() {\n    y := 1\n    _ = y\n}\n")
+	newInfo := newDoc.fileInfo()
+	if s.get(path) != newDoc || newInfo == f || old.fileInfo() != f {
+		t.Fatal("replacing a document must give it a separate analysis")
+	}
+	for _, snap := range []struct {
+		doc   *document
+		index *fileInfo
+		name  string
+	}{{old, f, "x"}, {newDoc, newInfo, "y"}} {
+		text := snap.doc.text.s
+		off := strings.LastIndex(text, snap.name)
+		k := tokenIndex(snap.index.ct, off)
+		if k < 0 {
+			t.Fatalf("version %d has no token at %d", snap.doc.version, off)
+		}
+		at, ok := snap.index.localDecl(snap.index.itemOf(k), off, snap.name)
+		if want := strings.Index(text, snap.name); !ok || at != want {
+			t.Fatalf("version %d: %q = (%d, %v), want (%d, true)", snap.doc.version, snap.name, at, ok, want)
+		}
+	}
 }
