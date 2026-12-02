@@ -114,31 +114,26 @@ func memberRoots(cfg driver.Config, names []string) ([]string, error) {
 	return []string{cfg.Root}, nil
 }
 
-// A member may delay its final report until its artifacts are published.
-type memberCommand func(driver.Config, io.Writer, io.Writer) (int, func() int)
+type memberCommand func(driver.Config, driver.WorkspacePlacement, io.Writer, io.Writer) int
 
 func eachMember(cfg driver.Config, roots []string, serial bool, stdout, stderr io.Writer, run memberCommand) int {
 	if len(roots) == 1 {
 		cfg.Root = roots[0]
-		status, _ := run(cfg, stdout, stderr)
-		return status
+		return run(cfg, driver.WorkspacePlacement{}, stdout, stderr)
 	}
 	results := make([]memberOutput, len(roots))
 	status := 0
-	driver.RunWorkspaceMembers(cfg, roots, serial, func(i int, cfg driver.Config) {
+	driver.RunWorkspaceMembers(cfg, roots, serial, func(i int, cfg driver.Config, placement driver.WorkspacePlacement) {
 		r := &results[i]
 		if cfg.Timings != nil {
 			cfg.Timings = &r.stderr
 		}
-		r.status, r.finish = run(cfg, &r.stdout, &r.stderr)
+		r.status = run(cfg, placement, &r.stdout, &r.stderr)
 	}, func(i int, fault string) {
 		r := &results[i]
 		if fault != "" {
 			fmt.Fprintln(&r.stderr, "mk:", fault)
 			r.status = 3
-		}
-		if r.finish != nil {
-			r.status = max(r.status, r.finish())
 		}
 		status = max(status, r.status)
 		_, outErr := r.stdout.WriteTo(stdout)
@@ -155,7 +150,6 @@ func eachMember(cfg driver.Config, roots []string, serial bool, stdout, stderr i
 type memberOutput struct {
 	stdout, stderr bytes.Buffer
 	status         int
-	finish         func() int
 }
 
 // run dispatches one command line and returns the exit status. The driver
@@ -331,8 +325,8 @@ func runCheck(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "mk check: %v\n", err)
 		return 2
 	}
-	return eachMember(cfg, roots, false, stdout, stderr, func(cfg driver.Config, stdout, stderr io.Writer) (int, func() int) {
-		return checkMember(cfg, cf.json, stdout, stderr), nil
+	return eachMember(cfg, roots, false, stdout, stderr, func(cfg driver.Config, _ driver.WorkspacePlacement, stdout, stderr io.Writer) int {
+		return checkMember(cfg, cf.json, stdout, stderr)
 	})
 }
 
@@ -449,8 +443,8 @@ func runTest(args []string, stdout, stderr io.Writer) int {
 	}
 	// Coverage names one shared file. WSL also needs one client at a time.
 	serial := tf.coverOut != "" || runtime.GOOS == "windows" && cfg.Target.Name == "x86_64-linux"
-	return eachMember(cfg, roots, serial, stdout, stderr, func(cfg driver.Config, stdout, stderr io.Writer) (int, func() int) {
-		return testMember(cfg, tf, opt, stdout, stderr), nil
+	return eachMember(cfg, roots, serial, stdout, stderr, func(cfg driver.Config, _ driver.WorkspacePlacement, stdout, stderr io.Writer) int {
+		return testMember(cfg, tf, opt, stdout, stderr)
 	})
 }
 

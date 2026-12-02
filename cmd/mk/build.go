@@ -16,7 +16,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"os"
 
 	"mk/internal/driver"
 )
@@ -161,60 +160,30 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	serial := nf.emitLL != "" // workers would write IR to the same paths
-	stage := ""
-	if len(roots) > 1 {
-		if nf.out != "" {
-			subject := path
-			if len(nf.members) > 0 {
-				subject = "--member selection"
-			}
-			fmt.Fprintf(stderr, "mk build: -o names one output, but %s names %d members; build each member with its own -o\n", subject, len(roots))
-			return 2
+	if len(roots) > 1 && nf.out != "" {
+		subject := path
+		if len(nf.members) > 0 {
+			subject = "--member selection"
 		}
-		if !serial {
-			stage, err = os.MkdirTemp("", "mk-members-")
-			if err != nil {
-				fmt.Fprintf(stderr, "mk build: create workspace output directory: %v\n", err)
-				return 2
-			}
-			defer os.RemoveAll(stage)
-		}
+		fmt.Fprintf(stderr, "mk build: -o names one output, but %s names %d members; build each member with its own -o\n", subject, len(roots))
+		return 2
 	}
-	return eachMember(cfg, roots, serial, stdout, stderr, func(cfg driver.Config, stdout, stderr io.Writer) (int, func() int) {
-		out := nf.out
-		if stage != "" {
-			dir, err := os.MkdirTemp(stage, "member-")
-			if err != nil {
-				fmt.Fprintf(stderr, "mk build: create member output directory: %v\n", err)
-				return 2, nil
-			}
-			out = dir
-		}
-		return buildMember(cfg, out, stage != "", nf.json, stdout, stderr)
+	return eachMember(cfg, roots, serial, stdout, stderr, func(cfg driver.Config, placement driver.WorkspacePlacement, stdout, stderr io.Writer) int {
+		return buildMember(cfg, placement, nf.out, nf.json, stdout, stderr)
 	})
 }
 
-func buildMember(cfg driver.Config, dest string, staged, asJSON bool, stdout, stderr io.Writer) (int, func() int) {
+func buildMember(cfg driver.Config, placement driver.WorkspacePlacement, dest string, asJSON bool, stdout, stderr io.Writer) int {
 	s, err := driver.NewSession(cfg)
 	if err != nil {
 		fmt.Fprintf(stderr, "mk build: %v\n", err)
-		return 2, nil
+		return 2
 	}
-	res, paths, err := s.Build(dest)
+	res, _, err := placement.Build(s, dest)
 	if err != nil {
 		fmt.Fprintf(stderr, "mk build: %v\n", err)
-		return 2, nil
+		return 2
 	}
-	if staged {
-		return 0, func() int {
-			res = driver.PublishWorkspaceBuild(res, dest, paths, cfg.MaxDiags)
-			return writeBuildReport(res, cfg, asJSON, stdout, stderr)
-		}
-	}
-	return writeBuildReport(res, cfg, asJSON, stdout, stderr), nil
-}
-
-func writeBuildReport(res driver.Result, cfg driver.Config, asJSON bool, stdout, stderr io.Writer) int {
 	out := stderr
 	if asJSON {
 		out = stdout

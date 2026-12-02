@@ -1,29 +1,24 @@
 // Why: independent members can build at once, but one command still has one
 // worker budget and one ordered stream of reports and build outputs.
-// What: RunWorkspaceMembers schedules member sessions, and
-// PublishWorkspaceBuild places a member's staged outputs.
+// What: RunWorkspaceMembers schedules member sessions and gives each one a
+// WorkspacePlacement turn.
 // How: reserve a share of the worker budget per member, fill indexed slots,
-// and let the caller finish the slots in order.
+// and let members place outputs only after all earlier members have finished.
 
 package driver
 
 import (
-	"bytes"
-	"os"
-	"path/filepath"
 	"runtime"
 	"slices"
-	"strings"
 	"sync"
 
-	"mk/internal/diag"
 	"mk/internal/source"
 )
 
 // RunWorkspaceMembers runs each root with an equal share of cfg.Jobs.
 // finish is called in root order and receives the member's internal error
 // text, if any. With serial, a member finishes before the next one starts.
-func RunWorkspaceMembers(cfg Config, roots []string, serial bool, run func(int, Config), finish func(int, string)) {
+func RunWorkspaceMembers(cfg Config, roots []string, serial bool, run func(int, Config, WorkspacePlacement), finish func(int, string)) {
 	if len(roots) == 0 {
 		return
 	}
@@ -36,12 +31,21 @@ func RunWorkspaceMembers(cfg Config, roots []string, serial bool, run func(int, 
 		workers = 1
 	}
 	cfg.Jobs = jobs / workers
+	var turns *workspaceTurns
+	if workers > 1 {
+		turns = newWorkspaceTurns(len(roots))
+	}
 	runOne := func(i int) string {
+		var placement WorkspacePlacement
+		if turns != nil {
+			placement.ready = turns.ready[i]
+			defer turns.release(i)
+		}
 		if ie := source.Guard("workspace member "+roots[i], source.Span{}, func() {
 			member := cfg
 			member.Root = roots[i]
 			member.ExtraObjects = slices.Clone(cfg.ExtraObjects)
-			run(i, member)
+			run(i, member, placement)
 		}); ie != nil {
 			return ie.String()
 		}
@@ -79,40 +83,44 @@ func RunWorkspaceMembers(cfg Config, roots []string, serial bool, run func(int, 
 	}
 }
 
-// PublishWorkspaceBuild moves a member's executables, libraries and
-// sidecars into the invocation directory. Do this even after a build error:
-// another bin of the same member may have built successfully.
-func PublishWorkspaceBuild(r Result, stage string, paths []string, maxDiags int) Result {
-	entries, err := os.ReadDir(stage)
-	var faults []*diag.Diagnostic
-	if err != nil {
-		faults = append(faults, diag.Toolchain("fs", "read workspace outputs", pathErrText(err), "cannot read the member's build outputs"))
+// WorkspacePlacement is the turn assigned to a member for its build outputs.
+// The zero value allows placement immediately.
+type WorkspacePlacement struct {
+	ready <-chan struct{}
+}
+
+func (p WorkspacePlacement) wait() {
+	if p.ready != nil {
+		<-p.ready
 	}
-	for _, entry := range entries {
-		name := entry.Name()
-		src := filepath.Join(stage, name)
-		// As with copyDLLs, do not replace a DLL copied beside an
-		// executable if the destination already holds the same bytes.
-		if strings.EqualFold(filepath.Ext(name), ".dll") && !slices.Contains(paths, src) {
-			want, err := os.ReadFile(src)
-			have, readErr := os.ReadFile(name)
-			if err == nil && readErr == nil && bytes.Equal(want, have) {
-				continue
-			}
-		}
-		if _, ds := placeExe(src, name); len(ds) > 0 {
-			faults = append(faults, ds...)
+}
+
+type workspaceTurns struct {
+	ready    []chan struct{}
+	mu       sync.Mutex
+	finished []bool
+	next     int
+}
+
+func newWorkspaceTurns(n int) *workspaceTurns {
+	t := &workspaceTurns{ready: make([]chan struct{}, n), finished: make([]bool, n)}
+	for i := range t.ready {
+		t.ready[i] = make(chan struct{})
+	}
+	close(t.ready[0])
+	return t
+}
+
+// A member can finish without placing anything. Its return never waits, and
+// only a completed prefix can open the next turn.
+func (t *workspaceTurns) release(i int) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.finished[i] = true
+	for t.next < len(t.finished) && t.finished[t.next] {
+		t.next++
+		if t.next < len(t.ready) {
+			close(t.ready[t.next])
 		}
 	}
-	if len(faults) > 0 {
-		for _, d := range r.Report.Diags {
-			faults = append(faults, d.Diag)
-		}
-		rep := diag.Order(faults, r.Sources, maxDiags)
-		if rep.Phase == r.Report.Phase {
-			rep.Omitted += r.Report.Omitted
-		}
-		r.Report = rep
-	}
-	return r
 }

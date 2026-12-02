@@ -6,6 +6,7 @@
 package driver
 
 import (
+	"context"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -47,7 +48,7 @@ func TestWorkspaceMemberJobs_Budget(t *testing.T) {
 				done := make(chan struct{})
 				go func() {
 					defer close(done)
-					RunWorkspaceMembers(parent, roots, tc.serial, func(i int, cfg Config) {
+					RunWorkspaceMembers(parent, roots, tc.serial, func(i int, cfg Config, _ WorkspacePlacement) {
 						started[i] = cfg.Jobs
 						if cfg.Root != roots[i] || cfg.ExtraObjects[0] != "relative.obj" {
 							t.Errorf("member %d got root %q and objects %v", i, cfg.Root, cfg.ExtraObjects)
@@ -101,6 +102,65 @@ func TestWorkspaceMemberJobs_Budget(t *testing.T) {
 	}
 }
 
+func TestWorkspaceMemberJobs_PlacementOrder(t *testing.T) {
+	for _, exit := range []string{"no placement", "cancel", "panic"} {
+		t.Run(exit, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				release := make(chan struct{})
+				placed := make(chan int, 3)
+				done := make(chan struct{})
+				skipped := make(chan struct{})
+				go func() {
+					defer close(done)
+					RunWorkspaceMembers(Config{Jobs: 8}, []string{"first", "skip", "last"}, false, func(i int, _ Config, turn WorkspacePlacement) {
+						if i == 1 {
+							defer close(skipped)
+							switch exit {
+							case "cancel":
+								ctx, cancel := context.WithCancel(context.Background())
+								cancel()
+								<-ctx.Done()
+							case "panic":
+								panic("member fault")
+							}
+							return
+						}
+						turn.wait()
+						placed <- i
+						if i == 0 {
+							<-release
+						}
+					}, func(i int, fault string) {
+						want := i == 1 && exit == "panic"
+						if (fault != "") != want {
+							t.Errorf("member %d: unexpected fault %q", i, fault)
+						}
+					})
+				}()
+				synctest.Wait()
+				select {
+				case <-skipped:
+				default:
+					t.Error("the middle member did not finish while the first was held")
+				}
+				if len(placed) != 1 {
+					t.Errorf("%d members placed before the first finished, want 1", len(placed))
+				}
+				close(release)
+				<-done
+				close(placed)
+				var got []int
+				for i := range placed {
+					got = append(got, i)
+				}
+				if !slices.Equal(got, []int{0, 2}) {
+					t.Errorf("placement order = %v, want [0 2]", got)
+				}
+			})
+		})
+	}
+}
+
 func TestWorkspaceMemberJobs_Clang(t *testing.T) {
 	tools := needTools(t)
 	ws := writeTree(t, map[string]string{
@@ -128,7 +188,7 @@ func TestWorkspaceMemberJobs_Clang(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			outs := t.TempDir()
 			cfg := Config{Tools: tools, Target: types.X86_64Windows, Jobs: 8, Profile: tc.profile, Backend: tc.backend, NoCache: true}
-			RunWorkspaceMembers(cfg, roots, false, func(i int, cfg Config) {
+			RunWorkspaceMembers(cfg, roots, false, func(i int, cfg Config, _ WorkspacePlacement) {
 				var compiles, thin atomic.Int64
 				cfg.TestHooks.OnProcess = func(tool, class string) {
 					if tool != toolchain.NameClang {
