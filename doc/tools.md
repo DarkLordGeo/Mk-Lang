@@ -21,7 +21,7 @@ Every command takes its flags and at most one path, in any order. The path is on
 
 With no path, a command works on the current directory. `mk help` lists the commands, and `mk <command> -h` lists one command's flags.
 
-For `build`, `check` and `test`, `--member name` selects a workspace member by its manifest name or its entry in the root's `members` list. Repeat the flag to select several members. The path can be the workspace directory, a member directory or a `./...` pattern. With no path, mk finds the workspace from the current directory. An unknown member is a usage error (exit 2), and no member runs. Outside a workspace, a package can be selected by its own manifest name, and `dir/...` works on the package in `dir` alone. `mk test --std` cannot be combined with `--member`.
+For `build`, `check` and `test`, `--member name` first looks for an exact manifest name, then for a directory entry in the root's `members` list. Repeat the flag to select several members. The path can be the workspace directory, a member directory or a `./...` pattern. With no path, mk finds the workspace from the current directory. An unknown member is a usage error (exit 2), and no member runs. Outside a workspace, a package can be selected by its own manifest name, and `dir/...` works on the package in `dir` alone. `mk test --std` cannot be combined with `--member`.
 
 ```sh
 mk check ./... --member app --member parser

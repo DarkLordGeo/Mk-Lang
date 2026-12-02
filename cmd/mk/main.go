@@ -102,35 +102,16 @@ func memberRoots(cfg driver.Config, names []string) ([]string, error) {
 	if expand {
 		cfg.Root = filepath.Clean(strings.TrimSuffix(path, "..."))
 	}
-	members, err := driver.WorkspaceMembers(cfg)
-	if err != nil {
-		return nil, err
+	if len(names) > 0 {
+		return driver.SelectWorkspaceMembers(cfg, names)
 	}
-	if len(names) == 0 {
-		if len(members) == 0 {
-			return []string{cfg.Root}, nil
-		}
-		return members, nil
+	// Bare ./... discovers the same members as a host invocation. Each
+	// command then checks the requested target and reports its own diagnostics.
+	members, err := driver.WorkspaceMembers(driver.Config{Root: cfg.Root})
+	if err != nil || len(members) > 0 {
+		return members, err
 	}
-	selected := make(map[string]bool, len(names))
-	for _, name := range names {
-		dir, _, err := driver.MemberDir(cfg, name)
-		if err != nil {
-			return nil, err
-		}
-		if len(members) == 0 {
-			members = []string{dir}
-		}
-		selected[dir] = true
-	}
-	var roots []string
-	for _, dir := range members {
-		if selected[dir] {
-			roots = append(roots, dir)
-			delete(selected, dir)
-		}
-	}
-	return roots, nil
+	return []string{cfg.Root}, nil
 }
 
 // A member may delay its final report until its artifacts are published.
