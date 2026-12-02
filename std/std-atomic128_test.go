@@ -477,9 +477,8 @@ func TestAtomic128CompileTime(t *testing.T) {
 	if out, status := mkCmd(t, root, stdDir, "check", "global.mk"); status != 0 {
 		t.Fatalf("mk check global.mk: status %d\n%s", status, out)
 	}
-	// A const must be plain data, so an Atomic128, alone or in a struct,
-	// is never placed in read-only memory, where Load's write-back would
-	// fault.
+	// A const must be plain data, so a const Atomic128, alone or in a
+	// struct, is E0408.
 	for _, c := range []struct{ name, decl string }{
 		{"const_word.mk", "const C: atomic.Atomic128 = atomic.Atomic128.New(1, 2)\n"},
 		{"const_field.mk", "struct S {\n    a: atomic.Atomic128\n}\n\nconst C: S = S(a: atomic.Atomic128.New(1, 2))\n"},

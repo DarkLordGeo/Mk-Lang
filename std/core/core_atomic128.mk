@@ -27,9 +27,16 @@ import std.raw
 // Atomic128Block is the address of the 16-byte block that wlo and whi
 // form. It panics with code 1 unless wlo is 16-aligned and whi is the next
 // word: the instructions below read and write all 16 bytes at that address.
+// A reference to a packed struct's field can sit below the alignment its
+// type promises, and the optimiser takes the address's low bits from that
+// promise, so the check reads the address back from an asm move, whose
+// result the optimiser cannot know.
 Atomic128Block(wlo: &raw.Atomic[u64], whi: &raw.Atomic[u64]): *raw.Atomic[u64] {
     p := raw.Of(wlo)
-    a := raw.Addr(p)
+    var a: uint = 0
+    unsafe "the move copies one register to another and touches no memory" {
+        asm("mov {a}, {p}", a: out(reg) a, p: in(reg) raw.Addr(p), options(nomem, nostack, preserves_flags))
+    }
     if a % 16 != 0 || raw.Addr(raw.Of(whi)) != a + 8 {
         raw.Fail(1, "Atomic128: the two words are not one aligned 16-byte block")
     }
@@ -75,8 +82,8 @@ export Atomic128Cas(wlo: &raw.Atomic[u64], whi: &raw.Atomic[u64], olo: u64, ohi:
 
 /// The pair the block (wlo, whi) holds, read as one atomic step, at least
 /// as strong as order o (0, 1, 4 or 5). The read writes the same pair
-/// back, so the block must be writable, as every raw.Atomic is. O(1) on
-/// x86-64.
+/// back, so the block must be in writable memory, as for any write to a
+/// raw.Atomic. O(1) on x86-64.
 export Atomic128Load(wlo: &raw.Atomic[u64], whi: &raw.Atomic[u64], const o: u8): (lo: u64, hi: u64) {
     // A compare of (0, 0) that succeeds writes (0, 0) over (0, 0); one that
     // fails returns what the block holds. Either way it is unchanged.
