@@ -3,9 +3,9 @@
 // a free with the wrong allocator must be caught, not corrupt the heap.
 //
 // What: HeapList, HeapMap, TextMap (with TextMapIter) and HeapText, each with
-// New, its growth and lookup methods, and the release trio Free, FreeEmpty
-// and FreeEach. The capacity calls of HeapList, HeapMap and TextMap, and the
-// maps' Clear, are coll_capacity.mk's.
+// New, its growth, editing and lookup methods, and the release trio Free,
+// FreeEmpty and FreeEach. The capacity calls of HeapList, HeapMap and
+// TextMap, and the maps' Clear, are coll_capacity.mk's.
 //
 // How: each container records the allocator it was made with and compares it
 // with the one passed in only when it allocates or frees (panic code 12 on a
@@ -202,6 +202,67 @@ export HeapList[T].Remove(mut self, i: int): T {
     return x
 }
 
+/// Removes and returns element i, moving the last element into its place,
+/// so the order of the rest is not kept. Panics (code 2) unless
+/// 0 <= i < Len(). O(1); allocates nothing.
+export HeapList[T].SwapRemove(mut self, i: int): T {
+    if i < 0 || i >= self.n {
+        raw.Fail(2, "HeapList.SwapRemove: index out of range")
+    }
+    self.n -= 1
+    x := SlotRead(self.ptr, i)
+    if i < self.n {
+        SlotCopy(SlotAt(self.ptr, i), SlotAt(self.ptr, self.n), 1) // a move: slot n is past the end now
+    }
+    return x
+}
+
+/// Keeps the first n elements and drops the rest, keeping the buffer; n at
+/// or above Len() changes nothing. Panics (code 2) when n < 0, and (code 11)
+/// when it would drop a linear element, as Clear does: take such elements
+/// out with Pop first. O(Len() - n); allocates nothing.
+export HeapList[T].Truncate(mut self, n: int) {
+    if n < 0 {
+        raw.Fail(2, "HeapList.Truncate: negative length")
+    }
+    if n >= self.n {
+        return
+    }
+    if raw.IsLinear[T]() {
+        raw.Fail(11, "HeapList.Truncate of linear elements")
+    }
+    for i in n..self.n {
+        Discard(SlotRead(self.ptr, i))
+    }
+    self.n = n
+}
+
+/// Makes the length n: keeps the first n elements and appends copies of x
+/// up to n, growing at most once. The elements are copies, so T must be
+/// plain: a call with any other T is E0701. The call stores x once, so a
+/// body generic in T can fill a list with one value; there a second Push of
+/// the same value is E0604, since it would store it through the copies
+/// already in the list.
+/// Panics (code 2) when n < 0. OutOfMemory when the buffer cannot grow, and
+/// then the list is unchanged. O(n - Len()) for n above Len(), else O(1),
+/// plus a copy of Len() elements when it grows; a growth checks that a is
+/// the list's allocator (code 12), allocates from a and frees the old
+/// buffer. A Resize that does not grow does not look at a.
+export HeapList[T].Resize(mut self, a: &Alloc, n: int, x: T into self): OutOfMemory!void {
+    if n < 0 {
+        raw.Fail(2, "HeapList.Resize: negative length")
+    }
+    if n > self.n {
+        if n > self.cap {
+            try self.Grow(a, n, "HeapList.Resize")
+        }
+        for i in self.n..n {
+            SlotWrite(self.ptr, i, x) // i < n <= cap: an empty slot
+        }
+    }
+    self.n = n // T is plain: dropping the tail drops nothing
+}
+
 /// Inserts x before element i (i == Len() appends). Panics (code 2) unless
 /// 0 <= i <= Len(), before any growth. OutOfMemory when the buffer cannot
 /// grow, and then the caller still owns x. O(Len() - i); growth allocates
@@ -297,6 +358,11 @@ export HeapMap[K, V].Get(&self, k: &K): ?&V {
         return none
     }
     return some(SlotRef(ValueAt(self.t.slots, i), 0))
+}
+
+/// Whether k is present. Expected O(1); allocates nothing.
+export HeapMap[K, V].Has(&self, k: &K): bool {
+    return TableFind(&self.t, TableHash(&self.t, k), k) >= 0
 }
 
 /// The value stored for k, writable in place, or none. Expected O(1); allocates
@@ -504,6 +570,12 @@ export TextMap[V].Get(&self, k: str): ?&V {
     return some(SlotRef(ValueAt(self.t.slots, i), 0))
 }
 
+/// Whether k is present. Expected O(1 + k.Len()); allocates nothing.
+export TextMap[V].Has(&self, k: str): bool {
+    p := TextProbe(&self.t, k)
+    return TableFind(&self.t, p.hash, &p.key) >= 0
+}
+
 /// The value stored for k, writable in place, or none. Expected O(1 + k.Len());
 /// allocates nothing.
 export TextMap[V].GetMut(mut self, k: str): ?mut V {
@@ -571,18 +643,23 @@ export TextMap[V].Ensure(mut self, a: &Alloc, k: str, v: V into self): OutOfMemo
     return SlotMut(ValueAt(self.t.slots, j), 0)
 }
 
-// KeySlot stores k, whose TextKeyOf is probe, and claims slot for it: an
-// inline probe (up to 15 bytes) is the key itself, kept in the slot; a
-// copied form, unless empty, is copied into memory from a. The key copy and
-// any growth come before the caller moves its value, so a failure leaves
-// the caller owning it; -1 when a is out of memory, with nothing changed.
-// The owner check is made for every nonempty key, inline or not, and for
-// growth, so a call with another allocator panics as it does for a copied
-// key.
+// KeySlot is TextKeySlot on the map's table.
 TextMap[V].KeySlot(mut self, a: &Alloc, hash: u64, slot: int, k: str, probe: TextKey, op: str): int {
+    return TextKeySlot(mut self.t, self.owner, a, hash, slot, k, probe, op)
+}
+
+// TextKeySlot stores k, whose TextKeyOf is probe, in the table t of a
+// TextMap whose allocator is owner, and claims slot for it: an inline probe
+// (up to 15 bytes) is the key itself, kept in the slot; a copied form,
+// unless empty, is copied into memory from a. The key copy and any growth
+// come before the caller moves its value, so a failure leaves the caller
+// owning it; -1 when a is out of memory, with nothing changed. The owner
+// check is made for every nonempty key, inline or not, and for growth, so
+// a call with another allocator panics as it does for a copied key.
+TextKeySlot[V](t: mut Table[TextKey, V], owner: *Alloc, a: &Alloc, hash: u64, slot: int, k: str, probe: TextKey, op: str): int {
     n := k.Len()
-    if n > 0 || TablePlaceKind(&self.t, slot) == PlaceGrow {
-        OwnerCheck(a, self.owner, op)
+    if n > 0 || TablePlaceKind(&*t, slot) == PlaceGrow {
+        OwnerCheck(a, owner, op)
     }
     var key := probe
     copied := n > 0 && !TextKeyIsInline(&probe)
@@ -594,14 +671,14 @@ TextMap[V].KeySlot(mut self, a: &Alloc, hash: u64, slot: int, k: str, probe: Tex
         CopyBytes(p, raw.StrData(k), n)
         key = TextKey(p: p, n: Trunc[u64](n))
     }
-    j := TablePlace(mut self.t, a, true, hash, slot)
+    j := TablePlace(t, a, true, hash, slot)
     if j < 0 {
         if copied {
             FreeBytes(a, key.p, n, 1)
         }
         return -1
     }
-    SlotWrite(KeyAt(self.t.slots, j), 0, key)
+    SlotWrite(KeyAt(t.slots, j), 0, key)
     return j
 }
 

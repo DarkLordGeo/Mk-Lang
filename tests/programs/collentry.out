@@ -1,0 +1,6 @@
+counts 5 4 true false 91
+history true 66
+text 3 2 true
+arena 4 2
+swap 0 6 2 [7, 1, 5, 3, 4]
+truncate [7, 1, 5]
