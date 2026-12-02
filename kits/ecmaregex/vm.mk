@@ -61,6 +61,8 @@ export AdvanceStringIndex(units: []u16, index: int, unicode_mode: bool): int {
 
 /// VmExecUtf16 runs compiled prog against UTF-16 units starting at start_index
 /// with at most budget VM steps before returning StepBudgetExceeded.
+/// Under the u or v flag a start_index on the second unit of a surrogate pair
+/// starts the search, and so the earliest match, at the pair's first unit.
 export VmExecUtf16(
     a: &Arena,
     prog: &Prog,
