@@ -4,7 +4,8 @@
 //
 // What: HeapList, HeapMap, TextMap (with TextMapIter) and HeapText, each with
 // New, its growth and lookup methods, and the release trio Free, FreeEmpty
-// and FreeEach.
+// and FreeEach. The capacity calls of HeapList, HeapMap and TextMap, and the
+// maps' Clear, are coll_capacity.mk's.
 //
 // How: each container records the allocator it was made with and compares it
 // with the one passed in only when it allocates or frees (panic code 12 on a
@@ -650,9 +651,9 @@ export TextMap[V].IterMut(mut self): TextMapIterMut[V] from self {
 }
 
 /// The next entry, or none after the last; allocates nothing. A full walk is
-/// O(capacity): one 8-byte group read per 8 slots. A table never shrinks,
-/// since removal only marks slots, so one call on a map that removals left
-/// sparse may read up to capacity / 8 groups.
+/// O(capacity): one 8-byte group read per 8 slots. Removal only marks
+/// slots, and only ShrinkToFit makes the table smaller, so one call on a map
+/// that removals left sparse may read up to capacity / 8 groups.
 export TextMapIter[V].Next(mut self): ?(key: str, value: &V) from self.map {
     i := TableNext(self.map, self.i)
     if i < 0 {
@@ -665,8 +666,9 @@ export TextMapIter[V].Next(mut self): ?(key: str, value: &V) from self.map {
 
 /// The next entry with key and mutable value, or none after the last;
 /// allocates nothing. A full walk is O(capacity): one 8-byte group read per
-/// 8 slots. A table never shrinks, since removal only marks slots, so one call
-/// on a map that removals left sparse may read up to capacity / 8 groups.
+/// 8 slots. Removal only marks slots, and only ShrinkToFit makes the table
+/// smaller, so one call on a map that removals left sparse may read up to
+/// capacity / 8 groups.
 export TextMapIterMut[V].Next(mut self): ?(key: str, value: mut V) from self.map {
     r := TableNextPtr(self.map, self.i)
     if r.idx < 0 {

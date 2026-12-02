@@ -3,7 +3,7 @@
 //
 // What: Map[K, V] (New, NewKeyed, Get, GetMut, Set, Replace, Ensure, Has,
 // Remove, Len, Iter), MapIter, which also walks a HeapMap, and Set[T], a Map
-// with no values.
+// with no values. Their capacity calls and Clear are coll_capacity.mk's.
 //
 // How: thin wrappers over coll_table.mk's Table, whose arrays come from the
 // arena and are abandoned to it when the table grows. New hashes under a fixed
@@ -15,8 +15,8 @@ import std.raw
 
 /// A hash map in an arena, a Swiss table. When the table grows, the old one
 /// is left to the arena. Iteration order is unspecified; it depends only on
-/// the key type, the insertions and removals, and the HashKey if there is
-/// one. The arena frees the entries unconsumed, so the map holds no linear
+/// the key type, the insertions, removals and capacity calls (Reserve,
+/// ShrinkToFit, Clear), and the HashKey if there is one. The arena frees the entries unconsumed, so the map holds no linear
 /// key or value: every call that stores one is E0701. A HeapMap holds them.
 export view struct Map[K: Hash + Eq, V] {
     t: Table[K, V]
@@ -195,9 +195,9 @@ export Map[K, V].IterMut(mut self): MapIterMut[K, V] from self {
 }
 
 /// The next entry, or none after the last; allocates nothing. A full walk is
-/// O(capacity): one 8-byte group read per 8 slots. A table never shrinks,
-/// since removal only marks slots, so one call on a map that removals left
-/// sparse may read up to capacity / 8 groups.
+/// O(capacity): one 8-byte group read per 8 slots. Removal only marks
+/// slots, and only ShrinkToFit makes the table smaller, so one call on a map
+/// that removals left sparse may read up to capacity / 8 groups.
 export MapIter[K, V].Next(mut self): ?(key: &K, value: &V) from self.map {
     i := TableNext(self.map, self.i)
     if i < 0 {
@@ -210,8 +210,9 @@ export MapIter[K, V].Next(mut self): ?(key: &K, value: &V) from self.map {
 
 /// The next entry with a shared key and mutable value, or none after the
 /// last; allocates nothing. A full walk is O(capacity): one 8-byte group read
-/// per 8 slots. A table never shrinks, since removal only marks slots, so one
-/// call on a map that removals left sparse may read up to capacity / 8 groups.
+/// per 8 slots. Removal only marks slots, and only ShrinkToFit makes the
+/// table smaller, so one call on a map that removals left sparse may read up
+/// to capacity / 8 groups.
 export MapIterMut[K, V].Next(mut self): ?(key: &K, value: mut V) from self.map {
     r := TableNextPtr(self.map, self.i)
     if r.idx < 0 {
