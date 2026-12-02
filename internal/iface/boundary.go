@@ -26,7 +26,7 @@ const BoundaryRecordVersion uint64 = 1
 
 // PrivateUnitRecordVersion is the version of PrivateUnitRecord; bumping it
 // invalidates cached private flow SCC sidecars cleanly.
-const PrivateUnitRecordVersion uint64 = 1
+const PrivateUnitRecordVersion uint64 = 2
 
 var (
 	boundaryMagic    = [4]byte{'M', 'K', 'B', 1}
@@ -267,13 +267,16 @@ func readOriginBitsChecked(d *Decoder, maxOrigins uint32) (types.OriginBits, boo
 }
 
 // PrivateUnitRecord stores the versioned boundary summary and module-local SCC
-// metadata of a reusable unit alongside its cached FuncResult.
+// metadata of a reusable unit alongside its cached FuncResult, and the
+// unit's Signature.SharedBeforeFail, which stage 7 computed and a reuse of
+// the unit restores.
 type PrivateUnitRecord struct {
-	Boundary  *types.BoundarySummary
-	LocalDeps []types.Key
-	SCCSize   uint32
-	SelfLoop  bool
-	SCCDigest source.Hash
+	Boundary         *types.BoundarySummary
+	LocalDeps        []types.Key
+	SCCSize          uint32
+	SelfLoop         bool
+	SCCDigest        source.Hash
+	SharedBeforeFail []uint32
 }
 
 // PrivateUnitCacheKey derives the store key for r paired with funcKey.
@@ -306,6 +309,10 @@ func EncodePrivateUnitRecord(r *PrivateUnitRecord) []byte {
 	e.Uvarint(uint64(r.SCCSize))
 	e.Bool(r.SelfLoop)
 	e.Hash(r.SCCDigest)
+	e.Uvarint(uint64(len(r.SharedBeforeFail)))
+	for _, k := range r.SharedBeforeFail {
+		e.Uvarint(uint64(k))
+	}
 	return e.Out()
 }
 
@@ -339,15 +346,17 @@ func DecodePrivateUnitRecord(raw []byte) (*PrivateUnitRecord, bool) {
 	sccSize := d.Uvarint()
 	selfLoop := d.Bool()
 	sccDigest := d.Hash()
+	shared := readSharedBeforeFail(d, 1<<16)
 	if d.Err != nil || d.off != len(d.buf) || sccSize > 1<<20 {
 		return nil, false
 	}
 	return &PrivateUnitRecord{
-		Boundary:  bs,
-		LocalDeps: deps,
-		SCCSize:   uint32(sccSize),
-		SelfLoop:  selfLoop,
-		SCCDigest: sccDigest,
+		Boundary:         bs,
+		LocalDeps:        deps,
+		SCCSize:          uint32(sccSize),
+		SelfLoop:         selfLoop,
+		SCCDigest:        sccDigest,
+		SharedBeforeFail: shared,
 	}, true
 }
 

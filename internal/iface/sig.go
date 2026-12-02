@@ -7,9 +7,10 @@
 //
 // How: mk.sig writes the item key, name, receiver, generics with bounds,
 // params, result, error set, flows (the automatic result source included),
-// contracts by body hash and text, variadic, exported, extern and the cpu
-// clause's feature set; never a span. Contract bodies are always hashed:
-// a missing one is an ICE, never a key fallback.
+// contracts by body hash and text, variadic, exported, extern, the cpu
+// clause's feature set and, outside the literal form, the type parameters
+// of SharedBeforeFail; never a span. Contract bodies are always hashed: a
+// missing one is an ICE, never a key fallback.
 
 package iface
 
@@ -100,6 +101,14 @@ func (w *walker) writeSig(s *types.Signature, literal bool) {
 	e.Bool(s.Exported)
 	e.Bool(s.Extern)
 	w.writeStrings(s.CPU) // the cpu clause's closure
+	if !literal {
+		// Stage 7's (borrow, bottom-up by SCC), and a public fact: a body
+		// edit that changes it rechecks the callers in other modules. A fn
+		// literal's content name is its literal form, which a hash may take
+		// before stage 7 has run, so that form leaves it out; no other
+		// module calls a literal.
+		w.writeU32s(s.SharedBeforeFail)
+	}
 	if w.store() {
 		// The declaration's spelling of its aliases: display only, so
 		// not in the hash, which a spelling-only edit then keeps.
@@ -109,6 +118,14 @@ func (w *walker) writeSig(s *types.Signature, literal bool) {
 		w.writeBoundaryOpt(s.Boundary)
 	}
 	w.span(s.Span)
+}
+
+// writeU32s writes a count and the numbers.
+func (w *walker) writeU32s(xs []uint32) {
+	w.e.Uvarint(uint64(len(xs)))
+	for _, x := range xs {
+		w.e.Uvarint(uint64(x))
+	}
 }
 
 func (w *walker) writeOriginBits(bs types.OriginBits) {
@@ -253,10 +270,30 @@ func (r *reader) readSig(d *Decoder) types.Signature {
 	s.Exported = d.Bool()
 	s.Extern = d.Bool()
 	s.CPU = readStrings(d)
+	s.SharedBeforeFail = readSharedBeforeFail(d, len(s.Generics))
 	s.Spelled = readStrings(d)
 	s.Boundary = r.readBoundaryOpt(d)
 	s.Span = r.span(d)
 	return s
+}
+
+// readSharedBeforeFail reads what writeU32s wrote for
+// Signature.SharedBeforeFail: indexes into generics generics long, strictly
+// increasing.
+func readSharedBeforeFail(d *Decoder, generics int) []uint32 {
+	n := d.Count(1)
+	if n == 0 {
+		return nil
+	}
+	out := make([]uint32, n)
+	for i := range out {
+		out[i] = d.U32()
+		if int(out[i]) >= generics || i > 0 && out[i] <= out[i-1] {
+			d.Failf("shared-before-fail index %d of %d generics", out[i], generics)
+			return nil
+		}
+	}
+	return out
 }
 
 func (r *reader) readOriginBits(d *Decoder) types.OriginBits {
