@@ -217,11 +217,15 @@ func TestLinkCRT_Refused(t *testing.T) {
 }
 
 // TestLinkCRT_Terminators: opted in, a member with terminators (.CRT$XT*,
-// .CRT$XP*), which run at exit, or with dynamic thread-local initializers
-// (.CRT$XD*) is E0001: the init runs constructors and thread-local storage
+// .CRT$XP*), which run at exit, with dynamic thread-local initializers
+// (.CRT$XD*), or with a .CRT$X* section that lld-link sorts outside the
+// startup's tables (strictly between .CRT$XIA and .CRT$XIZ, .CRT$XCA and
+// .CRT$XCZ, .CRT$XLA and .CRT$XLZ) is E0001: the startup runs those tables
 // only.
 func TestLinkCRT_Terminators(t *testing.T) {
-	for _, sec := range []string{".CRT$XTU", ".CRT$XPU", ".CRT$XDU", ".CRT$XTX"} {
+	for _, sec := range []string{".CRT$XTU", ".CRT$XPU", ".CRT$XDU", ".CRT$XTX",
+		".CRT$XC0", ".CRT$XCZZ", ".CRT$XE", ".CRT$XIZZ", ".CRT$XCZ", ".CRT$XIZ", ".CRT$XCA", ".CRT$XIA",
+		".CRT$XLA", ".CRT$XLZ", ".CRT$XLZZ", ".CRT$XI", ".CRT$XC", ".CRT$XL"} {
 		t.Run(sec, func(t *testing.T) {
 			t.Parallel()
 			src := "static void Fini(void) {}\n__attribute__((section(\"" + sec + "\"), used)) static void (*const fini)(void) = Fini;\n"
