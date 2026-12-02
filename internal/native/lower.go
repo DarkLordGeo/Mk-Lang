@@ -74,6 +74,9 @@ func (pe *packEmit) emit() (*ObjModule, error) {
 		}
 		pe.funcs = append(pe.funcs, fs)
 	}
+	if pe.deadStub != nil {
+		pe.funcs = append(pe.funcs, pe.deadStub)
+	}
 	return &ObjModule{
 		Funcs:   pe.funcs,
 		Data:    pe.data,

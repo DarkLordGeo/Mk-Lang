@@ -191,7 +191,7 @@ func TestNativeDeadIoEntryObject(t *testing.T) {
 			}
 			counts := map[string]int{}
 			for _, s := range f.Sections {
-				if s.Characteristics&coffScnCntCode != 0 {
+				if s.Name != ".rdata" && s.Name != ".data" {
 					continue
 				}
 				for _, r := range s.Relocs {
@@ -286,8 +286,8 @@ func TestNativeDeadIoEntryFallback(t *testing.T) {
 				if err != nil {
 					t.Fatalf("EmitPack: %v", err)
 				}
-				if res.FallbackReason == "" {
-					t.Fatalf("emitted an object (%d bytes), want a fallback", len(res.Object))
+				if !strings.Contains(res.FallbackReason, "without an instance") {
+					t.Fatalf("FallbackReason %q (object of %d bytes), want a function value without an instance", res.FallbackReason, len(res.Object))
 				}
 			})
 		}

@@ -6,8 +6,8 @@
 // What: Unit, Func, Global, Config, Env, EmitResult, EmitPack, and pack-level
 // eligibility and ABI classification helpers.
 //
-// How: checks target, profile, flags, and every MIR statement/terminator in pack
-// p upfront via canEmitPack; unsupported constructs (inline asm, SIMD, atomics
+// How: checks target, profile, flags, every MIR statement/terminator in pack
+// p and every const it can emit (constsReason) upfront via canEmitPack; unsupported constructs (inline asm, SIMD, atomics
 // if needed, custom sections, cover/PGO/debug, or non-x86-64 targets) return a
 // non-empty FallbackReason so the driver falls back cleanly per-pack to clang.
 // Otherwise lowers every function and pack global directly to machine code and
@@ -192,7 +192,7 @@ func (pe *packEmit) canEmitPack() string {
 		if gd.Section != "" {
 			return "custom section global"
 		}
-		if _, al := pe.sizeAlign(gd.Type); cfg.Target.OS == types.OSWindows && al > 4096 {
+		if _, al := pe.sizeAlign(gd.Type); cfg.Target.OS == types.OSWindows && al > pageBytes {
 			return "over-page Windows static alignment"
 		}
 		if gd.Extern && gl.Define {
@@ -230,7 +230,7 @@ func (pe *packEmit) canEmitPack() string {
 			return reason
 		}
 	}
-	return ""
+	return pe.constsReason()
 }
 
 func (pe *packEmit) canEmitBody(b *mir.Body, tails map[types.ItemID]bool) string {
@@ -262,18 +262,6 @@ func (pe *packEmit) canEmitBody(b *mir.Body, tails map[types.ItemID]bool) string
 				if rv.Kind == mir.RvCast && rv.Cast != mir.CastLossless && rv.Cast != mir.CastTrunc &&
 					rv.Cast != mir.CastChecked && rv.Cast != mir.CastWidenErrors && rv.Cast != mir.CastNarrow {
 					return "unsupported cast"
-				}
-				if rv.Kind == mir.RvUse && rv.A.Kind == mir.OpConst {
-					if reason := pe.checkConstSupported(rv.A.Const); reason != "" {
-						return reason
-					}
-				}
-				if rv.Kind == mir.RvConstRef {
-					if cd, ok := pe.items.Get(rv.Item).Decl.(*types.ConstDecl); ok && cd.HasValue {
-						if reason := pe.checkConstSupported(cd.Value); reason != "" {
-							return reason
-						}
-					}
 				}
 			case mir.StScopeEnd, mir.StNop, mir.StConsume:
 			case mir.StJoin:
@@ -345,25 +333,6 @@ func (pe *packEmit) checkTypeSupported(t types.TypeID) string {
 	case types.KNamed:
 		if strings.HasPrefix(pe.items.Get(ty.Item).Key.String(), "std.simd.") {
 			return "simd type"
-		}
-	}
-	return ""
-}
-
-func (pe *packEmit) checkConstSupported(id types.ConstID) string {
-	if id == types.NoConst {
-		return ""
-	}
-	cv := pe.consts.Get(id)
-	if pe.cfg.Target.OS == types.OSWindows && cv.Align > 4096 {
-		return "over-page Windows const alignment"
-	}
-	for _, r := range cv.Relocs {
-		if r.Kind == types.RelocData {
-			c2 := pe.consts.Get(r.Data)
-			if pe.cfg.Target.OS == types.OSWindows && c2.Align > 4096 {
-				return "over-page Windows const alignment"
-			}
 		}
 	}
 	return ""
