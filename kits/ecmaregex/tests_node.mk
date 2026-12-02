@@ -174,6 +174,43 @@ test "every golden case gives the result Node gave" (sys: &System) {
     Assert(bad == 0)
 }
 
+test "every entry point starts a u or v search from inside a pair at the pair" (sys: &System) {
+    a := sys.arena
+    s := "\u{1F600}x"
+    w := wtf8.Wtf8.FromStr(s)
+    units := wtf8.ToUtf16(a, w).Must()
+    for f in ["u", "v", "yu", "gv", "iu"] {
+        dot := Compile(a, ".", f).Must()
+        m1 := dot.ExecUtf16(a, units, 1).Must().Must()
+        Assert(m1.start == 0 && m1.end == 2)
+        m2 := dot.ExecUtf16WithBudget(a, units, 1, DefaultStepBudget).Must().Must()
+        Assert(m2.start == 0 && m2.end == 2)
+        m3 := dot.Exec(a, s, 1).Must().Must()
+        Assert(m3.start == 0 && m3.end == 2 && m3.byte_start == 0 && m3.byte_end == 4)
+        m4 := dot.ExecWtf8WithBudget(a, w, 1, DefaultStepBudget).Must().Must()
+        Assert(m4.start == 0 && m4.end == 2)
+        m5 := dot.ExecWithBudget(a, s, 1, DefaultStepBudget).Must().Must()
+        Assert(m5.start == 0 && m5.end == 2)
+        lone := Compile(a, "\\uDE00", f).Must()
+        Assert(!lone.TestUtf16(a, units, 1).Must())
+        Assert(!lone.TestWtf8(a, w, 1).Must())
+        start := Compile(a, "^.", f).Must()
+        Assert(start.TestUtf16(a, units, 1).Must())
+    }
+    // Without u or v a pair is two units: the search starts at the second.
+    for f in ["", "y", "g", "i"] {
+        lone := Compile(a, "\\uDE00", f).Must()
+        m := lone.ExecUtf16(a, units, 1).Must().Must()
+        Assert(m.start == 1 && m.end == 2)
+        start := Compile(a, "^.", f).Must()
+        Assert(!start.TestUtf16(a, units, 1).Must())
+    }
+    // A trail surrogate after no lead stays where it is.
+    lone_units := HexUnits(a, "0061 DE00 0062").Must()
+    m := Compile(a, ".", "u").Must().ExecUtf16(a, lone_units, 1).Must().Must()
+    Assert(m.start == 1 && m.end == 2)
+}
+
 // NodeFlagSets, NodePatTokens and NodeSubjectTokens are what NodeFuzz builds
 // a case from: a pattern from regex tokens (lone surrogates and astral
 // scalars among them), a subject from UTF-16 unit groups.
