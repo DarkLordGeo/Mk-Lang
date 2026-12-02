@@ -242,10 +242,22 @@ func TestCImport_ConstInitRecordFields(t *testing.T) {
 }
 
 // TestCImport_ConstInitNotConstant: a constant Clang does not fold (a
-// const volatile, a weak definition another object may replace) binds no
-// value, and the import of the header still binds its plain constants.
+// const volatile, a weak definition another object may replace), scalar
+// or record, binds no value on each target, and the import of the header
+// still binds its plain constants and a selectany record.
 func TestCImport_ConstInitNotConstant(t *testing.T) {
 	const h = `int G = 5;
+struct Two { int a; int b; };
+__attribute__((weak)) const struct Two WREC = { 1, 2 };
+static const volatile struct Two VREC = { 3, 4 };
+typedef volatile struct Two VTwo;
+static const VTwo VTREC = { 5, 6 };
+#pragma weak WPREC
+const struct Two WPREC = { 7, 8 };
+static const struct Two PREC = { 9, 10 };
+#ifdef _WIN32
+__declspec(selectany) const struct Two SREC = { 11, 12 };
+#endif
 static const int PLAIN = 3;
 static const volatile int CV = 4;
 __attribute__((weak)) const int W = 5;
@@ -257,12 +269,19 @@ static const union U UU = { 5 };
 static const int *const PPTR = &PLAIN;
 static const int AFTER = PLAIN + 1;
 `
-	res := translate(t, "x86_64-windows", map[string]string{"n.h": h}, Import{Name: "n", Headers: []string{"n.h"}})
-	text := res.Modules[0]
-	wantLines(t, text, "export const PlainConst: i32 = 3", "export const After: i32 = 4")
-	for _, name := range []string{"G", "Cv", "W", "Fl", "Str", "Uu", "Pptr"} {
-		if strings.Contains(text, "export const "+name+":") {
-			t.Errorf("%s is bound as a const:\n%s", name, text)
-		}
+	for _, target := range []string{"x86_64-windows", "x86_64-linux", "aarch64-linux"} {
+		t.Run(target, func(t *testing.T) {
+			res := translate(t, target, map[string]string{"n.h": h}, Import{Name: "n", Headers: []string{"n.h"}})
+			text := res.Modules[0]
+			wantLines(t, text, "export const Prec: Two = Two(a: 9, b: 10)", "export const PlainConst: i32 = 3", "export const After: i32 = 4")
+			if target == "x86_64-windows" {
+				wantLines(t, text, "export const Srec: Two = Two(a: 11, b: 12)")
+			}
+			for _, name := range []string{"G", "Cv", "W", "Fl", "Str", "Uu", "Pptr", "Wrec", "Vrec", "Vtrec", "Wprec"} {
+				if strings.Contains(text, "export const "+name+":") {
+					t.Errorf("%s is bound as a const:\n%s", name, text)
+				}
+			}
+		})
 	}
 }
