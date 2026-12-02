@@ -54,7 +54,8 @@ type Session struct {
 	depBs []*build
 	// unlinked are the builds of depBs (a dependency's and its C build)
 	// whose code this command never links (depPkg.linkedIn): checked, but
-	// no link roots (linkedMods).
+	// no link roots (linkedMods), and the system views their files name
+	// keep no link entry for them (sysViews.unlinked).
 	unlinked map[*build]bool
 	// depRoot maps the root manifest's local names to their packages
 	// (deps_walk.go).
@@ -512,6 +513,7 @@ func (s *Session) run(p *pipeline, stdT, pkgT *srcTree, stdMan, pkgMan *Manifest
 			}
 		}
 	}
+	w.sysviews.unlinked = s.unlinked
 	p.builds = append(append([]*build{stdB}, depBs...), pkgB)
 	s.stdB, s.pkgB, s.pkgMan, s.depBs = stdB, pkgB, pkgMan, depBs
 	if !p.front() {
