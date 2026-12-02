@@ -13,7 +13,9 @@
 // size guard, by sequential testing: the first matching arm in source order,
 // one test chain per arm. A non-place scrutinee is materialized once. A match
 // on one E!T splits at its discriminant unless an arm binds the whole value
-// (unionSplits), which then matches the E!T itself.
+// (unionSplits) or a guard may write the referent it is matched through
+// (referentScrutinee, guarded); either then matches the E!T itself, whose
+// discriminant each arm tests again.
 
 package lower
 
@@ -38,7 +40,7 @@ func (bl *builder) matchStmt(s *ast.MatchStmt) {
 	for i, sx := range scruts {
 		places[i], modes[i] = bl.scrutineePlace(sx)
 	}
-	if split && bl.tab.Kind(bl.b.PlaceType(places[0])) == types.KErrorUnion {
+	if split && bl.tab.Kind(bl.b.PlaceType(places[0])) == types.KErrorUnion && !(referentScrutinee(modes) && guarded(s.Arms)) {
 		bl.matchUnion(s, places[0], modes[0])
 		return
 	}
