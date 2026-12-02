@@ -1,6 +1,8 @@
-// Section items naming lib's functions: a plain function, a generic
-// instance, a function behind a slice's data, and a var's value. No body
-// reads any of them.
+// Why: each way a section item can name a function must keep it linked.
+// What: section items naming lib's functions: a plain function (Direct), a
+// generic instance (Generic), a function behind a slice's data (Nested),
+// and a var's value (Cell); and Seed, which app calls.
+// How: no body reads any of the section items.
 import lib
 
 const Direct: [1]fn(int): int = [lib.Hook] section ".mktabp"

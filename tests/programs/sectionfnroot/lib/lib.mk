@@ -1,4 +1,7 @@
-// Functions no body calls; only tab's section items name them.
+// Why: functions that only section items name, so nothing but those items
+// can bring them into the build.
+// What: Hook, Gen (generic), Deep and Slot.
+// How: no body calls them; only tab's section items name them.
 export Hook(x: int): int {
     return x * 3 + 1
 }
