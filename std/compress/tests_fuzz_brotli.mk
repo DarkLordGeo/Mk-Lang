@@ -410,6 +410,161 @@ test "Brotli: a BrotliDecoder whose arena could not give its input buffer takes 
     }
 }
 
+// BrFzReaderDrain reads rd to its end into out, step bytes per Read, or
+// with one ReadAll when step is 0, and returns the count.
+BrFzReaderDrain(rd: mut Reader, out: mut []u8, step: int): ReadError!int {
+    if step == 0 {
+        return try rd.ReadAll(out)
+    }
+    var n := 0
+    for n < out.Len() {
+        end := if n + step < out.Len() { n + step } else { out.Len() }
+        got := try rd.Read(mut out[n..end])
+        if got == 0 {
+            break
+        }
+        n += got
+    }
+    return n
+}
+
+// BrFzNewDec is a BrotliDecoder in a: from New, or from NewWithLimit with
+// a 64 KiB window when limited.
+BrFzNewDec(a: &Arena, limited: bool): BrotliDecoder from a {
+    if limited {
+        return BrotliDecoder.NewWithLimit(a, 65536)
+    }
+    return BrotliDecoder.New(a)
+}
+
+test "Brotli: a BrotliDecoder whose arena could not give its input buffer takes it at the first read through its Reader" (sys: &System) {
+    a := sys.arena
+    h := sys.heap.Alloc()
+    out := try a.Slice[u8](64)
+    var retried := 0
+    for limited in [false, true] {
+        for step in [0, 1, 4] {
+            for at in 0..8 {
+                // One failure: the Reader's first fill takes the buffer and
+                // decodes it all.
+                f := mem.Failing.New(h, at)
+                var d := Arena.NewIn(f.Alloc()) else {
+                    continue
+                }
+                var dec := BrFzNewDec(&d, limited)
+                if f.Failed() == 1 {
+                    Assert(BrErrKind(dec.Cause().Must()) == 4)
+                    var src := BrPieceSrc(data: BtSimpleUnsorted3, off: 0, step: 1)
+                    var rbuf: [1]u8 = [0]
+                    var r := (&BrPiecePort).Reader(sys.io, mut src, mut rbuf[..])
+                    var dbuf: [2]u8 = [0; 2]
+                    var rd := dec.Reader(mut r, mut dbuf[..])
+                    n := BrFzReaderDrain(mut rd, mut out[..], step).Must()
+                    Assert(BrEq(out[0..n], BtSimpleUnsorted3Exp))
+                    Assert(dec.Cause().IsNone())
+                    retried += 1
+                }
+                d.Free()
+            }
+        }
+    }
+    Assert(retried == 6)
+    // Every later request fails: each read through the Reader asks again
+    // and fails with ReadError, and Cause is OutOfMemory.
+    var refused := 0
+    for at in 0..8 {
+        f := mem.Failing.NewFrom(h, at)
+        var d := Arena.NewIn(f.Alloc()) else {
+            continue
+        }
+        var dec := BrotliDecoder.New(&d)
+        if dec.Cause().IsSome() {
+            var src := BrPieceSrc(data: BtSimpleUnsorted3, off: 0, step: 1)
+            var rbuf: [1]u8 = [0]
+            var r := (&BrPiecePort).Reader(sys.io, mut src, mut rbuf[..])
+            var dbuf: [2]u8 = [0; 2]
+            var rd := dec.Reader(mut r, mut dbuf[..])
+            var one: [1]u8 = [0]
+            for _ in 0..3 {
+                before := f.Requests()
+                _ = rd.Read(mut one[..]) else {
+                    Assert(f.Requests() > before)
+                    continue
+                }
+                Assert(false)
+            }
+            Assert(BrErrKind(dec.Cause().Must()) == 4)
+            refused += 1
+        }
+        d.Free()
+    }
+    Assert(refused > 0)
+}
+
+// BrFzContent decodes BtSimpleUnsorted3 through BrotliContent's wrap in an
+// arena over al, into out, calling wrap up to tries times while it fails.
+// It counts in wraps_failed the calls that failed.
+BrFzContent(al: &Alloc, io: Io, out: mut []u8, tries: int, wraps_failed: mut int): BrFzRes {
+    var d := Arena.NewIn(al) else {
+        return BrFzOom
+    }
+    res := BrFzContentIn(&d, io, out, tries, wraps_failed)
+    d.Free()
+    return res
+}
+
+// BrFzContentIn is BrFzContent in the arena d: kind 4 when every wrap
+// failed, 5 when the Reader failed.
+BrFzContentIn(d: &Arena, io: Io, out: mut []u8, tries: int, wraps_failed: mut int): BrFzRes {
+    var src := BrPieceSrc(data: BtSimpleUnsorted3, off: 0, step: 1)
+    var rbuf: [1]u8 = [0]
+    var r := (&BrPiecePort).Reader(io, mut src, mut rbuf[..])
+    var wbuf: [2]u8 = [0; 2]
+    wrap := BrotliContent.wrap
+    for _ in 0..tries {
+        var cr := wrap(d, mut r, mut wbuf[..]) else {
+            *wraps_failed += 1
+            continue
+        }
+        n := cr.ReadAll(out) else {
+            return BrFzRes(kind: 5, n: 0, crc: 0)
+        }
+        return BrFzRes(kind: 0, n: n, crc: hash.Crc32(out[0..n]))
+    }
+    return BrFzOom
+}
+
+test "Brotli: BrotliContent's wrap fails with OutOfMemory when its arena cannot give the decoder's buffers, and a second wrap decodes it all" (sys: &System) {
+    a := sys.arena
+    h := sys.heap.Alloc()
+    out := try a.Slice[u8](64)
+    want := BrFzRes(kind: 0, n: BtSimpleUnsorted3Exp.Len(), crc: hash.Crc32(BtSimpleUnsorted3Exp))
+    var at := 0
+    var wrap_refused := 0
+    for {
+        // One wrap: a failed request fails wrap or the Reader, nothing else.
+        f := mem.Failing.New(h, at)
+        var failed1 := 0
+        r1 := BrFzContent(f.Alloc(), sys.io, mut out[..], 1, mut failed1)
+        if f.Failed() == 0 {
+            Assert(BrFzSame(r1, want) && failed1 == 0)
+            break
+        }
+        Assert((r1.kind == 4 && failed1 <= 1) || (r1.kind == 5 && failed1 == 0))
+        // Two wraps: when the first failed, the second takes the buffers
+        // the first could not and decodes the whole body.
+        g := mem.Failing.New(h, at)
+        var failed2 := 0
+        r2 := BrFzContent(g.Alloc(), sys.io, mut out[..], 2, mut failed2)
+        if failed2 == 1 {
+            Assert(BrFzSame(r2, want))
+            wrap_refused += 1
+        }
+        at += 1
+    }
+    Assert(wrap_refused > 0)
+}
+
 test "Brotli: 2^24 + 1 commands under one block type decode in a fixed arena budget, and each failed allocation is OutOfMemory" (sys: &System) {
     a := sys.arena
     h := sys.heap.Alloc()
