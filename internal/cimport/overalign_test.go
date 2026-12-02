@@ -90,6 +90,18 @@ func TestCImport_OverAlignedLinux(t *testing.T) {
 	checkOverAligned(t, "x86_64-linux")
 }
 
+// TestCImport_AlignedAtMost8: a record aligned at most 8 over its fields
+// keeps its opaque binding of that alignment, and crosses calls by value.
+func TestCImport_AlignedAtMost8(t *testing.T) {
+	res := translate(t, "x86_64-windows", map[string]string{"e.h": `typedef struct __attribute__((aligned(8))) A8 { int v; } A8;
+A8 e_make(void);
+`}, Import{Name: "e", Headers: []string{"e.h"}})
+	wantLines(t, res.Modules[0], "export struct A8 {\n    export bytes: [1]u64\n}", "export extern e_make(): A8")
+	if strings.Contains(res.Modules[0], "align(8)") {
+		t.Errorf("binding raises an alignment of 8\n%s", res.Modules[0])
+	}
+}
+
 // TestCImport_OverAlignedLimits: an alignment Mk's align(n) cannot state
 // (over 65,536) keeps the record behind a pointer, and the struct that
 // holds it with it.

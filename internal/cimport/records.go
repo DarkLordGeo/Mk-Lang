@@ -341,11 +341,12 @@ func (e *emitter) transparent(d *decl, name string, l *recLayout) bool {
 			}
 		}
 		match := size == l.size && align == l.align
-		// Fields at their natural offsets in a record aligned over them
-		// (`_Alignas` on the first member, or on the record): align(n)
-		// raises the alignment and rounds the size up to it, as C does.
+		// Fields at their natural offsets in a record aligned over 8 and
+		// over them (`_Alignas` on the first member, or on the record):
+		// align(n) raises the alignment and rounds the size up to it, as
+		// C does. A record aligned at most 8 over its fields stays opaque.
 		r := int64(0)
-		if p == 0 && align < l.align && alignable(l) && (size+l.align-1)/l.align*l.align == l.size {
+		if p == 0 && l.align > 8 && align < l.align && alignable(l) && (size+l.align-1)/l.align*l.align == l.size {
 			match, r = true, l.align
 		}
 		for i := range fields {
