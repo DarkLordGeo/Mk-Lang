@@ -244,12 +244,14 @@ func buildCOFF(mod *ObjModule) ([]byte, error) {
 		case 2:
 			secNum = bssSecNum
 		}
-		class := coffSymClassStatic
-		if pl.ds.Export || !pl.ds.Hidden {
-			class = coffSymClassExternal
-		}
-		if pl.ds.Writable && !pl.ds.Hidden {
-			class = coffSymClassExternal
+		// COFF has no symbol visibility: Hidden (not exported from a DLL)
+		// is still linker-global. Only pack-private read-only data (string
+		// bytes, constants, site rows, whose names repeat across packs) is
+		// file-local; a writable datum is a var global, which other packs
+		// reference by name.
+		class := coffSymClassExternal
+		if pl.ds.Hidden && !pl.ds.Export && !pl.ds.Writable {
+			class = coffSymClassStatic
 		}
 		idx := c.addSym(coffSymEntry{name: pl.ds.Name, val: pl.off, secNum: secNum, class: class})
 		c.symIdx[pl.ds.Name] = idx
