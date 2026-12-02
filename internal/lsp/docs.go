@@ -31,18 +31,28 @@ type document struct {
 	text    lines  // normalized
 	toks    []token
 	decls   []decl
-	scanned bool
+	scanned sync.Once
+	indexed sync.Once
+	info    *fileInfo
 }
 
-// scanned returns the buffer's tokens and declarations, scanning once per
+// scan returns the buffer's tokens and declarations, scanning once per
 // version.
 func (d *document) scan() ([]token, []decl) {
-	if !d.scanned {
+	d.scanned.Do(func() {
 		d.toks = scan(d.text.s)
 		d.decls = decls(d.text.s, d.toks)
-		d.scanned = true
-	}
+	})
 	return d.toks, d.decls
+}
+
+// fileInfo returns the lexical index of this version of the buffer.
+func (d *document) fileInfo() *fileInfo {
+	d.indexed.Do(func() {
+		toks, _ := d.scan()
+		d.info = newFileInfo(d.text.s, toks)
+	})
+	return d.info
 }
 
 // store holds the open documents by path key.
@@ -84,6 +94,7 @@ func pathKey(p string) string {
 
 func (s *store) open(uri, path string, version int, text string) *document {
 	d := &document{uri: uri, path: path, version: version, raw: text, text: newLines(source.Normalize([]byte(text)))}
+	d.text.doc = d
 	s.mu.Lock()
 	s.docs[pathKey(path)] = d
 	s.mu.Unlock()
@@ -150,6 +161,7 @@ func pathURI(p string) string {
 type lines struct {
 	s      string
 	starts []int
+	doc    *document // the open snapshot, if any, carried with the text
 }
 
 func newLines(s string) lines {

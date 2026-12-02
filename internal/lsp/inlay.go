@@ -40,7 +40,8 @@ func (s *Server) inlayHints(p inlayHintParams) (any, *rpcError) {
 	u8 := s.utf8.Load()
 	text := f.text.s
 	from, to := f.text.off(p.Range.Start, u8), f.text.off(p.Range.End, u8)
-	ct := code(f.toks)
+	info := f.fileInfo()
+	ct := info.ct
 	out := []inlayHint{}
 	known := map[string][]string{} // callee spelling -> parameter names
 	for i := 1; i < len(ct); i++ {
@@ -52,7 +53,7 @@ func (s *Server) inlayHints(p inlayHintParams) (any, *rpcError) {
 			continue
 		}
 		// A declaration's own parameter list is not a call.
-		if isDeclHead(text, ct, i-1) {
+		if info.isDeclHead(text, i-1) {
 			continue
 		}
 		c := cursor{f: f, ct: ct, i: i - 1, name: name}
@@ -89,14 +90,14 @@ func (s *Server) inlayHints(p inlayHintParams) (any, *rpcError) {
 			out = append(out, inlayHint{Position: f.text.pos(ct[a].Start, u8), Label: pn + ":", Kind: inlayParameter, PaddingRight: true})
 		}
 	}
-	return append(out, s.typeHints(f, ct, from, to)...), nil
+	return append(out, s.typeHints(f, info, from, to)...), nil
 }
 
 // typeHints are `: T` after each `x :=` in [from, to) whose type the
 // inference proves (infer.go), except where the right side starts by
 // spelling it (`p := Pair(..)`, `b := Buf.New()`).
-func (s *Server) typeHints(f srcFile, ct []token, from, to int) []inlayHint {
-	text := f.text.s
+func (s *Server) typeHints(f srcFile, info *fileInfo, from, to int) []inlayHint {
+	text, ct := f.text.s, info.ct
 	u8 := s.utf8.Load()
 	var in *inferEnv
 	var out []inlayHint
@@ -107,7 +108,8 @@ func (s *Server) typeHints(f srcFile, ct []token, from, to int) []inlayHint {
 		if k > 0 && (word(text, ct, k-1) == "," || word(text, ct, k-1) == ".") || keywords[word(text, ct, k)] {
 			continue
 		}
-		a, b := itemOf(text, ct, k)
+		item := info.itemOf(k)
+		a, b := item.first, item.last
 		if in == nil {
 			in = s.newInfer(f, ct)
 		}
@@ -127,6 +129,26 @@ func (s *Server) typeHints(f srcFile, ct []token, from, to int) []inlayHint {
 // isDeclHead reports whether the identifier at ct[i] names a function in
 // its declaration: it begins an item, or is the method of `T.M` that does.
 func isDeclHead(text string, ct []token, i int) bool {
+	start := declHeadStart(text, ct, i)
+	if start == 0 || ct[start].NL {
+		return depthAt(text, ct, start) == 0 || inBody(text, ct, start)
+	}
+	return false
+}
+
+func (f *fileInfo) isDeclHead(text string, i int) bool {
+	start := declHeadStart(text, f.ct, i)
+	if start != 0 && !f.ct[start].NL {
+		return false
+	}
+	if f.depth[start] == 0 {
+		return true
+	}
+	a := f.itemOf(start).first
+	return f.depth[start]-f.depth[a] == 1 && implOrInterfaceHead(text, f.ct, a, start)
+}
+
+func declHeadStart(text string, ct []token, i int) int {
 	start := i
 	if i >= 2 && word(text, ct, i-1) == "." && isIdent(ct, i-2) {
 		start = i - 2
@@ -134,10 +156,7 @@ func isDeclHead(text string, ct []token, i int) bool {
 	for start > 0 && (word(text, ct, start-1) == "export" || word(text, ct, start-1) == "unsafe" || word(text, ct, start-1) == "naked") {
 		start--
 	}
-	if start == 0 || ct[start].NL {
-		return depthAt(text, ct, start) == 0 || inBody(text, ct, start)
-	}
-	return false
+	return start
 }
 
 // depthAt is the bracket depth before ct[i].
@@ -153,9 +172,13 @@ func depthAt(text string, ct []token, i int) int {
 // impl body (depth 1 under `interface` or `impl`).
 func inBody(text string, ct []token, i int) bool {
 	a, _ := itemOf(text, ct, i)
+	return implOrInterfaceHead(text, ct, a, i) && depthAt(text, ct, i)-depthAt(text, ct, a) == 1
+}
+
+func implOrInterfaceHead(text string, ct []token, a, i int) bool {
 	for k := a; k < i && k < a+16; k++ {
 		if w := word(text, ct, k); w == "interface" || w == "impl" {
-			return depthAt(text, ct, i)-depthAt(text, ct, a) == 1
+			return true
 		}
 	}
 	return false

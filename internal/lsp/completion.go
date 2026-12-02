@@ -345,7 +345,8 @@ var preludeNames = setOf("Alloc Arch Arena Block Box Canceled Cell Chan Chunks C
 // keywords. Lexical: a local's scope end needs the driver.
 func (s *Server) scopeItems(r *root, f srcFile, off int) completionList {
 	text := f.text.s
-	ct := code(f.toks)
+	info := f.fileInfo()
+	ct := info.ct
 	out := completionList{Items: []completionItem{}}
 	seen := map[string]bool{}
 	add := func(label string, kind int, detail string) {
@@ -360,19 +361,18 @@ func (s *Server) scopeItems(r *root, f srcFile, off int) completionList {
 	i := tokenAt(ct, off)
 	if i < 0 {
 		// Between tokens: the item of the token before off.
-		for i = len(ct) - 1; i >= 0 && ct[i].Start >= off; i-- {
-		}
+		i = sort.Search(len(ct), func(k int) bool { return ct[k].Start >= off }) - 1
 	}
-	if i >= 0 {
-		a, b := itemOf(text, ct, i)
-		for k := a; k <= b && ct[k].Start < off; k++ {
-			if ct[k].Kind != tIdent || ct[k].End == off {
-				continue
+	if item := info.itemOf(i); item != nil {
+		var visible []int
+		for name := range item.locals {
+			if at, ok := info.localDecl(item, off, name, nil); ok && at < off && at+len(name) != off {
+				visible = append(visible, at)
 			}
-			name := word(text, ct, k)
-			if at, ok := localDecl(text, ct, a, b, off, name); ok && at == ct[k].Start {
-				add(name, complValue, "local")
-			}
+		}
+		sort.Ints(visible)
+		for _, at := range visible {
+			add(word(text, ct, tokenIndex(ct, at)), complValue, "local")
 		}
 	}
 	// Sorted: map order never reaches the answer.

@@ -194,7 +194,8 @@ func (s *Server) kindsFresh(r *root, hits []hit) bool {
 // highlighter classes leave out, with its modifiers, by token start.
 func (s *Server) nameClasses(r *root, f srcFile) map[int][2]int {
 	text := f.text.s
-	ct := code(f.toks)
+	info := f.fileInfo()
+	ct := info.ct
 	out := map[int][2]int{}
 	types := s.knownTypes(r)
 	imps := imports(text, ct)
@@ -216,42 +217,9 @@ func (s *Server) nameClasses(r *root, f srcFile) map[int][2]int {
 		}
 	}
 	walk(f.decls)
-	// unsafe regions: the token ranges of `unsafe "reason" { ... }`.
-	var unsafeRanges [][2]int
-	for k := 0; k+2 < len(ct); k++ {
-		if word(text, ct, k) == "unsafe" && ct[k+1].Kind == tString && word(text, ct, k+2) == "{" {
-			unsafeRanges = append(unsafeRanges, [2]int{ct[k].Start, ct[matching(text, ct, k+2)].End})
-		}
-	}
-	inUnsafe := func(off int) bool {
-		for _, u := range unsafeRanges {
-			if u[0] <= off && off < u[1] {
-				return true
-			}
-		}
-		return false
-	}
-	for _, ir := range items(text, ct) {
-		a, b := ir[0], ir[1]
-		// The item's locals: each declaration site, a parameter when it is
-		// in a signature's or a literal's parentheses.
-		locals := map[string]tokClass{}
-		for k := a; k <= b; k++ {
-			if ct[k].Kind != tIdent {
-				continue
-			}
-			name := word(text, ct, k)
-			if at, ok := localDecl(text, ct, a, b, ct[k].End, name); ok && at == ct[k].Start {
-				if _, seen := locals[name]; !seen {
-					cl := classVariable
-					if word(text, ct, k+1) == ":" && word(text, ct, k+2) != "=" && isParam(text, ct, a, k) {
-						cl = classParameter
-					}
-					locals[name] = cl
-				}
-			}
-		}
-		for k := a; k <= b; k++ {
+	for _, item := range info.items {
+		// A spelling takes its first declaration's class throughout the top-level item.
+		for k := item.first; k <= item.last; k++ {
 			t := ct[k]
 			if t.Kind != tIdent || class(text, t) != classNone {
 				continue
@@ -259,12 +227,12 @@ func (s *Server) nameClasses(r *root, f srcFile) map[int][2]int {
 			name := word(text, ct, k)
 			prevDot := k > 0 && word(text, ct, k-1) == "." && ct[k-1].End == t.Start
 			call := word(text, ct, k+1) == "(" && ct[k+1].Start == t.End ||
-				word(text, ct, k+1) == "[" && word(text, ct, matching(text, ct, k+1)+1) == "("
+				word(text, ct, k+1) == "[" && word(text, ct, info.close[k+1]+1) == "("
 			mods := 0
 			if declAt[t.Start] {
 				mods |= modDeclaration
 			}
-			if inUnsafe(t.Start) {
+			if info.inUnsafe(t.Start) {
 				mods |= modUnsafe
 			}
 			cl := classNone
@@ -272,6 +240,7 @@ func (s *Server) nameClasses(r *root, f srcFile) map[int][2]int {
 			if prevDot && k >= 2 && isIdent(ct, k-2) {
 				qual = word(text, ct, k-2)
 			}
+			local, isLocal := item.locals[name]
 			switch ti := types[name]; {
 			case k > 0 && word(text, ct, k-1) == "gen":
 				cl = classMacro
@@ -299,8 +268,11 @@ func (s *Server) nameClasses(r *root, f srcFile) map[int][2]int {
 				}
 			case prevDot:
 				cl = classProperty
-			case locals[name] != 0:
-				cl = locals[name]
+			case isLocal:
+				cl = classVariable
+				if local.firstParam {
+					cl = classParameter
+				}
 			case call:
 				cl = classFunction
 			}
