@@ -431,3 +431,44 @@ replace \t\t\tif c.sets.has(c.held(st, h), uint32(l)) {\n\t\t\t\treturn false\n
 note a shared loan on the whole of a local that some root holds does not count as held: a store into one field lands in that field alone while the whole loan lives, and a callee given it moves the loan into another field unseen
 witness SWB-cell-held.mk SWB-cell-method.mk SWB-cell-fnvalue.mk SWB-cell-fieldref-first.mk SWB-cell-record.mk SWB-cell-nested.mk SWB-cell-returned-self.mk SWB-cell-dead-then-live.mk SWB-cell-compatible-live.mk SWB-cell-many-loans.mk
 end
+
+# Path origins B(i, path) read at the call site (fieldbehind.go).
+mutant M-FBP-field-place
+rule R11
+class R
+file internal/borrow/fieldbehind.go
+anchor \tif k, _, _ := fieldKey(pi); k != keyPayload && (k != keyWhole || len(pi.steps) != 0) {\n\t\treturn whole\n\t}\n\treturn c.sets.meet(whole, c.sets.add(fs[f], uint32(l)))\n
+replace \t_ = pi\n\treturn fs[f]\n
+note a loan of one field of a split local is read as a loan of the whole root, and the field set is taken without meeting behindKeep's: the path indexes the root's own field vector, and Get(&o.inner) returns o.a's set
+witness fieldbehind-split-field.mk fieldbehind-split-generic.mk
+end
+
+mutant M-FBP-depth-index
+rule R11
+class R
+file internal/borrow/fieldbehind.go
+anchor \t\treturn c.tagFields(whole, path, last, true, ri.param)\n
+replace \t\treturn c.tagFields(whole, path[len(path)-1:], last, true, ri.param)\n
+note the last step of a by-value path re-tags the parameter alone: q.w.r becomes q's field 0 (q.a), and Mid's result leaves out the loan q.w holds
+witness fieldbehind-abstract-depth.mk
+end
+
+mutant M-FBP-depth-hop
+rule R11
+class R
+file internal/borrow/fieldbehind.go
+anchor \t\tout = c.sets.unite(out, c.loanBehindPath(st, loanID(l), whole, path))\n
+replace \t\tn := c.loanBehindPath(st, loanID(l), whole, path[:1])\n\t\tif len(path) > 1 && n != emptySet {\n\t\t\tif d := c.fieldBehindPath(st, n, path[1:], alloc); d != emptySet {\n\t\t\t\tn = d\n\t\t\t}\n\t\t}\n\t\tout = c.sets.unite(out, n)\n
+note a path's later steps step behind the loans the first field holds instead of staying in the inline sub-struct: h.w.r reads what y holds, not the loan on y
+witness fieldbehind-split-depth.mk
+end
+
+mutant M-FBP-static-keep
+rule R11
+class R
+file internal/borrow/fieldbehind.go
+anchor \tif ri.allocator {\n
+replace \tif ri.kind == rkStatic {\n\t\treturn c.held(st, t)\n\t}\n\tif ri.allocator {\n
+note behind a global's loan only what the global holds is read, without its keep: a local stored through GetM(b) reaches GB's Mutex
+witness fieldbehind-global-keep.mk
+end

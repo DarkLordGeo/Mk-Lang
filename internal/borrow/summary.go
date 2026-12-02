@@ -641,56 +641,6 @@ func (c *checker) boundaryOriginSetsForStore(st *state, t *mir.Terminator, fv *f
 	return S, sh, drop, dropAt
 }
 
-func (c *checker) behindOrigin(st *state, src setID, path []uint32, alloc bool) setID {
-	if len(path) == 0 {
-		return c.behindKeep(st, src, alloc)
-	}
-	if narrowed := c.fieldBehindPath(st, src, path); narrowed != emptySet {
-		return narrowed
-	}
-	return c.behindKeep(st, src, alloc)
-}
-
-func (c *checker) fieldBehindPath(st *state, src setID, path []uint32) setID {
-	if src == emptySet || len(path) == 0 {
-		return emptySet
-	}
-	cur := src
-	for _, step := range path {
-		var next setID
-		for _, l := range c.sets.get(cur) {
-			lo := &c.loans[l]
-			t := lo.target
-			if t == noRoot {
-				return emptySet
-			}
-			ri := &c.roots[t]
-			switch {
-			case ri.nfields > 0:
-				if fs := c.sets.fieldSets(st.get(t).fv); fs != nil && int(step) < len(fs) {
-					next = c.sets.unite(next, fs[step])
-				} else {
-					next = c.sets.unite(next, c.held(st, t))
-				}
-			case ri.kind == rkAbstract && ri.param != types.NoParam && int(ri.param) < len(c.params):
-				pi := &c.params[ri.param]
-				if int(step) < len(pi.n2F) && pi.n2F[step] != noRoot {
-					next = c.sets.unite(next, c.held(st, pi.n2F[step]))
-				} else {
-					next = c.sets.unite(next, c.held(st, t))
-				}
-			default:
-				next = c.sets.unite(next, c.held(st, t))
-			}
-		}
-		if next == emptySet {
-			return emptySet
-		}
-		cur = next
-	}
-	return cur
-}
-
 func (c *checker) applyBoundaryResult(st *state, t *mir.Terminator, fv *flowView, argH []setID) (setID, fvID) {
 	bs := fv.boundary
 	var wholePair types.OriginPair
