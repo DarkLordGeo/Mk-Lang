@@ -93,9 +93,15 @@ func (g *packGen) lowerFrom(key string, s abi.Sig, params []types.TypeID, result
 		// early, and MemCpyOpt's call-slot rule then writes an inner call's
 		// result straight into it instead of a temporary and a copy
 		// (IndexByteAvx512's 16-byte copy of IndexByteAligned's ?int was a
-		// store-forwarding stall per call).
+		// store-forwarding stall per call). Never captures(none): the
+		// callee may keep the slot's address (std.task.Enter links the
+		// scope record Io.Scope's wrapper builds in its slot into the
+		// parent; a C or C++ callee may keep the address of the object it
+		// returns; a Mk function passes its own slot on to such a callee),
+		// and one lsig serves every callee of the signature, a fn value's
+		// call included.
 		ra := llvm.Attrs{}.Typed("sret", m.Array(s.Ret.Size, m.I(8))).Flag("noundef").Flag("noalias").
-			Flag("nonnull").Flag("captures(none)").Int("align", uint64(max(s.Ret.Align, 1)))
+			Flag("nonnull").Int("align", uint64(max(s.Ret.Align, 1)))
 		if s.Ret.Size > 0 {
 			ra = ra.Flag("writable").Int("dereferenceable", s.Ret.Size)
 		}
