@@ -34,10 +34,10 @@ func aliasSwapDir(t *testing.T) string {
 }
 
 // TestAliasSwapProgramRun: every pattern of aliasswap prints the same hash
-// in each mode as in aliasswap.out (written from a dev run). Before the
-// caller's field scopes ended at a call taking the whole `mut` struct,
-// release printed other hashes for the patterns that swap through a call
-// (directly, as a method, generic, nested, across modules, two calls deep).
+// in each mode as in aliasswap.out (written from a dev run): dev, release,
+// release without ThinLTO, the size profile and, on x86-64 Windows, the
+// native backend. Field scopes that spanned the swapping call would let
+// release GVN forward the first read of p.a[i] past the write to p.b[j].
 func TestAliasSwapProgramRun(t *testing.T) {
 	t.Parallel()
 	needLLVM(t)
@@ -54,6 +54,8 @@ func TestAliasSwapProgramRun(t *testing.T) {
 	}{
 		{"dev", nil},
 		{"release", []string{"--release"}},
+		{"release-nolto", []string{"--release", "--lto", "off"}},
+		{"size", []string{"--profile", "size"}},
 	}
 	if runtime.GOOS == "windows" && runtime.GOARCH == "amd64" {
 		modes = append(modes, struct {
@@ -89,17 +91,17 @@ func TestAliasSwapProgramRun(t *testing.T) {
 
 var paramScopeName = regexp.MustCompile(`!"(mk\.main\.[A-Za-z0-9_.]+): param [0-9]`)
 
-// TestAliasSwapProgramScopes: in release, a function that passes its `mut`
-// struct parameter whole to a call (V1..V4, V6..V9 and Rot) has no field
-// scopes for it, while Direct, which makes no such call, keeps them; V5
-// passes an explicit reborrow `mut *p` and had none before. The check runs
-// per target since the scopes are emitted the same way for each.
+// TestAliasSwapProgramScopes: in release, a function that lends its `mut`
+// struct parameter, whole (V1..V4, V6..V9, V11, Rot), as an explicit
+// reborrow (V5, V10) or field by field to Swap (V12), has no field scopes
+// for it, while Direct, which lends nothing, keeps them. The check runs per
+// target since the scopes are emitted the same way for each.
 func TestAliasSwapProgramScopes(t *testing.T) {
 	t.Parallel()
 	needLLVM(t)
 	exe := simdMkExe(t)
 	dir := aliasSwapDir(t)
-	without := []string{"V1", "V2", "V3", "V4", "V5", "V6", "V7", "V8", "V9", "Rot"}
+	without := []string{"V1", "V2", "V3", "V4", "V5", "V6", "V7", "V8", "V9", "V10", "V11", "V12", "Rot"}
 	for _, target := range []string{"x86_64-windows", "x86_64-linux", "aarch64-linux", "aarch64-macos"} {
 		t.Run(target, func(t *testing.T) {
 			t.Parallel()

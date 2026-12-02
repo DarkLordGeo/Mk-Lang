@@ -2,11 +2,13 @@
 // slice headers, and the callee may swap or replace them; element accesses
 // through the struct's fields before and after such a call can then reach
 // the same memory under different field names.
-// What: Main runs each pattern below on its own pair of four-byte buffers
-// for every index pair (i, j) and prints one wrapping hash per pattern.
-// How: each Vn reads or writes `p.a[i]`, swaps the fields through a call,
-// writes `p.b[j]`, swaps back and reads `p.a[i]`; with i == j the last read
-// sees the write. A correct compiler prints the same line in dev, release
+// What: Main runs each pattern below on its own buffers for every index
+// pair (i, j) and prints one wrapping hash per pattern.
+// How: each Vn reads or writes `p.a[i]`, swaps the fields (through a call,
+// a method, a generic, a nested or cross-module callee, an explicit
+// reborrow, or in place), writes `p.b[j]`, swaps back and reads `p.a[i]`;
+// with i == j the last read sees the write. V11 does the same with two
+// `mut i64` fields. A correct compiler prints the same lines in dev, release
 // and the native backend, on both targets (aliasswap.cases). The loop
 // bounds come from the argument count, so LLVM cannot fold them.
 import swap
@@ -137,6 +139,46 @@ V9[T: Plain](p: mut PairT[T], i: int, j: int, v: T): T {
     return y
 }
 
+struct Holder {
+    tag: int
+    p: mut Pair
+}
+
+struct Refs {
+    a: mut i64
+    b: mut i64
+}
+
+SwapRefs(r: mut Refs) {
+    Swap(mut r.a, mut r.b)
+}
+
+// V10 passes a `mut Pair` field of its parameter on.
+V10(h: mut Holder, i: int, j: int): int {
+    x := h.p.a[i]
+    SwapPair(mut *h.p)
+    h.p.b[j] = x +% 1
+    SwapPair(mut *h.p)
+    return int(h.p.a[i])
+}
+
+// V11 swaps two `mut i64` fields, so the pointees trade names.
+V11(r: mut Refs, k: int): int {
+    x := *r.a
+    SwapRefs(r)
+    *r.b = x +% i64(k)
+    SwapRefs(r)
+    return int(*r.a)
+}
+
+V12(p: mut Pair, i: int, j: int): int {
+    x := p.a[i]
+    Swap(mut p.a, mut p.b)
+    p.b[j] = x +% 1
+    Swap(mut p.a, mut p.b)
+    return int(p.a[i])
+}
+
 export Main(sys: &System): OutOfMemory|WriteError!void {
     z := sys.args.Len() - 1
     ar := sys.arena
@@ -150,7 +192,13 @@ export Main(sys: &System): OutOfMemory|WriteError!void {
     var p7 := Pair(a: try ar.Slice[u8](4), b: try ar.Slice[u8](4))
     var p8 := Pair(a: try ar.Slice[u8](4), b: try ar.Slice[u8](4))
     var p9 := PairT[u16](a: try ar.Slice[u16](4), b: try ar.Slice[u16](4))
-    var r := [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    var p10 := Pair(a: try ar.Slice[u8](4), b: try ar.Slice[u8](4))
+    var h10 := Holder(tag: 1, p: mut p10)
+    var ra: i64 = 3
+    var rb: i64 = 5
+    var r11 := Refs(a: mut ra, b: mut rb)
+    var p12 := Pair(a: try ar.Slice[u8](4), b: try ar.Slice[u8](4))
+    var r := [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
     for i in z..4 {
         for j in z..4 {
             r[0] = r[0] *% 3 +% Direct(mut p0, i, j)
@@ -163,6 +211,9 @@ export Main(sys: &System): OutOfMemory|WriteError!void {
             r[7] = r[7] *% 3 +% V7(mut p7, i, j)
             r[8] = r[8] *% 3 +% V8(mut p8, i, j)
             r[9] = r[9] *% 3 +% int(V9(mut p9, i, j, 7))
+            r[10] = r[10] *% 3 +% V10(mut h10, i, j)
+            r[11] = r[11] *% 3 +% V11(mut r11, i +% j)
+            r[12] = r[12] *% 3 +% V12(mut p12, i, j)
         }
     }
     var out := sys.Stdout()
