@@ -26,7 +26,8 @@
 //     reads keep only what the API and shape parts do not cover: bodies,
 //     layouts, private items' signatures, shapes, fields and values, the
 //     absence of a missed name in another module or type (a private item of
-//     that name is in no API part), pkg.mk fields and files.
+//     that name is in no API part), what a member miss's interface scan
+//     read (membermiss.go), pkg.mk fields and files.
 //   - Function results are stored per item with the module's interface, and
 //     inside a module that missed, a plain function is reused on its own
 //     when its function candidate validates (funccache.go).
@@ -336,6 +337,7 @@ type frontWorld struct {
 	impls *implState              // ReadImpl and ReadNoImpl (implreads.go)
 	// names, when set, answers the namespace reads (lookupWorld).
 	names *iface.SessionWorld
+	scan  ifaceScan // a member miss's interface scan (membermiss.go)
 }
 
 func (fw *frontWorld) Part(r types.Read) (source.Hash, bool) {
@@ -346,7 +348,9 @@ func (fw *frontWorld) Part(r types.Read) (source.Hash, bool) {
 		return fw.w.dataPart(r) // datafile.go
 	case types.ReadBody:
 		return fw.bodyPart(r) // genref.go: memoized per body
-	case types.ReadNoItem, types.ReadExports, types.ReadShape:
+	case types.ReadNoItem:
+		return fw.noItemPart(r) // membermiss.go
+	case types.ReadExports, types.ReadShape:
 		// A shape part reads the closure's unsafe impls (withAsserts),
 		// fixed before m's bodies are checked, as its namespaces are: the
 		// shared world indexes them once per module, not once per unit.
@@ -1033,9 +1037,11 @@ func (b *build) shapes(items []types.ItemID) []iface.ShapeRec {
 // signature, shape, value and exported-fields reads of exported items
 // (their API and shape parts; a ReadFields "all", which reads private
 // fields too, is kept), minus Target reads (the target is in the
-// context). Zero hashes (resolve, check and borrow record none) are
-// filled from world; a read the session cannot answer makes the module
-// not stored, and the reason names it.
+// context), plus what the interface scan of a member miss on one of the
+// module's own types read in its closure (membermiss.go). Zero hashes
+// (resolve, check and borrow record none) are filled from world; a read
+// the session cannot answer makes the module not stored, and the reason
+// names it.
 func (b *build) externalReads(m *modNode, world iface.World) ([]types.Read, string) {
 	w := b.w
 	var rs types.ReadSet
@@ -1055,7 +1061,8 @@ func (b *build) externalReads(m *modNode, world iface.World) ([]types.Read, stri
 	m.readsMu.Unlock()
 	var out []types.Read
 	var index map[string]types.TypeID
-	for _, r := range rs.Sorted() {
+	sorted := rs.Sorted()
+	for _, r := range sorted {
 		switch r.Kind {
 		case types.ReadExports, types.ReadImpl, types.ReadNoImpl, types.ReadTarget:
 			continue
@@ -1091,6 +1098,7 @@ func (b *build) externalReads(m *modNode, world iface.World) ([]types.Read, stri
 		}
 		out = append(out, r)
 	}
+	out = append(out, b.memberScanReads(m, sorted, true)...) // membermiss.go
 	out, bad, ok := filled(world, out)
 	if !ok {
 		return nil, "unanswerable read: " + bad.Kind.String() + " " + bad.Key.String() + " " + bad.Name

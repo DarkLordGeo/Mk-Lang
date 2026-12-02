@@ -568,7 +568,8 @@ func filled(world iface.World, rs []types.Read) ([]types.Read, types.Read, bool)
 }
 
 // encodeFunc is one computed unit's result under its own key: the key,
-// the function prefix, the filled reads (the manifest candidate) and the
+// the function prefix, the filled reads with those of a member miss's
+// interface scan (membermiss.go; the manifest candidate) and the
 // payload; false when the unit is not stored on its own (not reusable, no
 // prefix, or a read the session cannot answer). store puts the payload
 // and adds the candidate (after MK_CACHE_VERIFY's comparison).
@@ -581,7 +582,8 @@ func (b *build) encodeFunc(m *modNode, it *types.Item, e *bodyEntry, rec *unitRe
 	if !ok {
 		return source.Hash{}, source.Hash{}, nil, nil, false
 	}
-	reads, _, ok := filled(world, rec.reads.Sorted())
+	rs := rec.reads.Sorted()
+	reads, _, ok := filled(world, append(rs, b.memberScanReads(m, rs, false)...))
 	if !ok {
 		return source.Hash{}, source.Hash{}, nil, nil, false
 	}
