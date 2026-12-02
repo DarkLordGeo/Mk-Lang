@@ -143,7 +143,7 @@ EpollAdd(fd: uint): bool {
     d := Desc(fd)
     SpinLock(DescLock(d))
     for off in [DHeadRead, DHeadRead + 8, DHeadWrite, DHeadWrite + 8, DHeadBoth, DHeadBoth + 8] {
-        Put64(d, off, 0)
+        ListPut(d, off, 0)
     }
     Put32(d, DAttach, Get32(d, DAttach) | 1)
     SpinUnlock(DescLock(d))
@@ -163,7 +163,7 @@ EpollDel(fd: uint) {
     d := Desc(fd)
     SpinLock(DescLock(d))
     for off in [DHeadRead, DHeadRead + 8, DHeadWrite, DHeadWrite + 8, DHeadBoth, DHeadBoth + 8] {
-        Put64(d, off, 0)
+        ListPut(d, off, 0)
     }
     Put32(d, DAttach, 0)
     SpinUnlock(DescLock(d))
@@ -203,19 +203,45 @@ OpHeadOff(op: *Op): int {
     return if IsWriteOp(op) { DHeadWrite } else { DHeadRead }
 }
 
+// ListWord is the word at off of record d that heads or ends a wait list
+// (DHeadRead to DHeadBoth + 8). EpollReap peeks at DHeadBoth's head
+// without the record's lock while a submitter or another reaper writes it
+// under the lock, so every list word is read and written atomically
+// (ListGet, ListPut), never by Get64 or Put64. Relaxed: the lock orders
+// the list's edits; the peek only has to read a whole word, and it follows
+// the lock Ready took for the same edge, so it sees every op recorded
+// before that edge.
+ListWord(d: *u8, off: int): *raw.Atomic[u64] {
+    unsafe "d is a live descriptor record and off one of its 8-aligned list words" {
+        return raw.PtrCast[u8, raw.Atomic[u64]](raw.Offset(d, off))
+    }
+}
+
+ListGet(d: *u8, off: int): u64 {
+    unsafe "ListWord is a live record's list word" {
+        return (*ListWord(d, off)).LoadOrd(0)
+    }
+}
+
+ListPut(d: *u8, off: int, v: u64) {
+    unsafe "ListWord is a live record's list word" {
+        (*ListWord(d, off)).StoreOrd(v, 0)
+    }
+}
+
 // Append puts op at the tail of a list (head at off, tail at off + 8); the
 // caller holds the record's lock.
 Append(d: *u8, off: int, op: *Op) {
     SetNext(op, raw.Null[Op]())
-    tail := Get64(d, off + 8)
+    tail := ListGet(d, off + 8)
     if tail == 0 {
-        Put64(d, off, u64(raw.Addr(op)))
+        ListPut(d, off, u64(raw.Addr(op)))
     } else {
         unsafe "tail is the address of the list's last op" {
             SetNext(raw.FromAddr[Op](Trunc[uint](tail)), op)
         }
     }
-    Put64(d, off + 8, u64(raw.Addr(op)))
+    ListPut(d, off + 8, u64(raw.Addr(op)))
 }
 
 // Try makes op's non-blocking call once (EINTR retried at once). true: op
@@ -473,7 +499,7 @@ EpollRelease(op: *Op) {
             Put32(d, DAttach, next_att)
             if next_att == 0 {
                 for off in [DHeadRead, DHeadRead + 8, DHeadWrite, DHeadWrite + 8, DHeadBoth, DHeadBoth + 8] {
-                    Put64(d, off, 0)
+                    ListPut(d, off, 0)
                 }
                 var e: [2]u64 = [0; 2]
                 _ = Syscall(Nrs().epoll_ctl, (*PP()).epfd, EpollCtlDel, fd, raw.Addr(raw.Data(e[..])), 0, 0)
@@ -570,18 +596,18 @@ EpollCancel(op: *Op) {
         var found := false
         SpinLock(DescLock(d))
         var prev: u64 = 0
-        var cur := Get64(d, off)
+        var cur := ListGet(d, off)
         for cur != 0 {
             c := raw.FromAddr[Op](Trunc[uint](cur))
             nx := u64(raw.Addr(Next(c)))
             if raw.Same(c, op) {
                 if prev == 0 {
-                    Put64(d, off, nx)
+                    ListPut(d, off, nx)
                 } else {
                     SetNext(raw.FromAddr[Op](Trunc[uint](prev)), Next(c))
                 }
-                if Get64(d, off + 8) == cur {
-                    Put64(d, off + 8, prev)
+                if ListGet(d, off + 8) == cur {
+                    ListPut(d, off + 8, prev)
                 }
                 found = true
                 break
@@ -605,9 +631,9 @@ Ready(d: *u8, seqoff: int, headoff: int, out: mut []*Op, k: int): int {
     var n := k
     SpinLock(DescLock(d))
     Put32(d, seqoff, Get32(d, seqoff) +% 1)
-    var cur := Get64(d, headoff)
-    Put64(d, headoff, 0)
-    Put64(d, headoff + 8, 0)
+    var cur := ListGet(d, headoff)
+    ListPut(d, headoff, 0)
+    ListPut(d, headoff + 8, 0)
     SpinUnlock(DescLock(d))
     for cur != 0 {
         var op := raw.Null[Op]()
@@ -715,13 +741,13 @@ EpollReap(timeout_ns: i64, out: mut []*Op, k: int): int {
             d := Desc(Trunc[uint](fd))
             if (mask & (EpollIn | EpollRdHup | EpollHup | EpollErr)) != 0 {
                 n = Ready(d, DSeqRead, DHeadRead, out, n)
-                if Get64(d, DHeadBoth) != 0 {
+                if ListGet(d, DHeadBoth) != 0 {
                     n = Ready(d, DSeqRead, DHeadBoth, out, n)
                 }
             }
             if (mask & (EpollOut | EpollHup | EpollErr)) != 0 {
                 n = Ready(d, DSeqWrite, DHeadWrite, out, n)
-                if Get64(d, DHeadBoth) != 0 {
+                if ListGet(d, DHeadBoth) != 0 {
                     n = Ready(d, DSeqWrite, DHeadBoth, out, n)
                 }
             }
