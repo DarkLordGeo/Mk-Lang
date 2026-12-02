@@ -8,9 +8,10 @@
 // helpers; Push returns a linear mut view Root[T] borrowing &RootScope so
 // Pop consumes it in LIFO order (`defer r.Pop()`), E0402 catches leaks, and
 // Get/Set/Visit access slab slots via volatile + memory-barrier std.rt ops.
-// A rooted value's loans go into the scope (`into self`) and come back out
-// of Get (`from self`), so a slot never outlives what it refers to; Visit,
-// which rewrites raw slot words, is callable only inside `unsafe`.
+// A rooted value's loans go into the scope (`into self`), so a slot never
+// outlives what it refers to and a value Get reads back stays valid after
+// Pop; Visit, which rewrites raw slot words, is callable only inside
+// `unsafe`.
 
 import std.raw
 import std.rt
@@ -94,9 +95,10 @@ export RootScope.Free(self) {
 
 /// Reads the current root value from its slab slot through an opaque volatile
 /// std.rt helper so LLVM never reuses a cached pre-GC pointer across calls.
-/// The result borrows self, so a reference read back ends with the root.
+/// Push and Set admit only loans that outlive the scope, so the value read
+/// back stays valid after Pop.
 /// O(1); allocates nothing.
-export Root[T].Get(&self): T from self
+export Root[T].Get(&self): T
     requires SizeOf[T]() > 0 && SizeOf[T]() <= 8 && AlignOf[T]() <= 8
 {
     return rt.RootSlotRead[T](self.slot)

@@ -14132,7 +14132,7 @@ RootScope.Slabs(&self): int
 RootScope.Push[T: Plain](&self, v: T into self): Root[T] from self
 RootScope.Visit(&self, const visitor: fn(mut u64))
 RootScope.Free(self)
-Root[T].Get(&self): T from self
+Root[T].Get(&self): T
 Root[T].Set(&self, v: T into self)
 Root[T].Pop(self)
 runtime.Blocking[T: Send](io: Io, state: T, f: fn(T): T): Canceled!T
