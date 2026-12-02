@@ -2,7 +2,8 @@
 // fetching, and the mapping must be a plain, reviewable file.
 //
 // What: vendor/index.txt (vendorIndexFile): vendorEntry, vendorIndex with
-// readVendorIndex, lookup, lookupSource and text, and depPkg.vendorKey.
+// readVendorIndex, lookup, lookupSource and text, depPkg.vendorKey, and
+// the read-only VendorIndex view for editor lookups.
 //
 // How: one sorted line per package of the build list, `<source or path>
 // v<version> <canonical id> tree-sha256:<hex>`. A path package's line names
@@ -45,6 +46,10 @@ func readVendorIndex(dir string) (*vendorIndex, error) {
 	if err != nil {
 		return nil, err
 	}
+	return parseVendorIndex(b, true)
+}
+
+func parseVendorIndex(b []byte, strict bool) (*vendorIndex, error) {
 	vi := &vendorIndex{}
 	for i, line := range strings.Split(strings.ReplaceAll(string(b), "\r\n", "\n"), "\n") {
 		if strings.TrimSpace(line) == "" {
@@ -52,16 +57,147 @@ func readVendorIndex(dir string) (*vendorIndex, error) {
 		}
 		f := strings.Split(line, " ")
 		if len(f) != 4 {
-			return nil, fmt.Errorf("line %d: want four fields: source or path, version, canonical id, tree hash", i+1)
+			if strict {
+				return nil, fmt.Errorf("line %d: want four fields: source or path, version, canonical id, tree hash", i+1)
+			}
+			continue
 		}
 		h, ok := fetch.ParseTreeHash(f[3])
 		if !ok || !canonicalIDForm(f[2]) {
-			return nil, fmt.Errorf("line %d: %q is not a canonical id and tree-sha256 hash", i+1, f[2]+" "+f[3])
+			if strict {
+				return nil, fmt.Errorf("line %d: %q is not a canonical id and tree-sha256 hash", i+1, f[2]+" "+f[3])
+			}
+			continue
 		}
 		v := strings.TrimPrefix(f[1], "v")
 		vi.entries = append(vi.entries, vendorEntry{key: f[0], version: v, cid: f[2], hash: h})
 	}
 	return vi, nil
+}
+
+// VendorIndex is an immutable view of a package's vendor/index.txt.
+// A zero value represents an absent or empty index.
+type VendorIndex struct {
+	present bool
+	paths   map[string]string
+	sources map[string]vendorEntry
+	urls    map[string]string // canonical id to redacted key
+}
+
+// ReadVendorIndex reads the index under package dir, skipping malformed rows.
+// Path keys are relative to the workspace root, or to dir outside a workspace.
+func ReadVendorIndex(dir string) (VendorIndex, error) {
+	file := filepath.Join(dir, "vendor", vendorIndexFile)
+	b, err := os.ReadFile(file)
+	if os.IsNotExist(err) {
+		return VendorIndex{}, nil
+	}
+	if err != nil {
+		return VendorIndex{present: true}, fmt.Errorf("read vendor index: %w", err)
+	}
+	if strings.TrimSpace(string(b)) == "" {
+		return VendorIndex{}, nil
+	}
+	idx := VendorIndex{present: true, paths: map[string]string{}, sources: map[string]vendorEntry{}, urls: map[string]string{}}
+	vi, _ := parseVendorIndex(b, false)
+	var base string
+	for _, e := range vi.entries {
+		if v, ok := parseSemver(e.version); ok {
+			key := sourceMajor(e.key, v)
+			if _, cid := sourceID(e.key, v); e.cid == cid {
+				if _, seen := idx.sources[key]; !seen {
+					idx.sources[key] = e
+				}
+				continue
+			}
+		}
+		if strings.Contains(e.key, "://") {
+			idx.urls[e.cid] = e.key
+			continue
+		}
+		// The canonical id's hash distinguishes paths from source-major keys
+		// even when a path row carries a version.
+		name := e.cid[:strings.LastIndexByte(e.cid, '_')]
+		if e.key == "" || e.cid != canonicalID(name, foldPath(e.key)) {
+			continue
+		}
+		if base == "" {
+			base, err = vendorPathBase(dir)
+			if err != nil {
+				return idx, fmt.Errorf("resolve path keys in %s: %w", file, err)
+			}
+		}
+		key := pathKey(joinPath(base, e.key))
+		if _, seen := idx.paths[key]; !seen {
+			idx.paths[key] = e.cid
+		}
+	}
+	return idx, nil
+}
+
+// vendorPathBase finds the base used by depWalk.relToRoot. Evaluate the
+// workspace only when an ancestor manifest could name this package.
+func vendorPathBase(dir string) (string, error) {
+	dir = canonDir(dir)
+	for parent := filepath.Dir(dir); parent != dir; parent = filepath.Dir(parent) {
+		if mayHaveMembers(parent) {
+			if members, found, literal := ancestorMembers(parent); found && (!literal || namesMember(parent, members, dir)) {
+				s, err := NewSession(Config{Root: dir})
+				if err != nil {
+					return "", err
+				}
+				ws, ds := s.workspaceOnly()
+				if len(ds) != 0 {
+					return "", &diagError{ds: ds}
+				}
+				if ws != nil {
+					return ws.dir, nil
+				}
+				break
+			}
+		}
+		if parent == filepath.Dir(parent) {
+			break
+		}
+	}
+	return dir, nil
+}
+
+// Present reports whether this index is non-empty. Even a malformed index
+// takes precedence over the legacy vendor/<name> layout.
+func (idx VendorIndex) Present() bool { return idx.present }
+
+// Path returns the canonical id for the dependency's absolute path, or "".
+func (idx VendorIndex) Path(abs string) string {
+	if len(idx.paths) == 0 {
+		return ""
+	}
+	return idx.paths[pathKey(abs)]
+}
+
+// Source returns the canonical id for a source at the requested major and
+// at least the requested version, or "".
+func (idx VendorIndex) Source(source, version string) string {
+	if v, ok := parseSemver(version); ok {
+		e := idx.sources[sourceMajor(source, v)]
+		if have, ok := parseSemver(e.version); ok && compareSemver(have, v) >= 0 {
+			return e.cid
+		}
+	}
+	return ""
+}
+
+// URL returns the canonical id for the dependency URL, or "". The key on
+// disk omits credentials but the canonical id hashes the full URL.
+func (idx VendorIndex) URL(raw string) string {
+	if len(idx.urls) == 0 || raw == "" {
+		return ""
+	}
+	id := urlCID(raw)
+	if idx.urls[id] == redactURL(raw) {
+		return id
+	}
+	return ""
 }
 
 // canonicalIDForm reports whether s has a canonical id's form,

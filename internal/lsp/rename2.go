@@ -37,19 +37,26 @@ func (s *Server) pathDepRoot(r *root, uri string) (*root, bool) {
 		return nil, false
 	}
 	for name, rel := range s.manifestDeps(r) {
-		if rel == "" || vendors(r.dir, name) {
-			continue
-		}
-		if pathKey(filepath.Join(r.dir, filepath.FromSlash(rel))) == pathKey(dir) {
+		if rel != "" && pathKey(pathDepDir(r.dir, rel)) == pathKey(dir) && !s.vendored(r.dir, name, rel) {
 			return s.rootFor(key), true
 		}
 	}
 	return nil, false
 }
 
-// vendors reports whether the package in dir vendors the dependency name,
-// which then resolves to vendor/<name>, not to its path.
-func vendors(dir, name string) bool {
+// vendored reports whether the path dependency resolves to a vendor copy.
+// A resolved open root already knows its directories. Otherwise the index
+// decides, and only an absent or empty index permits the legacy layout.
+func (s *Server) vendored(dir, name, rel string) bool {
+	abs := pathDepDir(dir, rel)
+	if r := s.roots[foldKey("pkg:"+dir)]; r != nil {
+		if d := r.depDirs[name]; d != "" && s.isOpenRoot(dir) {
+			return pathKey(d) != pathKey(abs) && within(d, filepath.Join(dir, "vendor"))
+		}
+	}
+	if index := s.vendorIndexOf(dir); index.Present() {
+		return index.Path(abs) != ""
+	}
 	fi, err := os.Stat(filepath.Join(dir, "vendor", name))
 	return err == nil && fi.IsDir()
 }
@@ -91,7 +98,7 @@ func (s *Server) dependants(owner *root) []dependant {
 			continue
 		}
 		for name, rel := range s.manifestDeps(&root{dir: dir}) {
-			if rel != "" && !vendors(dir, name) && pathKey(filepath.Join(dir, filepath.FromSlash(rel))) == pathKey(owner.dir) {
+			if rel != "" && pathKey(pathDepDir(dir, rel)) == pathKey(owner.dir) && !s.vendored(dir, name, rel) {
 				out = append(out, dependant{dir: dir, name: name})
 			}
 		}

@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"mk/internal/driver"
 )
@@ -32,9 +33,14 @@ func TestLSPVendorIndexChecked(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "vendor", "index.txt"), []byte(index), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	got := vendorIndexOf(dir)
-	if len(got) != 1 || got["../util"] != good {
-		t.Errorf("index %v, want only ../util -> %s", got, good)
+	got := newServer(nil, Options{}).vendorIndexOf(dir)
+	if id := got.Path(pathDepDir(dir, "../util")); !got.Present() || id != good {
+		t.Errorf("index ../util = %q, want %q", id, good)
+	}
+	for _, rel := range []string{"../evil", "../std", "../stale"} {
+		if id := got.Path(pathDepDir(dir, rel)); id != "" {
+			t.Errorf("index %s = %q, want no match", rel, id)
+		}
 	}
 }
 
@@ -55,8 +61,14 @@ func TestLSPVendorIndexSourceLine(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "vendor", "index.txt"), []byte(src+" v1.2.0 "+good+" "+h+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if got := vendorIndexOf(dir); got[src+"@v1"] != good {
-		t.Errorf("index %v, want %s@v1 -> %s", got, src, good)
+	got := newServer(nil, Options{}).vendorIndexOf(dir)
+	if id := got.Source(src, "1.0.0"); id != good {
+		t.Errorf("index %s@v1 = %q, want %q", src, id, good)
+	}
+	for _, v := range []string{"1.3.0", "2.0.0"} {
+		if id := got.Source(src, v); id != "" {
+			t.Errorf("index %s@%s = %q, want no match", src, v, id)
+		}
 	}
 	if got := sourceCIDOf(src, "1.2.0"); got != good {
 		t.Errorf("sourceCIDOf %q, want %q", got, good)
@@ -174,6 +186,9 @@ func TestLSPVendorPathDependantsRecheck(t *testing.T) {
 				if got := s.checkRoot(r); len(got.byFile) != 0 {
 					t.Fatalf("app check: %v", got.byFile)
 				}
+				// Until the next check, the open root still uses its
+				// resolved directories even if the index has been deleted.
+				must(t, os.Remove(filepath.Join(aDir, "vendor", "index.txt")))
 				s.checkDependants(uKey)
 				if got := s.takePending(aKey); got != tc.want {
 					t.Errorf("queued checked app = %t, want %t", got, tc.want)
@@ -195,7 +210,6 @@ func TestLSPVendorPathRename(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir, app := vendorPathFixture(t, tc.layout, tc.workspace)
-			// The tool is not a direct dependant of util.
 			uURI := pathURI(filepath.Join(dir, "util", "src", "u.mk"))
 			aURI := pathURI(filepath.Join(dir, filepath.FromSlash(app), "src", "a.mk"))
 			c := start(t)
@@ -218,9 +232,11 @@ func TestLSPVendorPathRename(t *testing.T) {
 			if d := c.diagnostics(aURI); len(d.Diagnostics) != 0 {
 				t.Fatalf("app does not check: %+v", d.Diagnostics)
 			}
-			m := rename(uURI, vendorUtilText, "Two")
+			var m message
 			if tc.layout == "stale" {
 				m = rename(aURI, vendorAppText, "Two")
+			} else {
+				m = rename(uURI, vendorUtilText, "Two")
 			}
 			if m.Error != nil {
 				t.Errorf("rename with consumer open: %v", m.Error)
@@ -247,12 +263,18 @@ func TestLSPVendorIndexVersionedPath(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	const src = "example.com/someone/toml"
+	const rawURL = "https://reader:example@example.invalid/ini.tar.gz"
+	utilKey := "../util"
+	if foldKey("../UTIL") == utilKey {
+		utilKey = "../UTIL" // Windows path keys fold but source and URL keys do not.
+	}
 	cases := []struct {
-		name, pkg, key, version, indexKey, id, dep string
+		name, pkg, key, version, id, dep string
 	}{
-		{"util", "util", "../util", "-", "../util", indexedID("util", "../util"), `pkg.Dep(name: "util", path: ".././util")`},
-		{"math", "maths", "../maths", "v2.1.0", "../maths", indexedID("maths", "../maths"), `pkg.Dep(name: "math", path: "../maths")`},
-		{"toml", "toml", src, "v1.2.0", src + "@v1", indexedID("toml", src+"@v1"), `pkg.Dep(name: "toml", source: "` + src + `", version: "1.0.0")`},
+		{"util", "util", utilKey, "-", indexedID("util", foldKey(utilKey)), `pkg.Dep(name: "util", path: ".././util")`},
+		{"math", "maths", "../maths", "v2.1.0", indexedID("maths", "../maths"), `pkg.Dep(name: "math", path: "../maths")`},
+		{"toml", "toml", src, "v1.2.0", indexedID("toml", src+"@v1"), `pkg.Dep(name: "toml", source: "` + src + `", version: "1.0.0")`},
+		{"ini", "ini", "https://***@example.invalid/ini.tar.gz", "-", urlCIDOf(rawURL), `pkg.Dep(name: "ini", url: "` + rawURL + `", hash: "sha256:` + strings.Repeat("0", 64) + `")`},
 	}
 	files := map[string]string{"src/a.mk": "export A(): int {\n    return 1\n}\n"}
 	var deps []string
@@ -269,13 +291,22 @@ func TestLSPVendorIndexVersionedPath(t *testing.T) {
 	if res := sess.Check(); len(res.Report.Diags) != 0 {
 		t.Fatalf("driver check: %s", res.Report.Text(res.Sources))
 	}
-	got, resolved := vendorIndexOf(dir), sess.DepDirs()
+	got, resolved := newServer(nil, Options{}).vendorIndexOf(dir), sess.DepDirs()
 	for _, tc := range cases {
 		want := filepath.Join(dir, "vendor", tc.id)
 		if pathKey(resolved[tc.name]) != pathKey(want) {
 			t.Fatalf("driver %s directory = %q, want %q", tc.name, resolved[tc.name], want)
 		}
-		if id := got[tc.indexKey]; id != tc.id {
+		var id string
+		switch tc.name {
+		case "toml":
+			id = got.Source(src, "1.0.0")
+		case "ini":
+			id = got.URL(rawURL)
+		default:
+			id = got.Path(pathDepDir(dir, tc.key))
+		}
+		if id != tc.id {
 			t.Errorf("editor %s index id = %q, driver resolved %q", tc.name, id, resolved[tc.name])
 		}
 	}
@@ -290,7 +321,11 @@ func TestLSPVendorIndexRefreshes(t *testing.T) {
 	if got := s.dependants(r); len(got) != 0 {
 		t.Errorf("dependants with initial index = %v, want none", got)
 	}
-	must(t, writeFile(index, vendorRow("../other", "-", indexedID("other", "../other"))))
+	info, err := os.Stat(index)
+	must(t, err)
+	must(t, writeFile(index, vendorRow("../else", "-", indexedID("else", "../else"))))
+	stamp := info.ModTime().Add(-time.Hour)
+	must(t, os.Chtimes(index, stamp, stamp))
 	if got := s.dependants(r); len(got) != 1 {
 		t.Errorf("dependants after index rewrite = %v, want app", got)
 	}
