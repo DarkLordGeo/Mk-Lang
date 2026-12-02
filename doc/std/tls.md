@@ -43,7 +43,7 @@ import std.tls
 - TLS 1.3 (RFC 8446), client and server, with X25519 and P-256 key shares, the cipher suites TLS_AES_128_GCM_SHA256, TLS_AES_256_GCM_SHA384 and TLS_CHACHA20_POLY1305_SHA256, HelloRetryRequest, KeyUpdate, ALPN and SNI. A server's key is P-256 or Ed25519.
 - A client accepts a server certificate whose key is P-256, P-384, RSA of 2048 bits or more, or Ed25519.
 - A TLS 1.2 client (RFC 5246) with ECDHE and AEAD suites and the extended master secret. It is off unless `min_version` is `Tls12`. A TLS 1.2 server without the extended master secret is refused with `Unsupported`.
-- TLS 1.3 session resumption with tickets (RFC 8446 2.2), opt-in on each side: `psk_dhe_ke` only, so every resumed handshake still makes a fresh X25519 or P-256 exchange. A server seals its tickets statelessly with a `TicketKey` and accepts them for 7 days. QUIC handshakes neither ask for nor resume tickets.
+- TLS 1.3 session resumption with tickets (RFC 8446 2.2), opt-in on each side: `psk_dhe_ke` only, so every resumed handshake still makes a fresh X25519 or P-256 exchange. A server seals its tickets statelessly with a `TicketKey` and accepts them for up to 7 days from the full handshake that began the session; resuming does not extend that. QUIC handshakes neither ask for nor resume tickets.
 - There is no external PSK, 0-RTT, client certificate, renegotiation or compression. Without 0-RTT there is no early data to replay, so std.tls keeps no anti-replay state; a server skips early data a client sends anyway. A client asked for a certificate answers with none; a TLS 1.2 server's renegotiation request fails the connection with `Protocol`.
 
 Every key and secret lives in a `std.crypto` key object or in a buffer of the connection that is wiped when it is replaced or the connection ends. No branch, index or loop bound depends on a secret.
@@ -458,9 +458,9 @@ Fields:
   not take it makes a full handshake. none resumes nothing.
 - `tickets: ?&TicketKey`: A server: the key its session tickets are sealed with. With one,
   the server sends a ticket after each handshake whose client asked
-  for tickets, valid for 7 days, and resumes a client that offers a
-  ticket sealed under it within that time. none issues no ticket and
-  resumes nothing.
+  for tickets, and resumes a client that offers a ticket sealed under
+  it, for up to 7 days from the session's full handshake. none issues
+  no ticket and resumes nothing.
 
 ### `Conn`
 
@@ -802,9 +802,10 @@ limits. It asks for no client certificate.
 
 With c.tickets it sends the client a session ticket once the handshake
 is done, when the client asked for tickets, and it resumes a session
-whose ticket it sealed under that key in the last 7 days (RFC 8446 2.2,
-Conn.Resumed): no certificate or signature, a fresh X25519 or P-256
-exchange. A ticket it cannot open, too old, or of another hash is
+whose ticket it sealed under that key (RFC 8446 2.2, Conn.Resumed): no
+certificate or signature, a fresh X25519 or P-256 exchange. A session
+lives 7 days from the full handshake that began it; the tickets of its
+resumed handshakes keep that time, so resuming does not extend it. A ticket it cannot open, too old, or of another hash is
 ignored, and the handshake is a full one; a binder that does not match
 its ticket fails the handshake with Protocol (decrypt_error). It
 accepts no early data (0-RTT).

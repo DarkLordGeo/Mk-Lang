@@ -818,6 +818,13 @@ test "TLS-RESUME: an unknown, foreign, corrupt or expired ticket falls back to a
         c4.session = some(&aged)
         r4 := try RsCase(sys, &sc, &c4, ClientSuites[..])
         Assert(r4.echoed && r4.client_resumed == (d == 6) && r4.server_resumed == (d == 6))
+        if d == 6 {
+            // The resumed session's ticket keeps the first issue time: it
+            // lives the one day left of the 7, not 7 more.
+            Assert(r4.has_session)
+            life := r4.session.until - r4.session.received
+            Assert(life <= 86_400_000_000_000 && life > 86_000_000_000_000)
+        }
     }
     // A session the client holds past its end is not offered.
     var stale := r1.session

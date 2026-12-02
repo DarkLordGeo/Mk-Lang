@@ -371,6 +371,9 @@ ServerFlights[W: Wire](a: &Arena, io: Io, w: mut W, c: &Config, params: []u8, al
     var psk := Secret(kind: kind, b: [0; 48])
     defer psk.Wipe()
     var index := -1
+    // When the session's server was authenticated: now, or the resumed
+    // ticket's, which the next ticket keeps.
+    var issued := now
     var dhe := ro.dhe
     if !o.retry {
         if k := c.tickets {
@@ -379,6 +382,7 @@ ServerFlights[W: Wire](a: &Arena, io: Io, w: mut W, c: &Config, params: []u8, al
                     if got := try AcceptPsk(mut hs.alert, k, data, &hs.transcript, kind, hs.buf[0..n0], now) {
                         psk = got.psk
                         index = int(got.index)
+                        issued = got.issued
                     }
                 }
             }
@@ -426,6 +430,7 @@ ServerFlights[W: Wire](a: &Arena, io: Io, w: mut W, c: &Config, params: []u8, al
                     if got := try AcceptPsk(mut hs.alert, k, data, &hs.transcript, kind, hs.buf[0..n1], now) {
                         psk = got.psk
                         index = int(got.index)
+                        issued = got.issued
                     }
                 }
             }
@@ -564,7 +569,7 @@ ServerFlights[W: Wire](a: &Arena, io: Io, w: mut W, c: &Config, params: []u8, al
             // client's Finished (RFC 8446 7.1), and the ticket it makes.
             hs.transcript.Sum(kind, mut th[..])
             var res := DeriveSecret(&sched.master, "res master", th[0..hl])
-            SendTicket(io, w, k, o.suite, &res) else e {
+            SendTicket(io, w, k, o.suite, &res, issued) else e {
                 res.Wipe()
                 fail e
             }
@@ -590,9 +595,10 @@ ServerFlights[W: Wire](a: &Arena, io: Io, w: mut W, c: &Config, params: []u8, al
 ///
 /// With c.tickets it sends the client a session ticket once the handshake
 /// is done, when the client asked for tickets, and it resumes a session
-/// whose ticket it sealed under that key in the last 7 days (RFC 8446 2.2,
-/// Conn.Resumed): no certificate or signature, a fresh X25519 or P-256
-/// exchange. A ticket it cannot open, too old, or of another hash is
+/// whose ticket it sealed under that key (RFC 8446 2.2, Conn.Resumed): no
+/// certificate or signature, a fresh X25519 or P-256 exchange. A session
+/// lives 7 days from the full handshake that began it; the tickets of its
+/// resumed handshakes keep that time, so resuming does not extend it. A ticket it cannot open, too old, or of another hash is
 /// ignored, and the handshake is a full one; a binder that does not match
 /// its ticket fails the handshake with Protocol (decrypt_error). It
 /// accepts no early data (0-RTT).

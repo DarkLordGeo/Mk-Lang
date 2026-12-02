@@ -99,9 +99,9 @@ export struct Config {
     export session: ?&Session
     /// A server: the key its session tickets are sealed with. With one,
     /// the server sends a ticket after each handshake whose client asked
-    /// for tickets, valid for 7 days, and resumes a client that offers a
-    /// ticket sealed under it within that time. none issues no ticket and
-    /// resumes nothing.
+    /// for tickets, and resumes a client that offers a ticket sealed under
+    /// it, for up to 7 days from the session's full handshake. none issues
+    /// no ticket and resumes nothing.
     export tickets: ?&TicketKey
     sealed: u8
 }

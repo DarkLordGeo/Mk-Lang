@@ -333,10 +333,11 @@ CheckBinder(alert: mut u8, t: &Transcript, early: &Secret, msg: []u8, binders: [
 // of its first MaxPskTries identities whose ticket k opens, issued no more
 // than MaxLifetime before now (Unix milliseconds) and not after it, of a
 // suite with the hash kind; its binder is checked over t, the transcript
-// before msg. none when no identity qualifies: a full handshake. As many
-// binders as identities are required (illegal_parameter otherwise), and a
-// binder that does not verify is decrypt_error.
-AcceptPsk(alert: mut u8, k: &TicketKey, data: []u8, t: &Transcript, kind: crypto.HashKind, msg: []u8, now: i64): Protocol!?(psk: Secret, index: u16) {
+// before msg; issued is the ticket's issue time, which a ticket of the
+// resumed session keeps. none when no identity qualifies: a full
+// handshake. As many binders as identities are required (illegal_parameter
+// otherwise), and a binder that does not verify is decrypt_error.
+AcceptPsk(alert: mut u8, k: &TicketKey, data: []u8, t: &Transcript, kind: crypto.HashKind, msg: []u8, now: i64): Protocol!?(psk: Secret, index: u16, issued: i64) {
     offer := try ParsePskOffer(data)
     if PskCount(offer.ids, true) != PskCount(offer.binders, false) {
         try Bad(alert, AlertIllegalParameter)
@@ -364,7 +365,7 @@ AcceptPsk(alert: mut u8, k: &TicketKey, data: []u8, t: &Transcript, kind: crypto
             fail e
         }
         sched.Wipe()
-        return some((psk: st.psk, index: Trunc[u16](i - 1)))
+        return some((psk: st.psk, index: Trunc[u16](i - 1), issued: st.issued))
     }
     return none
 }
@@ -414,23 +415,30 @@ Resumption.New(): Resumption {
 
 // SendTicket sends one NewSessionTicket (RFC 8446 4.6.1) over w for the
 // session of suite whose resumption master secret is res, its ticket sealed
-// under k: a lifetime of MaxLifetime, a random ticket_age_add, the nonce 0
-// (one ticket per connection) and no extensions, so no early data.
-SendTicket[W: Wire](io: Io, w: mut W, k: &TicketKey, suite: Suite, res: &Secret): Error!void {
+// under k: a random ticket_age_add, the nonce 0 (one ticket per
+// connection) and no extensions, so no early data. issued (Unix
+// milliseconds) is when the session's full handshake authenticated the
+// server: the ticket keeps it, so resuming never makes a session outlive
+// MaxLifetime from there, and its lifetime is what is left of that, with
+// no ticket once none is.
+SendTicket[W: Wire](io: Io, w: mut W, k: &TicketKey, suite: Suite, res: &Secret, issued: i64): Error!void {
+    left := MaxLifetime - (time.Wall(io).UnixNanos() / 1_000_000 - issued) / 1000
+    if left <= 0 {
+        return
+    }
     nonce: [1]u8 = [0]
     var add: [4]u8 = [0; 4]
     try crypto.Random(io, mut add[..])
     var tn: [12]u8 = [0; 12]
     try crypto.Random(io, mut tn[..])
     age_add := (u32(add[0]) << 24) | (u32(add[1]) << 16) | (u32(add[2]) << 8) | u32(add[3])
-    var st := TicketState(suite: suite, issued: time.Wall(io).UnixNanos() / 1_000_000, age_add: age_add,
-        psk: ResumptionPsk(res, nonce[..]))
+    var st := TicketState(suite: suite, issued: issued, age_add: age_add, psk: ResumptionPsk(res, nonce[..]))
     var ticket: [TicketSealedMax]u8 = [0; TicketSealedMax]
     n := SealTicket(k, &tn, &st, mut ticket[..])
     st.psk.Wipe()
     var msg: [160]u8 = [0; 160]
     var o := Out.New(mut msg[..])
-    nt := NewTicket(lifetime: Trunc[u32](MaxLifetime), age_add: age_add, nonce: nonce[..], ticket: ticket[0..n], exts: b"")
+    nt := NewTicket(lifetime: Trunc[u32](left), age_add: age_add, nonce: nonce[..], ticket: ticket[0..n], exts: b"")
     WriteNewTicket(mut o, &nt)
     try w.Send(io, o.b[0..o.at])
 }
