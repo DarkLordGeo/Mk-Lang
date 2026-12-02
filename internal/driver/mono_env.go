@@ -9,8 +9,10 @@
 // How: bodies come from the body store, layouts and impls from check, guard
 // decisions from borrow. Instance bodies for eval are made once per
 // instance name with mono.InstantiateChecked and kept, or mono's refusal of
-// the instance, with the impl lookups their instantiation made, so an impl
-// change invalidates a cached evaluation.
+// the instance, with the reads their instantiation made (impl lookups,
+// folded requires predicates and layouts, the struct and enum fields an
+// error-set parameter's argument was judged by), so a change of any of
+// them invalidates a cached evaluation.
 
 package driver
 
@@ -120,10 +122,12 @@ type monoEnv struct {
 	insts map[source.Hash]served // instance bodies for eval by InstanceName; lookup only
 }
 
-// served is one instance body for eval and the impl lookups its
-// instantiation made: eval records them with the body (eval.Body.Reads), so
+// served is one instance body for eval and the reads its instantiation
+// made (readingEnv): eval records them with the body (eval.Body.Reads), so
 // adding or removing an impl of Free invalidates a cached evaluation through
-// an instance that resolved Release or folded HasFree.
+// an instance that resolved Release or folded HasFree, and a field edit
+// that gives or takes an error set invalidates one the instance was
+// refused to, or ran for.
 type served struct {
 	b     *mir.Body
 	reads []types.Read
@@ -146,7 +150,8 @@ func (sv served) evalBody() eval.Body {
 }
 
 // readingEnv is monoEnv for one instantiation: ImplMethod also keeps the
-// reads of check's ImplOf, which monoEnv's own ImplMethod drops.
+// reads of check's ImplOf, which monoEnv's own ImplMethod drops, and it is
+// mono's BodyReader, LayoutReader and FieldsReader.
 type readingEnv struct {
 	*monoEnv
 	reads types.ReadSet
@@ -160,6 +165,15 @@ func (r *readingEnv) ImplMethod(ifc types.ItemID, m uint32, self types.TypeID) (
 // instance folded, as eval records a body it enters.
 func (r *readingEnv) ReadBody(item types.ItemID) {
 	r.reads.Add(types.Read{Kind: types.ReadBody, Key: r.w.items.Get(item).Key})
+}
+
+// ReadFields (mono.FieldsReader) records ReadFields "all" of a struct or
+// enum whose fields the instantiation read to judge an argument against
+// an error-set parameter, whether or not it refused the instance, so a
+// warm build redoes an evaluation that ran or was refused the instance
+// when one of those fields changes.
+func (r *readingEnv) ReadFields(item types.ItemID) {
+	r.reads.Add(types.Read{Kind: types.ReadFields, Key: r.w.items.Get(item).Key, Name: "all"})
 }
 
 // ReadLayout (mono.LayoutReader) records ReadLayout for every named or error
@@ -315,8 +329,8 @@ func (e *monoEnv) instance(fn types.ItemID, args []types.GenericArg) *mir.Body {
 	return e.instanceReads(fn, args).b
 }
 
-// instanceReads is instance with the impl lookups the instantiation
-// made, for eval.Body.Reads, and mono's refusal (served.miss).
+// instanceReads is instance with the reads the instantiation made, for
+// eval.Body.Reads, and mono's refusal (served.miss).
 func (e *monoEnv) instanceReads(fn types.ItemID, args []types.GenericArg) served {
 	w := e.w
 	if e.Body(fn) == nil {

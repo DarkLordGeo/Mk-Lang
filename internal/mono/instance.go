@@ -135,6 +135,9 @@ func newBuilder(env Env, item types.ItemID, gb *mir.Body, args []types.GenericAr
 		}
 	}
 	bl.s = substituter{tab: bl.tab, args: gen, fold: bl.sizeOf, sliceSelf: true, items: env.Items()}
+	if fr, ok := env.(FieldsReader); ok {
+		bl.s.fields = fr
+	}
 	it := env.Items().Get(item)
 	if fd, ok := it.Decl.(*types.FuncDecl); ok {
 		bl.sig = &fd.Sig

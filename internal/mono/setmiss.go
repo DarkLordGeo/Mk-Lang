@@ -18,7 +18,10 @@
 // to the evaluator's Program, and the evaluation that needed the instance
 // reports E0701 at its site. Every other caller of the substituter lets
 // the panic through, where source.Guard reports it as the internal error
-// it is there: a checked caller never gives such an argument.
+// it is there: a checked caller never gives such an argument. Each struct
+// or enum whose fields setFields reads is told to an Env that is a
+// FieldsReader, refused or not, so the evaluator's cached result is
+// redone when one of those fields changes.
 
 package mono
 
@@ -62,7 +65,7 @@ func (s *substituter) namedArgs(item types.ItemID, old, args []types.GenericArg)
 		switch kind := s.tab.Kind(a.Type); kind {
 		case types.KErrorSet, types.KParam, types.KPoison, types.KInfer:
 		default:
-			w := setFields{items: s.items, tab: s.tab}
+			w := setFields{items: s.items, tab: s.tab, rd: s.fields}
 			if w.field(item, uint32(k)) {
 				panic(&setMiss{param: uint32(k), arg: a.Type, kind: kind})
 			}
@@ -71,10 +74,13 @@ func (s *substituter) namedArgs(item types.ItemID, old, args []types.GenericArg)
 }
 
 // setFields is one query of whether a struct's or an enum's fields name a
-// parameter in an error set; seen ends a recursive type.
+// parameter in an error set; seen ends a recursive type. rd, when set, is
+// told every struct or enum whose fields the query reads, whatever it
+// answers.
 type setFields struct {
 	items *types.Items
 	tab   *types.Table
+	rd    FieldsReader
 	seen  map[[2]uint32]bool
 }
 
@@ -97,6 +103,11 @@ func (w *setFields) field(item types.ItemID, k uint32) bool {
 		for _, v := range d.Variants {
 			fields = append(fields, v.Fields...)
 		}
+	default:
+		return false
+	}
+	if w.rd != nil {
+		w.rd.ReadFields(item)
 	}
 	for _, f := range fields {
 		if w.member(f.Type, k) {
