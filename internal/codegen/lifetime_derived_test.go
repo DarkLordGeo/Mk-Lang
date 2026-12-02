@@ -6,13 +6,17 @@
 // local's bytes.
 //
 // What: TestLifetimeDerivedThroughProjection (emitted IR, every target, dev
-// and release) and TestLifetimeDerivedExecution (executables at -O0 and -O3).
+// and release), TestLifetimeDerivedStackReuse (-O3 frame sizes) and
+// TestLifetimeDerivedExecution (executables at -O0 and -O3).
 //
-// How: each case borrows a 512-byte array `a`, wraps the borrow in a holder
-// through a bodied call, derives a reference from the holder through a
-// projection, ends `a`'s scope, fills a sibling 512-byte slot, and then reads
-// a[17] through the derived reference. Cases where the derived value carries
-// no reference past the scope end are controls that keep `a`'s lifetime.end.
+// How: each case borrows a 512-byte array `a` through an opaque extern
+// identity, wraps the borrow in a holder through a bodied call, derives a
+// reference from the holder through a projection (or an extern call, a
+// projected call destination, a moved payload, a call argument), ends `a`'s
+// scope, fills a sibling 512-byte slot, and then reads a[17] through the
+// derived reference. Cases where the derived value carries no reference past
+// the scope end (including one passed only to a void extern) are controls
+// that keep `a`'s lifetime.end and let the two slots merge.
 
 package codegen
 
@@ -27,26 +31,30 @@ import (
 
 // derivedKit is the shared environment of the derived-reference cases.
 type derivedKit struct {
-	e      *testEnv
-	arr    types.TypeID // [512]u8
-	ptr    types.TypeID // &[512]u8
-	sl     types.TypeID // []u8
-	w      types.TypeID // W { fa: &[512]u8, fb: u8 }
-	n      types.TypeID // N { inner: W }
-	s      types.TypeID // S { fs: []u8 }
-	pair   types.TypeID // [2]&[512]u8
-	r      types.TypeID // P { refs: [2]&[512]u8 }
-	opt    types.TypeID // ?&[512]u8
-	c512   types.ConstArg
-	rawOf  types.ItemID
-	wrapP  *fnb
-	wrapN  *fnb
-	someP  *fnb
-	wrapS  *fnb
-	wrapR  *fnb
-	idP    *fnb
-	touch  *fnb
-	bodies []*mir.Body
+	e     *testEnv
+	arr   types.TypeID // [512]u8
+	ptr   types.TypeID // &[512]u8
+	sl    types.TypeID // []u8
+	w     types.TypeID // W { fa: &[512]u8, fb: u8 }
+	n     types.TypeID // N { inner: W }
+	s     types.TypeID // S { fs: []u8 }
+	pair  types.TypeID // [2]&[512]u8
+	r     types.TypeID // P { refs: [2]&[512]u8 }
+	opt   types.TypeID // ?&[512]u8
+	c512  types.ConstArg
+	rawOf types.ItemID
+	// launder (an identity) and sink (a no-op) are bodiless externs; the
+	// execution test defines them, so the optimizer cannot see through them.
+	launder types.ItemID
+	sink    types.ItemID
+	wrapP   *fnb
+	wrapN   *fnb
+	someP   *fnb
+	wrapS   *fnb
+	wrapR   *fnb
+	idP     *fnb
+	touch   *fnb
+	bodies  []*mir.Body
 }
 
 func newDerivedKit() *derivedKit {
@@ -64,6 +72,8 @@ func newDerivedKit() *derivedKit {
 	k.r = e.structT("P", k.pair)
 	k.opt = e.tt.Optional(k.ptr)
 	k.rawOf = e.fnIn("std.raw", "", "Of", []types.TypeID{k.ptr}, e.tt.RawPtr(k.arr), true)
+	k.launder = externIn(e, "main", "DerivedLaunder", []types.TypeID{k.ptr}, k.ptr)
+	k.sink = externIn(e, "main", "DerivedSink", []types.TypeID{k.ptr}, types.Void)
 
 	one := []types.TypeID{k.ptr}
 	k.wrapP = e.body(e.fn("WrapP", one, k.w, 0))
@@ -241,7 +251,55 @@ var derivedCases = []derivedCase{
 			return k.readPtr(f, sp, x)
 		}
 	}},
+	{name: "ExternReturnsPtr", build: func(k *derivedKit, f *fnb, sp mir.SpanID, pa mir.LocalID) func() mir.LocalID {
+		w, y := f.local(k.w), f.local(k.ptr)
+		k.call(f, k.wrapP.item, place(w), sp, mir.Copy(place(pa)))
+		k.call(f, k.launder, place(y), sp, mir.Copy(f.b.Place(w, mir.Projection{Kind: mir.ProjField, A: 0, Type: k.ptr})))
+		return func() mir.LocalID { return k.readPtr(f, sp, y) }
+	}},
+	{name: "ProjectedCallDest", build: func(k *derivedKit, f *fnb, sp mir.SpanID, pa mir.LocalID) func() mir.LocalID {
+		w, g := f.local(k.w), f.local(k.w)
+		k.call(f, k.wrapP.item, place(w), sp, mir.Copy(place(pa)))
+		k.call(f, k.idP.item, f.b.Place(g, mir.Projection{Kind: mir.ProjField, A: 0, Type: k.ptr}), sp,
+			mir.Copy(f.b.Place(w, mir.Projection{Kind: mir.ProjField, A: 0, Type: k.ptr})))
+		f.assign(f.b.Place(g, mir.Projection{Kind: mir.ProjField, A: 1, Type: types.U8}), use(mir.Imm(types.U8, 0)), sp)
+		return func() mir.LocalID {
+			x := f.local(k.ptr)
+			f.assign(place(x), use(mir.Copy(f.b.Place(g, mir.Projection{Kind: mir.ProjField, A: 0, Type: k.ptr}))), sp)
+			return k.readPtr(f, sp, x)
+		}
+	}},
+	{name: "MovePayload", build: func(k *derivedKit, f *fnb, sp mir.SpanID, pa mir.LocalID) func() mir.LocalID {
+		o, x := f.local(k.opt), f.local(k.ptr)
+		k.call(f, k.someP.item, place(o), sp, mir.Copy(place(pa)))
+		f.assign(place(x), use(mir.Move(f.b.Place(o, mir.Projection{Kind: mir.ProjDowncast, Sel: mir.SelSome, Type: k.opt},
+			mir.Projection{Kind: mir.ProjField, A: 0, Type: k.ptr}))), sp)
+		return func() mir.LocalID { return k.readPtr(f, sp, x) }
+	}},
+	{name: "TermOnlyUse", build: func(k *derivedKit, f *fnb, sp mir.SpanID, pa mir.LocalID) func() mir.LocalID {
+		w, x := f.local(k.w), f.local(k.ptr)
+		k.call(f, k.wrapP.item, place(w), sp, mir.Copy(place(pa)))
+		f.assign(place(x), use(mir.Copy(f.b.Place(w, mir.Projection{Kind: mir.ProjField, A: 0, Type: k.ptr}))), sp)
+		return func() mir.LocalID {
+			v := f.local(types.U8)
+			k.call(f, k.touch.item, place(v), sp, mir.Copy(place(x)), mir.Imm(types.U8, 0))
+			return v
+		}
+	}},
 	// Controls: nothing derived from `a` is read after its scope end.
+	{name: "ProjectedArgToVoidExtern", keep: true, build: func(k *derivedKit, f *fnb, sp mir.SpanID, pa mir.LocalID) func() mir.LocalID {
+		w, z := f.local(k.w), f.local(types.Void)
+		k.call(f, k.wrapP.item, place(w), sp, mir.Copy(place(pa)))
+		k.call(f, k.sink, place(z), sp, mir.Copy(f.b.Place(w, mir.Projection{Kind: mir.ProjField, A: 0, Type: k.ptr})))
+		v := k.readPtr(f, sp, pa)
+		return func() mir.LocalID { return v }
+	}},
+	{name: "WholeArgToVoidExtern", keep: true, build: func(k *derivedKit, f *fnb, sp mir.SpanID, pa mir.LocalID) func() mir.LocalID {
+		z := f.local(types.Void)
+		k.call(f, k.sink, place(z), sp, mir.Copy(place(pa)))
+		v := k.readPtr(f, sp, pa)
+		return func() mir.LocalID { return v }
+	}},
 	{name: "DerivedDiesInScope", keep: true, build: func(k *derivedKit, f *fnb, sp mir.SpanID, pa mir.LocalID) func() mir.LocalID {
 		w, x := f.local(k.w), f.local(k.ptr)
 		k.call(f, k.wrapP.item, place(w), sp, mir.Copy(place(pa)))
@@ -274,24 +332,29 @@ func (k *derivedKit) readPtr(f *fnb, sp mir.SpanID, x mir.LocalID) mir.LocalID {
 	return v
 }
 
-// derivedFn builds Run<name>(): i64 for c: a = [42; 512]; pa = &a; c.build;
-// scope end a; other = [99; 512]; s1 = Touch(&other, 1); scope end other;
-// return s1 + read() - 142, which is 0 when a[17] survived.
+// derivedFn builds Run<name>(): i64 for c: a = [42; 512]; pa =
+// launder(&a); c.build; scope end a; other = [99; 512]; s1 =
+// Touch(launder(&other), 1); scope end other; return s1 + read() - 142,
+// which is 0 when a[17] survived. The opaque launder keeps both arrays in
+// memory at -O3 and makes the later reads through pa plain pointer loads, so
+// StackColoring merges the two slots whenever `a`'s lifetime ends.
 func (k *derivedKit) derivedFn(c derivedCase) *mir.Body {
 	e := k.e
 	item := e.fn("Run"+c.name, nil, types.I64, 0)
 	e.items.Get(item).Decl.(*types.FuncDecl).Sig.Extern = true
 	f := e.body(item)
 	sp := f.at(10, 1)
-	a, pa := f.local(k.arr), f.local(k.ptr)
+	a, pa0, pa := f.local(k.arr), f.local(k.ptr), f.local(k.ptr)
 	f.assign(place(a), mir.Rvalue{Kind: mir.RvRepeat, A: mir.Imm(types.U8, 42), Len: k.c512, Type: k.arr}, sp)
-	f.assign(place(pa), mir.Rvalue{Kind: mir.RvRef, Borrow: mir.Shared, Place: place(a)}, sp)
+	f.assign(place(pa0), mir.Rvalue{Kind: mir.RvRef, Borrow: mir.Shared, Place: place(a)}, sp)
+	k.call(f, k.launder, place(pa), sp, mir.Copy(place(pa0)))
 	read := c.build(k, f, sp, pa)
 	addScopeEnd(f, a, sp)
 
-	other, po, s1 := f.local(k.arr), f.local(k.ptr), f.local(types.U8)
+	other, po0, po, s1 := f.local(k.arr), f.local(k.ptr), f.local(k.ptr), f.local(types.U8)
 	f.assign(place(other), mir.Rvalue{Kind: mir.RvRepeat, A: mir.Imm(types.U8, 99), Len: k.c512, Type: k.arr}, sp)
-	f.assign(place(po), mir.Rvalue{Kind: mir.RvRef, Borrow: mir.Shared, Place: place(other)}, sp)
+	f.assign(place(po0), mir.Rvalue{Kind: mir.RvRef, Borrow: mir.Shared, Place: place(other)}, sp)
+	k.call(f, k.launder, place(po), sp, mir.Copy(place(po0)))
 	k.call(f, k.touch.item, place(s1), sp, mir.Copy(place(po)), mir.Imm(types.U8, 1))
 	addScopeEnd(f, other, sp)
 
@@ -310,7 +373,7 @@ func derivedUnit() (*derivedKit, *Unit) {
 	for _, c := range derivedCases {
 		bodies = append(bodies, k.derivedFn(c))
 	}
-	return k, unitOf(k.e, bodies, k.rawOf)
+	return k, unitOf(k.e, bodies, k.rawOf, k.launder, k.sink)
 }
 
 func TestLifetimeDerivedThroughProjection(t *testing.T) {
@@ -337,6 +400,44 @@ func TestLifetimeDerivedThroughProjection(t *testing.T) {
 	}
 }
 
+// derivedExterns defines the bodiless externs of derivedKit for a harness.
+const derivedExterns = `
+define ptr @DerivedLaunder(ptr %p) noinline nounwind {
+  ret ptr %p
+}
+
+define void @DerivedSink(ptr %p) noinline nounwind {
+  ret void
+}
+`
+
+// TestLifetimeDerivedStackReuse compiles the cases at -O3 and checks each
+// Run frame: where `a` must outlive its scope, `a` and `other` keep two
+// 512-byte slots (a frame of at least 1024 bytes); in the controls
+// StackColoring merges them (a frame under 1024 bytes).
+func TestLifetimeDerivedStackReuse(t *testing.T) {
+	t.Parallel()
+	k, u := derivedUnit()
+	for _, target := range []types.Target{types.X86_64Windows, types.X86_64Linux, types.Aarch64Linux} {
+		t.Run(target.Name, func(t *testing.T) {
+			ll := emit(t, k.e, u, target, types.Release)
+			asm := clangAsm(t, target, t.TempDir(), "derived", ll, "-O3")
+			for _, c := range derivedCases {
+				fnAsm := ret3AsmFunc(asm, "mk.main.Run"+c.name)
+				if fnAsm == "" {
+					t.Fatalf("Run%s missing from asm", c.name)
+				}
+				stk := maxStackAlloc(fnAsm, target)
+				if c.keep && stk >= 1024 {
+					t.Errorf("control Run%s: frame %d bytes >= 1024, the slots were not merged:\n%s", c.name, stk, fnAsm)
+				} else if !c.keep && stk < 1024 {
+					t.Errorf("Run%s: frame %d bytes < 1024, `a` shares its slot with `other` while a derived reference is live:\n%s", c.name, stk, fnAsm)
+				}
+			}
+		})
+	}
+}
+
 func TestLifetimeDerivedExecution(t *testing.T) {
 	t.Parallel()
 	k, u := derivedUnit()
@@ -359,7 +460,7 @@ func TestLifetimeDerivedExecution(t *testing.T) {
 				ll := emit(t, k.e, u, target, tc.prof)
 				dir := t.TempDir()
 				osIR, kernel := harnessOS(target)
-				harness := osIR + decls.String() + "define void @\"mk.std.task.Start\"(ptr %sp) noreturn nounwind {\n" +
+				harness := osIR + decls.String() + derivedExterns + "define void @\"mk.std.task.Start\"(ptr %sp) noreturn nounwind {\n" +
 					calls.String() + "  call void @h_exit(i32 0)\n  unreachable\n}\n"
 				sup := clangC(t, target, dir, "sup", supportLL(t, target), "-O2")
 				mkObj := clangC(t, target, dir, "mk", ll, tc.opt)
