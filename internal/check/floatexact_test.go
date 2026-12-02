@@ -2,11 +2,13 @@
 // width, and that value is what every backend emits; it must be the text
 // rounded once, exactly, whatever the text's length or exponent.
 //
-// What: TestFloatLiteralExactConsts and TestE0303_FloatLiteralEdges.
+// What: TestFloatLiteralExactConsts, TestE0303_FloatLiteralEdges,
+// TestFloatLitFitsF32 and TestE0303_F32ConversionOfLongLiteral.
 //
 // How: checks small bodies whose literals are boundary texts built with
 // math/big and compares each literal's const bits with hand-written ones;
-// the edge cases compare diagnostic codes.
+// the edge cases and the `f32(x)` conversions of long literals compare
+// diagnostic codes.
 
 package check
 
@@ -98,4 +100,52 @@ func TestE0303_FloatLiteralEdges(t *testing.T) {
 		{"f32 just below the tie", "F(): f32 {\n\treturn " + below.String() + ".0\n}\n", ""},
 		{"f32 1 with 100001 digits", "F(): f32 {\n\treturn 1" + strings.Repeat("0", 100000) + ".0e-100000\n}\n", ""},
 	})
+}
+
+// f32ConvTexts are float literal texts whose f64 value is or is not exactly
+// an f32; the long ones have more than 800 significant digits before the
+// point or a 100001-digit significand.
+var f32ConvTexts = []struct {
+	name, raw string
+	fits      bool
+}{
+	// 2^53 + 1 and a little: f64 rounds it up to 2^53 + 2, which f32 rounds.
+	{"just above 2^53+1, 1317 digits before the point", "9007199254740993" + strings.Repeat("0", 1300) + "1e-1301", false},
+	{"2^53+2", "9007199254740994.0", false},
+	{"1 written with 100001 digits", "1" + strings.Repeat("0", 100000) + ".0e-100000", true},
+	// Just below 2^64 + 2^11, which f64 rounds to 2^64.
+	{"just below 2^64+2^11, 920 digits", "18446744073709553663" + strings.Repeat("9", 900) + "e-900", true},
+	{"2^64", "18446744073709551616.0", true},
+	{"separators", "1_000.5", true},
+}
+
+// TestFloatLitFitsF32: a float literal's f64 value is judged exactly an f32
+// or not by the text's exact rounding, however long the text.
+func TestFloatLitFitsF32(t *testing.T) {
+	t.Parallel()
+	texts := append([]struct {
+		name, raw string
+		fits      bool
+	}{{"past f64", "1e400", false}}, f32ConvTexts...)
+	for _, c := range texts {
+		if got := floatLitFitsF32(c.raw); got != c.fits {
+			t.Errorf("%s: floatLitFitsF32 %v, want %v", c.name, got, c.fits)
+		}
+	}
+}
+
+// TestE0303_F32ConversionOfLongLiteral: `f32(x)` of a float literal is E0303
+// exactly when the literal's f64 value is not an f32, however long its text.
+func TestE0303_F32ConversionOfLongLiteral(t *testing.T) {
+	t.Parallel()
+	var cases []bodyCase
+	for _, c := range f32ConvTexts {
+		want := "E0303@2:9"
+		if c.fits {
+			want = ""
+		}
+		cases = append(cases, bodyCase{c.name, "F(): f32 {\n\treturn f32(" + c.raw + ")\n}\n", want})
+		cases = append(cases, bodyCase{c.name + ", negated", "F(): f32 {\n\treturn f32(-" + c.raw + ")\n}\n", want})
+	}
+	runBodyCases(t, cases)
 }
