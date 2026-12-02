@@ -2323,6 +2323,15 @@ arena. It remembers the allocator it was made with, and a grow or free with
 another one panics (code 12). Linear: end it with Free, FreeEmpty or
 FreeEach.
 
+### `HeapList.Cap`
+
+```
+export HeapList[T].Cap(&self): int
+```
+
+The number of elements the buffer holds before a push must grow it.
+O(1).
+
 ### `HeapList.Clear`
 
 ```
@@ -2440,6 +2449,51 @@ export HeapList[T].Remove(mut self, i: int): T
 Removes and returns element i, keeping the order of the rest. Panics
 (code 2) unless 0 <= i < Len(). O(Len() - i); allocates nothing.
 
+### `HeapList.Reserve`
+
+```
+export HeapList[T].Reserve(mut self, a: &Alloc, n: int): OutOfMemory!void
+```
+
+- Errors: OutOfMemory
+
+Makes room for n more elements, so the next n pushes take no growth:
+afterwards Cap() >= Len() + n. When the room is missing the buffer grows
+as a push grows it, to the largest of 4, twice the capacity and Len() +
+n. Panics (code 2) when n < 0. OutOfMemory when a cannot grow the
+buffer, or no int counts that many elements, and then the list is
+unchanged. O(1) when the room is there, and then a is not looked at;
+else a growth checks that a is the list's allocator (code 12 otherwise),
+allocates from a, copies Len() elements when the buffer moves and frees
+the old one.
+
+### `HeapList.ShrinkToFit`
+
+```
+export HeapList[T].ShrinkToFit(mut self, a: &Alloc)
+```
+
+Makes Cap() == Len(): the buffer shrinks in place when a can, else the
+elements move to a new buffer of that size and the old one is freed; an
+empty list frees its buffer. When a cannot give the new buffer the list
+keeps its own, unchanged. A list that already fits does not look at a;
+otherwise a must be the list's allocator (code 12 otherwise). O(1) when
+it fits or shrinks in place, else a copy of Len() elements.
+
+### `HeapList.WithCapacity`
+
+```
+export HeapList[T].WithCapacity(a: &Alloc, n: int): OutOfMemory!HeapList[T]
+```
+
+- Flows: The result borrows from a.
+- Errors: OutOfMemory
+
+An empty list on a with room for exactly n elements, so n pushes take no
+growth. Panics (code 2) when n < 0. OutOfMemory when a cannot give the
+buffer, and then nothing is allocated. O(1); allocates n elements' bytes
+from a when n > 0.
+
 ### `HeapMap`
 
 ```
@@ -2450,6 +2504,26 @@ A hash map whose table comes from an allocator, a Swiss table. It hashes
 and orders its entries as Map does. It remembers its allocator, and an
 allocation or free with another one panics (code 12). Linear: end it with
 Free, FreeEmpty or FreeEach.
+
+### `HeapMap.Cap`
+
+```
+export HeapMap[K, V].Cap(&self): int
+```
+
+The number of entries the table holds before an insert must grow it, as
+Map.Cap. O(1).
+
+### `HeapMap.Clear`
+
+```
+export HeapMap[K, V].Clear(mut self)
+```
+
+Removes every entry and keeps the table, so the map takes Cap() new keys
+again with no growth. A map that still holds a linear key or value
+panics (code 11) rather than drop it: take the entries out, or end the
+map with FreeEach. O(capacity); allocates nothing and frees nothing.
 
 ### `HeapMap.Ensure`
 
@@ -2587,6 +2661,23 @@ When k is present the given k is released with a; a call is E0701 when K
 is linear and not Free. OutOfMemory as Set. Expected O(1); growth
 allocates from a.
 
+### `HeapMap.Reserve`
+
+```
+export HeapMap[K, V].Reserve(mut self, a: &Alloc, n: int): OutOfMemory!void
+```
+
+- Errors: OutOfMemory
+
+Makes room for n more new keys, as Map.Reserve: afterwards Cap() >=
+Len() + n, and the next n inserts of new keys ask a nothing. A Reserve
+that allocates checks that a is the map's allocator (code 12 otherwise)
+and frees the old table; one that has the room, or rehashes in place,
+does not look at a. Panics (code 2) when n < 0. OutOfMemory when a
+cannot give the table, or no int counts that many entries, and then the
+map is unchanged. O(1) when the room is there, else O(capacity) plus a
+hash of each entry.
+
 ### `HeapMap.Set`
 
 ```
@@ -2600,6 +2691,36 @@ value and the given k are released with a; a call is E0701 when K or V is
 linear and not Free. OutOfMemory when the table cannot grow for a new key,
 and then the caller still owns k and v. Expected O(1); growth is amortized
 O(1) and allocates from a.
+
+### `HeapMap.ShrinkToFit`
+
+```
+export HeapMap[K, V].ShrinkToFit(mut self, a: &Alloc)
+```
+
+Rehashes the map to the smallest capacity that holds its entries: an
+empty map frees its table (capacity 0); a smaller capacity moves every
+entry to a new table from a and frees the old one; at the fitted
+capacity, a rehash in place clears the slots removals left deleted. A
+call that allocates or frees checks that a is the map's allocator (code
+12 otherwise); one that does neither does not look at a. When a cannot
+give the table the map is unchanged. O(capacity) plus a hash of each
+entry when it rehashes.
+
+### `HeapMap.WithCapacity`
+
+```
+export HeapMap[K, V].WithCapacity(a: &Alloc, n: int): OutOfMemory!HeapMap[K, V]
+```
+
+- Flows: The result borrows from a.
+- Errors: OutOfMemory
+
+An empty map on a with room for n entries, so n inserts of new keys take
+no growth. It hashes as New's maps do. Panics (code 2) when n < 0.
+OutOfMemory when a cannot give the table, and then nothing is
+allocated. O(1); when n > 0 it allocates a table of the smallest
+power-of-two capacity from 8 whose seven eighths hold n.
 
 ### `HeapText`
 
@@ -2837,6 +2958,15 @@ leaves the old one to the arena. The arena frees the elements unconsumed,
 so a List holds no linear value: Push and Insert of one are E0701. A
 HeapList holds one.
 
+### `List.Cap`
+
+```
+export List[T].Cap(&self): int
+```
+
+The number of elements the buffer holds before a push must grow it.
+O(1).
+
 ### `List.Clear`
 
 ```
@@ -2943,6 +3073,22 @@ export List[T].Remove(mut self, i: int): T
 Removes and returns element i, keeping the order of the rest. Panics
 (code 2) unless 0 <= i < Len(). O(Len() - i); allocates nothing.
 
+### `List.Reserve`
+
+```
+export List[T].Reserve(mut self, n: int): OutOfMemory!void
+```
+
+- Errors: OutOfMemory
+
+Makes room for n more elements, so the next n pushes take no growth:
+afterwards Cap() >= Len() + n. When the room is missing the buffer grows
+as a push grows it, to the largest of 4, twice the capacity and Len() +
+n. Panics (code 2) when n < 0. OutOfMemory when the arena cannot grow
+the buffer, or no int counts that many elements, and then the list is
+unchanged. O(1) when the room is there, else a copy of Len() elements
+when the buffer moves; growth allocates from the arena.
+
 ### `List.Resize`
 
 ```
@@ -2962,6 +3108,17 @@ then the list is unchanged. O(n - Len()) for n above Len(), else O(1),
 plus a copy of Len() elements when the buffer grows; growth allocates
 from the arena.
 
+### `List.ShrinkToFit`
+
+```
+export List[T].ShrinkToFit(mut self)
+```
+
+Gives the spare capacity back to the arena, making Cap() == Len(), when
+the buffer is the arena's last block; otherwise the arena could not reuse
+the bytes, and the list keeps its buffer and capacity. O(1); allocates
+nothing.
+
 ### `List.Truncate`
 
 ```
@@ -2974,6 +3131,19 @@ allocates nothing. A list holds no linear element, since Push and Insert
 refuse one; were it to hold one, a Truncate that would drop it would
 panic (code 8), as Clear would.
 
+### `List.WithCapacity`
+
+```
+export List[T].WithCapacity(a: &Arena, n: int): OutOfMemory!List[T]
+```
+
+- Flows: The result borrows from a.
+- Errors: OutOfMemory
+
+An empty list in a with room for exactly n elements, so n pushes take no
+growth. Panics (code 2) when n < 0. OutOfMemory when the arena cannot
+give the buffer. O(1); allocates n elements' bytes from a when n > 0.
+
 ### `Map`
 
 ```
@@ -2982,9 +3152,31 @@ export view struct Map[K: Hash + Eq, V]
 
 A hash map in an arena, a Swiss table. When the table grows, the old one
 is left to the arena. Iteration order is unspecified; it depends only on
-the key type, the insertions and removals, and the HashKey if there is
-one. The arena frees the entries unconsumed, so the map holds no linear
+the key type, the insertions, removals and capacity calls (Reserve,
+ShrinkToFit, Clear), and the HashKey if there is one. The arena frees the entries unconsumed, so the map holds no linear
 key or value: every call that stores one is E0701. A HeapMap holds them.
+
+### `Map.Cap`
+
+```
+export Map[K, V].Cap(&self): int
+```
+
+The number of entries the table holds before an insert must grow it:
+seven eighths of its capacity. Slots that removals left deleted count
+against it until a Reserve, a ShrinkToFit or the next growth rehashes
+the table. O(1).
+
+### `Map.Clear`
+
+```
+export Map[K, V].Clear(mut self)
+```
+
+Removes every entry and keeps the table, so the map takes Cap() new keys
+again with no growth. A map holds no linear key or value, since every
+call that stores one is E0701; were it to hold one, Clear would panic
+(code 8) rather than drop it. O(capacity); allocates nothing.
 
 ### `Map.Ensure`
 
@@ -3113,6 +3305,23 @@ free the stored v unconsumed (the diagnostic names HeapMap). OutOfMemory
 as Set. Expected O(1); growth is amortized O(1) and allocates from the
 arena.
 
+### `Map.Reserve`
+
+```
+export Map[K, V].Reserve(mut self, n: int): OutOfMemory!void
+```
+
+- Errors: OutOfMemory
+
+Makes room for n more new keys, so the next n inserts take no growth and
+no rehash: afterwards Cap() >= Len() + n. When the room is missing it
+rehashes in place if removals left enough deleted slots, else it moves
+every entry to a table of the smallest power-of-two capacity whose seven
+eighths hold Len() + n; the old table is left to the arena. Panics (code
+2) when n < 0. OutOfMemory when the arena cannot give the table, or no
+int counts that many entries, and then the map is unchanged. O(1) when
+the room is there, else O(capacity) plus a hash of each entry.
+
 ### `Map.Set`
 
 ```
@@ -3126,6 +3335,35 @@ given k and the old value are dropped, so a call with a linear K or V is
 E0701. OutOfMemory when the table cannot grow for a new key, and then the
 caller still owns k and v. Expected O(1); growth is amortized O(1) and
 allocates from the arena.
+
+### `Map.ShrinkToFit`
+
+```
+export Map[K, V].ShrinkToFit(mut self)
+```
+
+Rehashes the map to the smallest capacity that holds its entries: an
+empty map drops its table (capacity 0); a smaller capacity takes a new
+table from the arena and leaves the old one to it, which shortens
+iteration and probes but costs arena memory; at the fitted capacity, a
+rehash in place clears the slots removals left deleted. When the arena
+cannot give the table the map is unchanged. O(capacity) plus a hash of
+each entry when it rehashes.
+
+### `Map.WithCapacity`
+
+```
+export Map[K, V].WithCapacity(a: &Arena, n: int): OutOfMemory!Map[K, V]
+```
+
+- Flows: The result borrows from a.
+- Errors: OutOfMemory
+
+An empty map in a with room for n entries, so n inserts of new keys take
+no growth. It hashes as New's maps do. Panics (code 2) when n < 0.
+OutOfMemory when the arena cannot give the table. O(1); when n > 0 it
+allocates a table of the smallest power-of-two capacity from 8 whose
+seven eighths hold n.
 
 ### `MapIter`
 
@@ -3145,9 +3383,9 @@ export MapIter[K, V].Next(mut self): ?(key: &K, value: &V) from self.map
 - Flows: The result borrows what self.map refers to; self is free after the call.
 
 The next entry, or none after the last; allocates nothing. A full walk is
-O(capacity): one 8-byte group read per 8 slots. A table never shrinks,
-since removal only marks slots, so one call on a map that removals left
-sparse may read up to capacity / 8 groups.
+O(capacity): one 8-byte group read per 8 slots. Removal only marks
+slots, and only ShrinkToFit makes the table smaller, so one call on a map
+that removals left sparse may read up to capacity / 8 groups.
 
 ### `MapIterMut`
 
@@ -3168,8 +3406,9 @@ export MapIterMut[K, V].Next(mut self): ?(key: &K, value: mut V) from self.map
 
 The next entry with a shared key and mutable value, or none after the
 last; allocates nothing. A full walk is O(capacity): one 8-byte group read
-per 8 slots. A table never shrinks, since removal only marks slots, so one
-call on a map that removals left sparse may read up to capacity / 8 groups.
+per 8 slots. Removal only marks slots, and only ShrinkToFit makes the
+table smaller, so one call on a map that removals left sparse may read up
+to capacity / 8 groups.
 
 ### `Method`
 
@@ -3773,6 +4012,25 @@ member stays and x is dropped, so a call with a linear T is E0701.
 OutOfMemory when the table cannot grow, and then the caller still owns x.
 Expected O(1); growth is amortized O(1) and allocates from the arena.
 
+### `Set.Cap`
+
+```
+export Set[T].Cap(&self): int
+```
+
+The number of members the table holds before an Add must grow it, as
+Map.Cap. O(1).
+
+### `Set.Clear`
+
+```
+export Set[T].Clear(mut self)
+```
+
+Removes every member and keeps the table. A set holds no linear member;
+were it to hold one, Clear would panic (code 8) rather than drop it.
+O(capacity); allocates nothing.
+
 ### `Set.Has`
 
 ```
@@ -3814,6 +4072,42 @@ export Set[T].Remove(mut self, x: &T): bool
 Removes x and returns whether it was a member. The stored member is
 dropped, so a call with a linear T is E0701. Expected O(1); the arena
 keeps the memory.
+
+### `Set.Reserve`
+
+```
+export Set[T].Reserve(mut self, n: int): OutOfMemory!void
+```
+
+- Errors: OutOfMemory
+
+Makes room for n more members, as Map.Reserve: afterwards Cap() >=
+Len() + n. Panics (code 2) when n < 0. OutOfMemory as Map.Reserve, and
+then the set is unchanged. O(1) when the room is there, else
+O(capacity) plus a hash of each member.
+
+### `Set.ShrinkToFit`
+
+```
+export Set[T].ShrinkToFit(mut self)
+```
+
+Rehashes the set to the smallest capacity that holds its members, as
+Map.ShrinkToFit. O(capacity) plus a hash of each member when it
+rehashes.
+
+### `Set.WithCapacity`
+
+```
+export Set[T].WithCapacity(a: &Arena, n: int): OutOfMemory!Set[T]
+```
+
+- Flows: The result borrows from a.
+- Errors: OutOfMemory
+
+An empty set in a with room for n members, as Map.WithCapacity. Panics
+(code 2) when n < 0. OutOfMemory when the arena cannot give the table.
+O(1); allocates the table from a when n > 0.
 
 ### `Slice`
 
@@ -4385,6 +4679,28 @@ and Remove and Free give that memory back. It remembers its allocator,
 and an allocation or free with another one panics (code 12). Linear: end
 it with Free, FreeEmpty or FreeEach.
 
+### `TextMap.Cap`
+
+```
+export TextMap[V].Cap(&self): int
+```
+
+The number of entries the table holds before an insert must grow it, as
+Map.Cap. O(1).
+
+### `TextMap.Clear`
+
+```
+export TextMap[V].Clear(mut self, a: &Alloc)
+```
+
+Removes every entry, giving each key copy back to a, and keeps the
+table. A map with entries checks that a is its allocator (code 12
+otherwise), and one that still holds a linear value panics (code 11)
+rather than drop it, before anything is freed: take the entries out, or
+end the map with FreeEach. An empty map does not look at a.
+O(capacity) plus the key copies' frees.
+
 ### `TextMap.Ensure`
 
 ```
@@ -4523,6 +4839,21 @@ Sets k's value to v and returns the old value, or none when k was absent.
 OutOfMemory as Set. Expected O(1 + k.Len()); a new key is copied, or kept
 in the table, as Set does.
 
+### `TextMap.Reserve`
+
+```
+export TextMap[V].Reserve(mut self, a: &Alloc, n: int): OutOfMemory!void
+```
+
+- Errors: OutOfMemory
+
+Makes room for n more new keys in the table, as HeapMap.Reserve; a new
+key of 16 bytes or more still has its copy allocated by Set. A Reserve
+that allocates checks that a is the map's allocator (code 12 otherwise);
+one that does not does not look at a. Panics (code 2) when n < 0.
+OutOfMemory as HeapMap.Reserve, and then the map is unchanged. O(1) when
+the room is there, else O(capacity) plus a hash of each key.
+
 ### `TextMap.Set`
 
 ```
@@ -4537,6 +4868,32 @@ new key or growing the table fails, and then the caller still owns v.
 Expected O(1 + k.Len()); a new key of 16 bytes or more is copied into
 k.Len() bytes from a, which the map owns, and a shorter one is kept in
 the table.
+
+### `TextMap.ShrinkToFit`
+
+```
+export TextMap[V].ShrinkToFit(mut self, a: &Alloc)
+```
+
+Rehashes the table to the smallest capacity that holds the entries, as
+HeapMap.ShrinkToFit; the key copies stay where they are. A call that
+allocates or frees checks that a is the map's allocator (code 12
+otherwise). When a cannot give the table the map is unchanged.
+O(capacity) plus a hash of each key when it rehashes.
+
+### `TextMap.WithCapacity`
+
+```
+export TextMap[V].WithCapacity(a: &Alloc, n: int): OutOfMemory!TextMap[V]
+```
+
+- Flows: The result borrows from a.
+- Errors: OutOfMemory
+
+An empty map on a with room for n entries, as HeapMap.WithCapacity; the
+copies of long keys are allocated as Set makes them. Panics (code 2)
+when n < 0. OutOfMemory when a cannot give the table, and then nothing
+is allocated. O(1); allocates the table from a when n > 0.
 
 ### `TextMapIter`
 
@@ -4556,9 +4913,9 @@ export TextMapIter[V].Next(mut self): ?(key: str, value: &V) from self.map
 - Flows: The result borrows what self.map refers to; self is free after the call.
 
 The next entry, or none after the last; allocates nothing. A full walk is
-O(capacity): one 8-byte group read per 8 slots. A table never shrinks,
-since removal only marks slots, so one call on a map that removals left
-sparse may read up to capacity / 8 groups.
+O(capacity): one 8-byte group read per 8 slots. Removal only marks
+slots, and only ShrinkToFit makes the table smaller, so one call on a map
+that removals left sparse may read up to capacity / 8 groups.
 
 ### `TextMapIterMut`
 
@@ -4579,8 +4936,9 @@ export TextMapIterMut[V].Next(mut self): ?(key: str, value: mut V) from self.map
 
 The next entry with key and mutable value, or none after the last;
 allocates nothing. A full walk is O(capacity): one 8-byte group read per
-8 slots. A table never shrinks, since removal only marks slots, so one call
-on a map that removals left sparse may read up to capacity / 8 groups.
+8 slots. Removal only marks slots, and only ShrinkToFit makes the table
+smaller, so one call on a map that removals left sparse may read up to
+capacity / 8 groups.
 
 ### `Type`
 
