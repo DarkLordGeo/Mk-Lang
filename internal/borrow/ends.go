@@ -4,8 +4,10 @@
 // What: endsDecl, endsProven, blockEndsWhole and tempBorrowsWhole.
 //
 // How: on every path from entry to a success exit the body must pass a call
-// that ends the whole p. Otherwise the function is a primitive: E1102 at the
-// signature in the flow phase, unless its module is unsafe-permitted.
+// that ends the whole p, and p must not be a var parameter, which an
+// assignment could make name another value before that call. Otherwise the
+// function is a primitive: E1102 at the signature in the flow phase, unless
+// its module is unsafe-permitted.
 
 package borrow
 
@@ -32,6 +34,11 @@ func (c *checker) endsDecl() {
 		if p == types.NoParam || int(p) > int(c.body.ParamCount) {
 			continue
 		}
+		if c.varParam(mir.LocalID(p)) {
+			c.errAt0(diag.E1102, sig.Span, "%s declares ends %s, a var parameter: an assignment to it may make the call that ends it end something else; only an unsafe-permitted module may define such a primitive",
+				c.symbol(sig.Name), c.paramName(p)).In(diag.PhaseFlow).Text("param", c.paramName(p)).Text("reason", "ends-var")
+			continue
+		}
 		if c.endsProven(mir.LocalID(p)) {
 			continue
 		}
@@ -40,9 +47,28 @@ func (c *checker) endsDecl() {
 	}
 }
 
+// varParam reports whether parameter p is declared var. An assignment to it
+// makes p name another value, so a call that ends p after one ends that
+// value, not the argument: a var parameter never proves ends.
+func (c *checker) varParam(p mir.LocalID) bool {
+	sig := c.env.Sig
+	if int(p) >= len(c.body.Locals) || c.body.Locals[p].Kind != mir.LocalParam {
+		return true
+	}
+	i := int(c.body.Locals[p].Param)
+	if sig == nil || i < 1 || i > len(sig.Params) {
+		return true
+	}
+	return sig.Params[i-1].Var
+}
+
 // endsProven is the greatest fixpoint of P(b) = b holds a call that ends the
-// whole p, or b is not a success return and every successor has P.
+// whole p, or b is not a success return and every successor has P. A var
+// parameter is never proven (varParam).
 func (c *checker) endsProven(p mir.LocalID) bool {
+	if c.varParam(p) {
+		return false
+	}
 	n := len(c.body.Blocks)
 	has := make([]bool, n)
 	for _, b := range c.rpo {
