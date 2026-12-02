@@ -171,6 +171,12 @@ func buildCOFF(mod *ObjModule) ([]byte, error) {
 			continue
 		}
 		al := max(ds.Align, 1)
+		if al > pageBytes {
+			// lld-link places a section at a multiple of the image's section
+			// alignment only, a page here; LLVM codegen gives such a datum a
+			// section of its own (bigStatic).
+			return nil, fmt.Errorf("over-page Windows static alignment: %s aligned %d", ds.Name, al)
+		}
 		if ds.Writable && ds.BSS {
 			if al > bssAlign {
 				bssAlign = al
