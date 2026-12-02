@@ -92,6 +92,16 @@ func checkAdded(t *testing.T, what, dir string, before []string, allowed ...stri
 // saveTemps are the files -save-temps writes for a source x.c.
 var saveTemps = []string{"x.i", "x.bc", "x.s"}
 
+// checkSaveTemps fails unless the package root dir holds saveTemps.
+func checkSaveTemps(t *testing.T, what, dir string) {
+	t.Helper()
+	for _, f := range saveTemps {
+		if _, err := os.Stat(filepath.Join(dir, f)); err != nil {
+			t.Errorf("%s: no %s in the package root: %v", what, f, err)
+		}
+	}
+}
+
 // TestCObj_CwdWritingFlagsSameBaseName: six sources named x.c, each
 // compiled with -save-temps, which writes x.i, x.bc and x.s in the working
 // directory. Built on eight workers, every round links each source's own
@@ -111,6 +121,7 @@ func TestCObj_CwdWritingFlagsSameBaseName(t *testing.T) {
 			t.Errorf("round %d printed %q, want %q", round, out, want)
 		}
 		checkAdded(t, "round "+strconv.Itoa(round), dir, before, saveTemps...)
+		checkSaveTemps(t, "round "+strconv.Itoa(round), dir)
 	}
 }
 
@@ -146,6 +157,7 @@ func TestCObj_CwdWritingFlagsDep(t *testing.T) {
 		}
 		checkAdded(t, "round "+strconv.Itoa(round)+" (app)", app, appBefore)
 		checkAdded(t, "round "+strconv.Itoa(round)+" (h)", h, hBefore, saveTemps...)
+		checkSaveTemps(t, "round "+strconv.Itoa(round)+" (h)", h)
 	}
 }
 
