@@ -397,6 +397,7 @@ func isBaseDigit(c byte, base int) bool {
 func floatForm(raw string) (digits, msg string) {
 	i := 0
 	var b strings.Builder
+	b.Grow(len(raw))
 	part := func() (int, string) {
 		n := 0
 		start := i

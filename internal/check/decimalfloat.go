@@ -8,7 +8,11 @@
 // What: parseDecimalFloat.
 //
 // How: the significant digits and a decimal exponent (saturated far past
-// any text length) are read once; a value at least 10^309 overflows and one
+// any text length) are read once. Only the first 800 significant digits are
+// kept: every f32 and f64 value and halfway point has at most 768, so the
+// digits past them are folded into one sticky 1 after the 800th, which keeps
+// the value on the same side of every halfway point and the work linear in
+// the text's length. A value at least 10^309 overflows and one
 // below 10^-326 is a signed zero at either width; a short text takes
 // Clinger's exact f64 path; every other is rounded from the exact rational
 // by math/big, whose Float32 and Float64 round to nearest, ties to even, once.
@@ -23,6 +27,10 @@ import (
 // decimalExpCap is where a written exponent stops growing: far past the
 // length of any text, so the scaled exponent stays exact in an int.
 const decimalExpCap = 1 << 48
+
+// decimalKeep is how many significant digits are kept; the rest only say
+// whether the value lies above the kept ones.
+const decimalKeep = 800
 
 // decimalPow10 holds the powers of ten an f64 represents exactly.
 var decimalPow10 = [...]float64{1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10,
@@ -40,10 +48,11 @@ func parseDecimalFloat(s string, bits int) (v float64, ok bool) {
 		neg = s[0] == '-'
 		s = s[1:]
 	}
-	// The value is sig * 10^exp: sig the digits without leading zeros.
-	var sig []byte
+	// The value is sig * 10^exp: sig the digits without leading zeros, at
+	// most decimalKeep of them; sticky is whether a dropped one is non-zero.
+	sig := make([]byte, 0, decimalKeep+1)
 	exp := 0
-	seen, point := false, false
+	seen, point, sticky := false, false, false
 	i := 0
 	for ; i < len(s); i++ {
 		c := s[i]
@@ -58,7 +67,12 @@ func parseDecimalFloat(s string, bits int) (v float64, ok bool) {
 		if point {
 			exp--
 		}
-		if c != '0' || len(sig) > 0 {
+		switch {
+		case len(sig) == decimalKeep:
+			// A dropped digit scales the kept ones by ten.
+			exp++
+			sticky = sticky || c != '0'
+		case c != '0' || len(sig) > 0:
 			sig = append(sig, c)
 		}
 	}
@@ -87,6 +101,12 @@ func parseDecimalFloat(s string, bits int) (v float64, ok bool) {
 	}
 	if i != len(s) {
 		return 0, false
+	}
+	if sticky {
+		// One unit in the 801st digit: above the kept digits, and below the
+		// halfway point or value that bounds them from above.
+		sig = append(sig, '1')
+		exp--
 	}
 	for len(sig) > 0 && sig[len(sig)-1] == '0' {
 		sig = sig[:len(sig)-1]
