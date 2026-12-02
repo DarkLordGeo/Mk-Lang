@@ -1,5 +1,0 @@
-# Known divergences of TestOracle_Quick, read by the test (oracle4_known.go).
-# One per line: <target> <gen version> <0xprogram seed> <0xk> <presentation>,
-# sorted by target, program seed and k. An entry is tolerated while the quick
-# set still shows it and fails the test once it no longer does: remove the
-# entry with the fix.

@@ -1,19 +1,17 @@
 // Why: a miscompile shows as a program whose result differs between the
-// compile-time evaluator, an LLVM dev build, an LLVM release build and a
-// --backend=native dev build. The oracle runs generated programs all four
-// ways and compares (oracle4_compare.go).
+// compile-time evaluator, a dev build and a release build. The oracle runs
+// generated programs all three ways and compares.
 //
 // What: OracleBatch (many programs as one package), OracleNative and
-// OracleBisect (the compiled half), OracleEval and OracleEvalSeam (the
-// evaluator half, with OracleEvalRefused for a program the evaluator cannot
-// run), OracleMinimise and MiscompileOf. The quick set is TestOracle_Quick.
+// OracleBisect (the native half), OracleEval and OracleEvalSeam (the
+// evaluator half), CompareOracle, DiffOwner, OracleMinimise and MiscompileOf.
+// The quick set is TestOracle_Quick.
 //
 // How: up to OracleBatchMax programs are built as one package whose Main
-// calls each program's Run on its seeds and prints one line per call; each
-// compiled side builds it with its own Runner (OracleSideRunner). The
+// calls each program's Run on its seeds and prints one line per call. The
 // evaluator half appends one const per seed that asserts equality. A trap
-// bisects the batch; a difference is minimised on the side out of line and
-// recorded with the area that owns it.
+// bisects the batch; a difference is minimised and recorded with the side
+// that owns it.
 
 package corpus
 
@@ -240,7 +238,7 @@ func OracleBisect(r *Runner, name string, progs []SoundProgram, seeds [][]uint64
 			break
 		}
 		builds++
-		sub := oracleSubName(name, oracleSideOf(r, profile), target, builds)
+		sub := fmt.Sprintf("%s-%s-%s-%d", name, profile, target, builds)
 		exit, err := oracleSubBatch(r, sub, progs, seeds, calls, run, target, profile)
 		if err != nil {
 			return builds, err
@@ -258,13 +256,6 @@ first:
 		}
 	}
 	return builds, nil
-}
-
-// oracleSubName is the directory of a bisection's n-th batch of side's
-// execution of the batch name: every side's own, since the compiled sides
-// bisect side by side under one root.
-func oracleSubName(name string, side OracleSide, target string, n int) string {
-	return fmt.Sprintf("%s-%s-%s-%d", name, side, target, n)
 }
 
 // oracleSubBatch writes the calls of a bisection as the batch package sub
@@ -306,6 +297,27 @@ func oracleSubBatch(r *Runner, sub string, progs []SoundProgram, seeds [][]uint6
 		}
 	}
 	return nr.Exit, nil
+}
+
+// OracleCompared counts what a batch's comparison judged: the calls whose
+// dev and release executions both ran (Ran), and the programs every call of
+// which did (the record counts only programs whose three values
+// were compared).
+func OracleCompared(seeds [][]uint64, dev, rel *NativeRun) (programs, calls int) {
+	for i := range seeds {
+		all := true
+		for j := range seeds[i] {
+			if dev.Ran(i, j) && rel.Ran(i, j) {
+				calls++
+			} else {
+				all = false
+			}
+		}
+		if all {
+			programs++
+		}
+	}
+	return programs, calls
 }
 
 // OracleNative builds the batch at root/name (written there by the caller)
@@ -475,12 +487,6 @@ func OracleEval(check UnitChecker, unit string, p SoundProgram, ks []uint64, wan
 // a full program's io or a is the soundness host's alone.
 // An oracle program is accepted, trap-free and fuel-free by construction, so
 // a rejection, a violation, a Skipped run or an evaluator error is an error.
-// A tagged run that refuses a fact of the run (oracleRunFact: a bodiless
-// extern such as runtime.Cycles, an asm block) is the one exception: the
-// evaluator cannot run p, and the error is an *OracleEvalRefused, on which an
-// oracle that lists p as a program the evaluator may refuse compares its
-// compiled sides alone. Any other refusal (pointer-bytes, raw-access,
-// global, io, ...) is an error like the rest.
 func OracleEvalSeam(s *driver.CorpusSession, unit string, p SoundProgram, ks []uint64) ([]int64, error) {
 	out := s.CheckUnit(driver.UnitInput{Name: unit, Files: []driver.UnitFile{{Path: "sound.mk", Text: p.Text}}})
 	if class, codes := classifySound(out.Report); class != "accepted" {
@@ -492,8 +498,6 @@ func OracleEvalSeam(s *driver.CorpusSession, unit string, p SoundProgram, ks []u
 		switch {
 		case len(tr.Violations) > 0:
 			return nil, fmt.Errorf("evaluator half: program %#x k %#x: tagged run: %s (a soundness finding)", p.Seed, k, tr.Violations[0].Text)
-		case tr.Skipped == "" && tr.ErrKind == "refused" && oracleRunFact(tr.ErrText):
-			return nil, &OracleEvalRefused{Seed: p.Seed, K: k, What: tr.ErrText}
 		case tr.Skipped != "" || tr.ErrKind != "":
 			return nil, fmt.Errorf("evaluator half: program %#x k %#x: tagged run skipped %q, err %s %s", p.Seed, k, tr.Skipped, tr.ErrKind, tr.ErrText)
 		}
@@ -508,30 +512,6 @@ func OracleEvalSeam(s *driver.CorpusSession, unit string, p SoundProgram, ks []u
 	return vals, nil
 }
 
-// OracleEvalRefused is OracleEvalSeam's error for a program the evaluator
-// cannot run: its tagged run on seed K refused What.
-type OracleEvalRefused struct {
-	Seed, K uint64
-	What    string // the refusal and its message, "extern: runtime.Cycles is a fact of the run"
-}
-
-func (e *OracleEvalRefused) Error() string {
-	return fmt.Sprintf("evaluator half: program %#x k %#x: the evaluator cannot run it: refused %s", e.Seed, e.K, e.What)
-}
-
-// oracleRunFacts are the refusals that are facts of the run, spelled as
-// types.Refusal's String: a call of a bodiless extern and an asm statement.
-// The evaluator never performs them, whatever it is given; every other
-// refusal is of something a correct evaluator runs in an oracle program.
-var oracleRunFacts = []string{"extern", "asm"}
-
-// oracleRunFact reports whether what, a refused run's ErrText ("extern:
-// runtime.Cycles is a fact of the run"), refuses one of oracleRunFacts.
-func oracleRunFact(what string) bool {
-	kind, _, _ := strings.Cut(what, ":")
-	return slices.Contains(oracleRunFacts, kind)
-}
-
 // oraclePlain reports whether the evaluator half also runs p in the plain
 // mode (for oracle programs a plain run is made as well): an
 // oracle or core program, or one whose entry takes only k, since the plain
@@ -541,4 +521,133 @@ func oraclePlain(p SoundProgram) bool {
 		return true
 	}
 	return !slices.ContainsFunc(p.Params, func(k string) bool { return k == "io" || k == "arena" })
+}
+
+// OracleDiff is one difference between the three executions.
+type OracleDiff struct {
+	Program, SeedIndex int
+	Seed, K            uint64
+	Eval, Dev, Release int64
+	Trapped            string // "dev", "release" or "" when every execution returned
+	Presentation       string // "release differs; eval = dev", ...
+	Owner              string // the area that owns it, by presentation
+}
+
+// DiffOwner names how a difference presents and who owns it (the code
+// generator or the soundness checker), from which executions agree.
+func DiffOwner(evalDev, evalRel, devRel bool) (presentation, owner string) {
+	switch {
+	case evalDev && !evalRel:
+		return "release differs; eval = dev", "codegen"
+	case evalRel && !evalDev:
+		return "dev differs; eval = release", "codegen"
+	case devRel && !evalDev:
+		return "eval differs; dev = release", "borrow"
+	case !evalDev && !evalRel && !devRel:
+		return "all three differ", "codegen"
+	}
+	return "", ""
+}
+
+// OracleMinimise minimises difference d of program p: keep(t) is "t
+// is accepted, and on seed d.K the differing execution still differs from
+// the evaluator". Candidates are built in batches of 32, one build of the
+// differing profile per batch, within 300 candidates or 20 minutes. root is
+// a scratch directory; r builds under it.
+func OracleMinimise(check UnitChecker, r *Runner, root, label string, p SoundProgram, d OracleDiff, target string) (string, MinStats) {
+	prof := "dev"
+	if d.Presentation == "release differs; eval = dev" {
+		prof = "release"
+	}
+	n := 0
+	keep := func(cands []string) []bool {
+		ok := make([]bool, len(cands))
+		var progs []SoundProgram
+		var idx []int
+		for i, c := range cands {
+			n++
+			out := check(fmt.Sprintf("oracle/%s/min/%d", label, n), c)
+			if cl, _ := classifySound(out.Report); cl == "accepted" {
+				q := p
+				q.Text = c
+				progs = append(progs, q)
+				idx = append(idx, i)
+			}
+		}
+		if len(progs) == 0 {
+			return ok
+		}
+		seeds := make([][]uint64, len(progs))
+		nseeds := make([]int, len(progs))
+		for i := range progs {
+			seeds[i], nseeds[i] = []uint64{d.K}, 1
+		}
+		name := fmt.Sprintf("min%d", n)
+		if writeUnitFiles(filepath.Join(root, name), OracleBatch(progs, seeds)) != nil {
+			return ok
+		}
+		nat, err := OracleNative(r, name, nseeds, target, prof)
+		if err != nil {
+			return ok
+		}
+		for j, q := range progs {
+			got := nat.Vals[j][0]
+			trapped := nat.TrappedAt(j, 0)
+			if !nat.Got[j][0] && !trapped {
+				continue
+			}
+			_, same, err := OracleEval(check, fmt.Sprintf("oracle/%s/min/%d/e%d", label, n, j), q, seeds[j], []int64{got})
+			if err == nil && (!same[0] || trapped) {
+				ok[idx[j]] = true
+			}
+		}
+		return ok
+	}
+	return MinimiseBatch(p.Text, keep, 32, MinBudget{Candidates: 300, Time: 20 * time.Minute})
+}
+
+// MiscompileOf is the record of difference d, its text minimised.
+func MiscompileOf(d OracleDiff, p SoundProgram, target, label, text string, st MinStats) *MiscompileRecord {
+	return &MiscompileRecord{
+		Oracle: d.Presentation, Owner: d.Owner, Target: target,
+		Seeds:     fmt.Sprintf("k %#016x eval %#016x dev %#016x release %#016x", d.K, uint64(d.Eval), uint64(d.Dev), uint64(d.Release)),
+		Gen:       fmt.Sprintf("%d %s seed %#016x", GenVersion, p.Profile, p.Seed),
+		Found:     fmt.Sprintf("%s, run %s, build %x", time.Now().Format("2006-01-02"), label, driver.BuildID()),
+		Minimised: fmt.Sprintf("%d lines to %d, %d candidates", st.FromLines, st.ToLines, st.Candidates),
+		Text:      text,
+	}
+}
+
+// CompareOracle compares the three executions of a batch and returns every
+// difference, in program then seed order.
+func CompareOracle(progs []SoundProgram, seeds [][]uint64, eval [][]int64, dev, rel *NativeRun) []OracleDiff {
+	var out []OracleDiff
+	for i := range progs {
+		for j := range seeds[i] {
+			d := OracleDiff{Program: i, SeedIndex: j, Seed: progs[i].Seed, K: seeds[i][j], Eval: eval[i][j]}
+			dOK, rOK := dev.Got[i][j], rel.Got[i][j]
+			d.Dev, d.Release = dev.Vals[i][j], rel.Vals[i][j]
+			dTrap, rTrap := dev.TrappedAt(i, j), rel.TrappedAt(i, j)
+			if !dev.Ran(i, j) || !rel.Ran(i, j) {
+				continue // after a trap no bisection reached: not run
+			}
+			switch {
+			case dTrap && rTrap:
+				d.Trapped = "dev, release"
+			case dTrap:
+				d.Trapped = "dev"
+			case rTrap:
+				d.Trapped = "release"
+			}
+			ed := dOK && d.Eval == d.Dev
+			er := rOK && d.Eval == d.Release
+			dr := dOK == rOK && d.Dev == d.Release
+			if ed && er {
+				continue
+			}
+			d.Presentation, d.Owner = DiffOwner(ed, er, dr)
+			out = append(out, d)
+		}
+	}
+	return out
 }
