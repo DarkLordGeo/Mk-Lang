@@ -12,6 +12,9 @@
 // the control), builds it cold, builds
 // it warm (a fast-path hit with the same bytes), edits it keeping the
 // encoding (a miss), and builds it warm again (a hit with the new bytes).
+// The back-dated cases build as mk build does with every mtime an hour old,
+// so after the edit the untouched files reach the snapshot through their
+// stat hints and must still let the warm build hit.
 
 package driver
 
@@ -21,6 +24,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"mk/internal/types"
 )
@@ -54,6 +58,11 @@ func TestFastBuild_CRLFAndBOMSourcesHit(t *testing.T) {
 		sameExe bool // the edit does not change the executable
 		profile types.Profile
 		backend BackendMode
+		// backdate sets every file's mtime an hour back before the first
+		// build and builds with the front end released, as mk build does:
+		// after the edit the untouched files are stat-manifest hits whose
+		// stat hints give the snapshot their hashes without a read.
+		backdate bool
 	}
 	pkgCase := func(name string, enc map[string][2]bool, edit, old, new string, sameExe bool) tc {
 		return tc{name: name, files: incPkg("x + 1"), enc: enc, edit: edit, old: old, new: new, sameExe: sameExe}
@@ -77,6 +86,15 @@ func TestFastBuild_CRLFAndBOMSourcesHit(t *testing.T) {
 		{name: "file/bom", files: map[string]string{"main.mk": mainMk}, enc: map[string][2]bool{"main.mk": {false, true}},
 			root: "main.mk", edit: "main.mk", old: "return 3", new: "return 4"},
 	}
+	for _, b := range []tc{
+		pkgCase("backdated/lf", nil, "lib/lib.mk", "x + 1", "x + 2", false),
+		pkgCase("backdated/all_crlf_bom_edit_lib", all, "lib/lib.mk", "x + 1", "x + 2", false),
+		pkgCase("backdated/all_crlf_bom_edit_app", all, "app/app.mk", "lib.G(1)", "lib.G(2)", false),
+		pkgCase("backdated/manifest_crlf_edit_lib", map[string][2]bool{"pkg.mk": {true, false}}, "lib/lib.mk", "x + 1", "x + 2", false),
+	} {
+		b.backdate = true
+		cases = append(cases, b)
+	}
 	for _, v := range []struct {
 		name    string
 		profile types.Profile
@@ -99,13 +117,21 @@ func TestFastBuild_CRLFAndBOMSourcesHit(t *testing.T) {
 				files[p] = encodeSource(text, e[0], e[1])
 			}
 			dir := writeTree(t, files)
+			if c.backdate {
+				old := time.Now().Add(-time.Hour)
+				for p := range files {
+					if err := os.Chtimes(filepath.Join(dir, filepath.FromSlash(p)), old, old); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
 			root := dir
 			if c.root != "" {
 				root = filepath.Join(dir, c.root)
 			}
 			out := filepath.Join(t.TempDir(), "app"+exeSuffix(HostTarget()))
 			cfg := Config{Root: root, Target: HostTarget(), Tools: tools, CacheDir: cacheDir, Timings: &bytes.Buffer{},
-				Profile: c.profile, Backend: c.backend}
+				Profile: c.profile, Backend: c.backend, ReleaseFront: c.backdate, LazyStd: c.backdate}
 			build := func() (bool, []byte) {
 				t.Helper()
 				s, err := NewSession(cfg)
