@@ -93,7 +93,7 @@ ErrGuard(x: int): int {
     r := mut v
     res := match r {
         err(_) if ToOk(r) { 100 }
-        ok(n) { *n }
+        ok(n) { 1000 + *n }
         err(Bad(code)) { *code }
     }
     post := v else { -1 }
