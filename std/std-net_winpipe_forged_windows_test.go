@@ -9,7 +9,8 @@
 // How: builds one Mk program with mk.exe from the repository root; its
 // "serve" mode owns a shared-memory section (the victim), prints its handle
 // number, accepts one client and reports what RecvHandles returned and
-// whether the victim is still open; the other modes dial and forge or send.
+// whether the victim is still open; the other modes dial and forge or send,
+// and "serve-late" accepts only once its input ends.
 
 package std
 
@@ -210,8 +211,39 @@ SendOne(sys: &System, name: str, push: bool): WriteError!int {
     return 0
 }
 
+// ServeLate listens on name, prints READY 0, reads its input to the end
+// (a client may connect meanwhile) and only then accepts one client,
+// reporting what Accept returned.
+ServeLate(sys: &System, name: str): WriteError|OutOfMemory!int {
+    io := sys.io
+    var out := sys.Stdout()
+    var srv := net.ListenWinPipe(io, name) else {
+        try Print(mut out, "listen-err\n")
+        try out.Flush()
+        return 1
+    }
+    defer srv.Close()
+    try Print(mut out, "READY 0\n")
+    try out.Flush()
+    var inp := sys.Stdin()
+    var b: [64]u8 = [0; 64]
+    _ = inp.ReadAll(mut b[..]) else { 0 }
+    var conn := srv.Accept(io) else e {
+        try Print(mut out, "ACCEPT-ERR {e}\n", (e: e))
+        try out.Flush()
+        return 0
+    }
+    defer conn.Close()
+    try Print(mut out, "ACCEPT pid={p}\n", (p: conn.PeerPid()))
+    try out.Flush()
+    return 0
+}
+
 export Main(sys: &System): WriteError|OutOfMemory!int {
     mode := sys.args[1]
+    if mode == "serve-late" {
+        return try ServeLate(sys, sys.args[2])
+    }
     if mode == "serve" {
         return try Serve(sys, sys.args[2], false)
     }
