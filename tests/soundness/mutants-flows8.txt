@@ -437,8 +437,8 @@ mutant M-FBP-field-place
 rule R11
 class R
 file internal/borrow/fieldbehind.go
-anchor \tif k, _, _ := fieldKey(pi); k != keyPayload && (k != keyWhole || len(pi.steps) != 0) {\n\t\treturn whole\n\t}\n\treturn c.sets.meet(whole, c.sets.add(fs[f], uint32(l)))\n
-replace \t_ = pi\n\treturn fs[f]\n
+anchor \tif k, _, _ := fieldKey(pi); k != keyPayload && (k != keyWhole || len(pi.steps) != 0) {\n\t\treturn whole\n\t}\n\tif pi.typ() != base {\n\t\treturn whole\n\t}\n\treturn c.sets.meet(whole, c.sets.add(fs[f], uint32(l)))\n
+replace \t_ = pi\n\t_ = base\n\treturn fs[f]\n
 note a loan of one field of a split local is read as a loan of the whole root, and the field set is taken without meeting behindKeep's: the path indexes the root's own field vector, and Get(&o.inner) returns o.a's set
 witness fieldbehind-split-field.mk fieldbehind-split-generic.mk
 end
@@ -457,8 +457,8 @@ mutant M-FBP-depth-hop
 rule R11
 class R
 file internal/borrow/fieldbehind.go
-anchor \t\tout = c.sets.unite(out, c.loanBehindPath(st, loanID(l), whole, path))\n
-replace \t\tn := c.loanBehindPath(st, loanID(l), whole, path[:1])\n\t\tif len(path) > 1 && n != emptySet {\n\t\t\tif d := c.fieldBehindPath(st, n, path[1:], alloc); d != emptySet {\n\t\t\t\tn = d\n\t\t\t}\n\t\t}\n\t\tout = c.sets.unite(out, n)\n
+anchor \t\tout = c.sets.unite(out, c.loanBehindPath(st, loanID(l), whole, path, base))\n
+replace \t\tn := c.loanBehindPath(st, loanID(l), whole, path[:1], base)\n\t\tif len(path) > 1 && n != emptySet {\n\t\t\tif d := c.fieldBehindPath(st, n, path[1:], alloc, base); d != emptySet {\n\t\t\t\tn = d\n\t\t\t}\n\t\t}\n\t\tout = c.sets.unite(out, n)\n
 note a path's later steps step behind the loans the first field holds instead of staying in the inline sub-struct: h.w.r reads what y holds, not the loan on y
 witness fieldbehind-split-depth.mk
 end
@@ -471,4 +471,24 @@ anchor \tif ri.allocator {\n
 replace \tif ri.kind == rkStatic {\n\t\treturn c.held(st, t)\n\t}\n\tif ri.allocator {\n
 note behind a global's loan only what the global holds is read, without its keep: a local stored through GetM(b) reaches GB's Mutex
 witness fieldbehind-global-keep.mk
+end
+
+mutant M-FBP-split-base
+rule R11
+class R
+file internal/borrow/fieldbehind.go
+anchor \tif pi.typ() != base {\n
+replace \tif false && pi.typ() != base {\n
+note a loan of the whole split local is read at the path's level although the argument points inside it (&ro.inner, a result held from Sub(&o)): Get's B(1, [0]) names o.a, not o.inner.r
+witness fieldbehind-subplace-local.mk fieldbehind-subplace-store.mk
+end
+
+mutant M-FBP-param-base
+rule R11
+class R
+file internal/borrow/fieldbehind.go
+anchor \t\tif c.paramReferent(ri.param) != base {\n
+replace \t\tif false && c.paramReferent(ri.param) != base {\n
+note the loan of a reference parameter's referent is re-tagged with the path although the argument points into a sub-struct (&o.inner, self.inner): Mid's result becomes B(1, [0]), o.a, and leaves out what o.inner holds
+witness fieldbehind-subplace-param.mk fieldbehind-subplace-abstract.mk
 end
