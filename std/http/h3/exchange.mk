@@ -7,14 +7,16 @@
 // Id, Cancel, Reset, StopReading, and Release.
 //
 // How: Exchange borrows &Session and serializes its per-stream state behind a
-// Mutex without holding Session's state lock across Mux I/O; small headers and
-// DATA frame headers encode on the stack, and DATA payloads read and write
-// directly into the caller's slices without intermediate copies.
+// Mutex without holding Session's state lock across Mux I/O; an atomic word
+// records which halves are finished or given up, so Cancel, Reset and
+// StopReading never wait on that Mutex while another task reads. Small
+// headers and DATA frame headers encode on the stack, and DATA payloads read
+// and write directly into the caller's slices without intermediate copies.
 
 import std.core
 import hf = std.http.fields
 import std.net
-import std.rt
+import std.raw
 
 // Request-stream receive states.
 const RxWantHead = 0
@@ -25,10 +27,15 @@ const RxDone = 3
 // Flow-control credit window kept ahead on server-accepted bidi streams.
 const ServerRxWindow: i64 = 16384
 
+// Bits of Exchange.ends: the send or the receive half is finished or given up.
+const EndTx: u32 = 1
+const EndRx: u32 = 2
+
 // ExState holds one Exchange's framing and buffer state.
 struct ExState {
     rx_state: int
     saw_interim: bool
+    interim: int
     tx_final: bool
     tx_fin: bool
     rx_fin_seen: bool
@@ -53,6 +60,9 @@ export linear view struct Exchange {
     stream: net.MuxStream
     req_was_head: bool
     st: Mutex[ExState]
+    // EndTx and EndRx of the halves finished or given up; set without st, so
+    // a task gives the stream up while another holds st in a read.
+    ends: raw.Atomic[u32]
 }
 
 // NewExchange wraps a bidirectional MuxStream in an Exchange.
@@ -60,6 +70,7 @@ NewExchange(s: &Session, stream: net.MuxStream, tx_fin: bool, req_was_head: bool
     ex := ExState(
         rx_state: RxWantHead,
         saw_interim: false,
+        interim: 0,
         tx_final: false,
         tx_fin: tx_fin,
         rx_fin_seen: false,
@@ -81,22 +92,38 @@ NewExchange(s: &Session, stream: net.MuxStream, tx_fin: bool, req_was_head: bool
         stream: stream,
         req_was_head: req_was_head,
         st: Mutex[ExState].New(ex),
+        ends: raw.Atomic[u32].New(if tx_fin { EndTx } else { 0 }),
     )
 }
 
-// FailStream aborts open halves of the stream with code and returns Violation.
-Exchange.FailStream(&self, code: u64): Violation {
-    var g := self.st.Lock(core.IoMasked(rt.NativeIo())).Must()
-    es := mut *g.Mut()
-    if !es.tx_fin {
-        self.sess.m.Reset(&self.stream, code)
+// FoldEnds marks in es the halves given up from another task. Called with st
+// held, before es.tx_fin or es.rx_fin_seen is read.
+Exchange.FoldEnds(&self, es: mut ExState) {
+    ends := self.ends.LoadOrd(4)
+    if ends & EndTx != 0 {
         es.tx_fin = true
     }
-    if !es.rx_fin_seen {
-        self.sess.m.Stop(&self.stream, code)
+    if ends & EndRx != 0 {
         es.rx_fin_seen = true
     }
-    g.Unlock()
+}
+
+// EndSend records that the send half finished or was reset.
+Exchange.EndSend(&self, es: mut ExState) {
+    es.tx_fin = true
+    _ = self.ends.OrOrd(EndTx, 4)
+}
+
+// FailStream aborts open halves of the stream with code and returns
+// Violation. It takes no lock a reading task holds, so it never waits.
+Exchange.FailStream(&self, code: u64): Violation {
+    old := self.ends.OrOrd(EndTx | EndRx, 4)
+    if old & EndTx == 0 {
+        self.sess.m.Reset(&self.stream, code)
+    }
+    if old & EndRx == 0 {
+        self.sess.m.Stop(&self.stream, code)
+    }
     self.sess.CancelQpackStream(self.stream.Id())
     return Violation(code: code, stream: self.stream.Id())
 }
@@ -123,6 +150,7 @@ Exchange.ReadStreamFields(&self, io: Io, rx_fin: mut bool, rx_total: mut i64, rx
     }
     if n == 0 {
         *rx_fin = true
+        _ = self.ends.OrOrd(EndRx, 4)
     } else {
         *rx_total += i64(n)
         self.MaybeCreditFields(*rx_fin, *rx_total, rx_credited)
@@ -248,6 +276,7 @@ Exchange.NextFrame(&self, io: Io, es: mut ExState): Error!?FrameHeader {
             fail self.sess.RecordFatal(io, H3IdError)
         }
         if fh.kind != FrameData && fh.kind != FrameHeaders {
+            try self.sess.ChargeFrame(io)
             es.skip_rem = fh.length
             continue
         }
@@ -380,6 +409,7 @@ WriteHeadersFrame(s: &Session, io: Io, stream: &net.MuxStream, frame_bytes: []u8
 export Exchange.Open[F: hf.Field](s: &Session, io: Io, pseudo: &hf.Pseudo, headers: []F, end: bool): Error!Exchange from s {
     try s.Poll(io)
     try s.CheckFatal(io)
+    try s.FlushOwedQpack(io)
 
     m_bytes := pseudo.method.AsBytes()
     sc_bytes := pseudo.scheme.AsBytes()
@@ -487,6 +517,7 @@ export Exchange.Open[F: hf.Field](s: &Session, io: Io, pseudo: &hf.Pseudo, heade
 export Exchange.Accept(s: &Session, io: Io): Error!Exchange from s {
     for {
         try s.Poll(io)
+        try s.FlushOwedQpack(io)
         var g := s.state_mu.Lock(io.NoCancel()).Must()
         st := mut *g.Mut()
         if fe := st.fatal_err {
@@ -545,6 +576,10 @@ Exchange.HeadInner(&self, a: &Arena, io: Io, es: mut ExState): Error!(ok: bool, 
         }
         if res.status >= 100 && res.status < 200 {
             es.saw_interim = true
+            es.interim += 1
+            if es.interim > MaxInterim {
+                return (ok: false, status: 0, headers: List[hf.FieldView].New(a).Done()[..], content_length: none, too_large: false, stream_code: H3ExcessiveLoad)
+            }
             block.Reset()
             continue
         }
@@ -567,13 +602,15 @@ Exchange.HeadInner(&self, a: &Arena, io: Io, es: mut ExState): Error!(ok: bool, 
 }
 
 /// Reads and validates the HTTP/3 response head on a client Exchange,
-/// consuming any 1xx interim responses and returning the final status, regular
-/// header views in a, and Content-Length (RFC 9114 4.1, 4.3.2). Errors:
-/// TooLarge, Violation, StreamReset, or net.Error. O(headers); allocates
-/// returned strings and FieldViews on a.
+/// consuming up to MaxInterim 1xx interim responses (one more is a stream
+/// H3_EXCESSIVE_LOAD) and returning the final status, regular header views
+/// in a, and Content-Length (RFC 9114 4.1, 4.3.2). Errors: TooLarge,
+/// Violation, StreamReset, or net.Error. O(headers); allocates returned
+/// strings and FieldViews on a.
 export Exchange.Head(&self, a: &Arena, io: Io): Error!(status: int, headers: []hf.FieldView, content_length: ?i64) from a {
     try self.sess.PollStreams(io, !self.sess.is_server)
     var g := try self.st.Lock(io)
+    self.FoldEnds(mut *g.Mut())
     r := self.HeadInner(a, io, mut *g.Mut()) else e {
         g.Unlock()
         fail e
@@ -647,6 +684,7 @@ Exchange.RequestHeadInner(&self, io: Io, es: mut ExState, block: mut hf.FieldBlo
 export Exchange.RequestHead(&self, io: Io, block: mut hf.FieldBlock): Error!void {
     try self.sess.PollStreams(io, !self.sess.is_server)
     var g := try self.st.Lock(io)
+    self.FoldEnds(mut *g.Mut())
     r := self.RequestHeadInner(io, mut *g.Mut(), block) else e {
         g.Unlock()
         fail e
@@ -748,6 +786,9 @@ Exchange.ReadInner(&self, io: Io, es: mut ExState, buf: mut []u8): Error!(n: int
         }
 
         if fh.kind == FrameData {
+            if fh.length == 0 {
+                try self.sess.ChargeFrame(io)
+            }
             if !es.body_exempt {
                 if cl := es.expected_cl {
                     if fh.length > Cast[u64](cl - es.body_read) {
@@ -777,6 +818,7 @@ Exchange.ReadInner(&self, io: Io, es: mut ExState, buf: mut []u8): Error!(n: int
 /// for DATA.
 export Exchange.Read(&self, io: Io, buf: mut []u8): Error!int {
     var g := try self.st.Lock(io)
+    self.FoldEnds(mut *g.Mut())
     r := self.ReadInner(io, mut *g.Mut(), buf) else e {
         g.Unlock()
         fail e
@@ -797,6 +839,7 @@ export Exchange.Respond[F: hf.Field](&self, io: Io, status: int, headers: []F, e
         fail Violation(code: H3InternalError, stream: self.stream.Id())
     }
     var g := try self.st.Lock(io)
+    self.FoldEnds(mut *g.Mut())
     defer g.Unlock()
     es := mut *g.Mut()
     if es.tx_final || es.tx_fin {
@@ -851,7 +894,9 @@ export Exchange.Respond[F: hf.Field](&self, io: Io, status: int, headers: []F, e
 
     if is_final {
         es.tx_final = true
-        es.tx_fin = fin
+        if fin {
+            self.EndSend(es)
+        }
     }
 }
 
@@ -861,6 +906,7 @@ export Exchange.Respond[F: hf.Field](&self, io: Io, status: int, headers: []F, e
 /// StreamReset, or net.Error. O(data.Len()) besides wait; allocates nothing.
 export Exchange.Write(&self, io: Io, data: []u8, end: bool): Error!void {
     var g := try self.st.Lock(io)
+    self.FoldEnds(mut *g.Mut())
     defer g.Unlock()
     es := mut *g.Mut()
     if es.tx_fin || (self.sess.is_server && !es.tx_final) {
@@ -874,7 +920,7 @@ export Exchange.Write(&self, io: Io, data: []u8, end: bool): Error!void {
                 net.StreamReset(code) {
                     nc := NormError(code)
                     self.sess.m.Reset(&self.stream, nc)
-                    es.tx_fin = true
+                    self.EndSend(es)
                     fail net.StreamReset(code: nc)
                 }
                 _ { fail NormMuxErr(e) }
@@ -885,13 +931,15 @@ export Exchange.Write(&self, io: Io, data: []u8, end: bool): Error!void {
                 net.StreamReset(code) {
                     nc := NormError(code)
                     self.sess.m.Reset(&self.stream, nc)
-                    es.tx_fin = true
+                    self.EndSend(es)
                     fail net.StreamReset(code: nc)
                 }
                 _ { fail NormMuxErr(e) }
             }
         }
-        es.tx_fin = end
+        if end {
+            self.EndSend(es)
+        }
         return
     }
     if end {
@@ -900,13 +948,13 @@ export Exchange.Write(&self, io: Io, data: []u8, end: bool): Error!void {
                 net.StreamReset(code) {
                     nc := NormError(code)
                     self.sess.m.Reset(&self.stream, nc)
-                    es.tx_fin = true
+                    self.EndSend(es)
                     fail net.StreamReset(code: nc)
                 }
                 _ { fail NormMuxErr(e) }
             }
         }
-        es.tx_fin = true
+        self.EndSend(es)
     }
 }
 
@@ -916,38 +964,37 @@ export Exchange.Id(&self): i64 {
 }
 
 /// Cancels the exchange by resetting open send and receive halves with
-/// H3RequestCancelled (RFC 9114 4.1.1). O(1); allocates nothing.
+/// H3RequestCancelled (RFC 9114 4.1.1). Never waits, even while another
+/// task reads or writes the exchange. O(1); allocates nothing.
 export Exchange.Cancel(&self) {
     _ = self.FailStream(H3RequestCancelled)
 }
 
 /// Resets open send and receive halves of the stream with code (RFC 9114
-/// 4.1.1, 8). O(1); allocates nothing.
+/// 4.1.1, 8). Never waits, even while another task reads or writes the
+/// exchange. O(1); allocates nothing.
 export Exchange.Reset(&self, code: u64) {
     _ = self.FailStream(code)
 }
 
 /// Aborts reading further request or response bytes with STOP_SENDING(code)
-/// without resetting the send half (RFC 9114 4.1). O(1); allocates
-/// nothing.
+/// without resetting the send half (RFC 9114 4.1). Never waits, even while
+/// another task reads the exchange. O(1); allocates nothing.
 export Exchange.StopReading(&self, code: u64) {
-    var g := self.st.Lock(core.IoMasked(rt.NativeIo())).Must()
-    es := mut *g.Mut()
-    if !es.rx_fin_seen {
+    if self.ends.OrOrd(EndRx, 4) & EndRx == 0 {
         self.sess.m.Stop(&self.stream, code)
-        es.rx_fin_seen = true
     }
-    g.Unlock()
     self.sess.CancelQpackStream(self.stream.Id())
 }
 
 /// Releases the Exchange's underlying MuxStream back to s. O(1); allocates
 /// nothing.
 export Exchange.Release(self, s: &Session) {
-    Exchange(sess, stream, req_was_head, st) := self
+    Exchange(sess, stream, req_was_head, st, ends) := self
     _ = sess
     _ = req_was_head
     _ = st.Into()
+    _ = ends
     s.CancelQpackStream(stream.Id())
     s.m.Release(stream)
 }

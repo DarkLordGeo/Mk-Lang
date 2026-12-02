@@ -181,7 +181,11 @@ func (pe *packEmit) canEmitPack() string {
 		if gl.Pack != pe.p {
 			continue
 		}
-		gd, ok := pe.items.Get(gl.Item).Decl.(*types.GlobalDecl)
+		decl := pe.items.Get(gl.Item).Decl
+		if cd, ok := decl.(*types.ConstDecl); ok && cd.Section != "" {
+			return "custom section const"
+		}
+		gd, ok := decl.(*types.GlobalDecl)
 		if !ok {
 			continue
 		}
@@ -576,10 +580,21 @@ func (pe *packEmit) valueFns() map[int]bool {
 			}
 		}
 	}
+	// The same consts codegen's walkPackConsts walks, so every pack, native
+	// or LLVM, gives a function the same ABI: var global values, section
+	// const values (emitted whether or not a body reads them), and every
+	// const operand of a body, its operand and argument pools included.
 	seenConst := map[types.ConstID]bool{}
 	for _, gl := range pe.unit.Globals {
-		if d, ok := pe.items.Get(gl.Item).Decl.(*types.GlobalDecl); ok && d.HasValue {
-			walkConst(d.Value, seenConst)
+		switch d := pe.items.Get(gl.Item).Decl.(type) {
+		case *types.GlobalDecl:
+			if d.HasValue {
+				walkConst(d.Value, seenConst)
+			}
+		case *types.ConstDecl:
+			if d.Section != "" && d.HasValue {
+				walkConst(d.Value, seenConst)
+			}
 		}
 	}
 	for fi := range pe.unit.Funcs {
@@ -588,6 +603,16 @@ func (pe *packEmit) valueFns() map[int]bool {
 			continue
 		}
 		b := f.Body
+		for _, o := range b.Operands {
+			if o.Kind == mir.OpConst {
+				walkConst(o.Const, seenConst)
+			}
+		}
+		for _, a := range b.Args {
+			if a.Operand.Kind == mir.OpConst {
+				walkConst(a.Operand.Const, seenConst)
+			}
+		}
 		for bi := range b.Blocks {
 			blk := &b.Blocks[bi]
 			for si := range blk.Stmts {
@@ -618,6 +643,9 @@ func (pe *packEmit) valueFns() map[int]bool {
 		for _, a := range b.Asms {
 			for _, op := range a.Operands {
 				walkConst(op.Const, seenConst)
+				if op.In.Kind == mir.OpConst {
+					walkConst(op.In.Const, seenConst)
+				}
 				if op.Kind == mir.AsmSym {
 					if _, isFn := pe.items.Get(op.Sym).Decl.(*types.FuncDecl); isFn {
 						if fi, ok := pe.findFunc(op.Sym, nil); ok {

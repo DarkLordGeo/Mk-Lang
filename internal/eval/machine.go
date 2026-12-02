@@ -118,6 +118,9 @@ type Machine struct {
 	emptyAlloc uint32
 	// keyBuf is a reusable byte buffer.
 	keyBuf []byte
+	// keyTypes maps each type key Key[T]() gave in this evaluation to its T
+	// (noteKey), nil until the first.
+	keyTypes map[uint64]types.TypeID
 	// entering is the item whose body is being prepared and has no frame
 	// yet, enteringAt the span it is entered from (a trace entry).
 	entering   types.ItemID

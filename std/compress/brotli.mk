@@ -1272,6 +1272,15 @@ BStepSwitch(s: mut BState, r: mut Reader): ReadError!void {
     s.sw_step = 0
 }
 
+// BSwitchDue reports whether the current block of category cat (0=L, 1=I,
+// 2=D) is used up, so a block switch command precedes its next symbol. A
+// category with one block type has no block switch codes: its single block
+// spans the whole meta-block, however many symbols it holds, so its count is
+// never consulted.
+BSwitchDue(s: &BState, cat: int): bool {
+    return s.nbltypes[cat] > 1 && s.blen[cat] == 0 && !s.sw_active
+}
+
 BStartSwitch(s: mut BState, cat: int) {
     s.sw_active = true
     s.sw_step = 0
@@ -1429,6 +1438,8 @@ BStepHeader(s: mut BState, r: mut Reader): ReadError!void {
                 s.btype[cat] = 0
                 s.bprev[cat] = 1
                 if nb == 1 {
+                    // One block type: no switch codes follow, and BSwitchDue
+                    // never ends this block.
                     s.blen[cat] = 16777216
                     s.hdr_cat += 1
                     continue
@@ -1726,7 +1737,7 @@ BPrepareCopy(s: mut BState, push_dist: bool): ReadError!void {
 BStepCommand(s: mut BState, r: mut Reader, dst: mut []u8, dp: mut int): ReadError!bool {
     dcap := dst.Len()
     if s.phase == BPDataIaC {
-        if s.blen[1] == 0 && !s.sw_active {
+        if BSwitchDue(&*s, 1) {
             BStartSwitch(s, 1)
         }
         if s.sw_active {
@@ -1761,7 +1772,7 @@ BStepCommand(s: mut BState, r: mut Reader, dst: mut []u8, dp: mut int): ReadErro
             if *dp == dcap {
                 return true
             }
-            if s.blen[0] == 0 && !s.sw_active {
+            if BSwitchDue(&*s, 0) {
                 BStartSwitch(s, 0)
             }
             if s.sw_active {
@@ -1789,7 +1800,7 @@ BStepCommand(s: mut BState, r: mut Reader, dst: mut []u8, dp: mut int): ReadErro
         return false
     }
     if s.phase == BPDataDistSym {
-        if s.blen[2] == 0 && !s.sw_active {
+        if BSwitchDue(&*s, 2) {
             BStartSwitch(s, 2)
         }
         if s.sw_active {

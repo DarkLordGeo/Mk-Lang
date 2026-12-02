@@ -4,7 +4,8 @@
 //
 // What: stage-5 eligibility and trivial empty classification for private flows,
 // Module.IsFlowPending and Module.PendingFlows, Body.PendingFnConvs tracking,
-// and deferred E0608 source lookup on Pending function references and locals.
+// deferred E0608 source lookup on Pending function references and locals, and
+// the exact bindings whose calls borrow resolves to one function.
 //
 // How: runFlows calls classifyPrivateFlow before signatureFlows when a function
 // qualifies as an unannotated module-private body; trivial scalar leaves get an
@@ -32,11 +33,20 @@ type PendingFnConv struct {
 	Item     types.ItemID
 	Args     []types.GenericArg
 	WantType types.TypeID
+	// node is the converted expression without its parentheses (NoNode for a
+	// capture); own marks a conversion to the expression's own type, made
+	// where no type was expected, which a declared target, a call of the
+	// value or an exact binding supersedes (pendingfnvalues.go).
+	node ast.NodeID
+	own  bool
 }
 
+// pendingFnRef is one flow-pending function a value may hold; at is the
+// value of the binding that made a local hold it.
 type pendingFnRef struct {
 	item types.ItemID
 	args []types.GenericArg
+	at   source.Span
 }
 
 // IsFlowPending reports whether unit id in m is an eligible module-private
@@ -259,45 +269,69 @@ func (u *unit) pendingFnSources(e ast.Expr) []pendingFnRef {
 	return nil
 }
 
-func (u *unit) recordPendingFnBind(name *ast.Ident, val ast.Expr, explicitType bool) {
-	if name == nil || val == nil {
+// recordPendingFnBind makes the local of an exact binding hold the
+// flow-pending functions its value names: an immutable binding with no
+// written type whose value is a non-generic flow-pending function or another
+// exact local. Borrow resolves a call through such a local to the function's
+// own summary, so its value needs only to be representable as a fn value
+// (WantType NoType), and the conversion to its own type expr recorded is
+// dropped; every other read of the local is a conversion of its own
+// (pendingfnvalues.go). Any other binding keeps that conversion: a call
+// through it is judged by its type.
+func (u *unit) recordPendingFnBind(s *ast.BindStmt) {
+	if s.Name == nil || s.Value == nil || s.Type != nil || s.Var {
 		return
 	}
-	id := u.declLocal[name.ID()]
+	id := u.declLocal[s.Name.ID()]
 	if id == 0 || int(id) >= len(u.b.Locals) {
 		return
 	}
-	refs := u.pendingFnSources(val)
+	refs := u.pendingFnSources(s.Value)
 	if len(refs) == 0 {
 		return
 	}
-	if !explicitType {
-		if u.pendingFnLocals == nil {
-			u.pendingFnLocals = map[LocalID][]pendingFnRef{}
-		}
-		u.pendingFnLocals[id] = append([]pendingFnRef(nil), refs...)
-		for _, ref := range refs {
-			u.b.PendingFnConvs = append(u.b.PendingFnConvs, PendingFnConv{
-				At:       val.Span(),
-				Item:     ref.item,
-				Args:     ref.args,
-				WantType: types.NoType,
-			})
+	for _, ref := range refs {
+		if len(ref.args) > 0 {
+			return
 		}
 	}
+	val := unparenExpr(s.Value)
+	u.dropOwnFnConvs(val.ID())
+	if u.pendingFnLocals == nil {
+		u.pendingFnLocals = map[LocalID][]pendingFnRef{}
+	}
+	held := make([]pendingFnRef, len(refs))
+	for i, ref := range refs {
+		held[i] = pendingFnRef{item: ref.item, args: ref.args, at: s.Value.Span()}
+		u.b.PendingFnConvs = append(u.b.PendingFnConvs, PendingFnConv{
+			At:       s.Value.Span(),
+			Item:     ref.item,
+			Args:     ref.args,
+			WantType: types.NoType,
+			node:     val.ID(),
+		})
+	}
+	u.pendingFnLocals[id] = held
 }
 
+// deferFnFlowsCovered records the conversion of e to want when e names
+// flow-pending functions, superseding a conversion to e's own type recorded
+// when e was checked with no expected type (an argument unified with a
+// generic parameter).
 func (u *unit) deferFnFlowsCovered(e ast.Expr, want types.TypeID) bool {
 	refs := u.pendingFnSources(e)
 	if len(refs) == 0 {
 		return false
 	}
+	node := unparenExpr(e).ID()
+	u.dropOwnFnConvs(node)
 	for _, ref := range refs {
 		u.b.PendingFnConvs = append(u.b.PendingFnConvs, PendingFnConv{
 			At:       e.Span(),
 			Item:     ref.item,
 			Args:     ref.args,
 			WantType: want,
+			node:     node,
 		})
 	}
 	return true
