@@ -35,7 +35,7 @@ func (fe *fnEmit) emitCast(dst mir.Place, dt types.TypeID, dr *repr, rv *mir.Rva
 	}
 	fe.loadScalarOperand(rv.A, RAX)
 	if rv.Cast == mir.CastChecked {
-		fe.checkedCastChecks(ar, dr, at)
+		ar = fe.checkedCastChecks(ar, dr, at)
 	}
 	fe.convertScalar(ar, dr)
 	fe.placeAddrReg(dst, RDI)
@@ -117,12 +117,17 @@ func (fe *fnEmit) convertScalar(sr, dr *repr) {
 	}
 }
 
-func (fe *fnEmit) checkedCastChecks(sr, dr *repr, at types.TypeID) {
+// checkedCastChecks emits the traps of Cast[dr] on the value of type sr in
+// RAX or XMM0 and returns the repr of the value it leaves there: sr itself,
+// or, for a char or enum destination, the integer it has already converted
+// the value to, so the caller converts only from that integer.
+func (fe *fnEmit) checkedCastChecks(sr, dr *repr, at types.TypeID) *repr {
 	a := fe.a
 	switch {
 	case dr.class == sChar:
-		fe.checkedCastChecks(sr, &repr{kind: rScalar, class: sInt, bytes: 4, signed: false}, at)
-		fe.convertScalar(sr, &repr{kind: rScalar, class: sInt, bytes: 4, signed: false})
+		u32 := &repr{kind: rScalar, class: sInt, bytes: 4, signed: false}
+		fe.checkedCastChecks(sr, u32, at)
+		fe.convertScalar(sr, u32)
 		a.extZ(32, RAX, RAX)
 		a.cmpImm(32, RAX, 0x10FFFF)
 		fe.trapIf(CCA, types.PanicCast)
@@ -130,9 +135,11 @@ func (fe *fnEmit) checkedCastChecks(sr, dr *repr, at types.TypeID) {
 		a.aluImm(32, 5, RCX, 0xD800) // sub ecx, 0xD800
 		a.cmpImm(32, RCX, 0x800)
 		fe.trapIf(CCB, types.PanicCast)
+		return u32
 	case dr.class == sTag:
-		fe.checkedCastChecks(sr, &repr{kind: rScalar, class: sInt, bytes: dr.bytes, signed: dr.signed}, at)
-		fe.convertScalar(sr, &repr{kind: rScalar, class: sInt, bytes: dr.bytes, signed: dr.signed})
+		tag := &repr{kind: rScalar, class: sInt, bytes: dr.bytes, signed: dr.signed}
+		fe.checkedCastChecks(sr, tag, at)
+		fe.convertScalar(sr, tag)
 		bits := dr.bytes * 8
 		mask := ^uint64(0)
 		if bits < 64 {
@@ -151,6 +158,7 @@ func (fe *fnEmit) checkedCastChecks(sr, dr *repr, at types.TypeID) {
 		}
 		fe.emitPanicCall(types.PanicCast, RegNone, 0, false, false)
 		a.bind(okLbl)
+		return tag
 	case sr.class == sFloat && dr.class == sFloat:
 		if dr.bytes < sr.bytes {
 			// f64 -> f32: panic when finite value rounds to Inf (|bits| in [0x47EFFFFFF0000000, 0x7FF0000000000000)).
@@ -247,6 +255,7 @@ func (fe *fnEmit) checkedCastChecks(sr, dr *repr, at types.TypeID) {
 			fe.trapIf(CCL, types.PanicCast)
 		}
 	}
+	return sr
 }
 
 func (fe *fnEmit) trapIf(cc CC, code types.PanicCode) {
@@ -412,10 +421,11 @@ func (fe *fnEmit) emitDiscriminant(dst mir.Place, p mir.Place) {
 	if r.kind == rScalar {
 		switch r.class {
 		case sTag, sBool:
+			// The tag's bit pattern, zero-extended: Discr values are masked
+			// to the tag width, so a negative tag of a signed enum must not
+			// be sign-extended here (convertScalar does that for widening
+			// casts).
 			a.movLoad(r.bytes, RAX, RSI, 0)
-			if r.signed {
-				a.extS(r.bytes*8, RAX, RAX)
-			}
 		case sRaw:
 			fe.emitNicheDiscr(g.layout(t), RSI)
 		}
