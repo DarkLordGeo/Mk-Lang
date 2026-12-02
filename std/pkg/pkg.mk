@@ -125,8 +125,10 @@ export struct Module {
 /// A library the package's extern functions resolve to, for one target:
 /// kind "dynamic", which the OS loader opens
 /// at start, "lazy", loaded on the first call of one of its functions
-/// (x86_64-windows only), "static", an archive linked in, or "framework", an
-/// Apple framework (macOS only); target "x86_64-windows", "x86_64-linux",
+/// (x86_64-windows only), "static", an archive linked in, "static-crt", an
+/// archive linked in with the C runtime's startup, which runs its constructors
+/// and sets up its thread-local storage (x86_64-windows only), or "framework",
+/// an Apple framework (macOS only); target "x86_64-windows", "x86_64-linux",
 /// "aarch64-linux", "aarch64-macos" or "x86_64-macos"; a dynamic or lazy name
 /// is the loader's exact file name, a framework's its name; path is
 /// package-relative: "", a .def name list, the .dll, the .tbd or .dylib (macOS),
