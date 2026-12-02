@@ -2,7 +2,7 @@
 // and frame bounds before allocating pixel buffers, and safely read multi-byte
 // big/little-endian integers without unsafe pointer casts.
 //
-// What: Limits, DefaultLimits, LimitsFromStd, CheckImageDims, AllocPixelBuffer,
+// What: Limits, DefaultLimits, LimitsFromStd, PngLimitsOf, CheckImageDims,
 // and safe slice byte readers.
 //
 // How: checked 64-bit integer arithmetic prior to arena allocation, returning
@@ -37,6 +37,16 @@ export LimitsFromStd(d: image.DecodeLimits): Limits {
         max_bytes: d.max_bytes,
         max_frames: DefaultMaxFrames,
     )
+}
+
+/// PngLimitsOf converts limits into std.image.DecodeLimits for DecodePng; a
+/// bound of zero or less (no bound here) becomes the largest DecodePng takes.
+export PngLimitsOf(limits: Limits): image.DecodeLimits {
+    var d := image.DefaultDecodeLimits
+    d.max_width = if limits.max_width > 0 { limits.max_width } else { 2147483647 }
+    d.max_height = if limits.max_height > 0 { limits.max_height } else { 2147483647 }
+    d.max_bytes = if limits.max_bytes > 0 { limits.max_bytes } else { 9223372036854775807 }
+    return d
 }
 
 /// CheckImageDims validates width, height, channels-per-pixel, and total byte size.
