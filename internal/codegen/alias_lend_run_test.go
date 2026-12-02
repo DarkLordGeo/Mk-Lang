@@ -7,7 +7,7 @@
 // What: TestAliasLendProgramRun runs tests/programs/aliaslend in every mode
 // against aliaslend.out; TestAliasLendProgramScopes checks, per target,
 // that K1..K5 keep the lent parameter's scope and their slice parameter's,
-// and that H1 and H2 carry none for the lent parameter.
+// and that H1..H5 carry none for the lent parameter.
 // How: both use the helpers of alias_swap_run_test.go.
 
 package codegen
@@ -27,7 +27,7 @@ func TestAliasLendProgramScopes(t *testing.T) {
 	t.Parallel()
 	needLLVM(t)
 	keep := []string{"K1", "K2", "K3", "K4", "K5"}
-	without := []string{"H1", "H2"}
+	without := []string{"H1", "H2", "H3", "H4", "H5"}
 	for _, target := range aliasTargets {
 		t.Run(target, func(t *testing.T) {
 			t.Parallel()

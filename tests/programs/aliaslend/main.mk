@@ -10,7 +10,8 @@
 // with an inline array, a generic struct, a method receiver) beside a
 // `mut []u8` or `mut []T` parameter and read both after the call. H1 lends a
 // struct whose slices sit in an array of structs and swaps them; H2 lends a
-// struct whose str field the callee replaces. The loop bounds come from the
+// struct whose str field the callee replaces; H3..H5 lend structs holding an
+// optional slice, an enum with a slice payload and a `&int`. The loop bounds come from the
 // argument count, so LLVM cannot fold them.
 
 struct Cur {
@@ -41,6 +42,26 @@ struct Box {
 struct Tok {
     pos: int
     text: str
+}
+
+struct OptS {
+    tag: int
+    s: ?mut []u8
+}
+
+enum Src {
+    Mem(s: mut []u8)
+    Empty
+}
+
+struct HoldSrc {
+    tag: int
+    src: Src
+}
+
+struct WithRef {
+    n: int
+    r: &int
 }
 
 Bump(c: mut Cur, n: int) {
@@ -74,6 +95,18 @@ SwapBox(bx: mut Box) {
 Retext(t: mut Tok, s: str) {
     t.text = s
     t.pos = t.pos +% 1
+}
+
+TagOpt(o: mut OptS, n: int) {
+    o.tag = o.tag +% n
+}
+
+TagSrc(h: mut HoldSrc, n: int) {
+    h.tag = h.tag +% n
+}
+
+AddRef(w: mut WithRef, n: int) {
+    w.n = w.n +% *w.r +% n
 }
 
 K1(c: mut Cur, buf: mut []u8, i: int, j: int): int {
@@ -128,6 +161,27 @@ H2(t: mut Tok, buf: mut []u8, i: int, j: int): int {
     return int(t.text.Byte(i)) *% 3 +% int(buf[i]) +% t.pos
 }
 
+H3(o: mut OptS, buf: mut []u8, i: int, j: int): int {
+    buf[i] = 5
+    TagOpt(o, j)
+    buf[j] = buf[j] +% 1
+    return o.tag *% 3 +% int(buf[i])
+}
+
+H4(h: mut HoldSrc, buf: mut []u8, i: int, j: int): int {
+    buf[i] = 8
+    TagSrc(h, j)
+    buf[j] = buf[j] +% 2
+    return h.tag *% 3 +% int(buf[i])
+}
+
+H5(w: mut WithRef, buf: mut []u8, i: int, j: int): int {
+    buf[i] = 4
+    AddRef(w, j)
+    buf[j] = buf[j] +% 3
+    return w.n *% 3 +% int(buf[i])
+}
+
 export Main(sys: &System): OutOfMemory|WriteError!void {
     z := sys.args.Len() - 1
     ar := sys.arena
@@ -144,7 +198,14 @@ export Main(sys: &System): OutOfMemory|WriteError!void {
     var x6 := Box(tag: 1, ps: [Pair(a: try ar.Slice[u8](4), b: try ar.Slice[u8](4))])
     var t7 := Tok(pos: 0, text: "abcd")
     var b7 := try ar.Slice[u8](4)
-    var r := [0, 0, 0, 0, 0, 0, 0]
+    var o8 := OptS(tag: 0, s: none)
+    var b8 := try ar.Slice[u8](4)
+    var h9 := HoldSrc(tag: 0, src: Src.Empty)
+    var b9 := try ar.Slice[u8](4)
+    k10 := 7
+    var w10 := WithRef(n: 0, r: &k10)
+    var b10 := try ar.Slice[u8](4)
+    var r := [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
     for i in z..4 {
         for j in z..4 {
             r[0] = r[0] *% 3 +% K1(mut c1, b1, i, j)
@@ -154,6 +215,9 @@ export Main(sys: &System): OutOfMemory|WriteError!void {
             r[4] = r[4] *% 3 +% K5(mut c5, b5, i, j)
             r[5] = r[5] *% 3 +% H1(mut x6, i, j)
             r[6] = r[6] *% 3 +% H2(mut t7, b7, i, j)
+            r[7] = r[7] *% 3 +% H3(mut o8, b8, i, j)
+            r[8] = r[8] *% 3 +% H4(mut h9, b9, i, j)
+            r[9] = r[9] *% 3 +% H5(mut w10, b10, i, j)
         }
     }
     var out := sys.Stdout()
