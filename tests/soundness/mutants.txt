@@ -1013,7 +1013,7 @@ file internal/borrow/taskflow.go
 anchor \treturn c.noteBoundaryTaskFlows(ctx, t, fv, entryH, scope, sp, helper, touched)\n
 replace \treturn touched\n
 note a spawned private function whose flows are inferred records no task flow from its boundary summary's writes: its stores apply once, at the spawn or at a call passing the scope, so a later send into the channel it reads never reaches the place it writes and the reader moves a reference to a dead local there; expected VDeadScope
-witness PFT-locals.mk PFT-into-mut.mk PFT-field.mk PFT-chain.mk PFT-generic.mk PFT-path.mk PFT-method.mk PFT-fnvalue.mk PFT-helper.mk PFT-other-file PFT-global-param.mk PFT-chan-param.mk PFT-into-chan.mk PFT-loop-retarget.mk PFT-nested.mk PFT-parent-send.mk PFT-plain-call.mk PFT-reach-grows.mk PFT-restore.mk PFT-self.mk PFT-spawn-writer.mk PFT-undeclared.mk
+witness PFT-locals.mk PFT-into-mut.mk PFT-field.mk PFT-chain.mk PFT-generic.mk PFT-path.mk PFT-method.mk PFT-fnvalue.mk PFT-helper.mk PFT-other-file PFT-global-param.mk PFT-chan-param.mk PFT-into-chan.mk PFT-loop-retarget.mk PFT-nested.mk PFT-parent-send.mk PFT-plain-call.mk PFT-reach-grows.mk PFT-restore.mk PFT-self.mk PFT-spawn-writer.mk PFT-undeclared.mk PFT-struct-scope.mk
 end
 
 mutant M-LM-whole

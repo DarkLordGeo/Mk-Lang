@@ -1,5 +1,5 @@
 // verdict: reject E0505
-// note: the spawned functions declare no flow clause, so theirs are inferred; a call whose argument reaches the scope through a struct (Pool(s: &s)) holds its callee's clauses until the join, as one passing &s does. Accepted, Main reads a dead frame through p
+// note: neither the spawned function nor Start declares a flow clause, so both are inferred; a call whose argument reaches the scope through a struct (Pool(s: &s)) holds its callee's flows until the join, as one passing &s does. Accepted, Main reads a dead frame through p
 R(ch: &Chan[&i32], pc: &Chan[mut &i32], io: Io) {
     v := ch.Recv(io) else {
         return
@@ -14,7 +14,7 @@ struct Pool {
     s: &Scope
 }
 
-Start(pl: &Pool, ch: &Chan[&i32] into pl, pc: &Chan[mut &i32] into pl, io: Io) *ch into pc {
+Start(pl: &Pool, ch: &Chan[&i32], pc: &Chan[mut &i32], io: Io) {
     pl.s.go R(ch, pc, io)
 }
 
