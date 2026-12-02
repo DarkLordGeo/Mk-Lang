@@ -5,24 +5,20 @@
 // ThinLTO import fan-out without breaking incremental edit locality, module
 // isolation for small programs, or warm/cold byte-identity.
 //
-// What: world.coalescePacks, which merges packs within each std module and
-// deterministically buckets small user modules (stratified into shared vs
-// leaf tiers by the intra-package import graph) when a build has many user
-// packs.
+// What: world.coalescePacks, which merges large user modules into size-capped
+// super-packs and buckets small std and user modules.
 //
 // How: the grouping is a pure function of the sorted mono.Partition output,
 // module paths, and types.Module.Imports (never cache state, GOMAXPROCS, or
 // file paths):
-//   - std.* packs stay strictly separate from user packs and from other std
-//     modules, merging packs of the same std module up to maxStdPackOps so
-//     unchanged std modules stay cached across builds (and std.sys stays
-//     separate from std.core/std.rt/std.task).
-//   - When a build has at most userCoalesceThreshold user packs (all small
-//     programs and unit tests), user packs are kept verbatim.
-//   - Otherwise, large user modules (total ops > maxBucketModOps, such as a
-//     hub Main) keep their own packs isolated so edits in small modules never
-//     touch them. Small user modules are stratified into two tiers using
-//     types.Module.Imports:
+//   - Std packs stay separate from user packs. Only small non-runtime std
+//     modules share buckets. The rest merge within each module, up to
+//     maxStdPackOps.
+//   - Large user modules (total ops > maxBucketModOps, such as a hub Main)
+//     keep their own packs isolated, with coarser name-based cuts and an ops cap.
+//   - Small user modules keep their original packs when the build has at most
+//     userCoalesceThreshold user packs. Otherwise they are stratified into
+//     two tiers using types.Module.Imports:
 //       * shared modules (imported by at least one other small user module)
 //       * leaf modules (imported by no other small user module)
 //     Separating leaf modules from shared modules guarantees that editing a
@@ -37,8 +33,11 @@ package driver
 import (
 	"bytes"
 	"cmp"
+	"encoding/binary"
+	"encoding/hex"
 	"hash/fnv"
 	"slices"
+	"strings"
 
 	"mk/internal/iface"
 	"mk/internal/mono"
@@ -49,6 +48,10 @@ const (
 	// maxStdPackOps caps the merged size of a single std module's pack so a
 	// huge std module still splits across workers.
 	maxStdPackOps uint64 = 80_000
+
+	// Only std modules strictly below smallStdModOps can share these buckets.
+	smallStdModOps = 2_000
+	stdPackBuckets = 8
 
 	// userCoalesceThreshold is the user pack count above which small user
 	// modules are coalesced into deterministic buckets. Programs at or below
@@ -80,7 +83,7 @@ const (
 // coalescePacks deterministically merges fine-grained mono.Partition packs
 // into fewer compile packs for codegen, clang, and ThinLTO.
 func (w *world) coalescePacks(in *mono.Instances, packs []mono.Pack) []mono.Pack {
-	if len(packs) <= 1 {
+	if len(packs) == 0 {
 		return packs
 	}
 
@@ -95,57 +98,53 @@ func (w *world) coalescePacks(in *mono.Instances, packs []mono.Pack) []mono.Pack
 		return w.items.Module(id).Path
 	}
 
-	var stdPacks []mono.Pack
-	var userPacks []mono.Pack
-	for _, pk := range packs {
-		if isStdPath(modPath(pk.Owner)) {
-			stdPacks = append(stdPacks, pk)
+	type modGroup struct {
+		path  string
+		owner types.ModuleID
+		packs []mono.Pack
+		ops   uint64
+	}
+	out := make([]mono.Pack, 0, len(packs))
+	var stdBuckets [stdPackBuckets][]mono.Pack
+	var small []modGroup
+	userPackCount := 0
+	// mono.Partition sorts packs by owning module, so each module is one run.
+	for start := 0; start < len(packs); {
+		owner := packs[start].Owner
+		end, ops := start, uint64(0)
+		for end < len(packs) && packs[end].Owner == owner {
+			ops += packOps(packs[end])
+			end++
+		}
+		path, ps := modPath(owner), packs[start:end]
+		start = end
+		if isStdPath(path) {
+			if ops < smallStdModOps && !isolatedStdPack(path) {
+				b := modBucket(path, stdPackBuckets)
+				stdBuckets[b] = append(stdBuckets[b], ps...)
+			} else {
+				out = append(out, coalesceSameModule(ps, packOps, maxStdPackOps)...)
+			}
+			continue
+		}
+		userPackCount += len(ps)
+		if ops > maxBucketModOps {
+			out = append(out, superPacks(in, ps, path, w.cfg.Profile.Optimized())...)
 		} else {
-			userPacks = append(userPacks, pk)
+			small = append(small, modGroup{path: path, owner: owner, packs: ps, ops: ops})
+		}
+	}
+	for _, ps := range stdBuckets {
+		if len(ps) > 0 {
+			out = append(out, mergePacks(ps))
 		}
 	}
 
-	out := make([]mono.Pack, 0, len(packs))
-
-	// 1. Coalesce packs within each std module (preserving std module boundaries).
-	out = append(out, coalesceSameModule(stdPacks, packOps, maxStdPackOps)...)
-
-	// 2. User packs: leave small builds untouched; stratify & bucket small modules in large builds.
-	if len(userPacks) <= userCoalesceThreshold {
-		out = append(out, userPacks...)
+	if userPackCount <= userCoalesceThreshold {
+		for _, g := range small {
+			out = append(out, g.packs...)
+		}
 	} else {
-		// Group user packs by owning module (already sorted by module path in mono.Partition).
-		type modGroup struct {
-			path  string
-			owner types.ModuleID
-			packs []mono.Pack
-			ops   uint64
-		}
-		var groups []modGroup
-		for _, pk := range userPacks {
-			p := modPath(pk.Owner)
-			ops := packOps(pk)
-			if len(groups) > 0 && groups[len(groups)-1].owner == pk.Owner {
-				g := &groups[len(groups)-1]
-				g.packs = append(g.packs, pk)
-				g.ops += ops
-			} else {
-				groups = append(groups, modGroup{path: p, owner: pk.Owner, packs: []mono.Pack{pk}, ops: ops})
-			}
-		}
-
-		// Separate large isolated modules from small bucketable modules.
-		var small []modGroup
-		smallSet := make(map[types.ModuleID]bool, len(groups))
-		for _, g := range groups {
-			if g.ops > maxBucketModOps {
-				out = append(out, g.packs...)
-			} else {
-				small = append(small, g)
-				smallSet[g.owner] = true
-			}
-		}
-
 		targetBuckets := userPackBuckets
 		if !w.cfg.Profile.Optimized() {
 			targetBuckets = devUserPackBuckets
@@ -157,6 +156,10 @@ func (w *world) coalescePacks(in *mono.Instances, packs []mono.Pack) []mono.Pack
 			}
 		} else {
 			// Compute in-degree among small user modules using types.Module.Imports.
+			smallSet := make(map[types.ModuleID]bool, len(small))
+			for _, g := range small {
+				smallSet[g.owner] = true
+			}
 			inDeg := make(map[types.ModuleID]int, len(small))
 			for _, g := range small {
 				mod := w.items.Module(g.owner)
@@ -248,6 +251,71 @@ func (w *world) coalescePacks(in *mono.Instances, packs []mono.Pack) []mono.Pack
 		ia, ib := in.List[a.Members[0]], in.List[b.Members[0]]
 		return cmp.Or(cmp.Compare(modPath(ia.Owner), modPath(ib.Owner)), bytes.Compare(ia.Key.Hash[:], ib.Key.Hash[:]))
 	})
+	return out
+}
+
+// isolatedStdPack keeps runtime and system layers out of shared std buckets.
+func isolatedStdPack(path string) bool {
+	if strings.HasPrefix(path, "std.sys") {
+		return true
+	}
+	for _, layer := range [...]string{"std.core", "std.free", "std.raw", "std.rt", "std.runtime", "std.task"} {
+		if path == layer || strings.HasPrefix(path, layer+".") {
+			return true
+		}
+	}
+	return false
+}
+
+// superPacks regroups a large module's packs in partition order. It cuts after
+// name anchors using a coarser modulus than mono.Partition and before adding
+// a member that would exceed the ops cap. An indivisible oversized member
+// stays alone. Cap-driven cuts can shift until the next unchanged name cut
+// (or the end of the module), but cannot affect packs beyond it.
+func superPacks(in *mono.Instances, packs []mono.Pack, path string, optimized bool) []mono.Pack {
+	modulus, maxOps := uint64(iface.PackCutModulus*8), uint64(16_000)
+	if optimized {
+		modulus, maxOps = iface.PackCutModulus*16, 24_000
+	}
+	var out, pending []mono.Pack
+	var ops uint64
+	flush := func() {
+		if len(pending) > 0 {
+			out = append(out, mergePacks(pending))
+			pending, ops = pending[:0], 0
+		}
+	}
+	for _, pk := range packs {
+		start := 0
+		take := func(end int) {
+			if start == end {
+				return
+			}
+			part := pk
+			if start > 0 {
+				name := in.List[pk.Members[start]].Key.Hash
+				part.Name = path + "." + hex.EncodeToString(name[:8])
+			}
+			part.Members, part.Instances = pk.Members[start:end], pk.Instances[start:end]
+			pending = append(pending, part)
+			start = end
+		}
+		for i, fi := range pk.Members {
+			inst := &in.List[fi]
+			size := uint64(inst.Ops)
+			if ops+size > maxOps {
+				take(i)
+				flush()
+			}
+			ops += size
+			if size > maxOps || binary.BigEndian.Uint64(inst.Key.Hash[24:])%modulus == 0 {
+				take(i + 1)
+				flush()
+			}
+		}
+		take(len(pk.Members))
+	}
+	flush()
 	return out
 }
 
