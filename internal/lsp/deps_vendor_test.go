@@ -34,12 +34,18 @@ func TestLSPVendorIndexChecked(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "vendor", "index.txt"), []byte(index), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	must(t, writeFile(filepath.Join(dir, "pkg.mk"), depsManifest("app", "")))
 	got := newServer(nil, Options{}).vendorIndexOf(dir)
-	if id := got.Path(pathDepDir(dir, "../util")); !got.Present() || id != good {
+	cfg := driver.Config{Root: dir}
+	id, err := got.Path(cfg, "../util")
+	must(t, err)
+	if !got.Present() || id != good {
 		t.Errorf("index ../util = %q, want %q", id, good)
 	}
 	for _, rel := range []string{"../evil", "../std", "../stale"} {
-		if id := got.Path(pathDepDir(dir, rel)); id != "" {
+		id, err := got.Path(cfg, rel)
+		must(t, err)
+		if id != "" {
 			t.Errorf("index %s = %q, want no match", rel, id)
 		}
 	}
@@ -292,7 +298,9 @@ func TestLSPVendorIndexVersionedPath(t *testing.T) {
 	if res := sess.Check(); len(res.Report.Diags) != 0 {
 		t.Fatalf("driver check: %s", res.Report.Text(res.Sources))
 	}
-	got, resolved := newServer(nil, Options{}).vendorIndexOf(dir), sess.DepDirs()
+	s := newServer(nil, Options{})
+	got, resolved := s.vendorIndexOf(dir), sess.DepDirs()
+	paths := s.manifestDeps(&root{dir: dir})
 	for _, tc := range cases {
 		want := filepath.Join(dir, "vendor", tc.id)
 		if pathKey(resolved[tc.name]) != pathKey(want) {
@@ -305,7 +313,7 @@ func TestLSPVendorIndexVersionedPath(t *testing.T) {
 		case "ini":
 			id = got.URL(rawURL)
 		default:
-			id = got.Path(pathDepDir(dir, tc.key))
+			id = s.vendorPathID(got, dir, paths[tc.name])
 		}
 		if id != tc.id {
 			t.Errorf("editor %s index id = %q, driver resolved %q", tc.name, id, resolved[tc.name])

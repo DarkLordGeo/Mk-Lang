@@ -7,11 +7,11 @@
 //
 // How: one sorted line per package of the build list, `<source or path>
 // v<version> <canonical id> tree-sha256:<hex>`. A path package's line names
-// its directory relative to the workspace root, with "/"; a url package's
-// its url; a package with no version writes "-" in the version field; a
-// source package's line names its source and version. A build finds a
-// package by that key (a source package by its source and major) and reads
-// vendor/<canonical id>/.
+// its directory key in a kit or collection, or its path relative to the
+// workspace root with "/". A url package's line names its url and a source
+// package's its source and version. A package with no version writes
+// "-" in the version field. A build finds a package by that key (a source
+// package by its source and major) and reads vendor/<canonical id>/.
 
 package driver
 
@@ -79,13 +79,13 @@ func parseVendorIndex(b []byte, strict bool) (*vendorIndex, error) {
 // A zero value represents an absent or empty index.
 type VendorIndex struct {
 	present bool
-	paths   map[string]string
+	rows    *vendorIndex
 	sources map[string]vendorEntry
 	urls    map[string]string // canonical id to redacted key
 }
 
 // ReadVendorIndex reads the index under package dir, skipping malformed rows.
-// Path keys are relative to the workspace root, or to dir outside a workspace.
+// The view depends only on the index file, not on any manifest.
 func ReadVendorIndex(dir string) (VendorIndex, error) {
 	file := filepath.Join(dir, "vendor", vendorIndexFile)
 	b, err := os.ReadFile(file)
@@ -98,10 +98,9 @@ func ReadVendorIndex(dir string) (VendorIndex, error) {
 	if strings.TrimSpace(string(b)) == "" {
 		return VendorIndex{}, nil
 	}
-	idx := VendorIndex{present: true, paths: map[string]string{}, sources: map[string]vendorEntry{}, urls: map[string]string{}}
-	vi, _ := parseVendorIndex(b, false)
-	var base string
-	for _, e := range vi.entries {
+	rows, _ := parseVendorIndex(b, false)
+	idx := VendorIndex{present: true, rows: rows, sources: map[string]vendorEntry{}, urls: map[string]string{}}
+	for _, e := range rows.entries {
 		if v, ok := parseSemver(e.version); ok {
 			key := sourceMajor(e.key, v)
 			if _, cid := sourceID(e.key, v); e.cid == cid {
@@ -113,66 +112,64 @@ func ReadVendorIndex(dir string) (VendorIndex, error) {
 		}
 		if strings.Contains(e.key, "://") {
 			idx.urls[e.cid] = e.key
-			continue
-		}
-		// The canonical id's hash distinguishes paths from source-major keys
-		// even when a path row carries a version.
-		name := e.cid[:strings.LastIndexByte(e.cid, '_')]
-		if e.key == "" || e.cid != canonicalID(name, foldPath(e.key)) {
-			continue
-		}
-		if base == "" {
-			base, err = vendorPathBase(dir)
-			if err != nil {
-				return idx, fmt.Errorf("resolve path keys in %s: %w", file, err)
-			}
-		}
-		key := pathKey(joinPath(base, e.key))
-		if _, seen := idx.paths[key]; !seen {
-			idx.paths[key] = e.cid
 		}
 	}
 	return idx, nil
-}
-
-// vendorPathBase finds the base used by depWalk.relToRoot. Evaluate the
-// workspace only when an ancestor manifest could name this package.
-func vendorPathBase(dir string) (string, error) {
-	dir = canonDir(dir)
-	for parent := filepath.Dir(dir); parent != dir; parent = filepath.Dir(parent) {
-		if mayHaveMembers(parent) {
-			if members, found, literal := ancestorMembers(parent); found && (!literal || namesMember(parent, members, dir)) {
-				s, err := NewSession(Config{Root: dir})
-				if err != nil {
-					return "", err
-				}
-				ws, ds := s.workspaceOnly()
-				if len(ds) != 0 {
-					return "", &diagError{ds: ds}
-				}
-				if ws != nil {
-					return ws.dir, nil
-				}
-				break
-			}
-		}
-		if parent == filepath.Dir(parent) {
-			break
-		}
-	}
-	return dir, nil
 }
 
 // Present reports whether this index is non-empty. Even a malformed index
 // takes precedence over the legacy vendor/<name> layout.
 func (idx VendorIndex) Present() bool { return idx.present }
 
-// Path returns the canonical id for the dependency's absolute path, or "".
-func (idx VendorIndex) Path(abs string) string {
-	if len(idx.paths) == 0 {
-		return ""
+// Path returns the canonical id for a plain path dependency of cfg.Root,
+// or "" on a miss. Derive its identity from the current manifests, without
+// walking any dependencies or cleaning any stored index key.
+func (idx VendorIndex) Path(cfg Config, rel string) (string, error) {
+	if rel == "" || idx.rows.empty() {
+		return "", nil
 	}
-	return idx.paths[pathKey(abs)]
+	s, err := NewSession(cfg)
+	if err != nil {
+		return "", err
+	}
+	w := newWorld(s.cfg)
+	s.w = w
+	std := w.stdTree()
+	ms := w.newManifestStep(std)
+	if _, ds := ms.load(std, stdLayout.Manifest, ""); len(ds) > 0 {
+		return "", &diagError{ds: ds}
+	}
+	dir := s.root.dir
+	man, ds := ms.load(w.diskTree(dir, s.root.prefix), "pkg.mk", "main")
+	if len(ds) > 0 {
+		return "", &diagError{ds: ds}
+	}
+	if man == nil {
+		return "", nil
+	}
+	dw := &depWalk{s: s, ms: ms, rootDir: dir, wsRoot: dir, loaded: map[string]*Manifest{}}
+	grantMan := man
+	if ws := dw.findWorkspace(man); len(dw.diags) > 0 {
+		return "", &diagError{ds: dw.diags}
+	} else if ws != nil {
+		dw.wsRoot, grantMan = ws.dir, ws.man
+	}
+	dw.collections = dw.buildCollections(grantMan)
+	d := Dep{Path: rel}
+	loc, _ := dw.locate(d, dir, "")
+	p := depPkg{key: loc.key}
+	if p.key == "" {
+		_, p.rel = dw.identityOf(d, dir)
+	}
+	e, ok := idx.rows.lookup(&p)
+	if !ok {
+		return "", nil
+	}
+	name := e.cid[:strings.LastIndexByte(e.cid, '_')]
+	if e.cid != canonicalID(name, foldPath(p.vendorKey())) {
+		return "", nil
+	}
+	return e.cid, nil
 }
 
 // Source returns the canonical id for a source at the requested major and

@@ -55,7 +55,7 @@ func (s *Server) vendored(dir, name, rel string) bool {
 		}
 	}
 	if index := s.vendorIndexOf(dir); index.Present() {
-		return index.Path(abs) != ""
+		return s.vendorPathID(index, dir, rel) != ""
 	}
 	fi, err := os.Stat(filepath.Join(dir, "vendor", name))
 	return err == nil && fi.IsDir()

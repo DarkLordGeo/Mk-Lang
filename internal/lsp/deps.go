@@ -128,7 +128,7 @@ func (s *Server) materializeDeps(r *root, sm *source.SourceMap, sess *driver.Ses
 		}
 		cid := index.URL(urls[name])
 		if rel != "" {
-			cid = index.Path(pathDepDir(r.dir, rel))
+			cid = s.vendorPathID(index, r.dir, rel)
 		}
 		if !index.Present() {
 			cid = name
@@ -213,8 +213,9 @@ type scannedVendorIndex struct {
 	view driver.VendorIndex
 }
 
-// vendorIndexOf reuses the driver's parsed view while the index's size and
-// modification time match. Only the worker reads or updates this cache.
+// vendorIndexOf reuses the driver's parsed rows while the index's size and
+// modification time match. Workspace and collection keys are derived at
+// lookup time. Only the worker reads or updates this cache.
 func (s *Server) vendorIndexOf(dir string) driver.VendorIndex {
 	file := filepath.Join(dir, "vendor", "index.txt")
 	key := pathKey(file)
@@ -233,6 +234,15 @@ func (s *Server) vendorIndexOf(dir string) driver.VendorIndex {
 		s.files.vendor[key] = scannedVendorIndex{size: info.Size(), mod: info.ModTime(), view: view}
 	}
 	return view
+}
+
+// vendorPathID looks up a path dependency against the current manifests.
+func (s *Server) vendorPathID(index driver.VendorIndex, dir, rel string) string {
+	cid, err := index.Path(driver.Config{Root: dir, StdDir: s.opt.StdDir, Jobs: s.opt.Jobs, ReadFile: s.bufferText}, rel)
+	if err != nil {
+		s.logf("resolve vendor path keys for %s: %v", dir, err)
+	}
+	return cid
 }
 
 // sourceCIDOf is a source package's canonical id as the driver forms it
