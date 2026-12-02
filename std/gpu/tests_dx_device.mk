@@ -95,12 +95,12 @@ AssertCleanLeaks(sys: &System, dev_in: Device) {
     Assert(l.native == 0 && l.errors == 0 && l.warnings == 0)
 }
 
-CheckWindowSwapchain(heap: &Heap, io: Io, dev: mut Device) {
+CheckWindowSwapchain(io: Io, dev: mut Device) {
     var opts := window.DefaultWindowOptions
     opts.visible = false
     opts.width = 64
     opts.height = 64
-    w := window.Open(heap, io, opts) else {
+    w := window.Open(io, opts) else {
         Assert(false)
         return
     }
@@ -141,7 +141,7 @@ test "dx portable: Adapters, Open Strict, FormatCaps, Limits, and zero leaks" (s
     Assert(c_d32.sampled && c_d32.depth_stencil)
 
     // W2 window.Open + NewSwapchain works cleanly through portable std.gpu.
-    CheckWindowSwapchain(sys.heap, sys.io, mut dev)
+    CheckWindowSwapchain(sys.io, mut dev)
 
     msgs := try dev.TakeMessages(sys.arena)
     _ = msgs

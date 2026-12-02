@@ -2,13 +2,14 @@
 // resources owned by the platform window thread without blocking a canceled
 // caller or risking use-after-free when a request is canceled mid-flight.
 // What: RpcPacket, RpcLock queue, SubmitWindowRpc and DrainRpcRequests.
-// How: each RPC allocates a ref-counted RpcPacket (refs = 2) on Heap carrying a
-// WindowRec ref; the caller waits on done_waker (returning Canceled immediately
+// How: each RPC allocates a ref-counted RpcPacket (refs = 2) on the process heap,
+// which either thread may free into, carrying a WindowRec ref; the caller waits on done_waker (returning Canceled immediately
 // without freeing early) and whichever side drops the last ref frees it.
 
 import std.atomic
 import std.core
 import std.raw
+import std.rt
 import std.runtime
 
 const RpcGetClipboard: u32 = 1
@@ -32,7 +33,6 @@ var RpcQueueLock: atomic.Spin[RpcList] = atomic.Spin[RpcList].New(RpcList(head: 
 struct RpcPacket {
     next: uint
     refs: atomic.Atomic[u32]
-    heap: &Heap
     rec_addr: uint
     op: u32
     done: atomic.Atomic[u32]
@@ -49,13 +49,14 @@ struct RpcPacket {
 // WakeWindowThread is implemented in thread.mk to notify the platform window thread.
 
 // NewRpcPacket allocates a ref-counted RPC packet with refs = 2 and retains a WindowRec ref.
-NewRpcPacket(heap: &Heap, rec_addr: uint, op: u32, in_text: str): OutOfMemory!uint {
+NewRpcPacket(rec_addr: uint, op: u32, in_text: str): OutOfMemory!uint {
+    heap := rt.ProcessHeap()
     var in_ptr: *u8 = raw.Null[u8]()
     var in_len := 0
     if op == RpcSetClipboard {
         src := in_text.AsBytes()
         in_len = src.Len()
-        unsafe "allocate NUL-terminated UTF-8 input copy from heap" {
+        unsafe "allocate NUL-terminated UTF-8 input copy from the process heap" {
             in_ptr = heap.Alloc().Bytes(in_len + 1, 1)
             if raw.IsNull(in_ptr) {
                 fail OutOfMemory
@@ -68,7 +69,7 @@ NewRpcPacket(heap: &Heap, rec_addr: uint, op: u32, in_text: str): OutOfMemory!ui
         }
     }
     var ptr: *u8 = raw.Null[u8]()
-    unsafe "allocate RpcPacket from heap" {
+    unsafe "allocate RpcPacket from the process heap" {
         ptr = heap.Alloc().Bytes(SizeOf[RpcPacket](), AlignOf[RpcPacket]())
         if raw.IsNull(ptr) {
             if !raw.IsNull(in_ptr) {
@@ -82,7 +83,6 @@ NewRpcPacket(heap: &Heap, rec_addr: uint, op: u32, in_text: str): OutOfMemory!ui
         raw.Write(p, RpcPacket(
             next: 0,
             refs: atomic.Atomic[u32].New(2),
-            heap: heap,
             rec_addr: rec_addr,
             op: op,
             done: atomic.Atomic[u32].New(0),
@@ -107,7 +107,7 @@ ReleaseRpcPacket(addr: uint) {
     unsafe "addr points to a live RpcPacket with refs >= 1" {
         p := raw.FromAddr[RpcPacket](addr)
         if (*p).refs.FetchSub(1, atomic.AcqRel) == 1 {
-            h := (*p).heap
+            h := rt.ProcessHeap()
             if !raw.IsNull((*p).in_ptr) {
                 h.Alloc().FreeBytes((*p).in_ptr, (*p).in_len + 1, 1)
             }

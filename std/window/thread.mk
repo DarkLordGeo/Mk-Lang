@@ -17,6 +17,7 @@ import std.atomic
 import std.core
 import std.mem
 import std.raw
+import std.rt
 import std.runtime
 import std.sys
 import std.time
@@ -72,15 +73,16 @@ var ThreadWinHead: atomic.Atomic[uint] = atomic.Atomic[uint].New(0)
 // Count of allocated WindowRec blocks not yet freed (for test cleanup sync).
 var LiveWindowRecs: atomic.Atomic[u32] = atomic.Atomic[u32].New(0)
 
-// Retired IME payload slot freed after advancing around the 64-entry ring or at close.
+// The IME payload the consumer last handed out, freed by the next unpack of
+// an IME event or when the record goes.
 struct ImeSlot {
     ptr: uint
     len: int
 }
 
-// Shared per-window record allocated in Heap and freed when refs hits zero.
+// Shared per-window record allocated from the process heap and freed when
+// refs hits zero, on whichever thread drops the last reference.
 struct WindowRec {
-    heap: &Heap
     refs: atomic.Atomic[u32]
     alive_claims: atomic.Atomic[u32]
     open_state: atomic.Atomic[u32]
@@ -98,8 +100,7 @@ struct WindowRec {
     in_sizemove_flag: atomic.Atomic[u8]
     ring: Ring
     setters: SetterState
-    ime_retired: [64]ImeSlot
-    ime_ret_idx: int
+    ime_retired: ImeSlot
     req_next: uint
     req_pending: u32
     req_queued: bool
@@ -155,18 +156,17 @@ InstantFromNanos(nanos: i64): time.Instant {
     }
 }
 
-// UnpackWindowEvent decodes ev and retires any heap-owned IME buffer onto r.
+// UnpackWindowEvent decodes ev for the consumer. An IME event's buffer
+// replaces the one handed out before, which is freed: Poll and Next borrow
+// the Window exclusively, so no Event holding the old text is still alive.
 UnpackWindowEvent(r: *WindowRec, ev: RawEvent): EventKind {
     if (ev.tag == TagImePreedit || ev.tag == TagImeCommit) && ev.p0 != 0 && ev.u32_0 > 0 {
-        unsafe "r is pinned by caller Window; ime_retired is owned by the consumer task" {
-            idx := (*r).ime_ret_idx & 63
-            old := (*r).ime_retired[idx]
+        unsafe "r is pinned by the caller's Window; ime_retired is touched only by the task holding it mut" {
+            old := (*r).ime_retired
             if old.ptr != 0 && old.len > 0 {
-                h := (*r).heap
-                h.Alloc().FreeBytes(raw.FromAddr[u8](old.ptr), old.len, 1)
+                rt.ProcessHeap().Alloc().FreeBytes(raw.FromAddr[u8](old.ptr), old.len, 1)
             }
-            (*r).ime_retired[idx] = ImeSlot(ptr: Trunc[uint](ev.p0), len: int(ev.u32_0))
-            (*r).ime_ret_idx = (idx + 1) & 63
+            (*r).ime_retired = ImeSlot(ptr: Trunc[uint](ev.p0), len: int(ev.u32_0))
         }
     }
     return UnpackEventKind(ev)
@@ -181,12 +181,10 @@ ReleaseWindowRecRef(addr: uint) {
         r := raw.FromAddr[WindowRec](addr)
         prev := (*r).refs.FetchSub(1, atomic.AcqRel)
         if prev == 1 {
-            h := (*r).heap
-            for i in 0..64 {
-                s := (*r).ime_retired[i]
-                if s.ptr != 0 && s.len > 0 {
-                    h.Alloc().FreeBytes(raw.FromAddr[u8](s.ptr), s.len, 1)
-                }
+            h := rt.ProcessHeap()
+            s := (*r).ime_retired
+            if s.ptr != 0 && s.len > 0 {
+                h.Alloc().FreeBytes(raw.FromAddr[u8](s.ptr), s.len, 1)
             }
             ring := raw.Read[Ring](raw.Of(&(*r).ring))
             for {
@@ -319,11 +317,13 @@ EnsureWindowThread(io: Io): Error!void {
     }
 }
 
-// AllocWindowRec allocates and initializes a WindowRec with refs = 2 on heap.
-AllocWindowRec(heap: &Heap, o: WindowOptions, tbuf: [255]u8, tlen: int, refs_init: u32): OutOfMemory!*WindowRec {
+// AllocWindowRec allocates and initializes a WindowRec with refs_init
+// references from the process heap, which any thread may free into.
+AllocWindowRec(o: WindowOptions, tbuf: [255]u8, tlen: int, refs_init: u32): OutOfMemory!*WindowRec {
+    heap := rt.ProcessHeap()
     ring := try RingNew(heap, o.events)
     var ptr: *u8 = raw.Null[u8]()
-    unsafe "allocates one WindowRec block from heap" {
+    unsafe "allocates one WindowRec block from the process heap" {
         ptr = heap.Alloc().Bytes(SizeOf[WindowRec](), AlignOf[WindowRec]())
     }
     if raw.IsNull(ptr) {
@@ -334,7 +334,6 @@ AllocWindowRec(heap: &Heap, o: WindowOptions, tbuf: [255]u8, tlen: int, refs_ini
         rec_ptr := raw.PtrCast[u8, WindowRec](ptr)
         _ = LiveWindowRecs.FetchAdd(1, atomic.AcqRel)
         raw.Write(rec_ptr, WindowRec(
-            heap: heap,
             refs: atomic.Atomic[u32].New(refs_init),
             alive_claims: atomic.Atomic[u32].New(1),
             open_state: atomic.Atomic[u32].New(OpenPending),
@@ -357,8 +356,7 @@ AllocWindowRec(heap: &Heap, o: WindowOptions, tbuf: [255]u8, tlen: int, refs_ini
             in_sizemove_flag: atomic.Atomic[u8].New(0),
             ring: ring,
             setters: SetterStateNew(),
-            ime_retired: [ImeSlot(ptr: 0, len: 0); 64],
-            ime_ret_idx: 0,
+            ime_retired: ImeSlot(ptr: 0, len: 0),
             req_next: 0,
             req_pending: 0,
             req_queued: false,
@@ -409,7 +407,7 @@ AllocWindowRec(heap: &Heap, o: WindowOptions, tbuf: [255]u8, tlen: int, refs_ini
 }
 
 // OpenWindow allocates a WindowRec, sends ReqBitOpen and waits for creation.
-OpenWindow(heap: &Heap, io: Io, o: WindowOptions): Error!Window from heap {
+OpenWindow(io: Io, o: WindowOptions): Error!Window {
     if Target.os == core.Os.Linux || Target.os == core.Os.Macos {
         try EnsureUnixWindowThread(io)
     } else {
@@ -428,7 +426,7 @@ OpenWindow(heap: &Heap, io: Io, o: WindowOptions): Error!Window from heap {
     for i in 0..tlen {
         tbuf[i] = src[i]
     }
-    rec_ptr := try AllocWindowRec(heap, o, tbuf, tlen, 2)
+    rec_ptr := try AllocWindowRec(o, tbuf, tlen, 2)
     rec_addr := raw.Addr(rec_ptr)
 
     EnqueueReq(rec_addr, ReqBitOpen)
@@ -439,7 +437,7 @@ OpenWindow(heap: &Heap, io: Io, o: WindowOptions): Error!Window from heap {
             st = (*rec_ptr).open_state.Load(atomic.Acquire)
         }
         if st == OpenOk {
-            return Window(heap: heap, rec: Cell[uint].New(rec_addr))
+            return Window(rec: Cell[uint].New(rec_addr))
         }
         if st == OpenFailed {
             var err_code: i64 = 0
