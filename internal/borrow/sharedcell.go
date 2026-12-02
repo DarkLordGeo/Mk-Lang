@@ -20,12 +20,13 @@ import "mk/internal/types"
 // sharedMovesNonPlain reports whether t itself, not a field of it, is a cell
 // through whose shared borrow a value that is not plain may be moved in or
 // out: ownCell(t), with a field in its own bytes, other than the atomic word
-// or raw pointer that makes it a cell, that is not plain after
-// substitution (Mutex[Res], core.SpinCore[?Res], sync.Once[Res], a struct
-// with a raw.Atomic beside a ?Res). Box[Res] holds Res behind its raw
-// pointer, outside the bytes a by-value copy holds; a struct with no such
-// field of its own, generic or not, is no cell, and a cell inside it is
-// found among its fields.
+// or raw pointer that makes it a cell, that holds bytes and is not plain
+// after substitution (Mutex[Res], core.SpinCore[?Res], sync.Once[Res], a
+// struct with a raw.Atomic beside a ?Res). Box[Res] holds Res behind its raw
+// pointer, outside the bytes a by-value copy holds, and a [0]mut T marker
+// (SpinGuard, Guard) holds no bytes at all; a struct with no such field of
+// its own, generic or not, is no cell, and a cell inside it is found among
+// its fields.
 func (w *walker) sharedMovesNonPlain(t types.TypeID) bool {
 	ty := w.tab.Get(t)
 	if ty.Kind != types.KNamed || w.items == nil {
@@ -40,7 +41,10 @@ func (w *walker) sharedMovesNonPlain(t types.TypeID) bool {
 		return false
 	}
 	for _, d := range decl {
-		if !w.rawLeaf(d) && !w.plain(w.subst(d, ty.Args)) {
+		if w.rawLeaf(d) {
+			continue
+		}
+		if f := w.subst(d, ty.Args); !w.noBytes(f, map[types.TypeID]bool{}) && !w.plain(f) {
 			return true
 		}
 	}
@@ -66,8 +70,12 @@ func (w *walker) ownCell(t types.TypeID, decl []types.TypeID) bool {
 
 // rawLeaf reports whether declared field type d holds inline a raw pointer
 // or an atomic word (atomicWord); a raw pointer counts only where the
-// declaration writes it, never inside another named type.
+// declaration writes it, never inside another named type, and a field that
+// holds no bytes ([0]*T) holds neither.
 func (w *walker) rawLeaf(d types.TypeID) bool {
+	if w.noBytes(d, map[types.TypeID]bool{}) {
+		return false
+	}
 	ty := w.tab.Get(d)
 	switch ty.Kind {
 	case types.KRawPtr:
@@ -88,11 +96,12 @@ func (w *walker) rawLeaf(d types.TypeID) bool {
 
 // atomicWord reports whether every byte of t is an atomic word: t is a
 // raw.Atomic, or an array of atomic words, or a struct or record whose
-// fields, substituted, are all atomic words or void, at least one an atomic
-// word (atomic.AtomicBool, atomic.Atomic[u32], Mutex[void], a struct of one
-// raw.Atomic). A raw pointer is none, so a List, which holds one, is none;
-// so is an enum, whose tag is no atomic word, and a type with any other
-// field beside its word (Mutex[i32], an atomic word beside a plain count).
+// fields, substituted, are all atomic words or hold no bytes (noBytes), at
+// least one an atomic word (atomic.AtomicBool, atomic.Atomic[u32],
+// Mutex[void], a struct of one raw.Atomic). A raw pointer is none, so a
+// List, which holds one, is none; so is an enum, whose tag is no atomic
+// word, a type with any other field beside its word (Mutex[i32], an atomic
+// word beside a plain count), and one whose only word is a [0]raw.Atomic.
 // memo holds this walk's answers; a type met again while its walk is in
 // progress is none.
 func (w *walker) atomicWord(t types.TypeID, memo map[types.TypeID]memoBit) bool {
@@ -119,7 +128,7 @@ func (w *walker) atomicWord(t types.TypeID, memo map[types.TypeID]memoBit) bool 
 		}
 		words, other := 0, false
 		for _, f := range w.inlineFields(t) {
-			if f == types.Void {
+			if w.noBytes(f, map[types.TypeID]bool{}) {
 				continue
 			}
 			if !w.atomicWord(f, memo) {
@@ -132,6 +141,48 @@ func (w *walker) atomicWord(t types.TypeID, memo map[types.TypeID]memoBit) bool 
 	}
 	memo[t] = bitOf(r)
 	return r
+}
+
+// noBytes reports whether t holds no bytes: void, an array of known length
+// zero or of elements that hold none, a record or struct whose fields,
+// substituted, all hold none (an empty struct, a [0]mut T marker). An array
+// whose length is not yet known, an enum, and a struct met again while its
+// walk is in progress are taken to hold bytes. seen holds the structs on the
+// walk's path.
+func (w *walker) noBytes(t types.TypeID, seen map[types.TypeID]bool) bool {
+	if t == types.Void {
+		return true
+	}
+	ty := w.tab.Get(t)
+	switch ty.Kind {
+	case types.KArray:
+		if ty.Len.Kind == types.CAValue {
+			if v := w.tab.Consts().Get(ty.Len.Value); v != nil && types.LoadUint(v.Bytes, len(v.Bytes)) == 0 {
+				return true
+			}
+		}
+		return w.noBytes(ty.Elem, seen)
+	case types.KRecord:
+		for _, f := range ty.Fields {
+			if !w.noBytes(f.Type, seen) {
+				return false
+			}
+		}
+		return true
+	case types.KNamed:
+		if _, isStruct := w.items.Get(ty.Item).Decl.(*types.StructDecl); !isStruct || seen[t] {
+			return false
+		}
+		seen[t] = true
+		defer delete(seen, t)
+		for _, f := range w.inlineFields(t) {
+			if !w.noBytes(f, seen) {
+				return false
+			}
+		}
+		return true
+	}
+	return false
 }
 
 // declFieldTypes is item id's fields as declared, in namedFields' order: a
