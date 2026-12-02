@@ -3,9 +3,9 @@
 // which edits rerun which gen line.
 //
 // What: the host side of the Type, Field, Variant, Method and Param queries
-// (typeKind, typeFields, fieldDoc, methodSignature and the rest), subst for
-// an instance's field types, and nameToks, typeToks and fnToks, which spell
-// a spliced Type as a resolved reference.
+// (typeKind, typeFields, fieldDoc, methodSignature and the rest), and
+// nameToks and typeToks, which spell a spliced Type as a resolved reference
+// (fn types in fntoks.go; an instance's field types come from subst.go).
 //
 // How: each query reads the stage-4 declaration view and records the
 // narrowest read that covers its answer: identity, structure, signature, or
@@ -316,17 +316,21 @@ func (r *run) argsOf(h hostType) []types.GenericArg {
 
 // fieldHandles hands out a view's fields of an instance with args
 // substituted; an unresolved field type is Opaque.
-func (r *run) fieldHandles(fs []FieldView, args []types.GenericArg) []uint32 {
+func (r *run) fieldHandles(fs []FieldView, args []types.GenericArg) ([]uint32, *types.EvalError) {
 	hs := make([]uint32, 0, len(fs))
 	for _, f := range fs {
 		ht := hostType{opaque: f.Unresolved}
 		if f.Type != types.NoType {
-			ht = hostType{id: r.subst(f.Type, args)}
+			t, err := r.subst(f.Type, args)
+			if err != nil {
+				return nil, err
+			}
+			ht = hostType{id: t}
 		}
 		r.fields = append(r.fields, fieldH{name: f.Name, typ: r.newType(ht), exported: f.Exported, span: f.Span})
 		hs = append(hs, uint32(len(r.fields)-1))
 	}
-	return hs
+	return hs, nil
 }
 
 // structureRead records ReadFields of item: "all" from the item's own
@@ -360,7 +364,9 @@ func (r *run) typeFields(m *eval.Machine, c *eval.Call) *types.EvalError {
 			return err
 		}
 		r.structureRead(m, it)
-		hs = r.fieldHandles(v.Fields, r.argsOf(h))
+		if hs, err = r.fieldHandles(v.Fields, r.argsOf(h)); err != nil {
+			return err
+		}
 	case tkRecord:
 		for _, f := range r.c.Types.Get(h.id).Fields {
 			r.fields = append(r.fields, fieldH{name: f.Name, typ: r.newType(hostType{id: f.Type}), exported: true})
@@ -393,7 +399,11 @@ func (r *run) typeVariants(m *eval.Machine, c *eval.Call) *types.EvalError {
 	args := r.argsOf(h)
 	hs := make([]uint32, 0, len(v.Variants))
 	for _, vv := range v.Variants {
-		r.variants = append(r.variants, variantH{name: vv.Name, fields: r.fieldHandles(vv.Fields, args), hasDiscr: vv.HasDiscr, discr: vv.Discr, span: vv.Span})
+		fs, err := r.fieldHandles(vv.Fields, args)
+		if err != nil {
+			return err
+		}
+		r.variants = append(r.variants, variantH{name: vv.Name, fields: fs, hasDiscr: vv.HasDiscr, discr: vv.Discr, span: vv.Span})
 		hs = append(hs, uint32(len(r.variants)-1))
 	}
 	m.SetHandles(c.Result, elemType(m, r, c), hs)
@@ -860,94 +870,6 @@ func (r *run) typeToks(id types.TypeID) []tok {
 	return r.lexed(r.c.Types.TypeString(id, nil))
 }
 
-// fnToks spells a fn type with its parameter, result and error types pinned
-// like any other spliced type (as Type.Name pins it). Flows are positional in
-// the type but written with names (ParamFlow, Flow), so a fn type with any
-// flow names its parameters p1, p2, ... and is parenthesized, which keeps its
-// flows from taking the rest of a comma list. The stage-4 view builds fn
-// types without flows (check's stage-4 fnType), so a generator normally meets
-// none; a checked fn type's flows are spelled the same way.
-func (r *run) fnToks(fn *types.FnType) []tok {
-	named := len(fn.Sources) > 0 || len(fn.Stores) > 0 || len(fn.Ends) > 0
-	for _, p := range fn.Params {
-		named = named || p.Into != types.NoParam
-	}
-	pname := func(i types.ParamIndex) tok { return identTok("p" + itoa(int(i))) }
-	word := func(s string) tok { return tok{kind: ast.TokIdent, text: s} } // a flow word, never looked up
-	var ts []tok
-	if named {
-		ts = append(ts, tok{kind: ast.TokLParen})
-	}
-	ts = append(ts, tok{kind: ast.TokFn}, tok{kind: ast.TokLParen})
-	for i, p := range fn.Params {
-		if i > 0 {
-			ts = append(ts, tok{kind: ast.TokComma})
-		}
-		if named {
-			ts = append(ts, pname(types.ParamIndex(i+1)), tok{kind: ast.TokColon})
-		}
-		ts = append(ts, r.typeToks(p.Type)...)
-		if p.Into != types.NoParam {
-			ts = append(ts, word("into"), pname(p.Into))
-		}
-	}
-	ts = append(ts, tok{kind: ast.TokRParen})
-	if fn.Result != types.Void || fn.Errors != types.EmptyErrors {
-		r.valueResult(fn.Result, fn.Errors, func() string {
-			return "the fn type `" + r.c.Types.TypeString(r.c.Types.Fn(*fn), nil) + "`"
-		})
-		ts = append(ts, tok{kind: ast.TokColon})
-		ts = append(ts, r.typeToks(r.c.Types.ReturnType(fn.Result, fn.Errors))...)
-	}
-	for i, s := range fn.Sources {
-		if i == 0 {
-			ts = append(ts, word("from"))
-		} else {
-			ts = append(ts, tok{kind: ast.TokComma})
-		}
-		ts = append(ts, pname(s.Param))
-		owner := types.NoType
-		if int(s.Param) >= 1 && int(s.Param) <= len(fn.Params) {
-			owner = fn.Params[s.Param-1].Type
-		}
-		for _, st := range s.Path {
-			ts = append(ts, tok{kind: ast.TokDot}, identTok(r.stepName(owner, st)))
-			owner = st.Type
-		}
-	}
-	for _, st := range fn.Stores {
-		ts = append(ts, tok{kind: ast.TokStar}, pname(st.From), word("into"), pname(st.Into))
-	}
-	for _, e := range fn.Ends {
-		ts = append(ts, word("ends"), pname(e))
-	}
-	if named {
-		ts = append(ts, tok{kind: ast.TokRParen})
-	}
-	return ts
-}
-
-// stepName is the name of the field a from-path step takes out of owner
-// (through references): FieldStep.Field indexes the declaring struct's
-// Fields.
-func (r *run) stepName(owner types.TypeID, st types.FieldStep) string {
-	for owner != types.NoType {
-		t := r.c.Types.Get(owner)
-		if t.Kind != types.KRef && t.Kind != types.KMut {
-			if t.Kind == types.KNamed {
-				if d, ok := r.c.Items.Get(t.Item).Decl.(*types.StructDecl); ok && int(st.Field) < len(d.Fields) {
-					return r.sym(d.Fields[st.Field].Name)
-				}
-			}
-			break
-		}
-		owner = t.Elem
-	}
-	source.ICEf(r.line.Span, "gen: a fn type's from path names field %d of %s, which has none", st.Field,
-		r.c.Types.TypeString(owner, nil))
-	return ""
-}
-
 // constArgToks spells a const argument: a value as its literal, SizeOf[T]()
 // as written.
 func (r *run) constArgToks(a types.ConstArg) []tok {
@@ -980,98 +902,6 @@ func (r *run) lexed(s string) []tok {
 		}
 	}
 	return ts
-}
-
-// subst rewrites a declaration's field type for an instance:
-// KParam index i becomes the instance's i-th argument, bottom-up, each
-// rebuilt type interned through Context.Types.
-func (r *run) subst(id types.TypeID, args []types.GenericArg) types.TypeID {
-	t := r.c.Types.Get(id)
-	tab := r.c.Types
-	switch t.Kind {
-	case types.KParam:
-		if int(t.Index) >= len(args) || args[t.Index].IsConst {
-			source.ICEf(r.line.Span, "gen: type parameter %d left after substitution", t.Index)
-		}
-		return args[t.Index].Type
-	case types.KRef, types.KMut, types.KSlice, types.KMutSlice, types.KRawPtr, types.KOptional:
-		e := r.subst(t.Elem, args)
-		if e == t.Elem {
-			return id
-		}
-		return tab.Intern(types.Type{Kind: t.Kind, Elem: e})
-	case types.KArray:
-		e, n := r.subst(t.Elem, args), r.substConst(t.Len, args)
-		if e == t.Elem && n == t.Len {
-			return id
-		}
-		return tab.Array(n, e)
-	case types.KErrorUnion:
-		e := r.subst(t.Elem, args)
-		if e == t.Elem {
-			return id
-		}
-		return tab.ErrorUnion(t.Errors, e)
-	case types.KNamed:
-		if len(t.Args) == 0 {
-			return id
-		}
-		as := make([]types.GenericArg, len(t.Args))
-		changed := false
-		for i, a := range t.Args {
-			if a.IsConst {
-				as[i] = types.ConstGenericArg(r.substConst(a.Const, args))
-			} else {
-				as[i] = types.TypeArg(r.subst(a.Type, args))
-			}
-			changed = changed || as[i] != a
-		}
-		if !changed {
-			return id
-		}
-		return tab.Named(t.Item, as)
-	case types.KRecord:
-		fs := make([]types.RecordField, len(t.Fields))
-		changed := false
-		for i, f := range t.Fields {
-			fs[i] = types.RecordField{Name: f.Name, Type: r.subst(f.Type, args)}
-			changed = changed || fs[i].Type != f.Type
-		}
-		if !changed {
-			return id
-		}
-		return tab.Record(fs)
-	case types.KFn:
-		fn := *t.Fn
-		fn.Params = append([]types.FnParam(nil), fn.Params...)
-		changed := false
-		for i := range fn.Params {
-			p := r.subst(fn.Params[i].Type, args)
-			changed = changed || p != fn.Params[i].Type
-			fn.Params[i].Type = p
-		}
-		res := r.subst(fn.Result, args)
-		changed = changed || res != fn.Result
-		fn.Result = res
-		if !changed {
-			return id
-		}
-		return tab.Fn(fn)
-	}
-	return id
-}
-
-func (r *run) substConst(c types.ConstArg, args []types.GenericArg) types.ConstArg {
-	switch c.Kind {
-	case types.CAParam:
-		if int(c.Param) >= len(args) || !args[c.Param].IsConst {
-			source.ICEf(r.line.Span, "gen: const parameter %d left after substitution", c.Param)
-		}
-		return args[c.Param].Const
-	case types.CASizeOf:
-		c.Type = r.subst(c.Type, args)
-	}
-	return c
 }
 
 // itoa is strconv.Itoa, for the printer.

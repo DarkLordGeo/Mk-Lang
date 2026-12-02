@@ -258,13 +258,13 @@ export plain view struct PPair {
 // step), so the spliced field is the very type of the field it mirrors.
 func TestSpliceFnTypeFlows(t *testing.T) {
 	for _, c := range []struct{ name, field, spelled string }{
-		{"per-field", "fn(x: &int, y: &int): Pair from (a: x, b: y)", "from (a: p1, b: p2)"},
-		{"per-field several", "fn(x: &int, y: &int): Pair from (a: x, y, b: y)", "from (a: p1, p2, b: p2)"},
-		{"per-field one", "fn(x: &int, y: &int): Pair from (b: y)", "from (b: p2)"},
-		{"per-field path", "fn(s: &Slot, y: &int): Pair from (a: s.r, b: y)", "from (a: p1.r, b: p2)"},
-		{"per-field optional", "fn(x: &int, y: &int): ?Pair from (a: x, b: y)", "?lib.Pair from (a: p1, b: p2)"},
-		{"per-field failing", "fn(x: &int, y: &int): Bad!Pair from (a: x, b: y)", "lib.Bad!lib.Pair from (a: p1, b: p2)"},
-		{"per-field record", "fn(x: &int, y: &int): (a: &int, b: &int) from (a: x, b: y)", "from (a: p1, b: p2)"},
+		{"per-field", "fn(x: &int, y: &int): Pair from (a: x, b: y)", "from(a: p1, b: p2)"},
+		{"per-field several", "fn(x: &int, y: &int): Pair from (a: x, y, b: y)", "from(a: p1, p2, b: p2)"},
+		{"per-field one", "fn(x: &int, y: &int): Pair from (b: y)", "from(b: p2)"},
+		{"per-field path", "fn(s: &Slot, y: &int): Pair from (a: s.r, b: y)", "from(a: p1.r, b: p2)"},
+		{"per-field optional", "fn(x: &int, y: &int): ?Pair from (a: x, b: y)", "?lib.Pair from(a: p1, b: p2)"},
+		{"per-field failing", "fn(x: &int, y: &int): Bad!Pair from (a: x, b: y)", "lib.Bad!lib.Pair from(a: p1, b: p2)"},
+		{"per-field record", "fn(x: &int, y: &int): (a: &int, b: &int) from (a: x, b: y)", "from(a: p1, b: p2)"},
 		{"flat", "fn(x: &int, y: &int): &int from x, y", "from p1, p2"},
 		{"into path", "fn(x: &int into h.st, h: mut Holder2)", "into p2.st"},
 		{"into nested path", "fn(x: &int into h.sub.st, h: mut Holder2)", "into p2.sub.st"},
@@ -274,7 +274,9 @@ func TestSpliceFnTypeFlows(t *testing.T) {
 		{"into plain", "fn(x: &int into s, s: mut Slot)", "into p2"},
 		{"store path", "fn(q: &Slot, h: mut Holder2) *q into h.st", "p1 into p2.st"},
 		{"store", "fn(q: &Slot, h: mut Slot) *q into h", "p1 into p2"},
-		{"private source step", "fn(h: &Priv, y: &int): Pair from (a: h.st.r, b: y)", "from (a: p1.st.r, b: p2)"},
+		{"all kinds", "fn(q: &Slot, x: &int into h.sub.st, h: mut Holder2, y: &int): Pair from (a: x, b: y) *q into h.st",
+			"(fn(p1: &lib.Slot, p2: &int into p3.sub.st, p3: mut lib.Holder2, p4: &int): lib.Pair from(a: p2, b: p4) * p1 into p3.st)"},
+		{"private source step", "fn(h: &Priv, y: &int): Pair from (a: h.st.r, b: y)", "from(a: p1.st.r, b: p2)"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			lib := flowLib + "\nexport struct S {\n    export f: " + c.field + "\n}\n"
