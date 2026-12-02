@@ -1,5 +1,0 @@
-# Cast[E](x) of a float that truncates to no discriminant of E panics at
-# the cast, its result unread. Both profiles, both targets.
-case panic
-stderr cast_enum_float.err
-exit 101

@@ -134,11 +134,6 @@ type Machine struct {
 	preBlock *cblock
 	preFrame int
 	npre     uint64
-	// foreign maps the high 32 bits of an address raw.FromAddr was given to
-	// the dead allocation that stands for that 4 GiB window in this
-	// evaluation, so equal addresses give equal pointer words; nil until the
-	// first.
-	foreign map[uint32]uint32
 	// tg is the tagged mode's state, nil in plain mode; every tagged hook on a
 	// general path is one test of it.
 	tg *tagState
