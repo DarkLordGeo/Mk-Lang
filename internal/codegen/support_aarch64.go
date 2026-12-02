@@ -9,7 +9,10 @@
 // the system-libc entry.
 //
 // How: each is a Go string of assembly that support.go puts in the support
-// pack. aarch64 is assembled and inspected, not run.
+// pack; each routine brackets itself with .cfi_startproc and .cfi_endproc
+// and states its CFA and saved-register rules, so .eh_frame (ELF) and
+// compact unwind or __eh_frame (Mach-O) cover it. aarch64 is assembled and
+// inspected, not run.
 
 package codegen
 
@@ -18,29 +21,60 @@ import (
 	"strings"
 )
 
-// arm64ELFStart passes the initial stack pointer to mk_start.
+// arm64ELFStart passes the initial stack pointer to mk_start. The return
+// address is undefined: _start is the outermost frame.
 const arm64ELFStart = `
+.cfi_startproc
+.cfi_undefined x30
 mov x29, #0
 mov x0, sp
 and sp, x0, #-16
 bl mk_start
 brk #1
+.cfi_endproc
 `
 
 // arm64Switch is mk_switch(from: x0, to: x1): x19 to x30, d8 to d15
 // and FPCR in a 176-byte frame; from[0] receives sp, to[0] gives the other's.
+// The CFA is sp + 176 from the sub to the add on either stack, since the
+// frame mk_switch loads has the layout it stored; each register's rule
+// names its slot. After the add the entry rule (CFA = sp, every register
+// in place) is back for the ret.
 const arm64Switch = `
+.cfi_startproc
+.cfi_remember_state
 sub sp, sp, #176
+.cfi_def_cfa_offset 176
 stp x19, x20, [sp, #0]
+.cfi_offset x19, -176
+.cfi_offset x20, -168
 stp x21, x22, [sp, #16]
+.cfi_offset x21, -160
+.cfi_offset x22, -152
 stp x23, x24, [sp, #32]
+.cfi_offset x23, -144
+.cfi_offset x24, -136
 stp x25, x26, [sp, #48]
+.cfi_offset x25, -128
+.cfi_offset x26, -120
 stp x27, x28, [sp, #64]
+.cfi_offset x27, -112
+.cfi_offset x28, -104
 stp x29, x30, [sp, #80]
+.cfi_offset x29, -96
+.cfi_offset x30, -88
 stp d8, d9, [sp, #96]
+.cfi_offset d8, -80
+.cfi_offset d9, -72
 stp d10, d11, [sp, #112]
+.cfi_offset d10, -64
+.cfi_offset d11, -56
 stp d12, d13, [sp, #128]
+.cfi_offset d12, -48
+.cfi_offset d13, -40
 stp d14, d15, [sp, #144]
+.cfi_offset d14, -32
+.cfi_offset d15, -24
 mrs x9, fpcr
 str x9, [sp, #160]
 mov x9, sp
@@ -60,36 +94,56 @@ ldp x23, x24, [sp, #32]
 ldp x21, x22, [sp, #16]
 ldp x19, x20, [sp, #0]
 add sp, sp, #176
+.cfi_restore_state
 ret
+.cfi_endproc
 `
 
 // arm64TaskStart calls entry (x19) with its argument (x20); never returns.
+// The return address is undefined: a task's first frame ends the walk.
 const arm64TaskStart = `
+.cfi_startproc
+.cfi_undefined x30
 mov x0, x20
 blr x19
 brk #1
+.cfi_endproc
 `
 
-// arm64CallSystem is mk_call_system(fn: x0, args: x1, ss: x2).
+// arm64CallSystem is mk_call_system(fn: x0, args: x1, ss: x2). While fn
+// runs on the system stack the CFA is x19 + 16, x19 holding the task
+// stack's pointer after the pair of x19 and x30 is pushed.
 const arm64CallSystem = `
+.cfi_startproc
 stp x19, x30, [sp, #-16]!
+.cfi_def_cfa_offset 16
+.cfi_offset x19, -16
+.cfi_offset x30, -8
 mov x19, sp
+.cfi_def_cfa_register x19
 mov x9, x0
 mov x0, x1
 ldr x10, [x2]
 mov sp, x10
 blr x9
 mov sp, x19
+.cfi_def_cfa_register sp
 ldp x19, x30, [sp], #16
+.cfi_def_cfa_offset 0
+.cfi_restore x19
+.cfi_restore x30
 ret
+.cfi_endproc
 `
 
 // arm64Clone is mk_clone(flags: x0, stack: x1, ptid: x2, ctid: x3, tls: x4,
 // fn: x5, arg: x6). arm64's clone (220) takes tls in x3 and ctid in
 // x4 (CONFIG_CLONE_BACKWARDS), so x3 and x4 are swapped through x9 before
 // svc. The child pops fn and arg, clears the frame and link registers,
-// calls fn(arg) and exits the thread (93).
+// calls fn(arg) and exits the thread (93); its path marks the return
+// address undefined, the end of a walk, and the parent's path returns.
 const arm64Clone = `
+.cfi_startproc
 sub x1, x1, #16
 stp x5, x6, [x1]
 mov x9, x3
@@ -98,6 +152,8 @@ mov x4, x9
 mov x8, #220
 svc #0
 cbnz x0, 1f
+.cfi_remember_state
+.cfi_undefined x30
 ldp x9, x0, [sp], #16
 mov x29, #0
 mov x30, #0
@@ -107,14 +163,20 @@ mov x8, #93
 svc #0
 brk #1
 1:
+.cfi_restore_state
 ret
+.cfi_endproc
 `
 
 // arm64Sigreturn is the SA_RESTORER of rt_sigaction: rt_sigreturn (139).
+// The return address is undefined, as on x86_64: the walk ends here.
 const arm64Sigreturn = `
+.cfi_startproc
+.cfi_undefined x30
 mov x8, #139
 svc #0
 brk #1
+.cfi_endproc
 `
 
 // arm64LibcEntryAsm is LibcEntryAsm for aarch64-linux: mk_libc_start is
