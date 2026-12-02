@@ -26,7 +26,8 @@ import (
 )
 
 // parCPkg is a package with a C import whose static inline function the
-// program uses (so it has a shim), n C sources and one assembly source.
+// program uses (so it has a shim), n C sources, each reaching inc/kv.h
+// through a relative -I, and one assembly source.
 func parCPkg(n int) map[string]string {
 	var srcs []string
 	files := map[string]string{}
@@ -34,8 +35,8 @@ func parCPkg(n int) map[string]string {
 	sum := ""
 	for i := 0; i < n; i++ {
 		is := strconv.Itoa(i)
-		srcs = append(srcs, `pkg.CSource(path: "c/s`+is+`.c", flags: ["-DV`+is+`=`+is+`"])`)
-		files["c/s"+is+".c"] = "#include \"lib/k.h\"\nint k_f" + is + "(void) { return V" + is + " + k_inl(0); }\n"
+		srcs = append(srcs, `pkg.CSource(path: "c/s`+is+`.c", flags: ["-DV`+is+`=`+is+`", "-Iinc"])`)
+		files["c/s"+is+".c"] = "#include \"lib/k.h\"\n#include \"kv.h\"\nint k_f" + is + "(void) { return V" + is + " + k_inl(0) + KV; }\n"
 		header += "int k_f" + is + "(void);\n"
 		sum += " + k.k_f" + is + "()"
 	}
@@ -44,6 +45,7 @@ func parCPkg(n int) map[string]string {
 	pkg := cBin("par", header, "", main)
 	pkg["pkg.mk"] = strings.Replace(pkg["pkg.mk"], "c_sources: [],", "c_sources: ["+strings.Join(srcs, ", ")+"],", 1)
 	pkg["pkg.mk"] = strings.Replace(pkg["pkg.mk"], "asm_sources: [],", `asm_sources: [pkg.AsmSource(path: "lib/seven.s", target: "")],`, 1)
+	pkg["inc/kv.h"] = "#define KV 0\n"
 	pkg["lib/seven.s"] = "\t.text\n\t.globl asm_seven\nasm_seven:\n\tmovl $7, %eax\n\tret\n"
 	for k, v := range files {
 		pkg[k] = v
@@ -56,6 +58,9 @@ type cObjRun struct {
 	names []string // the objects' paths under the work directory
 	bytes [][]byte
 	keys  []source.Hash
+	// compiled is the number of dependency files the run wrote: one per
+	// C object Clang compiled, none for a cache hit.
+	compiled int
 }
 
 // compileCObjs compiles s's C objects into a new work directory with the
@@ -85,6 +90,11 @@ func compileCObjs(t *testing.T, s *Session, cacheDir string, jobs int) cObjRun {
 		r.names, r.bytes = append(r.names, filepath.ToSlash(rel)), append(r.bytes, b)
 	}
 	r.keys = keys
+	deps, err := filepath.Glob(filepath.Join(work, "*", "*.d"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.compiled = len(deps)
 	return r
 }
 
@@ -129,6 +139,9 @@ func TestCObj_ParallelMatchesSerial(t *testing.T) {
 	// are written inside it, and their paths are in the keys.
 	cacheDir := filepath.Join(t.TempDir(), "cache")
 	serial := compileCObjs(t, s, cacheDir, 1)
+	if serial.compiled != n+1 {
+		t.Errorf("the cold run compiled %d C objects, want %d", serial.compiled, n+1)
+	}
 	if len(serial.names) != n+2 {
 		t.Fatalf("%d objects %q, want the shim, %d C sources and an assembly source", len(serial.names), serial.names, n)
 	}
@@ -148,8 +161,13 @@ func TestCObj_ParallelMatchesSerial(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if d := sameRun(serial, compileCObjs(t, s, cacheDir, step.jobs)); d != "" {
+		run := compileCObjs(t, s, cacheDir, step.jobs)
+		if d := sameRun(serial, run); d != "" {
 			t.Errorf("%s: %s", step.name, d)
+		}
+		// A warm run compiles nothing: every C object is a hit.
+		if want := map[bool]int{true: n + 1, false: 0}[step.cold]; run.compiled != want {
+			t.Errorf("%s compiled %d C objects, want %d", step.name, run.compiled, want)
 		}
 	}
 	// A whole build on eight workers prints the same.

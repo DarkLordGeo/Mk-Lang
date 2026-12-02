@@ -34,7 +34,7 @@ These are the functions sqlite needs when built with `SQLITE_OS_OTHER` ([std.db.
 
 Outside system-libc mode, C sources and static archives link against `std.libc` and the bin's import libraries, and nothing else.
 
-- A C source is compiled by Clang in the build's own directory, with the package root on its include path: `#include "include/x.h"` finds `<package>/include/x.h`. A relative `-I` in `CSource.flags` names a directory under the build's directory, not the package's.
+- A C source is compiled by Clang in the package root, with the package root on its include path: `#include "include/x.h"` finds `<package>/include/x.h`. A relative path in `CSource.flags` is under the package root: `-Iinclude` searches `<package>/include`.
 - A static archive must be built with no C runtime: `-ffreestanding -fno-stack-protector` for Clang or GCC, `/GS- /Zl` for MSVC.
 - A symbol that C code needs and nothing supplies is E0001, naming the archive, its member and the symbol. So is an archive member that the link pulls in and that holds static constructors or thread-local storage, which a Mk program never sets up unless the archive is linked `"static-crt"` ([linking libraries](../reference.md#linking-libraries)).
 - An import library (`.lib` for a DLL) is not an archive (E0202).
