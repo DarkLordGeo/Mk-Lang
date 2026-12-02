@@ -335,6 +335,7 @@ type dynLib struct {
 type linkPlan struct {
 	archives    []string
 	archiveKeys []source.Hash
+	archiveData [][]byte          // the archives' bytes, a macOS link's the target's slice
 	labels      map[string]string // archive path to its link's label
 	dlls        []*dynLib
 	// cand are the names the named DLLs may supply: the Mk externs, the
@@ -408,8 +409,15 @@ func (w *world) linkPlanFor(insts *mono.Instances, globals []codegen.Global, cob
 			}
 			h := source.NewHasher("mk.driver.archive.v1")
 			h.Bytes(b)
+			if p.macos {
+				var d *diag.Diagnostic
+				if b, d = machoArchiveLink(l, b); d != nil {
+					ds = append(ds, d)
+					continue
+				}
+			}
 			abs, _ := filepath.Abs(l.file())
-			p.archives, p.archiveKeys = append(p.archives, abs), append(p.archiveKeys, h.Sum())
+			p.archives, p.archiveKeys, p.archiveData = append(p.archives, abs), append(p.archiveKeys, h.Sum()), append(p.archiveData, b)
 			p.labels[abs] = l.label()
 			p.searched = append(p.searched, "archive "+l.label())
 			continue
@@ -504,7 +512,7 @@ func (w *world) linkPlanFor(insts *mono.Instances, globals []codegen.Global, cob
 			}
 		}
 	}
-	pulled := archivePull(p.archives, refs, defs)
+	pulled := archivePull(p.archives, p.archiveData, refs, defs)
 	for n := range refs {
 		if !defs[n] && !isVar[n] {
 			p.cand = append(p.cand, n)
@@ -1039,18 +1047,9 @@ type arMember struct {
 	data []byte
 }
 
-// readArchive lists the object members of a Unix ar archive (GNU, BSD or
-// the COFF .lib form): the symbol tables and the long-name table are
+// arMembers lists the object members of a Unix ar archive's bytes (GNU,
+// BSD or the COFF .lib form): the symbol tables and the long-name table are
 // skipped.
-func readArchive(file string) ([]arMember, error) {
-	b, err := os.ReadFile(file)
-	if err != nil {
-		return nil, err
-	}
-	return arMembers(b)
-}
-
-// arMembers is readArchive over the archive's bytes.
 func arMembers(b []byte) ([]arMember, error) {
 	const magic = "!<arch>\n"
 	if !bytes.HasPrefix(b, []byte(magic)) {
@@ -1114,15 +1113,16 @@ func arMembers(b []byte) ([]arMember, error) {
 // gains what pulled members define. The members of every archive are
 // visited together until nothing more is pulled, so a member of one
 // archive that only a later archive's member references is pulled too, as
-// lld pulls it. An archive mk cannot read pulls nothing here; the linker
-// reports what it lacks. It returns the pulled members, in archive and
-// member order.
-func archivePull(archives []string, refs, defs map[string]bool) []pulledMember {
+// lld pulls it. data holds each archive's bytes (a macOS link's, the
+// target's slice). An archive mk cannot read pulls nothing here, and the
+// linker reports what it lacks (a macOS link's is E0202 before). It
+// returns the pulled members, in archive and member order.
+func archivePull(archives []string, data [][]byte, refs, defs map[string]bool) []pulledMember {
 	type syms struct{ d, u []string }
 	var tab []syms
 	var members []pulledMember
-	for _, a := range archives {
-		ms, err := readArchive(a)
+	for i, a := range archives {
+		ms, err := arMembers(data[i])
 		if err != nil {
 			continue
 		}

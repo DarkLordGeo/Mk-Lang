@@ -11,11 +11,14 @@
 // How: a dynamic or framework link names the library's .tbd stub (copied
 // from an SDK or written by hand) or the .dylib itself, which ld64.lld reads
 // as an input; the executable loads the library by the install name the
-// file records. Only a library that supplies a name the bin uses goes on the
-// link line, after libSystem's stub, in the graph's order, so a name std's
-// libSystem list holds stays libSystem's. A dylib whose install name is
+// file records. The libraries go on the link line after libSystem's stub,
+// in the graph's order, so a name std's libSystem list holds stays
+// libSystem's: every framework, since the Objective-C runtime reaches its
+// classes by a name no extern spells, and any other library only when it
+// supplies a name the bin uses. A dylib whose install name is
 // @executable_path/<file> is copied beside the executable, as a named DLL
-// is on Windows. A static link's .a follows the objects, as on Linux.
+// is on Windows. A static link's .a (thin, or a universal file whose
+// target slice mk reads) follows the objects, as on Linux.
 
 package driver
 
@@ -57,8 +60,9 @@ func machoArchOf(target string) string {
 // for any target, past the kind and target checks of validateLinks: a
 // framework is macOS's alone; a dynamic or framework link names a .tbd or
 // .dylib that is built for the target, whose install name the link's name
-// matches and that needs no run-path; a static one names a .a. Each fault
-// is fail's, at the field.
+// matches and that needs no run-path; a static one names a .a that holds
+// an ar archive for the target (machoArchiveFor). Each fault is fail's, at
+// the field.
 func validateMacosLink(l Link, t *srcTree, fail func(field, format string, args ...any)) {
 	f := l.Field
 	if l.Kind == linkFramework && !macosLinkTarget(l.Target) {
@@ -92,6 +96,9 @@ func validateMacosLink(l Link, t *srcTree, fail func(field, format string, args 
 		return
 	}
 	if l.Kind == linkStatic {
+		if _, err := machoArchiveFor(raw, machoArchOf(l.Target)); err != nil {
+			fail(f+".path", "link %s: %s is not an archive mk links for %s: %v", l.Name, l.Path, l.Target, err)
+		}
 		return
 	}
 	lib, err := readMachoLib(raw, ext, machoArchOf(l.Target))
@@ -145,12 +152,13 @@ type machoLib struct {
 	labels  []string
 	copy    string // the name it is copied under beside the executable, "" for none
 	key     source.Hash
-	used    bool // it supplies a name the bin uses (finishMacho)
+	used    bool // a framework, or it supplies a name the bin uses (finishMacho)
 }
 
 // addMacho adds the dynamic or framework link l of a macOS bin to the
 // plan; links whose files record one install name are one library, read
-// from the first one's file alone. A fault is E0202 reason link at the link.
+// from the first one's file alone, and a framework if any of them is one. A
+// fault is E0202 reason link at the link.
 func (p *linkPlan) addMacho(l pkgLink) *diag.Diagnostic {
 	ext := strings.ToLower(path.Ext(l.Path))
 	if ext != ".tbd" && ext != ".dylib" {
@@ -172,6 +180,7 @@ func (p *linkPlan) addMacho(l pkgLink) *diag.Diagnostic {
 		if m.install == lib.install {
 			// The link reads the first file only, so only its names count.
 			m.labels = append(m.labels, l.label())
+			m.used = m.used || l.Kind == linkFramework
 			return nil
 		}
 	}
@@ -179,7 +188,8 @@ func (p *linkPlan) addMacho(l pkgLink) *diag.Diagnostic {
 	h := source.NewHasher("mk.driver.macholib.v1")
 	h.String(lib.install)
 	h.Bytes(raw)
-	m := &machoLib{file: abs, install: lib.install, funcs: lib.funcs, data: lib.data, labels: []string{l.label()}, key: h.Sum()}
+	m := &machoLib{file: abs, install: lib.install, funcs: lib.funcs, data: lib.data, labels: []string{l.label()}, key: h.Sum(),
+		used: l.Kind == linkFramework}
 	if ext == ".dylib" {
 		for _, pre := range []string{"@executable_path/", "@loader_path/"} {
 			if rest, ok := strings.CutPrefix(lib.install, pre); ok && rest != "" && !strings.Contains(rest, "/") {
@@ -192,9 +202,9 @@ func (p *linkPlan) addMacho(l pkgLink) *diag.Diagnostic {
 }
 
 // finishMacho decides, once the plan's candidates are known, which
-// libraries of a macOS bin go on the link line: each candidate name that
-// std's libSystem list does not hold goes to the first library that
-// exports it. A used dylib with an @executable_path/ install name is
+// libraries of a macOS bin go on the link line besides the frameworks
+// (addMacho marks them used): each candidate name that std's libSystem
+// list does not hold goes to the first library that exports it. A used dylib with an @executable_path/ install name is
 // copied beside the executable. An extern var that no object or pulled
 // member defines and that a library exports is E0001 at its declaration:
 // only functions resolve to a library.
@@ -244,7 +254,7 @@ func (p *linkPlan) finishMacho(w *world, vars []externVar) []*diag.Diagnostic {
 }
 
 // machoInputs are the files of the libraries the link reads, in the
-// graph's order: the used ones.
+// graph's order: the frameworks and the libraries whose names are used.
 func (p *linkPlan) machoInputs() []string {
 	var out []string
 	for _, m := range p.machos {
