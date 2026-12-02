@@ -35,7 +35,7 @@ func (fe *fnEmit) placeAddrReg(p mir.Place, dst Reg) {
 	if sl.size == 0 {
 		a.movImm64(dst, uint64(max(sl.align, 1)))
 	} else {
-		fe.leaLocal(dst, p.Local)
+		a.lea(dst, RBP, -sl.off)
 	}
 	var variant []types.FieldLayout
 	for _, st := range fe.b.Proj(p) {
@@ -64,9 +64,7 @@ func (fe *fnEmit) placeAddrReg(p mir.Place, dst Reg) {
 		case mir.ProjIndex:
 			idxSlot := fe.locals[st.A]
 			ir := g.reprOf(idxSlot.t)
-			if l, ok := fe.cacheLocal(mir.LocalPlace(mir.LocalID(st.A))); ok {
-				fe.loadLocalGP(l, R10, ir.bytes, ir.signed && ir.bytes < 8)
-			} else if ir.signed && ir.bytes < 8 {
+			if ir.signed && ir.bytes < 8 {
 				a.movsxLoad(ir.bytes, R10, RBP, -idxSlot.off)
 			} else {
 				a.movLoad(ir.bytes, R10, RBP, -idxSlot.off)
@@ -179,14 +177,6 @@ func (fe *fnEmit) loadScalarOperand(o mir.Operand, dst Reg) {
 			a.movXMMFromGP(r.bytes == 8, XMM0, dst)
 		}
 	case mir.OpCopy, mir.OpMove:
-		if l, ok := fe.cacheLocal(o.Place); ok {
-			if r.class == sFloat {
-				fe.loadLocalXMM(l, XMM0, r.bytes == 8)
-			} else {
-				fe.loadLocalGP(l, dst, r.bytes, false)
-			}
-			return
-		}
 		fe.placeAddrReg(o.Place, dst)
 		if r.class == sFloat {
 			a.movXMMLoad(r.bytes == 8, XMM0, dst, 0)
@@ -206,14 +196,9 @@ func (fe *fnEmit) storeOperandToSlot(o mir.Operand, base Reg, disp int32) {
 	}
 	if r.kind == rScalar {
 		fe.loadScalarOperand(o, RAX)
-		switch {
-		case base == RBP && fe.tempDisp(disp, r.bytes) && r.class == sFloat:
-			fe.storeTempXMM(r.bytes == 8, disp, XMM0)
-		case base == RBP && fe.tempDisp(disp, r.bytes):
-			fe.storeTempGP(r.bytes, disp, RAX)
-		case r.class == sFloat:
+		if r.class == sFloat {
 			a.movXMMStore(r.bytes == 8, base, disp, XMM0)
-		default:
+		} else {
 			a.movStore(r.bytes, base, disp, RAX)
 		}
 		return
@@ -310,10 +295,11 @@ func (fe *fnEmit) emitAssign(dst mir.Place, rv *mir.Rvalue) error {
 		}
 		if dr.kind == rScalar {
 			fe.loadScalarOperand(rv.A, RAX)
+			fe.placeAddrReg(dst, RDI)
 			if dr.class == sFloat {
-				fe.storeResultXMM(dst, dr.bytes == 8)
+				a.movXMMStore(dr.bytes == 8, RDI, 0, XMM0)
 			} else {
-				fe.storeResultGP(dst, dr.bytes, false)
+				a.movStore(dr.bytes, RDI, 0, RAX)
 			}
 			return nil
 		}
@@ -338,7 +324,8 @@ func (fe *fnEmit) emitAssign(dst mir.Place, rv *mir.Rvalue) error {
 
 	case mir.RvRef:
 		fe.placeAddrReg(rv.Place, RAX)
-		fe.storeResultGP(dst, 8, false)
+		fe.placeAddrReg(dst, RDI)
+		a.movStore(8, RDI, 0, RAX)
 
 	case mir.RvFnRef:
 		args := fe.b.GenericArgs[rv.Fn.Args.Start:rv.Fn.Args.End()]
@@ -346,12 +333,14 @@ func (fe *fnEmit) emitAssign(dst mir.Place, rv *mir.Rvalue) error {
 		sym := g.unit.Funcs[fi].Symbol
 		g.markExtern(sym)
 		a.leaSym(RAX, sym, g.symRelocKind(sym), 0)
-		fe.storeResultGP(dst, 8, false)
+		fe.placeAddrReg(dst, RDI)
+		a.movStore(8, RDI, 0, RAX)
 
 	case mir.RvGlobalRef:
 		sym := g.globalSym(rv.Item)
 		a.leaSym(RAX, sym, g.symRelocKind(sym), 0)
-		fe.storeResultGP(dst, 8, false)
+		fe.placeAddrReg(dst, RDI)
+		a.movStore(8, RDI, 0, RAX)
 
 	case mir.RvConstRef:
 		cd := g.items.Get(rv.Item).Decl.(*types.ConstDecl)
@@ -401,7 +390,8 @@ func (fe *fnEmit) emitAssign(dst mir.Place, rv *mir.Rvalue) error {
 			return nil
 		}
 		a.movLoad(8, RAX, RSI, 8)
-		fe.storeResultGP(dst, 8, false)
+		fe.placeAddrReg(dst, RDI)
+		a.movStore(8, RDI, 0, RAX)
 
 	case mir.RvDiscriminant:
 		fe.emitDiscriminant(dst, rv.Place)
@@ -439,7 +429,8 @@ func (fe *fnEmit) storeImmScalar(dst mir.Place, dr *repr, val uint64) {
 		return
 	}
 	fe.a.movImm64(RAX, val)
-	fe.storeResultGP(dst, dr.bytes, false)
+	fe.placeAddrReg(dst, RDI)
+	fe.a.movStore(dr.bytes, RDI, 0, RAX)
 }
 
 func (fe *fnEmit) emitUnary(dst mir.Place, dr *repr, rv *mir.Rvalue) {
@@ -462,7 +453,8 @@ func (fe *fnEmit) emitUnary(dst mir.Place, dr *repr, rv *mir.Rvalue) {
 				a.xorRR(RAX, RCX)
 				a.movXMMFromGP(true, XMM0, RAX)
 			}
-			fe.storeResultXMM(dst, ar.bytes == 8)
+			fe.placeAddrReg(dst, RDI)
+			a.movXMMStore(ar.bytes == 8, RDI, 0, XMM0)
 			return
 		}
 		bits := ar.bytes * 8
@@ -482,7 +474,8 @@ func (fe *fnEmit) emitUnary(dst mir.Place, dr *repr, rv *mir.Rvalue) {
 	case mir.BitNot:
 		a.notR(ar.bytes*8, RAX)
 	}
-	fe.storeResultGP(dst, dr.bytes, false)
+	fe.placeAddrReg(dst, RDI)
+	a.movStore(dr.bytes, RDI, 0, RAX)
 }
 
 func (fe *fnEmit) emitBinary(dst mir.Place, dr *repr, rv *mir.Rvalue) {
@@ -510,7 +503,8 @@ func (fe *fnEmit) emitBinary(dst mir.Place, dr *repr, rv *mir.Rvalue) {
 		a.cmpRR(bits, RAX, RCX)
 		a.setcc(intCondCC(op, ar.signed && ar.class == sInt), RAX)
 		a.extZ(8, RAX, RAX)
-		fe.storeResultGP(dst, 1, true)
+		fe.placeAddrReg(dst, RDI)
+		a.movStore(1, RDI, 0, RAX)
 		return
 	}
 
@@ -564,7 +558,8 @@ func (fe *fnEmit) emitBinary(dst mir.Place, dr *repr, rv *mir.Rvalue) {
 			a.shiftCL(bits, 5, RAX)
 		}
 	}
-	fe.storeResultGP(dst, dr.bytes, false)
+	fe.placeAddrReg(dst, RDI)
+	a.movStore(dr.bytes, RDI, 0, RAX)
 }
 
 func overflowCC(signed bool) CC {
@@ -684,7 +679,8 @@ func (fe *fnEmit) emitFloatBinary(dst mir.Place, op mir.BinOp, oa, ob mir.Operan
 			}
 		}
 		a.extZ(8, RAX, RAX)
-		fe.storeResultGP(dst, 1, true)
+		fe.placeAddrReg(dst, RDI)
+		a.movStore(1, RDI, 0, RAX)
 		return
 	}
 	var sseOp byte
@@ -699,7 +695,8 @@ func (fe *fnEmit) emitFloatBinary(dst mir.Place, op mir.BinOp, oa, ob mir.Operan
 		sseOp = 0x5E
 	}
 	a.sseBin(f64, sseOp, XMM0, XMM1)
-	fe.storeResultXMM(dst, f64)
+	fe.placeAddrReg(dst, RDI)
+	a.movXMMStore(f64, RDI, 0, XMM0)
 }
 
 func (fe *fnEmit) emitFloatRem(dst mir.Place, oa, ob mir.Operand, f64 bool) {
@@ -721,7 +718,8 @@ func (fe *fnEmit) emitFloatRem(dst mir.Place, oa, ob mir.Operand, f64 bool) {
 		fe.needOut(32)
 	}
 	fe.a.callSym(fe.pe.unit.Funcs[fi].Symbol)
-	fe.storeResultXMM(dst, f64)
+	fe.placeAddrReg(dst, RDI)
+	fe.a.movXMMStore(f64, RDI, 0, XMM0)
 }
 
 func (fe *fnEmit) emitStrCompare(dst mir.Place, op mir.BinOp, oa, ob mir.Operand) {
@@ -765,7 +763,8 @@ func (fe *fnEmit) emitStrCompare(dst mir.Place, op mir.BinOp, oa, ob mir.Operand
 			a.movImm64(RAX, 1)
 		}
 		a.bind(done)
-		fe.storeResultGP(dst, 1, false)
+		fe.placeAddrReg(dst, RDI)
+		a.movStore(1, RDI, 0, RAX)
 		return
 	}
 
@@ -799,5 +798,6 @@ func (fe *fnEmit) emitStrCompare(dst mir.Place, op mir.BinOp, oa, ob mir.Operand
 	a.setcc(intCondCC(op, false), RAX)
 	a.bind(done)
 	a.extZ(8, RAX, RAX)
-	fe.storeResultGP(dst, 1, true)
+	fe.placeAddrReg(dst, RDI)
+	a.movStore(1, RDI, 0, RAX)
 }

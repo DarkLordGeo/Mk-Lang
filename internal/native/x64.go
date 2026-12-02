@@ -123,14 +123,12 @@ type FuncSym struct {
 	Align     uint32
 	Hidden    bool
 	Export    bool
-	Local     bool // a file-local symbol (a spawn thunk): STB_LOCAL, COFF static
 	PrologLen uint8
 	HasFrame  bool
 	SiteSym   string // optional FuncTable site symbol name ("" => null site)
 	RowKind   uint32
 	RowSym    string     // symbol name for the private FuncRow descriptor
 	Lines     *FuncLines // line table (lines.go), nil for code with no source
-	Epilogues []Epilogue // each exit after its `leave` (epilogue.go)
 }
 
 // ObjModule collects all functions, static data, and external symbols of one pack.
@@ -156,7 +154,6 @@ type x64Asm struct {
 	relocs []Reloc
 	labels []int // -1 until bound
 	fixes  []labelFix
-	binds  int // labels bound so far: a join point ends what is known about registers
 }
 
 func newX64Asm() *x64Asm { return &x64Asm{} }
@@ -169,7 +166,6 @@ func (a *x64Asm) newLabel() Label {
 
 func (a *x64Asm) bind(l Label) {
 	a.labels[l] = len(a.buf)
-	a.binds++
 }
 
 func (a *x64Asm) off() int { return len(a.buf) }
@@ -780,19 +776,6 @@ func (a *x64Asm) callReg(r Reg) {
 	}
 	a.u8(0xFF)
 	a.modRM(2, uint8(r))
-}
-
-// jmpReg is jmp r with REX.W (REX.W FF /4). REX.W changes nothing in 64-bit
-// mode, but the Win64 unwinder takes a jump through a register after an
-// epilogue for a tail call out of the function only when it carries REX.W.
-func (a *x64Asm) jmpReg(r Reg) {
-	rex := uint8(0x48)
-	if r >= 8 {
-		rex |= 0x01
-	}
-	a.u8(rex)
-	a.u8(0xFF)
-	a.modRM(4, uint8(r))
 }
 
 // Atomics: lock xchg / lock cmpxchg / lock xadd / lock and / atomic load & store.

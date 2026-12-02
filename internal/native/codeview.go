@@ -10,9 +10,8 @@
 // x64, version "mk"), the file checksums subsection (no checksum, one entry
 // per file in first-use order) and the string table of the file names. Each
 // function with a line table gets its own .debug$S, a COMDAT associative
-// with its .text so /OPT:REF drops both: S_GPROC32 (no type index; S_LPROC32
-// for a file-local function, as LLVM's for a static one) with its readable
-// name, S_END, and a lines subsection of one file block with a
+// with its .text so /OPT:REF drops both: S_GPROC32 (no type index) with its
+// readable name, S_END, and a lines subsection of one file block with a
 // row and a column per line. The procedure's and the block's code offset
 // and section are SECREL and SECTION relocations against the function's
 // symbol. A file is named as LLVM names it: ".\" before the
@@ -36,7 +35,6 @@ const (
 	cvSObjName  = 0x1101
 	cvSCompile3 = 0x113C
 	cvSGProc32  = 0x1110
-	cvSLProc32  = 0x110F
 	cvSEnd      = 0x0006
 
 	cvMachineX64       = 0xD0
@@ -127,12 +125,8 @@ func cvFuncSection(f cvFunc, file uint32) ([]byte, []coffReloc) {
 	binary.LittleEndian.PutUint32(proc[12:], size) // parent, end and next stay 0
 	proc = append(proc, fn.Lines.Name...)
 	proc = append(proc, 0)
-	kind := uint16(cvSGProc32)
-	if fn.Local {
-		kind = cvSLProc32
-	}
 	var syms []byte
-	syms = cvRecord(syms, kind, proc)
+	syms = cvRecord(syms, cvSGProc32, proc)
 	syms = cvRecord(syms, cvSEnd, nil)
 	at(len(data) + 8 + 4 + 28) // subsection header, record header, then offset and section
 	data = cvSubsection(data, cvSubSymbols, syms)

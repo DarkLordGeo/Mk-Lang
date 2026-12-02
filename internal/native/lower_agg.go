@@ -23,7 +23,7 @@ import (
 )
 
 func (fe *fnEmit) emitCast(dst mir.Place, dt types.TypeID, dr *repr, rv *mir.Rvalue) {
-	g := fe.pe
+	a, g := fe.a, fe.pe
 	at := fe.operandType(rv.A)
 	ar := g.reprOf(at)
 	if rv.Cast == mir.CastNarrow {
@@ -38,10 +38,11 @@ func (fe *fnEmit) emitCast(dst mir.Place, dt types.TypeID, dr *repr, rv *mir.Rva
 		ar = fe.checkedCastChecks(ar, dr, at)
 	}
 	fe.convertScalar(ar, dr)
+	fe.placeAddrReg(dst, RDI)
 	if dr.class == sFloat {
-		fe.storeResultXMM(dst, dr.bytes == 8)
+		a.movXMMStore(dr.bytes == 8, RDI, 0, XMM0)
 	} else {
-		fe.storeResultGP(dst, dr.bytes, false)
+		a.movStore(dr.bytes, RDI, 0, RAX)
 	}
 }
 
@@ -292,7 +293,8 @@ func (fe *fnEmit) emitAggregate(dst mir.Place, dt types.TypeID, dr *repr, rv *mi
 		case mir.AggNone:
 			a.xorRR32(RAX, RAX)
 		}
-		fe.storeResultGP(dst, dr.bytes, false)
+		fe.placeAddrReg(dst, RDI)
+		a.movStore(dr.bytes, RDI, 0, RAX)
 		return
 	}
 
@@ -427,7 +429,8 @@ func (fe *fnEmit) emitDiscriminant(dst mir.Place, p mir.Place) {
 		case sRaw:
 			fe.emitNicheDiscr(g.layout(t), RSI)
 		}
-		fe.storeResultGP(dst, 8, false)
+		fe.placeAddrReg(dst, RDI)
+		a.movStore(8, RDI, 0, RAX)
 		return
 	}
 	l := g.layout(t)
@@ -439,7 +442,8 @@ func (fe *fnEmit) emitDiscriminant(dst mir.Place, p mir.Place) {
 	} else {
 		a.movLoad(int(l.Tag.Size), RAX, RSI, 0)
 	}
-	fe.storeResultGP(dst, 8, false)
+	fe.placeAddrReg(dst, RDI)
+	a.movStore(8, RDI, 0, RAX)
 }
 
 func (fe *fnEmit) emitNicheDiscr(l *types.Layout, ptrReg Reg) {
