@@ -733,8 +733,8 @@ An ordered set in an arena: Add, Has and Remove in O(log n), iteration
 in ascending order, and the set operations in one merged pass. T needs
 Ord. Its nodes live in the arena and are freed with it; a node emptied
 by Remove is reused by a later Add. The arena frees the members
-unconsumed, so the set holds no linear member: Add of one panics with
-code 8. A HeapSet holds them.
+unconsumed, so the set holds no linear member: Add of one is E0701 at
+the call. A HeapSet holds them.
 
 ### `BTreeSet.Add`
 
@@ -745,8 +745,9 @@ export BTreeSet[T].Add(mut self, x: T into self): OutOfMemory!bool
 - Errors: OutOfMemory
 
 Adds x and returns true when it was not a member. When it was, the
-stored member stays and x is dropped. Panics (code 8) when T is linear,
-since the arena would free the member unconsumed. Fails with
+stored member stays and x is dropped. A call with a linear T is E0701,
+since the arena would free the member unconsumed; the diagnostic names
+HeapSet. Fails with
 OutOfMemory when a node split needs a node the arena cannot give; the
 nodes are allocated before anything moves, so x is then not consumed
 and the set is unchanged. O(log n) nodes and O(B log n) compares;
@@ -868,8 +869,8 @@ export BTreeSet[T].Remove(mut self, x: &T): bool
 ```
 
 Removes x and returns whether it was a member; the stored member is
-dropped. O(log n); it allocates nothing, and a node it empties is kept
-for the next split.
+dropped, so a call with a linear T is E0701. O(log n); it allocates
+nothing, and a node it empties is kept for the next split.
 
 ### `BTreeSet.SymmetricDifference`
 
@@ -2035,8 +2036,8 @@ export HeapSet[T].Add(mut self, a: &Alloc, x: T into self): OutOfMemory!bool
 
 Adds x and returns true when it was not a member. When it was, the
 stored member stays and x is freed with a, with its Free, as
-HeapMap.Replace frees a given key; a linear T that is not Free then
-panics (code 11): use Has first. Panics (code 12) when a is not the
+HeapMap.Replace frees a given key; a call is E0701 when T is linear and
+not Free. Panics (code 12) when a is not the
 allocator given to New. OutOfMemory when the table cannot grow, and then
 the caller still owns x and the set is unchanged. Expected O(1); growth
 doubles the table and is amortized O(1).
@@ -2059,8 +2060,8 @@ export HeapSet[T].FreeEach(self, a: &Alloc, const release: fn(T))
 ```
 
 Hands every member to release, in the set's order, then frees the
-table. Use it for members that are linear and not Free. Panics (code
-12) when a is not the allocator given to New. release may capture
+table, so the members end as release says rather than with their Free.
+Panics (code 12) when a is not the allocator given to New. release may capture
 locals and must consume its argument. O(capacity) and n calls of
 release.
 
@@ -2147,8 +2148,8 @@ export HeapSet[T].Remove(mut self, x: &T): bool
 ```
 
 Removes x and returns whether it was a member. The stored member is
-dropped, so a linear T panics (code 8): use Take. Expected O(1); frees
-nothing.
+dropped, so a call with a linear T is E0701: Take hands the member back.
+Expected O(1); frees nothing.
 
 ### `HeapSet.SymmetricDifference`
 
