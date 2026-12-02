@@ -19,9 +19,10 @@
 // flags' directories included, or beside an includer, or one a
 // __has_include asked for, is a miss; the key names the source's
 // package-relative path too. An object whose flags or lookups this does
-// not model is not cached, nor is an assembly source's (its .include and
-// .incbin files are in no dependency file), and the link's key takes its
-// bytes. The translation, the shim and the C sources search
+// not model is not cached, nor is an assembly source's, nor one whose
+// source, command line or dependency spells an assembler .include or
+// .incbin (cobjAsmFree: the files they read are in no dependency file),
+// and the link's key takes its bytes. The translation, the shim and the C sources search
 // the same -I directories: the package root, then every C import's
 // include_dirs (the package's C imports are one translation unit, so they
 // share one path).
@@ -707,10 +708,11 @@ func (w *world) cObjectsOf(ctx context.Context, ci *cImports, dir string, tools 
 		h.Bytes(src)
 		base := h.Sum()
 		// A flag cobjSearchDirs does not model leaves the object uncached: a
-		// miss, never a stale hit. So does an assembly source: the files its
-		// .include and .incbin directives read are in no dependency file.
+		// miss, never a stale hit. So does an assembly source, or a unit whose
+		// text spells an assembler file directive: the files .include and
+		// .incbin read are in no dependency file.
 		dirs, modelled := cobjSearchDirs(cj)
-		modelled = modelled && !j.asm
+		modelled = modelled && !j.asm && cobjAsmFree(src, args)
 		if st != nil && modelled {
 			if key, ok := cobjCandidate(dh, cimport.Cands(st, cobjListKey(base)), base); ok {
 				if p, ok, _ := st.FilePath(cache.KindCObj, key); ok {
@@ -749,10 +751,11 @@ func (w *world) cObjectsOf(ctx context.Context, ci *cImports, dir string, tools 
 			texts = append(texts, string(src))
 		}
 		key, cand, ok := cobjKey(dh, base, cj.DepFile, j.in, dirs, roots, texts...)
-		if !ok || !modelled {
+		if !ok || !modelled || !cobjDepsAsmFree(cand.Deps) {
 			// An object not cached may have read what its key does not name
 			// (a file a flag names, a header the -MD list leaves out or names
-			// by a path this cannot read), so the link's key takes its bytes.
+			// by a path this cannot read, a file its assembly reads), so the
+			// link's key takes its bytes.
 			data, err := os.ReadFile(out)
 			if err != nil {
 				return nil, nil, []*diag.Diagnostic{diag.Toolchain("fs", "read "+filepath.Base(out), pathErrText(err), "cannot read the object of "+filepath.Base(j.in))}
@@ -798,8 +801,9 @@ func cobjObjKey(base source.Hash, c cimport.Cand) source.Hash {
 // (cimport.Cand, the translation's shape).
 func cobjListKey(base source.Hash) source.Hash {
 	// The domain names the candidates' format and what their negatives
-	// cover: a list written by another rule is never read.
-	h := source.NewHasher("mk.driver.cobj.cands.v4")
+	// cover and which units are stored: a list written by another rule is
+	// never read.
+	h := source.NewHasher("mk.driver.cobj.cands.v5")
 	h.Hash(base)
 	return h.Sum()
 }
