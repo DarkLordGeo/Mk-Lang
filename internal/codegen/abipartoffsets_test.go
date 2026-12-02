@@ -77,6 +77,7 @@ func partOffsetTypes(e *testEnv) map[string]types.TypeID {
 	pt3 := e.errItem("Pt3", types.F32, types.F32, types.F32)
 	badSet := e.tt.ErrorSet([]types.ErrorMember{{Item: bad}})
 	pt3Set := e.tt.ErrorSet([]types.ErrorMember{{Item: pt3}})
+	goneSet := e.tt.ErrorSet([]types.ErrorMember{{Item: e.errItem("Gone")}})
 	return map[string]types.TypeID{
 		"AF": af, "AI": ai, "PF": pf, "PI": pi, "FI": fi, "P3": p3, "W3": w3, "V3": v3, "V4": v4,
 		"Bad!AF":    e.tt.ErrorUnion(badSet, af),
@@ -88,6 +89,11 @@ func partOffsetTypes(e *testEnv) map[string]types.TypeID {
 		"Pt3!void":  e.tt.ErrorUnion(pt3Set, types.Void),
 		"Pt3!AI":    e.tt.ErrorUnion(pt3Set, ai),
 		"Pt3 value": e.tt.ErrorSetType(pt3Set),
+		"Gone!AF":   e.tt.ErrorUnion(goneSet, af),
+		"Gone!AI":   e.tt.ErrorUnion(goneSet, ai),
+		"Gone!V3":   e.tt.ErrorUnion(goneSet, v3),
+		"Gone!W3":   e.tt.ErrorUnion(goneSet, w3),
+		"Gone!PF":   e.tt.ErrorUnion(goneSet, pf),
 	}
 }
 

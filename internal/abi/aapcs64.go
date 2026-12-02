@@ -23,7 +23,7 @@ func aapcsHFA(v *view, t types.TypeID, size uint64, align uint32) (Slot, bool) {
 	if !ok {
 		return Slot{}, false
 	}
-	s := Slot{Kind: Direct, Size: size, Align: align}
+	s := Slot{Kind: Direct, Size: size, Align: align, Stride: base}
 	for i := 0; i < members; i++ {
 		s.Parts = append(s.Parts, floatPart(base))
 	}

@@ -1,13 +1,16 @@
 // Why: the cross-module half of the abiparts run test: values whose register parts are not
 // contiguous in memory, declared and made in one module and read in another.
 // What: types whose eightbytes hold one f32 or i32 each after padding (AF, AI, PF, PI, W3, P3),
-// one whose high eightbyte is two f32s (V3), the error Pt3 whose payload ends in two f32s, and
+// one whose high eightbyte is two f32s (V3), the error Pt3 whose payload ends in two f32s, the
+// payloadless error Gone (so an E!T payload is alone in its eightbyte), and
 // exported functions that make them, fail with them or take them as parameters.
 // How: align(8) puts a 4-byte field alone in its eightbyte; every function is called directly.
 
 export error Bad(at: int)
 
 export error Pt3(a: f32, b: f32, c: f32)
+
+export error Gone
 
 export struct V3 {
     export a: f32
@@ -91,6 +94,27 @@ export Check3(k: int): Pt3!void {
         f := Cast[f32](k)
         fail Pt3(a: f + 0.5, b: f + 1.5, c: f + 2.5)
     }
+}
+
+export TryAF(k: int): Gone!AF {
+    if k < 0 {
+        fail Gone
+    }
+    return AF(x: Cast[f32](k) + 0.25)
+}
+
+export TryAI(k: int): Gone!AI {
+    if k < 0 {
+        fail Gone
+    }
+    return AI(x: Cast[i32](k) + 9)
+}
+
+export TryW3(k: int): Gone!W3 {
+    if k < 0 {
+        fail Gone
+    }
+    return W3(x: Cast[i32](k) + 5, y: AI(x: Cast[i32](k) + 6))
 }
 
 export SumPF(p: PF, q: PF): f32 {

@@ -101,6 +101,20 @@ export Main(sys: &System): WriteError!void {
         }
     }
     try sys.Print("bad {b}\n", (b: bad.x))
+    taf := parts.TryAF(2 * k) else {
+        parts.AF(x: 0.0)
+    }
+    tai := parts.TryAI(3 * k) else {
+        parts.AI(x: 0)
+    }
+    tw := parts.TryW3(4 * k) else {
+        parts.W3(x: 0, y: parts.AI(x: 0))
+    }
+    try sys.Print("try af {a} ai {b} w3 {c} {d}\n", (a: taf.x, b: tai.x, c: tw.x, d: tw.y.x))
+    gone := parts.TryAI(-k) else {
+        parts.AI(x: -1)
+    }
+    try sys.Print("gone {g}\n", (g: gone.x))
     try sys.Print("sum pf {s}\n", (s: parts.SumPF(p, parts.MakePF(k))))
     try sys.Print("sum pi {s}\n", (s: parts.SumPI(q, parts.MakePI(k))))
     lv := LocalV3(3 * k) else {

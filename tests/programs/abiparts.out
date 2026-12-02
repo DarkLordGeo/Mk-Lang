@@ -6,6 +6,8 @@ w3 11 12
 p3 9 18 27
 pt3 2.5 3.5 4.5
 bad -100
+try af 2.25 ai 12 w3 9 10
+gone -1
 sum pf 1926.75
 sum pi 3276
 local v3 3.5 4.5 5.5
