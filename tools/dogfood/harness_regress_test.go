@@ -213,7 +213,7 @@ func testHarness(t *testing.T, work string) *harness {
 		t.Fatal(err)
 	}
 	h.root, h.work, h.mk, h.mkID = root, work, selfExe(t), "fake0001"
-	h.targets, h.profiles = []string{hostTarget()}, []string{"dev"}
+	h.targets, h.modes = []string{hostTarget()}, []Mode{allModes[0]}
 	h.rep = &Report{Started: time.Now()}
 	if err := h.newScratch(); err != nil {
 		t.Fatal(err)
@@ -755,7 +755,7 @@ func TestStdDependencyReselects(t *testing.T) {
 	if got := h.stdClosure(d.Imports); !strings.Contains(strings.Join(got, " "), "std.hash std.raw std.rt std.sys std.task std.text") {
 		t.Errorf("closure %q", got)
 	}
-	h.passed[stateKey("x", hostTarget(), "dev")] = h.digest(d)
+	h.passed[stateKey("x", hostTarget(), "llvm-dev")] = h.digest(d)
 	if err := h.writeState(); err != nil {
 		t.Fatal(err)
 	}

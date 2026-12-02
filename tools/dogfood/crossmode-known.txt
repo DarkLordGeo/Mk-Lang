@@ -1,0 +1,12 @@
+# The known cross-mode mismatches of the dogfoods: tools/dogfood run reads
+# this list when it runs the repository's Dogfoods (-known names another).
+#
+# A case runs in llvm-dev, native-dev and llvm-release, and each mode that
+# reads the same case files is compared with the first of them. A line
+#
+#   <dogfood>/<case> <target> <mode compared with>,<mode that differs> <kind>[,<kind>...]
+#
+# tolerates that difference (kinds: exit, stdout, stderr) and the differing
+# mode's own failures of the case, while it reproduces exactly; a listed
+# difference that reproduces otherwise, or no longer does, fails the run, so
+# the line goes when the bug is fixed. # starts a comment.

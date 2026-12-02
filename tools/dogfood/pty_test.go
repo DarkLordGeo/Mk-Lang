@@ -184,7 +184,7 @@ func TestLinuxJobScratch(t *testing.T) {
 	if !ok {
 		t.Fatal("linuxJob failed")
 	}
-	tmp := "/tmp/mk-run-42/kvd.release.admin.7"
+	tmp := "/tmp/mk-run-42/kvd.llvm-release.admin.7"
 	if j.Tmp != tmp || x.Tmp != tmp || j.Dir != work {
 		t.Errorf("Tmp %q, Subst.Tmp %q, Dir %q", j.Tmp, x.Tmp, j.Dir)
 	}
@@ -303,7 +303,7 @@ func TestPtyEndToEnd(t *testing.T) {
 	if len(runs) != 1 {
 		t.Fatalf("the failed run's scratch: %q, want one", runs)
 	}
-	caseDir := filepath.Join(runs[0], "work", "term", targetWindows+"-dev", "scratch")
+	caseDir := filepath.Join(runs[0], "work", "term", targetWindows+"-llvm-dev", "scratch")
 	if _, err := os.Stat(caseDir); err != nil {
 		t.Errorf("the scratch case's working directory: %v", err)
 	}
@@ -321,7 +321,7 @@ func TestPtyEndToEnd(t *testing.T) {
 	// ptyrun alone, with a program that never exits after the
 	// script: killed when --limit passes.
 	ptyrun := filepath.Join(runs[0], "bin", "ptyrun", targetWindows, "ptyrun.exe")
-	prog := filepath.Join(runs[0], "bin", "term", targetWindows+"-dev", "term.exe")
+	prog := filepath.Join(runs[0], "bin", "term", targetWindows+"-llvm-dev", "term.exe")
 	dir := t.TempDir()
 	write(t, dir, map[string]string{"s.pty": "expect 1\n"})
 	tr := filepath.Join(dir, "transcript")

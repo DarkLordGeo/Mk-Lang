@@ -517,3 +517,101 @@ func TestCrossModeFreestanding(t *testing.T) {
 		t.Errorf("-modes native-dev on x86_64-freestanding alone: exit %d, want 2\n%s", code, out)
 	}
 }
+
+// TestCrossModeLinuxBatch: a Windows host runs the Linux cases of every
+// mode in one batch under the WSL lock, each mode with executables and
+// budgets of its own, and compares their results as the host's.
+func TestCrossModeLinuxBatch(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("a Linux host runs its Linux cases itself, not in a batch through wsl.exe")
+	}
+	tmp := t.TempDir()
+	files := dogfoodFiles("x")
+	files["cases/m.args"], files["cases/m.out"] = "mode\n", "same\n"
+	write(t, filepath.Join(tmp, "x"), files)
+	d, err := loadDogfood(filepath.Join(tmp, "x"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fakeEnv(t)
+	h := testHarness(t, filepath.Join(tmp, "work"))
+	h.targets, h.modes, h.pwsh = []string{targetLinux}, allModes, "pwsh-stub"
+	var got []Job
+	h.lockedRunner = func(_ *Dogfood, jobs []Job) (*JobResults, error) {
+		got = jobs
+		res := &JobResults{}
+		for _, j := range jobs {
+			out := "same\n"
+			if strings.Contains(j.Suite, "native-dev") {
+				out = "other\n"
+			}
+			res.Results = append(res.Results, JobResult{Stdout: []byte(out)})
+		}
+		return res, nil
+	}
+	h.runAll([]*Dogfood{d})
+	if len(got) != 3 {
+		t.Fatalf("%d jobs, want one per mode: %+v", len(got), got)
+	}
+	for i, m := range allModeNames {
+		j := got[i]
+		if j.Suite != targetLinux+" "+m || j.Case != targetLinux+" "+m+" m" || !strings.Contains(strings.Join(j.Argv, " "), "x86_64-linux-"+m) {
+			t.Errorf("job %d: suite %q case %q argv %q, want %s's own", i, j.Suite, j.Case, j.Argv, m)
+		}
+	}
+	dr := h.rep.Dogfoods[0]
+	if dr.Compared != 2 || len(dr.CrossModes) != 1 || dr.CrossModes[0].Modes[1] != "native-dev" || dr.CrossModes[0].Status != "fail" {
+		t.Fatalf("compared %d, mismatches %+v", dr.Compared, dr.CrossModes)
+	}
+	for _, rr := range dr.Runs {
+		c := rr.Cases[0]
+		cross := slices.ContainsFunc(c.Diffs, func(s string) bool {
+			return strings.HasPrefix(s, "differs from llvm-dev: stdout differs at byte 0 (line 1): llvm-dev \"same\\n\", native-dev \"other\\n\"")
+		})
+		if (rr.Mode == "native-dev") != cross || (rr.Mode == "native-dev") != (rr.Status == "fail") {
+			t.Errorf("%s: %s, diffs %q", rr.Mode, rr.Status, c.Diffs)
+		}
+	}
+}
+
+// TestCrossModeState: a whole-folder run records each mode's pass under
+// its own key, and -changed runs a dogfood again for a mode it has not
+// passed in.
+func TestCrossModeState(t *testing.T) {
+	tmp := t.TempDir()
+	dogs := filepath.Join(tmp, "Dogfoods")
+	files := dogfoodFiles("x")
+	files["cases/m.args"], files["cases/m.out"] = "mode\n", "same\n"
+	write(t, filepath.Join(dogs, "x"), files)
+	work := filepath.Join(tmp, "work")
+	fakeEnv(t)
+	common := []string{"run", "-dir", dogs, "-work", work, "-mk", selfExe(t), "-target", hostTarget()}
+	var out bytes.Buffer
+	if code := run(append(common, "-modes", "llvm-dev,native-dev"), &out, &out); code != 0 {
+		t.Fatalf("run: exit %d\n%s", code, out.String())
+	}
+	b, err := os.ReadFile(filepath.Join(work, "dogfood-state", "x.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var st State
+	if err := json.Unmarshal(b, &st); err != nil {
+		t.Fatal(err)
+	}
+	var keys []string
+	for k := range st.Passed {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	if want := []string{"x " + hostTarget() + " llvm-dev", "x " + hostTarget() + " native-dev"}; !slices.Equal(keys, want) {
+		t.Errorf("state keys %q, want %q", keys, want)
+	}
+	out.Reset()
+	if code := run(append(common, "-changed", "-modes", "native-dev"), &out, &out); code != 0 || !strings.Contains(out.String(), "unchanged since its last pass") {
+		t.Errorf("-changed in a mode that passed: exit %d\n%s", code, out.String())
+	}
+	out.Reset()
+	if code := run(append(common, "-changed"), &out, &out); code != 0 || strings.Contains(out.String(), "unchanged since") || !strings.Contains(out.String(), "llvm-release") {
+		t.Errorf("-changed with a mode not yet passed: exit %d\n%s", code, out.String())
+	}
+}

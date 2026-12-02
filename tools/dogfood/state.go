@@ -10,7 +10,7 @@
 // the tree, compilerID; else -mk's build ID), of a dogfood's files and of the std
 // modules it reaches (its imports, renamed or not, closed over std's own
 // imports, plus the runtime modules every program links) is kept for each
-// (dogfood, target, profile) that last passed in a run of the whole folder
+// (dogfood, target, mode) that last passed in a run of the whole folder
 // (the gate's; an -only run records nothing), one file per dogfood
 // under <work>/dogfood-state/, as tools/gate keeps fuzz-state.json; run
 // -changed selects the dogfoods with a run whose digest differs. mk is in
@@ -43,7 +43,7 @@ type State struct {
 	Bench   map[string]*BenchBase `json:"bench,omitempty"` // stateKey -> baseline
 }
 
-// BenchBase is the bench baseline of one (dogfood, target, profile): the
+// BenchBase is the bench baseline of one (dogfood, target, mode): the
 // best time seen since the bench case's files (Files, their digest) last
 // changed, with the mk that took it and whether the machine lock was held.
 type BenchBase struct {
@@ -67,7 +67,8 @@ func benchFiles(d *Dogfood) string {
 	return hex.EncodeToString(sum.Sum(nil))
 }
 
-func stateKey(name, target, profile string) string { return name + " " + target + " " + profile }
+// stateKey names one (dogfood, target, mode) in the state files.
+func stateKey(name, target, mode string) string { return name + " " + target + " " + mode }
 
 // statePath is one dogfood's state file, so harnesses that run different
 // dogfoods at once never write the same file.
@@ -125,7 +126,7 @@ func (h *harness) writeState() error {
 	return nil
 }
 
-// selectChanged keeps the dogfoods with a selected (target, profile) run
+// selectChanged keeps the dogfoods with a selected (target, mode) run
 // whose digest differs from the state file's, and records why.
 func (h *harness) selectChanged(dogs []*Dogfood) []*Dogfood {
 	var out []*Dogfood
@@ -137,9 +138,9 @@ func (h *harness) selectChanged(dogs []*Dogfood) []*Dogfood {
 			if !contains(h.targets, t) {
 				continue
 			}
-			for _, p := range h.profiles {
-				if st.Passed[stateKey(d.Name, t, p)] != dg {
-					stale = append(stale, t+" "+p)
+			for _, m := range h.modesFor(t) {
+				if st.Passed[stateKey(d.Name, t, m.Name)] != dg {
+					stale = append(stale, t+" "+m.Name)
 				}
 			}
 		}
