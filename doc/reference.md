@@ -7217,6 +7217,7 @@ export Main(sys: &System): WriteError!void {
 - `if T is T` always holds and narrows nothing: `T` keeps its own bounds there.
 - An `X` that holds `T` inside another type (`?T`, `[]T`, `Box[T]`, `fn(T)`, `E!int` for an `E`, `fn(): T!void`), directly or through an enclosing branch, is E0701 at `is`: no type is its own optional or its own error. A bare error set that lists `T` among its members (`if E is E | A`) is a set like any other.
 - A parameter written as an error (`E!int`, `A | E`) in the signature, a bound, the body, or a field of a struct or enum it fills, is an error set: `if E is X` with an `X` that is neither an error set nor a type parameter is E0701.
+- Such a parameter's argument is an error set or a type parameter. Any other type is E0701. When the signature, a bound, a field or an alias writes the parameter as an error, it is reported at the type or the call that gives the argument. When only the body does (`if E is E | A`, or `W[T]` for a `W` whose field writes its parameter as an error), it is reported at the call a non-generic function makes into the instance, with the chain of instances, whether or not the branch that writes it runs. A const or global initializer's call of a generic of its own module is reported at the call either way.
 - The subject of `is` is a type parameter: a `const` parameter is E0201.
 - `if T is` names one type and takes `else` and `else if T is` like any `if`; `||` and `&&` are E0101.
 
@@ -7235,6 +7236,48 @@ Attempt[E](f: fn(): E!int): int {
     }
     return 0
 }
+```
+
+```mk
+// verdict: reject E0701
+// Attempt writes E as an error, so its argument is an error set
+Attempt[E](f: fn(): E!int): int {
+    return 0
+}
+
+Two(): int {
+    return 2
+}
+
+Run(): int {
+    return Attempt[int](Two) // <- E0701
+}
+```
+
+```mk
+// verdict: ok
+// `if E is E | A` makes E an error set: the call gives it one
+error A
+error B
+
+Covers[E](x: &E): int {
+    if E is E | A {
+        return 1
+    }
+    return 0
+}
+
+export Main(sys: &System): WriteError!void {
+    a := A
+    b := B
+    r := Covers(&a)
+    s := Covers(&b)
+    try sys.Print("{r} {s}\n", (r, s))
+}
+```
+
+```text
+1 0
 ```
 
 ```mk

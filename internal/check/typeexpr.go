@@ -448,6 +448,9 @@ func (x *tctx) genericArgs(n ast.Node, it *types.Item, args []ast.TypeOrExpr) ([
 		out[i] = types.ConstGenericArg(ca)
 	}
 	if ok {
+		if x.m.setArgClash(x, n.Span(), it, out) {
+			return out, false
+		}
 		x.m.queueBounds(x, n.Span(), it, out)
 		if x.m.negativeInstance(x, n.Span(), it, out) {
 			return out, false

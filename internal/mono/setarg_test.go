@@ -76,11 +76,44 @@ Main(): int {
 	want := []string{
 		"29 int m.Main m.G[int]",
 		"30 int m.Main m.V[int]",
-		"31 m.P m.Main m.G[m.P]",
+		"31 P m.Main m.G[P]",
 		"32 i8 m.Main m.Outer[i8] m.G[i8]",
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("E0701s:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+// TestSetParamInstanceField: a generic body that writes W[T], whose field
+// names W's parameter in an error set, given int for T, is refused at the
+// call, as the body's own set is.
+func TestSetParamInstanceField(t *testing.T) {
+	t.Parallel()
+	sw := newSrcWorld(t, `error A
+
+struct W[E] {
+    f: fn(): E!int
+}
+
+Mk[T](): int {
+    w: ?W[T] = none
+    _ = w
+    return 1
+}
+
+Main(): int {
+    a: ?W[A] = none
+    _ = a
+    return Mk[A]() + Mk[int]()
+}
+`)
+	_, ds := Collect(sw, sw.limitRoots(), Options{Validate: true})
+	if len(ds) != 1 || ds[0].Code != diag.E0701 {
+		t.Fatalf("want one E0701, got %v", ds)
+	}
+	p := sw.sm.File(ds[0].At.File).LineCol(ds[0].At.Start)
+	if inst, _ := ds[0].FactValue("instance"); p.Line != 16 || inst.Str != "m.Mk[int]" {
+		t.Fatalf("E0701 at line %d for %q", p.Line, inst.Str)
 	}
 }
 

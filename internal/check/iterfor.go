@@ -79,6 +79,7 @@ func (u *unit) iterHead(h *ast.InHead, src *ast.RefSource, xt types.TypeID) (typ
 		recvPassed, adj = u.tab.Ref(v), AdjRefShared
 	}
 	in := u.newInfer(sig.Generics, cs.self)
+	in.item = sig.Item
 	in.preset(0, cs.pre)
 	in.unify(in.at(sig.Params[0].Type), recvPassed)
 	inst, ok := in.finish(src.X.Span(), src.Span())

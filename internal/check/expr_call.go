@@ -403,6 +403,7 @@ func (u *unit) argShape(e *ast.CallExpr, n int, variadic bool, sig string, full 
 func (u *unit) applyCall(e *ast.CallExpr, cs *callee, want types.TypeID) types.TypeID {
 	sig := cs.sig
 	in := u.newInfer(sig.Generics, cs.self)
+	in.item = sig.Item
 	in.preset(0, cs.pre)
 	if cs.preChecked {
 		in.checked = append([]bool(nil), in.bound...)

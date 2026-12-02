@@ -70,6 +70,7 @@ func (u *unit) staticValue(fe *ast.FieldExpr, h head, want types.TypeID) types.T
 			return types.Poison
 		}
 		in := u.newInfer(d.Generics, types.NoType)
+		in.item = h.it.ID
 		if ty := u.tab.Get(h.t); !h.open && ty.Kind == types.KNamed {
 			in.preset(0, ty.Args)
 			in.checked = append([]bool(nil), in.bound...)
@@ -154,6 +155,7 @@ func (u *unit) bareError(e ast.Expr, it *types.Item, d *types.ErrorDecl) types.T
 // instance meets the implicit bounds as a call's does.
 func (u *unit) genericFnValue(e ast.Expr, it *types.Item, s *types.Signature, pre []types.GenericArg, want types.TypeID) types.TypeID {
 	in := u.newInfer(s.Generics, types.NoType)
+	in.item = it.ID
 	if len(pre) > 0 {
 		in.preset(0, pre)
 		in.checked = append([]bool(nil), in.bound...)
@@ -666,6 +668,7 @@ func (u *unit) genericValue(e *ast.IndexExpr, want types.TypeID) types.TypeID {
 	u.setType(e.X, types.Poison)
 	s := &d.Sig
 	in := u.newInfer(s.Generics, types.NoType)
+	in.item = it.ID
 	own := int(s.OwnGenerics)
 	u.explicitArgs(in, e, s.Generics[len(s.Generics)-own:], len(s.Generics)-own)
 	u.judgePending(in) // nothing binds a value's generics later
@@ -731,6 +734,7 @@ func (u *unit) memberGenericValue(e *ast.IndexExpr) (types.TypeID, bool) {
 		return types.Poison, true
 	}
 	in := u.newInfer(s.Generics, types.NoType)
+	in.item = it.ID
 	var pre []types.GenericArg
 	if ty := u.tab.Get(h.t); !h.open && mb.Kind == MemberFunc && ty.Kind == types.KNamed {
 		pre = ty.Args

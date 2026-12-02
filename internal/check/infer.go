@@ -29,8 +29,12 @@ import (
 // placeholder ConstArg{Kind: CANone, Param: i+1}. Neither ever leaves the
 // call: final substitutes Poison for what is still unbound.
 type infer struct {
-	u     *unit
-	gens  []types.GenericParam
+	u    *unit
+	gens []types.GenericParam
+	// item is the declaration gens belong to (the callee, the type
+	// constructed), NoItem when the site does not name one; setArgs judges
+	// its error-set parameters' arguments.
+	item  types.ItemID
 	binds []types.GenericArg
 	bound []bool
 	// checked marks slots whose bounds were already checked where they were
@@ -498,6 +502,7 @@ func (in *infer) finish(name source.Span, at source.Span) (inst uint32, ok bool)
 				}
 			}
 		}
+		ok = in.setArgs(at)
 	}
 	u.b.Generic = append(u.b.Generic, append([]types.GenericArg(nil), in.binds...))
 	return uint32(len(u.b.Generic) - 1), ok

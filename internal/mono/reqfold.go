@@ -99,7 +99,7 @@ func (bl *builder) requiresHolds(t *mir.Terminator) bool {
 	opt := bl.opt
 	opt.tasks = taskFold{}
 	opt.libc = taskFold{}
-	pb, _ := instantiate(bl.env, f.Item, args, opt, nil)
+	pb, _, _ := instantiate(bl.env, f.Item, args, opt, nil)
 	if pb == nil {
 		return false
 	}
