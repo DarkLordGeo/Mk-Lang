@@ -311,7 +311,7 @@ func (v *GenView) Funcs(item types.ItemID, from types.ModuleID) ([]types.ItemID,
 			if m.Owner != item || m.Kind != types.KindFunc || strings.ContainsRune(m.Key.String(), '#') {
 				continue
 			}
-			if _, ok := m.Decl.(*types.FuncDecl); ok && (m.Exported || m.Module == from) {
+			if _, ok := m.Decl.(*types.FuncDecl); ok && v.c.canSee(accessFrom{module: from}, m) == accessAllowed {
 				ids = append(ids, id)
 			}
 		}

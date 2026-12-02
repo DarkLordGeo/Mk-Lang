@@ -134,12 +134,12 @@ func foldedByUse(cands []Member, call bool) []Member {
 // the loop's `Next`). An impl's methods are as visible as the impl, so
 // only MemberFunc is checked. The lookup still resolves.
 func (u *unit) privateMethod(at source.Span, mb Member) {
-	if mb.Kind != MemberFunc || mb.Exported {
+	if mb.Kind != MemberFunc {
 		return
 	}
 	items := u.c.cfg.Items
 	it := items.Get(mb.Item)
-	if it.Module == u.m.ID {
+	if u.c.canSee(u.accessFrom(), it) == accessAllowed {
 		return
 	}
 	owner := ""
@@ -213,9 +213,18 @@ func (u *unit) memberMiss(t types.TypeID, name *ast.Ident) {
 	}
 	var names []string
 	seen := map[source.Symbol]bool{}
+	from := u.accessFrom()
 	for _, mb := range u.m.visibleMembers(t) {
-		if !mb.Exported && mb.Item != types.NoItem && u.c.cfg.Items.Get(mb.Item).Module != u.m.ID {
-			continue
+		if mb.Item != types.NoItem && mb.Kind != MemberImplMethod {
+			it := u.c.cfg.Items.Get(mb.Item)
+			if mb.Kind == MemberField {
+				fields := declFields(u.c.declOfItem(it))
+				if int(mb.Field) >= len(fields) || u.c.canSeeField(from, it, fields[mb.Field]) != accessAllowed {
+					continue
+				}
+			} else if u.c.canSee(from, it) != accessAllowed {
+				continue
+			}
 		}
 		if !seen[mb.Name] {
 			seen[mb.Name] = true
@@ -463,7 +472,7 @@ func (u *unit) fieldUse(fe *ast.FieldExpr, v types.TypeID, mb Member) types.Type
 	*u.b.use(fe.ID()) = Use{Kind: UseField, Item: it.ID, Index: mb.Field}
 	u.cFnPointer(fe, it, f.Type) // E1101
 	u.x.rec.fields(it.Key, !f.Exported)
-	if !f.Exported && it.Module != u.m.ID && it.Kind == types.KindStruct {
+	if it.Kind == types.KindStruct && u.c.canSeeField(u.accessFrom(), it, f) != accessAllowed {
 		nm := u.c.cfg.Interner.Str(f.Name)
 		u.err(diag.E0204, fe.Name.Span(), "field `"+nm+"` of `"+u.str(v)+"` is private to its module").In(diag.PhaseTypes).
 			Text("field", nm).Text("type", u.str(v))

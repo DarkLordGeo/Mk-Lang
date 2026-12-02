@@ -389,7 +389,7 @@ func (u *unit) methodCall(f *folder, at ast.Node, ce *ast.CallExpr, opaque map[u
 		return f.notConst(ce)
 	}
 	it := c.cfg.Items.Get(cands[0].Item)
-	if it.Module == u.m.ID || !it.Exported {
+	if it.Module == u.m.ID || c.canSee(accessFrom{module: u.m.ID, item: owner}, it) != accessAllowed {
 		return f.notConst(ce)
 	}
 	fd, ok := c.declOfItem(it).(*types.FuncDecl)
