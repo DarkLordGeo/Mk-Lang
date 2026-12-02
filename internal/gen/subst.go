@@ -4,7 +4,8 @@
 // field steps of fn types' flows included, or a spliced field is not the
 // instance's type.
 // What: run.subst and the substituter (types, const arguments, error sets,
-// flow paths), as internal/mono's Subst does it.
+// flow paths), as internal/mono's Subst does it; it marks the fn types it
+// made whose sources the automatic rule found (run.instAuto).
 // How: bottom-up, each rebuilt type interned through Context.Types and an
 // unchanged one returned as it is. An error-set parameter stands for the
 // members of the error set its argument names; an argument that is no
@@ -136,7 +137,16 @@ func (s *substituter) fn(id types.TypeID, f *types.FnType) types.TypeID {
 	if !changed {
 		return id
 	}
-	return s.r.c.Types.Fn(out)
+	nid := s.r.c.Types.Fn(out)
+	if automatic(out.Sources) {
+		// The automatic rule ran over the declaration's type parameters; the
+		// line's module would run it over the arguments (fnToks).
+		if s.r.instAuto == nil {
+			s.r.instAuto = map[types.TypeID]bool{}
+		}
+		s.r.instAuto[nid] = true
+	}
+	return nid
 }
 
 func sameSource(a, b types.Source) bool {

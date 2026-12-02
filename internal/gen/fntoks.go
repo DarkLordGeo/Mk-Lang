@@ -1,32 +1,47 @@
 // Why: a fn type's flows are part of its identity, so a spliced fn type
 // must spell every flow it has (a per-field from, every into target and
-// path, a store's path) or the generated code names another type.
+// path, a store's path) or the generated code names another type; and the
+// field names it spells are reads of their structs, or a cached run would
+// keep text that names another field.
 // What: fnToks (a fn type as tokens with its flows), fieldsFromToks (a
-// per-field from), pathToks (a parameter and its field path), fieldNameOf
-// (a step's field and whether the line's module may name it) and
-// noSpelling.
+// per-field from), sourceToks (one source), pathToks (a parameter and its
+// field path), fieldNameOf (a step's field, whether the line's module may
+// name it, its read noted), flushSpellReads, automatic and noSpelling.
 // How: flows are positional in the type and written with names, so a fn
 // type with any flow names its parameters p1, p2, ... and is
 // parenthesized, which keeps its flows from taking the rest of a comma
-// list. A flow the line's module cannot write fails the run through
-// r.unspelled, as valueResult does.
+// list. Sources the automatic rule found (B(p) with no path, which no
+// clause writes) are left to the same rule in the line's module. A flow
+// the line's module cannot write fails the run through r.unspelled, as
+// valueResult does.
 
 package gen
 
 import (
+	"slices"
+
 	"mk/internal/ast"
+	"mk/internal/eval"
 	"mk/internal/source"
 	"mk/internal/types"
 )
 
+// spellRead is one struct whose field names were spelled; all is set when
+// a private field was named.
+type spellRead struct {
+	item types.ItemID
+	all  bool
+}
+
 // fnToks spells a fn type with its parameter, result and error types pinned
 // like any other spliced type (as Type.Name pins it), and its flows: into
 // with every target and path, a per-field from field by field (else the
-// flat from), stores with their paths, ends. The stage-4 view builds fn
-// types of the line's own module without flows (check's stage-4 fnType); a
-// checked fn type of another module has them.
+// flat from, none for automatic sources), stores with their paths, ends.
+// The stage-4 view builds fn types of the line's own module without flows
+// (check's stage-4 fnType); a checked fn type of another module has them.
 func (r *run) fnToks(fn *types.FnType) []tok {
-	named := len(fn.Sources) > 0 || len(fn.Fields) > 0 || len(fn.Stores) > 0 || len(fn.Ends) > 0
+	auto := len(fn.Fields) == 0 && automatic(fn.Sources)
+	named := (len(fn.Sources) > 0 && !auto) || len(fn.Fields) > 0 || len(fn.Stores) > 0 || len(fn.Ends) > 0
 	for _, p := range fn.Params {
 		named = named || p.HasInto()
 	}
@@ -59,16 +74,17 @@ func (r *run) fnToks(fn *types.FnType) []tok {
 		ts = append(ts, tok{kind: ast.TokColon})
 		ts = append(ts, r.typeToks(r.c.Types.ReturnType(fn.Result, fn.Errors))...)
 	}
-	if len(fn.Fields) > 0 {
+	switch {
+	case len(fn.Fields) > 0:
 		ts = append(ts, r.fieldsFromToks(fn, what)...)
-	} else {
+	case !auto:
 		for i, s := range fn.Sources {
 			if i == 0 {
 				ts = append(ts, flowWord("from"))
 			} else {
 				ts = append(ts, tok{kind: ast.TokComma})
 			}
-			ts = append(ts, r.pathToks(fn, s.Param, s.Path, false, what)...)
+			ts = append(ts, r.sourceToks(fn, s, what)...)
 		}
 	}
 	for _, st := range fn.Stores {
@@ -84,11 +100,30 @@ func (r *run) fnToks(fn *types.FnType) []tok {
 	return ts
 }
 
+// automatic reports whether sources are the automatic rule's: only it
+// gives B(p) with no path (`from p` is H(p), `from p.f` B(p) along f), and
+// a written clause replaces the rule's sources.
+func automatic(sources []types.Source) bool {
+	return slices.ContainsFunc(sources, func(s types.Source) bool { return s.Behind && len(s.Path) == 0 })
+}
+
+// sourceToks spells one written source. A source whose parameter or the
+// result holds no loans is one the checker drops from a written clause,
+// so a fn type that has one (a generic declaration's, substituted) has no
+// spelling.
+func (r *run) sourceToks(fn *types.FnType, s types.Source, what func() string) []tok {
+	if int(s.Param) >= 1 && int(s.Param) <= len(fn.Params) && (!r.carrier(fn.Result) || !r.carrier(fn.Params[s.Param-1].Type)) {
+		r.noSpelling(what, "its `from` names p"+itoa(int(s.Param))+" where it holds no loans, and a written clause drops such a source")
+	}
+	return r.pathToks(fn, s.Param, s.Path, false, what)
+}
+
 // fieldsFromToks spells a per-field clause, `from (f: p1, g: p2.x)`: each
 // field by its name in the result's struct or record (through ?T and E!T),
-// each source as a flat clause's. A field whose sources all held no loans
-// (kept with none) has no spelling, nor has a field of another module's
-// struct that is not exported.
+// each source as a flat clause's. A field kept with no source (the checker
+// dropped each of its sources, a parameter that holds no loans) names such
+// a parameter, which the line's module drops the same way. A field of
+// another module's struct that is not exported has no spelling.
 func (r *run) fieldsFromToks(fn *types.FnType, what func() string) []tok {
 	tab := r.c.Types
 	res := fn.Result
@@ -108,38 +143,62 @@ func (r *run) fieldsFromToks(fn *types.FnType, what func() string) []tok {
 		if !visible {
 			r.noSpelling(what, "its per-field `from` names the field `"+name+"`, which is not exported")
 		}
-		if len(f.Sources) == 0 {
-			r.noSpelling(what, "its per-field `from` keeps the field `"+name+"` with no source")
-		}
 		ts = append(ts, identTok(name), tok{kind: ast.TokColon})
+		if len(f.Sources) == 0 {
+			p, ok := r.droppedParam(fn)
+			if !ok {
+				r.noSpelling(what, "its per-field `from` keeps the field `"+name+"` with no source, and no parameter is one the checker drops")
+			}
+			ts = append(ts, pnameTok(p))
+			continue
+		}
 		for j, s := range f.Sources {
 			if j > 0 {
 				ts = append(ts, tok{kind: ast.TokComma})
 			}
-			ts = append(ts, r.pathToks(fn, s.Param, s.Path, false, what)...)
+			ts = append(ts, r.sourceToks(fn, s, what)...)
 		}
 	}
 	return append(ts, tok{kind: ast.TokRParen})
 }
 
+// droppedParam is a parameter a written source of which the checker
+// drops: any one when the result holds no loans, else the first that holds
+// none. ok is false when there is none.
+func (r *run) droppedParam(fn *types.FnType) (types.ParamIndex, bool) {
+	resCarrier := r.carrier(fn.Result)
+	for i, p := range fn.Params {
+		if !resCarrier || !r.carrier(p.Type) {
+			return types.ParamIndex(i + 1), true
+		}
+	}
+	return 1, false
+}
+
 // pathToks spells parameter p and a field path from it, each step's field
-// named in the type before it (through references). A store destination
-// (dest) names only fields the line's module may name, as check's
-// destination paths do; a source path may name any field.
+// named in the type before it: through the parameter's own reference or
+// slice (a source path's first step, as check's referent), then through
+// references. A store destination (dest) names only fields the line's
+// module may name, as check's destination paths do; a source path may
+// name any field.
 func (r *run) pathToks(fn *types.FnType, p types.ParamIndex, path []types.FieldStep, dest bool, what func() string) []tok {
+	tab := r.c.Types
 	ts := []tok{pnameTok(p)}
 	owner := types.NoType
 	if int(p) >= 1 && int(p) <= len(fn.Params) {
 		owner = fn.Params[p-1].Type
 	}
+	if !dest && owner != types.NoType && (tab.Kind(owner) == types.KSlice || tab.Kind(owner) == types.KMutSlice) {
+		owner = tab.Get(owner).Elem
+	}
 	for _, st := range path {
-		for owner != types.NoType && (r.c.Types.Kind(owner) == types.KRef || r.c.Types.Kind(owner) == types.KMut) {
-			owner = r.c.Types.Get(owner).Elem
+		for owner != types.NoType && (tab.Kind(owner) == types.KRef || tab.Kind(owner) == types.KMut) {
+			owner = tab.Get(owner).Elem
 		}
 		name, visible, found := r.fieldNameOf(owner, st.Field)
 		if !found {
 			source.ICEf(r.line.Span, "gen: a fn type's flow path names field %d of %s, which has none", st.Field,
-				r.c.Types.TypeString(owner, nil))
+				tab.TypeString(owner, nil))
 		}
 		if dest && !visible {
 			r.noSpelling(what, "its `into` path names the field `"+name+"`, which is not exported")
@@ -152,7 +211,8 @@ func (r *run) pathToks(fn *types.FnType, p types.ParamIndex, path []types.FieldS
 
 // fieldNameOf is the name of field i of a struct (its declared Fields) or
 // a record (its canonical Fields); visible says the line's module may name
-// it; found is false when t has no field i.
+// it; found is false when t has no field i. A struct's field read is noted
+// for flushSpellReads: the spelling holds the field's name.
 func (r *run) fieldNameOf(t types.TypeID, i uint32) (name string, visible, found bool) {
 	if t == types.NoType {
 		return "", false, false
@@ -163,6 +223,7 @@ func (r *run) fieldNameOf(t types.TypeID, i uint32) (name string, visible, found
 		it := r.c.Items.Get(ty.Item)
 		if d, ok := it.Decl.(*types.StructDecl); ok && int(i) < len(d.Fields) {
 			f := d.Fields[i]
+			r.spellReads = append(r.spellReads, spellRead{item: ty.Item, all: !f.Exported})
 			return r.sym(f.Name), f.Exported || it.Module == r.module, true
 		}
 	case types.KRecord:
@@ -171,6 +232,22 @@ func (r *run) fieldNameOf(t types.TypeID, i uint32) (name string, visible, found
 		}
 	}
 	return "", false, false
+}
+
+// flushSpellReads records ReadFields of each struct whose field names were
+// spelled: "all" for the line's own module (as structureRead) or when a
+// private field was named, else the exported-fields view.
+func (r *run) flushSpellReads(m *eval.Machine) {
+	for _, sr := range r.spellReads {
+		it := r.c.Items.Get(sr.item)
+		name := ""
+		if sr.all || it.Module == r.module {
+			name = "all"
+		}
+		m.Reads().Add(types.Read{Kind: types.ReadFields, Key: it.Key, Name: name,
+			Hash: r.c.World.Hash(sr.item, types.ReadFields, name)})
+	}
+	r.spellReads = r.spellReads[:0]
 }
 
 // noSpelling records, as valueResult does, that what has no spelling in

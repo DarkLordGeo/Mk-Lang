@@ -127,7 +127,7 @@ func (r *run) typeName(m *eval.Machine, c *eval.Call) *types.EvalError {
 		return err
 	}
 	ts := r.nameToks(h)
-	if err := r.spellFailed(); err != nil {
+	if err := r.spellFailed(m); err != nil {
 		return err
 	}
 	if err := r.chargeToks(m, len(ts)); err != nil {
@@ -320,6 +320,13 @@ func (r *run) fieldHandles(fs []FieldView, args []types.GenericArg) ([]uint32, *
 	hs := make([]uint32, 0, len(fs))
 	for _, f := range fs {
 		ht := hostType{opaque: f.Unresolved}
+		if f.Type == types.NoType && f.Unresolved == source.NoSymbol {
+			// No type the stage-4 view can give, and no bare name: Field.Type
+			// fails (fieldType), its name and visibility still read.
+			r.fields = append(r.fields, fieldH{name: f.Name, exported: f.Exported, span: f.Span})
+			hs = append(hs, uint32(len(r.fields)-1))
+			continue
+		}
 		if f.Type != types.NoType {
 			t, err := r.subst(f.Type, args)
 			if err != nil {
@@ -453,6 +460,9 @@ func (r *run) fieldType(m *eval.Machine, c *eval.Call) *types.EvalError {
 	h, err := r.arg(m, c, 0, len(r.fields), "Field")
 	if err != nil {
 		return err
+	}
+	if r.fields[h].typ == 0 {
+		return fail("gen: Field.Type of `%s`: the stage-4 view has no type for it", r.sym(r.fields[h].name))
 	}
 	m.SetHandle(c.Result, r.fields[h].typ)
 	return nil
@@ -729,7 +739,7 @@ func (r *run) methodSignature(m *eval.Machine, c *eval.Call) *types.EvalError {
 		ts = append(ts, tok{kind: ast.TokColon})
 		ts = append(ts, r.typeToks(r.c.Types.ReturnType(s.Result, s.Errors))...)
 	}
-	if err := r.spellFailed(); err != nil {
+	if err := r.spellFailed(m); err != nil {
 		return err
 	}
 	if err := r.chargeToks(m, len(ts)); err != nil {
@@ -752,9 +762,11 @@ func (r *run) valueResult(result types.TypeID, errs types.ErrorSetID, what func(
 	r.unspelled = fail("gen: %s has no spelling in generated code: its result `%s` is an error union held as a value, which cannot fail, and a written E!T result is one that fails", what(), r.c.Types.TypeString(result, nil))
 }
 
-// spellFailed is the run's failure for a type spelled since the last call
-// that has no spelling (valueResult), nil when there is none.
-func (r *run) spellFailed() *types.EvalError {
+// spellFailed records the reads of the types spelled since the last call
+// (spellReads) and returns the run's failure for one that has no spelling
+// (valueResult, noSpelling), nil when there is none.
+func (r *run) spellFailed(m *eval.Machine) *types.EvalError {
+	r.flushSpellReads(m)
 	err := r.unspelled
 	r.unspelled = nil
 	return err
@@ -861,6 +873,10 @@ func (r *run) typeToks(id types.TypeID) []tok {
 		}
 		return append(append(ts, tok{kind: ast.TokBang}), r.typeToks(t.Elem)...)
 	case types.KFn:
+		if r.instAuto[id] {
+			r.noSpelling(func() string { return "the fn type `" + r.c.Types.TypeString(id, nil) + "`" },
+				"the automatic rule found its sources for the generic declaration's type parameters, and no `from` clause writes them")
+		}
 		return r.fnToks(t.Fn)
 	case types.KSelf:
 		return []tok{identTok("Self")}
