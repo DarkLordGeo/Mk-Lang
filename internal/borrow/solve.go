@@ -131,17 +131,32 @@ type checker struct {
 	// written by a pathed `into` or direct write; nil outside those writes.
 	storePath []uint32
 	// absHolders indexes, per abstract node, the roots that held an
-	// abstract loan targeting it (indexAbsHolder); absTargets caches
-	// absTargeting while len(loans) is absTargetsAt.
+	// abstract loan targeting it (indexAbsHolder). absByTarget indexes the
+	// abstract loans of no place by target, over loans[:absTargetsAt];
+	// absTargets caches absTargeting's sets; absScans counts the loans
+	// indexed (tests read it).
 	absHolders    map[rootID][]rootID
 	absHolderSeen map[uint64]struct{}
-	absTargets    map[rootID]setID
+	absByTarget   map[rootID][]uint32
+	absTargets    map[rootID]absTarget
 	absTargetsAt  int
+	absScans      int
+	// linear lists the locals of a linear type, ascending (linearLocals).
+	linear    []rootID
+	linearSet bool
 	// allocStored is, per concrete allocator root, every loan stored into
 	// its contents in the body, grow-only; allocGrew marks a
-	// growth since solve's last round.
+	// growth since solve's last round, after which solve runs again the
+	// blocks that read what grew (deps, solvedeps.go).
 	allocStored map[rootID]setID
 	allocGrew   bool
+	// deps records which blocks read allocStored and the flows during
+	// solve; solveMode is solveStale outside tests; solveRuns counts
+	// solve's block runs and liveRuns liveness's (tests read both).
+	deps      *solveDeps
+	solveMode solveMode
+	solveRuns int
+	liveRuns  int
 	// taskFlows are the tasks' clauses `*q into p`, one per site and
 	// clause (taskFlowAt), grow-only for the body (taskflow.go);
 	// taskFlowGrew marks a growth since solve's last round. flowVia is the
@@ -344,6 +359,7 @@ func (c *checker) solve() {
 	if len(c.rpo) == 0 {
 		return
 	}
+	c.deps = newSolveDeps(len(c.body.Blocks))
 	c.entries[mir.EntryBlock], _ = joinInto(c.sets, nil, c.entryState())
 	dirty := make([]bool, len(c.body.Blocks))
 	dirty[mir.EntryBlock] = true
@@ -354,6 +370,8 @@ func (c *checker) solve() {
 				continue
 			}
 			dirty[b] = false
+			c.deps.begin(b)
+			c.solveRuns++
 			for _, o := range c.transferBlock(b, c.entries[b]) {
 				if c.propagate(o) {
 					dirty[o.to] = true
@@ -361,13 +379,14 @@ func (c *checker) solve() {
 				}
 			}
 		}
-		// The writable walk reads allocStored, and every store reads
-		// taskFlows: when either grew, every block reached so far runs
-		// again.
+		c.deps.on = false
+		// The writable walk reads allocStored, and every store reads the
+		// flows: when either grew, the reached blocks that read what changed
+		// run again (solvedeps.go).
 		if c.allocGrew || c.taskFlowGrew {
 			c.allocGrew, c.taskFlowGrew = false, false
 			for _, b := range c.rpo {
-				if c.entries[b] != nil {
+				if c.entries[b] != nil && c.rerun(b) {
 					dirty[b] = true
 				}
 			}
@@ -410,14 +429,15 @@ func (c *checker) joinPartly(b mir.BlockID, st *state) {
 	if c.preds[b] < 2 {
 		return
 	}
-	for r := range c.body.Locals {
+	for _, r := range c.linearLocals() {
 		ri := &c.roots[r]
-		if !ri.linear || c.partly[rootID(r)] {
+		if c.partly[r] {
 			continue
 		}
 		// {N} holds nothing linear: with {I} it holds a value on every
 		// path, with {M} none on any.
-		in := initOf(st.get(rootID(r)))
+		in := initOf(st.get(r))
+
 		if n := in &^ initN; n != 0 {
 			in = n
 		}
@@ -432,11 +452,26 @@ func (c *checker) joinPartly(b mir.BlockID, st *state) {
 			// E0402).
 			continue
 		}
-		c.partly[rootID(r)] = true
-		d := c.errAt(diag.E0402, c.body.Locals[r].Span, "%s is not consumed on every path", c.rootName(rootID(r))).
-			Text("place", c.rootName(rootID(r))).Loc("path", c.body.Span(c.blockSpan(b)))
-		c.releaseFacts(d, rootID(r), ri.typ)
+		c.partly[r] = true
+		d := c.errAt(diag.E0402, c.body.Locals[r].Span, "%s is not consumed on every path", c.rootName(r)).
+			Text("place", c.rootName(r)).Loc("path", c.body.Span(c.blockSpan(b)))
+		c.releaseFacts(d, r, ri.typ)
 	}
+}
+
+// linearLocals is the roots of the locals of a linear type, ascending: the
+// roots joinPartly and tailCall judge. A local's root is made once, by
+// setup, so the list is made at the first call.
+func (c *checker) linearLocals() []rootID {
+	if !c.linearSet {
+		c.linearSet = true
+		for r := range c.body.Locals {
+			if c.roots[r].linear {
+				c.linear = append(c.linear, rootID(r))
+			}
+		}
+	}
+	return c.linear
 }
 
 // transferBlock runs one block's statements and terminator from entry state

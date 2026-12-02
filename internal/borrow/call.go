@@ -1105,5 +1105,6 @@ func (c *checker) handleOf(S setID) rootID {
 // loan, a sub-arena's parent's): its held set less what was stored into its
 // contents (allocStored).
 func (c *checker) allocMaking(st *state, r rootID) setID {
+	c.readAlloc(r)
 	return c.sets.minus(c.held(st, r), c.allocStored[r])
 }

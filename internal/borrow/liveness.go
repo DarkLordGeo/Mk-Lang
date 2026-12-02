@@ -4,7 +4,8 @@
 // What: liveness and computeLiveness, liveBefore, the use and def tables of
 // statements, rvalues and terminators, and nextUse.
 //
-// How: liveness per root, backward over blocks to a fixed point; live sets
+// How: liveness per root, backward over blocks to a fixed point from a
+// worklist (a block runs again when a successor's live-in grew); live sets
 // are hash-consed root sets, one per block boundary, never per statement.
 // Inside a block, whether a root is live before a statement is answered by
 // its next occurrence in the block (a use: live; a def: dead; none: live out
@@ -87,27 +88,55 @@ func (c *checker) computeLiveness() *liveness {
 		lv.gen[bi] = c.sets.fromUnsorted(gen)
 		lv.kill[bi] = c.sets.fromUnsorted(kill)
 	}
-	// Backward fixed point over the reachable blocks, in postorder:
-	// in = gen ∪ (out \ kill).
+	c.liveFixpoint(lv)
+	return lv
+}
+
+// liveFixpoint is the backward fixed point over the reachable blocks,
+// in = gen ∪ (out \ kill), from a worklist seeded with every reachable block
+// in postorder: a block runs again only when the live-in of a successor
+// changed, so a body with a loop deep inside costs the blocks the change
+// reaches, not every block per round.
+func (c *checker) liveFixpoint(lv *liveness) {
+	b := c.body
+	n := len(b.Blocks)
 	var succ []mir.BlockID
-	for changed := true; changed; {
-		changed = false
-		for i := len(c.rpo) - 1; i >= 0; i-- {
-			bb := c.rpo[i]
-			o := emptySet
-			succ = b.Successors(bb, succ[:0])
-			for _, s := range succ {
-				o = c.sets.unite(o, lv.in[s])
-			}
-			lv.out[bb] = o
-			l := c.sets.unite(lv.gen[bb], c.sets.minus(o, lv.kill[bb]))
-			if l != lv.in[bb] {
-				lv.in[bb] = l
-				changed = true
+	preds := make([][]mir.BlockID, n)
+	for _, bb := range c.rpo {
+		succ = b.Successors(bb, succ[:0])
+		for _, s := range succ {
+			preds[s] = append(preds[s], bb)
+		}
+	}
+	queued := make([]bool, n)
+	work := make([]mir.BlockID, 0, len(c.rpo))
+	for i := len(c.rpo) - 1; i >= 0; i-- {
+		work = append(work, c.rpo[i])
+		queued[c.rpo[i]] = true
+	}
+	for len(work) > 0 {
+		bb := work[0]
+		work = work[1:]
+		queued[bb] = false
+		c.liveRuns++
+		o := emptySet
+		succ = b.Successors(bb, succ[:0])
+		for _, s := range succ {
+			o = c.sets.unite(o, lv.in[s])
+		}
+		lv.out[bb] = o
+		l := c.sets.unite(lv.gen[bb], c.sets.minus(o, lv.kill[bb]))
+		if l == lv.in[bb] {
+			continue
+		}
+		lv.in[bb] = l
+		for _, p := range preds[bb] {
+			if !queued[p] {
+				queued[p] = true
+				work = append(work, p)
 			}
 		}
 	}
-	return lv
 }
 
 // liveBefore reports whether root r is live before statement i of block b

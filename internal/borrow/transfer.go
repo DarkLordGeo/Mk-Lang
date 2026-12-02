@@ -248,27 +248,36 @@ func (c *checker) indexAbsHolder(t, r rootID) {
 func (c *checker) absHoldersOf(t rootID) []rootID { return c.absHolders[t] }
 
 // absTargeting is the abstract loans whose target is the abstract node t
-// (p.outer, p.inner, p.outerA and the tagged inner loans), cached until a
-// loan is added (a tagged inner loan is made when first read).
+// (p.outer, p.inner, p.outerA and the tagged inner loans). Loans are only
+// appended and never change (a tagged inner loan is made when first read),
+// so the loans added since the last call are indexed by target, each once,
+// and t's set is made again only when its list grew.
 func (c *checker) absTargeting(t rootID) setID {
-	if len(c.loans) != c.absTargetsAt {
-		c.absTargets, c.absTargetsAt = nil, len(c.loans)
-	}
-	if s, ok := c.absTargets[t]; ok {
-		return s
-	}
-	var xs []uint32
-	for i := range c.loans {
-		if lo := &c.loans[i]; lo.abstract && lo.place == noPath && lo.target == t {
-			xs = append(xs, uint32(i))
+	for ; c.absTargetsAt < len(c.loans); c.absTargetsAt++ {
+		c.absScans++
+		if lo := &c.loans[c.absTargetsAt]; lo.abstract && lo.place == noPath {
+			if c.absByTarget == nil {
+				c.absByTarget = map[rootID][]uint32{}
+			}
+			c.absByTarget[lo.target] = append(c.absByTarget[lo.target], uint32(c.absTargetsAt))
 		}
 	}
-	s := c.sets.fromUnsorted(xs)
-	if c.absTargets == nil {
-		c.absTargets = map[rootID]setID{}
+	xs := c.absByTarget[t]
+	if a, ok := c.absTargets[t]; ok && a.n == len(xs) {
+		return a.set
 	}
-	c.absTargets[t] = s
+	s := c.sets.fromUnsorted(slices.Clone(xs))
+	if c.absTargets == nil {
+		c.absTargets = map[rootID]absTarget{}
+	}
+	c.absTargets[t] = absTarget{set: s, n: len(xs)}
 	return s
+}
+
+// absTarget is absTargeting's cache entry: t's set, made from n loans.
+type absTarget struct {
+	set setID
+	n   int
 }
 
 // holdersOf is the holders index of root x.
