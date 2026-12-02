@@ -10,9 +10,12 @@
 // How: the branches are found in the owner's syntax tree, outermost first,
 // after the narrowing of an owner that is itself a literal; each X is typed
 // under the narrowing so far, quietly (the enclosing unit reports its
-// errors), and a branch whose X cannot meet T's bounds narrows nothing, as
-// the enclosing unit then checks no branch. The literal's signature and its
-// unit both read types under the narrowing.
+// errors). A branch narrows nothing when its X cannot meet T's bounds, is
+// T itself, holds T inside a constructor or an error set, or is no set
+// where T stands as one (narrowsTo): the enclosing unit then checks no
+// branch, or checks it with nothing narrowed. The literal's signature and
+// its unit both read types under the narrowing, and its unit reads its
+// generics' bounds under it too.
 
 package check
 
@@ -102,7 +105,7 @@ func (m *Module) litNarrowing(it *types.Item, x tctx) []types.TypeID {
 			continue
 		}
 		t := quiet.typeOf(c.Type, posPlain)
-		if t == types.Poison {
+		if t == types.Poison || !m.narrowsTo(it, nil, env, r.A, t) {
 			continue
 		}
 		args := narrowArgs(m.c.cfg.Types, x.gens, env.narrow)
@@ -143,12 +146,14 @@ func narrowArgs(tab *types.Table, gens []types.GenericParam, narrow []types.Type
 }
 
 // literalNarrow starts literal unit u under the narrowing of the branches
-// that hold it, so its values and types written T read as X there.
+// that hold it, so its values, its types written T and its generics'
+// bounds (narrowedGens) read as X there.
 func (u *unit) literalNarrow() {
 	narrow := u.m.litNarrow[u.it.ID]
 	if narrow == nil || len(narrow) > len(u.env.narrow) {
 		return
 	}
 	copy(u.env.narrow, narrow)
+	u.env.gen = u.c.narrowedGens(u.env)
 	u.narrow = narrowArgs(u.tab, u.env.gen, u.env.narrow)
 }
