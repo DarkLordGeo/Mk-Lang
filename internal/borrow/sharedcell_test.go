@@ -8,10 +8,14 @@
 // SpinCore of plain and non-plain values, nested in structs, arrays and
 // optionals, behind a reference, Box and Chan, whose values live behind a
 // pointer; cells that hold an atomic word or a raw pointer in their own
-// fields beside a non-plain value, generic or not, struct or enum; and
-// generic structs with no such field of their own, whatever their argument.
-// TestSharedCellIgnoresUnsafePermitted: the answer and the reads it records
-// do not depend on the permission of the module that declares the type.
+// fields beside a non-plain value, generic or not, struct or enum, the word
+// a raw.Atomic or a type whose bytes are all atomic words (a Lock struct, a
+// generic wrapper, two Locks, a Lock beside void); structs whose atomic word
+// sits beside a plain count, which are no such word; and generic structs
+// with no such field of their own, whatever their argument.
+// TestSharedCellIgnoresUnsafePermitted: the answer and the reads it records,
+// those of a nested Lock's declaration included, do not depend on the
+// permission of the module that declares the type.
 //
 // How: types built with the test kit; each row is the answer the walk must
 // give, with a fresh walker per row so no memo carries over.
@@ -27,7 +31,8 @@ import (
 // cellKit is the test kit with std.raw's Atomic and the cell shapes the
 // tables share: TokCell (an atomic word beside ?Res), PtrCell (a raw
 // pointer beside ?Res), Word (an atomic word beside an int), OnceT[T] (an
-// atomic word beside ?T) and Pair[T] (no field of its own beside T).
+// atomic word beside ?T), Pair[T] (no field of its own beside T), and
+// LockCell (a Lock, a struct of one atomic word, beside ?Res).
 func cellKit(t *testing.T) *kit {
 	k := newKit(t)
 	p0 := k.tab.Param(0)
@@ -44,6 +49,31 @@ func cellShapes(k *kit, m *types.Module, suffix string) {
 	k.structItem(m, "Word"+suffix, 0, false, false, field("word", word), field("n", types.Int))
 	k.structItem(m, "OnceT"+suffix, 1, false, false, field("state", word), field("v", k.tab.Optional(p0)))
 	k.structItem(m, "Pair"+suffix, 1, false, false, field("a", p0))
+	k.structItem(m, "Lock"+suffix, 0, false, false, field("a", word))
+	k.structItem(m, "LockCell"+suffix, 0, false, true, field("word", k.named("Lock"+suffix)), field("v", k.tab.Optional(k.Res)))
+}
+
+// wrappedShapes declares, in module m, cells whose lock word sits inside
+// another type, and their precision twins: a generic wrapper of one atomic
+// word (AtomicOf[T], as std.atomic's Atomic[T]), two Locks in one struct, a
+// Lock beside a void field (as Mutex[void]), and a Hdr, an atomic word
+// beside a plain count, which is a cell of a plain value, not an atomic
+// word.
+func wrappedShapes(k *kit, m *types.Module) {
+	p0 := k.tab.Param(0)
+	opt := k.tab.Optional(k.Res)
+	k.structItem(m, "AtomicOf", 1, false, false, field("v", k.named("Atomic", p0)))
+	k.structItem(m, "WordCell", 0, false, true, field("word", k.named("AtomicOf", types.U32)), field("v", opt))
+	k.structItem(m, "TwoLocks", 0, false, false, field("a", k.named("Lock")), field("b", k.named("Lock")))
+	k.structItem(m, "TwoLockCell", 0, false, true, field("word", k.named("TwoLocks")), field("v", opt))
+	k.structItem(m, "VoidLock", 0, false, false, field("a", k.named("Atomic", types.U32)), field("z", types.Void))
+	k.structItem(m, "VoidLockCell", 0, false, true, field("word", k.named("VoidLock")), field("v", opt))
+	k.structItem(m, "ArrLockCell", 0, false, true, field("word", k.tab.Array(k.lenArg(2), k.named("Lock"))), field("v", opt))
+	k.structItem(m, "Hdr", 0, false, false, field("a", k.named("Atomic", types.U32)), field("n", types.Int))
+	k.structItem(m, "HdrBeside", 0, false, true, field("hdr", k.named("Hdr")), field("v", opt))
+	k.structItem(m, "ParamLock", 1, false, false, field("a", k.named("Atomic", types.U32)), field("pad", p0))
+	k.structItem(m, "ParamLockCell", 0, false, true, field("word", k.named("ParamLock", types.I32)), field("v", opt))
+	k.structItem(m, "LockOnly", 0, false, false, field("word", k.named("Lock")), field("n", types.Int))
 }
 
 func TestSharedMovesNonPlain(t *testing.T) {
@@ -52,6 +82,7 @@ func TestSharedMovesNonPlain(t *testing.T) {
 	cell := &types.Module{Path: "cell", UnsafePermitted: true}
 	k.items.AddModule(cell)
 	cellShapes(k, cell, "")
+	wrappedShapes(k, cell)
 	spinRes := k.named("SpinCore", k.tab.Optional(k.Res))
 	k.structItem(k.main, "HeldSpin", 0, false, false, field("n", types.I32), field("s", spinRes))
 	k.structItem(k.main, "HeldPlain", 0, false, false, field("s", k.named("SpinCore", types.I32)))
@@ -96,6 +127,16 @@ func TestSharedMovesNonPlain(t *testing.T) {
 		{"Pair[Res]", k.named("Pair", k.Res), false},
 		{"Pair[SpinCore[?Res]]: the cell is the argument's", k.named("Pair", spinRes), true},
 		{"Pair[TokCell]", k.named("Pair", k.named("TokCell")), true},
+		{"LockCell: a struct of one atomic word beside ?Res", k.named("LockCell"), true},
+		{"WordCell: a generic wrapper of one atomic word beside ?Res", k.named("WordCell"), true},
+		{"TwoLockCell: a struct of two Locks beside ?Res", k.named("TwoLockCell"), true},
+		{"VoidLockCell: an atomic word and a void field beside ?Res", k.named("VoidLockCell"), true},
+		{"ArrLockCell: [2]Lock beside ?Res", k.named("ArrLockCell"), true},
+		{"Pair[LockCell]", k.named("Pair", k.named("LockCell")), true},
+		{"HdrBeside: an atomic word beside an int, beside ?Res", k.named("HdrBeside"), false},
+		{"ParamLockCell: an atomic word beside an i32 argument, beside ?Res", k.named("ParamLockCell"), false},
+		{"LockOnly: a Lock beside an int", k.named("LockOnly"), false},
+		{"Lock", k.named("Lock"), false},
 	}
 	for _, r := range rows {
 		w := walkerOf(k, nil)
@@ -124,12 +165,16 @@ func TestSharedCellIgnoresUnsafePermitted(t *testing.T) {
 		name string
 		args []types.TypeID
 		want bool
+		// read names, besides name, the declarations whose reads the walk
+		// must record (the Lock inside a LockCell).
+		read []string
 	}{
-		{"TokCell", nil, true},
-		{"PtrCell", nil, true},
-		{"Word", nil, false},
-		{"OnceT", []types.TypeID{k.Res}, true},
-		{"Pair", []types.TypeID{k.named("X")}, false},
+		{"TokCell", nil, true, nil},
+		{"PtrCell", nil, true, nil},
+		{"Word", nil, false, nil},
+		{"OnceT", []types.TypeID{k.Res}, true, nil},
+		{"Pair", []types.TypeID{k.named("X")}, false, nil},
+		{"LockCell", nil, true, []string{"Lock"}},
 	} {
 		got := map[string]bool{}
 		for _, suffix := range []string{"U", "S"} {
@@ -137,14 +182,16 @@ func TestSharedCellIgnoresUnsafePermitted(t *testing.T) {
 			w := walkerOf(k, &rs)
 			got[suffix] = w.holdsMutexNonPlain(k.named(c.name+suffix, c.args...))
 			path := map[string]string{"U": "boxu", "S": "boxs"}[suffix]
-			key := types.ItemKey(path, c.name+suffix)
-			fields, shape := false, false
-			for _, r := range rs.Sorted() {
-				fields = fields || r.Kind == types.ReadFields && r.Key == key && r.Name == "all"
-				shape = shape || r.Kind == types.ReadShape && r.Key == key
-			}
-			if !fields || !shape {
-				t.Errorf("%s%s: reads %v lack ReadFields all (%v) or ReadShape (%v) of %s", c.name, suffix, rs.Sorted(), fields, shape, key)
+			for _, name := range append([]string{c.name}, c.read...) {
+				key := types.ItemKey(path, name+suffix)
+				fields, shape := false, false
+				for _, r := range rs.Sorted() {
+					fields = fields || r.Kind == types.ReadFields && r.Key == key && r.Name == "all"
+					shape = shape || r.Kind == types.ReadShape && r.Key == key
+				}
+				if !fields || !shape {
+					t.Errorf("%s%s: reads %v lack ReadFields all (%v) or ReadShape (%v) of %s", c.name, suffix, rs.Sorted(), fields, shape, key)
+				}
 			}
 		}
 		if got["U"] != c.want || got["S"] != c.want {
