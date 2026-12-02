@@ -260,7 +260,6 @@ func (c *checker) fieldName(t types.TypeID, i uint32) string {
 // finish is the last steps of Check: body-level reports, suppression, order,
 // facts.
 func (c *checker) finish() {
-	c.res.SharedBeforeFail = c.shared
 	if c.env.CollectSummaryOnly {
 		c.finalizeSummary()
 		return

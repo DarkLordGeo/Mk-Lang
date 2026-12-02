@@ -6,15 +6,11 @@
 // What: Phase-A body preparation and candidate lookup, MIR local-dependency
 // extraction, deterministic Tarjan SCC condensation, bottom-up bounded
 // parallel SCC verification/fixpoint inference (MustEnd -> BoundarySummary
-// -> verification replay & deferred E0608), the publication of every
-// member's Signature.SharedBeforeFail (flowscc_shared.go), and
-// PrivateUnitRecord sidecar I/O.
+// -> verification replay & deferred E0608), and PrivateUnitRecord sidecar I/O.
 //
 // How: resolves local dependency SCCs strictly bottom-up after stage-6
 // checking/lowering; validates cached SCCs against settled callee summaries
-// via ReadPrivateFlow and the same-module signature reads stage7Read leaves
-// to it, restores a reused SCC's SharedBeforeFail from its sidecar, and
-// cold-starts invalidated SCCs from empty summaries.
+// via ReadPrivateFlow and cold-starts invalidated SCCs from empty summaries.
 
 package driver
 
@@ -50,9 +46,6 @@ type sccNode struct {
 	pending       bool
 	hasDraftErr   bool
 	verifiedEarly bool
-	// shared is the SharedBeforeFail verifyNonModuleNode computed, which
-	// the caller publishes.
-	shared []uint32
 }
 
 type sccGroup struct {
@@ -131,9 +124,6 @@ func (b *build) bodiesSCC(cm *checker.Module, units []types.ItemID, late []*chec
 	} else {
 		for _, node := range nodes {
 			b.verifyNonModuleNode(node)
-			if fd, ok := node.it.Decl.(*types.FuncDecl); ok && len(node.shared) > 0 {
-				fd.Sig.SharedBeforeFail = node.shared
-			}
 		}
 	}
 	for i, node := range nodes {
@@ -225,7 +215,6 @@ func (b *build) verifyNonModuleNode(node *sccNode) {
 	start := w.clock()
 	res, onerr := w.flowCheck(node.draft.mb, node.draft.in, node.it)
 	flowTook := w.since(start)
-	node.shared = res.SharedBeforeFail
 	node.draft.lreads.Merge(&res.Reads)
 	if w.noFlow {
 		if len(res.Diags) == 0 {
@@ -507,17 +496,16 @@ func (b *build) tryReuseSCCGroup(m *modNode, g *sccGroup) bool {
 		}
 	}
 	for _, u := range g.members {
-		if fd, ok := u.it.Decl.(*types.FuncDecl); ok {
-			if u.pending {
+		if u.pending {
+			if fd, ok := u.it.Decl.(*types.FuncDecl); ok {
 				fd.Sig.Boundary = cloneBoundary(u.cand.priv.Boundary)
 			}
-			fd.Sig.SharedBeforeFail = slices.Clone(u.cand.priv.SharedBeforeFail)
 		}
 	}
 	var privReads []types.Read
 	for _, u := range g.members {
 		for _, r := range u.cand.reads {
-			if stage7Read(r, u.it.Key, u.cand.priv) {
+			if r.Kind == types.ReadPrivateFlow {
 				privReads = append(privReads, r)
 			}
 		}
@@ -530,11 +518,10 @@ func (b *build) tryReuseSCCGroup(m *modNode, g *sccGroup) bool {
 			valid, _ = iface.Valid(world, privReads)
 		}); ie != nil || !valid {
 			for _, u := range g.members {
-				if fd, ok := u.it.Decl.(*types.FuncDecl); ok {
-					if u.pending {
+				if u.pending {
+					if fd, ok := u.it.Decl.(*types.FuncDecl); ok {
 						fd.Sig.Boundary = nil
 					}
-					fd.Sig.SharedBeforeFail = nil
 				}
 			}
 			return false
@@ -669,16 +656,10 @@ func (b *build) solveSCCGroup(m *modNode, cm *checker.Module, g *sccGroup, nodeB
 		})
 	}
 
-	// Step 3 reads the members' SharedBeforeFail from their least fixpoint
-	// (a group with no self-loop has nothing to solve).
-	shared := b.solveSharedBeforeFail(g, privCallee, curBoundary)
-
 	// Step 3: Verification replay, deferred E0608 check, proved folding, and store.
 	finalBounds := make(map[types.ItemID]*types.BoundarySummary, len(pendingRunnable))
-	finalShared := make(map[types.ItemID][]uint32, len(g.members))
 	for _, u := range g.members {
 		if u.verifiedEarly {
-			finalShared[u.id] = u.shared
 			var bodyReads types.ReadSet
 			if u.body != nil {
 				bodyReads = u.body.Reads
@@ -700,7 +681,7 @@ func (b *build) solveSCCGroup(m *modNode, cm *checker.Module, g *sccGroup, nodeB
 				reads: reads,
 				diags: u.res.diags,
 				flow:  u.res.flow,
-				priv:  b.makePrivateUnitRecord(m, u, g, nil, nil),
+				priv:  b.makePrivateUnitRecord(m, u, g, nil),
 			})
 			w.noteSlow(u.it, u.took)
 			continue
@@ -708,7 +689,6 @@ func (b *build) solveSCCGroup(m *modNode, cm *checker.Module, g *sccGroup, nodeB
 
 		env := w.borrowEnv(u.draft.in, u.it)
 		env.PrivateCallee = privCallee
-		env.SharedBeforeFail = shared.of
 		if u.pending {
 			env.InferBoundary = true
 			if bs := curBoundary[u.id]; bs != nil {
@@ -718,7 +698,6 @@ func (b *build) solveSCCGroup(m *modNode, cm *checker.Module, g *sccGroup, nodeB
 		start := w.clock()
 		res, onerr := w.flowCheckWithEnv(u.draft.mb, env)
 		flowTook := w.since(start)
-		finalShared[u.id] = res.SharedBeforeFail
 
 		flowDiags := slices.Clone(res.Diags)
 		convDiags := b.checkPendingFnConvs(cm, u, privCallee, &res.Reads)
@@ -773,7 +752,7 @@ func (b *build) solveSCCGroup(m *modNode, cm *checker.Module, g *sccGroup, nodeB
 			reads: m.unitReads(u.it, &bodyReads, &allFlowReads),
 			diags: u.res.diags,
 			flow:  u.res.flow,
-			priv:  b.makePrivateUnitRecord(m, u, g, sigBoundary, res.SharedBeforeFail),
+			priv:  b.makePrivateUnitRecord(m, u, g, sigBoundary),
 		})
 		w.noteSlow(u.it, u.took+flowTook)
 	}
@@ -783,13 +762,6 @@ func (b *build) solveSCCGroup(m *modNode, cm *checker.Module, g *sccGroup, nodeB
 	for _, u := range pendingRunnable {
 		if fd, ok := u.it.Decl.(*types.FuncDecl); ok {
 			fd.Sig.Boundary = finalBounds[u.id]
-		}
-	}
-	// And every member's SharedBeforeFail: the group's callers start only
-	// after this group returns.
-	for _, u := range g.members {
-		if fd, ok := u.it.Decl.(*types.FuncDecl); ok {
-			fd.Sig.SharedBeforeFail = finalShared[u.id]
 		}
 	}
 }
@@ -909,7 +881,7 @@ func formatBoundarySummary(bs *types.BoundarySummary) string {
 	return strings.Join(out, ", ")
 }
 
-func (b *build) makePrivateUnitRecord(m *modNode, u *sccNode, g *sccGroup, bs *types.BoundarySummary, shared []uint32) *iface.PrivateUnitRecord {
+func (b *build) makePrivateUnitRecord(m *modNode, u *sccNode, g *sccGroup, bs *types.BoundarySummary) *iface.PrivateUnitRecord {
 	if !m.reusable(u.it, b.w.items) {
 		return nil
 	}
@@ -918,12 +890,11 @@ func (b *build) makePrivateUnitRecord(m *modNode, u *sccNode, g *sccGroup, bs *t
 		deps[i] = b.w.items.Get(dep).Key
 	}
 	return &iface.PrivateUnitRecord{
-		Boundary:         cloneBoundary(bs),
-		LocalDeps:        deps,
-		SCCSize:          uint32(len(g.members)),
-		SelfLoop:         g.selfLoop,
-		SCCDigest:        g.digest,
-		SharedBeforeFail: slices.Clone(shared),
+		Boundary:  cloneBoundary(bs),
+		LocalDeps: deps,
+		SCCSize:   uint32(len(g.members)),
+		SelfLoop:  g.selfLoop,
+		SCCDigest: g.digest,
 	}
 }
 

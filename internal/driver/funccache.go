@@ -224,12 +224,8 @@ func (b *build) funcLookup(m *modNode, it *types.Item, r *unitResult) bool {
 }
 
 // funcCandLookup returns the first cached candidate for unit it whose reads
-// validate. When filterPrivate is true, PrivateUnitRecord sidecar metadata is
-// required, and the reads stage 7 settles (stage7Read: private flows, and
-// the signatures of the unit and of the same-module functions it calls or
-// names, whose SharedBeforeFail stage 7 publishes) are deferred to stage-7
-// SCC validation (tryReuseSCCGroup), which also restores the unit's
-// SharedBeforeFail from the sidecar.
+// validate. When filterPrivate is true, ReadPrivateFlow reads are deferred to
+// stage-7 SCC validation and PrivateUnitRecord sidecar metadata is required.
 func (b *build) funcCandLookup(m *modNode, it *types.Item, filterPrivate bool) (*funcCand, bool) {
 	w := b.w
 	fc := w.front
@@ -247,15 +243,38 @@ func (b *build) funcCandLookup(m *modNode, it *types.Item, filterPrivate bool) (
 	}
 	world := b.lookupWorld(m)
 	for _, c := range man.Candidates {
-		ref := funcRef{bundle: idx.refs[c.Entry], key: c.Entry}
 		readsToCheck := c.Reads
+		if filterPrivate {
+			var filtered []types.Read
+			for _, rd := range c.Reads {
+				if rd.Kind != types.ReadPrivateFlow {
+					filtered = append(filtered, rd)
+				}
+			}
+			readsToCheck = filtered
+		}
+		var valid bool
+		if ie := source.Guard("validate "+it.Key.String(), it.Span, func() { valid, _ = iface.Valid(world, readsToCheck) }); ie != nil || !valid {
+			continue
+		}
+		ref := funcRef{bundle: idx.refs[c.Entry], key: c.Entry}
+		fb, ok := fc.result(ref)
+		if !ok {
+			continue
+		}
+		var fr *iface.FuncResult
+		var err error
+		if ie := source.Guard("decode "+it.Key.String(), it.Span, func() { fr, err = iface.DecodeFuncResult(fc.env, fb) }); ie != nil || err != nil {
+			continue
+		}
+		if fr.Item != it.Key || (fr.Accept && fr.Body == nil) {
+			continue
+		}
 		var pur *iface.PrivateUnitRecord
 		if filterPrivate {
-			// The sidecar first: the reads stage 7 settles (stage7Read) wait
-			// for tryReuseSCCGroup.
 			var pok bool
 			pur, pok = fc.readPrivateUnit(ref.bundle, c.Entry)
-			if !pok || pur == nil {
+			if !pok {
 				continue
 			}
 			missingDep := false
@@ -268,29 +287,6 @@ func (b *build) funcCandLookup(m *modNode, it *types.Item, filterPrivate bool) (
 			if missingDep {
 				continue
 			}
-			var filtered []types.Read
-			for _, rd := range c.Reads {
-				if !stage7Read(rd, it.Key, pur) {
-					filtered = append(filtered, rd)
-				}
-			}
-			readsToCheck = filtered
-		}
-		var valid bool
-		if ie := source.Guard("validate "+it.Key.String(), it.Span, func() { valid, _ = iface.Valid(world, readsToCheck) }); ie != nil || !valid {
-			continue
-		}
-		fb, ok := fc.result(ref)
-		if !ok {
-			continue
-		}
-		var fr *iface.FuncResult
-		var err error
-		if ie := source.Guard("decode "+it.Key.String(), it.Span, func() { fr, err = iface.DecodeFuncResult(fc.env, fb) }); ie != nil || err != nil {
-			continue
-		}
-		if fr.Item != it.Key || (fr.Accept && fr.Body == nil) {
-			continue
 		}
 		entry := &bodyEntry{state: eval.BodyPoisoned}
 		if fr.Accept {

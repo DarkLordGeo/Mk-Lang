@@ -233,10 +233,6 @@ type checker struct {
 	guards    []OnerrRun
 	e0411     map[uint32]source.Span
 	e0411Root map[uint32]rootID
-	// openGens is the type parameters of each open site (sharedfail.go,
-	// openSite), by site; shared is the body's SharedBeforeFail so far.
-	openGens map[uint32][]uint32
-	shared   []uint32
 
 	res *Result
 }
@@ -270,7 +266,6 @@ func newChecker(body *mir.Body, env *Env) *checker {
 		release:        make(map[types.ItemID][]consumer),
 		e0411:          make(map[uint32]source.Span),
 		e0411Root:      make(map[uint32]rootID),
-		openGens:       make(map[uint32][]uint32),
 		res:            res,
 		onMin:          onFilterMin,
 		pruneMax:       onPruneMax,

@@ -10,8 +10,7 @@
 // source of the signature (else E0602), not on a frame root (else E0603), or
 // made through a deref. At return every parameter ends; a linear parameter
 // still holding a value is E0402 except at an error exit, and an E0411 exit
-// records the change sites of every protected parameter, and the type
-// parameters of its open sites (sharedfail.go).
+// records the change sites of every protected parameter.
 
 package borrow
 
@@ -285,13 +284,6 @@ func (c *checker) ret(st *state, ctx *stmtCtx, t *mir.Terminator) {
 			continue
 		}
 		for _, s := range c.sets.get(st.get(r).changed) {
-			if s&openSiteFlag != 0 {
-				// An open site (sharedfail.go): E0411 only at an instance
-				// whose argument holds a cell, so the parameters join the
-				// body's SharedBeforeFail.
-				c.shared = unionU32(c.shared, c.openGens[s&^openSiteFlag])
-				continue
-			}
 			if old, ok := c.e0411[s]; !ok || exit.Start < old.Start {
 				c.e0411[s] = exit
 			}

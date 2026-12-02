@@ -260,19 +260,6 @@ type Signature struct {
 	// fact: callers need it for the unsafe-call rule (E1101), so iface encodes
 	// it.
 	CPU []string
-	// SharedBeforeFail is the indexes in Generics, sorted, of the type
-	// parameters at which an instance may hand its caller back bytes the
-	// instance already changed through a cell: the body borrows shared a
-	// by-value parameter whose type holds the parameter inline and can fail
-	// afterward, instantiates a function with such a parameter at a type that
-	// holds it inline, or makes a fallible interface call that takes back on
-	// its error edge a by-value value whose type holds it. It is nil for a
-	// function that does none of these, as most do. Stage 7 computes it
-	// (borrow, bottom-up by SCC); a call or fn value of an instance whose
-	// argument for one of these parameters holds a cell of a value that is
-	// not plain is E0411 (doc/memory.md R2). It is a public fact in mk.sig,
-	// so a body edit that changes it rechecks the callers in other modules.
-	SharedBeforeFail []uint32
 	// Spelled is how the declaration writes the types where it names an
 	// alias, which a TypeID cannot hold: Spelled[i] for Params[i] and
 	// Spelled[len(Params)] for the result (ReturnType of Result and

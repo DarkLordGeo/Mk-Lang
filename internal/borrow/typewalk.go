@@ -50,8 +50,6 @@ type walker struct {
 	readDecl   map[types.ItemID]bool
 	// below holds storesBelow's answers (storebelow.go).
 	below map[types.TypeID]bool
-	// open holds openCells' answers (sharedfail.go).
-	open map[types.TypeID][]uint32
 }
 
 type memoBit uint8
@@ -94,7 +92,6 @@ func newWalker(env *Env, reads *types.ReadSet) *walker {
 		splitMerge:   make(map[types.TypeID][][]bool),
 		readDecl:     make(map[types.ItemID]bool),
 		below:        make(map[types.TypeID]bool),
-		open:         make(map[types.TypeID][]uint32),
 	}
 	if env.Types != nil {
 		w.items = env.Types.Items()

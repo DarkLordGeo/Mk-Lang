@@ -62,8 +62,6 @@ func (c *checker) borrow(st *state, ctx *stmtCtx, s *mir.Statement, p pathID, ex
 			c.changeSite(st, ctx, root)
 		} else if c.w.holdsMutexNonPlain(pi.typ()) {
 			c.changeSite(st, ctx, root)
-		} else if c.e0411Param(root) {
-			c.openSite(st, ctx, root, c.w.openCells(pi.typ()))
 		}
 		if l == noLoan {
 			return emptySet
