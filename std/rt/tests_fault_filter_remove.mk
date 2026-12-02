@@ -8,10 +8,12 @@
 //
 // How: FilterRemoveWith is given an allocator that always fails; the filter
 // words a lease sees are read back through FilterLeaseBegin, FilterSnapLen
-// and FilterSnapFn, as std.runtime's fault hook reads them. The concurrent
-// block starts its rounds once the reader has taken a lease and keeps them
-// going until the reader has held enough leases across in-place removals,
-// so the check never depends on how the two threads are scheduled.
+// and FilterSnapFn, as std.runtime's fault hook reads them. In the
+// concurrent block the writer's rounds start once the reader has taken a
+// lease, and every eighth round waits, by a handshake through atomics, until
+// the reader holds a lease on a tombstoned slab, removes one more filter in
+// place under it and then lets the lease read its list again; how the two
+// threads are scheduled changes no verdict.
 
 import std.core
 import std.raw
@@ -119,22 +121,28 @@ var FfTomb: raw.Atomic[u64] = raw.Atomic[u64].New(0)
 var FfMoved: raw.Atomic[u64] = raw.Atomic[u64].New(0)
 var FfDone: raw.Atomic[u32] = raw.Atomic[u32].New(0)
 
-// FfTombMin and FfMovedMin are how many leases of each kind the block waits
-// for, so the removals it checks ran while the reader held leases.
-const FfTombMin: u64 = 64
-const FfMovedMin: u64 = 64
-
-// FfPatience bounds each wait on the reader: past it the block fails rather
-// than hang, and both waits together stay inside the 60 s watchdog that
-// std/rt-sched_harness_test.go gives each block (nanoseconds).
-const FfPatience: i64 = 20_000_000_000
+// The hold handshake. The writer raises FfAsk right after an in-place
+// removal and then changes nothing until the reader answers, so the
+// reader's next lease begins on that tombstoned slab. The reader stores
+// that lease's list length in FfHeldLen and the ask in FfHeld, and keeps
+// the lease until FfGo reaches the ask; the writer removes another entry
+// in place before it stores FfGo. FfHolds counts the leases held so.
+var FfAsk: raw.Atomic[u64] = raw.Atomic[u64].New(0)
+var FfHeld: raw.Atomic[u64] = raw.Atomic[u64].New(0)
+var FfHeldLen: raw.Atomic[u64] = raw.Atomic[u64].New(0)
+var FfGo: raw.Atomic[u64] = raw.Atomic[u64].New(0)
+var FfHolds: raw.Atomic[u64] = raw.Atomic[u64].New(0)
 
 // FfReader leases without pause and checks each lease's list: every word
 // non-zero and each above the one before, as the words were added, and the
-// same list when the lease reads it a second time.
+// same list when the lease reads it a second time. A lease begun after an
+// ask is held across the writer's next removal before its second read.
 FfReader(p: *u8) {
     var seen: [8]u64 = [0; 8]
+    var served: u64 = 0
     for FfStop.Load() == 0 {
+        // An ask seen here was raised after the round's earlier removals.
+        ask := FfAsk.Load()
         l := FilterLeaseBegin()
         n := FilterSnapLen(l.snap)
         Assert(n <= 8)
@@ -150,6 +158,21 @@ FfReader(p: *u8) {
         var moved := false
         if l.snap != 0 {
             e = LeaseEpoch(l.snap)
+        }
+        if ask > served {
+            // The lease began on the slab the asking removal tombstoned.
+            Assert(e > 0)
+            FfHeldLen.Store(Trunc[u64](n))
+            FfHeld.Store(ask)
+            for FfGo.Load() < ask {
+                sys.ThreadYield()
+            }
+            // The writer's removal under this lease stamped a later epoch.
+            Assert(HdrDead(l.snap & ~SnapTagMask).Load() > e)
+            served = ask
+            _ = FfHolds.Add(1)
+        }
+        if l.snap != 0 {
             moved = HdrDead(l.snap & ~SnapTagMask).Load() > e
         }
         Assert(FilterSnapLen(l.snap) == n)
@@ -175,50 +198,84 @@ FfStart() {
     unsafe "the thread reads only globals and the filter table" {
         Assert(sys.ThreadStart(FfReader, raw.Null[u8](), 1 << 20).err == core.SysErr.None)
     }
-    t0 := sys.Now()
     for FfLeases.Load() == 0 {
-        Assert(sys.Now() - t0 < FfPatience)
         sys.ThreadYield()
     }
 }
 
-// FfRounds registers eight filters a round and removes them, seven in place,
-// for at least 500 rounds and until the reader has taken FfTombMin leases
-// on tombstoned slabs and FfMovedMin leases that a removal ran under.
-FfRounds() {
+// FfRemoveHeld removes id, whose filter word is w, in place while the
+// reader holds a lease on the current slab, which has left filters and an
+// entry already tombstoned in place; ask is the hold's number. A lease
+// begun after the removal sees left - 1 filters and not w.
+FfRemoveHeld(id: u64, w: u64, left: int, ask: u64) {
+    FfAsk.Store(ask)
+    for FfHeld.Load() < ask {
+        sys.ThreadYield()
+    }
+    Assert(FfHeldLen.Load() == Trunc[u64](left))
+    FfRemoveNoMemory(id)
+    m := left - 1
+    l := FilterLeaseBegin()
+    Assert(FilterSnapLen(l.snap) == m)
+    for i in 0..m {
+        Assert(FilterSnapFn(l.snap, i) != w)
+    }
+    FilterLeaseEnd(l.slot)
+    FfGo.Store(ask)
+}
+
+// FfHoldEvery is how many rounds there are to one held lease.
+const FfHoldEvery: int = 8
+
+// FfRounds registers eight filters a round and removes them, seven in
+// place, for 500 rounds. Every FfHoldEvery-th round makes one of its
+// in-place removals, after the first and at a position that moves from
+// round to round, under a lease the reader holds. It returns how many
+// leases were held so.
+FfRounds(): u64 {
     var w: u64 = 1
     var ids: [8]u64 = [0; 8]
-    var round: int = 0
-    t0 := sys.Now()
-    for round < 500 || FfTomb.Load() < FfTombMin || FfMoved.Load() < FfMovedMin {
-        Assert(sys.Now() - t0 < FfPatience)
+    var words: [8]u64 = [0; 8]
+    var holds: u64 = 0
+    for round in 0..500 {
         for k in 0..8 {
             ids[k] = FfAdd(w)
+            words[k] = w
             w += 1
+        }
+        var held: int = -1
+        if round % FfHoldEvery == 0 {
+            held = 1 + (round / FfHoldEvery) % 6
         }
         // Seven removals in place, each a new epoch of the same slab, in an
         // order that is not the registration order; FilterRemove takes the
         // last, which clears the table.
         for k in 0..7 {
-            FfRemoveNoMemory(ids[(k * 3 + round) % 8])
+            j := (k * 3 + round) % 8
+            if k == held {
+                holds += 1
+                FfRemoveHeld(ids[j], words[j], 8 - k, holds)
+            } else {
+                FfRemoveNoMemory(ids[j])
+            }
         }
         FilterRemove(ids[(21 + round) % 8])
-        round += 1
     }
+    return holds
 }
 
-// FfFinish stops the reader and waits until it has returned.
-FfFinish() {
+// FfFinish stops the reader, waits until it has returned and checks that
+// it held each of the holds leases across a removal.
+FfFinish(holds: u64) {
     FfStop.Store(1)
     for FfDone.Load() == 0 {
         sys.ThreadYield()
     }
-    Assert(FfLeases.Load() > 0)
-    Assert(FfTomb.Load() >= FfTombMin && FfMoved.Load() >= FfMovedMin)
+    Assert(holds == 63 && FfHolds.Load() == holds)
+    Assert(FfTomb.Load() >= holds && FfMoved.Load() >= holds)
 }
 
 test "RT-FaultFilter-Concurrent leases see whole lists while removals tombstone in place" {
     FfStart()
-    FfRounds()
-    FfFinish()
+    FfFinish(FfRounds())
 }
