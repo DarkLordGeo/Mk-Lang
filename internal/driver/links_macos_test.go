@@ -233,8 +233,8 @@ func TestMacOSLinkValidate(t *testing.T) {
 }
 
 // macosLinkFiles is a package using every kind of macOS link, for target
-// tg's architecture: Metal (a framework, used), CoreText (a framework,
-// unused), libmkumb.dylib (a two-document stub, used through its
+// tg's architecture: Metal (a framework, used), CoreText (a framework, no
+// name of it used), libmkumb.dylib (a two-document stub, used through its
 // re-exported library), libmkfoo.dylib (a cross-linked dylib whose install
 // name is @executable_path/libmkfoo.dylib, used) and mktwice (a static
 // archive whose member calls strlen, which std.libc defines). Links for
@@ -310,13 +310,15 @@ func loadDylibs(t *testing.T, f *macho.File) (names []string, versions []uint32)
 }
 
 // TestMacOSLinkBuild: for aarch64-macos and x86_64-macos, dev and release,
-// the link job takes libSystem's stub, then Metal's stub, the umbrella stub
-// and libmkfoo.dylib as inputs, and the archive after the objects; CoreText,
-// which nothing uses, is left out. The executable loads libSystem, Metal,
-// libmkumb and @executable_path/libmkfoo.dylib, in that order, imports the
+// the link job takes libSystem's stub, then Metal's and CoreText's stubs
+// (CoreText, a framework, though no name of it is used), the umbrella stub
+// and libmkfoo.dylib as inputs, and the archive after the objects. The
+// executable loads libSystem, Metal, CoreText, libmkumb and
+// @executable_path/libmkfoo.dylib, in that order, imports the
 // three functions from them, defines MkTwice and strlen itself, has LC_MAIN
 // (and LC_CODE_SIGNATURE on arm64), has libmkfoo.dylib copied beside it,
-// and a second build of a copy of the package, from another cache, gives\n// the same bytes.
+// and a second build of a copy of the package, from another cache, gives
+// the same bytes.
 func TestMacOSLinkBuild(t *testing.T) {
 	t.Parallel()
 	tools := needTools(t)
@@ -329,10 +331,10 @@ func TestMacOSLinkBuild(t *testing.T) {
 				if exe == "" {
 					t.Fatalf("build:\n%s", r.Report.Text(r.Sources))
 				}
-				if len(job.Libs) != 4 || filepath.Base(job.Libs[0]) != "libSystem.tbd" {
-					t.Fatalf("link inputs %q, want libSystem's stub and three libraries", job.Libs)
+				if len(job.Libs) != 5 || filepath.Base(job.Libs[0]) != "libSystem.tbd" {
+					t.Fatalf("link inputs %q, want libSystem's stub and four libraries", job.Libs)
 				}
-				wantLibs := []string{filepath.Join(root, "sdk", "Metal.tbd"), filepath.Join(root, "sdk", "umb.tbd"),
+				wantLibs := []string{filepath.Join(root, "sdk", "Metal.tbd"), filepath.Join(root, "sdk", "CoreText.tbd"), filepath.Join(root, "sdk", "umb.tbd"),
 					filepath.Join(root, "lib", tg.Name, "libmkfoo.dylib")}
 				if !slices.Equal(job.Libs[1:], wantLibs) {
 					t.Errorf("link inputs %q, want %q after libSystem's stub", job.Libs[1:], wantLibs)
@@ -347,7 +349,7 @@ func TestMacOSLinkBuild(t *testing.T) {
 				defer f.Close()
 				libs, _ := loadDylibs(t, f)
 				want := []string{toolchain.LibSystemPath, "/System/Library/Frameworks/Metal.framework/Versions/A/Metal",
-					"/usr/lib/libmkumb.dylib", "@executable_path/libmkfoo.dylib"}
+					"/System/Library/Frameworks/CoreText.framework/Versions/A/CoreText", "/usr/lib/libmkumb.dylib", "@executable_path/libmkfoo.dylib"}
 				if !slices.Equal(libs, want) {
 					t.Errorf("LC_LOAD_DYLIB %q, want %q", libs, want)
 				}
