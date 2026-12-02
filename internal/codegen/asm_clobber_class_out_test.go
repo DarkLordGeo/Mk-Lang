@@ -80,8 +80,7 @@ func classOutModule(t *testing.T, tc classOutCase) (string, string) {
 		case tc.class == "kreg":
 			tmpl = append(tmpl, "kxorw "+h+", "+h+", "+h)
 		case tc.class == "zmm_reg":
-			z := "{" + strconv.Itoa(i) + ":z}"
-			tmpl = append(tmpl, "vpxord "+z+", "+z+", "+z)
+			tmpl = append(tmpl, "vmovsd "+h+", "+h+", "+h)
 		default:
 			tmpl = append(tmpl, "xorps "+h+", "+h)
 		}
@@ -320,7 +319,7 @@ func TestClobberABIClassOutputsNative(t *testing.T) {
 				t.Fatalf("mk %v: %v\n%s", args, err, out)
 			}
 			lines := strings.Split(strings.TrimSpace(strings.ReplaceAll(string(out), "\r\n", "\n")), "\n")
-			want := []string{"2 7", "3 4.5 3 3 1.5", "5 3.5 2.5 2.5 12"}
+			want := []string{"2 7", "3 3 3 3 1.5", "5 3.5 2.5 2.5 12"}
 			if len(lines) != 5 || !slices.Equal(lines[:3], want) {
 				t.Fatalf("output %q, want the lines %q, then avx2 and avx512f lines", out, want)
 			}

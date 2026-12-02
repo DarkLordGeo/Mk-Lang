@@ -41,8 +41,8 @@ Out(y: f64): f64 {
 
 LateOut(y: f64): f64 {
     var r: f64 = 0.0
-    unsafe "r = y * 3, r may share y's register" {
-        asm("movsd {r}, {y}\naddsd {r}, {r}\naddsd {r}, {y}", r: lateout(xmm_reg) r, y: in(xmm_reg) y, clobber_abi("C"))
+    unsafe "r = y + y, r may share y's register" {
+        asm("movsd {r}, {y}\naddsd {r}, {y}", r: lateout(xmm_reg) r, y: in(xmm_reg) y, clobber_abi("C"))
     }
     return r
 }
@@ -79,7 +79,7 @@ Several(x: f64): (a: f64, b: f64, z: f64) {
     var z: f64 = 0.0
     var one: f64 = 1.0
     unsafe "a, b and xmm1 are written from xmm0 and o" {
-        asm("movsd {a}, xmm0\naddsd {a}, xmm0\nmovsd {b}, xmm0\naddsd {b}, {o}\nmovsd xmm1, xmm0", a: out(xmm_reg) a, b: lateout(xmm_reg) b, o: in(xmm_reg) one, in("xmm0") x, out("xmm1") z, clobber_abi("C"))
+        asm("movsd {a}, xmm0\naddsd {a}, xmm0\nmovsd {b}, {o}\naddsd {b}, xmm0\nmovsd xmm1, xmm0", a: out(xmm_reg) a, b: lateout(xmm_reg) b, o: in(xmm_reg) one, in("xmm0") x, out("xmm1") z, clobber_abi("C"))
     }
     return (a: a, b: b, z: z)
 }
@@ -143,7 +143,7 @@ export Main(sys: &System): WriteError!void {
         }
         try Print(mut w, "avx2 {y}\n", (y: y))
     } else {
-        try Print(mut w, "no avx2\n", ())
+        try Print(mut w, "no avx2\n")
     }
     if simd.Cpu().Has("avx512f") {
         var z: i32 = 0
@@ -154,6 +154,6 @@ export Main(sys: &System): WriteError!void {
         }
         try Print(mut w, "avx512f {z} {m}\n", (z: z, m: m))
     } else {
-        try Print(mut w, "no avx512f\n", ())
+        try Print(mut w, "no avx512f\n")
     }
 }
