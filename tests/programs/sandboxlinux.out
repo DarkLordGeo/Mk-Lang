@@ -1,0 +1,10 @@
+landlock with other threads running: refused for threads
+filter on this thread: getppid errno 95
+filter on a thread started before it: getppid errno 95
+compute preset: tasks summed 5050
+compute preset: timer slept
+compute preset: openat denied
+compute preset: new process denied
+child exit 0
+landlock on the only thread: not refused for threads
+child exit 0
