@@ -72,6 +72,8 @@ var knownTypesFindings = []struct {
 		"Mutex.New is std's; the stand-in Mutex has no members"},
 	{"doc/std/build.md", "    return build.File(\"data.txt\") // <- E0705", "module std.build",
 		"std.build is not in the stand-in std"},
+	{"doc/std/runtime.md", "    rs.Visit(fn(slot: mut u64) { // <- E1101", "module std.runtime",
+		"std.runtime is not in the stand-in std"},
 	{"doc/std/core.md", "    _ = m.Remove(k)                          // <- E0701", "`Eq` has no method `Eq`",
 		"a block that implements std's Eq and Hash and calls HeapMap.Remove, Replace and Ensure, which the stand-in std lacks"},
 	{"doc/std/core.md", "    l.Push(r) else { // <- E0701", "has no member `Push`",

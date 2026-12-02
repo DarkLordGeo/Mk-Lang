@@ -8,6 +8,10 @@
 // helpers; Push returns a linear mut view Root[T] borrowing &RootScope so
 // Pop consumes it in LIFO order (`defer r.Pop()`), E0402 catches leaks, and
 // Get/Set/Visit access slab slots via volatile + memory-barrier std.rt ops.
+// A rooted value's loans go into the scope (`into self`), so a slot never
+// outlives what it refers to and a value Get reads back stays valid after
+// Pop; Visit, which rewrites raw slot words, is callable only inside
+// `unsafe`.
 
 import std.raw
 import std.rt
@@ -61,8 +65,10 @@ export RootScope.Slabs(&self): int {
 /// Pushes v onto the shadow-stack and returns a linear Root[T] handle
 /// borrowing self. Pair immediately with `defer r.Pop()` so unrooting is
 /// enforced in LIFO order and leaks are rejected at compile time (E0402).
+/// v's loans go into self: a scope from New holds only static loans, so a
+/// reference to a frame value cannot be rooted (E0605).
 /// O(1) amortized; allocates a new slab chunk only when the active slab fills.
-export RootScope.Push[T: Plain](&self, v: T): Root[T] from self
+export RootScope.Push[T: Plain](&self, v: T into self): Root[T] from self
     requires SizeOf[T]() > 0 && SizeOf[T]() <= 8 && AlignOf[T]() <= 8
 {
     slot := rt.RootScopePushSlot(self.state)
@@ -72,7 +78,9 @@ export RootScope.Push[T: Plain](&self, v: T): Root[T] from self
 
 /// Visits every live root slot across all slabs in insertion order, allowing
 /// a moving collector to inspect and relocate handles in place. Re-entrant
-/// Visit or Push/Pop during Visit panics (code 8).
+/// Visit or Push/Pop during Visit panics (code 8). Called only inside
+/// `unsafe` (E1101): the caller answers for every word the visitor writes
+/// being a valid value of the T its Root reads back.
 /// O(Len()); allocates nothing.
 export RootScope.Visit(&self, const visitor: fn(mut u64)) {
     rt.RootScopeVisit(self.state, visitor)
@@ -87,6 +95,8 @@ export RootScope.Free(self) {
 
 /// Reads the current root value from its slab slot through an opaque volatile
 /// std.rt helper so LLVM never reuses a cached pre-GC pointer across calls.
+/// Push and Set admit only loans that outlive the scope, so the value read
+/// back stays valid after Pop.
 /// O(1); allocates nothing.
 export Root[T].Get(&self): T
     requires SizeOf[T]() > 0 && SizeOf[T]() <= 8 && AlignOf[T]() <= 8
@@ -95,8 +105,9 @@ export Root[T].Get(&self): T
 }
 
 /// Updates the slab slot's rooted value through an opaque volatile std.rt
-/// helper. O(1); allocates nothing.
-export Root[T].Set(&self, v: T)
+/// helper. v's loans go into self, so they outlive the root.
+/// O(1); allocates nothing.
+export Root[T].Set(&self, v: T into self)
     requires SizeOf[T]() > 0 && SizeOf[T]() <= 8 && AlignOf[T]() <= 8
 {
     rt.RootSlotWrite[T](self.slot, v)
