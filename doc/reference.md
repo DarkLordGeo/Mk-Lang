@@ -3454,6 +3454,7 @@ rect 3 by 4
 - The arms cover every value of the scrutinee types (E0306). See [exhaustiveness](#exhaustiveness).
 - Each arm has as many comma-separated patterns as `match` has scrutinees (E0101), an optional `if cond` guard, and a block, one arm per line. There is no fall-through between arms.
 - A guard `if cond` has type `bool` (E0301). Pattern bindings are borrowed immutably while `cond` runs, before any arm moves happen; if `cond` evaluates to `false`, subsequent arms are tried.
+- A guard may write what a match reads through a reference (`match &e`, `match mut e`, or a reference-typed `e`): the arms after a failed guard test the value as the guard left it, and if none of them matches it, the match panics `unreachable`. `match e` tests a copy made when the match begins, so a guard that writes `e` does not change what the later arms see.
 - `match e` moves a value that is not plain, and `match &e` and `match mut e` do not. See [what a binding holds](#what-a-binding-holds).
 
 ```mk
@@ -3472,6 +3473,30 @@ Classify(a: int, b: int): str {
     }
 }
 ```
+
+```mk
+// verdict: ok
+Bump(c: mut int): bool {
+    *c += 1
+    return false
+}
+
+export Main(sys: &System): WriteError!void {
+    var v := 2
+    r := mut v
+    k := match r {
+        2 if Bump(r) { "two" } // the guard leaves 3 in v
+        3 { "three" }
+        _ { "other" }
+    }
+    try sys.Print("{k}\n", (k))
+}
+```
+
+```text
+three
+```
+
 - On a linear value, each arm of `match e` consumes all of it: every linear part is bound, taken apart by a struct pattern (`some(Res(id))`, or `some(Token())` for a struct with no fields), or tested to a variant that holds nothing linear; in an arm of [alternatives](#alternatives), by the side that matched. `_`, also inside a constructor (`some(_)`, `ok(_)`), consumes nothing, so an arm that leaves a linear part is E0402 ([R2](memory.md#r2-linear-values-are-consumed-exactly-once-on-every-path)).
 - A `match` on a result or an error set is in [section 9](#match-on-a-result).
 
@@ -4444,7 +4469,7 @@ The arms of a `match` must cover every value of the scrutinee's type (E0306). Th
 | `str` | Always needs `_` or a binding |
 
 - Arms are tried from top to bottom ([`match`](#match)), so put specific patterns before general ones. An arm that an earlier arm already covers is not reported. It never runs.
-- An arm with an `if` guard can fail at run time, so it does not count toward exhaustiveness.
+- An arm with an `if` guard can fail at run time, so it does not count toward exhaustiveness. A guard that writes what the match reads through a reference can leave a value that only earlier arms match; the match then panics `unreachable` at run time ([`match`](#match)).
 - A multi-scrutinee `match` checks combinations of patterns across all columns together.
 - An `open enum` or open error set from another package needs `_` or a binding as well, for the members a later release may add. See [open sets](codebase.md#open-sets).
 - A destructuring binding needs a pattern that cannot fail (below).
@@ -6125,6 +6150,7 @@ Denied is denied
 ```
 
 - A `match` on a result or on an error set must cover every case (E0306). An `err(x)` arm covers every error.
+- An arm that binds the whole scrutinee, `x { }`, holds the `E!T` itself, not its value or its error: handle it with `try`, `else`, `match` or `.Must()` (E0802).
 - Errors have no `==`: `e == Denied` is E0301. Test for a member with `match`.
 
 ```mk
