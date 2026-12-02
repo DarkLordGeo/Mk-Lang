@@ -7,14 +7,13 @@
 //
 // How: each decoder works on the raw token text: prefixes and underscores
 // are stripped, escapes decoded (\xHH is one byte in a byte literal, at most
-// 7F elsewhere), and a """ literal loses the closing line's indentation from
-// every content line.
+// 7F elsewhere), a """ literal loses the closing line's indentation from
+// every content line, and a float's value and range come from
+// parseDecimalFloat (decimalfloat.go).
 
 package syntax
 
 import (
-	"errors"
-	"math"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -34,18 +33,15 @@ func IntValue(raw string) (v uint64, ok bool) {
 }
 
 // FloatValue is the value of a TokFloat rounded once to the given size (32 or
-// 64), parsing the decimal text directly at that size (never float64 then
-// float32). ok is false when the form is bad or the value overflows that size.
+// 64), exactly, from the decimal text at that size (never float64 then
+// float32; parseDecimalFloat). ok is false when the form is bad or the value
+// overflows that size.
 func FloatValue(raw string, bits int) (v float64, ok bool) {
 	digits, msg := floatForm(raw)
 	if msg != "" {
 		return 0, false
 	}
-	f, err := strconv.ParseFloat(digits, bits)
-	if math.IsInf(f, 0) || (err != nil && !errors.Is(err, strconv.ErrRange)) {
-		return 0, false
-	}
-	return f, true
+	return parseDecimalFloat(digits, bits)
 }
 
 // CharValue is the Unicode scalar of a TokChar.
@@ -401,6 +397,7 @@ func isBaseDigit(c byte, base int) bool {
 func floatForm(raw string) (digits, msg string) {
 	i := 0
 	var b strings.Builder
+	b.Grow(len(raw))
 	part := func() (int, string) {
 		n := 0
 		start := i
@@ -465,8 +462,7 @@ func floatForm(raw string) (digits, msg string) {
 	if !seen {
 		return "", "expected a float"
 	}
-	f, err := strconv.ParseFloat(b.String(), 64)
-	if math.IsInf(f, 0) || (err != nil && !errors.Is(err, strconv.ErrRange)) {
+	if _, ok := parseDecimalFloat(b.String(), 64); !ok {
 		return "", "float literal out of range"
 	}
 	return b.String(), ""

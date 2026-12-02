@@ -1,0 +1,4 @@
+# A char literal holding U+FFFD as its three UTF-8 bytes: it has its value in a binding, a const
+# and a match pattern, equal to the escape \u{FFFD}. Both profiles, both targets.
+case ok
+stdout replacementchar.out
