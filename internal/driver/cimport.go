@@ -17,8 +17,11 @@
 // and its candidate (cimport.Cand, the translation's shape) the negative
 // lookups: a header added earlier on the search path, the source's own
 // flags' directories included, or beside an includer, or one a
-// __has_include asked for, is a miss. An object whose flags or lookups
-// this does not model is not cached, and the link's key takes its bytes. The translation, the shim and the C sources search
+// __has_include asked for, is a miss; the key names the source's
+// package-relative path too. An object whose flags or lookups this does
+// not model is not cached, nor is an assembly source's (its .include and
+// .incbin files are in no dependency file), and the link's key takes its
+// bytes. The translation, the shim and the C sources search
 // the same -I directories: the package root, then every C import's
 // include_dirs (the package's C imports are one translation unit, so they
 // share one path).
@@ -620,6 +623,7 @@ func (w *world) cObjectsOf(ctx context.Context, ci *cImports, dir string, tools 
 	}
 	type job struct {
 		in    string
+		rel   string // the package-relative path, canonical; "" for the shim
 		asm   bool
 		shim  bool
 		flags []string
@@ -637,10 +641,11 @@ func (w *world) cObjectsOf(ctx context.Context, ci *cImports, dir string, tools 
 		jobs = append(jobs, job{in: p, shim: true, name: "mk_shim"})
 	}
 	for i, cs := range ci.man.CSources {
-		jobs = append(jobs, job{in: filepath.Join(ci.root, filepath.FromSlash(cs.Path)), flags: cs.Flags, name: "c" + strconv.Itoa(i)})
+		jobs = append(jobs, job{in: filepath.Join(ci.root, filepath.FromSlash(cs.Path)), rel: path.Clean(cs.Path), flags: cs.Flags, name: "c" + strconv.Itoa(i)})
 	}
 	for _, i := range asmSourcesFor(ci.man, w.cfg.Target.Name) {
-		jobs = append(jobs, job{in: filepath.Join(ci.root, filepath.FromSlash(ci.man.AsmSources[i].Path)), asm: true, name: "s" + strconv.Itoa(i)})
+		as := ci.man.AsmSources[i].Path
+		jobs = append(jobs, job{in: filepath.Join(ci.root, filepath.FromSlash(as)), rel: path.Clean(as), asm: true, name: "s" + strconv.Itoa(i)})
 	}
 	var sysroot string
 	if len(ci.sysdir) > 0 {
@@ -682,13 +687,17 @@ func (w *world) cObjectsOf(ctx context.Context, ci *cImports, dir string, tools 
 		if err != nil {
 			return nil, nil, []*diag.Diagnostic{diag.Toolchain("fs", "read "+filepath.Base(j.in), pathErrText(err), "cannot read "+filepath.Base(j.in))}
 		}
-		if !j.asm || strings.HasSuffix(j.in, ".S") {
+		if !j.asm {
 			// The object depends on every header the compile reads.
 			cj.DepFile = filepath.Join(dir, j.name+".d")
 		}
 		args, _ := toolchain.CArgs(cj, j.asm)
-		h := source.NewHasher("mk.driver.cobj.v2")
+		h := source.NewHasher("mk.driver.cobj.v3")
 		h.Hash(tools.Identity())
+		// The source's path, which the command line's -I names the root of:
+		// the same bytes elsewhere search other headers beside them and
+		// expand __FILE__ to another path.
+		h.String(j.rel)
 		for _, a := range args {
 			if a == j.in || a == out || a == cj.DepFile {
 				continue
@@ -698,8 +707,10 @@ func (w *world) cObjectsOf(ctx context.Context, ci *cImports, dir string, tools 
 		h.Bytes(src)
 		base := h.Sum()
 		// A flag cobjSearchDirs does not model leaves the object uncached: a
-		// miss, never a stale hit.
+		// miss, never a stale hit. So does an assembly source: the files its
+		// .include and .incbin directives read are in no dependency file.
 		dirs, modelled := cobjSearchDirs(cj)
+		modelled = modelled && !j.asm
 		if st != nil && modelled {
 			if key, ok := cobjCandidate(dh, cimport.Cands(st, cobjListKey(base)), base); ok {
 				if p, ok, _ := st.FilePath(cache.KindCObj, key); ok {
@@ -804,12 +815,11 @@ func cobjCandidate(dh *cimport.DepHasher, cands []cimport.Cand, base source.Hash
 	return source.Hash{}, false
 }
 
-// cobjKey reads the dependency file a compile wrote (none for a plain .s
-// file, whose only input is the source) and returns the object's key and
-// its candidate, with the negative lookups of dirs, the compile's ordered
-// header search path (cobjSearchDirs), and of the directories of roots,
-// with texts the lookups' text no dependency holds (cimport.Negatives);
-// false when a dependency cannot be read or the
+// cobjKey reads the dependency file a compile wrote and returns the
+// object's key and its candidate, with the negative lookups of dirs, the
+// compile's ordered header search path (cobjSearchDirs), and of the
+// directories of roots, with texts the lookups' text no dependency holds
+// (cimport.Negatives); false when a dependency cannot be read or the
 // compile reads in a way Negatives does not model (the object is then not
 // stored).
 func cobjKey(dh *cimport.DepHasher, base source.Hash, depFile, input string, dirs, roots []string, texts ...string) (source.Hash, cimport.Cand, bool) {
