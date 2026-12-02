@@ -134,9 +134,9 @@ func TestHintSameSizeEdit(t *testing.T) {
 	writeAged(t, src, "old.mk", "bbbb", old)
 	_, hit := h.Lookup("old.mk", dirInfo(t, src, "old.mk"))
 	switch runtime.GOOS {
-	case "linux":
+	case "linux", "darwin":
 		if hit {
-			t.Error("linux: a same-size edit with a restored mtime was not caught by ctime")
+			t.Errorf("%s: a same-size edit with a restored mtime was not caught by ctime", runtime.GOOS)
 		}
 	case "windows":
 		// The documented limit: nothing the standard library
@@ -147,7 +147,7 @@ func TestHintSameSizeEdit(t *testing.T) {
 	}
 
 	// A delete and recreate outside the tunnelling window (Windows: a new
-	// creation time; Linux: a new inode and ctime).
+	// creation time; Linux and macOS: a new inode and ctime).
 	writeAged(t, src, "new.mk", "aaaa", old)
 	statAt = s.Now()
 	fi = dirInfo(t, src, "new.mk")
@@ -158,7 +158,7 @@ func TestHintSameSizeEdit(t *testing.T) {
 	time.Sleep(20 * time.Millisecond)
 	writeAged(t, src, "new.mk", "bbbb", old)
 	setCreationLater(t, filepath.Join(src, "new.mk"), fi)
-	if _, ok := h.Lookup("new.mk", dirInfo(t, src, "new.mk")); ok && runtime.GOOS != "darwin" {
+	if _, ok := h.Lookup("new.mk", dirInfo(t, src, "new.mk")); ok {
 		t.Error("a delete and recreate with an equal size and mtime was not caught")
 	}
 }
