@@ -11,12 +11,15 @@
 //
 // How: wraps std.sys's Win32 named-pipe and DuplicateHandle primitives into
 // cancel-safe IOCP-backed channels with zero unsafe code in std.net. A frame
-// is a magic, a handle count, the payload length, one 8-byte word per handle,
-// then the payload. SendHandles stages copies in its own table and writes a
-// pull frame, which the receiver takes with DuplicateHandle from the sender's
-// process (DUPLICATE_CLOSE_SOURCE); PushHandles, for a broker that may open
-// its peer but not the reverse, duplicates into the peer and writes a push
-// frame, which a receiver accepts only after TrustPushedHandles.
+// is a magic, a handle count, the payload length, one 8-byte word per handle
+// (a pull frame's claim token first), then the payload. SendHandles stages
+// copies and a claim token in its own table and writes a pull frame; the
+// receiver claims the token, then takes the copies with DuplicateHandle from
+// the sender's process (DUPLICATE_CLOSE_SOURCE), and the sender closes the
+// copies of a frame only after winning its token back (ipc_win_sent.mk).
+// PushHandles, for a broker that may open its peer but not the reverse,
+// duplicates into the peer and writes a push frame, which a receiver
+// accepts only after TrustPushedHandles.
 
 import std.core
 import std.rt
@@ -113,6 +116,8 @@ export linear struct WinPipeListener {
 /// `PushHandles`, `RecvHandles`). Linear: `Close` releases it.
 export linear struct WinPipe {
     h: uint
+    // The pipe's OS handle, which h wraps.
+    os: uint
     peer_pid: u32
     // The peer process, opened at connect and checked to be the one that
     // held peer_pid then; 0 when it could not be opened at all.
@@ -122,6 +127,8 @@ export linear struct WinPipe {
     // TrustPushedHandles was called.
     take_pushed: bool
     rem_data: i64
+    // SendHandles' frames whose claim token is not yet seen taken.
+    sent: Cell[WinSent]
     nosh: [0]Cell[u8]
 }
 
@@ -164,10 +171,13 @@ export ListenWinPipeWith(io: Io, name: str, sddl: str): Error!WinPipeListener {
 }
 
 // PinPeer holds the process at the other end of the connected pipe end h
-// open: at, a WinFileTimeNow reading taken once the connection completed,
-// bounds the process's creation time, so a PID reused by then is refused.
-// A peer this process may not open at all gives peer 0: the pipe works and
-// handle transfer fails with Os(code: 5).
+// open: at, a WinFileTimeNow reading taken once this side saw the
+// connection, bounds the process's creation time, so a process created
+// after at, or one that has exited, is refused with Reset. A PID reused
+// between the connect and at (the connecting process exited while another
+// process kept its pipe end) is not caught: Accept's doc says so. A peer
+// this process may not open at all gives peer 0: the pipe works and handle
+// transfer fails with Os(code: 5).
 PinPeer(h: uint, server: bool, at: u64): Error!WinPipe {
     pid := sys.WinPipePeerPid(h, server)
     if pid.err != core.SysErr.None {
@@ -188,11 +198,16 @@ PinPeer(h: uint, server: bool, at: u64): Error!WinPipe {
         sys.WinCloseHandle(h)
         fail OutOfMemory
     }
-    return WinPipe(h: rh, peer_pid: Trunc[u32](pid.value), peer: peer, peer_dup: peer != 0 && pin.os == 1, take_pushed: false, rem_data: 0, nosh: [])
+    return WinPipe(h: rh, os: h, peer_pid: Trunc[u32](pid.value), peer: peer, peer_dup: peer != 0 && pin.os == 1, take_pushed: false, rem_data: 0, sent: Cell[WinSent].New(SentNew()), nosh: [])
 }
 
 /// Waits for and accepts one client connection on `self`, returning a connected
-/// `WinPipe` with its kernel-verified `PeerPid`, whose process it holds open.
+/// `WinPipe` with its kernel-verified `PeerPid`, whose process it holds open:
+/// the process holding that PID when `Accept` saw the connection, created no
+/// later. A client may connect before `Accept` runs; if it then exits while
+/// another process keeps its pipe end, and its PID is reused before `Accept`,
+/// the held process is the PID's new owner, so a broker that hands handles to
+/// clients accepts promptly and guards the pipe with `ListenWinPipeWith`.
 /// Fails with `Canceled`, `Unsupported`, `Reset` when the client exited
 /// before it could be held, or `Os`.
 export WinPipeListener.Accept(mut self, io: Io): Error!WinPipe {
@@ -255,7 +270,9 @@ export WinPipeListener.Close(self) {
 
 /// Connects to an existing Windows named pipe at `name` (`\\.\pipe\<name>`),
 /// retrying `ERROR_PIPE_BUSY` until connected or canceled, and holds the
-/// server process open. Fails with `Unsupported` off Windows or under a
+/// server process open: the process holding the server's PID once connected,
+/// created no later (a server that exited while another process kept its
+/// pipe instance, its PID since reused, is not told apart). Fails with `Unsupported` off Windows or under a
 /// simulated `Io`, `Refused` if nothing is listening, `Os(code: 5)` when the
 /// pipe's security descriptor does not admit this process, `Reset` when the
 /// server exited before it could be held, or `Canceled`.
@@ -310,31 +327,51 @@ export WinPipe.WriteAll(&self, io: Io, data: []u8): Error!void {
     try PipeWriteExact(io, self.h, data)
 }
 
-// FrameWrite writes a frame of magic with the count handle words of ws,
-// then data.
-FrameWrite(io: Io, h: uint, magic: u32, ws: []uint, data: []u8): Error!void {
-    var frame: [528]u8 = [0; 528]
+// PipeWriteSome writes every byte of data, setting wrote once any byte
+// has left.
+PipeWriteSome(io: Io, h: uint, data: []u8, wrote: mut bool): Error!void {
+    var off := 0
+    for off < data.Len() {
+        n := try CheckCount(core.IoWrite(io, h, data[off..], -1), data.Len() - off)
+        if n == 0 {
+            fail Reset
+        }
+        *wrote = true
+        off += n
+    }
+}
+
+// FrameWrite writes a frame of magic whose header counts count handles,
+// then the words of ws (a pull frame's token first), then data; wrote is
+// set once any byte of the frame has left.
+FrameWrite(io: Io, h: uint, magic: u32, count: int, ws: []uint, data: []u8, wrote: mut bool): Error!void {
+    var frame: [536]u8 = [0; 536]
     PutU32LE(mut frame[..], 0, magic)
-    PutU32LE(mut frame[..], 4, Trunc[u32](ws.Len()))
+    PutU32LE(mut frame[..], 4, Trunc[u32](count))
     PutU64LE(mut frame[..], 8, Trunc[u64](data.Len()))
     for i, w in ws {
         PutU64LE(mut frame[..], 16 + i * 8, u64(w))
     }
-    try PipeWriteExact(io, h, frame[0..16 + ws.Len() * 8])
-    try PipeWriteExact(io, h, data)
+    try PipeWriteSome(io, h, frame[0..16 + ws.Len() * 8], wrote)
+    try PipeWriteSome(io, h, data, wrote)
 }
 
 /// Sends `handles` (1 to 64 OS handles of this process, which stay the
 /// caller's) with `data` in one framed message for the peer's `RecvHandles`,
 /// which takes each with `DuplicateHandle` from this process: the frame names
-/// copies staged in this process's own table, which the peer's take closes,
-/// so the caller may close `handles` as soon as this returns. The peer must
-/// be able to open this process for `PROCESS_DUP_HANDLE` (the same user and
-/// integrity level, or more privileged); a sandboxed peer that cannot gets
-/// handles from its broker's `PushHandles` instead. Fails with `Os(code: 0)`
-/// for an empty `data` or a count outside 1 to 64, `Unsupported` off Windows,
-/// and `Os` when a handle cannot be duplicated; the staged copies are closed
-/// when nothing was sent.
+/// copies staged in this process's own table and a claim token, and the
+/// peer that claims the token takes the copies and closes them here, so the
+/// caller may close `handles` as soon as this returns. Copies the peer never
+/// claims are closed by `Close` once the peer has hung up or exited (while
+/// it is still connected at `Close` they stay for it to take), and by a
+/// failed send that won the token back; a peer that reads such a frame later
+/// gets `Reset`. The peer must be able to open this process for
+/// `PROCESS_DUP_HANDLE` (the same user and integrity level, or more
+/// privileged); a sandboxed peer that cannot gets handles from its broker's
+/// `PushHandles` instead. Fails with `Os(code: 0)` for an empty `data` or a
+/// count outside 1 to 64, `Unsupported` off Windows, and `Os` when a handle
+/// cannot be duplicated. After a failure once part of the frame was written
+/// the pipe is out of step: close it.
 export WinPipe.SendHandles(&self, io: Io, data: []u8, handles: []uint): Error!void {
     if data.Len() == 0 || handles.Len() == 0 || handles.Len() > IpcMaxHandles {
         fail Os(code: 0)
@@ -343,25 +380,42 @@ export WinPipe.SendHandles(&self, io: Io, data: []u8, handles: []uint): Error!vo
     if !core.IsNative(io) {
         fail Unsupported
     }
-    var staged: [64]uint = [0; 64]
+    var s := self.sent.Load()
+    SentSweep(mut s)
+    self.sent.Store(s)
+    tok := try CheckSys(sys.WinClaimNew())
+    p := Trunc[uint](tok)
+    ts := sys.WinStageHandle(p)
+    if ts.err != core.SysErr.None {
+        sys.WinCloseHandle(p)
+        _ = try CheckSys(ts)
+    }
+    // words[0] is the token's staged copy, words[1..] the staged handles.
+    var words: [65]uint = [0; 65]
+    words[0] = Trunc[uint](ts.value)
     var count := 0
     for h in handles {
-        s := sys.WinStageHandle(h)
-        if s.err != core.SysErr.None {
-            for j in 0..count {
-                sys.WinCloseHandle(staged[j])
+        st := sys.WinStageHandle(h)
+        if st.err != core.SysErr.None {
+            for j in 0..count + 1 {
+                sys.WinCloseHandle(words[j])
             }
-            _ = try CheckSys(s)
+            sys.WinCloseHandle(p)
+            _ = try CheckSys(st)
         }
-        staged[count] = Trunc[uint](s.value)
         count += 1
+        words[count] = Trunc[uint](st.value)
     }
-    FrameWrite(io, self.h, IpcPullMagic, staged[0..count], data) else err {
-        for j in 0..count {
-            sys.WinCloseHandle(staged[j])
-        }
+    var wrote := false
+    FrameWrite(io, self.h, IpcPullMagic, count, words[0..count + 1], data, mut wrote) else err {
+        var s2 := self.sent.Load()
+        SentSettle(mut s2, p, words[0], words[1..count + 1], wrote)
+        self.sent.Store(s2)
         fail err
     }
+    var s3 := self.sent.Load()
+    SentAdd(mut s3, p, words[0], words[1..count + 1])
+    self.sent.Store(s3)
 }
 
 /// Duplicates `handles` (1 to 64 OS handles of this process, which stay the
@@ -371,8 +425,9 @@ export WinPipe.SendHandles(&self, io: Io, data: []u8, handles: []uint): Error!vo
 /// `TrustPushedHandles`, or its `RecvHandles` refuses the frame. Fails with
 /// `Os(code: 0)` as `SendHandles`, `Os(code: 5)` when this process may not
 /// duplicate into the peer, `Unsupported` off Windows, and `Os` when a handle
-/// cannot be duplicated; the duplicates already made in the peer are closed
-/// there when nothing was sent.
+/// cannot be duplicated. The duplicates made in the peer are closed there
+/// when no byte of the frame was written; once any was, they are the peer's
+/// (it may already hold them), and the pipe is out of step: close it.
 export WinPipe.PushHandles(&self, io: Io, data: []u8, handles: []uint): Error!void {
     if data.Len() == 0 || handles.Len() == 0 || handles.Len() > IpcMaxHandles {
         fail Os(code: 0)
@@ -397,9 +452,12 @@ export WinPipe.PushHandles(&self, io: Io, data: []u8, handles: []uint): Error!vo
         dups[count] = Trunc[uint](d.value)
         count += 1
     }
-    FrameWrite(io, self.h, IpcPushMagic, dups[0..count], data) else err {
-        for j in 0..count {
-            sys.WinDropRemoteHandle(self.peer, dups[j])
+    var wrote := false
+    FrameWrite(io, self.h, IpcPushMagic, count, dups[0..count], data, mut wrote) else err {
+        if !wrote {
+            for j in 0..count {
+                sys.WinDropRemoteHandle(self.peer, dups[j])
+            }
         }
         fail err
     }
@@ -419,10 +477,12 @@ export WinPipe.TrustPushedHandles(mut self) {
 /// `buf.Len()` payload bytes into `buf`. Returns 0 on EOF. Any unread payload
 /// bytes remain available to subsequent `Read` or `RecvHandles` calls. A
 /// `SendHandles` frame's words are taken from the sender's table with
-/// `DuplicateHandle`, so a number the peer forged never names a handle of
-/// this process. Fails with `Os(code: 0)` for an empty `buf`, `Reset` for a
-/// malformed frame or a push frame this pipe does not trust (nothing it names
-/// is touched), `Os(code: 5)` when this process may not take handles from the
+/// `DuplicateHandle`, once its claim token is won, so a number the peer
+/// forged never names a handle of this process. Fails with `Os(code: 0)` for
+/// an empty `buf`, `Reset` for a malformed frame, a push frame this pipe does
+/// not trust or a pull frame whose token cannot be claimed (the sender took
+/// it back, or the word names no token; nothing the frame names is touched),
+/// `Os(code: 5)` when this process may not take handles from the
 /// peer, `Os` when a word names no handle of the sender (every handle the
 /// frame named is then closed), and `OutOfMemory` when `into` cannot grow
 /// (the received handles are closed).
@@ -450,8 +510,10 @@ export WinPipe.RecvHandles(mut self, a: &Alloc, io: Io, buf: mut []u8, into: mut
     if magic == IpcPushMagic && !self.take_pushed {
         fail Reset
     }
-    var raw_hs: [512]u8 = [0; 512]
-    if !(try PipeReadExact(io, self.h, mut raw_hs[0..count * 8])) {
+    // A pull frame's first word is its claim token, the handles follow.
+    lead := if magic == IpcPullMagic { 1 } else { 0 }
+    var raw_hs: [520]u8 = [0; 520]
+    if !(try PipeReadExact(io, self.h, mut raw_hs[0..(count + lead) * 8])) {
         fail Reset
     }
     var got: [64]uint = [0; 64]
@@ -463,14 +525,27 @@ export WinPipe.RecvHandles(mut self, a: &Alloc, io: Io, buf: mut []u8, into: mut
         if !self.peer_dup {
             fail Os(code: 5)
         }
+        // Claim the frame before touching any word: a token the sender won
+        // back (or a word naming no token) leaves every word alone.
+        tword := Trunc[uint](GetU64LE(raw_hs[..], 0))
+        tc := sys.WinCopyRemoteHandle(self.peer, tword)
+        if tc.err != core.SysErr.None {
+            fail Reset
+        }
+        claimed := sys.WinClaim(Trunc[uint](tc.value)).err == core.SysErr.None
+        sys.WinCloseHandle(Trunc[uint](tc.value))
+        if !claimed {
+            fail Reset
+        }
+        sys.WinDropRemoteHandle(self.peer, tword)
         for i in 0..count {
-            r := sys.WinPullHandle(self.peer, Trunc[uint](GetU64LE(raw_hs[..], i * 8)))
+            r := sys.WinPullHandle(self.peer, Trunc[uint](GetU64LE(raw_hs[..], (i + 1) * 8)))
             if r.err != core.SysErr.None {
                 for j in 0..i {
                     sys.WinCloseHandle(got[j])
                 }
                 for j in i + 1..count {
-                    sys.WinDropRemoteHandle(self.peer, Trunc[uint](GetU64LE(raw_hs[..], j * 8)))
+                    sys.WinDropRemoteHandle(self.peer, Trunc[uint](GetU64LE(raw_hs[..], (j + 1) * 8)))
                 }
                 _ = try CheckSys(r)
             }
@@ -492,9 +567,16 @@ export WinPipe.RecvHandles(mut self, a: &Alloc, io: Io, buf: mut []u8, into: mut
     return n
 }
 
-/// Closes the pipe handle and releases the peer process. Never fails.
+/// Closes the pipe handle and releases the peer process. The copies staged
+/// by `SendHandles` frames the peer never claimed are closed when the peer
+/// has hung up or exited; while it is still connected they stay for it to
+/// take. Never fails.
 export WinPipe.Close(self) {
-    WinPipe(h, peer_pid: _, peer, peer_dup: _, take_pushed: _, rem_data: _, nosh: _) := self
+    WinPipe(h, os, peer_pid: _, peer, peer_dup: _, take_pushed: _, rem_data: _, sent, nosh: _) := self
+    var s := sent.Load()
+    SentSweep(mut s)
+    gone := s.n > 0 && sys.WinPipePeerGone(os, peer)
+    SentFinish(mut s, gone)
     sys.WinCloseHandle(peer)
     _ = rt.CloseRuntimeHandle(h)
 }

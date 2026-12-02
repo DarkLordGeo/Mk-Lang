@@ -149,14 +149,22 @@ Forge(sys: &System, name: str, kind: str, v: u64): WriteError!int {
         return 1
     }
     defer c.Close()
-    var f: [28]u8 = [0; 28]
-    magic: u64 = if kind == "push" { 0x4D4B_4850 } else { 0x4D4B_4851 }
+    // A push frame: header, one handle word, payload. A pull frame names
+    // its claim token first: header, token word, handle word, payload;
+    // both words are v.
+    var f: [36]u8 = [0; 36]
+    push := kind == "push"
+    magic: u64 = if push { 0x4D4B_4850 } else { 0x4D4B_4851 }
     PutLE(mut f[..], 0, magic, 4)
     PutLE(mut f[..], 4, 1, 4)
     PutLE(mut f[..], 8, 4, 8)
     PutLE(mut f[..], 16, v, 8)
-    PutLE(mut f[..], 24, 0x6174_6164, 4)
-    c.WriteAll(io, f[..]) else {
+    end := if push { 28 } else { 36 }
+    if !push {
+        PutLE(mut f[..], 24, v, 8)
+    }
+    PutLE(mut f[..], end - 4, 0x6174_6164, 4)
+    c.WriteAll(io, f[0..end]) else {
         try Print(mut out, "write-err\n")
         try out.Flush()
         return 2
@@ -367,8 +375,8 @@ func TestWinPipeForgedHandlesCrossProcess(t *testing.T) {
 			want:   []string{"n=-1 got=0 raw=0 live=1"},
 		},
 		{
-			// A pulled frame's word names a handle in the sender's table:
-			// whatever it names there, the victim is never returned or
+			// A pulled frame's words name handles in the sender's table:
+			// whatever they name there, the victim is never returned or
 			// closed.
 			name:   "forged pull",
 			serve:  "serve",

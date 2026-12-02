@@ -23,9 +23,11 @@ const PinDupAccess: u32 = 0x0010_1040
 const PinQueryAccess: u32 = 0x0010_1000
 // WAIT_OBJECT_0: a process handle is signaled once the process has exited.
 const PinExited: u32 = 0
-// ERROR_ACCESS_DENIED and ERROR_INVALID_HANDLE.
+// ERROR_ACCESS_DENIED and ERROR_INVALID_HANDLE; ERROR_INVALID_PARAMETER is
+// OpenProcess's answer for a PID no process holds.
 const PinDenied: u32 = 5
 const PinBadHandle: u32 = 6
+const PinNoProcess: u32 = 87
 // SDDL_REVISION_1.
 const SddlRevision: u32 = 1
 extern ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl: *u16, revision: u32, sd: *uint, size: *u32): i32
@@ -69,7 +71,8 @@ export WinFileTimeNow(): u64 {
 /// it is held. value is the process handle, os 1 when it carries
 /// PROCESS_DUP_HANDLE and 0 when only the query and wait rights could be
 /// had (a less privileged caller). Fails with Reset when the process exited
-/// or was created after not_after, Denied when it cannot be opened at all,
+/// (no process holds pid, or its process has ended) or was created after
+/// not_after, Denied when it cannot be opened at all,
 /// and the system's code otherwise. The caller closes the handle with
 /// WinCloseHandle. O(1) system calls; allocates nothing.
 export WinPinProcess(pid: u32, not_after: u64): OsResult {
@@ -85,6 +88,9 @@ export WinPinProcess(pid: u32, not_after: u64): OsResult {
         var p := OpenProcess(PinDupAccess, 0, pid)
         if p == 0 {
             e := GetLastError()
+            if e == PinNoProcess {
+                return FailWith(core.SysErr.Reset)
+            }
             if e != PinDenied {
                 return Fail(e)
             }
