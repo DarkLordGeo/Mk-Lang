@@ -427,7 +427,7 @@ func (w *world) cpuFloor(ctx context.Context, tools *toolchain.Tools, triple, wa
 		return toolErr(err, "cannot check --cpu="+want)
 	}
 	args := []string{"--target=" + triple, "-march=" + name, "-dM", "-E", "-x", "c", empty}
-	out, _, err := tools.RunClang(ctx, args, dir)
+	out, err := tools.ProbeClang(ctx, args, dir)
 	if err != nil {
 		return toolErr(err, fmt.Sprintf("cannot read the features of --cpu=%s for %s", want, w.cfg.Target.Name)).Text("flag", "--cpu")
 	}

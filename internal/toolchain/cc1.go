@@ -274,7 +274,7 @@ func (t *Tools) probeCC1(ctx context.Context, canonicalDriver []string, hasIdx b
 		}
 	}
 	args[len(canonicalDriver)] = "-###"
-	_, stderr, err := runBoth(ctx, NameClang, t.Clang, args, dir)
+	_, stderr, err := t.process(processProbe).runBoth(ctx, NameClang, t.Clang, args, dir)
 	if err != nil {
 		return nil
 	}

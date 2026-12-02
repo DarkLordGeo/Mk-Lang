@@ -57,7 +57,7 @@ func (t *Tools) CompileC(ctx context.Context, j CJob) error {
 	if err != nil {
 		return err
 	}
-	_, err = run(ctx, NameClang, t.Clang, args, filepath.Dir(j.Output))
+	_, err = t.process(processCompile).run(ctx, NameClang, t.Clang, args, filepath.Dir(j.Output))
 	return err
 }
 
@@ -68,7 +68,7 @@ func (t *Tools) CompileAsm(ctx context.Context, j CJob) error {
 	if err != nil {
 		return err
 	}
-	_, err = run(ctx, NameClang, t.Clang, args, filepath.Dir(j.Output))
+	_, err = t.process(processCompile).run(ctx, NameClang, t.Clang, args, filepath.Dir(j.Output))
 	return err
 }
 

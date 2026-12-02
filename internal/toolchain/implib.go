@@ -145,7 +145,7 @@ func (t *Tools) ImportLib(ctx context.Context, dll string, names []string, machi
 		return err
 	}
 	tool, path, args := t.importLibTool(importLibArgs(tmp.Name(), machine, out))
-	_, err = run(ctx, tool, path, args, filepath.Dir(out))
+	_, err = t.process(processOther).run(ctx, tool, path, args, filepath.Dir(out))
 	return err
 }
 

@@ -193,13 +193,13 @@ func (t *Tools) StaticLib(ctx context.Context, f Format, objs []string, out stri
 		}
 		tool, path, all := t.importLibTool(args)
 		if len(CommandLine(path, all)) < responseFileAt {
-			_, err = run(ctx, tool, path, all, work)
+			_, err = t.process(processOther).run(ctx, tool, path, all, work)
 		} else {
 			pre := all[:len(all)-len(args)]
 			if err := os.WriteFile(filepath.Join(work, "lib.rsp"), []byte(rspText(COFF, args)), 0o644); err != nil {
 				return err
 			}
-			_, err = run(ctx, tool, path, append(append([]string(nil), pre...), "@lib.rsp"), work)
+			_, err = t.process(processOther).run(ctx, tool, path, append(append([]string(nil), pre...), "@lib.rsp"), work)
 			var te *ToolError
 			if errors.As(err, &te) {
 				te.Command = CommandLine(path, all)
