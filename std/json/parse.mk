@@ -2,9 +2,7 @@
 // exact, fast and bounded in depth.
 //
 // What: Parse, RFC 8259 text into a Value in the caller's arena, and the
-// scanners format.mk and wtf8.mk share: NextSpecial, Special16, Special and
-// ScanNumber, with the helpers wtf8.mk's parser shares (SkipWs, Word, Hex4,
-// PutUtf8).
+// scanners format.mk shares: NextSpecial, Special16, Special and ScanNumber.
 //
 // How: recursive descent over the bytes of text, one pass, the
 // grammar of RFC 8259 sections 2 to 7 exactly (no comments, no trailing
@@ -393,9 +391,8 @@ Hex4(b: []u8, i: int, end: int): int {
     return v
 }
 
-// PutUtf8 writes code point cp (at most 0x10FFFF) as UTF-8 at out[k..] and
-// returns the byte count; a surrogate gets its 3-byte WTF-8 form, which
-// only wtf8.mk's decoder writes.
+// PutUtf8 writes scalar cp (not a surrogate, at most 0x10FFFF) as UTF-8 at
+// out[k..] and returns the byte count.
 PutUtf8(out: mut []u8, k: int, cp: int): int {
     if cp < 0x80 {
         out[k] = Trunc[u8](cp)

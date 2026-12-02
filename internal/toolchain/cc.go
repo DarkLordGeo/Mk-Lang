@@ -2,9 +2,8 @@
 // the generated C import shim must be compiled for the target by clang;
 // this is the one place clang compiles C.
 //
-// What: CJob (with WorkDir, where the tool runs), CompileC, CompileAsm and
-// their command line cArgs (CArgs for tests): one object per source file,
-// linked against std.libc.
+// What: CJob, CompileC, CompileAsm and their command line cArgs (CArgs
+// for tests): one object per source file, linked against std.libc.
 //
 // How: never a C runtime and never the host's headers: the job uses gnu11,
 // as the C import reads the headers, and -ffreestanding except for the
@@ -22,15 +21,12 @@ import (
 )
 
 // CJob is one C or assembly source to one object. Every path is absolute;
-// the tool runs in WorkDir, where a relative path in Flags resolves.
+// the output's directory is the tool's working directory.
 type CJob struct {
 	Triple string
 	Input  string // a .c file, or a .s or .S file for CompileAsm
 	Output string
-	// Dir is the tool's working directory (a package's C runs in the
-	// package root); "" for the output's directory.
-	Dir string
-	Opt OptLevel
+	Opt    OptLevel
 	// ResourceDir is clang's resource directory (ResourceDir): its include
 	// directory is the only system header directory unless Include names
 	// more, since the job runs with -nostdinc.
@@ -61,7 +57,7 @@ func (t *Tools) CompileC(ctx context.Context, j CJob) error {
 	if err != nil {
 		return err
 	}
-	_, err = run(ctx, NameClang, t.Clang, args, j.WorkDir())
+	_, err = run(ctx, NameClang, t.Clang, args, filepath.Dir(j.Output))
 	return err
 }
 
@@ -72,17 +68,8 @@ func (t *Tools) CompileAsm(ctx context.Context, j CJob) error {
 	if err != nil {
 		return err
 	}
-	_, err = run(ctx, NameClang, t.Clang, args, j.WorkDir())
+	_, err = run(ctx, NameClang, t.Clang, args, filepath.Dir(j.Output))
 	return err
-}
-
-// WorkDir is the directory the job's tool runs in: Dir, else the output's
-// directory.
-func (j CJob) WorkDir() string {
-	if j.Dir != "" {
-		return j.Dir
-	}
-	return filepath.Dir(j.Output)
 }
 
 // cArgs is the clang command line after the executable. The order is
@@ -91,7 +78,7 @@ func cArgs(j CJob, asm bool) ([]string, error) {
 	if j.Triple == "" {
 		return nil, errors.New("toolchain: C job without a triple")
 	}
-	for _, p := range append([]string{j.Input, j.Output, j.WorkDir()}, append(append([]string{}, j.Include...), j.System...)...) {
+	for _, p := range append([]string{j.Input, j.Output}, append(append([]string{}, j.Include...), j.System...)...) {
 		if !filepath.IsAbs(p) {
 			return nil, fmt.Errorf("toolchain: C job paths must be absolute: %q", p)
 		}

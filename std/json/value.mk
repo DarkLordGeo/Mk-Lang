@@ -24,10 +24,9 @@ export error Mismatch(offset: int)
 /// opening bracket of the 513th.
 export error Depth(offset: int)
 
-/// Every way Parse, ParseWtf8 and FromJson fail. Parse and ParseWtf8 take a
-/// str, which is valid UTF-8, so the set has no Utf8Error; Parse refuses an
-/// escape that decodes to a lone surrogate with Syntax at the escape, and
-/// ParseWtf8 keeps it.
+/// Every way Parse and FromJson fail. Parse takes a str, which is valid
+/// UTF-8, and refuses an escape that decodes to a lone surrogate with
+/// Syntax at the escape, so the set has no Utf8Error.
 export open type Error = Syntax | Mismatch | Depth | OutOfMemory
 
 /// A JSON value, a tree in the caller's arena. Number keeps its text, and
