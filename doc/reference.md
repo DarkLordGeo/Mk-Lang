@@ -10346,7 +10346,7 @@ How C declarations appear in Mk:
 | A function-like macro | Bound only when `macros` declares its prototype, also through a shim |
 | A function-pointer field | `?fn(...)`. Reading it needs `unsafe` (E1101): calling it runs C code. A pattern or destructure that binds it, or matches it with anything but `_`, and a `fields` loop over the struct read it too. Such a struct meets no `Fields[B]` (E0701), since a generic `fields` loop cannot tell it holds C code |
 | A function-pointer parameter | `?fn(...)`: pass a function as `some(F)`, and `none` for NULL |
-| A record aligned over 8 bytes (`_Alignas(16)`, `__attribute__((aligned(32)))`) | An `align(n) struct` with its fields, or one of bytes with accessors when a member's alignment moves it. It crosses a call only behind a pointer: a function that takes or returns one by value is not bound |
+| A record aligned over 8 bytes (`_Alignas(16)` on a member, `__attribute__((aligned(32)))` on the record before or after its braces) | An `align(n) struct` with its fields, or one of bytes with accessors when a member's alignment moves it. It crosses a call only behind a pointer: a function that takes or returns one by value is not bound |
 
 - Types and constants become PascalCase, and fields snake_case. Functions keep their C names. Each declaration's C form is in a comment above it.
 - A COM-style struct (whose first field is `lp_vtbl: *Vtbl`, where `Vtbl` holds function pointers whose first parameter is `*Self`) emits one `&self` method per vtable slot (`(*device).GetNodeCount()`). Because safe code could forge `lp_vtbl`, calling or naming the method outside `unsafe` is E1101.
