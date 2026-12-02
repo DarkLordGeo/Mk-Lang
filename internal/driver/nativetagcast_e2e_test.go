@@ -5,7 +5,9 @@
 //
 // What: TestNativeTagCastProgramBothBackends builds the program with LLVM in
 // dev, with the native backend, and with LLVM in release, and checks that
-// each executable prints tests/programs/nativetagcast.out.
+// each executable prints tests/programs/nativetagcast.out;
+// runProgramOnBackends does that for any directory program under
+// tests/programs.
 //
 // How: NewSession on the program's directory with a fresh cache per mode;
 // runExe runs the result on the host for x86_64-windows, and for
@@ -23,8 +25,15 @@ import (
 )
 
 func TestNativeTagCastProgramBothBackends(t *testing.T) {
+	runProgramOnBackends(t, "nativetagcast")
+}
+
+// runProgramOnBackends builds tests/programs/<name> with LLVM in dev, with
+// the native backend and with LLVM in release, runs each executable and
+// compares its stdout with tests/programs/<name>.out.
+func runProgramOnBackends(t *testing.T, name string) {
 	tools := needTools(t)
-	root, err := filepath.Abs(filepath.Join("..", "..", "tests", "programs", "nativetagcast"))
+	root, err := filepath.Abs(filepath.Join("..", "..", "tests", "programs", name))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,7 +60,7 @@ func TestNativeTagCastProgramBothBackends(t *testing.T) {
 				if target.OS == types.OSLinux && m.backend == BackendNative {
 					wslGuard()
 				}
-				out := filepath.Join(t.TempDir(), "nativetagcast"+exeSuffix(target))
+				out := filepath.Join(t.TempDir(), name+exeSuffix(target))
 				s, err := NewSession(Config{
 					Root:     root,
 					CacheDir: t.TempDir(),

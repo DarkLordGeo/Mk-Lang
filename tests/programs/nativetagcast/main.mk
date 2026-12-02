@@ -5,7 +5,7 @@
 // variants Cast picks from f64 and f32 values.
 // How: enums with i8, i16 and i32 tags and negative variants, one whose
 // first variant carries a field, matched directly and through a struct field;
-// an i64-tagged enum and Cast[Big] of 2^63 and 1.5 * 2^63, compared with ==.
+// an i64-tagged enum and Cast[Big] of 2^63 and 1.5 * 2^63, matched.
 
 enum A: i8 {
     Zero
@@ -74,13 +74,11 @@ ArmC(e: C): int {
 }
 
 ArmD(e: D): int {
-    if e == D.Neg {
-        return 1
+    match e {
+        D.Zero { return 0 }
+        D.Neg { return 1 }
+        D.Min { return 2 }
     }
-    if e == D.Min {
-        return 2
-    }
-    return 0
 }
 
 ArmP(e: P): int {
@@ -92,13 +90,12 @@ ArmP(e: P): int {
 }
 
 ArmBig(e: Big): int {
-    if e == Big.Half {
-        return 2
+    match e {
+        Big.Zero { return 0 }
+        Big.Quarter { return 1 }
+        Big.Half { return 2 }
+        Big.Most { return 3 }
     }
-    if e == Big.Most {
-        return 3
-    }
-    return 0
 }
 
 FromF64(x: f64): Big {
