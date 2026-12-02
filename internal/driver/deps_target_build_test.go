@@ -6,7 +6,8 @@
 // What: TestDepTarget_BuildPerTarget (one fixture built for x86_64-windows,
 // x86_64-linux and aarch64-linux against one cache, in both orders),
 // TestDepTarget_TestOnlyOffTarget (a package reached by a restricted Dep
-// and by a test Dep under another name) and TestDepTarget_FastBuildSeesDeps
+// and by a test Dep under another name), TestDepTarget_TreeShowsEveryDep
+// (mk tree and mk why on each target) and TestDepTarget_FastBuildSeesDeps
 // (a build whose every Dep is left out still reads their manifests).
 // How: each restricted package's C source and header stop with #error on
 // any other target, and its off-target pkg.Link names a file that is no
@@ -168,16 +169,59 @@ func TestDepTarget_TestOnlyOffTarget(t *testing.T) {
 		"app/q_test.mk": "import qt.qsrc\n\ntest \"q\" {\n    Assert(qsrc.Q() >= 0)\n}\n",
 	}
 	app := filepath.Join(writeTree(t, files), "app")
-	s, err := NewSession(Config{Root: app, Tools: tools, CacheDir: t.TempDir(), Target: types.X86_64Windows})
-	if err != nil {
-		t.Fatal(err)
+	cache := t.TempDir()
+	for _, c := range []struct {
+		target types.Target
+		linked []string
+	}{{types.X86_64Windows, nil}, {types.Aarch64Linux, []string{"q"}}, {types.X86_64Windows, nil}} {
+		if miss := tools.Need(c.target.LLVMTriple); len(miss) > 0 {
+			notRun(t, "the LLVM lacks %v for %s", miss, c.target.Name)
+		}
+		s, err := NewSession(Config{Root: app, Tools: tools, CacheDir: cache, Target: c.target})
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, paths, err := s.Build(filepath.Join(t.TempDir(), "app"+exeSuffix(c.target)))
+		if err != nil || len(r.Report.Diags) > 0 || len(paths) != 1 {
+			t.Fatalf("%s: mk build: %v\n%s", c.target.Name, err, r.Report.Text(r.Sources))
+		}
+		if got := tdFactsOf(s); !slices.Equal(got.linked, c.linked) {
+			t.Errorf("%s: linked %q, want %q", c.target.Name, got.linked, c.linked)
+		}
 	}
-	r, paths, err := s.Build(filepath.Join(t.TempDir(), "app.exe"))
-	if err != nil || len(r.Report.Diags) > 0 || len(paths) != 1 {
-		t.Fatalf("mk build: %v\n%s", err, r.Report.Text(r.Sources))
-	}
-	if got := tdFactsOf(s); len(got.linked) != 0 {
-		t.Errorf("linked %q, want none", got.linked)
+}
+
+// TestDepTarget_TreeShowsEveryDep: mk tree and mk why show the resolution,
+// which is the same on every target: the root's aarch64-only a and b's
+// windows-only w appear on each target, whatever its build keeps.
+func TestDepTarget_TreeShowsEveryDep(t *testing.T) {
+	t.Parallel()
+	app := filepath.Join(writeTree(t, depGraphPkg()), "app")
+	for _, tg := range []types.Target{types.X86_64Linux, types.Aarch64Linux, types.X86_64Windows} {
+		cfg := Config{Root: app, Target: tg, LazyStd: true}
+		s, err := NewSession(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tree, err := s.Tree()
+		if err != nil {
+			t.Fatal(err)
+		}
+		clean(t, tree.Check)
+		if got, want := strings.Join(tree.Lines, "\n"), "app\n  a (../a)\n  b (../b)\n    a (../a) (above)\n    w (../w)"; got != want {
+			t.Errorf("%s: mk tree\n%s\nwant\n%s", tg.Name, got, want)
+		}
+		s, err = NewSession(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		why, err := s.Why("w")
+		if err != nil {
+			t.Fatalf("%s: mk why w: %v", tg.Name, err)
+		}
+		if got, want := strings.Join(why.Lines, "\n"), "app -> b (../b) -> w (../w)"; !strings.HasPrefix(got, want) {
+			t.Errorf("%s: mk why w\n%s\nwant it to start %q", tg.Name, got, want)
+		}
 	}
 }
 
