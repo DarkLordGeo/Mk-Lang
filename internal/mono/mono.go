@@ -83,16 +83,10 @@ const (
 	// RootAddressTaken is a function whose address the build takes outside
 	// any instance body (a callback the driver knows of).
 	RootAddressTaken
-	// RootValue is a const or var whose value the build emits though no
-	// body may read it (a section clause, a defined export extern var): its
-	// Item is that const or var, and every function its value names, through
-	// any depth of data relocations, is a root, address taken (valueroots.go).
-	RootValue
 )
 
-// Root is one root: a non-generic function, test or export extern, or the
-// const or var of a RootValue. A generic function item is never a root (an
-// ICE).
+// Root is one root: a non-generic function, test or export extern. A generic
+// item is never a root (an ICE).
 type Root struct {
 	Kind RootKind
 	Item types.ItemID

@@ -1,4 +1,0 @@
-# A run test of functions only section items name (no body calls or reads
-# them): each must be emitted. Both profiles, both targets.
-case ok
-stdout sectionfnroot.out
