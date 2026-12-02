@@ -23,7 +23,7 @@ import (
 )
 
 // rootsSafetyTargets are the targets every check case runs on.
-var rootsSafetyTargets = []string{"x86_64-windows", "x86_64-linux", "aarch64-linux", "aarch64-macos"}
+var rootsSafetyTargets = []string{"x86_64-windows", "x86_64-linux", "aarch64-linux", "aarch64-macos", "x86_64-macos", "x86_64-nutshell", "aarch64-nutshell"}
 
 type rootsSafetyCase struct {
 	name string
@@ -197,7 +197,7 @@ export Main(sys: &System) {
     r.Pop()
 }
 `,
-			want: []string{"E0604", "E0505", "E0605", "E0603"},
+			want: []string{"E0602", "E0604", "E0505", "E0605", "E0603"},
 		},
 		{
 			name: "push_param_ref_into_scope",
@@ -305,7 +305,7 @@ export Main(sys: &System) {
     r.Pop()
 }
 `,
-			want: []string{"E0604", "E0505", "E0605", "E0603"},
+			want: []string{"E0602", "E0604", "E0505", "E0605", "E0603"},
 		},
 		{
 			name: "push_optional_ref",
@@ -679,9 +679,11 @@ Panics(mode: str) {
             defer r.Pop()
             rs.Visit(fn(slot: mut u64) {
                 _ = slot
-                rs.Visit(fn(inner: mut u64) {
-                    _ = inner
-                })
+                unsafe "the inner visitor writes no slot" {
+                    rs.Visit(fn(inner: mut u64) {
+                        _ = inner
+                    })
+                }
             })
         }
         return
