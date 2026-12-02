@@ -9,14 +9,22 @@
 // How: lock-free growable OS-page slab chunks guarded by seqlock state words
 // store (region_base, start, end) entries so async fault handlers and panic walks
 // read registered .eh_frame tables with zero locks and zero heap allocation.
+// A reader pins each record in a hazard slot before it parses the record's
+// table, and a writer taking a record out of the live state waits until no
+// slot pins it, so a table is never read after EhUnregisterImpl returns and
+// its owner unmaps it.
 
 import std.raw
 import std.sys
 
 const EhChunkPage: int = 4096
 const EhSlots: int = 63
+const EhPins: int = 64
 
-// Record state word low 2 bits: 0 free, 1 claimed, 2 live, 3 removing.
+// Record state word low 2 bits: 0 free, 1 claimed, 2 live, 3 removing; the
+// bits above count the record's changes. Registering adds 1 then 1 (free,
+// claimed, live), unregistering 1 then 2 (live, removing, free), and
+// registering a live record's table again 1 then 3 (live, removing, live).
 struct EhChunk {
     next: uint
     pad: uint
@@ -26,12 +34,16 @@ struct EhChunk {
     end: [63]u64
 }
 
+// EhState's pins are the readers' hazard slots: 0 free, 1 claimed by a
+// reader that pins nothing yet, else the EhRecordId of the record whose
+// table the reader may be parsing.
 struct EhState {
     mu: raw.Atomic[u32]
     head: raw.Atomic[uint]
+    pins: [64]u64
 }
 
-var EhTables: EhState = EhState(mu: raw.Atomic[u32].New(0), head: raw.Atomic[uint].New(0))
+var EhTables: EhState = EhState(mu: raw.Atomic[u32].New(0), head: raw.Atomic[uint].New(0), pins: [0; 64])
 
 EhChunkPtr(addr: uint): *EhChunk {
     unsafe "addr is a committed EhChunk slab" {
@@ -61,9 +73,56 @@ EhWord(addr: uint, field: int, k: int): &raw.Atomic[u64] {
     }
 }
 
+EhPin(k: int): &raw.Atomic[uint] {
+    unsafe "EhTables is static; pins elements have raw.Atomic[uint]'s layout" {
+        return &*raw.PtrCast[u64, raw.Atomic[uint]](raw.Of(&EhTables.pins[k]))
+    }
+}
+
+// EhRecordId names record k of the chunk at addr in a pin: chunks are
+// page-aligned and k < EhSlots, so it is neither 0 nor 1 and unique.
+EhRecordId(addr: uint, k: int): uint {
+    return addr + Trunc[uint](k)
+}
+
+// EhPinClaim takes a free hazard slot, yielding the thread while every slot
+// is taken; a holder releases its slot within one table scan.
+EhPinClaim(): int {
+    for {
+        for k in 0..EhPins {
+            // Edge: seq_cst; claims slot k with 1, which pins no record.
+            if EhPin(k).Load() == 0 && EhPin(k).Cas(0, 1) {
+                return k
+            }
+        }
+        sys.ThreadYield()
+    }
+}
+
+// EhPinEnd frees hazard slot k after its reader's last read of a table.
+EhPinEnd(k: int) {
+    // Edge: seq_cst; ends the pin EhWaitUnpinned waits on.
+    EhPin(k).Store(0)
+}
+
+// EhWaitUnpinned waits until no hazard slot pins record id. The caller has
+// just moved the record out of the live state, so a reader that pins it
+// from now on fails its validation and moves on.
+EhWaitUnpinned(id: uint) {
+    for k in 0..EhPins {
+        // Edge: seq_cst; follows the caller's Cas of the state word in S, so a
+        // reader whose validating load saw the record live has stored its pin
+        // before this load and is waited for.
+        for EhPin(k).Load() == id {
+            sys.ThreadYield()
+        }
+    }
+}
+
 /// EhRegister records a DWARF `.eh_frame` byte slice `[start, start + len)`
 /// belonging to the code region starting at x_base and installs std.rt's JIT
-/// unwinder hooks. Returns true on success, false on allocation failure.
+/// unwinder hooks. Registering the same x_base and start again replaces the
+/// slice's end. Returns true on success, false on allocation failure.
 export EhRegister(x_base: uint, start: uint, len: int): bool {
     if len <= 0 {
         return false
@@ -81,9 +140,12 @@ export EhRegister(x_base: uint, start: uint, len: int): bool {
         for k in 0..EhSlots {
             s := EhWord(cur, 3, k).Load()
             if s & 3 == 2 && EhWord(cur, 0, k).Load() == u64(x_base) && EhWord(cur, 1, k).Load() == u64(start) {
+                // Edge: seq_cst; takes the record out of live before its end changes.
                 if EhWord(cur, 3, k).Cas(s, s + 1) {
+                    EhWaitUnpinned(EhRecordId(cur, k))
                     EhWord(cur, 2, k).Store(u64(end))
-                    EhWord(cur, 3, k).Store(s + 2)
+                    // Edge: seq_cst; republishes the record live with its new end.
+                    EhWord(cur, 3, k).Store(s + 4)
                     return true
                 }
             }
@@ -127,7 +189,9 @@ export EhRegister(x_base: uint, start: uint, len: int): bool {
     return true
 }
 
-// EhUnregisterImpl removes all `.eh_frame` entries associated with x_base.
+// EhUnregisterImpl removes all `.eh_frame` entries associated with x_base and
+// returns once no lookup still reads their tables, so the caller may unmap
+// them. Spins, yielding the thread, while a lookup holds one.
 EhUnregisterImpl(x_base: uint) {
     Lock(&EhTables.mu)
     defer Unlock(&EhTables.mu)
@@ -136,7 +200,9 @@ EhUnregisterImpl(x_base: uint) {
     for cur != 0 {
         for k in 0..EhSlots {
             s := EhWord(cur, 3, k).Load()
+            // Edge: seq_cst; the Cas takes the record out of live before the wait.
             if s & 3 == 2 && EhWord(cur, 0, k).Load() == u64(x_base) && EhWord(cur, 3, k).Cas(s, s + 1) {
+                EhWaitUnpinned(EhRecordId(cur, k))
                 EhWord(cur, 0, k).Store(0)
                 EhWord(cur, 1, k).Store(0)
                 EhWord(cur, 2, k).Store(0)
@@ -673,16 +739,32 @@ FindFdeInSlice(start: uint, end: uint, pc: uint, st: mut CfaState): bool {
     return false
 }
 
+// FindFdeInTables looks pc up in every registered table under a hazard slot
+// it holds for the whole scan.
 FindFdeInTables(pc: uint, st: mut CfaState): bool {
+    h := EhPinClaim()
+    defer EhPinEnd(h)
+    return FindFdeInTablesPinned(pc, st, EhPin(h))
+}
+
+// FindFdeInTablesPinned is FindFdeInTables' scan: pin holds the record whose
+// table it parses. A record validated live after its pin was stored keeps
+// its start and end, and its table stays mapped, until the pin moves on.
+FindFdeInTablesPinned(pc: uint, st: mut CfaState, pin: &raw.Atomic[uint]): bool {
     var cur := EhTablesHead()
     for cur != 0 {
         for k in 0..EhSlots {
+            // Edge: seq_cst; pairs with EhRegister's Store of the live state.
             s := EhWord(cur, 3, k).Load()
             if s & 3 == 2 {
-                start := Trunc[uint](EhWord(cur, 1, k).Load())
-                end := Trunc[uint](EhWord(cur, 2, k).Load())
-                if EhWord(cur, 3, k).Load() == s && end > start {
-                    if FindFdeInSlice(start, end, pc, st) {
+                // Edge: seq_cst; the pin precedes the validating load in S,
+                // which EhWaitUnpinned's load after a writer's Cas relies on.
+                pin.Store(EhRecordId(cur, k))
+                // Edge: seq_cst; validates the record is still live once pinned.
+                if EhWord(cur, 3, k).Load() == s {
+                    start := Trunc[uint](EhWord(cur, 1, k).Load())
+                    end := Trunc[uint](EhWord(cur, 2, k).Load())
+                    if end > start && FindFdeInSlice(start, end, pc, st) {
                         return true
                     }
                 }
