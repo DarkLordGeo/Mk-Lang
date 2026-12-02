@@ -1,19 +1,22 @@
 // Why: on System V x86_64 the inline stack probe walks the stack with r11 as
 // scratch, and LLVM's inliner gives a preserve_nonecc body the probe of any
-// callee it inlines; an 11th general-purpose argument lives in r11, so a
-// body that calls a helper with a large frame lost that argument. A shared
-// polymorphic body's preserve_nonecc signature must also state no stronger
-// pointee facts than every instance sharing it satisfies.
+// callee it inlines, so an 11th general-purpose argument (in r11) of a body
+// that calls a helper with a large frame would be overwritten. On Win64 the
+// prologue passes __chkstk the frame size in rax, so a 12th argument (in rax)
+// is pushed around the call with no unwind code. A shared polymorphic body's
+// preserve_nonecc signature must also state no stronger pointee facts than
+// every instance sharing it satisfies.
 //
 // What: TestPnoneX64GPSlotCap, TestPnoneX64DirectCycleGPSlotCap,
-// TestPnoneProbeStackKeptUnlessSmallLeaf, TestPnoneSysVNoProbeOverArgR11 and
-// TestPnoneSharedPtrBounds.
+// TestPnoneProbeStackKeptUnlessSmallLeaf, TestPnoneSysVNoProbeOverArgR11,
+// TestPnoneWin64NoRaxAroundChkstk and TestPnoneSharedPtrBounds.
 //
 // How: builds MIR dispatch tables and direct tail cycles of chosen argument
 // shapes, emits release IR for each x86_64 and AArch64 target, checks which
 // functions get a $pnone body and which keep "probe-stack", and compiles the
-// System V module with clang -O3 -S to check no $pnone body with an argument
-// in r11 runs the r11 probe loop.
+// System V and Win64 modules with clang -O3 -S to check no $pnone body with
+// an argument in r11 runs the r11 probe loop and none pushes rax around
+// __chkstk.
 
 package codegen
 
@@ -131,6 +134,16 @@ func bigFrameHelper(e *testEnv) (types.ItemID, *mir.Body) {
 	return item, f.b
 }
 
+// x64Cap is the most GP argument slots a $pnone body may use on an x86_64
+// target: 11 on Windows (rax free for __chkstk), 10 elsewhere (r11 free for
+// the inline probe too).
+func x64Cap(target types.Target) int {
+	if target.OS == types.OSWindows {
+		return 11
+	}
+	return 10
+}
+
 func ints(n int, also ...types.TypeID) []types.TypeID {
 	out := make([]types.TypeID, 0, n+len(also))
 	for range n {
@@ -168,8 +181,8 @@ func pnoneShapes(e *testEnv) []pnoneShape {
 // TestPnoneX64GPSlotCap: on System V x86_64 (Linux, macOS) a table handler
 // gets a preserve_nonecc body only with at most 10 GP argument slots, leaving
 // r11 for the stack probe and rax for the indirect tail call, whatever the
-// frame (none, small, or a helper call); Windows, whose __chkstk keeps every
-// argument register, and AArch64 keep the 12-slot bodies.
+// frame (none, small, or a helper call); on Windows with at most 11, leaving
+// rax for __chkstk's size; AArch64 keeps the 12-slot bodies.
 func TestPnoneX64GPSlotCap(t *testing.T) {
 	t.Parallel()
 	frames := []struct {
@@ -194,8 +207,8 @@ func TestPnoneX64GPSlotCap(t *testing.T) {
 					u := pnoneShapeUnit(e, s, o, extra...)
 					ll := emit(t, e, u, target, types.Release)
 					want := true
-					if target.Arch == types.ArchX64 && target.OS != types.OSWindows {
-						want = s.slots <= 10
+					if target.Arch == types.ArchX64 {
+						want = s.slots <= x64Cap(target)
 					}
 					if s.sysv && target.OS == types.OSWindows {
 						t.Skip("Win64 lowers 16-byte views and sret by its own rules")
@@ -203,11 +216,11 @@ func TestPnoneX64GPSlotCap(t *testing.T) {
 					if got := strings.Contains(ll, "@mk.main.Op0$pnone("); got != want {
 						t.Errorf("%d GP slots: $pnone body %t, want %t", s.slots, got, want)
 					}
-					if g := newPackGen(u, 0, e, &Config{Target: target, Profile: types.Release}, nil); target.Arch == types.ArchX64 && target.OS != types.OSWindows {
+					if g := newPackGen(u, 0, e, &Config{Target: target, Profile: types.Release}, nil); target.Arch == types.ArchX64 {
 						for fi := range u.Funcs {
 							if g.pnoneBody(fi) {
 								params, result := g.fnSignatureTypes(&u.Funcs[fi])
-								if n := pnoneX64SysVGPRegs(abi.LowerTail(g.tt, g.env.Layout, g.cfg.Target, params, result)); n > 10 {
+								if n := pnoneX64SysVGPRegs(abi.LowerTail(g.tt, g.env.Layout, g.cfg.Target, params, result)); n > x64Cap(target) {
 									t.Errorf("%s: $pnone body with %d GP slots", u.Funcs[fi].Symbol, n)
 								}
 							}
@@ -356,6 +369,50 @@ func TestPnoneSysVNoProbeOverArgR11(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// TestPnoneWin64NoRaxAroundChkstk compiles Win64 modules whose handler calls
+// a 64 KiB-frame helper (inlined at -O3, so the body's prologue calls
+// __chkstk with the frame size in rax) with clang -O3 -S: a $pnone body may
+// not receive an argument in rax (its 12th GP slot), which the prologue would
+// have to push around the probe, a push its unwind codes do not describe, so
+// a stack overflow in the probe unwinds through a wrong return address. Eleven
+// slots stay: __chkstk keeps r11 and every other register.
+func TestPnoneWin64NoRaxAroundChkstk(t *testing.T) {
+	t.Parallel()
+	dir := needLLVM(t)
+	for _, n := range []int{10, 11, 12} {
+		t.Run(strconv.Itoa(n), func(t *testing.T) {
+			e := newTestEnv()
+			h, hb := bigFrameHelper(e)
+			s := pnoneShape{params: ints(n), ret: types.Int, slots: n}
+			ll := emit(t, e, pnoneShapeUnit(e, s, pnoneShapeOpts{helper: h}, hb), types.X86_64Windows, types.Release)
+			tmp := t.TempDir()
+			llPath, sPath := filepath.Join(tmp, "m.ll"), filepath.Join(tmp, "m.s")
+			if err := os.WriteFile(llPath, []byte(ll), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			runTool(t, tool(dir, "clang"), "--target="+types.X86_64Windows.LLVMTriple, "-Wno-override-module", "-fverify-intermediate-code", "-Werror", "-O3", "-S", llPath, "-o", sPath)
+			asmB, err := os.ReadFile(sPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			body := pnoneAsmFunc(string(asmB), "mk.main.Op0$pnone")
+			switch {
+			case n > 11 && body != "":
+				t.Errorf("%d-arg handler got a $pnone body:\n%s", n, body)
+			case n <= 11 && body == "":
+				t.Errorf("%d-arg handler lost its $pnone body:\n%s", n, asmB)
+			case n <= 11 && !strings.Contains(body, "__chkstk"):
+				t.Errorf("%d-arg Op0$pnone with an inlined 64 KiB frame calls no __chkstk:\n%s", n, body)
+			}
+			for _, sym := range []string{"mk.main.Op0$pnone", "mk.main.Op1$pnone"} {
+				if b := pnoneAsmFunc(string(asmB), sym); strings.Contains(b, "pushq\t%rax") {
+					t.Errorf("%s pushes an argument in rax around __chkstk:\n%s", sym, b)
+				}
+			}
+		})
 	}
 }
 
