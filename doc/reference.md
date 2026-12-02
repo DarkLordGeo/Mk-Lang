@@ -10205,7 +10205,7 @@ How C declarations appear in Mk:
 | `extern int geom_count;` | `export extern var geom_count: i32`, with its C name. Declared again, it binds once, with the type the declarations give together: `extern int z[];` then `extern int z[3];` is `[3]i32` |
 | `struct geom_point` | `struct GeomPoint`, its fields in snake_case: `maxCount` is `max_count` |
 | `enum geom_kind` and its constants | `type GeomKind = i32` and `const GeomKindLine: GeomKind = 1` |
-| `union num` | A struct of bytes with a getter and a setter per member: `Num.I`, `Num.SetI` |
+| `union num` | A struct of bytes with a getter and a setter per member: `Num.I`, `Num.SetI`. Safe code writes the bytes, so a getter returns no value whose bits Mk trusts: a function pointer member reads as its address, a `uint` that `raw.FnFromAddr` turns into a `fn` in `unsafe`; a `_Bool` reads its byte compared with 0; an array of `_Bool` reads as `u8`s; a struct holding a `_Bool` has a setter only |
 | A record whose layout no Mk struct has (a packed record with a bitfield, say) | Also a struct of bytes with a getter and a setter per member and bitfield. A member or a bitfield's unit that the record's alignment does not align is read and written at alignment 1. A bitfield's unit holds no byte of another member but the bitfields next to it, so a setter stores none of a neighbour's bytes, as C's own store does not: it is the smallest integer at an aligned offset that holds the field, else the smallest at the field's first byte. A bitfield that no such unit inside the record holds (a 20-bit field at byte 3 of a 6-byte packed record, or after an `int` at byte 1) is read and written through its own bytes alone; one spanning more than 8 bytes gets no accessor. A signed bitfield reads sign-extended: one of a signed type, of an enum whose fixed type is signed, or of an enum without one that has a negative constant (on the `x86_64-windows` target, where such an enum is `int`, any enum without a fixed type) |
 | An incomplete `struct opaque` | An empty `struct Opaque`, used through `*Opaque` |
 | `DECLARE_HANDLE(HWND)` | `struct HwndStruct` and `type Hwnd = *HwndStruct` |
@@ -10215,7 +10215,7 @@ How C declarations appear in Mk:
 | `static const` and `INITGUID` `DEFINE_GUID` | `export const` (`VkPipelineStage2CopyBit`, `IidIdxgiFactory6: windows.Guid`) when initialized by a constant expression, needing no `dxguid.lib` |
 | A `static inline` function | An `extern` that a generated shim defines in the same build, if the program uses it |
 | A function-like macro | Bound only when `macros` declares its prototype, also through a shim |
-| A function-pointer field | `?fn(...)`. Reading it needs `unsafe` (E1101): calling it runs C code |
+| A function-pointer field | `?fn(...)`. Reading it needs `unsafe` (E1101): calling it runs C code. A pattern or destructure that binds it, or matches it with anything but `_`, and a `fields` loop over the struct read it too |
 
 - Types and constants become PascalCase, and fields snake_case. Functions keep their C names. Each declaration's C form is in a comment above it.
 - A COM-style struct (whose first field is `lp_vtbl: *Vtbl`, where `Vtbl` holds function pointers whose first parameter is `*Self`) emits one `&self` method per vtable slot (`(*device).GetNodeCount()`). Because safe code could forge `lp_vtbl`, calling or naming the method outside `unsafe` is E1101.

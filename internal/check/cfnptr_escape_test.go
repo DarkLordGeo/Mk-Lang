@@ -106,7 +106,7 @@ func TestE1101_CFnPointerPositions(t *testing.T) {
 
 		// Fields loops.
 		{"fields loop", "F(c: cmod.CB) {\n\tfor name, v in fields(&c) {\n\t\t_ = name\n\t\t_ = v\n\t}\n}\n", "E1101@5:25"},
-		{"fields loop mut", "F(c: cmod.CB) {\n\tvar d := c\n\tfor name, v in fields(mut d) {\n\t\t_ = name\n\t\t_ = v\n\t}\n}\n", "E1101@6:25"},
+		{"fields loop mut", "F(c: cmod.CB) {\n\tvar d := c\n\tfor name, v in fields(mut d) {\n\t\t_ = name\n\t\t_ = v\n\t}\n}\n", "E1101@6:28"},
 		{"fields loop lockstep", "F(c: cmod.CB, d: cmod.CB) {\n\tfor name, v, w in fields(&c, &d) {\n\t\t_ = name\n\t\t_ = v\n\t\t_ = w\n\t}\n}\n", "E1101@5:28"},
 		{"fields loop alias", "F(c: cmod.AB) {\n\tfor name, v in fields(&c) {\n\t\t_ = name\n\t\t_ = v\n\t}\n}\n", "E1101@5:25"},
 		{"fields loop array", "F(c: cmod.Arr) {\n\tfor name, v in fields(&c) {\n\t\t_ = name\n\t\t_ = v\n\t}\n}\n", "E1101@5:25"},

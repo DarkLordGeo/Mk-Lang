@@ -3,9 +3,9 @@
 // must never return a value whose bits Mk does not check: a callable fn
 // (a C function pointer) or a bool that is not 0 or 1.
 //
-// What: TestCImport_OpaqueGetterBits, over a union and a packed record whose
-// members are a function pointer (plain and typedef'd), an array of them,
-// a _Bool, an array of _Bool, a struct holding a _Bool and an int.
+// What: TestCImport_OpaqueGetterBits, over a union whose members are a function pointer (plain and typedef'd), an array of them,
+// a _Bool, an array of _Bool, a struct holding a _Bool and an int, and a
+// packed union whose members its alignment does not align.
 //
 // How: translates the header for both 64-bit targets and checks each getter's
 // result type and body and each setter's parameter type in the binding.
@@ -32,7 +32,7 @@ union U {
   long long ll;
 };
 #pragma pack(push, 1)
-struct P { char c; cb_t cb; _Bool b; unsigned w : 4; };
+union P { char c[9]; cb_t cb; _Bool b; cb_t cbs[2]; };
 #pragma pack(pop)
 `
 
@@ -71,7 +71,9 @@ func TestCImport_OpaqueGetterBits(t *testing.T) {
 				// Unaligned: the address is copied as bytes.
 				"export P.Cb(&self): uint {", "raw.Copy[u8]", "return raw.Read(raw.PtrCast[[1]u64, uint](raw.OfMut(mut b)))",
 				"export P.SetCb(mut self, v: CbT) {",
-				"export P.B(&self): bool {", "return raw.Read("+at("P", "u8", "9")+") != 0",
+				"export P.B(&self): bool {", "return raw.Read("+at("P", "u8", "0")+") != 0",
+				"export P.Cbs(&self): [2]uint {", "raw.Copy[u8]", "return raw.Read(raw.PtrCast[[2]u64, [2]uint](raw.OfMut(mut b)))",
+				"export P.SetCbs(mut self, v: [2]CbT) {",
 			)
 			for _, bad := range []string{"export U.Wb(&self)", "(&self): CbT {", "(&self): ?fn(", "(&self): [2]CbT {", "(&self): [4]bool {"} {
 				if strings.Contains(text, bad) {

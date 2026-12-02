@@ -5,12 +5,16 @@
 // taking a pointer to the struct also emits methods whose vtable pointer safe
 // code could have forged (such as via mem.Zeroed).
 //
-// What: cFnPointer (E1101 c-fn-pointer), holdsFn, and cComMethod /
-// isCComStruct (E1101 c-vtable-method).
+// What: cFnPointer, cFnRead, cFnPatField and cFnFields (E1101
+// c-fn-pointer), holdsFn, structItem, and cComMethod / isCComStruct (E1101
+// c-vtable-method).
 //
 // How: the obligation sits where the value leaves C: reading a field of a C
 // import's struct whose type holds a fn (a fn, a ?fn, or an array of them)
-// is E1101 outside unsafe, and calling or naming a method on a C-import
+// is E1101 outside unsafe, whether by a field expression, a match or
+// destructure pattern that binds the field or matches it with anything but
+// `_`, or a concrete fields loop over the struct, whose body is handed every
+// field. Calling or naming a method on a C-import
 // struct of the COM vtable shape (decided from the struct's type alone, never
 // a body) is E1101 outside unsafe. The other ways out of C need unsafe
 // already: a bodiless extern's call, an extern var and a raw pointer's pointee
@@ -21,19 +25,65 @@ package check
 import (
 	"mk/internal/ast"
 	"mk/internal/diag"
+	"mk/internal/source"
 	"mk/internal/types"
 )
 
 // cFnPointer is E1101 c-fn-pointer for fe, a read of field type ft of the
-// struct it, when it is a C import's struct and ft holds a fn, outside
-// unsafe and outside the binding module itself.
+// struct it, unless fe is the target of a store.
 func (u *unit) cFnPointer(fe *ast.FieldExpr, it *types.Item, ft types.TypeID) {
-	cimp := u.c.cfg.CImport
-	if u.unsafeDepth > 0 || cimp == nil || fe.ID() == u.cFnStore || (u.m != nil && it.Module == u.m.ID) || !cimp(it.Module) || !u.holdsFn(ft) {
+	if fe.ID() == u.cFnStore {
 		return
 	}
-	u.err(diag.E1101, fe.Span(), "reading a C function pointer needs an `unsafe \"reason\" { }` block: calling it runs C code").
+	u.cFnRead(fe.Span(), it, ft)
+}
+
+// cFnRead is E1101 c-fn-pointer at at, a read of field type ft of the
+// struct it, when it is a C import's struct and ft holds a fn, outside
+// unsafe and outside the binding module itself.
+func (u *unit) cFnRead(at source.Span, it *types.Item, ft types.TypeID) {
+	cimp := u.c.cfg.CImport
+	if u.unsafeDepth > 0 || cimp == nil || it == nil || (u.m != nil && it.Module == u.m.ID) || !cimp(it.Module) || !u.holdsFn(ft) {
+		return
+	}
+	u.err(diag.E1101, at, "reading a C function pointer needs an `unsafe \"reason\" { }` block: calling it runs C code").
 		Text("operation", "c-fn-pointer")
+}
+
+// cFnPatField is cFnRead for a pattern field f matching field type ft of
+// struct type t: binding the field, or matching it with any pattern but
+// `_`, reads it.
+func (u *unit) cFnPatField(f *ast.PatField, t, ft types.TypeID) {
+	if _, wild := f.Pat.(*ast.WildcardPattern); wild {
+		return
+	}
+	u.cFnRead(f.Span(), u.structItem(t), ft)
+}
+
+// cFnFields is cFnRead for a fields loop over struct type t, whose bodies
+// read every field in fts: the loop's source at reads the first that holds
+// a fn.
+func (u *unit) cFnFields(at source.Span, t types.TypeID, fts []types.TypeID) {
+	it := u.structItem(t)
+	for _, ft := range fts {
+		if u.holdsFn(ft) {
+			u.cFnRead(at, it, ft)
+			return
+		}
+	}
+}
+
+// structItem is the struct item named type t is, or nil.
+func (u *unit) structItem(t types.TypeID) *types.Item {
+	ty := u.tab.Get(t)
+	if ty.Kind != types.KNamed || ty.Item == types.NoItem {
+		return nil
+	}
+	it := u.c.cfg.Items.Get(ty.Item)
+	if it.Kind != types.KindStruct {
+		return nil
+	}
+	return it
 }
 
 // holdsFn reports a fn type, an optional one, or an array of either.
