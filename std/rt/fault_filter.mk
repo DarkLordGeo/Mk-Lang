@@ -409,6 +409,9 @@ export FilterSnapLen(snap: uint): int {
 /// FilterSnapFn is the function pointer word of the i-th active filter in a
 /// leased snapshot, i within 0..FilterSnapLen(snap); 0 past the end.
 export FilterSnapFn(snap: uint, i: int): u64 {
+    if snap == 0 {
+        return 0
+    }
     s := snap & ~SnapTagMask
     n := SnapLenRaw(s)
     e := LeaseEpoch(snap)
