@@ -5,7 +5,7 @@
 // checker or generator change without a test that judges the forms.
 //
 // What: TestSoundGen_FormRejections, with genFormFnOf, genFormKey and
-// genFormWant.
+// genFormWant, and TestSoundGen_GenStream, which pins the profile's text.
 //
 // How: generates programs of profile gen, checks each, maps every
 // diagnostic to the top-level function it falls in (topFuncs), and runs the
@@ -17,6 +17,7 @@ package corpus
 import (
 	"fmt"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -82,6 +83,10 @@ func genFormFnOf(name, body string) (f genFormFn, ok bool) {
 	return f, false
 }
 
+// genFormUse matches a line that uses a form: a call of Pfn, Pcn or Tgn,
+// or a const SharedRef Rdn.
+var genFormUse = regexp.MustCompile(`\b(?:Pf|Pc|Tg)[0-9]+\(|\bRd[0-9]+\b`)
+
 // genFormWant is every form the profile must draw.
 func genFormWant() []genFormKey {
 	var want []genFormKey
@@ -97,7 +102,8 @@ func genFormWant() []genFormKey {
 // TestSoundGen_FormRejections: among MK_SOUND_GEN_N (default 1,500)
 // programs of profile gen from the default base, every hole function is
 // rejected with E0505 inside it and nothing else, no benign one has a
-// diagnostic inside it, no program is a defect, every form occurs, each of
+// diagnostic inside it, no form's use (genFormUse) has an E0505, no
+// program is a defect, every form occurs, each of
 // S90 to S93 is in an accepted program, every accepted program runs clean
 // in the tagged evaluator, and each hole form's dead read is seen by a
 // tagged run of a program rejected only inside its hole functions.
@@ -113,6 +119,7 @@ func TestSoundGen_FormRejections(t *testing.T) {
 	acc := map[int]int{}
 	caught := map[string]int{}
 	runs, clean := 0, 0
+	progs, useRejected := 0, 0
 	var bad []string
 	var mu sync.Mutex
 	var wg sync.WaitGroup
@@ -164,6 +171,21 @@ func TestSoundGen_FormRejections(t *testing.T) {
 				}
 				fns = append(fns, found{f, fn, in})
 			}
+			// A form's use (a call of Pfn, Pcn or Tgn, a read of Rdn) takes
+			// its argument as every shape of Run does, so it may meet Run's
+			// own conflicts (a live loan, a name not yet initialized), but
+			// the loan it stores never outlives its owner there (E0505).
+			var atUse, wrongAtUse []string
+			for j, l := range ds {
+				if !genFormUse.MatchString(lines[l-1]) {
+					continue
+				}
+				at := fmt.Sprintf("%s at line %d: %s", codes[j], l, strings.TrimSpace(lines[l-1]))
+				atUse = append(atUse, at)
+				if codes[j] == "E0505" {
+					wrongAtUse = append(wrongAtUse, at)
+				}
+			}
 			// The tagged runs: an accepted program must run clean; one
 			// rejected only inside its hole functions, run as rejected,
 			// shows the hole's dead read on some seed.
@@ -191,6 +213,13 @@ func TestSoundGen_FormRejections(t *testing.T) {
 			}
 			mu.Lock()
 			defer mu.Unlock()
+			progs++
+			if len(atUse) > 0 {
+				useRejected++
+			}
+			if len(wrongAtUse) > 0 {
+				bad = append(bad, fmt.Sprintf("program %d (seed %#x): a form's use stores a loan past its owner: %v", i, p.Seed, wrongAtUse))
+			}
 			switch class {
 			case "accepted":
 				for _, id := range p.Shapes {
@@ -249,8 +278,26 @@ func TestSoundGen_FormRejections(t *testing.T) {
 			t.Errorf("S%02d is in no accepted program of %d", id, n)
 		}
 	}
+	t.Logf("programs with a form's use meeting a conflict of Run's: %d of %d", useRejected, progs)
 	t.Logf("accepted programs' tagged runs: %d clean of %d", clean, runs)
 	if runs == 0 {
 		t.Error("no accepted program ran")
+	}
+}
+
+// TestSoundGen_GenStream: profile gen's first 200 programs from the default
+// base and their twins give the same text on every generation, the pinned
+// digest's (soundStreamDigest). A change to the profile's text writes the
+// new digest.
+func TestSoundGen_GenStream(t *testing.T) {
+	t.Parallel()
+	const want = "39bbb43eb9bb81e5709fbbd7690cab8d823db7a7ecb41342c095e00f6ebbf808"
+	got := soundStreamDigest(ProfileGen, 200)
+	if again := soundStreamDigest(ProfileGen, 200); again != got {
+		t.Fatalf("two generations of profile gen differ (digests %s and %s)", got, again)
+	}
+	t.Logf("gen 200: %s", got)
+	if got != want {
+		t.Errorf("profile gen's first 200 programs differ from the pinned stream (digest %s, want %s)", got, want)
 	}
 }
