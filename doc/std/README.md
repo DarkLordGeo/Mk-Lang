@@ -299,7 +299,7 @@ Each name links the module's page. Run `mk doc --std std.<module>` for one modul
 | [`std.dyn`](dyn.md) | `gen dyn.Of(I)`: a boxed value that dispatches through interface `I` at run time |
 | [`std.encoding`](encoding.md) | Base64, hex, percent-encoding, PEM, DER, and the text encodings of the WHATWG Encoding Standard |
 | [`std.encoding.cjk`](encoding.md#stdencodingcjk) | The Chinese, Japanese and Korean multi-byte encodings, linked only when named |
-| [`std.free`](free.md) | The freestanding target's panic information and heap |
+| [`std.free`](free.md) | The freestanding target's panic information and heap. Provisional |
 | [`std.fs`](fs.md) | Files, directories, metadata, walking a tree, memory-mapped files |
 | [`std.gpu`](gpu.md) | Graphics and compute on Direct3D 12 and Vulkan: devices, buffers, textures, pipelines, passes, swapchains. Experimental |
 | [`std.hash`](hash.md) | XXH3, XXH64, CRC32, SipHash, SHA-1, SHA-2, BLAKE3, with streaming states |
@@ -346,8 +346,8 @@ Every public item of the language, the tools and std has a stability level, whic
 | Level | May change | Items |
 |---|---|---|
 | Stable | As the [release rules](#releases-before-10) below say | Language: the language of [reference](../reference.md) sections 1 to 16, the [memory model](../memory.md), the error codes, every field of `pkg.mk`. Library: everything not listed below. Tools: the `mk` commands and their flags |
-| Provisional | In any minor release, with no deprecation first | Language: `asm` and `naked`; the `cpu` clause; the `mk lsp` surface; the kernel forms (`align(n)`, `section`, `extern var`, `general-regs-only`, the freestanding target, `MkEntry` and `MkPanicHook`). Library: `std.simd`, `std.sim`, `std.mmio`, `std.free`, `std.dl`, `std.raw` outside std, `proc.Pty`, `Command.terminal`, `net.Transport`, `net.NewConn`, `net.ConnSlot`, `net.ReserveConn`, `encoding.Codec`, `Encoding.Of`, `runtime.ForeignIo` with `IoTable`, `mem.Custom` with `AllocTable` |
-| Experimental | In any minor release, and may be withdrawn | Library: `std.tls`, `std.x509`, `std.quic`. Target: `x86_64-nutshell` |
+| Provisional | In any minor release, with no deprecation first | Language: `asm` and `naked`; the `cpu` clause; the `mk lsp` surface; the kernel forms (`align(n)`, `section`, `extern var`, `general-regs-only`, the freestanding target, `MkEntry` and `MkPanicHook`). Library: `std.simd`, `std.sim`, `std.mmio`, `std.free`, `std.dl`, `std.image`, `std.raw` outside std, `proc.Pty`, `Command.terminal`, `net.Transport`, `net.NewConn`, `net.ConnSlot`, `net.ReserveConn`, `encoding.Codec`, `Encoding.Of`, `runtime.ForeignIo` with `IoTable`, `mem.Custom` with `AllocTable` |
+| Experimental | In any minor release, and may be withdrawn | Library: `std.tls`, `std.x509`, `std.quic`, `std.gpu`, `std.window`. Target: `x86_64-nutshell` |
 
 ### Releases before 1.0
 
