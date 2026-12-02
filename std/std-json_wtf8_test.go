@@ -4,8 +4,8 @@
 // What: TestSTDJSON_Wtf8Surrogates (every lone and paired surrogate shape,
 // pinned against node's JSON.parse and JSON.stringify), TestSTDJSON_Wtf8Corpus
 // (random documents against a Go model, and the strict corpus, on which
-// both modes must agree), TestSTDJSON_Wtf8JSONTestSuite and
-// TestSTDJSON_Wtf8Accessors.
+// both modes must agree), TestSTDJSON_Wtf8JSONTestSuite,
+// TestSTDJSON_Wtf8FormatBuilt and TestSTDJSON_Wtf8Accessors.
 // How: one native driver, built dev, release and with the native backend,
 // prints per record the strict outcome, the WTF-8 outcome, the hex of every
 // decoded string and key, and whether Format, ParseWtf8 and Format again is
@@ -694,6 +694,52 @@ export Main(sys: &System): json.Error|WriteError!void {
     try out.Str("\n")
 }
 `
+
+// jsonWtf8Built formats hand-built Wtf8Values to stdout: a Number whose
+// text is not a JSON number fails with WriteError alone or in an array
+// (nothing of it written), and a key and a string built from UTF-16 units
+// keep their lone surrogates as escapes.
+const jsonWtf8Built = `import std.json
+import std.text.wtf8
+
+Show(out: mut Writer, v: &json.Wtf8Value): WriteError!void {
+    v.Format(out) else {
+        try out.Str("writeerror\n")
+        return
+    }
+    try out.Str("\n")
+}
+
+export Main(sys: &System): OutOfMemory|WriteError!void {
+    var out := sys.Stdout()
+    bad := json.Wtf8Value.Number(text: "01")
+    try Show(mut out, &bad)
+    good := json.Wtf8Value.Number(text: "-1.5e3")
+    try Show(mut out, &good)
+    var l := List[json.Wtf8Value].New(sys.arena)
+    try l.Push(json.Wtf8Value.Number(text: "7"))
+    try l.Push(json.Wtf8Value.Number(text: "nan"))
+    arr := json.Wtf8Value.Array(items: l)
+    try Show(mut out, &arr)
+    units := [u16(0xDC00), u16(0x61), u16(0xD800)]
+    k := try wtf8.FromUtf16(sys.arena, units[..])
+    var ms := List[json.Wtf8Member].New(sys.arena)
+    try ms.Push(json.Wtf8Member(key: k, value: json.Wtf8Value.Text(s: k)))
+    try ms.Push(json.Wtf8Member(key: wtf8.Wtf8.FromStr("n"), value: json.Wtf8Value.Null))
+    obj := json.Wtf8Value.Object(members: ms)
+    try Show(mut out, &obj)
+}
+`
+
+func TestSTDJSON_Wtf8FormatBuilt(t *testing.T) {
+	want := "writeerror\n-1.5e3\nwriteerror\n" + `{"\udc00a\ud800":"\udc00a\ud800","n":null}` + "\n"
+	for _, m := range jwModes {
+		t.Run(m.name, func(t *testing.T) {
+			exe := jsonBuild(t, map[string]string{"main.mk": jsonWtf8Built}, nil, m.flags...)
+			wantRun(t, runNative(t, exe, ""), 0, want)
+		})
+	}
+}
 
 func TestSTDJSON_Wtf8Accessors(t *testing.T) {
 	want := "a int=false float=2.5\n" +
