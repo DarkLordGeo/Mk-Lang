@@ -327,8 +327,21 @@ class R
 file internal/check/expr.go
 anchor \tu.pendingFnValue(e, want, t)\n
 replace \t_ = want\n
-note E0608 for a flow-pending module-private function that becomes a fn value of its own type or of an equal one: without the conversion the value's type, which declares no flow, judges every call through it, so the function's inferred returns and stores are lost
-witness PFC-array.mk PFC-some.mk PFC-if.mk PFC-match.mk PFC-field.mk PFC-field-assign.mk PFC-var.mk PFC-arg.mk PFC-typed.mk PFC-identity.mk PFC-generic-local.mk PFC-record.mk PFC-record-destructure.mk PFC-fnlit-body.mk PFC-generic-body.mk PFC-nested-array.mk PFC-elem-assign.mk PFC-some-nested.mk PFC-other-file
+also-file internal/check/pendingfnvalues.go
+also-anchor \t\t\tu.convertItemRead(e)\n
+also-replace \t\t\t_ = e\n
+note E0608 for a flow-pending module-private function that becomes a fn value of its own type or of an equal one: without the conversion the value's type, which declares no flow, judges every call through it, so the function's inferred returns and stores are lost. The checked expression records the conversion, and the walk at the end of the unit is the second net for a read of the function no expression recorded; without both the value goes unjudged
+witness PFC-array.mk PFC-some.mk PFC-if.mk PFC-match.mk PFC-field.mk PFC-field-assign.mk PFC-var.mk PFC-arg.mk PFC-typed.mk PFC-identity.mk PFC-generic-local.mk PFC-record.mk PFC-record-destructure.mk PFC-fnlit-body.mk PFC-generic-body.mk PFC-nested-array.mk PFC-elem-assign.mk PFC-some-nested.mk PFC-other-file PFC-global-own.mk PFC-const-own.mk PFC-result-own.mk PFC-generic-field.mk
+end
+
+mutant M-PFC-item-reads
+rule R9
+class R
+file internal/check/pendingfnvalues.go
+anchor \t\t\tu.convertItemRead(e)\n
+replace \t\t\t_ = e\n
+note E0608 for a read of a flow-pending module-private function that no checked expression records (the operand of a conversion or of `&`, checked with no expected type): the converted value, or the copy made through the reference, has the function's own fn type, which declares no flow, so a call through it loses the function's inferred returns and stores
+witness PFC-conv-alias.mk PFC-conv-alias-local.mk PFC-conv-alias-some.mk PFC-conv-callee.mk PFC-addr-deref.mk PFC-addr-deref-local.mk PFC-addr-generic.mk
 end
 
 mutant M-PFC-capture

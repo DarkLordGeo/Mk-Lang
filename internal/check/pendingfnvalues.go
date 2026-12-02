@@ -8,15 +8,17 @@
 //
 // What: pendingFnValue (the conversion every checked expression naming a
 // flow-pending function makes), dropOwnFnConvs, and settlePendingFnConvs (the
-// end of a unit: captures and other reads of exact locals become
-// conversions, and the callee of a call converts nothing).
+// end of a unit: captures and other reads of exact locals, and reads of a
+// function that no checked expression recorded, become conversions, and the
+// callee of a call converts nothing).
 //
 // How: expr calls pendingFnValue after fnConvert; with no expected type the
 // conversion is to the expression's own type and is marked own, so that a
 // declared target met later (deferFnFlowsCovered), an exact binding
 // (recordPendingFnBind) or a call of the value replaces it. run calls
 // settlePendingFnConvs last, which walks the unit's syntax once for callees
-// and for reads of exact locals that no checked expression recorded.
+// and for reads of exact locals or of functions that no checked expression
+// recorded (an operand of a conversion or of `&`).
 
 package check
 
@@ -70,10 +72,13 @@ func (u *unit) dropOwnFnConvs(node ast.NodeID) {
 // an exact local through its environment, where a call is judged by the
 // local's type: a conversion to that type, at the binding. Any other read of
 // an exact local that no checked expression recorded (an operand of `&`) is a
-// conversion to the local's type at the read. The callee of a call converts
-// nothing: its own conversions are dropped.
+// conversion to the local's type at the read, and so is a read of a
+// flow-pending function (an operand of a conversion or of `&`, checked with
+// no expected type) to its own type: a conversion between fn types accepts
+// only an equal one, and a copy made through a reference has that type. The
+// callee of a call converts nothing: its own conversions are dropped.
 func (u *unit) settlePendingFnConvs() {
-	if len(u.pendingFnLocals) == 0 && !slices.ContainsFunc(u.b.PendingFnConvs, func(c PendingFnConv) bool { return c.own }) {
+	if len(u.pendingFnLocals) == 0 && (u.m == nil || len(u.m.pendingFlows) == 0) {
 		return
 	}
 	for _, env := range u.b.Envs {
@@ -89,6 +94,7 @@ func (u *unit) settlePendingFnConvs() {
 	}
 	callees := map[ast.NodeID]bool{}
 	var reads []*ast.Ident
+	var items []ast.Expr
 	ast.Inspect(u.b.Node, func(n ast.Node) bool {
 		switch n := n.(type) {
 		case nil:
@@ -100,9 +106,15 @@ func (u *unit) settlePendingFnConvs() {
 			if f := unparenExpr(n.Fun); f != nil {
 				callees[f.ID()] = true
 			}
+			return true
 		case *ast.Ident:
 			if len(u.pendingFnLocals) > 0 && u.declLocal[n.ID()] == 0 {
 				reads = append(reads, n)
+			}
+		}
+		if e, ok := n.(ast.Expr); ok {
+			if use, ok := u.useAt(e.ID()); ok && use.Kind == UseItem && u.m != nil && u.m.IsFlowPending(use.Item) {
+				items = append(items, e)
 			}
 		}
 		return true
@@ -113,6 +125,11 @@ func (u *unit) settlePendingFnConvs() {
 		}
 		if use, ok := u.useAt(id.ID()); ok && use.Kind == UseLocal {
 			u.convertExactLocal(use.Local, id)
+		}
+	}
+	for _, e := range items {
+		if !callees[e.ID()] && !recorded[e.ID()] {
+			u.convertItemRead(e)
 		}
 	}
 	u.b.PendingFnConvs = slices.DeleteFunc(u.b.PendingFnConvs, func(c PendingFnConv) bool {
@@ -137,6 +154,24 @@ func (u *unit) convertExactLocal(l LocalID, at *ast.Ident) {
 			c.At, c.node = at.Span(), at.ID()
 		}
 		u.b.PendingFnConvs = append(u.b.PendingFnConvs, c)
+	}
+}
+
+// convertItemRead records the conversion of e, a read of a flow-pending
+// function that no checked expression recorded, to e's own fn type.
+func (u *unit) convertItemRead(e ast.Expr) {
+	t := u.b.TypeOf(e.ID())
+	if t == types.NoType || t == types.Poison || u.tab.Kind(t) != types.KFn {
+		return
+	}
+	for _, ref := range u.pendingFnSources(e) {
+		u.b.PendingFnConvs = append(u.b.PendingFnConvs, PendingFnConv{
+			At:       e.Span(),
+			Item:     ref.item,
+			Args:     ref.args,
+			WantType: t,
+			node:     e.ID(),
+		})
 	}
 }
 
