@@ -205,7 +205,9 @@ var constFieldCases = []struct{ ctype, init, want string }{
 	{"unsigned long long", "(0ULL - 6) / 4ULL", "4611686018427387902"}, {"int", "-7 / 2", "-3"}, {"int", "-7 % 2", "-1"},
 	{"int", "0.1f == 0.1", "0"}, {"int", "0.1 + 0.2 == 0.3", "0"}, {"int", "0.1f + 0.2f == 0.3f", "1"},
 	{"int", "0.5 && 0.25", "1"}, {"int", "0.0 || 0", "0"}, {"int", "(char)127 + 1", "128"},
-	{"float", "(float)(unsigned char)200", "200.0"},
+	{"float", "(float)(unsigned char)200", "200.0"}, {"long long", "(long long)(void*)-1", "-1"},
+	{"unsigned", "(unsigned)(unsigned long long)(char*)0xFFFFFFFF1", "4294967281"}, {"_Bool", "(_Bool)(int*)4", "true"},
+	{"_Bool", "(_Bool)(int*)0", "false"},
 }
 
 // TestCImport_ConstInitRecordFields: a record constant's fields, which the

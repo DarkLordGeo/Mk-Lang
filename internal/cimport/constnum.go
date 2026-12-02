@@ -3,15 +3,18 @@
 // widths and signedness, rounds a float operation to float, and leaves
 // some conversions and shifts undefined.
 //
-// What: numType and numOf, the arithmetic type of an AST node;
-// convertScalar, C's conversion of a value between those types; and
-// binaryScalar, C's binary operators.
+// What: numType and numOf, the arithmetic type of an AST node, and
+// modeled, whether the evaluation computes in it; convertScalar, C's
+// conversion of a value between those types; and binaryScalar, C's binary
+// operators.
 //
 // How: integers are held as 64-bit patterns wrapped to their type's width
-// (fitScalar); a float as the float64 of its value, rounded to float32 for
-// type float. An integer converts to a float through math/big, rounded once
-// to the target's precision; a float operation of two floats is exact in
-// float64 before its one rounding to float32. Undefined cases are refused.
+// (fitScalar), a pointer as its 64-bit address; a float as the float64 of
+// its value, rounded to float32 for type float. An integer converts to a
+// float through math/big, rounded once to the target's precision; a float
+// operation of two floats is exact in float64 before its one rounding to
+// float32. Undefined cases are refused, and so is any type numOf does not
+// model (__int128, _BitInt, long double): no value passes through one.
 
 package cimport
 
@@ -24,10 +27,11 @@ import (
 type numKind uint8
 
 const (
-	numNone       numKind = iota // not arithmetic (a pointer), or unknown
+	numNone       numKind = iota // not modeled: a record, __int128, _BitInt, or unknown
 	numInt                       // an integer, enum or _Bool
 	numFloat                     // float or double
 	numOtherFloat                // long double and the other floating types
+	numPtr                       // a pointer, 64 bits on every target
 )
 
 // numType is a C arithmetic type: an integer's width (1 for _Bool) and
@@ -80,9 +84,15 @@ func (e *emitter) numOf(jt *jtype) numType {
 		if bits, signed, ok := typeWidthSignMk(e.enumInt(ed)); ok {
 			return numType{kind: numInt, bits: bits, signed: signed}
 		}
+	case tPointer:
+		return numType{kind: numPtr, bits: 64}
 	}
 	return numType{}
 }
+
+// modeled reports whether an operator's operand or result of type nt is
+// one the evaluation computes in: an integer, float or double.
+func (nt numType) modeled() bool { return nt.kind == numInt || nt.kind == numFloat }
 
 // finite reports whether f is neither infinite nor NaN.
 func finite(f float64) bool { return !math.IsInf(f, 0) && !math.IsNaN(f) }
@@ -112,18 +122,25 @@ func intToFloat(v constScalar, bits int) float64 {
 	return f
 }
 
-// convertScalar converts v, of type from, to type to as C does. It refuses
-// a float whose integer part is out of to's range (undefined in C), a
-// finite value that overflows a float, and a plain char with its top bit
-// set converted to a wider integer or a float (its value depends on the
-// target's char signedness).
+// convertScalar converts v, of type from, to type to as C does: an integer
+// to or from a pointer keeps its 64-bit pattern (sign-extended from a
+// signed integer), as Clang's conversion does. It refuses a type it does
+// not model, a pointer to or from a float, a float whose integer part is
+// out of to's range (undefined in C), a finite value that overflows a
+// float, and a plain char with its top bit set converted to a wider
+// integer, a pointer or a float (its value depends on the target's char
+// signedness).
 func convertScalar(v constScalar, from, to numType) (constScalar, bool) {
-	if from.char && !v.isFloat && v.u&0x80 != 0 && (to.kind == numFloat || to.kind == numInt && to.bits > 8) {
+	if !from.modeled() && from.kind != numPtr || !to.modeled() && to.kind != numPtr ||
+		(from.kind == numPtr || to.kind == numPtr) && (from.kind == numFloat || to.kind == numFloat) {
+		return constScalar{}, false
+	}
+	if from.char && !v.isFloat && v.u&0x80 != 0 && (to.kind != numInt || to.bits > 8) {
 		return constScalar{}, false
 	}
 	switch to.kind {
-	case numNone:
-		return v, true
+	case numPtr:
+		return constScalar{u: v.u}, true
 	case numFloat:
 		f := v.f
 		if !v.isFloat {
@@ -161,11 +178,11 @@ func convertScalar(v constScalar, from, to numType) (constScalar, bool) {
 }
 
 // binaryScalar applies binary operator op to a and b, whose left operand
-// has type lt, giving a value of type rt. Clang's AST has already
-// converted the operands to their common type, so a comparison's
-// signedness is its operands' and an arithmetic one's its result's. It
-// refuses division by zero and a shift by a negative count or by the
-// promoted operand's width or more, all undefined in C.
+// has type lt, giving a value of type rt; both are modeled types. Clang's
+// AST has already converted the operands to their common type, so a
+// comparison's signedness is its operands' and an arithmetic one's its
+// result's. It refuses division by zero and a shift by a negative count
+// or by the promoted operand's width or more, all undefined in C.
 func binaryScalar(op string, a, b constScalar, lt, rt numType) (constScalar, bool) {
 	truth := func(v constScalar) bool { return v.isFloat && v.f != 0 || !v.isFloat && v.u != 0 }
 	flag := func(c bool) (constScalar, bool) {
@@ -186,15 +203,10 @@ func binaryScalar(op string, a, b constScalar, lt, rt numType) (constScalar, boo
 		}
 		return floatBinary(op, a.f, b.f, rt)
 	}
-	hasType := rt.kind == numInt
-	opSigned := rt.signed
-	if !hasType {
-		opSigned = a.signed && b.signed
+	if lt.kind != numInt || rt.kind != numInt {
+		return constScalar{}, false
 	}
-	cmpSigned := lt.signed
-	if lt.kind != numInt {
-		cmpSigned = a.signed && b.signed
-	}
+	opSigned, cmpSigned := rt.signed, lt.signed
 	less := func(x, y uint64) bool {
 		if cmpSigned {
 			return int64(x) < int64(y)
@@ -224,11 +236,7 @@ func binaryScalar(op string, a, b constScalar, lt, rt numType) (constScalar, boo
 			out = a.u % b.u
 		}
 	case "<<", ">>":
-		width := uint64(64)
-		if hasType {
-			width = uint64(rt.bits)
-		}
-		if b.signed && int64(b.u) < 0 || b.u >= width {
+		if b.signed && int64(b.u) < 0 || b.u >= uint64(rt.bits) {
 			return constScalar{}, false
 		}
 		switch {
@@ -260,7 +268,7 @@ func binaryScalar(op string, a, b constScalar, lt, rt numType) (constScalar, boo
 	default:
 		return constScalar{}, false
 	}
-	return fitScalar(out, rt.bits, opSigned, hasType), true
+	return fitScalar(out, rt.bits, opSigned, true), true
 }
 
 // floatBinary applies op to floats a and b, giving a value of type rt: an

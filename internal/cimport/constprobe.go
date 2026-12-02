@@ -135,7 +135,8 @@ func (s *initScan) initialized(imp int) {
 }
 
 // constProbe is the probe entry of constant variable name, or nil when the
-// headers initialize no variable of that name at file scope.
+// headers initialize no variable of that name at file scope or an
+// object-like macro of the name hides it (readDefines).
 func (e *emitter) constProbe(name string) *macro {
 	if e.varProbes == nil {
 		e.varProbes = map[string]*macro{}

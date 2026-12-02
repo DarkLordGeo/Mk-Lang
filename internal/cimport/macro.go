@@ -113,10 +113,13 @@ func readDefines(text string) (objs []*macro, funcs map[string]int) {
 			objs = append(objs, m)
 		}
 	}
-	// A variable a macro of its name hides at the probe lines (defined
-	// after it) has no probe: the line would read the macro.
+	// A variable an object-like macro of its name hides at the probe lines
+	// (live at the end of the unit) has no probe: the line would read the
+	// macro. A function-like macro hides nothing there, as the probe line
+	// names the variable with no parenthesis after it.
 	for i, name := range inits.names {
-		if _, isMacro := bodies[name]; !isMacro {
+		_, isMacro := bodies[name]
+		if _, isFunc := funcs[name]; !isMacro || isFunc {
 			objs = append(objs, &macro{name: name, imp: inits.imps[i], isVar: true})
 		}
 	}

@@ -10,8 +10,10 @@
 // evaluated recursively over the decoded AST nodes (literals, casts, unary and
 // binary operators, InitListExpr with array_filler, and DeclRefExpr to earlier
 // enumerators or const variables) by C's rules for the target (constnum.go).
-// A scalar constant binds the value Clang's probe gives it (constprobe.go),
-// only when the evaluation shows its initializer is defined C.
+// A constant binds only when Clang's probe of the variable folds it
+// (constprobe.go): a scalar binds the probe's value, and only when the
+// evaluation shows its initializer is defined C; a record binds the
+// evaluation of its fields.
 
 package cimport
 
@@ -60,11 +62,17 @@ func (e *emitter) emitConstVar(d *decl) bool {
 	if !ok {
 		return false
 	}
+	// Clang folds the probe's copy of the variable only when the variable
+	// is a constant: not weak (another definition may replace it at link
+	// time) and not volatile.
+	p := e.constProbe(d.name)
+	if p == nil || !p.ok {
+		return false
+	}
 	if hasScalar {
 		// The value is Clang's, from the variable's probe; the evaluation
 		// above only vouches that the initializer is defined C.
-		p := e.constProbe(d.name)
-		if p == nil || !p.ok || p.value == "" {
+		if p.value == "" {
 			return false
 		}
 		if sc, ok = scalarOfLit(p.value, e.scalarPrimMk(rt)); !ok {
@@ -226,8 +234,10 @@ func (e *emitter) evalRecordInit(n *jnode, rd *decl, imp int) (string, bool) {
 // the target (constnum.go): integers wrap to their type's width, a value
 // of type float is rounded to float, a comparison is unsigned when its
 // operands are and a conversion to _Bool tests for non-zero. It refuses
-// what C leaves undefined, what depends on plain char's signedness, and
-// floating types other than float and double.
+// what C leaves undefined, what depends on plain char's signedness, and an
+// operator whose operand or result is of a type it does not model
+// (pointer arithmetic, __int128, _BitInt, floating types other than float
+// and double); a cast passes a pointer's address through.
 func (e *emitter) evalScalar(n *jnode, depth int) (constScalar, bool) {
 	if n == nil || depth > 64 {
 		return constScalar{}, false
@@ -245,8 +255,8 @@ func (e *emitter) evalScalar(n *jnode, depth int) (constScalar, bool) {
 			return e.evalScalar(&kids[0], depth+1)
 		}
 	case "IntegerLiteral", "CharacterLiteral":
-		if u, ok := parseIntValue(n.valueStr()); ok {
-			return fitScalar(u, bits, signed, hasType), true
+		if u, ok := parseIntValue(n.valueStr()); ok && hasType {
+			return fitScalar(u, bits, signed, true), true
 		}
 	case "CXXBoolLiteralExpr", "BoolLiteral":
 		if n.valueStr() == "true" {
@@ -286,7 +296,7 @@ func (e *emitter) evalScalar(n *jnode, depth int) (constScalar, bool) {
 		return convertScalar(v, e.numOf(kids[0].Type), nt)
 	case "UnaryOperator":
 		kids := n.children()
-		if len(kids) != 1 {
+		if len(kids) != 1 || !nt.modeled() || !e.numOf(kids[0].Type).modeled() {
 			return constScalar{}, false
 		}
 		v, ok := e.evalScalar(&kids[0], depth+1)
@@ -309,11 +319,11 @@ func (e *emitter) evalScalar(n *jnode, depth int) (constScalar, bool) {
 		}
 		switch n.Opcode {
 		case "+":
-			return fitScalar(v.u, bits, signed, hasType), true
+			return fitScalar(v.u, bits, signed, true), true
 		case "-":
-			return fitScalar(uint64(-int64(v.u)), bits, signed, hasType), true
+			return fitScalar(uint64(-int64(v.u)), bits, signed, true), true
 		case "~":
-			return fitScalar(^v.u, bits, signed, hasType), true
+			return fitScalar(^v.u, bits, signed, true), true
 		case "!":
 			if v.u == 0 {
 				return constScalar{u: 1, signed: true}, true
@@ -325,15 +335,19 @@ func (e *emitter) evalScalar(n *jnode, depth int) (constScalar, bool) {
 		if len(kids) != 2 {
 			return constScalar{}, false
 		}
+		lt := e.numOf(kids[0].Type)
+		if !nt.modeled() || !lt.modeled() || !e.numOf(kids[1].Type).modeled() {
+			return constScalar{}, false
+		}
 		a, okA := e.evalScalar(&kids[0], depth+1)
 		b, okB := e.evalScalar(&kids[1], depth+1)
 		if !okA || !okB {
 			return constScalar{}, false
 		}
-		return binaryScalar(n.Opcode, a, b, e.numOf(kids[0].Type), nt)
+		return binaryScalar(n.Opcode, a, b, lt, nt)
 	case "ConditionalOperator":
 		kids := n.children()
-		if len(kids) != 3 {
+		if len(kids) != 3 || !nt.modeled() || !e.numOf(kids[0].Type).modeled() {
 			return constScalar{}, false
 		}
 		cond, ok := e.evalScalar(&kids[0], depth+1)
@@ -350,10 +364,7 @@ func (e *emitter) evalScalar(n *jnode, depth int) (constScalar, bool) {
 		}
 		switch n.ReferencedDecl.Kind {
 		case "EnumConstantDecl":
-			if v, ok := e.u.enumVals[n.ReferencedDecl.ID]; ok {
-				if !hasType {
-					return constScalar{u: uint64(v), signed: true}, true
-				}
+			if v, ok := e.u.enumVals[n.ReferencedDecl.ID]; ok && hasType {
 				return fitScalar(uint64(v), bits, signed, true), true
 			}
 		case "VarDecl":
