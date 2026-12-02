@@ -328,7 +328,7 @@ file internal/check/expr.go
 anchor \tu.pendingFnValue(e, want, t)\n
 replace \t_ = want\n
 note E0608 for a flow-pending module-private function that becomes a fn value of its own type or of an equal one: without the conversion the value's type, which declares no flow, judges every call through it, so the function's inferred returns and stores are lost
-witness PFC-array.mk PFC-some.mk PFC-if.mk PFC-match.mk PFC-field.mk PFC-field-assign.mk PFC-var.mk PFC-arg.mk PFC-typed.mk PFC-identity.mk PFC-generic-local.mk
+witness PFC-array.mk PFC-some.mk PFC-if.mk PFC-match.mk PFC-field.mk PFC-field-assign.mk PFC-var.mk PFC-arg.mk PFC-typed.mk PFC-identity.mk PFC-generic-local.mk PFC-record.mk PFC-record-destructure.mk PFC-fnlit-body.mk PFC-generic-body.mk PFC-nested-array.mk PFC-elem-assign.mk PFC-some-nested.mk PFC-other-file
 end
 
 mutant M-PFC-capture
