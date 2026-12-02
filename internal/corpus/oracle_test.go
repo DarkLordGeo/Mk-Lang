@@ -1,9 +1,11 @@
 // Why: the miscompile oracle catches code generation bugs by running each
-// generated program three ways, and the oracle itself must be shown to work.
+// generated program four ways, and the oracle itself must be shown to work.
 // What: TestOracle_BatchShape, TestOracle_Quick, TestOracle_PlantedDifference,
-// TestOracle_Long and BenchmarkOracleBatch.
-// How: a dev build, a release build and the evaluator must give equal values
-// for every program and seed; a planted difference proves the comparison.
+// TestOracle_Long and BenchmarkOracleBatch, over runOracleBatch.
+// How: the evaluator, an LLVM dev build, an LLVM release build and a
+// --backend=native dev build must give equal values for every program and
+// seed, but for the known divergences of oracle4_known.txt; a planted
+// difference proves the comparison.
 //
 // TestOracle_Quick is the quick set to run after every codegen change.
 
@@ -16,7 +18,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -115,131 +116,14 @@ func TestOracle_BatchShape(t *testing.T) {
 	}
 }
 
-// oracleRun is one batch through the three executions on target.
-type oracleRun struct {
-	progs     []SoundProgram
-	seeds     [][]uint64
-	eval      [][]int64
-	dev, rel  *NativeRun
-	diffs     []OracleDiff
-	warm      bool
-	evalTime  time.Duration
-	totalTime time.Duration
-	r         *Runner // the batch's runner, for the minimiser
-	dir       string
-	// devBisect and relBisect are the bisection's builds (OracleBisect);
-	// programs and calls what the comparison judged (OracleCompared).
-	devBisect, relBisect int
-	programs, calls      int
-}
-
-// plantNative is progs with program i's text changed for the native half
-// only: the end of its Run, "h = h *% 31 +% k\n    return h", becomes to.
-func plantNative(t testing.TB, progs []SoundProgram, i int, to string) []SoundProgram {
-	t.Helper()
-	native := slices.Clone(progs)
-	old := native[i].Text
-	native[i].Text = strings.Replace(old, "h = h *% 31 +% k\n    return h", to, 1)
-	if native[i].Text == old {
-		t.Fatal("the plant did not apply")
-	}
-	return native
-}
-
-// runOracleBatch builds the batch of native (the native half's texts; nil
-// means progs, and a test plants a change there) in dev and release for
-// target, runs both, bisects an execution that exits non-zero
-// (OracleBisect), and runs the evaluator half of progs against the dev
-// values.
-func runOracleBatch(t testing.TB, check UnitChecker, label string, progs []SoundProgram, seeds [][]uint64, native []SoundProgram, target string) *oracleRun {
-	t.Helper()
-	if native == nil {
-		native = progs
-	}
-	files := OracleBatch(native, seeds)
-	t0 := time.Now()
-	tools := needLLVM(t)
-	cache := OracleCacheDir()
-	_, statErr := os.Stat(cache)
-	or := &oracleRun{progs: progs, seeds: seeds, warm: statErr == nil}
-	root := filepath.Join(os.TempDir(), "mk-oracle")
-	if err := os.MkdirAll(root, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	dir, err := os.MkdirTemp(root, label+"-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(dir) })
-	if err := writeUnitFiles(filepath.Join(dir, "b0"), files); err != nil {
-		t.Fatal(err)
-	}
-	r := NewRunner(dir, driver.Config{Tools: tools, CacheDir: cache, CacheBudget: OracleCacheBudget}, filepath.Join(dir, "exe"))
-	r.WSLSlots = testWSLSlots
-	or.r, or.dir = r, dir
-	nseeds := make([]int, len(progs))
-	for i := range progs {
-		nseeds[i] = len(seeds[i])
-	}
-	var wg sync.WaitGroup
-	var devErr, relErr error
-	wg.Add(2)
-	native1 := func(profile string, out **NativeRun, builds *int, errp *error) {
-		defer wg.Done()
-		n, err := OracleNative(r, "b0", nseeds, target, profile)
-		if err == nil && n.Exit != 0 {
-			*builds, err = OracleBisect(r, "b0", native, seeds, n, target, profile, OracleBisectBuilds)
-		}
-		*out, *errp = n, err
-	}
-	go native1("dev", &or.dev, &or.devBisect, &devErr)
-	go native1("release", &or.rel, &or.relBisect, &relErr)
-	wg.Wait()
-	for _, err := range []error{devErr, relErr} {
-		if ErrNoRunner(err) {
-			t.Skip(err)
-		}
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-	t1 := time.Now()
-	s := soundSess(t)
-	or.eval = make([][]int64, len(progs))
-	errs := make([]error, len(progs))
-	sem := make(chan struct{}, 8)
-	for i := range progs {
-		wg.Add(1)
-		sem <- struct{}{}
-		go func() {
-			defer wg.Done()
-			defer func() { <-sem }()
-			// The evaluator half: the tagged run's value, checked by a
-			// plain run.
-			or.eval[i], errs[i] = OracleEvalSeam(s, fmt.Sprintf("oracle/%s/%s/%d/%d", label, target, i, soundUnitN.Add(1)), progs[i], seeds[i])
-		}()
-	}
-	wg.Wait()
-	for i, err := range errs {
-		if err != nil {
-			t.Fatalf("program %d (seed %#x): %v", i, progs[i].Seed, err)
-		}
-	}
-	or.evalTime = time.Since(t1)
-	or.diffs = CompareOracle(progs, seeds, or.eval, or.dev, or.rel)
-	or.programs, or.calls = OracleCompared(seeds, or.dev, or.rel)
-	or.totalTime = time.Since(t0)
-	return or
-}
-
 // BenchmarkOracleBatch is the oracle's speed benchmark (target: at least 20
 // programs per second, in batches of 128): each iteration generates and
 // checks OracleBatchMax accepted programs of profile oracle (base
 // OracleQuickBase+1, continuing where the last iteration stopped), 4 seeds
-// each, and runs them through a dev build, a release build and the
-// evaluator half on the host target. The programs/s metric is the whole
-// iteration's rate. Run it alone, under the machine lock, with
-// -benchtime Nx (each iteration takes seconds).
+// each, and runs them through an LLVM dev build, an LLVM release build, a
+// --backend=native dev build and the evaluator half on the host target. The
+// programs/s metric is the whole iteration's rate. Run it alone, under the
+// machine lock, with -benchtime Nx (each iteration takes seconds).
 // oracleBenchRounds counts BenchmarkOracleBatch's calls in this process.
 var oracleBenchRounds atomic.Int64
 
@@ -268,25 +152,67 @@ func BenchmarkOracleBatch(b *testing.B) {
 	b.ReportMetric(float64(total)/b.Elapsed().Seconds(), "programs/s")
 }
 
-// reportDiffs fails the test once per difference with what a record needs.
-func reportDiffs(t *testing.T, or *oracleRun, target string) {
+// reportDiffs fails the test once per difference in diffs with what a
+// record needs.
+func reportDiffs(t *testing.T, or *oracleRun, target string, diffs []OracleDiff) {
 	t.Helper()
-	for _, d := range or.diffs {
-		t.Errorf("miscompile on %s: program %d seed %#x k %#x: eval %d dev %d release %d (trapped: %q): %s, owner %s\n%s",
-			target, d.Program, d.Seed, d.K, d.Eval, d.Dev, d.Release, d.Trapped, d.Presentation, d.Owner, numbered(or.progs[d.Program].Text))
+	for _, d := range diffs {
+		t.Errorf("miscompile on %s: program %d seed %#x k %#x: %s (trapped: %q, native %v): %s, owner %s (oracle4_known.txt would tolerate it as %q)\n%s",
+			target, d.Program, d.Seed, d.K, oracleValues(d), d.Trapped, d.NativeTrapped, d.Presentation, d.Owner,
+			OracleKnown{Target: target, Gen: GenVersion, Seed: d.Seed, K: d.K, Presentation: d.Presentation}.String(), numbered(or.progs[d.Program].Text))
+	}
+}
+
+// oracleValues spells d's values, eval "-" when the evaluator did not run.
+func oracleValues(d OracleDiff) string {
+	eval := "-"
+	if d.HasEval {
+		eval = fmt.Sprint(d.Eval)
+	}
+	return fmt.Sprintf("eval %s dev %d release %d native %d", eval, d.Dev, d.Release, d.Native)
+}
+
+// judgeKnown fails the test for every difference of or that
+// oracle4_known.txt does not list and for every entry of target that no
+// difference reproduced, and logs the tolerated ones.
+func judgeKnown(t *testing.T, or *oracleRun, target string) {
+	t.Helper()
+	known, err := LoadOracleKnown()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tolerated, unlisted, stale := known.Judge(target, or.diffs)
+	reportDiffs(t, or, target, unlisted)
+	for _, k := range stale {
+		t.Errorf("oracle4_known.txt:%d: %s no longer reproduces on %s: remove the entry", k.Line, k, target)
+	}
+	for _, d := range tolerated {
+		t.Logf("known divergence on %s: program seed %#x k %#x: %s, owner %s", target, d.Seed, d.K, d.Presentation, d.Owner)
 	}
 }
 
 // TestOracle_Quick is the quick set: profile oracle, base
-// OracleQuickBase, 64 accepted programs, 4 seeds each, one batch: a dev
-// build, a release build and the evaluator half, all three equal. Its time
-// is logged, never asserted. The Linux leaf cross-builds the same
-// batch and runs it in WSL, only with MK_LINUX=1 under the WSL lock.
+// OracleQuickBase, 64 accepted programs, then two shape programs of every
+// kind (oracleShapeQuick, the forms of oracleshape_known.txt left out), 4
+// seeds each, one batch: an LLVM
+// dev build, an LLVM release build, a --backend=native dev build and the
+// evaluator half, all four equal but for the divergences oracle4_known.txt
+// lists, each of which must still reproduce. The evaluator must run every
+// program (a refusal fails the set, so its side is never compared on fewer). The native side must emit some
+// program's code itself (internal/native falls back to LLVM per pack), or
+// it would compare nothing LLVM dev does not. Its time is logged, never
+// asserted. The Linux leaf cross-builds the same batch and runs it in WSL,
+// only with MK_LINUX=1 under the WSL lock.
 func TestOracle_Quick(t *testing.T) {
 	s := soundSess(t)
 	check := sessChecker(s)
 	t0 := time.Now()
 	progs, seeds, _ := oracleAccepted(t, check, "quick", ProfileOracle, OracleQuickBase, 0, 64, 4)
+	generated := len(progs)
+	for _, p := range oracleShapeQuick(t) {
+		progs = append(progs, p)
+		seeds = append(seeds, RunSeeds(p.Seed, 4))
+	}
 	gen := time.Since(t0)
 	// The GenVersion 8 shapes among the quick set: programs with each.
 	var views []string
@@ -301,7 +227,7 @@ func TestOracle_Quick(t *testing.T) {
 			views = append(views, fmt.Sprintf("S%02d %d", id, n))
 		}
 	}
-	t.Logf("quick set: %d programs; with a view shape: %s", len(progs), strings.Join(views, ", "))
+	t.Logf("quick set: %d programs (%d generated, %d shape programs); with a view shape: %s", len(progs), generated, len(progs)-generated, strings.Join(views, ", "))
 	targets := []string{driver.HostTarget().Name}
 	if linuxRun() && targets[0] != "x86_64-linux" {
 		targets = append(targets, "x86_64-linux")
@@ -312,43 +238,54 @@ func TestOracle_Quick(t *testing.T) {
 				needWSLRun(t, target, true)
 			}
 			or := runOracleBatch(t, check, "quick", progs, seeds, nil, target)
-			reportDiffs(t, or, target)
-			t.Logf("quick set on %s: %d programs, %d calls, %d differences; generate and check %v, dev build %d ms, release build %d ms, runs %d+%d ms, evaluator half %v, total %v (oracle cache %s was %s)",
-				target, len(progs), 4*len(progs), len(or.diffs), gen.Round(time.Millisecond), or.dev.BuildMS, or.rel.BuildMS, or.dev.RunMS, or.rel.RunMS,
+			if or.noEval != 0 {
+				t.Errorf("the evaluator ran %d of %d programs; it must run every one", len(progs)-or.noEval, len(progs))
+			}
+			judgeKnown(t, or, target)
+			nat, fb, why := or.cover.counts()
+			if nat == 0 {
+				t.Errorf("the native side emitted no program pack itself (%d fell back: %v): it compared nothing LLVM dev does not", fb, why)
+			}
+			t.Logf("quick set on %s: %d programs, %d calls, %d differences; native side: %d program packs emitted by internal/native, %d fell back %v; generate and check %v, builds dev %d ms, release %d ms, native %d ms, runs %d+%d+%d ms, evaluator half %v, total %v (oracle cache %s was %s)",
+				target, len(progs), 4*len(progs), len(or.diffs), nat, fb, why, gen.Round(time.Millisecond), or.dev.BuildMS, or.rel.BuildMS, or.nat.BuildMS, or.dev.RunMS, or.rel.RunMS, or.nat.RunMS,
 				or.evalTime.Round(time.Millisecond), (gen + or.totalTime).Round(time.Millisecond), OracleCacheDir(), map[bool]string{true: "warm", false: "cold"}[or.warm])
 		})
 	}
 }
 
-// TestOracle_PlantedDifference: a batch whose native half runs a different
-// text for one program (its Run folds k with 37 in place of 31) must show
-// that program, on every seed, as "eval differs; dev = release", and
-// nothing else.
+// oraclePlantable is the first program of progs from index first on whose
+// Run has no early return (GenVersion 8's diverging arms and else blocks
+// return h), so a planted ending runs on every seed.
+func oraclePlantable(t testing.TB, progs []SoundProgram, first int) int {
+	t.Helper()
+	for i := first; i < len(progs); i++ {
+		if _, run, _ := strings.Cut(progs[i].Text, "export Run("); strings.Count(run, "return h") == 1 {
+			return i
+		}
+	}
+	t.Fatalf("no program from index %d on runs to its ending on every path", first)
+	return -1
+}
+
+// TestOracle_PlantedDifference: a batch whose compiled sides all run a
+// different text for one program (its Run folds k with 37 in place of 31)
+// must show that program, on every seed, as "eval differs; dev = release =
+// native", and nothing else.
 func TestOracle_PlantedDifference(t *testing.T) {
 	t.Parallel()
 	s := soundSess(t)
 	check := sessChecker(s)
 	progs, seeds, _ := oracleAccepted(t, check, "planted", ProfileOracle, OracleQuickBase^0x504c414e54, 0, 6, 2)
-	// The planted program is the first from the fourth on whose Run has no
-	// early return (GenVersion 8's diverging arms and else blocks return
-	// h), so the planted ending runs on every seed.
-	planted := -1
-	for i := 3; i < len(progs) && planted < 0; i++ {
-		if _, run, _ := strings.Cut(progs[i].Text, "export Run("); strings.Count(run, "return h") == 1 {
-			planted = i
-		}
-	}
-	if planted < 0 {
-		t.Fatal("no program from the fourth on runs to its ending on every path")
-	}
+	planted := oraclePlantable(t, progs, 3)
 	native := plantNative(t, progs, planted, "h = h *% 37 +% k\n    return h")
-	or := runOracleBatch(t, check, "planted", progs, seeds, native, driver.HostTarget().Name)
+	plants := map[OracleSide][]SoundProgram{SideDev: native, SideRelease: native, SideNative: native}
+	or := runOracleBatch(t, check, "planted", progs, seeds, plants, driver.HostTarget().Name)
 	if len(or.diffs) != len(seeds[planted]) {
 		t.Fatalf("%d differences, want %d (program %d's seeds): %+v", len(or.diffs), len(seeds[planted]), planted, or.diffs)
 	}
 	for _, d := range or.diffs {
-		if d.Program != planted || d.Presentation != "eval differs; dev = release" || d.Owner != "borrow" {
-			t.Errorf("difference %+v, want program %d, eval differs; dev = release, owner soundness", d, planted)
+		if d.Program != planted || d.Presentation != "eval differs; dev = release = native" || d.Owner != "borrow" || !slices.Equal(d.Out, []OracleSide{SideEval}) {
+			t.Errorf("difference %+v, want program %d, eval differs; dev = release = native, owner borrow", d, planted)
 		}
 		// The evaluator's value was read bit by bit: it is the unplanted
 		// program's, so dev = 31*x + k and eval = ... differ only there.
@@ -400,7 +337,8 @@ type OracleRecord struct {
 	Command      map[string]string `json:"command"`
 }
 
-// TestOracle_Long is the long set (MK_SOUND=1): batches of 128
+// TestOracle_Long is the long set (MK_SOUND=1): a batch of 128 shape
+// programs (16 of every kind, from the run's base), then batches of 128
 // accepted oracle-profile programs, 4 seeds each, for MK_SOUND_SECONDS
 // (default 600), on the host target; each difference minimised and
 // recorded under tests/soundness/miscompile/open/, and the run record
@@ -427,12 +365,26 @@ func TestOracle_Long(t *testing.T) {
 	deadline := t0.Add(time.Duration(secs) * time.Second)
 	next := first
 	var buildMS int64
+	// One batch of shape programs first: every kind, from the run's base,
+	// the forms of oracleshape_known.txt left out.
+	known, err := LoadOracleShapeKnown()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var shapeProgs []SoundProgram
+	var shapeSeeds [][]uint64
+	for _, p := range OracleShapeSet(base, OracleBatchMax/len(OracleShapeKinds), known.Without()) {
+		shapeProgs = append(shapeProgs, p.SoundProgram)
+		shapeSeeds = append(shapeSeeds, RunSeeds(p.Seed, 4))
+	}
+	or := oracleLongBatch(t, check, rec, label, shapeProgs, shapeSeeds, nil, target, true)
+	buildMS += or.dev.BuildMS + or.rel.BuildMS + or.nat.BuildMS
 	for time.Now().Before(deadline) {
 		var progs []SoundProgram
 		var seeds [][]uint64
 		progs, seeds, next = oracleAccepted(t, check, fmt.Sprintf("%s/b%d", label, rec.Batches), ProfileOracle, base, next, OracleBatchMax, 4)
 		or := oracleLongBatch(t, check, rec, label, progs, seeds, nil, target, true)
-		buildMS += or.dev.BuildMS + or.rel.BuildMS
+		buildMS += or.dev.BuildMS + or.rel.BuildMS + or.nat.BuildMS
 	}
 	rec.Next = next
 	rec.WallSeconds = time.Since(t0).Seconds()
@@ -455,8 +407,8 @@ func TestOracle_Long(t *testing.T) {
 		target, rec.Programs, rec.Calls, rec.Batches, rec.Differences, rec.WallSeconds, rec.ProgramsPerS, base, first, next)
 }
 
-// oracleLongBatch is one batch of the long set: progs (natively
-// native, nil for progs; a test plants a trap there) through runOracleBatch,
+// oracleLongBatch is one batch of the long set: progs (on every compiled
+// side native, nil for progs; a test plants a trap there) through runOracleBatch,
 // which bisects a batch that exits non-zero; the record counts the
 // builds, the bisection's included, and only the programs and calls the
 // comparison judged (OracleCompared). With minimise each difference is
@@ -464,9 +416,13 @@ func TestOracle_Long(t *testing.T) {
 // per program, and fails the test.
 func oracleLongBatch(t testing.TB, check UnitChecker, rec *OracleRecord, label string, progs []SoundProgram, seeds [][]uint64, native []SoundProgram, target string, minimise bool) *oracleRun {
 	t.Helper()
-	or := runOracleBatch(t, check, fmt.Sprintf("long%d", rec.Batches), progs, seeds, native, target)
+	var plants map[OracleSide][]SoundProgram
+	if native != nil {
+		plants = map[OracleSide][]SoundProgram{SideDev: native, SideRelease: native, SideNative: native}
+	}
+	or := runOracleBatch(t, check, fmt.Sprintf("long%d", rec.Batches), progs, seeds, plants, target)
 	rec.Batches++
-	rec.Builds += 2 + or.devBisect + or.relBisect
+	rec.Builds += len(OracleCompiled) + or.devBisect + or.relBisect + or.natBisect
 	rec.Programs += or.programs
 	rec.Calls += or.calls
 	rec.Differences += len(or.diffs)
@@ -477,7 +433,7 @@ func oracleLongBatch(t testing.TB, check UnitChecker, rec *OracleRecord, label s
 		}
 		done[d.Program] = true
 		p := progs[d.Program]
-		text, st := OracleMinimise(check, or.r, or.dir, fmt.Sprintf("%s/m%d", label, d.Program), p, d, target)
+		text, st := OracleMinimise(check, or.runners, or.dir, fmt.Sprintf("%s/m%d", label, d.Program), p, d, target)
 		path, err := WriteMiscompile(soundRoot(t), MiscompileOf(d, p, target, label, text, st))
 		if err != nil {
 			t.Fatal(err)
@@ -485,7 +441,7 @@ func oracleLongBatch(t testing.TB, check UnitChecker, rec *OracleRecord, label s
 		rec.Records = append(rec.Records, filepath.ToSlash(path))
 		t.Errorf("miscompile: %s (program seed %#x k %#x, %s, owner %s): file it with its owner", path, d.Seed, d.K, d.Presentation, d.Owner)
 	}
-	t.Logf("batch %d: %d programs, %d compared, %d differences (dev build %d ms, release build %d ms, bisection builds %d+%d)",
-		rec.Batches, len(progs), or.programs, len(or.diffs), or.dev.BuildMS, or.rel.BuildMS, or.devBisect, or.relBisect)
+	t.Logf("batch %d: %d programs, %d compared, %d differences (builds dev %d ms, release %d ms, native %d ms, bisection builds %d+%d+%d)",
+		rec.Batches, len(progs), or.programs, len(or.diffs), or.dev.BuildMS, or.rel.BuildMS, or.nat.BuildMS, or.devBisect, or.relBisect, or.natBisect)
 	return or
 }
