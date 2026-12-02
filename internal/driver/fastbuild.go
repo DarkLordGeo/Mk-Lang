@@ -574,12 +574,13 @@ func (s *Session) startFastSnapshot(bins []binTarget) func() {
 	}
 
 	// Capture all immutable inputs on the main goroutine before spawning,
-	// including the exact compiled source texts so mid-build edits cannot
-	// poison the fast-build fingerprint (TOCTOU).
+	// including each compiled source's File.Hash (never its text: a stat-hit
+	// file was not read, and reading it now would see a mid-build edit) so
+	// mid-build edits cannot poison the fast-build fingerprint (TOCTOU).
 	rkind, rdir, rfile := s.root.kind, s.root.dir, s.root.file
 	jobs := max(1, s.cfg.Jobs)
 	fileSet := map[string]bool{}
-	compiledText := map[string]string{}
+	compiledHash := map[string]source.Hash{}
 	var filePaths []string
 	addFile := func(abs string) {
 		if abs != "" && !fileSet[abs] {
@@ -594,7 +595,7 @@ func (s *Session) startFastSnapshot(bins []binTarget) func() {
 		pkgPath := filepath.Join(rdir, "pkg.mk")
 		addFile(pkgPath)
 		if sf, ok := s.w.sm.ByPath("pkg.mk"); ok && sf != nil {
-			compiledText[pkgPath] = sf.Contents()
+			compiledHash[pkgPath] = sf.Hash
 		}
 	}
 	for _, m := range s.pkgB.mods {
@@ -605,7 +606,7 @@ func (s *Session) startFastSnapshot(bins []binTarget) func() {
 			abs := filepath.Join(m.tree.osRoot, filepath.FromSlash(f.rel))
 			addFile(abs)
 			if f.src != nil {
-				compiledText[abs] = f.src.Contents()
+				compiledHash[abs] = f.src.Hash
 			}
 		}
 	}
@@ -683,6 +684,7 @@ func (s *Session) startFastSnapshot(bins []binTarget) func() {
 							}
 							var h source.Hash
 							var got bool
+							var raw []byte
 							if fi.Mode().IsRegular() {
 								h, got = hints.Lookup(p, fi)
 							}
@@ -692,15 +694,17 @@ func (s *Session) startFastSnapshot(bins []binTarget) func() {
 									failed.Store(true)
 									return
 								}
+								raw = b
 								h = source.HashBytes(fastBuildFileDom, b)
 								if fi.Mode().IsRegular() {
 									hints.Record(p, fi, statAt, h)
 									hintsDirty.Store(true)
 								}
 							}
-							// Reject TOCTOU mid-build edits: disk bytes must match compiled bytes.
-							if srcText, hasSrc := compiledText[p]; hasSrc {
-								if h != source.HashBytes(fastBuildFileDom, []byte(srcText)) {
+							// Reject TOCTOU mid-build edits: the disk bytes must
+							// normalize to the text compiled.
+							if want, hasSrc := compiledHash[p]; hasSrc {
+								if !fastDiskMatchesCompiled(p, h, raw, !got, want) {
 									failed.Store(true)
 									return
 								}

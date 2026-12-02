@@ -21,11 +21,13 @@
 //   - The module prefix holds, for every module of the reader's transitive
 //     dependency closure (not only the direct imports), its path, API hash
 //     and shape hash, and a context hash (build ID, target, profile, the
-//     module's own flags). Names, impls and member lists of the closure are
-//     therefore covered by the prefix, and the stored external reads keep
-//     only what the API and shape parts do not cover: bodies, layouts,
-//     private items' signatures, shapes, fields and values, pkg.mk fields
-//     and files.
+//     module's own flags). Exported names, impls and member lists of the
+//     closure are therefore covered by the prefix, and the stored external
+//     reads keep only what the API and shape parts do not cover: bodies,
+//     layouts, private items' signatures, shapes, fields and values, the
+//     absence of a missed name in another module or type (a private item of
+//     that name is in no API part), what a member miss's interface scan
+//     read (membermiss.go), pkg.mk fields and files.
 //   - Function results are stored per item with the module's interface, and
 //     inside a module that missed, a plain function is reused on its own
 //     when its function candidate validates (funccache.go).
@@ -335,6 +337,7 @@ type frontWorld struct {
 	impls *implState              // ReadImpl and ReadNoImpl (implreads.go)
 	// names, when set, answers the namespace reads (lookupWorld).
 	names *iface.SessionWorld
+	scan  ifaceScan // a member miss's interface scan (membermiss.go)
 }
 
 func (fw *frontWorld) Part(r types.Read) (source.Hash, bool) {
@@ -345,7 +348,9 @@ func (fw *frontWorld) Part(r types.Read) (source.Hash, bool) {
 		return fw.w.dataPart(r) // datafile.go
 	case types.ReadBody:
 		return fw.bodyPart(r) // genref.go: memoized per body
-	case types.ReadNoItem, types.ReadExports, types.ReadShape:
+	case types.ReadNoItem:
+		return fw.noItemPart(r) // membermiss.go
+	case types.ReadExports, types.ReadShape:
 		// A shape part reads the closure's unsafe impls (withAsserts),
 		// fixed before m's bodies are checked, as its namespaces are: the
 		// shared world indexes them once per module, not once per unit.
@@ -1025,14 +1030,18 @@ func (b *build) shapes(items []types.ItemID) []iface.ShapeRec {
 // externalReads are the module's reads that the prefix does not cover:
 // every read of stage 5, of each unit (resolve's, its body's with the
 // evaluations it ran, borrow's; funccache.go) and of each evaluation the
-// module ran, minus same-module reads, minus the name, impl and member
-// reads (the closure's API parts are in the prefix), minus the
+// module ran, minus same-module reads, minus the name lists, impl and
+// member reads (the closure's API parts are in the prefix), but with the
+// ReadNoItem reads of other modules' namespaces (a private item of the
+// missed name is in no API part; noitemreads.go), minus the
 // signature, shape, value and exported-fields reads of exported items
 // (their API and shape parts; a ReadFields "all", which reads private
 // fields too, is kept), minus Target reads (the target is in the
-// context). Zero hashes (resolve, check and borrow record none) are
-// filled from world; a read the session cannot answer makes the module
-// not stored, and the reason names it.
+// context), plus what the interface scan of a member miss on one of the
+// module's own types read in its closure (membermiss.go). Zero hashes
+// (resolve, check and borrow record none) are filled from world; a read
+// the session cannot answer makes the module not stored, and the reason
+// names it.
 func (b *build) externalReads(m *modNode, world iface.World) ([]types.Read, string) {
 	w := b.w
 	var rs types.ReadSet
@@ -1052,9 +1061,17 @@ func (b *build) externalReads(m *modNode, world iface.World) ([]types.Read, stri
 	m.readsMu.Unlock()
 	var out []types.Read
 	var index map[string]types.TypeID
-	for _, r := range rs.Sorted() {
+	sorted := rs.Sorted()
+	for _, r := range sorted {
 		switch r.Kind {
-		case types.ReadExports, types.ReadImpl, types.ReadNoImpl, types.ReadNoItem, types.ReadTarget:
+		case types.ReadExports, types.ReadImpl, types.ReadNoImpl, types.ReadTarget:
+			continue
+		case types.ReadNoItem:
+			// A miss in another module's namespace: no API hash names
+			// that module's private items (noitemreads.go).
+			if !b.ownNamespace(m, r.Key) {
+				out = append(out, r)
+			}
 			continue
 		case types.ReadPkg, types.ReadFile, types.ReadData:
 			out = append(out, r)
@@ -1081,6 +1098,7 @@ func (b *build) externalReads(m *modNode, world iface.World) ([]types.Read, stri
 		}
 		out = append(out, r)
 	}
+	out = append(out, b.memberScanReads(m, sorted, true)...) // membermiss.go
 	out, bad, ok := filled(world, out)
 	if !ok {
 		return nil, "unanswerable read: " + bad.Kind.String() + " " + bad.Key.String() + " " + bad.Name
