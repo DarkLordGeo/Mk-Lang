@@ -1,13 +1,17 @@
 // Why: a shared borrow of a by-value parameter is a change (E0411) when it
 // reaches a cell that can move a value that is not plain in or out through
 // that borrow; a cell the rule misses lets a failing callee consume a value
-// its caller still owns.
+// its caller still owns, and a type counted as a cell that has none rejects
+// sound code.
 //
 // What: TestSharedMovesNonPlain, a table over holdsMutexNonPlain: Mutex and
 // SpinCore of plain and non-plain values, nested in structs, arrays and
 // optionals, behind a reference, Box and Chan, whose values live behind a
-// pointer, and a generic type with a non-plain argument beside a plain
-// Mutex, a cell only when declared in an unsafe-permitted module.
+// pointer; cells that hold an atomic word or a raw pointer in their own
+// fields beside a non-plain value, generic or not, struct or enum; and
+// generic structs with no such field of their own, whatever their argument.
+// TestSharedCellIgnoresUnsafePermitted: the answer and the reads it records
+// do not depend on the permission of the module that declares the type.
 //
 // How: types built with the test kit; each row is the answer the walk must
 // give, with a fresh walker per row so no memo carries over.
@@ -20,15 +24,44 @@ import (
 	"mk/internal/types"
 )
 
+// cellKit is the test kit with std.raw's Atomic and the cell shapes the
+// tables share: TokCell (an atomic word beside ?Res), PtrCell (a raw
+// pointer beside ?Res), Word (an atomic word beside an int), OnceT[T] (an
+// atomic word beside ?T) and Pair[T] (no field of its own beside T).
+func cellKit(t *testing.T) *kit {
+	k := newKit(t)
+	p0 := k.tab.Param(0)
+	k.known.Atomic = k.structItem(k.std, "Atomic", 1, false, false, field("v", p0))
+	return k
+}
+
+// cellShapes declares the cell shapes in module m under names with suffix.
+func cellShapes(k *kit, m *types.Module, suffix string) {
+	p0 := k.tab.Param(0)
+	word := k.named("Atomic", types.U32)
+	k.structItem(m, "TokCell"+suffix, 0, false, true, field("word", word), field("v", k.tab.Optional(k.Res)))
+	k.structItem(m, "PtrCell"+suffix, 0, false, true, field("p", k.tab.RawPtr(types.U8)), field("v", k.tab.Optional(k.Res)))
+	k.structItem(m, "Word"+suffix, 0, false, false, field("word", word), field("n", types.Int))
+	k.structItem(m, "OnceT"+suffix, 1, false, false, field("state", word), field("v", k.tab.Optional(p0)))
+	k.structItem(m, "Pair"+suffix, 1, false, false, field("a", p0))
+}
+
 func TestSharedMovesNonPlain(t *testing.T) {
 	t.Parallel()
-	k := newKit(t)
+	k := cellKit(t)
+	cell := &types.Module{Path: "cell", UnsafePermitted: true}
+	k.items.AddModule(cell)
+	cellShapes(k, cell, "")
 	spinRes := k.named("SpinCore", k.tab.Optional(k.Res))
 	k.structItem(k.main, "HeldSpin", 0, false, false, field("n", types.I32), field("s", spinRes))
 	k.structItem(k.main, "HeldPlain", 0, false, false, field("s", k.named("SpinCore", types.I32)))
 	stats := field("stats", k.named("Mutex", types.I32))
 	k.structItem(k.main, "Srv", 1, false, false, field("h", k.tab.Param(0)), stats)
 	k.structItem(k.std, "StdSrv", 1, false, false, field("h", k.tab.Param(0)), stats)
+	k.structItem(k.main, "HeldTok", 0, false, true, field("n", types.Int), field("c", k.named("TokCell")))
+	k.structItem(k.main, "X", 0, false, true, field("s", k.named("SpinCore", types.I32)), field("r", k.Res))
+	k.enumItem("RawEnum", 0, []fieldSpec{field("word", k.named("Atomic", types.U32)), field("r", k.Res)}, nil)
+	k.enumItem("PlainEnum", 0, []fieldSpec{field("word", k.named("Atomic", types.U32)), field("n", types.Int)}, nil)
 	rows := []struct {
 		name string
 		ty   types.TypeID
@@ -45,14 +78,77 @@ func TestSharedMovesNonPlain(t *testing.T) {
 		{"&SpinCore[?Res]", k.tab.Ref(spinRes), false},
 		{"Box[Res]", k.named("Box", k.Res), false},
 		{"Chan[Res]", k.named("Chan", k.Res), false},
+		{"HeapList[Res]", k.named("HeapList", k.Res), false},
 		{"Res", k.Res, false},
 		{"safe Srv[Res]: Res beside an unrelated Mutex[i32]", k.named("Srv", k.Res), false},
-		{"unsafe-permitted StdSrv[Res]", k.named("StdSrv", k.Res), true},
+		{"std StdSrv[Res]: Res beside an unrelated Mutex[i32]", k.named("StdSrv", k.Res), false},
+		{"TokCell: an atomic word beside ?Res, no generic", k.named("TokCell"), true},
+		{"PtrCell: a raw pointer beside ?Res", k.named("PtrCell"), true},
+		{"Word: an atomic word beside an int", k.named("Word"), false},
+		{"OnceT[Res]", k.named("OnceT", k.Res), true},
+		{"OnceT[i32]", k.named("OnceT", types.I32), false},
+		{"struct holding a TokCell", k.named("HeldTok"), true},
+		{"[1]TokCell", k.tab.Array(k.lenArg(1), k.named("TokCell")), true},
+		{"&TokCell", k.tab.Ref(k.named("TokCell")), false},
+		{"enum variant: an atomic word beside Res", k.named("RawEnum"), true},
+		{"enum variant: an atomic word beside an int", k.named("PlainEnum"), false},
+		{"Pair[X]: no field of its own, X's only cell holds i32", k.named("Pair", k.named("X")), false},
+		{"Pair[Res]", k.named("Pair", k.Res), false},
+		{"Pair[SpinCore[?Res]]: the cell is the argument's", k.named("Pair", spinRes), true},
+		{"Pair[TokCell]", k.named("Pair", k.named("TokCell")), true},
 	}
 	for _, r := range rows {
 		w := walkerOf(k, nil)
 		if got := w.holdsMutexNonPlain(r.ty); got != r.want {
 			t.Errorf("holdsMutexNonPlain(%s) = %v, want %v", r.name, got, r.want)
+		}
+	}
+}
+
+// The same shapes declared in a module listed in unsafe_modules and in one
+// that is not get the same answer, and the walk records the declaration
+// reads (ReadFields "all", ReadShape) of each, so a cached verdict is
+// reused only while those declarations are unchanged.
+func TestSharedCellIgnoresUnsafePermitted(t *testing.T) {
+	t.Parallel()
+	k := cellKit(t)
+	unsafeMod := &types.Module{Path: "boxu", UnsafePermitted: true}
+	safeMod := &types.Module{Path: "boxs"}
+	k.items.AddModule(unsafeMod)
+	k.items.AddModule(safeMod)
+	cellShapes(k, unsafeMod, "U")
+	cellShapes(k, safeMod, "S")
+	x := k.named("SpinCore", types.I32)
+	k.structItem(k.main, "X", 0, false, true, field("s", x), field("r", k.Res))
+	for _, c := range []struct {
+		name string
+		args []types.TypeID
+		want bool
+	}{
+		{"TokCell", nil, true},
+		{"PtrCell", nil, true},
+		{"Word", nil, false},
+		{"OnceT", []types.TypeID{k.Res}, true},
+		{"Pair", []types.TypeID{k.named("X")}, false},
+	} {
+		got := map[string]bool{}
+		for _, suffix := range []string{"U", "S"} {
+			var rs types.ReadSet
+			w := walkerOf(k, &rs)
+			got[suffix] = w.holdsMutexNonPlain(k.named(c.name+suffix, c.args...))
+			path := map[string]string{"U": "boxu", "S": "boxs"}[suffix]
+			key := types.ItemKey(path, c.name+suffix)
+			fields, shape := false, false
+			for _, r := range rs.Sorted() {
+				fields = fields || r.Kind == types.ReadFields && r.Key == key && r.Name == "all"
+				shape = shape || r.Kind == types.ReadShape && r.Key == key
+			}
+			if !fields || !shape {
+				t.Errorf("%s%s: reads %v lack ReadFields all (%v) or ReadShape (%v) of %s", c.name, suffix, rs.Sorted(), fields, shape, key)
+			}
+		}
+		if got["U"] != c.want || got["S"] != c.want {
+			t.Errorf("%s: unsafe-permitted module %v, safe module %v, want %v in both", c.name, got["U"], got["S"], c.want)
 		}
 	}
 }
