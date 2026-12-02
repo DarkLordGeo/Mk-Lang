@@ -59,6 +59,10 @@ type Env struct {
 	// a same-module private callee during SCC iteration before Signature.Boundary
 	// is published.
 	PrivateCallee func(types.ItemID) *types.BoundarySummary
+	// SharedBeforeFail optionally returns a callee's
+	// Signature.SharedBeforeFail while its SCC is being solved, before the
+	// value is published; nil reads the callee's signature (Callee).
+	SharedBeforeFail func(types.ItemID) []uint32
 	// Facts returns the ownership facts of any type that occurs in the body,
 	// and of the declared parameter types of every signature the body calls,
 	// generic ones included: a KParam not bounded by Plain is Linear and a
@@ -116,6 +120,9 @@ type Result struct {
 	// so callers solving a fixpoint over summaries cannot treat the step
 	// as monotone.
 	Coarsened bool
+	// SharedBeforeFail is the body's Signature.SharedBeforeFail as this
+	// check computed it (sharedfail.go), from its callees' values.
+	SharedBeforeFail []uint32
 }
 
 // Facts is what eval, codegen and the driver read from a checked body. It
