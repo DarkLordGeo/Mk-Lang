@@ -6,15 +6,18 @@
 // code could have forged (such as via mem.Zeroed).
 //
 // What: cFnPointer, cFnRead, cFnPatField and cFnFields (E1101
-// c-fn-pointer), holdsFn, structItem, and cComMethod / isCComStruct (E1101
-// c-vtable-method).
+// c-fn-pointer), cFnFieldsField and cFnFieldsAlt (such a struct meets no
+// Fields[B], E0701), holdsFn, structItem, and cComMethod / isCComStruct
+// (E1101 c-vtable-method).
 //
 // How: the obligation sits where the value leaves C: reading a field of a C
 // import's struct whose type holds a fn (a fn, a ?fn, or an array of them)
 // is E1101 outside unsafe, whether by a field expression, a match or
 // destructure pattern that binds the field or matches it with anything but
 // `_`, or a concrete fields loop over the struct, whose body is handed every
-// field. Calling or naming a method on a C-import
+// field. A generic fields loop cannot tell, so outside its binding module
+// such a struct meets no Fields[B] at all, in unsafe or not. Calling or
+// naming a method on a C-import
 // struct of the COM vtable shape (decided from the struct's type alone, never
 // a body) is E1101 outside unsafe. The other ways out of C need unsafe
 // already: a bodiless extern's call, an extern var and a raw pointer's pointee
@@ -86,10 +89,55 @@ func (u *unit) structItem(t types.TypeID) *types.Item {
 	return it
 }
 
+// cFnFieldsField is the exported field of the struct it (declaration d,
+// type arguments args) whose type holds a fn, when it is a C import's
+// struct seen from a module other than its binding: env's viewer, and a
+// viewer-less query counts as other. Such a struct meets no Fields[B]
+// (fieldsSatisfy): a generic fields loop over it would hand its body the
+// C function pointer, which an `if T is` branch can return as a callable
+// fn, and an instance's unsafe context is unknown where the bound is met.
+func (c *Checker) cFnFieldsField(env *Env, it *types.Item, d *types.StructDecl, args []types.GenericArg) (source.Symbol, bool) {
+	cimp := c.cfg.CImport
+	if cimp == nil || it == nil || !cimp(it.Module) || (env != nil && env.view != nil && env.view.ID == it.Module) {
+		return 0, false
+	}
+	for _, f := range d.Fields {
+		if f.Exported && holdsFnType(c.cfg.Types, c.subst(f.Type, args, types.NoType)) {
+			return f.Name, true
+		}
+	}
+	return 0, false
+}
+
+// cFnFieldsAlt adds to d, the failure of t to meet bound b, the C function
+// pointer field that made a Fields bound fail (cFnFieldsField).
+func (c *Checker) cFnFieldsAlt(d *diag.Diagnostic, env *Env, b types.Bound, t types.TypeID) {
+	if b.Kind != types.BoundFields || t == types.Poison || t == types.NoType {
+		return
+	}
+	ty := c.cfg.Types.Get(t)
+	if ty.Kind != types.KNamed || ty.Item == types.NoItem {
+		return
+	}
+	it := c.cfg.Items.Get(ty.Item)
+	sd, ok := c.declOfItem(it).(*types.StructDecl)
+	if !ok {
+		return
+	}
+	if name, hit := c.cFnFieldsField(env, it, sd, ty.Args); hit {
+		d.Alt("the field `" + c.cfg.Interner.Str(name) + "` holds a C function pointer, so a C import's struct meets no `Fields` bound outside its binding module; read its fields by name")
+	}
+}
+
 // holdsFn reports a fn type, an optional one, or an array of either.
 func (u *unit) holdsFn(t types.TypeID) bool {
+	return holdsFnType(u.tab, t)
+}
+
+// holdsFnType is holdsFn over table tab.
+func holdsFnType(tab *types.Table, t types.TypeID) bool {
 	for {
-		ty := u.tab.Get(t)
+		ty := tab.Get(t)
 		switch ty.Kind {
 		case types.KFn:
 			return true

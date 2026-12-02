@@ -7028,7 +7028,7 @@ Five bounds are not interfaces: the compiler computes them from a type's fields.
 | `Send` | A value of `T` may move to another task | [section 12](#12-concurrency) |
 | `Share` | A `&T` may be shared with another task | [section 12](#12-concurrency) |
 | `Freeze` | `T` has no interior mutability (`Cell`, `Mutex`, `Chan`, `Arena`, `Scope`, `mut view`, or references/slices reaching them), allowing higher-order callbacks under [R16](memory.md#r16-globals) | [R16](memory.md#r16-globals) |
-| `Fields[B]` | Every exported field of `T` meets `B`, so `fields(&x)` / `fields(mut x)` can visit them | [`fields`](#fields) |
+| `Fields[B]` | Every exported field of `T` meets `B`, so `fields(&x)` / `fields(mut x)` can visit them. A C import's struct with a function-pointer field meets none outside its binding module, in `unsafe` or not ([C imports](#c-imports)) | [`fields`](#fields) |
 
 ```mk
 // verdict: ok
@@ -10215,7 +10215,7 @@ How C declarations appear in Mk:
 | `static const` and `INITGUID` `DEFINE_GUID` | `export const` (`VkPipelineStage2CopyBit`, `IidIdxgiFactory6: windows.Guid`) when initialized by a constant expression, needing no `dxguid.lib` |
 | A `static inline` function | An `extern` that a generated shim defines in the same build, if the program uses it |
 | A function-like macro | Bound only when `macros` declares its prototype, also through a shim |
-| A function-pointer field | `?fn(...)`. Reading it needs `unsafe` (E1101): calling it runs C code. A pattern or destructure that binds it, or matches it with anything but `_`, and a `fields` loop over the struct read it too |
+| A function-pointer field | `?fn(...)`. Reading it needs `unsafe` (E1101): calling it runs C code. A pattern or destructure that binds it, or matches it with anything but `_`, and a `fields` loop over the struct read it too. Such a struct meets no `Fields[B]` (E0701), since a generic `fields` loop cannot tell it holds C code |
 
 - Types and constants become PascalCase, and fields snake_case. Functions keep their C names. Each declaration's C form is in a comment above it.
 - A COM-style struct (whose first field is `lp_vtbl: *Vtbl`, where `Vtbl` holds function pointers whose first parameter is `*Self`) emits one `&self` method per vtable slot (`(*device).GetNodeCount()`). Because safe code could forge `lp_vtbl`, calling or naming the method outside `unsafe` is E1101.

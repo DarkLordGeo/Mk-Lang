@@ -142,7 +142,9 @@ func isLane(ty *types.Type) bool {
 
 // fieldsSatisfy is Fields[B]: every exported field of a
 // struct, every field of a record, meets B (an interface or built-in bound);
-// any other type has no fields to loop over.
+// any other type has no fields to loop over, and a C import's struct with a
+// C function pointer field meets none outside its binding module
+// (cFnFieldsField).
 func (c *Checker) fieldsSatisfy(env *Env, t types.TypeID, b types.Bound, rec recorder, depth int) bool {
 	tab := c.cfg.Types
 	inner := types.Bound{Kind: b.Inner, Item: b.Item, Args: b.Args}
@@ -165,6 +167,9 @@ func (c *Checker) fieldsSatisfy(env *Env, t types.TypeID, b types.Bound, rec rec
 			return false
 		}
 		rec.fields(c.cfg.Items.Get(ty.Item).Key, false)
+		if _, hit := c.cFnFieldsField(env, c.cfg.Items.Get(ty.Item), d, ty.Args); hit {
+			return false // a C function pointer field (cfnptr.go)
+		}
 		if degenerate {
 			return true
 		}
@@ -413,6 +418,7 @@ func (c *Checker) boundFailure(env *Env, at source.Span, param source.Symbol, b 
 		c.errFmtFacts(d, t)
 	}
 	c.releaseBoundFacts(d, env, b, t, gens)
+	c.cFnFieldsAlt(d, env, b, t)
 	return d
 }
 
