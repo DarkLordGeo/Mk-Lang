@@ -2,8 +2,7 @@
 // free and no allocator check, only fast appends.
 //
 // What: List[T] with New, Push, Pop, Len, Clear, Truncate, Resize, Extend,
-// Insert, Remove and Done, plus its Slice and Format impls. Its capacity
-// calls are coll_capacity.mk's.
+// Insert, Remove and Done, plus its Slice and Format impls.
 //
 // How: growth is max(4, 2·cap, needed). When the buffer is the arena's last
 // block it grows in place; otherwise a new buffer is taken and the old one is

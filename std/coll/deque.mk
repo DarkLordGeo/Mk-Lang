@@ -2,18 +2,15 @@
 // both ends, which List gives only at the back.
 //
 // What: Deque (in an arena) and HeapDeque (linear, on an allocator), each
-// with Push, Pop, PushFront, PopFront, Len and Get, and the capacity calls
-// WithCapacity, Cap, Reserve and ShrinkToFit; HeapDeque adds Free,
+// with Push, Pop, PushFront, PopFront, Len and Get; HeapDeque adds Free,
 // FreeEmpty and FreeEach.
 //
 // How: a ring buffer of power-of-two capacity (Rust's VecDeque; Knuth TAOCP
-// 2.2.2); value i sits at slot (head + i) & (cap - 1). A push or pop is
+// 2.2.2); value i sits at slot (head + i) & (cap - 1). Every operation is
 // O(1); a push that finds the ring full doubles it first, moving the shorter
-// wrapped run when the buffer grows in place, and Reserve grows to a larger
-// power of two the same way. ShrinkToFit first moves the values to the
-// start of the buffer (a rotation, for a wrapped ring), in O(n). HeapDeque
-// records its allocator, as HeapList. Push and Pop work at the back, as on
-// List; PushFront and PopFront at the front.
+// wrapped run when the buffer grows in place. HeapDeque records its allocator,
+// as HeapList. Push and Pop work at the back, as on List; PushFront and
+// PopFront at the front.
 
 import std.core
 import std.raw
@@ -83,15 +80,7 @@ RingGrow[T](r: mut Ring[T], a: &Alloc, free: bool): bool {
     if old > MaxBytes / 2 {
         return false
     }
-    return RingGrowTo(r, a, free, if old > 0 { old * 2 } else { 4 })
-}
-
-// RingGrowTo moves the ring to capacity c, a power of two above cap and so
-// at least twice it, as RingGrow describes: in place, the tail run lands at
-// or above the old top and the head run at or above it too, so neither move
-// overlaps its source. T is not zero-size.
-RingGrowTo[T](r: mut Ring[T], a: &Alloc, free: bool, c: int): bool {
-    old := r.cap
+    c := if old > 0 { old * 2 } else { 4 }
     if old > 0 && ResizeSlots(a, r.ptr, old, c) {
         tail := r.head + r.n - old
         if tail > 0 {
@@ -120,128 +109,6 @@ RingGrowTo[T](r: mut Ring[T], a: &Alloc, free: bool, c: int): bool {
     r.head = 0
     r.cap = c
     return true
-}
-
-// RingFitCap is the smallest power of two at or above n, for n >= 1; -1
-// when an int holds none.
-RingFitCap(n: int): int {
-    var c := 1
-    for c < n {
-        if c > MaxBytes / 2 {
-            return -1
-        }
-        c *= 2
-    }
-    return c
-}
-
-// RingReserve makes room for n more values: nothing when cap - len already
-// holds them, else RingGrowTo the smallest power of two that holds len + n
-// (a zero-size T takes ZeroSizeCap). False when a is out of memory or no
-// capacity holds that many; nothing changed then.
-RingReserve[T](r: mut Ring[T], a: &Alloc, free: bool, n: int): bool {
-    if n <= r.cap - r.n {
-        return true
-    }
-    if n > MaxBytes - r.n {
-        return false
-    }
-    need := r.n + n
-    if SizeOf[T]() == 0 {
-        if need > ZeroSizeCap {
-            return false
-        }
-        r.cap = ZeroSizeCap
-        return true
-    }
-    c := RingFitCap(need)
-    if c < 0 {
-        return false
-    }
-    return RingGrowTo(r, a, free, c)
-}
-
-// RingShrinks is whether RingShrink changes the buffer: a T with a size,
-// and a fitted capacity (0 when empty) below cap.
-RingShrinks[T](r: &Ring[T]): bool {
-    if SizeOf[T]() == 0 || r.cap == 0 {
-        return false
-    }
-    return r.n == 0 || RingFitCap(r.n) < r.cap
-}
-
-// RingReverse reverses the n values from slot i, all initialized.
-RingReverse[T](p: *T, i: int, n: int) {
-    var lo := i
-    var hi := i + n - 1
-    for lo < hi {
-        x := SlotRead(p, lo)
-        SlotWrite(p, lo, SlotRead(p, hi))
-        SlotWrite(p, hi, x)
-        lo += 1
-        hi -= 1
-    }
-}
-
-// RingLinearize moves the values to slots 0..n in order, in place, and
-// sets head to 0. A wrapped ring first moves its head run down to just
-// above the tail run, so slots 0..n hold the tail run then the head run,
-// and then rotates them with three reversals (Bentley, Programming Pearls
-// 2.3). O(n); allocates nothing.
-RingLinearize[T](r: mut Ring[T]) {
-    if r.head + r.n <= r.cap {
-        SlotShift(r.ptr, 0, r.head, r.n)
-    } else {
-        top := r.cap - r.head
-        tail := r.n - top
-        SlotShift(r.ptr, tail, r.head, top)
-        RingReverse(r.ptr, 0, tail)
-        RingReverse(r.ptr, tail, top)
-        RingReverse(r.ptr, 0, r.n)
-    }
-    r.head = 0
-}
-
-// RingShrink brings the ring to the smallest power of two that holds its
-// values, or to no buffer when it is empty, when RingShrinks: the values
-// move to slots 0..n, then the buffer shrinks in place when a can resize
-// it; else, when free is set (a heap deque), the values move to a new
-// buffer and the old one is freed. An arena deque (free unset) shrinks in
-// place only, since a new buffer would leave the old one in the arena
-// anyway. When a cannot help the ring keeps its buffer, with its values at
-// slots 0..n.
-RingShrink[T](r: mut Ring[T], a: &Alloc, free: bool) {
-    if !RingShrinks(&*r) {
-        return
-    }
-    if r.n == 0 {
-        if free {
-            FreeSlots(a, r.ptr, r.cap)
-        } else if !ResizeSlots(a, r.ptr, r.cap, 0) {
-            return
-        }
-        r.ptr = Dangling[T]()
-        r.head = 0
-        r.cap = 0
-        return
-    }
-    c := RingFitCap(r.n)
-    RingLinearize(r)
-    if ResizeSlots(a, r.ptr, r.cap, c) {
-        r.cap = c
-        return
-    }
-    if !free {
-        return
-    }
-    p := AllocSlots[T](a, c)
-    if raw.IsNull(p) {
-        return
-    }
-    SlotCopy(p, 0, r.ptr, 0, r.n)
-    FreeSlots(a, r.ptr, r.cap)
-    r.ptr = p
-    r.cap = c
 }
 
 // RingPush and RingPushFront store x; the ring has room (n < cap).
@@ -423,53 +290,6 @@ export Deque[T].Clear(mut self) {
     self.r.n = 0
 }
 
-/// An empty Deque in a with room for n values, so n pushes at either end
-/// take no growth: its capacity is the smallest power of two at or above n
-/// (0 for n = 0). Panics (code 2) when n < 0. OutOfMemory when the arena
-/// cannot give the buffer. O(1); allocates the buffer from a when n > 0.
-export Deque[T].WithCapacity(a: &Arena, n: int): OutOfMemory!Deque[T] {
-    if n < 0 {
-        raw.Fail(2, "Deque.WithCapacity: negative count")
-    }
-    var d := Deque[T].New(a)
-    if !RingReserve(mut d.r, d.alloc, false, n) {
-        fail OutOfMemory
-    }
-    return d
-}
-
-/// The number of values the ring holds before a push must grow it, a power
-/// of two or 0. O(1).
-export Deque[T].Cap(&self): int {
-    return self.r.cap
-}
-
-/// Makes room for n more values, so the next n pushes at either end take no
-/// growth: afterwards Cap() >= Len() + n. When the room is missing the ring
-/// grows to the smallest power of two that holds Len() + n, in place when
-/// its buffer is the arena's last block, else into a new buffer that leaves
-/// the old one to the arena. Panics (code 2) when n < 0. OutOfMemory when
-/// the arena cannot grow the ring, or no int counts that many values, and
-/// then the deque is unchanged. O(1) when the room is there, else a copy of
-/// at most Len() values.
-export Deque[T].Reserve(mut self, n: int): OutOfMemory!void {
-    if n < 0 {
-        raw.Fail(2, "Deque.Reserve: negative count")
-    }
-    if !RingReserve(mut self.r, self.alloc, false, n) {
-        fail OutOfMemory
-    }
-}
-
-/// Gives the spare capacity back to the arena when the buffer is its last
-/// block: the values move to the start of the buffer, in order, and it
-/// shrinks to the smallest power of two that holds them (no buffer when the
-/// deque is empty). Otherwise the arena could not reuse the bytes, and the
-/// deque keeps its capacity. O(Len()); allocates nothing.
-export Deque[T].ShrinkToFit(mut self) {
-    RingShrink(mut self.r, self.alloc, false)
-}
-
 /// An empty HeapDeque on a. O(1); allocates nothing until the first push.
 export HeapDeque[T].New(a: &Alloc): HeapDeque[T] {
     return HeapDeque[T](r: EmptyRing[T](), owner: raw.Of(a), marker: [])
@@ -556,62 +376,6 @@ export HeapDeque[T].Clear(mut self) {
     }
     self.r.head = 0
     self.r.n = 0
-}
-
-/// An empty HeapDeque on a with room for n values, as Deque.WithCapacity.
-/// Panics (code 2) when n < 0. OutOfMemory when a cannot give the buffer,
-/// and then nothing is allocated. O(1); allocates the buffer from a when
-/// n > 0.
-export HeapDeque[T].WithCapacity(a: &Alloc, n: int): OutOfMemory!HeapDeque[T] {
-    if n < 0 {
-        raw.Fail(2, "HeapDeque.WithCapacity: negative count")
-    }
-    var r := EmptyRing[T]()
-    if !RingReserve(mut r, a, true, n) {
-        fail OutOfMemory
-    }
-    return HeapDeque[T](r: r, owner: raw.Of(a), marker: [])
-}
-
-/// The number of values the ring holds before a push must grow it, a power
-/// of two or 0. O(1).
-export HeapDeque[T].Cap(&self): int {
-    return self.r.cap
-}
-
-/// Makes room for n more values, as Deque.Reserve: afterwards Cap() >=
-/// Len() + n. A Reserve that grows checks that a is the allocator given to
-/// New (code 12 otherwise), grows in place when a can, else moves the
-/// values to a new buffer and frees the old one; one that has the room does
-/// not look at a. Panics (code 2) when n < 0. OutOfMemory when a cannot
-/// grow the ring, or no int counts that many values, and then the deque is
-/// unchanged. O(1) when the room is there, else a copy of at most Len()
-/// values.
-export HeapDeque[T].Reserve(mut self, a: &Alloc, n: int): OutOfMemory!void {
-    if n < 0 {
-        raw.Fail(2, "HeapDeque.Reserve: negative count")
-    }
-    if n <= self.r.cap - self.r.n {
-        return
-    }
-    OwnerCheck(a, self.owner, "HeapDeque.Reserve")
-    if !RingReserve(mut self.r, a, true, n) {
-        fail OutOfMemory
-    }
-}
-
-/// Shrinks the ring to the smallest power of two that holds the values, in
-/// order: in place when a can, else into a new buffer, freeing the old one;
-/// an empty deque frees its buffer. When a cannot give the new buffer the
-/// deque keeps its own. A deque that already fits does not look at a;
-/// otherwise a must be the allocator given to New (code 12 otherwise).
-/// O(Len()).
-export HeapDeque[T].ShrinkToFit(mut self, a: &Alloc) {
-    if !RingShrinks(&self.r) {
-        return
-    }
-    OwnerCheck(a, self.owner, "HeapDeque.ShrinkToFit")
-    RingShrink(mut self.r, a, true)
 }
 
 /// Frees every element with its Free, front to back, then gives the

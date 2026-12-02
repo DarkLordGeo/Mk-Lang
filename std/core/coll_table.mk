@@ -5,9 +5,7 @@
 // What: Table[K, V] and Slot, the probe and mask helpers (EmptyMask,
 // FreeMask, MatchMask, H1, H2), hashing (HashOf, TableHash), and the
 // operations TableFind, TableLookup, TablePlace, TableReserve, TableClaim,
-// TableErase, TableResize, TableRehashInPlace and TableNext; and the
-// capacity operations TableReserveFor, TableClear and TableShrink, with
-// TableLoad, TableCapFor, TableReserveGrows and TableFitCap.
+// TableErase, TableResize, TableRehashInPlace and TableNext.
 //
 // How: a Swiss table. ctrl has cap + 16 bytes: 0xFF empty, 0x80 deleted,
 // 0x00..0x7F full holding h2, the hash's top 7 bits; the first 16 are repeated
@@ -688,112 +686,6 @@ TableNext[K, V](t: &Table[K, V], i: int): int {
         j = j +% 1
     }
     return -1
-}
-
-// TableLoad is the number of full slots a table of capacity cap holds
-// before an insert must rehash or grow: cap·7/8, written so it cannot
-// overflow (cap is 0 or a power of two from 8).
-TableLoad(cap: int): int {
-    return cap - cap / 8
-}
-
-// TableCapFor is the smallest capacity, a power of two from 8, whose load
-// holds need entries; -1 when no capacity an int can hold does.
-TableCapFor(need: int): int {
-    var c := 8
-    for TableLoad(c) < need {
-        if c > GrowLimit / 2 {
-            return -1
-        }
-        c *= 2
-    }
-    return c
-}
-
-// TableReserveGrows is whether TableReserveFor(t, n) allocates: when growth
-// is short of n and the entries and n more do not fit the current load, so
-// a rehash in place cannot make the room. A count that overflows grows (and
-// then fails).
-TableReserveGrows[K, V](t: &Table[K, V], n: int): bool {
-    if n <= t.growth {
-        return false
-    }
-    return t.cap == 0 || n > TableLoad(t.cap) - t.used
-}
-
-// TableReserveFor makes growth at least n, so the next n inserts of absent
-// keys claim slots with no rehash and no allocation: nothing when growth
-// already is; a rehash in place, which turns deleted slots back into
-// growth, when the entries and n more fit the current load; else a
-// TableResize to TableCapFor(used + n). False when a is out of memory or
-// no capacity holds that many, and then the table is unchanged. free is as
-// in TableResize.
-TableReserveFor[K: Hash + Eq, V](t: mut Table[K, V], a: &Alloc, free: bool, n: int): bool {
-    if n <= t.growth {
-        return true
-    }
-    if !TableReserveGrows(&*t, n) {
-        TableRehashInPlace(t)
-        return true
-    }
-    if n > GrowLimit - t.used {
-        return false
-    }
-    c := TableCapFor(t.used + n)
-    if c < 0 {
-        return false
-    }
-    return TableResize(t, a, free, c)
-}
-
-// TableClear marks every slot empty, keeping the arrays: used 0 and the
-// whole load as growth. The keys and values are the caller's, moved out or
-// given up before. O(capacity).
-TableClear[K, V](t: mut Table[K, V]) {
-    for i in 0..t.cap {
-        CtrlPut(t.ctrl, t.cap, i, CtrlEmpty)
-    }
-    t.used = 0
-    t.growth = TableLoad(t.cap)
-}
-
-// TableFitCap is the capacity TableShrink gives t: 0 when it is empty, else
-// TableCapFor(used), which is at most cap.
-TableFitCap[K, V](t: &Table[K, V]): int {
-    if t.used == 0 {
-        return 0
-    }
-    return TableCapFor(t.used)
-}
-
-// TableShrink brings t to TableFitCap: an empty table drops its arrays
-// (freed to a when free is set, else abandoned to the arena) and keeps its
-// hash function; a smaller fitted capacity moves every key to new arrays
-// (TableResize; false when a is out of memory, and then the table is
-// unchanged); at the fitted capacity, deleted slots are turned back into
-// growth by a rehash in place. It allocates exactly when TableFitCap is
-// below cap and above 0.
-TableShrink[K: Hash + Eq, V](t: mut Table[K, V], a: &Alloc, free: bool): bool {
-    c := TableFitCap(&*t)
-    if c == 0 {
-        if t.cap > 0 {
-            if free {
-                TableFreeArrays(&*t, a)
-            }
-            t.ctrl = raw.Null[u8]()
-            t.slots = raw.Null[Slot[K, V]]()
-            t.cap = 0
-            t.growth = 0
-        }
-        return true
-    }
-    if c < t.cap {
-        return TableResize(t, a, free, c)
-    }
-    if t.growth < TableLoad(t.cap) - t.used {
-        TableRehashInPlace(t)
-    }
-    return true
 }
 
 // TableFreeArrays returns a heap table's arrays to a; its keys and values

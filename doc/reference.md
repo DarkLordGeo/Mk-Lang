@@ -12070,10 +12070,6 @@ List[T].Extend(mut self, xs: []T): OutOfMemory!void *xs into self
 List[T].Insert(mut self, i: int, x: T into self): OutOfMemory!void
 List[T].Remove(mut self, i: int): T
 List[T].Done(self): mut []T
-List[T].WithCapacity(a: &Arena, n: int): OutOfMemory!List[T]
-List[T].Cap(&self): int
-List[T].Reserve(mut self, n: int): OutOfMemory!void
-List[T].ShrinkToFit(mut self)
 
 Map[K, V].New(a: &Arena): Map[K, V]
 Map[K, V].NewKeyed(a: &Arena, key: HashKey): Map[K, V]
@@ -12087,11 +12083,6 @@ Map[K, V].Remove(mut self, k: &K): ?V
 Map[K, V].Len(&self): int
 Map[K, V].Iter(&self): MapIter[K, V]
 Map[K, V].IterMut(mut self): MapIterMut[K, V] from self
-Map[K, V].WithCapacity(a: &Arena, n: int): OutOfMemory!Map[K, V]
-Map[K, V].Cap(&self): int
-Map[K, V].Reserve(mut self, n: int): OutOfMemory!void
-Map[K, V].ShrinkToFit(mut self)
-Map[K, V].Clear(mut self)
 MapIter[K, V].Next(mut self): ?(key: &K, value: &V) from self.map
 MapIterMut[K, V].Next(mut self): ?(key: &K, value: mut V) from self.map
 
@@ -12100,11 +12091,6 @@ Set[T].NewKeyed(a: &Arena, key: HashKey): Set[T]
 Set[T].Add(mut self, x: T into self): OutOfMemory!bool
 Set[T].Has(&self, x: &T): bool
 Set[T].Remove(mut self, x: &T): bool
-Set[T].WithCapacity(a: &Arena, n: int): OutOfMemory!Set[T]
-Set[T].Cap(&self): int
-Set[T].Reserve(mut self, n: int): OutOfMemory!void
-Set[T].ShrinkToFit(mut self)
-Set[T].Clear(mut self)
 
 Text.New(a: &Arena): Text
 Text.Push(mut self, s: str): OutOfMemory!void
@@ -12125,10 +12111,6 @@ HeapList[T].Remove(mut self, i: int): T
 HeapList[T].Insert(mut self, a: &Alloc, i: int, x: T into self): OutOfMemory!void
 HeapList[T].Extend(mut self, a: &Alloc, xs: []T): OutOfMemory!void *xs into self
 HeapList[T].Clear(mut self)
-HeapList[T].WithCapacity(a: &Alloc, n: int): OutOfMemory!HeapList[T]
-HeapList[T].Cap(&self): int
-HeapList[T].Reserve(mut self, a: &Alloc, n: int): OutOfMemory!void
-HeapList[T].ShrinkToFit(mut self, a: &Alloc)
 HeapList[T].Free(self, a: &Alloc)
 HeapList[T].FreeEmpty(self, a: &Alloc)
 HeapList[T].FreeEach(self, a: &Alloc, const release: fn(T))
@@ -12143,11 +12125,6 @@ HeapMap[K, V].Remove(mut self, k: &K): ?V
 HeapMap[K, V].Len(&self): int
 HeapMap[K, V].Iter(&self): MapIter[K, V]
 HeapMap[K, V].IterMut(mut self): MapIterMut[K, V] from self
-HeapMap[K, V].WithCapacity(a: &Alloc, n: int): OutOfMemory!HeapMap[K, V]
-HeapMap[K, V].Cap(&self): int
-HeapMap[K, V].Reserve(mut self, a: &Alloc, n: int): OutOfMemory!void
-HeapMap[K, V].ShrinkToFit(mut self, a: &Alloc)
-HeapMap[K, V].Clear(mut self)
 HeapMap[K, V].Free(self, a: &Alloc)
 HeapMap[K, V].FreeEmpty(self, a: &Alloc)
 HeapMap[K, V].FreeEach(self, a: &Alloc, const release: fn(K, V))
@@ -12162,11 +12139,6 @@ TextMap[V].Remove(mut self, a: &Alloc, k: str): ?V
 TextMap[V].Len(&self): int
 TextMap[V].Iter(&self): TextMapIter[V]
 TextMap[V].IterMut(mut self): TextMapIterMut[V] from self
-TextMap[V].WithCapacity(a: &Alloc, n: int): OutOfMemory!TextMap[V]
-TextMap[V].Cap(&self): int
-TextMap[V].Reserve(mut self, a: &Alloc, n: int): OutOfMemory!void
-TextMap[V].ShrinkToFit(mut self, a: &Alloc)
-TextMap[V].Clear(mut self, a: &Alloc)
 TextMapIter[V].Next(mut self): ?(key: str, value: &V) from self.map
 TextMapIterMut[V].Next(mut self): ?(key: str, value: mut V) from self.map
 TextMap[V].Free(self, a: &Alloc)
@@ -13244,10 +13216,6 @@ Deque[T].Iter(&self): DequeIter[T] from self
 Deque[T].IterMut(mut self): DequeIterMut[T] from self
 Deque[T].AsSlices(&self): (front: []T, back: []T) from self
 Deque[T].Clear(mut self)
-Deque[T].WithCapacity(a: &Arena, n: int): OutOfMemory!Deque[T]
-Deque[T].Cap(&self): int
-Deque[T].Reserve(mut self, n: int): OutOfMemory!void
-Deque[T].ShrinkToFit(mut self)
 HeapDeque[T].New(a: &Alloc): HeapDeque[T]
 HeapDeque[T].Push(mut self, a: &Alloc, x: T into self): OutOfMemory!void
 HeapDeque[T].PushFront(mut self, a: &Alloc, x: T into self): OutOfMemory!void
@@ -13260,10 +13228,6 @@ HeapDeque[T].Iter(&self): DequeIter[T] from self
 HeapDeque[T].IterMut(mut self): DequeIterMut[T] from self
 HeapDeque[T].AsSlices(&self): (front: []T, back: []T) from self
 HeapDeque[T].Clear(mut self)
-HeapDeque[T].WithCapacity(a: &Alloc, n: int): OutOfMemory!HeapDeque[T]
-HeapDeque[T].Cap(&self): int
-HeapDeque[T].Reserve(mut self, a: &Alloc, n: int): OutOfMemory!void
-HeapDeque[T].ShrinkToFit(mut self, a: &Alloc)
 HeapDeque[T].Free(self, a: &Alloc)
 HeapDeque[T].FreeEmpty(self, a: &Alloc)
 HeapDeque[T].FreeEach(self, a: &Alloc, const release: fn(T))
