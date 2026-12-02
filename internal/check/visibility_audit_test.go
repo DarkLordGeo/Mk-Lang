@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/fstest"
 )
 
 type exportSelector struct {
@@ -230,6 +231,78 @@ func lookup() {
 			}
 			if got := strings.Join(exportSelectorProblems(t, os.DirFS(root), inventory), "\n"); got != tc.want {
 				t.Errorf("selector problems:\n%s\nwant:\n%s", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestVisibility_ExportedSelectorUses(t *testing.T) {
+	const path = "check/errfmt.go"
+	const function = "(*Module).keepErrorFormat"
+	const assignment = "sig.Item, sig.Name, sig.Span, sig.Exported = meth.ID, meth.Name, meth.Span, meth.Exported"
+	inventory := []exportClassification{
+		{exportSelector{path, function, "sig.Exported"}, "public-API", "Writes the export bit onto the synthesized signature."},
+		{exportSelector{path, function, "meth.Exported"}, "public-API", "Supplies the synthesized method's export bit to its signature."},
+	}
+	cases := []struct {
+		name, body               string
+		line                     int
+		selector, oldUse, newUse string
+	}{
+		{name: "classified", body: assignment},
+		{
+			name: "write becomes guard read",
+			body: "sig.Item, sig.Name, sig.Span = meth.ID, meth.Name, meth.Span\n\tif sig.Exported { _ = meth.Exported }",
+			line: 5, selector: "sig.Exported", oldUse: "write", newUse: "read",
+		},
+		{
+			name: "read becomes write",
+			body: "sig.Exported = true\n\tmeth.Exported = true",
+			line: 5, selector: "meth.Exported", oldUse: "read", newUse: "write",
+		},
+		{name: "parenthesized write", body: "((sig.Exported)) = meth.Exported"},
+		{
+			name: "index within assignment target is read",
+			body: "flags[(sig.Exported)] = meth.Exported",
+			line: 4, selector: "sig.Exported", oldUse: "write", newUse: "read",
+		},
+		{
+			name: "receiver within assignment target is read",
+			body: "sig.Exported.Flag = meth.Exported",
+			line: 4, selector: "sig.Exported", oldUse: "write", newUse: "read",
+		},
+		{
+			name: "compound assignment adds a read",
+			body: "(sig.Exported) += meth.Exported",
+			line: 4, selector: "sig.Exported", oldUse: "write", newUse: "read/write",
+		},
+		{
+			name: "increment adds a read",
+			body: "sig.Exported++\n\t_ = meth.Exported",
+			line: 4, selector: "sig.Exported", oldUse: "write", newUse: "read/write",
+		},
+		{name: "range key write", body: "for (sig.Exported) = range flags { _ = meth.Exported }"},
+		{name: "range value write", body: "for _, sig.Exported = range flags { _ = meth.Exported }"},
+		{
+			name: "range expression is read",
+			body: "for range sig.Exported { _ = meth.Exported }",
+			line: 4, selector: "sig.Exported", oldUse: "write", newUse: "read",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			root := fstest.MapFS{
+				path:      {Data: []byte("package check\n\nfunc (*Module) keepErrorFormat() {\n\t" + tc.body + "\n}\n")},
+				"resolve": {Mode: fs.ModeDir},
+			}
+			var want string
+			if tc.selector != "" {
+				want = fmt.Sprintf("%s:%d: %s: unclassified selector %s (%s). Route access through canSee/canSeeField or classify it.\n"+
+					"%s: %s: stale classification for %s (%s, 1 unused)",
+					path, tc.line, function, tc.selector, tc.newUse, path, function, tc.selector, tc.oldUse)
+			}
+			if got := strings.Join(exportSelectorProblems(t, root, inventory), "\n"); got != want {
+				t.Errorf("selector problems:\n%s\nwant:\n%s", got, want)
 			}
 		})
 	}
