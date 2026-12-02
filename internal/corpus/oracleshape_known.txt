@@ -3,9 +3,10 @@
 # and side. how is build (the side's build fails with what in its report),
 # eval (the evaluator's half fails with what in its error) or value (the
 # four-way comparison presents as what). The quick and long sets leave a
-# listed form out on that target, and TestOracleShape_Known runs the form
-# alone and fails once it no longer fails that way: remove the entry with
-# the fix.
+# form listed on a compiled side out on every target; a form listed for the
+# evaluator alone they write in programs of its own, compared on the
+# compiled sides alone. TestOracleShape_Known runs the form alone and fails
+# once it no longer fails that way: remove the entry with the fix.
 x86_64-windows enum/cast-back-neg eval eval panic
 x86_64-windows enum/match-variant-neg native value native differs; eval = dev = release
 x86_64-windows enum/match-variant64 dev build zext i64

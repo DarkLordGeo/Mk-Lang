@@ -5,11 +5,12 @@
 // What: TestOracleShape_Forms, TestOracleShape_FormPrograms,
 // TestOracleShape_KnownListParse, TestOracleShape_Planted,
 // TestOracleShape_PnoneRelease and TestOracleShape_Known, with
-// shapeFormChecks, the test's own description of every form.
+// shapeFormChecks, the test's own description of every form, and
+// oracleShapeQuick, the quick set's shape batches.
 //
 // How: the form descriptions are regular expressions over the program text
-// written here, apart from the generator. The planted test plants one
-// shape program of each kind on a compiled side in turn and expects that
+// written here, apart from the generator. The planted test plants each
+// program of a set's batches on a compiled side in turn and expects that
 // side alone out of line on every seed. The known-defect test runs each
 // listed form's program alone on the four sides and fails for a listed
 // failure that no longer happens and for any failure the list does not
@@ -70,7 +71,6 @@ var shapeFormChecks = map[string][]string{
 	"vecret/pad16":           {`struct P16 \{\n    a: i64\n    b: u8\n\}`, `pp := P16Of\(k\)`},
 	"vecret/pad16-fallible":  {`P16Try\(k: i64\): VrOdd!P16`, `pt := P16Try\(k\) else`},
 	"vecret/mixed16":         {`struct M16 \{\n    x: f64\n    n: i32\n\}`, `mm := M16Of\(k\)`},
-	"vecret/simd2":           {`VecOf\(k: i64\): simd\.Vec\[f32, 2\]`, `vs := VecOf\(k\)`, `import std\.simd`},
 	"vecret/table":           {`const VrT: \[2\]fn\(i64\): V2 = \[V2Of, V2Alt\]`, `vr := VrT\[`},
 	"order/struct":           {`od := Od\(a: OdNext\(mut st, \d+\), b: OdNext\(mut st, \d+\), c: OdNext\(mut st, \d+\)\)`},
 	"order/record":           {`rc := \(x: OdNext\(mut st, \d+\), y: OdNext\(mut st, \d+\)\)`},
@@ -85,6 +85,8 @@ var shapeFormChecks = map[string][]string{
 	"guard/negative":         {`-1 if q % 2 == 0 \{`, `\.\.0 if gn % 3 == 0 \{`, `\n            0 \{\n`},
 	"guard/u8":               {`255 if q > 0 \{`, `128\.\. if gb % 2 == 1 \{`, `\.\.128 \{`},
 	"guard/tuple":            {`match gx, gb \{`, `\d+, 255 if gc > 0`},
+	"vecsimd/f32x2":          {`VecOf\(k: i64\): simd\.Vec\[f32, 2\]`, `vs := VecOf\(k\)`, `import std\.simd`},
+	"vecsimd/f32x2-fallible": {`VecTry\(k: i64\): VsOdd!simd\.Vec\[f32, 2\]`, `vt := VecTry\(k\) else \{ simd\.Vec\[f32, 2\]\.Splat\(-2\.25\) \}`},
 }
 
 // shapeHolds reports whether text holds form, by shapeFormChecks; why
@@ -193,6 +195,13 @@ func TestOracleShape_FormPrograms(t *testing.T) {
 			accept("form-"+strings.ReplaceAll(f, "/", "-"), p)
 		}
 	}
+	// The quick set's programs, those of the forms the list names for the
+	// evaluator alone among them.
+	for bi, b := range oracleShapeQuick(t) {
+		for i, p := range b.Programs {
+			accept(fmt.Sprintf("quick-%d-%d-%s", bi, i, p.Kind), p)
+		}
+	}
 	if _, err := GenerateOracleShapeForm("swap/none", 1); err == nil {
 		t.Error("GenerateOracleShapeForm accepted a form no kind lists")
 	}
@@ -208,17 +217,31 @@ func TestOracleShape_KnownListParse(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, k := range l.Entries {
-		if !l.Without()(k.Form) {
-			t.Errorf("%s: the sets do not leave %s out", k, k.Form)
+		// Listed, and either left out (on a compiled side, this entry's
+		// at least) or compared on the compiled sides alone.
+		if !l.Listed(k.Form) || k.Side != SideEval && !l.Left(k.Form) || l.Left(k.Form) == l.EvalOnly(k.Form) {
+			t.Errorf("%s: listed %v, left out %v, for the evaluator alone %v", k, l.Listed(k.Form), l.Left(k.Form), l.EvalOnly(k.Form))
 		}
 	}
-	good := "x86_64-windows enum/cast-back-neg eval eval panic: cast\nx86_64-windows enum/match-variant64 dev build zext\nx86_64-windows enum/match-variant64 release build zext\n"
+	good := "x86_64-windows enum/cast-back-neg eval eval panic: cast\nx86_64-windows enum/match-variant64 dev build zext\nx86_64-windows enum/match-variant64 release build zext\n" +
+		"x86_64-windows enum/widen eval value eval differs; dev = release = native\nx86_64-windows enum/widen native value native differs; eval = dev = release\n"
 	g, err := ParseOracleShapeKnown(good)
-	if err != nil || len(g.Entries) != 3 || g.Entries[1].Side != SideDev || g.Entries[0].What != "panic: cast" {
+	if err != nil || len(g.Entries) != 5 || g.Entries[1].Side != SideDev || g.Entries[0].What != "panic: cast" {
 		t.Fatalf("good list: %+v %v", g, err)
 	}
-	if !g.Without()("enum/match-variant64") || g.Without()("enum/match-tag") {
-		t.Error("Without names the wrong forms")
+	for _, c := range []struct {
+		form                   string
+		listed, left, evalOnly bool
+	}{
+		{"enum/cast-back-neg", true, false, true}, // the evaluator alone
+		{"enum/match-variant64", true, true, false},
+		{"enum/widen", true, true, false}, // the evaluator and a compiled side
+		{"enum/match-tag", false, false, false},
+	} {
+		if g.Listed(c.form) != c.listed || g.Left(c.form) != c.left || g.EvalOnly(c.form) != c.evalOnly {
+			t.Errorf("%s: listed %v, left out %v, for the evaluator alone %v; want %v %v %v",
+				c.form, g.Listed(c.form), g.Left(c.form), g.EvalOnly(c.form), c.listed, c.left, c.evalOnly)
+		}
 	}
 	for _, bad := range []string{
 		"x86_64-windows enum/none eval eval x",                                                      // no such form
@@ -240,19 +263,15 @@ func TestOracleShape_KnownListParse(t *testing.T) {
 // ("OrShapeQ").
 const shapeQuickBase uint64 = 0x4f72536861706551
 
-// oracleShapeQuick is the quick set's shape programs: two of every kind,
-// the listed forms left out.
-func oracleShapeQuick(t testing.TB) []SoundProgram {
+// oracleShapeQuick is the quick set's shape programs in their batches: two
+// of every kind, composed by the known list (OracleShapeSet).
+func oracleShapeQuick(t testing.TB) []OracleShapeBatch {
 	t.Helper()
 	known, err := LoadOracleShapeKnown()
 	if err != nil {
 		t.Fatal(err)
 	}
-	var out []SoundProgram
-	for _, p := range OracleShapeSet(shapeQuickBase, 2, known.Without()) {
-		out = append(out, p.SoundProgram)
-	}
-	return out
+	return OracleShapeBatches(OracleShapeSet(shapeQuickBase, 2, known))
 }
 
 // TestOracleShape_Planted: a set of one program of every kind, the listed
@@ -272,7 +291,7 @@ func TestOracleShape_Planted(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	batches := shapeTestBatches(shapeTestSet(0x504c414e54, 1, known))
+	batches := OracleShapeBatches(OracleShapeSet(0x504c414e54, 1, known))
 	targets := []string{driver.HostTarget().Name}
 	if linuxRun() && targets[0] != "x86_64-linux" {
 		targets = append(targets, "x86_64-linux")
@@ -283,7 +302,8 @@ func TestOracleShape_Planted(t *testing.T) {
 				needWSLRun(t, target, true)
 			}
 			compiledOnly := 0
-			for bi, set := range batches {
+			for bi, batch := range batches {
+				set := batch.Programs
 				var progs []SoundProgram
 				var seeds [][]uint64
 				plants := map[OracleSide][]SoundProgram{}
@@ -302,18 +322,18 @@ func TestOracleShape_Planted(t *testing.T) {
 					}
 					planted[i] = sides[i%len(sides)]
 					plants[planted[i]][i].Text = strings.Replace(p.Text, p.Plant[0], p.Plant[1], 1)
-					if shapeTestEvalOut(p) {
+					if p.EvalOut {
 						compiledOnly++
 					}
 				}
-				or := shapeTestRun(t, check, fmt.Sprintf("shapeplant%d", bi), set, seeds, plants, target)
+				or := runOracleShapeBatch(t, check, fmt.Sprintf("shapeplant%d", bi), batch, seeds, plants, target)
 				got := map[int]int{}
 				for _, d := range or.diffs {
 					side := planted[d.Program]
 					owner := map[OracleSide]string{SideDev: "codegen", SideRelease: "codegen", SideNative: "native"}[side]
 					var in []string
 					for _, s := range OracleSides {
-						if s != side && (s != SideEval || !shapeTestEvalOut(set[d.Program])) {
+						if s != side && (s != SideEval || !set[d.Program].EvalOut) {
 							in = append(in, s.String())
 						}
 					}

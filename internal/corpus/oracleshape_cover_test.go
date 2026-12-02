@@ -5,14 +5,15 @@
 // compares nothing the other sides do not.
 //
 // What: TestOracleShape_NativeKinds, TestOracleShape_NativeBatches and
-// TestOracleShape_SetForms, with shapeNativePacks.
+// TestOracleShape_SetForms, with shapeNativePacks and shapeNativeTargets.
 //
-// How: the native tests build batches on the native side alone and read
-// every pack's decision (TestHooks.OnPack), keyed by the program module of
-// the pack's first function; a pack of several modules reports only its
-// first, so a batch internal/native emits whole must report no fallback
-// at all. The set test reads the programs of the quick and long sets
-// against oracleshape_known.txt.
+// How: the native tests build batches on the native side alone, for the
+// host and for x86_64-linux, and read every pack's decision
+// (TestHooks.OnPack), keyed by the program module of the pack's first
+// function; a pack of several modules reports only its first, so a batch
+// internal/native emits whole must report no fallback at all. The set test
+// reads the programs of the quick and long sets against
+// oracleshape_known.txt.
 
 package corpus
 
@@ -68,21 +69,41 @@ func shapeNativePacks(t *testing.T, label string, progs []OracleShapeProgram, ta
 
 // shapeNativeEmitted reports whether internal/native emits every program of
 // kind (a kind with no fallback reason).
-func shapeNativeEmitted(kind OracleShapeKind) bool { return shapeTestKindFallback(kind) == "" }
+func shapeNativeEmitted(kind OracleShapeKind) bool { return kind.NativeFallback() == "" }
 
-// TestOracleShape_NativeKinds: one program of every kind internal/native
-// emits, with every form, and every form's program alone of those kinds,
-// built for the native side on the host target: each program's packs are
-// emitted by internal/native, none falls back.
+// shapeNativeTargets is the targets the native tests build for: the host
+// and x86_64-linux (a build needs no Linux to run it).
+func shapeNativeTargets() []string {
+	targets := []string{driver.HostTarget().Name}
+	if targets[0] != "x86_64-linux" {
+		targets = append(targets, "x86_64-linux")
+	}
+	return targets
+}
+
+// TestOracleShape_NativeKinds: one program of every kind, with every form,
+// and every form's program alone of the kinds internal/native emits, built
+// for the native side on the host target and x86_64-linux: each program of
+// a kind it emits has its packs emitted by internal/native, none falls
+// back; a kind it leaves to LLVM falls back for the reason NativeFallback
+// gives, and for no other.
 func TestOracleShape_NativeKinds(t *testing.T) {
 	t.Parallel()
-	target := driver.HostTarget().Name
+	for _, target := range shapeNativeTargets() {
+		t.Run(target, func(t *testing.T) {
+			t.Parallel()
+			shapeNativeKinds(t, target)
+		})
+	}
+}
+
+func shapeNativeKinds(t *testing.T, target string) {
 	var whole, forms []OracleShapeProgram
 	for _, kind := range OracleShapeKinds {
+		whole = append(whole, GenerateOracleShape(kind, OracleShapeSeed(0x4e4b494e44, kind, 0), nil))
 		if !shapeNativeEmitted(kind) {
 			continue
 		}
-		whole = append(whole, GenerateOracleShape(kind, OracleShapeSeed(0x4e4b494e44, kind, 0), nil))
 		for _, f := range OracleShapeForms(kind) {
 			p, err := GenerateOracleShapeForm(f, OracleShapeSeed(0x4e464f524d, kind, 0))
 			if err != nil {
@@ -91,17 +112,27 @@ func TestOracleShape_NativeKinds(t *testing.T) {
 			forms = append(forms, p)
 		}
 	}
-	// The whole programs are few enough that every module is a pack of its
-	// own: each must lead a pack internal/native emitted.
+	// The whole programs are few enough that the native side's dev build
+	// keeps every module's packs apart from the others': each leads its own.
 	packs := shapeNativePacks(t, "kinds", whole, target)
 	for i, p := range whole {
 		if len(packs[i]) == 0 {
 			t.Errorf("%s (seed %#x): no pack of its module", p.Kind, p.Seed)
 		}
+		why := p.Kind.NativeFallback()
+		fell := false
 		for _, e := range packs[i] {
-			if !e.Native {
+			switch {
+			case why == "" && !e.Native:
 				t.Errorf("%s (seed %#x, forms %v): pack %s (%s) fell back to LLVM: %s", p.Kind, p.Seed, p.Forms, e.Name, e.First, e.FallbackReason)
+			case why != "" && !e.Native && e.FallbackReason != why:
+				t.Errorf("%s (seed %#x): pack %s (%s) fell back to LLVM for %q, not %q", p.Kind, p.Seed, e.Name, e.First, e.FallbackReason, why)
+			case !e.Native:
+				fell = true
 			}
+		}
+		if why != "" && !fell {
+			t.Errorf("%s (seed %#x): no pack fell back to LLVM, yet NativeFallback gives %q: internal/native emits the kind now, so batch it with the rest", p.Kind, p.Seed, why)
 		}
 	}
 	// The form programs may share packs: none may fall back.
@@ -117,58 +148,67 @@ func TestOracleShape_NativeKinds(t *testing.T) {
 
 // TestOracleShape_NativeBatches: the quick set's shape programs, and a set
 // of eight programs of every kind (more modules than the native side's dev
-// build keeps one pack each), split into batches as the oracle runs them:
-// no batch holds both a program internal/native emits and one it leaves to
-// LLVM, a batch of programs it emits reports no fallback pack and at least
-// one native one, and no pack led by such a program falls back.
+// build keeps one pack each), split into batches as the oracle runs them,
+// built for the native side on the host target and x86_64-linux: no batch
+// holds both a program internal/native emits and one it leaves to LLVM, a
+// batch of programs it emits reports no fallback pack and at least one
+// native one, and no pack led by such a program falls back.
 func TestOracleShape_NativeBatches(t *testing.T) {
 	t.Parallel()
 	known, err := LoadOracleShapeKnown()
 	if err != nil {
 		t.Fatal(err)
 	}
-	target := driver.HostTarget().Name
 	for _, c := range []struct {
 		name    string
 		base    uint64
 		perKind int
 	}{{"quick", shapeQuickBase, 2}, {"eight", 0xdeadbeef, 8}} {
-		t.Run(c.name, func(t *testing.T) {
-			t.Parallel()
-			batches := shapeTestBatches(shapeTestSet(c.base, c.perKind, known))
-			for bi, b := range batches {
-				var emitted, left []string
-				for _, p := range b {
-					if shapeNativeEmitted(p.Kind) {
-						emitted = append(emitted, p.Kind.String())
-					} else {
-						left = append(left, p.Kind.String())
+		for _, target := range shapeNativeTargets() {
+			t.Run(c.name+"/"+target, func(t *testing.T) {
+				t.Parallel()
+				batches := OracleShapeBatches(OracleShapeSet(c.base, c.perKind, known))
+				for bi, batch := range batches {
+					b := batch.Programs
+					if len(b) > OracleBatchMax {
+						t.Errorf("batch %d holds %d programs, more than %d", bi, len(b), OracleBatchMax)
 					}
-				}
-				if len(emitted) > 0 && len(left) > 0 {
-					t.Errorf("batch %d holds programs internal/native emits (%d: %s) beside programs it leaves to LLVM (%d: %s): a pack they share falls back whole",
-						bi, len(emitted), strings.Join(slices.Compact(emitted), " "), len(left), strings.Join(slices.Compact(left), " "))
-				}
-				packs := shapeNativePacks(t, fmt.Sprintf("b%d", bi), b, target)
-				native, fallback := 0, map[string]int{}
-				for i, evs := range packs {
-					for _, e := range evs {
-						if e.Native {
-							native++
-							continue
-						}
-						fallback[e.FallbackReason]++
-						if shapeNativeEmitted(b[i].Kind) {
-							t.Errorf("batch %d: pack %s, led by program %d (%s, seed %#x), fell back to LLVM: %s", bi, e.Name, i, b[i].Kind, b[i].Seed, e.FallbackReason)
+					var emitted, left []string
+					for _, p := range b {
+						if shapeNativeEmitted(p.Kind) {
+							emitted = append(emitted, p.Kind.String())
+						} else {
+							left = append(left, p.Kind.String())
 						}
 					}
+					if batch.Native != (len(left) == 0) {
+						t.Errorf("batch %d is Native %v but holds %d programs of kinds internal/native leaves to LLVM", bi, batch.Native, len(left))
+					}
+					if len(emitted) > 0 && len(left) > 0 {
+						t.Errorf("batch %d holds programs internal/native emits (%d: %s) beside programs it leaves to LLVM (%d: %s): a pack they share falls back whole",
+							bi, len(emitted), strings.Join(slices.Compact(emitted), " "), len(left), strings.Join(slices.Compact(left), " "))
+					}
+					packs := shapeNativePacks(t, fmt.Sprintf("b%d", bi), b, target)
+					native, fallback := 0, map[string]int{}
+					for i, evs := range packs {
+						for _, e := range evs {
+							if e.Native {
+								native++
+								continue
+							}
+							fallback[e.FallbackReason]++
+							if shapeNativeEmitted(b[i].Kind) {
+								t.Errorf("batch %d: pack %s, led by program %d (%s, seed %#x), fell back to LLVM: %s", bi, e.Name, i, b[i].Kind, b[i].Seed, e.FallbackReason)
+							}
+						}
+					}
+					if len(left) == 0 && (len(fallback) > 0 || native == 0) {
+						t.Errorf("batch %d of %d programs internal/native emits: %d packs emitted natively, fallbacks %v", bi, len(b), native, fallback)
+					}
+					t.Logf("batch %d: %d programs, %d native packs, fallbacks %v", bi, len(b), native, fallback)
 				}
-				if len(left) == 0 && (len(fallback) > 0 || native == 0) {
-					t.Errorf("batch %d of %d programs internal/native emits: %d packs emitted natively, fallbacks %v", bi, len(b), native, fallback)
-				}
-				t.Logf("batch %d: %d programs, %d native packs, fallbacks %v", bi, len(b), native, fallback)
-			}
-		})
+			})
+		}
 	}
 }
 
@@ -211,7 +251,7 @@ func TestOracleShape_SetForms(t *testing.T) {
 		base    uint64
 		perKind int
 	}{{"quick", shapeQuickBase, 2}, {"long", DefaultSoundBase, OracleBatchMax / len(OracleShapeKinds)}} {
-		set := shapeTestSet(c.base, c.perKind, known)
+		set := OracleShapeSet(c.base, c.perKind, known)
 		withEval, withoutEval := map[string]int{}, map[string]int{}
 		seeds := map[uint64]bool{}
 		for _, p := range set {
@@ -223,7 +263,7 @@ func TestOracleShape_SetForms(t *testing.T) {
 				t.Errorf("%s set: %s program (seed %#x, forms %v): plant %q in %s occurs %d times", c.name, p.Kind, p.Seed, p.Forms, p.Plant, p.PlantForm, strings.Count(p.Text, p.Plant[0]))
 			}
 			for _, f := range p.Forms {
-				if shapeTestEvalOut(p) {
+				if p.EvalOut {
 					withoutEval[f]++
 					if !shapeListedEvalOnly(known, f) && !slices.ContainsFunc(p.Forms, func(g string) bool {
 						return shapeListedEvalOnly(known, g) && slices.Contains(OracleShapeFormNeeds(g), f)
@@ -255,39 +295,4 @@ func TestOracleShape_SetForms(t *testing.T) {
 			}
 		}
 	}
-}
-
-// shapeTestSet is the set of base b with perKind programs of every kind,
-// composed as the oracle's sets compose it.
-func shapeTestSet(b uint64, perKind int, known OracleShapeKnownList) []OracleShapeProgram {
-	return OracleShapeSet(b, perKind, known.Without())
-}
-
-// shapeTestEvalOut reports whether the sets compare p without the
-// evaluator.
-func shapeTestEvalOut(OracleShapeProgram) bool { return false }
-
-// shapeTestBatches is set split into batches as the oracle runs them.
-func shapeTestBatches(set []OracleShapeProgram) [][]OracleShapeProgram {
-	return [][]OracleShapeProgram{set}
-}
-
-// shapeTestRun runs one batch of shape programs four ways as the oracle's
-// sets run it, plants[side] the texts that side builds.
-func shapeTestRun(t testing.TB, check UnitChecker, label string, batch []OracleShapeProgram, seeds [][]uint64, plants map[OracleSide][]SoundProgram, target string) *oracleRun {
-	t.Helper()
-	var progs []SoundProgram
-	for _, p := range batch {
-		progs = append(progs, p.SoundProgram)
-	}
-	return runOracleBatch(t, check, label, progs, seeds, plants, target)
-}
-
-// shapeTestKindFallback is why internal/native leaves kind's programs to
-// LLVM, "" for a kind it emits.
-func shapeTestKindFallback(kind OracleShapeKind) string {
-	if kind == ShapePnone {
-		return "tail call"
-	}
-	return ""
 }
