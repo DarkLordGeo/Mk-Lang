@@ -3,9 +3,10 @@
 // shrink the size; and a type shared by many uses must not be re-walked per
 // use, or a small module hangs the reader.
 //
-// What: array lengths from 8/16/32/64-bit, signed and unsigned, zero,
+// What: array lengths from 8/16/32/64-bit, wider, signed and unsigned, zero,
 // negative, undeclared-type and non-constant ids; a push-constant block and
-// 64 bindings that share one wide type.
+// 64 bindings that share one wide type; decoration lookups in any order, the
+// first of equal decorations winning, and member indices past 2^31.
 //
 // How: builds modules with the Push* helpers of tests_spirv.mk and the
 // SpvLim* helpers of tests_spirv_limits.mk, and asserts the exact Misuse or
@@ -280,4 +281,46 @@ test "spirv decorations: a member index past 2^31 is BadShader" (sys: &System) {
         SpvLimTail(a, mut buf, 2, SpvLimUniform)
         Assert(SpvLimIs(SpvLimCheck(buf.Items()), Misuse.BadShader))
     }
+}
+
+// A storage block over f32[%4] with ArrayStride stride, where %4 is an
+// OpConstant of integer type %3 (width) holding words.
+SpvLenWords(a: &Arena, stride: u32, width: u32, words: []u32): List[u8] {
+    var buf := List[u8].New(a)
+    SpvLimStart(a, mut buf, 200)
+    SpvLimBlockDecs(a, mut buf)
+    PushOp3(a, mut buf, SpvOpDecorate, 10, SpvDecArrayStride, stride)
+    PushOp2(a, mut buf, SpvOpTypeFloat, 2, 32)
+    PushOp3(a, mut buf, SpvOpTypeInt, 3, width, 0)
+    PushOp(a, mut buf, SpvOpConstant, 3 + words.Len())
+    PushWord(a, mut buf, 3)
+    PushWord(a, mut buf, 4)
+    for w in words {
+        PushWord(a, mut buf, w)
+    }
+    PushOp3(a, mut buf, SpvOpTypeArray, 10, 2, 4)
+    SpvLimTail(a, mut buf, 10, SpvLimStorage)
+    return buf
+}
+
+test "spirv array length: an integer type wider than 64 bits is BadShader" (sys: &System) {
+    a := sys.arena
+    w128: [4]u32 = [1, 0, 1, 0]
+    Assert(SpvLimIs(SpvLimCheck(SpvLenWords(a, 4, 128, w128[..]).Items()), Misuse.BadShader))
+    w96: [3]u32 = [1, 0, 1]
+    Assert(SpvLimIs(SpvLimCheck(SpvLenWords(a, 4, 96, w96[..]).Items()), Misuse.BadShader))
+    w1: [1]u32 = [1000]
+    Assert(SpvLimIs(SpvLimCheck(SpvLenWords(a, 4, 0, w1[..]).Items()), Misuse.BadShader))
+    Assert(SpvLimIs(SpvLimCheck(SpvLenWords(a, 4, 12, w1[..]).Items()), Misuse.BadShader))
+    Assert(try SpvLenSize(sys, SpvLenWords(a, 4, 32, w1[..]).Items()) == 4000)
+}
+
+test "spirv array length: past 2^32 - 1 elements is LimitExceeded even with stride 0" (sys: &System) {
+    a := sys.arena
+    w64: [2]u32 = [1, 1]
+    Assert(SpvLimIsLimit(SpvLimCheck(SpvLenWords(a, 0, 64, w64[..]).Items())))
+    Assert(SpvLimIsLimit(SpvLimReflect(sys.heap.Alloc(), SpvLenWords(a, 0, 64, w64[..]).Items())))
+    // 2^32 - 1 elements of stride 0 is a zero-size, valid array.
+    max: [2]u32 = [0xFFFFFFFF, 0]
+    Assert(try SpvLenSize(sys, SpvLenWords(a, 0, 64, max[..]).Items()) == 0)
 }

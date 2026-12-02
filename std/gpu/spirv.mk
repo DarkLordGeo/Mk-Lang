@@ -4,10 +4,12 @@
 // What: bounded O(words) SPIR-V parser and validator (CheckSpirv and
 // ReflectSpirv), checking header, logical layout, ID bounds, NUL-terminated
 // strings, iterative type layout (depth <= 64, sizes < 4 GiB, each type
-// sized once), duplicate bindings, counter buffers, combined samplers,
+// sized once per module, array lengths read in full from integer
+// constants), duplicate bindings, counter buffers, combined samplers,
 // push-constant row straddling, and dynamic array non-constant indexing.
 // Past 1,024 recorded decorations or 256 integer constants it fails
-// LimitExceeded rather than dropping facts.
+// LimitExceeded rather than dropping facts. Decorations are kept sorted, so
+// each lookup is a binary search.
 //
 // How: two-pass zero-panic walker over little-endian SPIR-V words; CheckShader
 // runs with fixed stack tables (allocates nothing), while NewShader allocates
@@ -348,7 +350,11 @@ SpvAddIntConst(s: mut SpvScratch, b: []u8, pos: int, wc: int): Invalid!void {
     if s.types[ti].op != SpvOpTypeInt {
         return
     }
-    words := if s.types[ti].w1 > 32 { 2 } else { 1 }
+    width := s.types[ti].w1
+    if width == 0 || width > 64 || width % 8 != 0 {
+        fail Invalid(misuse: Misuse.BadShader, at: pos)
+    }
+    words := if width > 32 { 2 } else { 1 }
     signed := s.types[ti].w2 != 0
     if wc < 3 + words {
         fail Invalid(misuse: Misuse.BadShader, at: pos)
@@ -542,6 +548,9 @@ SpvTypeSize(b: []u8, s: &SpvScratch, sizes: mut [512]int, root_id: u32): Invalid
                 }
                 if arr_len < 1 {
                     fail Invalid(misuse: Misuse.BadShader, at: t.word_pos)
+                }
+                if arr_len > SpirvMaxTypeSize {
+                    fail Invalid(misuse: Misuse.LimitExceeded, at: t.word_pos)
                 }
                 stride := int(SpvGetDecVal(s, t.id, SpvDecArrayStride) else { Trunc[u32](last_result) })
                 last_result = try SpvSizeMul(stride, arr_len, t.word_pos)
