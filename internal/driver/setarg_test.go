@@ -113,6 +113,57 @@ func TestSetParamArgumentImported(t *testing.T) {
 	}
 }
 
+// TestSetParamArgumentInterface: an interface whose method signature
+// writes E as an error takes an error set for E, in an impl's header and
+// in a bound; an error set builds and runs.
+func TestSetParamArgumentInterface(t *testing.T) {
+	t.Parallel()
+	const decls = "error A\n\ninterface Src[E] {\n    Get(&self): E!int\n}\n\nstruct Num {\n    n: int\n}\n\n"
+	cases := []struct{ name, src string }{
+		{"impl", decls + "impl Src[int] for Num {\n    Get(&self): int {\n        return self.n\n    }\n}\n"},
+		{"bound", decls + "Use[U: Src[int]](u: &U): int {\n    return 0\n}\n"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			r := checkText(t, c.src+"\nexport Main(sys: &System): WriteError!void {\n    try sys.Print(\"x\\n\", ())\n}\n")
+			var codes []string
+			for _, e := range r.Report.Diags {
+				codes = append(codes, e.Diag.Code.String())
+			}
+			if strings.Join(codes, " ") != "E0701" {
+				t.Fatalf("want one E0701, got %v:\n%s", codes, diagLines(r))
+			}
+		})
+	}
+	out, errOut, code := buildRunText(t, decls+`impl Src[A] for Num {
+    Get(&self): A!int {
+        if self.n < 0 {
+            fail A
+        }
+        return self.n
+    }
+}
+
+Use[U: Src[A]](u: &U): int {
+    return u.Get() else {
+        return -1
+    }
+}
+
+export Main(sys: &System): WriteError!void {
+    x := Num(n: 4)
+    y := Num(n: -1)
+    r := Use(&x)
+    s := Use(&y)
+    try sys.Print("{r} {s}\n", (r, s))
+}
+`)
+	if code != 0 || out != "4 -1\n" {
+		t.Fatalf("exit %d, stdout %q, stderr %q", code, out, errOut)
+	}
+}
+
 func TestSetParamArgumentRuns(t *testing.T) {
 	t.Parallel()
 	out, errOut, code := buildRunText(t, setArgDecls+`
