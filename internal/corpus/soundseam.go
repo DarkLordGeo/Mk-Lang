@@ -112,9 +112,9 @@ func (c *SessionCompiler) Recycle() error {
 }
 
 // evalErrKinds spells types.EvalErrorKind's values (EvalFuel = 1 to
-// EvalCycle = 5, internal/types/eval.go) as SoundRunResult.ErrKind words;
+// EvalSetParam = 7, internal/types/eval.go) as SoundRunResult.ErrKind words;
 // TestSound_ErrKindsMatchTypes pins the order.
-var evalErrKinds = [...]string{"", "fuel", "panic", "refused", "stage", "cycle"}
+var evalErrKinds = [...]string{"", "fuel", "panic", "refused", "stage", "cycle", "datafile", "setparam"}
 
 // SoundRunOn is one run through CorpusSession.RunUnit, as the runner
 // keeps it: a violation as its kind's name and its text over the session's
