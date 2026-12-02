@@ -540,9 +540,16 @@ func a64Simulate(t *testing.T, errf func(string, ...any), name string, ins []ins
 }
 
 // a64UndefAt is where each routine ends the walk: everywhere in _start,
-// mk_task_start and mk_sigreturn, and on mk_clone's child path, from its
-// cbnz to the parent's label.
+// mk_task_start and mk_sigreturn, on mk_clone's child path, from its cbnz
+// to the parent's label, and after a routine's last ret (the brk word that
+// is the routine's last).
 func a64UndefAt(t *testing.T, name string, ins []insn) func(uint64) bool {
+	tail := ^uint64(0)
+	for _, in := range ins {
+		if strings.HasPrefix(in.text, "ret") {
+			tail = in.off
+		}
+	}
 	switch name {
 	case symELFStart, symTaskStart, symSigreturn:
 		return func(uint64) bool { return true }
@@ -551,12 +558,12 @@ func a64UndefAt(t *testing.T, name string, ins []insn) func(uint64) bool {
 			if m := a64Cbnz.FindStringSubmatch(in.text); m != nil {
 				to, _ := strconv.ParseUint(m[1], 16, 64)
 				from := in.off
-				return func(pc uint64) bool { return pc > from && pc < to }
+				return func(pc uint64) bool { return pc > from && pc < to || tail != ^uint64(0) && pc > tail }
 			}
 		}
 		t.Fatalf("%s: no cbnz", name)
 	}
-	return func(uint64) bool { return false }
+	return func(pc uint64) bool { return tail != ^uint64(0) && pc > tail }
 }
 
 // TestSupportCFIArm64: clang assembles each aarch64 support pack; every

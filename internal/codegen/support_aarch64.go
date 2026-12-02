@@ -11,7 +11,11 @@
 // How: each is a Go string of assembly that support.go puts in the support
 // pack; each routine brackets itself with .cfi_startproc and .cfi_endproc
 // and states its CFA and saved-register rules, so .eh_frame (ELF) and
-// compact unwind or __eh_frame (Mach-O) cover it. aarch64 is assembled and
+// compact unwind or __eh_frame (Mach-O) cover it. Each ends with brk #1
+// under an undefined return address: the routines are packed with no
+// padding, and an unwinder looks a return address up at address - 1, so
+// for mk_task_start and mk_sigreturn, entered by a return, that last word
+// of the routine before them must end the walk. aarch64 is assembled and
 // inspected, not run.
 
 package codegen
@@ -39,7 +43,8 @@ brk #1
 // The CFA is sp + 176 from the sub to the add on either stack, since the
 // frame mk_switch loads has the layout it stored; each register's rule
 // names its slot. After the add the entry rule (CFA = sp, every register
-// in place) is back for the ret.
+// in place) is back for the ret; the brk after it, never run, ends the walk
+// for a return address of mk_task_start, which follows.
 const arm64Switch = `
 .cfi_startproc
 .cfi_remember_state
@@ -96,6 +101,8 @@ ldp x19, x20, [sp, #0]
 add sp, sp, #176
 .cfi_restore_state
 ret
+.cfi_undefined x30
+brk #1
 .cfi_endproc
 `
 
@@ -112,7 +119,8 @@ brk #1
 
 // arm64CallSystem is mk_call_system(fn: x0, args: x1, ss: x2). While fn
 // runs on the system stack the CFA is x19 + 16, x19 holding the task
-// stack's pointer after the pair of x19 and x30 is pushed.
+// stack's pointer after the pair of x19 and x30 is pushed. The brk after
+// the ret is never run and ends the walk, as every routine's last word does.
 const arm64CallSystem = `
 .cfi_startproc
 stp x19, x30, [sp, #-16]!
@@ -133,6 +141,8 @@ ldp x19, x30, [sp], #16
 .cfi_restore x19
 .cfi_restore x30
 ret
+.cfi_undefined x30
+brk #1
 .cfi_endproc
 `
 
@@ -141,7 +151,9 @@ ret
 // x4 (CONFIG_CLONE_BACKWARDS), so x3 and x4 are swapped through x9 before
 // svc. The child pops fn and arg, clears the frame and link registers,
 // calls fn(arg) and exits the thread (93); its path marks the return
-// address undefined, the end of a walk, and the parent's path returns.
+// address undefined, the end of a walk, and the parent's path returns. The
+// brk after the ret is never run and ends the walk for a return address of
+// mk_sigreturn, which follows.
 const arm64Clone = `
 .cfi_startproc
 sub x1, x1, #16
@@ -165,6 +177,8 @@ brk #1
 1:
 .cfi_restore_state
 ret
+.cfi_undefined x30
+brk #1
 .cfi_endproc
 `
 
