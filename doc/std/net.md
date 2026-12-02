@@ -2095,10 +2095,12 @@ which takes each with `DuplicateHandle` from this process: the frame names
 copies staged in this process's own table and a claim token, and the
 peer that claims the token takes the copies and closes them here, so the
 caller may close `handles` as soon as this returns. Copies the peer never
-claims are closed by `Close` once the peer has hung up or exited (while
-it is still connected at `Close` they stay for it to take), and by a
-failed send that won the token back; a peer that reads such a frame later
-gets `Reset`. The peer must be able to open this process for
+claims are closed by a failed send that won the token back, and by
+`Close` once the peer has hung up or exited, for the 16 most recent
+unclaimed frames (128 handles at most); copies of older unclaimed
+frames, and of any when the peer is still connected at `Close`, stay for
+the peer to take. A peer that reads a frame whose token was won back gets
+`Reset`. The peer must be able to open this process for
 `PROCESS_DUP_HANDLE` (the same user and integrity level, or more
 privileged); a sandboxed peer that cannot gets handles from its broker's
 `PushHandles` instead. Fails with `Os(code: 0)` for an empty `data` or a
