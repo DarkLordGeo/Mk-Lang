@@ -28,7 +28,53 @@ type exportClassification struct {
 }
 
 func TestVisibility_ExportedSelectors(t *testing.T) {
-	for _, problem := range exportSelectorProblems(t, os.DirFS(".."), nil) {
+	inventory := []exportClassification{
+		{exportSelector{"check/bounds.go", "(*Checker).fieldsSatisfy", "f.Exported"}, "public-API", "Fields[B] constrains exported struct fields regardless of the caller."},
+		{exportSelector{"check/cfnptr.go", "(*Checker).cFnFieldsField", "f.Exported"}, "outside-module", "Checks the C binding's exported fields for function pointers after excluding the binding itself."},
+		{exportSelector{"check/cform.go", "(*CForms).Type", "it.Exported"}, "public-API", "C form requires an exported struct, even in its declaring module."},
+		{exportSelector{"check/decl.go", "(*Module).declInterface", "it.Exported"}, "public-API", "Interface signatures inherit the interface's export bit."},
+		{exportSelector{"check/destructure.go", "(*unit).recordPat", "f.Exported"}, "public-API", "Copies field metadata after structPat checks access."},
+		{exportSelector{"check/errfmt.go", "(*Module).keepErrorFormat", "sig.Exported"}, "public-API", "Writes the export bit onto the synthesized signature."},
+		{exportSelector{"check/errfmt.go", "(*Module).keepErrorFormat", "meth.Exported"}, "public-API", "Supplies the synthesized method's export bit to its signature."},
+		{exportSelector{"check/exports.go", "(*Module).exportChecks", "it.Exported"}, "public-API", "Applies exported-signature and kind rules only to exported declarations."},
+		{exportSelector{"check/exports.go", "(*Module).privateNames", "p.Exported"}, "public-API", "Rejects exposing a private type in a public signature even when the signature can name it locally."},
+		{exportSelector{"check/exports.go", "(*Module).exportedKind", "f.Exported"}, "public-API", "Computes the public kind from exposed fields with the atomic-field rule."},
+		{exportSelector{"check/expr_member.go", "(*unit).fieldUse", "f.Exported"}, "public-API", "Chooses the public or private field read set. The access check below uses canSeeField."},
+		{exportSelector{"check/fieldflows.go", "(*Checker).perFieldFlows", "f.Exported"}, "outside-module", "A result clause applies field module privacy and checks sealing separately, without item package visibility."},
+		{exportSelector{"check/fields.go", "(*unit).visibleFields", "f.Exported"}, "outside-module", "A fields loop projects exported fields except in a non-generic body in the declaring module."},
+		{exportSelector{"check/flows.go", "(*preds).visible", "f.Exported"}, "public-API", "Automatic flow inference compares public and full field sets and can probe one extra field."},
+		{exportSelector{"check/flows.go", "(*Checker).signatureFlows", "sig.Exported"}, "public-API", "Selects public-only flow inference for exported signatures."},
+		{exportSelector{"check/flows.go", "(*Checker).automaticSources", "sig.Exported"}, "public-API", "Tests whether private fields would change the inferred public result sources."},
+		{exportSelector{"check/flows.go", "(*Checker).privateFieldChanging", "f.Exported"}, "public-API", "Finds hidden fields that can change the inferred public contract."},
+		{exportSelector{"check/format.go", "(*unit).formatFields", "f.Exported"}, "public-API", "Formatting projects only exported struct fields, matching Fields[B] even in the declaring module."},
+		{exportSelector{"check/freebound.go", "(*unit).freeIface", "it.Exported"}, "public-API", "Recognizes the exported std.core.Free protocol, not a caller's access to a name."},
+		{exportSelector{"check/fromfix.go", "(*Checker).fromClauseFix", "fn.sig.Exported"}, "public-API", "A fix to a public flow clause can affect callers and is not locally proven."},
+		{exportSelector{"check/fromfix.go", "(*Checker).recordFieldClause", "j.sig.Exported"}, "public-API", "Preserves whether a proposed flow clause can affect callers."},
+		{exportSelector{"check/members.go", "(*Module).memberPass", "f.Exported"}, "public-API", "Copies struct-field metadata into the member index."},
+		{exportSelector{"check/members.go", "(*Module).memberPass", "it.Exported"}, "public-API", "Copies the enum's export bit into its variant index entries."},
+		{exportSelector{"check/members.go", "(*Module).memberPass", "f.Exported"}, "public-API", "Copies error-payload field metadata into the member index."},
+		{exportSelector{"check/members.go", "(*Module).placeMethod", "it.Exported"}, "public-API", "Copies method metadata into the member index without a caller."},
+		{exportSelector{"check/open.go", "(*Module).openScanOf", "it.Exported"}, "public-API", "Only exported aliases promise openness to importers and contribute to the API hash."},
+		{exportSelector{"check/privateflows.go", "(*Module).isEligiblePrivateFlow", "j.sig.Exported"}, "public-API", "An exported signature's flows must not depend on its body."},
+		{exportSelector{"check/privateflows.go", "(*Module).isEligiblePrivateFlow", "j.it.Exported"}, "public-API", "An exported declaration is ineligible for body-derived flow inference."},
+		{exportSelector{"check/sig.go", "(*Module).declSig", "it.Exported"}, "public-API", "Copies the declaration's export bit into the signature."},
+		{exportSelector{"check/sig.go", "(*Module).declSig", "it.Exported"}, "public-API", "Checks the C ABI boundary of a defined public extern in a library."},
+		{exportSelector{"check/sig.go", "(*Module).mainRules", "it.Exported"}, "public-API", "The entry-point signature must be exported even in its declaring module."},
+		{exportSelector{"check/stage4.go", "exportedOnly", "f.Exported"}, "outside-module", "Projects the export metadata already collected for a generator viewing another module's fields."},
+		{exportSelector{"check/stage4.go", "(*GenView).fromDecl", "it.Exported"}, "public-API", "Copies the item's export bit into the generator declaration view."},
+		{exportSelector{"check/stage4.go", "(*GenView).fromDecl", "f.Exported"}, "public-API", "Copies the declared export bit into the generator field view."},
+		{exportSelector{"check/stage4.go", "(*GenView).fromDecl", "gv.Fields[i].Exported"}, "public-API", "Writes the visible-variant field flag after constructing the generator field view."},
+		{exportSelector{"check/stage4.go", "(*GenView).fromAST", "it.Exported"}, "public-API", "Copies the item's export bit into the generator view of its syntax."},
+		{exportSelector{"check/stage4_funcs.go", "(*GenView).Func", "sig.Exported"}, "public-API", "Writes the export bit into the signature returned to the generator."},
+		{exportSelector{"check/stage4_funcs.go", "(*GenView).Func", "it.Exported"}, "public-API", "Copies declaration metadata rather than deciding access in the generator view."},
+		{exportSelector{"check/typeexpr.go", "(*tctx).fnType", "x.item.Exported"}, "public-API", "The enclosing item's export bit selects the function type's flow contract."},
+		{exportSelector{"check/visible.go", "(*Checker).canSee", "it.Exported"}, "canSee", "This is the item visibility predicate's module-privacy check."},
+		{exportSelector{"check/visible.go", "(*Checker).canSeeField", "f.Exported"}, "canSee", "This is the field visibility predicate's module-privacy check."},
+		{exportSelector{"resolve/expr.go", "(*walker).member", "it.Exported"}, "outside-module", "Module-qualified lookup enforces the import boundary during name resolution, before checking."},
+		{exportSelector{"resolve/expr.go", "(*walker).memberMiss", "it.Exported"}, "outside-module", "Name resolution suggests only exported spellings for a foreign module."},
+		{exportSelector{"resolve/session.go", "(*Session).buildPrelude", "s.cfg.Items.Get(id).Exported"}, "public-API", "The prelude scope contains only its configured exported names and has no caller."},
+	}
+	for _, problem := range exportSelectorProblems(t, os.DirFS(".."), inventory) {
 		t.Error(problem)
 	}
 }
