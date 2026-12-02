@@ -371,7 +371,7 @@ test "vk swapchain 10x frames, present-no-submit, resize, 0x0 hidden, and zero l
     }
     io := sys.io
     if Target.os != core.Os.Windows {
-        _ = sys.Print("skip: requires Windows HWND\n", ()) else {}
+        _ = sys.Print("skip: requires Windows HWND\n") else {}
         return
     }
     VkOpenResult(dev: d0, adapter) := try Open(sys.heap, io, DefaultVkOpenOpts(DebugOff))
@@ -462,7 +462,7 @@ test "vk two concurrent swapchains presenting 10x frames" (sys: &System) {
     }
     io := sys.io
     if Target.os != core.Os.Windows {
-        _ = sys.Print("skip: requires Windows HWND\n", ()) else {}
+        _ = sys.Print("skip: requires Windows HWND\n") else {}
         return
     }
     VkOpenResult(dev: d0, adapter) := try Open(sys.heap, io, DefaultVkOpenOpts(DebugOff))

@@ -89,7 +89,7 @@ test "RT-HeapHugeGrow a huge block grows in place by committing its reservation"
     // Where the address space is limited the budget is 0 (RT-HeapHugeBudget
     // covers that), so there is nothing to grow into.
     if sys.AddressLimited() {
-        env.Print("skip: the address space is limited (RLIMIT_AS), so huge blocks reserve no spare\n", ()) else {}
+        env.Print("skip: the address space is limited (RLIMIT_AS), so huge blocks reserve no spare\n") else {}
         return
     }
     n := (3 << 20) + 100
@@ -440,7 +440,7 @@ test "RT-HeapHugeGrowModel random allocations, resizes and frees of huge blocks 
     // written are read back after each resize: a growth keeps them and
     // reads zero past the old capacity, and a refused one changes nothing.
     if sys.AddressLimited() {
-        env.Print("skip: the address space is limited (RLIMIT_AS), so huge blocks reserve no spare\n", ()) else {}
+        env.Print("skip: the address space is limited (RLIMIT_AS), so huge blocks reserve no spare\n") else {}
         return
     }
     // Every free gives its block's share of the spare budget back, from

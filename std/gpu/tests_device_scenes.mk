@@ -1066,7 +1066,7 @@ test "gpu dump warp goldens" (sys: &System) {
         }
     }
     if Target.os != Os.Windows {
-        _ = sys.Print("skip: requires Windows WARP\n", ()) else {}
+        _ = sys.Print("skip: requires Windows WARP\n") else {}
         return
     }
     var dev := try OpenDeviceForKind(sys.heap, sys.io, "warp", DebugMode.Strict)
