@@ -570,19 +570,26 @@ func notLocalUse(text string, ct []token, a, b, k int) bool {
 // declaration it is (not a field `p.x`, a label `x:`, or a local
 // of the same name in a sibling scope).
 func localRefs(text string, ct []token, a, b, d int) []int {
-	// The item's bounds also determine which declarations a label can name.
-	p := readFileStructure(text, ct)
-	item := fileItem{first: a, last: b, locals: p.readLocals(a, b)}
-	info := fileInfo{}
+	// Build structure only for the selected item. Declaration recognition
+	// can look three tokens behind a name and two ahead, across a boundary.
+	first := max(0, a-3)
+	p := readFileStructure(text, ct[first:min(len(ct), b+3)])
+	item := fileItem{first: a, last: b, locals: p.readLocals(a-first, b-first)}
+	info := fileInfo{ct: ct}
 	for _, t := range ct[a : b+1] {
 		if t.Kind == tPunct && text[t.Start:t.End] == "{" {
 			info.braces = append(info.braces, t.Start)
 		}
 	}
+	return info.refsInItem(text, &item, d)
+}
+
+func (f *fileInfo) refsInItem(text string, item *fileItem, d int) []int {
+	ct := f.ct
 	name := word(text, ct, d)
 	local := item.locals[name]
 	out := []int{}
-	for k := a; k <= b; k++ {
+	for k := item.first; k <= item.last; k++ {
 		if ct[k].Kind != tIdent || word(text, ct, k) != name {
 			continue
 		}
@@ -597,7 +604,7 @@ func localRefs(text string, ct []token, a, b, d int) []int {
 			!local.hasSite(ct[k].Start) {
 			continue
 		}
-		if at, ok := info.localDecl(&item, ct[k].End, name, nil); ok && at == ct[d].Start {
+		if at, ok := f.localDecl(item, ct[k].End, name, nil); ok && at == ct[d].Start {
 			out = append(out, k)
 		}
 	}
