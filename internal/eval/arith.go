@@ -335,7 +335,7 @@ func unary(op mir.UnOp, ti *tinfo, a uint64) (uint64, types.PanicCode) {
 			// native fneg does: it is not arithmetic, so its NaN
 			// is not made canonical.
 			if ti.width == 4 {
-				return (a ^ 1<<31) & mask(32), types.PanicNone
+				return (a ^ 1<<31) & mask(4), types.PanicNone
 			}
 			return a ^ 1<<63, types.PanicNone
 		case cInt:
@@ -355,8 +355,20 @@ func unary(op mir.UnOp, ti *tinfo, a uint64) (uint64, types.PanicCode) {
 	return 0, 0
 }
 
-// cast converts the scalar a of type from to type to.
+// cast converts the scalar a of type from to type to. A checked cast to a
+// payload-free enum panics at the cast unless the converted tag bits are a
+// discriminant of the enum, whatever the source class, as native code does.
 func cast(k mir.CastKind, from, to *tinfo, a uint64) (uint64, types.PanicCode) {
+	r, pc := castBits(k, from, to, a)
+	if pc == types.PanicNone && to.enum && k == mir.CastChecked && !isDiscr(to, r) {
+		return 0, types.PanicCast
+	}
+	return r, pc
+}
+
+// castBits converts the scalar a of type from to type to, an enum taken as
+// its tag type.
+func castBits(k mir.CastKind, from, to *tinfo, a uint64) (uint64, types.PanicCode) {
 	switch {
 	case isIntLike(from) && isIntLike(to):
 		val := a // the source value: sign-extended when signed
@@ -370,11 +382,7 @@ func cast(k mir.CastKind, from, to *tinfo, a uint64) (uint64, types.PanicCode) {
 		if to.class == cChar && k == mir.CastChecked && (val >= 0xd800 && val <= 0xdfff) {
 			return 0, types.PanicCast
 		}
-		r := val & mask(to.width)
-		if to.enum && k == mir.CastChecked && !isDiscr(to, r) {
-			return 0, types.PanicCast
-		}
-		return r, types.PanicNone
+		return val & mask(to.width), types.PanicNone
 	case from.class == cFloat && to.class == cFloat:
 		if from.width == to.width {
 			return a, types.PanicNone
