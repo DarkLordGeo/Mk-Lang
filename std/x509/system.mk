@@ -64,8 +64,7 @@ var SystemCell: Mutex[PoolCell] = Mutex[PoolCell].New(PoolCell(pool: none, empty
 /// cost and one copy of the certificates.
 ///
 /// On Linux and macOS a later change to the bundle, or to SSL_CERT_FILE and
-/// SSL_CERT_DIR, and on macOS to the Keychain's trust settings, is not
-/// seen. On Windows the pool stands for the platform,
+/// SSL_CERT_DIR, is not seen. On Windows the pool stands for the platform,
 /// which reads its store at each Verify.
 ///
 /// Calls on several tasks make one load; a call that finds another loading

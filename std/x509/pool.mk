@@ -5,10 +5,9 @@
 // file readers AddFile, AddDir, ReadCapped and ListDir.
 //
 // How: on Linux the system's pool is the bundle Go's crypto/x509 reads
-// (root_linux.go, root_unix.go); on macOS it is the Keychain's trusted
-// roots (keychain.mk), else that bundle; on Windows it lists nothing and
-// stands for the platform's own chain check (platform.mk). Files are read
-// through std.fs, so a simulated Io reads its own disk. Details follow.
+// (root_linux.go, root_unix.go); on Windows it lists nothing and stands for
+// the platform's own chain check (platform.mk). Files are read through
+// std.fs, so a simulated Io reads its own disk. Details follow.
 
 // SSL_CERT_FILE alone when it is set, else the first of the usual bundle
 // files that exists; then every file of SSL_CERT_DIR's directories
@@ -59,10 +58,9 @@ const MaxBundle: i64 = 67_108_864
 /// Loads the system's trusted roots into a pool. Each call reads the store
 /// again; SystemPool loads it once per process. O(bundle bytes + d log d
 /// name comparisons for a directory of d entries + n log n DER comparisons
-/// for n certificates), on macOS O(Keychain records x user and admin
-/// records) DER comparisons; allocates the certificates' DER and the pool
-/// in a, and one directory's names and one file's bytes, or the Keychain's
-/// records, at a time in sub-arenas freed after.
+/// for n certificates); allocates the certificates' DER and the pool in a,
+/// and one directory's names and one file's bytes at a time in sub-arenas
+/// freed after.
 ///
 /// On Linux it reads the file SSL_CERT_FILE names, else the first of the
 /// usual bundle files that exists, then the files of the directories in
@@ -72,25 +70,16 @@ const MaxBundle: i64 = 67_108_864
 /// certificate once, first seen first. A missing file or directory, and one
 /// that cannot be listed to its end, is skipped, so a system with none
 /// gives an empty pool. Files are read through io, so a simulated Io reads
-/// its own disk and environment.
-///
-/// On macOS, when neither variable is set, it reads the Keychain's trust
-/// settings, as Go's crypto/x509 did before it handed chains to the
-/// platform: Apple's roots, the roots an administrator or the user trusts
-/// (TrustRoot, or TrustAsRoot for one that is not self-issued), less any
-/// they deny; the user's settings for a certificate decide over the
-/// administrator's. That read runs on a blocking-pool thread. When a
-/// variable is set, when io is simulated, or when the Keychain cannot be
-/// read (Security.framework missing, the system's domain unreadable), it
-/// reads the files as on Linux; the usual bundle there is
-/// /etc/ssl/cert.pem, the roots the system's LibreSSL and curl use.
+/// its own disk and environment. macOS reads the same way: its usual
+/// bundle is /etc/ssl/cert.pem, the roots the system's LibreSSL and curl
+/// use; the Keychain is not read.
 ///
 /// On Windows the pool lists nothing and stands for the system: Verify
 /// hands the chain to the platform's check.
 ///
-/// Fails with Unsupported on a target with none of these, with Canceled
-/// (any std.fs wait, or before the Keychain's read starts; nothing is
-/// consumed, so a second call reads the same), and with OutOfMemory.
+/// Fails with Unsupported on a target with neither, with Canceled (any
+/// std.fs wait; nothing is consumed, so a second call reads the same), and
+/// with OutOfMemory.
 export SystemRoots(a: &Arena, io: Io): Error!Pool from a {
     if Target.os == core.Os.Windows {
         return Pool(certs: List[Certificate].New(a).Done()[..], system: true)
@@ -100,12 +89,6 @@ export SystemRoots(a: &Arena, io: Io): Error!Pool from a {
     }
     var out := List[Certificate].New(a)
     file := try EnvOf(a, io, "SSL_CERT_FILE")
-    dirs := try EnvOf(a, io, "SSL_CERT_DIR")
-    if file.Len() == 0 && dirs.Len() == 0 && try KcAdd(a, io, mut out) {
-        all := out.Done()
-        k := try Unique(a, all)
-        return Pool(certs: all[0..k], system: false)
-    }
     if file.Len() > 0 {
         _ = try AddFile(a, io, file, mut out)
     } else {
@@ -115,6 +98,7 @@ export SystemRoots(a: &Arena, io: Io): Error!Pool from a {
             }
         }
     }
+    dirs := try EnvOf(a, io, "SSL_CERT_DIR")
     if dirs.Len() > 0 {
         for d in dirs.Split(":") {
             try AddDir(a, io, d, mut out)
@@ -361,7 +345,7 @@ SameDirLink(a: &Arena, io: Io, p: str): Canceled|OutOfMemory!bool {
 // EnvOf is the process's environment variable name copied into a, "" when
 // it is unset or io is simulated, as std.time reads TZ.
 EnvOf(a: &Arena, io: Io, name: str): OutOfMemory!str from a {
-    if Simulated(io) {
+    if (!core.IsNative(io) && (core.IoFlags(io) & SimBits) != 0) {
         return ""
     }
     sys := core.NewSystem(rt.Args(), rt.NativeIo(), a, rt.ProcessHeap(), rt.Proc())
@@ -369,12 +353,6 @@ EnvOf(a: &Arena, io: Io, name: str): OutOfMemory!str from a {
         return ""
     }
     return try a.Dup(v)
-}
-
-// Simulated is whether io is a Sim's, a Recorder's or a Replayer's (or a
-// NoCancel copy of one), whose disk and environment are not the process's.
-Simulated(io: Io): bool {
-    return !core.IsNative(io) && (core.IoFlags(io) & SimBits) != 0
 }
 
 // SimBits are the Io flags' token bits (1 to 31) and slot bits (48 to 63),

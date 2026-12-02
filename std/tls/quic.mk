@@ -160,11 +160,9 @@ export QuicClient[T: QuicTransport](h: &Heap, io: Io, t: mut T, c: &Config, host
     var alert: u8 = 0
     var no_alert := false
     var chosen := Chosen(alpn: [0; 255], n: 0)
-    // QUIC neither asks for tickets nor resumes: res stays empty.
-    var res := Resumption.New()
     scope s := io.Scope() {
         s.CancelAfter(c.handshake)
-        chosen = ClientFlights(h, &a, io, mut w, &cfg, host, ClientSuites[..], params, mut alert, mut no_alert, mut res) else e {
+        chosen = ClientFlights(h, &a, io, mut w, &cfg, host, ClientSuites[..], params, mut alert, mut no_alert) else e {
             canceled := match e {
                 Canceled { true }
                 _ { false }
@@ -202,10 +200,9 @@ export QuicServer[T: QuicTransport](h: &Heap, io: Io, t: mut T, c: &Config, alpn
     var alert: u8 = 0
     var no_alert := false
     var chosen := Chosen(alpn: [0; 255], n: 0)
-    var resumed := false
     scope s := io.Scope() {
         s.CancelAfter(c.handshake)
-        chosen = ServerFlights(&a, io, mut w, &cfg, params, mut alert, mut no_alert, mut resumed) else e {
+        chosen = ServerFlights(&a, io, mut w, &cfg, params, mut alert, mut no_alert) else e {
             canceled := match e {
                 Canceled { true }
                 _ { false }
