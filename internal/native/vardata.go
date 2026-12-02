@@ -67,9 +67,6 @@ func (pe *packEmit) varDataSym(id types.ConstID, mut bool) string {
 				continue
 			case rl.Kind == types.RelocData:
 				top.rels = append(top.rels, Reloc{Off: rl.Offset, Sym: pe.constSym(rl.Data), Kind: RelocAbs64})
-			case rl.Kind == types.RelocFn && pe.isIoTable(top.cv.Type) && pe.deadIoEntry(rl):
-				// A dead IoTable entry is the pack's trap stub, as in constRelocs.
-				top.rels = append(top.rels, Reloc{Off: rl.Offset, Sym: pe.deadEntrySym(), Kind: RelocAbs64})
 			case rl.Kind == types.RelocFn:
 				tgt := pe.unit.Funcs[pe.funcIndex(rl.Fn.Item, rl.Fn.Args)].Symbol
 				pe.markExtern(tgt)
