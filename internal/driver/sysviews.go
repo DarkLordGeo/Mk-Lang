@@ -18,13 +18,15 @@
 // c.sys.<view>, added to the std build after its own modules, with the
 // marks of a C import's binding (cimport, unsafe-permitted). One module per
 // view per program: a std module, a dependency and the package see one
-// windows.Hwnd. The texts are cached by the archives' identities and the
-// sorted names wanted. A program that names no view gets nothing: no
+// windows.Hwnd. The texts are cached by the build ID, the archives'
+// identities and the sorted names wanted, and MK_CACHE_VERIFY extracts a
+// hit again. A program that names no view gets nothing: no
 // module, no file, no read.
 
 package driver
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -285,10 +287,19 @@ type extracted struct {
 }
 
 // extract is the modules of names (wanted names by view, sorted) from set,
-// from the cache when its key is there. The key is the archives'
-// identities, by view name, and the names wanted.
+// from the cache when its key is there. The key is the build ID (the
+// extraction is code inside the mk binary), the archives' identities, by
+// view name, and the names wanted; with no build ID nothing is cached.
+// Under MK_CACHE_VERIFY a hit is extracted again and compared
+// (sysViewVerify).
 func (sv *sysViews) extract(w *world, set sysview.Set, names map[string][]string, whole bool) ([]extracted, *diag.Diagnostic) {
-	h := source.NewHasher("mk.driver.sysview.v2")
+	st := w.openStore(sv.dir)
+	build := w.buildID()
+	if build.IsZero() {
+		st = nil
+	}
+	h := source.NewHasher("mk.driver.sysview.v3")
+	h.Hash(build)
 	for _, v := range slices.Sorted(maps.Keys(set)) {
 		id := set[v].ID()
 		h.String(v)
@@ -303,16 +314,38 @@ func (sv *sysViews) extract(w *world, set sysview.Set, names map[string][]string
 		}
 	}
 	sv.key = h.Sum()
-	st := w.openStore(sv.dir)
+	var stored []byte
 	if st != nil {
 		if raw, ok, _ := st.Get(cache.KindCImport, sv.key); ok {
 			var out []extracted
 			if json.Unmarshal(raw, &out) == nil {
 				sv.hit = true
-				return out, nil
+				if !w.cfg.CacheVerify {
+					return out, nil
+				}
+				stored = raw
 			}
 		}
 	}
+	out, d := extractViews(set, names, whole)
+	if d != nil {
+		return nil, d
+	}
+	data, err := json.Marshal(out)
+	if st == nil || err != nil {
+		return out, nil
+	}
+	if stored != nil {
+		w.packs.verified(sysViewVerify(st, sv.key, stored, data))
+		return out, nil
+	}
+	_ = st.Put(cache.KindCImport, sv.key, data)
+	return out, nil
+}
+
+// extractViews extracts the modules of names from set, with the functions
+// each kept item binds and their link entries.
+func extractViews(set sysview.Set, names map[string][]string, whole bool) ([]extracted, *diag.Diagnostic) {
 	mods, err := sysview.Extract(set, names, whole)
 	if err != nil {
 		return nil, diag.Toolchain("fs", "read", err.Error(), "a system view that this mk carries is corrupt: "+err.Error())
@@ -332,12 +365,22 @@ func (sv *sysViews) extract(w *world, set sysview.Set, names map[string][]string
 			}
 		}
 	}
-	if st != nil {
-		if data, err := json.Marshal(out); err == nil {
-			_ = st.Put(cache.KindCImport, sv.key, data)
-		}
-	}
 	return out, nil
+}
+
+// sysViewVerify is MK_CACHE_VERIFY's comparison of a stored extraction
+// with the one just made: nil when the bytes are equal, else E0000 with
+// where "cache verify" and what "cimport <key>". The check goes on with the
+// recomputed modules, and the stale entry is replaced by them.
+func sysViewVerify(st *cache.Store, key source.Hash, stored, fresh []byte) *diag.Diagnostic {
+	if bytes.Equal(stored, fresh) {
+		return nil
+	}
+	if st.RemoveFile(cache.KindCImport, key) == nil {
+		_ = st.Put(cache.KindCImport, key, fresh)
+	}
+	return diag.FromInternal(&source.InternalError{Where: "cache verify",
+		What: fmt.Sprintf("%s %s: the stored entry differs from the recomputed one", cache.KindCImport, key)})
 }
 
 // sysViewFor resolves import path p of module m to a system view module:
