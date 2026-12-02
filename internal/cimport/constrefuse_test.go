@@ -77,8 +77,9 @@ func TestCImport_ConstInitUnmodeledTypes(t *testing.T) {
 
 // TestReadDefines_FunctionLikeMacroKeepsVariable: a function-like macro
 // of a variable's name does not hide the variable from its probe line,
-// which names it without a parenthesis after it; an object-like macro
-// live at the end of the unit does, and one #undef-ed again does not.
+// which names it without a parenthesis after it, and neither does an
+// object-like macro #undef-ed again; a variable an object-like macro live
+// at the end of the unit hides is still a probe entry.
 func TestReadDefines_FunctionLikeMacroKeepsVariable(t *testing.T) {
 	text := strings.Join([]string{
 		"typedef int __mk_import_0;",
@@ -107,7 +108,7 @@ func TestReadDefines_FunctionLikeMacroKeepsVariable(t *testing.T) {
 			vars = append(vars, m.name)
 		}
 	}
-	if got, want := strings.Join(vars, " "), "FNM FN2 FN3 UND"; got != want {
+	if got, want := strings.Join(vars, " "), "FNM FN2 FN3 UND OBJ OBJ2"; got != want {
 		t.Errorf("variables %q, want %q", got, want)
 	}
 	for _, name := range []string{"FNM", "FN2", "FN3"} {

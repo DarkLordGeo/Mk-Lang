@@ -16,8 +16,8 @@ import (
 // TestReadDefines_InitializedVariables: file-scope initialized
 // declarators are probe entries after the macros, also after attributes
 // and in a declaration's later declarators; function pointers, arrays,
-// initializers inside braces or parentheses, comparisons, strings and a
-// name a macro defined later hides are not.
+// initializers inside braces or parentheses, comparisons and strings are
+// not; a variable a macro defined later hides is one.
 func TestReadDefines_InitializedVariables(t *testing.T) {
 	text := strings.Join([]string{
 		"#define BEFORE 1",
@@ -59,7 +59,7 @@ func TestReadDefines_InitializedVariables(t *testing.T) {
 	if got, want := strings.Join(macros, " "), "M HIDDEN"; got != want {
 		t.Errorf("macros %q, want %q", got, want)
 	}
-	if got, want := strings.Join(vars, " "), "A B C D s str SPLIT LATER"; got != want {
+	if got, want := strings.Join(vars, " "), "A B C D s str SPLIT LATER HIDDEN"; got != want {
 		t.Errorf("variables %q, want %q", got, want)
 	}
 	if imps["A"] != 0 || imps["LATER"] != 1 {
