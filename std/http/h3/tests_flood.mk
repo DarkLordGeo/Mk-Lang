@@ -434,3 +434,65 @@ test "Cancelling a server exchange never waits on a full QPACK decoder stream, a
         Assert((try H3DrainIncrements(sys.io, &cm, &u_qdec)) == 1)
     }
 }
+
+// Ways a peer ends a unidirectional stream before its type is complete.
+const UniEndEmpty = 0
+const UniEndPartial = 1
+const UniResetEmpty = 2
+const UniResetPartial = 3
+
+// Opens n unidirectional streams on peer and ends each as how says before
+// its stream type is whole.
+H3EndUnisUntyped(io: Io, peer: &net.Mux, n: int, how: int) {
+    var none_: [0]u8 = []
+    // The first byte of a two-byte varint.
+    var half: [1]u8 = [0x40]
+    for _ in 0..n {
+        u := peer.Open(io, true, true).Must().Must()
+        if how == UniEndEmpty {
+            peer.Write(io, &u, none_[..], true).Must()
+        } else if how == UniEndPartial {
+            peer.Write(io, &u, half[..], true).Must()
+        } else if how == UniResetEmpty {
+            peer.Reset(&u, 0x21)
+        } else {
+            peer.Write(io, &u, half[..], false).Must()
+            peer.Reset(&u, 0x21)
+        }
+        peer.Release(u)
+    }
+}
+
+test "RFC 9114 10.5: a flood of unidirectional streams ended or reset before their type is a connection H3_EXCESSIVE_LOAD" (sys: &System) {
+    for how in [UniEndEmpty, UniEndPartial, UniResetEmpty, UniResetPartial] {
+        for at_server in [false, true] {
+            (client: cm, server: sm) := try pipe.MuxPairWith(sys.heap, 64, 4000, 64)
+            defer cm.Abandon()
+            defer sm.Abandon()
+            if at_server {
+                ss := try Session.Server(sys.heap, sys.io, &sm, 4096)
+                defer ss.Free(sys.heap.Alloc())
+                H3EndUnisUntyped(sys.io, &cm, FloodFrames, how)
+                AssertPollFatal(ss.Ref(), sys.io, H3ExcessiveLoad)
+            } else {
+                cs := try Session.Client(sys.heap, sys.io, &cm, 4096)
+                defer cs.Free(sys.heap.Alloc())
+                H3EndUnisUntyped(sys.io, &sm, FloodFrames, how)
+                AssertPollFatal(cs.Ref(), sys.io, H3ExcessiveLoad)
+            }
+        }
+    }
+}
+
+test "RFC 9114 10.5: a few unidirectional streams ended or reset before their type keep the connection" (sys: &System) {
+    for how in [UniEndEmpty, UniEndPartial, UniResetEmpty, UniResetPartial] {
+        (client: cm, server: sm) := try pipe.MuxPairWith(sys.heap, 64, 4000, 64)
+        defer cm.Abandon()
+        defer sm.Abandon()
+        cs := try Session.Client(sys.heap, sys.io, &cm, 4096)
+        defer cs.Free(sys.heap.Alloc())
+        H3EndUnisUntyped(sys.io, &sm, FrameBudget / 2, how)
+        try cs.Ref().Poll(sys.io)
+        try cs.Ref().CheckFatal(sys.io)
+    }
+}
