@@ -20,8 +20,8 @@ import std.raw
 /// in ascending order, and the set operations in one merged pass. T needs
 /// Ord. Its nodes live in the arena and are freed with it; a node emptied
 /// by Remove is reused by a later Add. The arena frees the members
-/// unconsumed, so the set holds no linear member: Add of one panics with
-/// code 8. A HeapSet holds them.
+/// unconsumed, so the set holds no linear member: Add of one is E0701 at
+/// the call. A HeapSet holds them.
 export view struct BTreeSet[T: Ord] {
     t: Tree[T, [0]u8]
     alloc: &Alloc
@@ -200,8 +200,9 @@ export BTreeSet[T].New(a: &Arena): BTreeSet[T] {
 }
 
 /// Adds x and returns true when it was not a member. When it was, the
-/// stored member stays and x is dropped. Panics (code 8) when T is linear,
-/// since the arena would free the member unconsumed. Fails with
+/// stored member stays and x is dropped. A call with a linear T is E0701,
+/// since the arena would free the member unconsumed; the diagnostic names
+/// HeapSet. Fails with
 /// OutOfMemory when a node split needs a node the arena cannot give; the
 /// nodes are allocated before anything moves, so x is then not consumed
 /// and the set is unchanged. O(log n) nodes and O(B log n) compares;
@@ -231,8 +232,8 @@ export BTreeSet[T].Has(&self, x: &T): bool {
 }
 
 /// Removes x and returns whether it was a member; the stored member is
-/// dropped. O(log n); it allocates nothing, and a node it empties is kept
-/// for the next split.
+/// dropped, so a call with a linear T is E0701. O(log n); it allocates
+/// nothing, and a node it empties is kept for the next split.
 export BTreeSet[T].Remove(mut self, x: &T): bool {
     m := SetTake(mut self.t, x) else {
         return false

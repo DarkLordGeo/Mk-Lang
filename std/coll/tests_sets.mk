@@ -296,8 +296,8 @@ test "sets: HeapSet frees what its members own" (sys: &System) {
         Assert(s.Len() == 100)
         s.Free(ha)
         Assert(CoLive(&c) == 0)
-        // Take hands a member back with what it owns; Remove of a linear
-        // member is refused, so FreeEach ends the rest.
+        // Take hands a member back with what it owns (Remove of a linear
+        // member is E0701), and FreeEach ends the rest.
         var t := HeapSet[StOwn].New(ha)
         StFill(mut t, ha, 50)
         for k in 0..25 {

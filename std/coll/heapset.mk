@@ -222,8 +222,8 @@ export HeapSet[T].New(a: &Alloc): HeapSet[T] {
 
 /// Adds x and returns true when it was not a member. When it was, the
 /// stored member stays and x is freed with a, with its Free, as
-/// HeapMap.Replace frees a given key; a linear T that is not Free then
-/// panics (code 11): use Has first. Panics (code 12) when a is not the
+/// HeapMap.Replace frees a given key; a call is E0701 when T is linear and
+/// not Free. Panics (code 12) when a is not the
 /// allocator given to New. OutOfMemory when the table cannot grow, and then
 /// the caller still owns x and the set is unchanged. Expected O(1); growth
 /// doubles the table and is amortized O(1).
@@ -254,8 +254,8 @@ export HeapSet[T].Has(&self, x: &T): bool {
 }
 
 /// Removes x and returns whether it was a member. The stored member is
-/// dropped, so a linear T panics (code 8): use Take. Expected O(1); frees
-/// nothing.
+/// dropped, so a call with a linear T is E0701: Take hands the member back.
+/// Expected O(1); frees nothing.
 export HeapSet[T].Remove(mut self, x: &T): bool {
     i := HsFind(&self.t, x)
     if i < 0 {
@@ -405,9 +405,9 @@ export HeapSetOpIter[T].Next(mut self): ?&T from self.a, self.b {
 }
 
 /// Frees every member with its Free, then the table, with a. Panics (code
-/// 12) when a is not the allocator given to New. O(capacity) when T is
-/// linear or Free, else O(1). A linear T that is not Free panics (code 11)
-/// at its first member: use FreeEach.
+/// 12) when a is not the allocator given to New. A call is E0701 when T is
+/// linear and not Free, so the members never cause a panic; FreeEach ends
+/// them some other way. O(capacity) when T is linear or Free, else O(1).
 impl[T: Hash + Eq] Free for HeapSet[T] {
     Free(self, a: &Alloc) {
         HeapSet(t, owner, mk) := self
@@ -437,8 +437,8 @@ export HeapSet[T].FreeEmpty(self, a: &Alloc) {
 }
 
 /// Hands every member to release, in the set's order, then frees the
-/// table. Use it for members that are linear and not Free. Panics (code
-/// 12) when a is not the allocator given to New. release may capture
+/// table, so the members end as release says rather than with their Free.
+/// Panics (code 12) when a is not the allocator given to New. release may capture
 /// locals and must consume its argument. O(capacity) and n calls of
 /// release.
 export HeapSet[T].FreeEach(self, a: &Alloc, const release: fn(T)) {

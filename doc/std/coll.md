@@ -89,7 +89,7 @@ No call drops a linear value without saying so. Where a call would drop a key or
 - `HeapSmallList.Set` (`Replace` returns the old value instead) and `HeapBTree.Set` need non-linear or `Free` values; `HeapSmallList.Extend` and `HeapBTree.Replace` need non-linear elements/keys (`HeapSmallList.Clear` and `HeapPriorityQueue.Clear` panic code 11 if called while linear elements remain).
 - An arena container frees what it holds with its arena, unconsumed, so it holds no linear value: `SmallList`'s `Push`/`Insert`/`Set`/`Extend`, `Deque`'s `Push`/`PushFront`, `PriorityQueue.Push` and the arena `BTree`'s `Set` and `Replace` refuse a linear element, key or value. The diagnostic names `HeapSmallList`, `HeapDeque`, `HeapPriorityQueue` or `HeapBTree`, which hold one.
 - `Remove` by key, on either tree, drops the stored key, so `K` may not be linear.
-- The sets check linear members when the program runs. `BTreeSet.Add` of a linear member panics (code 8), since the arena would free it. `HeapSet.Remove` of a linear member panics (code 8): `Take` hands it back instead. A `HeapSet` of linear members that are not `Free` panics (code 11) in `Free`, or in an `Add` that finds the member present: end it with `FreeEach`.
+- The sets hold to the same rules. `BTreeSet.Add` refuses a linear member, since the arena would free it; the diagnostic names `HeapSet`. `BTreeSet.Remove` and `HeapSet.Remove` drop the stored member, so `T` may not be linear: `Take` hands it back instead. `HeapSet.Add` (which frees the given member when it finds one present) and `HeapSet.Free` need members that are not linear or are `Free`, as does a container that holds a `HeapSet`.
 
 ```mk
 // verdict: reject E0701

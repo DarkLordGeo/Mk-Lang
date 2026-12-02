@@ -46,7 +46,8 @@ type releaseRow struct {
 // ends with its arena, so it must never hold a linear value: the stores
 // rows, with the arena Map's Set and Ensure, BTree.Set and Set.Add (which
 // also drop), are every call that moves a value into arena memory; each
-// names the heap container that holds one, where std has one.
+// names the heap container that holds one, where std has one (BTreeSet's
+// is the hash set HeapSet, the one heap set).
 var releaseRows = []releaseRow{
 	{"std.core", "List", "Push", []int{0}, "T", false, []string{"HeapList"}, true},
 	{"std.core", "List", "Insert", []int{0}, "T", false, []string{"HeapList"}, true},
@@ -89,6 +90,11 @@ var releaseRows = []releaseRow{
 	{"std.core", "Set", "Remove", []int{0}, "T", false, nil, false},
 	{"std.coll", "BTree", "Remove", []int{0}, "K", false, nil, false},
 	{"std.coll", "HeapBTree", "Remove", []int{0}, "K", false, nil, false},
+	{"std.coll", "BTreeSet", "Add", []int{0}, "T", false, []string{"HeapSet"}, true},
+	{"std.coll", "BTreeSet", "Remove", []int{0}, "T", false, nil, false},
+	{"std.coll", "HeapSet", "Add", []int{0}, "T", true, nil, false},
+	{"std.coll", "HeapSet", "Remove", []int{0}, "T", false, []string{"Take"}, false},
+	{"std.coll", "HeapSet", "Free", []int{0}, "T", true, []string{"FreeEmpty", "FreeEach"}, false},
 	{"std.core", "Guard", "Store", []int{0}, "T", false, []string{"Replace(g.Mut(), x)"}, false},
 	{"std.atomic", "SpinGuard", "Store", []int{0}, "T", false, []string{"Replace(g.Mut(), x)"}, false},
 	{"std.mem", "Pool", "Sweep", []int{0}, "T", false, nil, false},
@@ -101,6 +107,7 @@ var releaseContainers = map[string]bool{
 	"std.core.HeapList": true, "std.core.HeapMap": true, "std.core.TextMap": true, "std.core.Chan": true,
 	"std.core.Box": true, "std.coll.HeapDeque": true, "std.coll.HeapBTree": true,
 	"std.coll.HeapSmallList": true, "std.coll.HeapPriorityQueue": true, "std.mem.HeapPool": true,
+	"std.coll.HeapSet": true,
 }
 
 // releaseRowOf is the row of callee item, or nil.

@@ -3,11 +3,12 @@
 // deletion, and the set operations of both must agree with plain set
 // algebra.
 // What: TestSTDCOLL_SetsDiff (BTreeSet and HeapSet against a Go model, dev,
-// release and the native backend), TestSTDCOLL_SetsPanics (the allocator,
-// linear-member and FreeEmpty panics), TestSTDCOLL_SetsBlocks (the "sets: "
-// test blocks of std.coll: OutOfMemory, release, zero-size and nested
-// members, compile-time evaluation) and TestSTDCOLL_SetsBorrows (a set
-// changed under a live member reference or iterator is E0501).
+// release and the native backend), TestSTDCOLL_SetsPanics (the allocator
+// and FreeEmpty panics, and Take of a linear member),
+// TestSTDCOLL_SetsBlocks (the "sets: " test blocks of std.coll:
+// OutOfMemory, release, zero-size and nested members, compile-time
+// evaluation) and TestSTDCOLL_SetsBorrows (a set changed under a live
+// member reference or iterator is E0501).
 // How: a native program and the Go model run the same seeded splitmix64
 // operations (c2Mix) on two sets of each kind over int, str and
 // all-colliding keys, printing each result and, every few operations, every
@@ -587,29 +588,6 @@ impl Eq for SpLin {
     }
 }
 
-impl Ord for SpLin {
-    Less(&self, other: &SpLin): bool {
-        return self.n < other.n
-    }
-}
-
-// SpBare is linear and not Free.
-linear struct SpBare {
-    n: int
-}
-
-impl Hash for SpBare {
-    Hash(&self, h: mut Hasher) {
-        h.U64(Trunc[u64](self.n))
-    }
-}
-
-impl Eq for SpBare {
-    Eq(&self, other: &SpBare): bool {
-        return self.n == other.n
-    }
-}
-
 Fill(s: mut coll.HeapSet[int], h: &Alloc, n: int) {
     for i in 0..n {
         _ = s.Add(h, i) else {
@@ -642,15 +620,6 @@ Mode(sys: &System, which: str) {
         var s := coll.HeapSet[int].New(h)
         Fill(mut s, h, 1)
         s.FreeEmpty(h)
-    } else if which == "Remove.linear" {
-        var s := coll.HeapSet[SpLin].New(h)
-        _ = s.Add(h, SpLin(n: 1)) else {
-            Panic("out of memory")
-        }
-        probe := SpLin(n: 1)
-        _ = s.Remove(&probe)
-        SpLin(n: _) := probe
-        s.Free(h)
     } else if which == "Take.linear" {
         var s := coll.HeapSet[SpLin].New(h)
         _ = s.Add(h, SpLin(n: 1)) else {
@@ -665,24 +634,6 @@ Mode(sys: &System, which: str) {
         SpLin(n: m) := got
         Assert(m == 1 && s.Len() == 0)
         s.FreeEmpty(h)
-    } else if which == "Add.bare" {
-        var s := coll.HeapSet[SpBare].New(h)
-        _ = s.Add(h, SpBare(n: 1)) else {
-            Panic("out of memory")
-        }
-        _ = s.Add(h, SpBare(n: 1)) else {
-            Panic("out of memory")
-        }
-        s.FreeEach(h, fn(x: SpBare) {
-            SpBare(n: _) := x
-        })
-    } else if which == "BTreeSet.Add.linear" {
-        var s := coll.BTreeSet[SpLin].New(sys.arena)
-        x := SpLin(n: 1)
-        _ = s.Add(x) else {
-            SpLin(n: _) := x
-            return
-        }
     }
 }
 
@@ -706,10 +657,10 @@ export Main(sys: &System) {
 
 // TestSTDCOLL_SetsPanics: a HeapSet call with an allocator other than
 // New's panics (code 12) before it changes anything; FreeEmpty of a
-// non-empty set panics; a call that would lose a linear member panics
-// instead: Remove dropping one (code 8), Add releasing a given member that
-// is not Free (code 11), BTreeSet.Add storing one in the arena (code 8).
-// Take hands a linear member back without a panic.
+// non-empty set panics. Take hands a linear member back without a panic,
+// and an Add that finds it present frees the given one with its Free. The
+// calls that would lose a linear member are E0701 when checked
+// (TestSTDCOLL_SetsReleaseBounds).
 func TestSTDCOLL_SetsPanics(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -721,10 +672,7 @@ func TestSTDCOLL_SetsPanics(t *testing.T) {
 		{"FreeEmpty", "HeapSet.FreeEmpty"},
 		{"FreeEach", "HeapSet.FreeEach"},
 		{"FreeEmpty.nonempty", "HeapSet.FreeEmpty of a non-empty set"},
-		{"Remove.linear", "HeapSet.Remove would drop a linear member"},
 		{"Take.linear", ""},
-		{"Add.bare", "release of a linear value that is not Free"},
-		{"BTreeSet.Add.linear", "BTreeSet.Add of a linear member"},
 	}
 	for _, flags := range setsFlags {
 		t.Run(setsFlagName(flags), func(t *testing.T) {
