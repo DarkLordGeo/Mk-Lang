@@ -78,6 +78,48 @@ export Value(x: int): int {
 	return files
 }
 
+func TestCGBodyCensus_ManyModulesIsCanonical(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		modules int
+	}{
+		{"200-modules", 200},
+		{"one-leaf", 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := writeTree(t, cgBodyManyModules(tc.modules))
+			formatted, err := FormatPath(dir, FmtOptions{Check: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, f := range formatted.Files {
+				if f.Err != nil || f.Changed {
+					t.Errorf("mk fmt --check: %s: changed=%v err=%v", f.Path, f.Changed, f.Err)
+				}
+			}
+
+			s, err := NewSession(Config{Root: dir, Target: types.X86_64Windows, CacheDir: t.TempDir(), Jobs: 2})
+			if err != nil {
+				t.Fatal(err)
+			}
+			res, err := s.Fix(FixOptions{Canonical: true, DryRun: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if res.Stopped != "clean" {
+				t.Fatalf("mk fix stopped: %s\n%s", res.Stopped, res.Final.Report.Text(res.Final.Sources))
+			}
+			if len(res.Rounds) != 0 || len(res.Files) != 0 {
+				var phases []string
+				for _, round := range res.Rounds {
+					phases = append(phases, round.Phase)
+				}
+				t.Errorf("mk fix --canonical --dry-run: rounds=%v would write %v", phases, res.Files)
+			}
+		})
+	}
+}
+
 type cgBodyTotals struct {
 	runs, rewritten int
 }
