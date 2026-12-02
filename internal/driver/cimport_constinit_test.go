@@ -2,12 +2,12 @@
 // gives the same constant in the C objects it links with; a binding that
 // rounds a float differently or compares unsigned values as signed
 // compiles and runs without a word.
-// What: constInitChecks, constInitPackage, TestCImport_ConstInitDifferential
-// and TestCImport_ConstInitLinuxChecks.
-// How: one header of constants that depend on C's conversion and
-// comparison rules; C functions compiled by Clang return each constant, and
-// the Mk program compares each imported constant with them, at dev and
-// release on the LLVM backend and on the native one.
+// What: constInitChecks, constInitFields, constInitPackage,
+// TestCImport_ConstInitDifferential and TestCImport_ConstInitLinuxChecks.
+// How: one header of constants, and of a record's fields, that depend on
+// C's conversion and comparison rules; C functions compiled by Clang return
+// each value, and the Mk program compares each imported one with them, at
+// dev and release on the LLVM backend and on the native one.
 
 package driver
 
@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"mk/internal/types"
@@ -91,15 +92,47 @@ var constInitChecks = []struct{ c, mk, kind string }{
 	{"MIX.p.d", "k.MixConst.p.d", "d"}, {"MIX.p.b", "k.MixConst.p.b", "b"}, {"MIX.p.u", "k.MixConst.p.u", "u"},
 }
 
-// constInitPackage is the package: k.c returns each constant from a C
-// function of its kind, and Main prints, per constant, the imported value,
-// C's and whether they are equal.
+// constInitFields: a C type and an initializer for each field of the
+// record constant FIELDS, whose fields the binding evaluates itself.
+var constInitFields = []struct{ ctype, init string }{
+	{"int", "(0u - 1) < 1u"}, {"int", "-1 < 0u"}, {"int", "-1LL < 0u"}, {"int", "0u >= (unsigned)-1"}, {"int", "-1 > 0ULL"},
+	{"int", "(0ULL - 1) < 1ULL"}, {"int", "0x8000000000000000ULL >= 1ULL"}, {"int", "5u <= (unsigned)-3"},
+	{"double", "0.1f"}, {"float", "0.1"}, {"float", "16777217"}, {"double", "(float)16777217"}, {"double", "0.1 + 0.2"},
+	{"float", "0.1f * 3"}, {"double", "1.0 / 3.0"}, {"float", "1.0f / 3.0f"}, {"double", "0.1f + 0.2f"},
+	{"float", "0xFFFFFFFFFFFFFFFFULL"}, {"double", "0x8000000000000401ULL"}, {"double", "-(float)0.1"},
+	{"_Bool", "0.5"}, {"_Bool", "2"}, {"_Bool", "-0.0"}, {"_Bool", "1e-300"}, {"unsigned char", "(_Bool)256 + 1"},
+	{"int", "(int)-2.9"}, {"unsigned", "(unsigned)-0.5"}, {"unsigned char", "(unsigned char)255.9"},
+	{"unsigned", "0x80000000u >> 31"}, {"int", "-8 >> 1"}, {"long long", "1LL << 40"}, {"int", "1 << 31"},
+	{"U64", "~0ULL >> 1"}, {"Lvl", "LVL_LO"}, {"Lvl", "(Lvl)(LVL_LO + 1)"}, {"signed char", "(signed char)200"},
+	{"unsigned short", "(unsigned short)-1"}, {"int", "(0u - 1 > 0) ? 7 : 9"}, {"int", "(0ULL - 1 < 1ULL) ? 7 : 9"},
+	{"int", "'\\xff'"}, {"unsigned", "(0u - 6) / 4u"}, {"unsigned long long", "(0ULL - 6) / 4ULL"}, {"int", "-7 / 2"},
+	{"int", "-7 % 2"}, {"int", "0.1f == 0.1"}, {"int", "0.1 + 0.2 == 0.3"}, {"int", "0.1f + 0.2f == 0.3f"},
+	{"int", "0.5 && 0.25"}, {"int", "0.0 || 0"}, {"int", "(char)127 + 1"}, {"float", "(float)(unsigned char)200"},
+	{"double", "D_FROM_F"}, {"int", "CMP_ULL_WRAP + 10"},
+}
+
+// constInitPackage is the package: k.c returns each constant, and each
+// field of FIELDS, from a C function of its kind, and Main prints, per
+// value, the imported one and whether it equals C's.
 func constInitPackage() map[string]string {
 	fns := map[string]string{"i": "long long ci", "u": "unsigned long long cu", "b": "int cb", "f": "float cf", "d": "double cd"}
+	kinds := map[string]string{"int": "i", "long long": "i", "signed char": "i", "Lvl": "i", "unsigned": "u", "unsigned char": "u",
+		"unsigned short": "u", "unsigned long long": "u", "U64": "u", "_Bool": "b", "float": "f", "double": "d"}
+	checks := append([]struct{ c, mk, kind string }{}, constInitChecks...)
+	var fields, inits strings.Builder
+	for i, fc := range constInitFields {
+		fmt.Fprintf(&fields, " %s x%d;", fc.ctype, i)
+		if i > 0 {
+			inits.WriteString(", ")
+		}
+		inits.WriteString(fc.init)
+		checks = append(checks, struct{ c, mk, kind string }{fmt.Sprintf("FIELDS.x%d", i), fmt.Sprintf("k.FieldsConst.x%d", i), kinds[fc.ctype]})
+	}
+	header := constInitHeader + fmt.Sprintf("struct FieldsRec {%s };\nstatic const struct FieldsRec FIELDS = { %s };\n", fields.String(), inits.String())
 	cases := map[string]*strings.Builder{}
 	var mk strings.Builder
 	mk.WriteString("import c.k\n\nexport Main(sys: &System): WriteError!void {\n    unsafe \"k's functions are plain C\" {\n")
-	for n, ch := range constInitChecks {
+	for n, ch := range checks {
 		if cases[ch.kind] == nil {
 			cases[ch.kind] = &strings.Builder{}
 		}
@@ -134,7 +167,7 @@ func constInitPackage() map[string]string {
 			"c_sources":      `[pkg.CSource(path: "k.c", flags: [])]`,
 			"c_imports":      `[pkg.CImport(name: "k", headers: ["k.h"], defines: [], macros: [], vendor: false)]`,
 			"unsafe_modules": `["app"]`}),
-		"k.h":         constInitHeader,
+		"k.h":         header,
 		"k.c":         c.String(),
 		"app/main.mk": mk.String(),
 	}
@@ -157,7 +190,17 @@ func TestCImport_ConstInitDifferential(t *testing.T) {
 		{"native", types.Dev, BackendNative},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			s, err := NewSession(Config{Root: dir, Profile: tc.prof, Backend: tc.backend, Tools: tools, CacheDir: cache})
+			var mu sync.Mutex
+			native := 0
+			cfg := Config{Root: dir, Profile: tc.prof, Backend: tc.backend, Tools: tools, CacheDir: cache}
+			cfg.TestHooks.OnPack = func(ev PackEvent) {
+				mu.Lock()
+				if ev.Native {
+					native++
+				}
+				mu.Unlock()
+			}
+			s, err := NewSession(cfg)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -173,12 +216,15 @@ func TestCImport_ConstInitDifferential(t *testing.T) {
 			if code != 0 {
 				t.Fatalf("exit %d, stdout %q, stderr %q", code, out, errOut)
 			}
-			lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
-			if len(lines) != len(constInitChecks) {
-				t.Fatalf("%d lines, want %d:\n%s", len(lines), len(constInitChecks), out)
+			if tc.backend == BackendNative && native == 0 {
+				t.Errorf("no pack was emitted natively")
 			}
-			for i, ln := range lines {
-				if f := strings.Fields(ln); len(f) != 3 || f[0] != constInitChecks[i].c || f[2] != "true" {
+			lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
+			if want := len(constInitChecks) + len(constInitFields); len(lines) != want {
+				t.Fatalf("%d lines, want %d:\n%s", len(lines), want, out)
+			}
+			for _, ln := range lines {
+				if f := strings.Fields(ln); len(f) != 3 || f[2] != "true" {
 					t.Errorf("imported constant differs from C's: %q", ln)
 				}
 			}

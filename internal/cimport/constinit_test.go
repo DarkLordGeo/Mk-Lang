@@ -2,8 +2,9 @@
 // comparison, a float rounded to float, a _Bool from a non-zero float and
 // a record field are each easy to get subtly wrong, and a wrong constant
 // compiles and runs without a word.
-// What: constInitHeader, TestCImport_ConstInitMatchesClang and
-// TestCImport_ConstInitUndefinedSkipped.
+// What: constInitHeader, TestCImport_ConstInitMatchesClang,
+// TestCImport_ConstInitUndefinedSkipped, constFieldCases,
+// TestCImport_ConstInitRecordFields and TestCImport_ConstInitNotConstant.
 // How: the header's constants are translated for each target and their
 // binding lines compared with the values Clang compiles them to (read
 // from its IR for these very lines); the driver's run test compares the
@@ -12,6 +13,7 @@
 package cimport
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -178,5 +180,89 @@ static const int CHR_POS = (char)127;
 			}
 			wantLines(t, text, "export const Keep: i32 = -2147483648", "export const UcKeep: u8 = 255", "export const ChrPos: i32 = 127")
 		})
+	}
+}
+
+// constFieldCases: a C type, an initializer and the Mk literal of the value
+// C gives it, for the record of TestCImport_ConstInitRecordFields.
+var constFieldCases = []struct{ ctype, init, want string }{
+	{"int", "(0u - 1) < 1u", "0"}, {"int", "-1 < 0u", "0"}, {"int", "-1LL < 0u", "1"},
+	{"int", "0u >= (unsigned)-1", "0"}, {"int", "-1 > 0ULL", "1"}, {"int", "(0ULL - 1) < 1ULL", "0"},
+	{"int", "0x8000000000000000ULL >= 1ULL", "1"}, {"int", "5u <= (unsigned)-3", "1"},
+	{"double", "0.1f", "0.10000000149011612"}, {"float", "0.1", "0.10000000149011612"},
+	{"float", "16777217", "16777216.0"}, {"double", "(float)16777217", "16777216.0"},
+	{"double", "0.1 + 0.2", "0.30000000000000004"}, {"float", "0.1f * 3", "0.30000001192092896"},
+	{"double", "1.0 / 3.0", "0.3333333333333333"}, {"float", "1.0f / 3.0f", "0.3333333432674408"},
+	{"double", "0.1f + 0.2f", "0.30000001192092896"}, {"float", "0xFFFFFFFFFFFFFFFFULL", "18446744073709552000.0"},
+	{"double", "0x8000000000000401ULL", "9223372036854778000.0"}, {"double", "-(float)0.1", "-0.10000000149011612"},
+	{"_Bool", "0.5", "true"}, {"_Bool", "2", "true"}, {"_Bool", "-0.0", "false"}, {"_Bool", "1e-300", "true"},
+	{"unsigned char", "(_Bool)256 + 1", "2"}, {"int", "(int)-2.9", "-2"}, {"unsigned", "(unsigned)-0.5", "0"},
+	{"unsigned char", "(unsigned char)255.9", "255"}, {"unsigned", "0x80000000u >> 31", "1"}, {"int", "-8 >> 1", "-4"},
+	{"long long", "1LL << 40", "1099511627776"}, {"int", "1 << 31", "-2147483648"}, {"U64", "~0ULL >> 1", "9223372036854775807"},
+	{"Lvl", "LVL_LO", "-2"}, {"Lvl", "(Lvl)(LVL_LO + 1)", "-1"}, {"signed char", "(signed char)200", "-56"},
+	{"unsigned short", "(unsigned short)-1", "65535"}, {"int", "(0u - 1 > 0) ? 7 : 9", "7"},
+	{"int", "(0ULL - 1 < 1ULL) ? 7 : 9", "9"}, {"unsigned", "(0u - 6) / 4u", "1073741822"},
+	{"unsigned long long", "(0ULL - 6) / 4ULL", "4611686018427387902"}, {"int", "-7 / 2", "-3"}, {"int", "-7 % 2", "-1"},
+	{"int", "0.1f == 0.1", "0"}, {"int", "0.1 + 0.2 == 0.3", "0"}, {"int", "0.1f + 0.2f == 0.3f", "1"},
+	{"int", "0.5 && 0.25", "1"}, {"int", "0.0 || 0", "0"}, {"int", "(char)127 + 1", "128"},
+	{"float", "(float)(unsigned char)200", "200.0"},
+}
+
+// TestCImport_ConstInitRecordFields: a record constant's fields, which the
+// binding evaluates itself, get the value C gives each initializer, and a
+// scalar constant with the same initializer binds the same value from
+// Clang's probe.
+func TestCImport_ConstInitRecordFields(t *testing.T) {
+	var h, fields, inits, want strings.Builder
+	h.WriteString("typedef enum Lvl { LVL_LO = -2, LVL_HI = 0x7fffffff } Lvl;\ntypedef unsigned long long U64;\n")
+	for i, c := range constFieldCases {
+		fmt.Fprintf(&fields, " %s x%d;", c.ctype, i)
+		if i > 0 {
+			inits.WriteString(", ")
+			want.WriteString(", ")
+		}
+		inits.WriteString(c.init)
+		fmt.Fprintf(&want, "x%d: %s", i, c.want)
+		fmt.Fprintf(&h, "static const %s S%d = %s;\n", c.ctype, i, c.init)
+	}
+	fmt.Fprintf(&h, "struct AllFields {%s };\nstatic const struct AllFields ALL = { %s };\n", fields.String(), inits.String())
+	for _, target := range []string{"x86_64-windows", "aarch64-linux"} {
+		t.Run(target, func(t *testing.T) {
+			res := translate(t, target, map[string]string{"r.h": h.String()}, Import{Name: "r", Headers: []string{"r.h"}})
+			text := res.Modules[0]
+			wantLines(t, text, "export const All: AllFields = AllFields("+want.String()+")")
+			for i, c := range constFieldCases {
+				at := strings.Index(text, fmt.Sprintf("\nexport const S%d: ", i))
+				if end := strings.IndexByte(text[at+1:], '\n'); at < 0 || !strings.HasSuffix(text[at+1:at+1+end], " = "+c.want) {
+					t.Errorf("scalar S%d = %s does not bind Clang's value as %s", i, c.init, c.want)
+				}
+			}
+		})
+	}
+}
+
+// TestCImport_ConstInitNotConstant: a constant Clang does not fold (a
+// const volatile, a weak definition another object may replace) binds no
+// value, and the import of the header still binds its plain constants.
+func TestCImport_ConstInitNotConstant(t *testing.T) {
+	const h = `int G = 5;
+static const int PLAIN = 3;
+static const volatile int CV = 4;
+__attribute__((weak)) const int W = 5;
+struct F { int n; int a[]; };
+static const struct F FL = { 1, { 2, 3 } };
+static const char STR[] = "abc";
+union U { int i; float f; };
+static const union U UU = { 5 };
+static const int *const PPTR = &PLAIN;
+static const int AFTER = PLAIN + 1;
+`
+	res := translate(t, "x86_64-windows", map[string]string{"n.h": h}, Import{Name: "n", Headers: []string{"n.h"}})
+	text := res.Modules[0]
+	wantLines(t, text, "export const PlainConst: i32 = 3", "export const After: i32 = 4")
+	for _, name := range []string{"G", "Cv", "W", "Fl", "Str", "Uu", "Pptr"} {
+		if strings.Contains(text, "export const "+name+":") {
+			t.Errorf("%s is bound as a const:\n%s", name, text)
+		}
 	}
 }
