@@ -237,8 +237,8 @@ func pnonePackFacts(ag *packGen, p int, h *source.Hasher) {
 // body: a concrete, non-extern, non-naked, non-variadic, non-section,
 // non-runtime-hook, non-constant-time Mk function whose lowered tail signature
 // (abi.LowerTail) on this target has no byval parameter (byval functions belong
-// to tailbody.go) and, on non-Windows x86_64, uses at most
-// pnoneX64SysVMaxGPRegs (10) GP argument register slots.
+// to tailbody.go) and, on x86_64, uses at most pnoneX64MaxGPRegs GP argument
+// register slots (10, or 11 on Windows).
 func (g *packGen) pnoneFuncEligible(fi int) bool {
 	if fi < 0 || fi >= len(g.u.Funcs) {
 		return false
@@ -267,18 +267,19 @@ func (g *packGen) pnoneFuncEligible(fi int) bool {
 			return false
 		}
 	}
-	// On non-Windows x86_64 the inline stack probe overwrites r11 without
-	// saving it, and an inlined callee brings its probe into any clone, so
-	// r11 (and rax, an indirect musttail's target) never carry an argument.
-	if g.cfg.Target.Arch == types.ArchX64 && g.cfg.Target.OS != types.OSWindows && pnoneX64SysVGPRegs(as) > pnoneX64SysVMaxGPRegs {
+	// rax (Win64's __chkstk size, System V's indirect musttail target) and,
+	// off Windows, r11 (the inline stack probe's scratch) never carry an
+	// argument: see pnoneX64MaxGPRegs.
+	if g.cfg.Target.Arch == types.ArchX64 && pnoneX64SysVGPRegs(as) > pnoneX64MaxGPRegs(g.cfg.Target.OS) {
 		return false
 	}
 	return true
 }
 
 // pnoneX64SysVGPRegs counts the 64-bit general-purpose argument register slots
-// occupied by lowered signature as on non-Windows x86_64 (including a hidden
-// sret pointer and two slots per 128-bit integer).
+// occupied by lowered signature as on x86_64 (including a hidden sret pointer
+// and two slots per 128-bit integer); preserve_nonecc assigns them alike on
+// System V and Win64.
 func pnoneX64SysVGPRegs(as abi.Sig) int {
 	n := 0
 	if as.Ret.Kind == abi.Indirect {

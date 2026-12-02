@@ -3,12 +3,13 @@
 // on modified slices/pairs and inhibiting register dispatch. On System V
 // x86_64 the inline stack probe uses r11 as scratch, and LLVM's inliner gives a
 // body the probe of every callee it inlines, so r11 never carries an argument
-// of a preserve_nonecc body there (pnoneX64SysVMaxGPRegs).
+// of a preserve_nonecc body there; on Win64 rax, which passes __chkstk the
+// frame size, never does (pnoneX64MaxGPRegs).
 //
 // What: lowerSigTail / pnoneSigOf (abi.LowerTail signatures with the shared
 // pointee bounds of alias siblings), pnoneEmitEntry (Win64 C-ABI wrapper <->
 // Direct pair marshalling), pnoneStripProbeStack / pnoneBodyAttrs (probe-stack
-// dropped only on small leaf clones), pnoneX64SysVMaxGPRegs, and
+// dropped only on small leaf clones), pnoneX64MaxGPRegs, and
 // pnoneVerifyTailABI.
 //
 // How: emits preserve_nonecc bodies and declarations under abi.LowerTail so
@@ -255,12 +256,19 @@ func (g *packGen) pnoneBodyAttrs(fi int, attrs llvm.Attrs) llvm.Attrs {
 	return attrs
 }
 
-// pnoneX64SysVMaxGPRegs is the number of GP argument slots a preserve_nonecc
-// body may use on System V x86_64 (Linux, macOS), of the convention's 12
-// (r12-r15, rdi, rsi, rdx, rcx, r8, r9, r11, rax): r11 stays free for the
-// inline stack probe, which any inlined callee may bring and which uses r11
-// as scratch, and rax for the target of an indirect musttail call.
-const pnoneX64SysVMaxGPRegs = 10
+// pnoneX64MaxGPRegs is the number of GP argument slots a preserve_nonecc body
+// may use on x86_64, of the convention's 12 (r12-r15, rdi, rsi, rdx, rcx, r8,
+// r9, r11, rax). rax never carries one: a Win64 prologue passes __chkstk the
+// frame size in rax and would push a live rax around the call with no unwind
+// code, and on System V rax holds an indirect musttail's target. On System V
+// r11 never carries one either: the inline stack probe, which any inlined
+// callee may bring, uses r11 as scratch. Mk's __chkstk keeps r11 on Win64.
+func pnoneX64MaxGPRegs(os types.OS) int {
+	if os == types.OSWindows {
+		return 11
+	}
+	return 10
+}
 
 // pnoneTailParamClassifier adapts abi.LowerTail into a mir.TailParamClassifier.
 func (g *packGen) pnoneTailParamClassifier() mir.TailParamClassifier {
