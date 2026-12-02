@@ -3,10 +3,12 @@
 // parameter never holds, and its narrowing would put X where a set must be
 // in every type that reads E (`fn(): E!int` with E narrowed to int).
 //
-// What: setMember (whether a type names a parameter as a member of an
-// error set), standsAsSet (whether a parameter of the unit is an error
-// set), setClash (the `if T is X` that narrows a set to a non-set) and
-// setNamed (the syntax side of standsAsSet).
+// What: setMember and setWalk (whether a type names a parameter as a
+// member of an error set, through the fields of a struct or enum it
+// fills), standsAsSet and declaredSet (whether a parameter of an item is
+// an error set, under a narrowing and as written), setClash (the
+// `if T is X` that narrows a set to a non-set) and setNamed and namesSet
+// (the syntax side of declaredSet).
 //
 // How: a parameter stands as a set when the unit's signature, a bound of
 // its generics, or the syntax of the declaration that holds it (the
@@ -126,7 +128,7 @@ func (u *unit) setClash(c *ast.IsCond, idx int, x types.TypeID) bool {
 	case types.KErrorSet, types.KParam, types.KPoison:
 		return false
 	}
-	if !u.standsAsSet(uint32(idx)) {
+	if !u.m.standsAsSet(u.it, u.sig, u.env, uint32(idx)) {
 		return false
 	}
 	name := u.c.cfg.Interner.Str(u.env.gen[idx].Name)
@@ -136,56 +138,56 @@ func (u *unit) setClash(c *ast.IsCond, idx int, x types.TypeID) bool {
 	return true
 }
 
-// standsAsSet reports whether parameter i of the unit is an error set: named
-// in one by the unit's signature, a bound, the syntax that holds the unit,
-// or the narrowing in force.
-func (u *unit) standsAsSet(i uint32) bool {
-	if u.declaredSet(i) {
+// standsAsSet reports whether parameter i of env, in item it of signature
+// sig (nil when not read yet), is an error set: named in one by the
+// signature, a bound, the syntax that holds the item, or env's narrowing.
+func (m *Module) standsAsSet(it *types.Item, sig *types.Signature, env *Env, i uint32) bool {
+	if m.declaredSet(it, sig, env.gen, i) {
 		return true
 	}
-	for j, n := range u.env.narrow {
+	for j, n := range env.narrow {
 		if n == types.NoType || uint32(j) == i {
 			continue
 		}
-		if u.c.setMember(n, i) {
+		if m.c.setMember(n, i) {
 			return true
 		}
-		if t := u.tab.Get(n); t.Kind == types.KParam && t.Index == i && u.declaredSet(uint32(j)) {
+		if t := m.c.cfg.Types.Get(n); t.Kind == types.KParam && t.Index == i && m.declaredSet(it, sig, env.gen, uint32(j)) {
 			return true
 		}
 	}
 	return false
 }
 
-// declaredSet reports whether parameter i is named in an error set by the
-// unit's signature, a bound of its generics or the syntax that holds the
-// unit, as written (no narrowing).
-func (u *unit) declaredSet(i uint32) bool {
-	if s := u.sig; s != nil {
-		for _, p := range s.Params {
-			if u.c.setMember(p.Type, i) {
+// declaredSet reports whether parameter i is named in an error set by sig,
+// a bound of gens or the syntax that holds item it, as written (no
+// narrowing).
+func (m *Module) declaredSet(it *types.Item, sig *types.Signature, gens []types.GenericParam, i uint32) bool {
+	if sig != nil {
+		for _, p := range sig.Params {
+			if m.c.setMember(p.Type, i) {
 				return true
 			}
 		}
-		if u.c.setMember(s.Result, i) {
+		if m.c.setMember(sig.Result, i) {
 			return true
 		}
-		for _, m := range u.tab.Members(s.Errors) {
-			if m.IsParam && m.Param == i {
+		for _, mb := range m.c.cfg.Types.Members(sig.Errors) {
+			if mb.IsParam && mb.Param == i {
 				return true
 			}
 		}
 	}
-	for _, g := range u.env.gen {
+	for _, g := range gens {
 		for _, b := range g.Bounds {
 			for _, a := range b.Args {
-				if !a.IsConst && u.c.setMember(a.Type, i) {
+				if !a.IsConst && m.c.setMember(a.Type, i) {
 					return true
 				}
 			}
 		}
 	}
-	return u.m.setNamed(u.it, i)
+	return m.setNamed(it, i)
 }
 
 // setNamed reports whether the declaration holding item it (the enclosing
