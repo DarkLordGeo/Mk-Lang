@@ -11958,7 +11958,7 @@ This table lists the importable modules and the names each one exports. The [lib
 | `std.atomic` | `AtomicInt AtomicBool Atomic Spin SpinGuard Order Relaxed Acquire Release AcqRel SeqCst Fence Unordered Pause` |
 | `std.mmio` | `Load Store Fence Reg`, every call inside an unsafe block |
 | `std.mem` | `Fixed FixedHeap Fallback Counting Limit Failing Null Pool PoolIter PoolIterMut HeapPool HeapPoolIter HeapPoolIterMut Handle AllocTable OffsetOf Prefetch Zeroed AsBytes SliceAsBytes` |
-| `std.coll` | `SmallList HeapSmallList SmallListIter Deque HeapDeque DequeIter DequeIterMut PriorityQueue HeapPriorityQueue BTree HeapBTree BTreeIter BTreeIterMut IndexMap HeapIndexMap IndexMapIter IndexMapIterMut Bitset HeapBitset BitsetIterOnes` |
+| `std.coll` | `SmallList HeapSmallList SmallListIter Deque HeapDeque DequeIter DequeIterMut PriorityQueue HeapPriorityQueue BTree HeapBTree BTreeIter BTreeIterMut IndexMap HeapIndexMap IndexMapIter IndexMapIterMut Bitset HeapBitset BitsetIterOnes BTreeSet BTreeSetIter BTreeSetOpIter HeapSet HeapSetIter HeapSetOpIter` |
 | `std.text` | `Graphemes Clusters Normalize Form FoldCase Width ToUtf16 FromUtf16 WordBounds SentenceBounds Bounds ParagraphBounds BidiLevels Levels Run Direction Mirror LineBreaks Breaks Capped Sink CategoryOf Category ScriptOf Script ScriptExtensions Has Property UnicodeVersion` |
 | `std.math` | `Min Max Abs Sqrt Rng Integer AddOverflow SubOverflow MulOverflow WrapI32 WrapU32 CastSat CastSatF32 MulWide DivWide AddCarry SubBorrow`, the functions of section 18 in `f64` and with an `F32` suffix in `f32`, the integer bit operations with a width suffix, `Gcd CheckedPow CheckedPowU64 Pi E Ln2 Sqrt2 Inf Nan ShortestDigits ShortestDigitsInto ExactDigits Digits DigitMode` |
 | `std.simd` | `Vec Mask Lane CpuFeatures Choice Cpu Lanes Lookup16 Dispatch IndexByte IndexAny Count Equal Compare ValidUtf8 ValidWtf8 IsAscii Utf16Len Utf16LenBytes LastIndexByte Dot Sum` |
@@ -13486,6 +13486,42 @@ HeapBitset.Intersect(mut self, other: &HeapBitset)
 HeapBitset.IterOnes(&self): BitsetIterOnes from self
 HeapBitset.Free(self, a: &Alloc)
 BitsetIterOnes.Next(mut self): ?int
+BTreeSet[T].New(a: &Arena): BTreeSet[T]
+BTreeSet[T].Add(mut self, x: T into self): OutOfMemory!bool
+BTreeSet[T].Has(&self, x: &T): bool
+BTreeSet[T].Remove(mut self, x: &T): bool
+BTreeSet[T].Take(mut self, x: &T): ?T
+BTreeSet[T].Len(&self): int
+BTreeSet[T].First(&self): ?&T from self
+BTreeSet[T].Last(&self): ?&T from self
+BTreeSet[T].Iter(&self): BTreeSetIter[T]
+BTreeSet[T].Range(&self, lo: &T, hi: &T): BTreeSetIter[T] from self
+BTreeSet[T].IsSubset(&self, other: &BTreeSet[T]): bool
+BTreeSet[T].IsDisjoint(&self, other: &BTreeSet[T]): bool
+BTreeSet[T].Union(&self, other: &BTreeSet[T]): BTreeSetOpIter[T] from self, other
+BTreeSet[T].Intersection(&self, other: &BTreeSet[T]): BTreeSetOpIter[T] from self, other
+BTreeSet[T].Difference(&self, other: &BTreeSet[T]): BTreeSetOpIter[T] from self, other
+BTreeSet[T].SymmetricDifference(&self, other: &BTreeSet[T]): BTreeSetOpIter[T] from self, other
+BTreeSetIter[T].Next(mut self): ?&T from self.tree
+BTreeSetOpIter[T].Next(mut self): ?&T from self.a, self.b
+HeapSet[T].New(a: &Alloc): HeapSet[T]
+HeapSet[T].Add(mut self, a: &Alloc, x: T into self): OutOfMemory!bool
+HeapSet[T].Has(&self, x: &T): bool
+HeapSet[T].Remove(mut self, x: &T): bool
+HeapSet[T].Take(mut self, x: &T): ?T
+HeapSet[T].Len(&self): int
+HeapSet[T].Iter(&self): HeapSetIter[T]
+HeapSet[T].IsSubset(&self, other: &HeapSet[T]): bool
+HeapSet[T].IsDisjoint(&self, other: &HeapSet[T]): bool
+HeapSet[T].Union(&self, other: &HeapSet[T]): HeapSetOpIter[T] from self, other
+HeapSet[T].Intersection(&self, other: &HeapSet[T]): HeapSetOpIter[T] from self, other
+HeapSet[T].Difference(&self, other: &HeapSet[T]): HeapSetOpIter[T] from self, other
+HeapSet[T].SymmetricDifference(&self, other: &HeapSet[T]): HeapSetOpIter[T] from self, other
+HeapSet[T].Free(self, a: &Alloc)
+HeapSet[T].FreeEmpty(self, a: &Alloc)
+HeapSet[T].FreeEach(self, a: &Alloc, const release: fn(T))
+HeapSetIter[T].Next(mut self): ?&T from self.t
+HeapSetOpIter[T].Next(mut self): ?&T from self.a, self.b
 
 // std.text. Category, Script and Property below are text's, generated from the UCD
 // Script and Property may gain members

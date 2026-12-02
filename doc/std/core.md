@@ -350,7 +350,7 @@ A map made with `New` hashes with one fixed fast function and no key. Its order 
 
 An arena container (`List`, `Map`, `Set`, `Text`) needs no release: the arena frees it, and what it holds with it, unconsumed. So an arena container holds no linear value: every call that would store one is E0701 (below), and a container of linear values is a heap container. A heap container (`HeapList`, `HeapMap`, `TextMap`, `HeapText`) and a `Box` are linear, so the compiler rejects a path that drops one. Each remembers the allocator it was made with, and a call that allocates or frees with another one panics (code 12).
 
-**`Free`.** `HeapList`, `HeapMap`, `TextMap`, `HeapText`, `Box` and `Chan` implement `Free` when each element type is not linear or is itself `Free`; so do [`coll`](coll.md#freeing-a-heap-container)'s `HeapSmallList`, `HeapDeque`, `HeapPriorityQueue`, `HeapBTree` and `HeapBitset`, and [`mem`](mem.md#pools-and-handles)'s `HeapPool`. Their `Free(a)` frees every element, then the storage, so it never panics. It is O(1) when the elements have nothing to release, since nothing is walked; otherwise it walks the elements and calls their own `Free`.
+**`Free`.** `HeapList`, `HeapMap`, `TextMap`, `HeapText`, `Box` and `Chan` implement `Free` when each element type is not linear or is itself `Free`; so do [`coll`](coll.md#freeing-a-heap-container)'s `HeapSmallList`, `HeapDeque`, `HeapPriorityQueue`, `HeapBTree`, `HeapSet` and `HeapBitset`, and [`mem`](mem.md#pools-and-handles)'s `HeapPool`. Their `Free(a)` frees every element, then the storage, so it never panics. It is O(1) when the elements have nothing to release, since nothing is walked; otherwise it walks the elements and calls their own `Free`.
 
 ```mk
 // verdict: ok
