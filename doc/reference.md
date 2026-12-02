@@ -3454,7 +3454,7 @@ rect 3 by 4
 - The arms cover every value of the scrutinee types (E0306). See [exhaustiveness](#exhaustiveness).
 - Each arm has as many comma-separated patterns as `match` has scrutinees (E0101), an optional `if cond` guard, and a block, one arm per line. There is no fall-through between arms.
 - A guard `if cond` has type `bool` (E0301). Pattern bindings are borrowed immutably while `cond` runs, before any arm moves happen; if `cond` evaluates to `false`, subsequent arms are tried.
-- A guard may write what a match reads through a reference (`match &e`, `match mut e`, or a reference-typed `e`): the arms after a failed guard test the value as the guard left it, and if none of them matches it, the match panics `unreachable`. `match e` tests a copy made when the match begins, so a guard that writes `e` does not change what the later arms see.
+- A guard that writes what its arm's bindings reach, or borrows it `mut`, is E0501. A guard whose arm binds nothing through the scrutinee may write what a match reads through a reference (`match &e`, `match mut e`, or a reference-typed `e`): the arms after a failed guard test the value as the guard left it, and if none of them matches it, the match panics `unreachable`. `match e` tests a copy made when the match begins, so a guard that writes `e` does not change what the later arms see.
 - `match e` moves a value that is not plain, and `match &e` and `match mut e` do not. See [what a binding holds](#what-a-binding-holds).
 
 ```mk
@@ -3495,6 +3495,27 @@ export Main(sys: &System): WriteError!void {
 
 ```text
 three
+```
+
+```mk
+// verdict: reject E0501
+enum Cell {
+    Num(n: int)
+    Text(s: str)
+}
+
+ToText(c: mut Cell): bool {
+    *c = Cell.Text(s: "x")
+    return false
+}
+
+First(c: mut Cell): int {
+    match c {
+        .Num(n) if ToText(c) { return *n } // <- E0501
+        .Num(n) { return *n }
+        .Text(s) { return s.Len() }
+    }
+}
 ```
 
 - On a linear value, each arm of `match e` consumes all of it: every linear part is bound, taken apart by a struct pattern (`some(Res(id))`, or `some(Token())` for a struct with no fields), or tested to a variant that holds nothing linear; in an arm of [alternatives](#alternatives), by the side that matched. `_`, also inside a constructor (`some(_)`, `ok(_)`), consumes nothing, so an arm that leaves a linear part is E0402 ([R2](memory.md#r2-linear-values-are-consumed-exactly-once-on-every-path)).

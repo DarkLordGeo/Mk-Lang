@@ -420,6 +420,7 @@ func (bl *builder) evalGuard(guard ast.Expr, pats []ast.Pattern, places []mir.Pl
 	condTmp := bl.newTemp(types.Bool, at)
 	bl.pushFrame(at)
 	guardTemps := map[ast.NodeID]mir.LocalID{}
+	var held []mir.LocalID
 	guardPlaces := map[ast.NodeID]mir.Place{}
 	for j, q := range pats {
 		if q == nil || j >= len(modes) {
@@ -463,6 +464,9 @@ func (bl *builder) evalGuard(guard ast.Expr, pats []ast.Pattern, places []mir.Pl
 			}
 			g := bl.newTemp(refT, id.Span())
 			guardTemps[key] = g
+			if mode != ByValue {
+				held = append(held, g)
+			}
 			if mode == ByValue {
 				guardPlaces[key] = bl.deref(bl.b.Place(g), id.Span())
 			} else {
@@ -486,6 +490,7 @@ func (bl *builder) evalGuard(guard ast.Expr, pats []ast.Pattern, places []mir.Pl
 	bl.guardPlaces = savedGuardPlaces
 	if bl.open() {
 		bl.assign(bl.b.Place(condTmp), use(condOp), at)
+		bl.holdGuardLoans(held, at)
 	}
 	bl.popFrame()
 	if bl.open() {
