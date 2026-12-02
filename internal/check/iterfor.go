@@ -49,6 +49,9 @@ func (u *unit) iterHead(h *ast.InHead, src *ast.RefSource, xt types.TypeID) (typ
 	if !ok {
 		return types.Poison, false
 	}
+	if cs == nil {
+		return types.Poison, true // reported (two bounds declare Next)
+	}
 	sig := cs.sig
 	if (sig.Receiver != types.ByMut && sig.Receiver != types.ByShared) || len(sig.Params) != 1 || sig.Errors != types.EmptyErrors ||
 		u.tab.Kind(sig.Result) != types.KOptional {
@@ -104,7 +107,8 @@ func (u *unit) iterHead(h *ast.InHead, src *ast.RefSource, xt types.TypeID) (typ
 
 // nextMethod finds `Next` on v: a method of a named type, or a method of an
 // interface among a type parameter's bounds. A private Next of another
-// module's type is E0204 at at.
+// module's type is E0204 at at. Two bounds declaring Next are E0206 at at,
+// and the callee is then nil with true: the loop is reported.
 func (u *unit) nextMethod(v types.TypeID, next source.Symbol, at source.Span) (*callee, bool) {
 	vt := u.tab.Get(v)
 	switch vt.Kind {
@@ -130,23 +134,17 @@ func (u *unit) nextMethod(v types.TypeID, next source.Symbol, at source.Span) (*
 		if int(pi) >= len(u.env.gen) {
 			return nil, false
 		}
-		for _, b := range u.env.gen[pi].Bounds {
-			if b.Kind != types.BoundInterface || b.Item == types.NoItem {
-				continue
-			}
-			it := u.c.cfg.Items.Get(b.Item)
-			// The interface's method list decides the loop either way: a
-			// dependency that gives it a Next re-checks this one.
-			u.x.rec.signature(it.Key)
-			d, ok := u.c.declOfItem(it).(*types.InterfaceDecl)
-			if !ok {
-				continue
-			}
-			for k := range d.Methods {
-				if d.Methods[k].Name == next {
-					return &callee{kind: UseIfaceMethod, item: b.Item, index: uint32(k), sig: &d.Methods[k], self: v, pre: b.Args}, true
-				}
-			}
+		// Every bound's method list decides the loop (boundMethods records
+		// each as read), and the bounds read under the narrowing in force,
+		// as for a call x.Next(). Two bounds declaring Next are E0206.
+		ms := u.boundMethods(u.c.narrowedBounds(u.env, u.env.gen[pi].Bounds), next)
+		if len(ms) > 1 {
+			u.boundAmbiguous(v, at, next, ms)
+			return nil, true
+		}
+		if len(ms) == 1 {
+			m := ms[0]
+			return &callee{kind: UseIfaceMethod, item: m.bound.Item, index: uint32(m.index), sig: m.sig, self: v, pre: m.bound.Args}, true
 		}
 	}
 	return nil, false
