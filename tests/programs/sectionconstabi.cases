@@ -1,0 +1,5 @@
+# A run test of section consts naming functions no body reads (one a
+# generic instance sharing another's body): every pack must give those
+# functions the C ABI. Both profiles, both targets: the same line everywhere.
+case ok
+stdout sectionconstabi.out
