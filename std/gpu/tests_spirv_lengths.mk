@@ -239,3 +239,45 @@ test "spirv bindings: 64 bindings over shared wide structs size them once" (sys:
     }
     r.Free(h)
 }
+
+test "spirv decorations: the first of two equal decorations wins, in any order" (sys: &System) {
+    a := sys.arena
+    var buf := List[u8].New(a)
+    SpvLimStart(a, mut buf, 200)
+    // Decorations out of target order, with Binding given twice.
+    PushOp3(a, mut buf, SpvOpDecorate, 99, SpvDecBinding, 5)
+    PushOp4(a, mut buf, SpvOpMemberDecorate, 90, 1, SpvDecOffset, 0)
+    PushOp2(a, mut buf, SpvOpDecorate, 90, SpvDecBlock)
+    PushOp3(a, mut buf, SpvOpDecorate, 99, SpvDecDescriptorSet, 2)
+    PushOp4(a, mut buf, SpvOpMemberDecorate, 90, 0, SpvDecOffset, 16)
+    PushOp3(a, mut buf, SpvOpDecorate, 99, SpvDecBinding, 7)
+    PushOp4(a, mut buf, SpvOpMemberDecorate, 90, 0, SpvDecOffset, 32)
+    PushOp2(a, mut buf, SpvOpTypeFloat, 2, 32)
+    PushOp3(a, mut buf, SpvOpTypeVector, 11, 2, 4)
+    PushOp3(a, mut buf, SpvOpTypeStruct, 90, 2, 11)
+    PushOp3(a, mut buf, SpvOpTypePointer, 91, SpvScUniform, 90)
+    PushOp3(a, mut buf, SpvOpVariable, 91, 99, SpvScUniform)
+    h := sys.heap.Alloc()
+    r := try ReflectSpirv(h, buf.Items(), Stage.Compute, "main")
+    Assert(r.bindings.Len() == 1)
+    Assert(r.bindings[0].set == 2)
+    Assert(r.bindings[0].binding == 5)
+    Assert(r.bindings[0].kind == SpvBindUniform)
+    // f32 at 16, vec4 at 0: the block ends at 20.
+    Assert(r.bindings[0].block_size == 20)
+    r.Free(h)
+}
+
+test "spirv decorations: a member index past 2^31 is BadShader" (sys: &System) {
+    a := sys.arena
+    for m in [u32(0x80000000), u32(0xFFFFFFFF)] {
+        var buf := List[u8].New(a)
+        SpvLimStart(a, mut buf, 200)
+        PushOp3(a, mut buf, SpvOpMemberDecorate, 90, m, SpvDecBlock)
+        PushOp3(a, mut buf, SpvOpDecorate, 99, SpvDecDescriptorSet, 0)
+        PushOp3(a, mut buf, SpvOpDecorate, 99, SpvDecBinding, 0)
+        PushOp2(a, mut buf, SpvOpTypeFloat, 2, 32)
+        SpvLimTail(a, mut buf, 2, SpvLimUniform)
+        Assert(SpvLimIs(SpvLimCheck(buf.Items()), Misuse.BadShader))
+    }
+}
