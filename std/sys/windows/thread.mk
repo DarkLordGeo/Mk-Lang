@@ -13,7 +13,8 @@
 // holds a handle to itself and its id in a table while its entry runs,
 // and closes that handle when the entry returns, so a thread that has
 // ended holds no handle. The table answers the fault handler's test of
-// whose thread faulted (ThreadMade) and ThreadInterrupt's lookup by id.
+// whose thread faulted (ThreadMade) and ThreadInterrupt's lookup by id;
+// an ending thread frees its entry only once no lookup reads its handle.
 
 import std.raw
 
@@ -113,10 +114,10 @@ const MadeSlots: int = 2048
 
 // MadeTable holds the ids of the live threads ThreadStart made, one word
 // each, 0 for a free word (no thread's id is 0), MadeClaiming while a
-// thread fills its entry; hs holds each thread's handle to itself, and
-// users counts the ThreadInterrupt calls reading an entry's handle. Only a
-// thread itself stores its id, and it clears the word before it ends: std
-// ends no thread it made but by its entry's return.
+// thread fills its entry or leaves it; hs holds each thread's handle to
+// itself, and users counts the ThreadInterrupt calls reading an entry's
+// handle. Only a thread itself stores its id, and it frees the word before
+// it ends: std ends no thread it made but by its entry's return.
 struct MadeTable {
     ids: [2048]u32
     hs: [2048]u64
@@ -125,8 +126,8 @@ struct MadeTable {
 
 var Made: MadeTable = MadeTable(ids: [0; 2048], hs: [0; 2048], users: [0; 2048])
 
-// MadeClaiming marks an id word whose entry is being filled: thread ids
-// are multiples of four, so no thread's id is 1.
+// MadeClaiming marks an id word whose entry is being filled or left:
+// thread ids are multiples of four, so no thread's id is 1.
 const MadeClaiming: u32 = 1
 
 // MadeWord is word k of the table, as an atomic.
@@ -171,14 +172,17 @@ MadeEnter(h: uint): int {
 }
 
 // MadeLeave frees the entry MadeEnter gave (nothing for -1) and closes h,
-// the thread's handle to itself (nothing for 0). The id is cleared first;
-// a ThreadInterrupt that counted itself in users before that clear may
-// still use the handle, so the close waits until users is 0.
+// the thread's handle to itself (nothing for 0). The id is replaced by
+// MadeClaiming first, which no lookup matches; a ThreadInterrupt that
+// counted itself in users before that store may still read and use the
+// handle, so the close, and the store of 0 that frees the entry for
+// another thread, wait until users is 0.
 MadeLeave(k: int, h: uint) {
     if k >= 0 {
         // Edge: seq_cst; this store and ThreadInterrupt's Add then Load
-        // of the id: either it sees 0, or this Load of users sees it.
-        MadeWord(k).Store(0)
+        // of the id: either it sees MadeClaiming, or this Load of users
+        // sees its count.
+        MadeWord(k).Store(MadeClaiming)
         for MadeUsers(k).Load() != 0 {
             ThreadYield()
         }
@@ -187,6 +191,12 @@ MadeLeave(k: int, h: uint) {
         unsafe "h is this thread's own handle, used by no one now" {
             _ = CloseHandle(h)
         }
+    }
+    if k >= 0 {
+        // Edge: seq_cst; the entry is free only after the handle is
+        // closed: a reader that sees this 0 or a later id reads no handle
+        // of this thread.
+        MadeWord(k).Store(0)
     }
 }
 
@@ -339,11 +349,13 @@ export ThreadInterrupt(thread: uint): bool {
     }
     for k in 0..MadeSlots {
         // Edge: seq_cst; the Add, then the second Load of the id, against
-        // MadeLeave's Store of 0, then its Load of users.
+        // MadeLeave's Store of MadeClaiming, then its Load of users: the
+        // entry stays this thread's, and its handle open, until users is 0.
         if MadeWord(k).Load() == id {
             _ = MadeUsers(k).Add(1)
             var ok := true
             if MadeWord(k).Load() == id {
+                _ = TestPoint(15)
                 h := Trunc[uint](MadeHandle(k).Load())
                 if h != 0 {
                     unsafe "a kernel32 call that passes no memory, only values and handles" {

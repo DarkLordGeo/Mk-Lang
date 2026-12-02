@@ -285,9 +285,7 @@ ResolveFinish(op: *Op, o: *u8) {
 /// waits for a routine already running); 3: it returned but left another
 /// word; 4: no page or no thread. On 2 the word
 /// is set idle, so the routine returns without posting, and the page is
-/// left to it. The thread's handle (ThreadStart's value) is not closed: a
-/// test-only leak of one handle per call, which no block that judges a
-/// handle count calls.
+/// left to it.
 /// Tests only. Allocates nothing that outlives the call.
 export ResolveProbe(): u32 {
     unsafe "a page of this process; the probe thread reads it until it sets done" {
