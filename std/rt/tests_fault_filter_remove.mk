@@ -125,8 +125,9 @@ const FfTombMin: u64 = 64
 const FfMovedMin: u64 = 64
 
 // FfPatience bounds each wait on the reader: past it the block fails rather
-// than hang (nanoseconds).
-const FfPatience: i64 = 60_000_000_000
+// than hang, and both waits together stay inside the 60 s watchdog that
+// std/rt-sched_harness_test.go gives each block (nanoseconds).
+const FfPatience: i64 = 20_000_000_000
 
 // FfReader leases without pause and checks each lease's list: every word
 // non-zero and each above the one before, as the words were added, and the
