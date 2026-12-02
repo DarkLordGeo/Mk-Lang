@@ -160,9 +160,9 @@ ClaimSendThenWait(srv: mut WinPipeListener, io: Io, v: uint, push: bool, err_out
 }
 
 // ClaimRounds runs rounds connections, each sending one section handle;
-// the test's dial takes it with RecvHandles when take, else reads one raw
-// byte and hangs up. It returns how many more handles are open after the
-// rounds than before.
+// the test's dial takes it with RecvHandles when take, else reads the
+// frame's 33 bytes raw (so the send completes) and hangs up. It returns
+// how many more handles are open after the rounds than before.
 ClaimRounds(sy: &System, tag: str, take: bool, rounds: int): int {
     io := sy.io
     a := sy.heap.Alloc()
@@ -189,7 +189,15 @@ ClaimRounds(sy: &System, tag: str, take: bool, rounds: int): int {
             if take {
                 _ = cli.RecvHandles(a, io, mut b[..], mut got) else { 0 }
             } else {
-                _ = cli.Read(io, mut b[..]) else { 0 }
+                var raw: [33]u8 = [0; 33]
+                var off := 0
+                for off < 33 {
+                    n := cli.Read(io, mut raw[off..]) else { 0 }
+                    if n == 0 {
+                        break
+                    }
+                    off += n
+                }
             }
             cli.Close()
         }
@@ -342,7 +350,7 @@ test "WinPipe refuses a frame whose canceled send won its token back, and leaves
         var conn := srv.Accept(io).Must()
         var canceled := false
         scope sc := io.Scope() {
-            sc.CancelAfter(time.Millis(30))
+            sc.CancelAfter(time.Millis(200))
             var big: [98304]u8 = [7; 98304]
             var hs: [1]uint = [shm.handle]
             conn.SendHandles(io, big[..], hs[..]) else e {
