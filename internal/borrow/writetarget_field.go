@@ -4,13 +4,15 @@
 // root a loan targets: the argument may borrow a field of a split local
 // (`mut o.sub`), or reach a parameter's node through a field path of its own.
 // What: splitStepField, the field of a split root a pathed write lands in and
-// the type its step indexes; abstractWritePrefix and writePrefixes, the
-// parameter-relative field path of the place a loan reaches in a
-// parameter's node; paramStructStep, whether a step indexes the parameter's
-// own struct (its isolated field nodes and allocator fields apply).
-// How: both read the loan's place (keyOf for a split local, fieldPathOfLoan
-// for a parameter's node) instead of assuming the loan borrows its whole
-// target.
+// the type its step indexes; argSubPlace and argSubPlaceOf, the field path
+// inside a referent that the argument borrows (`mut h.sub`); writePrefixes
+// and abstractWritePrefix, the parameter-relative field path of the place a
+// loan reaches in a parameter's node; paramStructStep, whether a step
+// indexes the parameter's own struct (its isolated field nodes and
+// allocator fields apply).
+// How: they read the loan's place (keyOf for a split local, fieldPathOfLoan
+// for a parameter's node, the place of a borrow through a deref, which has
+// no target root) instead of assuming the loan borrows its whole target.
 
 package borrow
 

@@ -609,7 +609,7 @@ func (c *checker) storeArgPath(st *state, ctx *stmtCtx, path []uint32, argH, arg
 	if round > 0 {
 		base = c.sets.unite(own[p], c.sets.minus(added, S))
 	}
-	plan := c.resolveWriteTargets(st, base, path)
+	plan := c.resolveWriteTargets(st, base, own[p], path)
 	var roots []rootID
 	var fld []int
 	var paths [][]uint32
@@ -636,18 +636,20 @@ func (c *checker) isOtherParamN2FLoan(p types.ParamIndex, l loanID, step int) bo
 }
 
 // resolveWriteTargets resolves a pathed store (`x into p.a.b`) from base, the
-// argument's loans. A step indexes the type of what the loan met at that
-// step borrows: for a split local, the field the loan borrows (all of the
-// root, or one field, where every write through it lands: splitStepField);
-// for a parameter's node, the parameter's own struct only when the loan
-// borrows all of it (paramStructStep), and the write's path in that
-// parameter is the place's path followed by the rest of the store path
-// (abstractWritePrefix).
-func (c *checker) resolveWriteTargets(st *state, base setID, path []uint32) writePlan {
+// argument's loans (argOwn: its own, before the call stored into it). A
+// step indexes the type of what the loan met at that step borrows: for a
+// split local, the field the loan borrows (all of the root, or one field,
+// where every write through it lands: splitStepField); for a parameter's
+// node, the parameter's own struct only when the loan borrows all of it
+// (paramStructStep), and the write's path in that parameter is the place's
+// path followed by the rest of the store path (abstractWritePrefix). A
+// borrow among argOwn of a field inside a referent (argSubPlaceOf) says
+// the argument points below the root its other loans name.
+func (c *checker) resolveWriteTargets(st *state, base, argOwn setID, path []uint32) writePlan {
 	var plan writePlan
 	cur := base
 	pre := writePrefixes{}
-	sub := c.argSubPlaceOf(base)
+	sub := c.argSubPlaceOf(argOwn)
 	for si, step := range path {
 		last := si == len(path)-1
 		var next setID
