@@ -175,14 +175,17 @@ func (pe *packEmit) deadIoEntry(rl types.Reloc) bool {
 }
 
 // constRelocs is the data relocations of cv's bytes: each data relocation
-// to its const's symbol, each function relocation to its instance, and a
-// dead IoTable entry to the pack's trap stub.
-func (pe *packEmit) constRelocs(cv *types.ConstValue) []Reloc {
+// to its const's symbol (or to dataSym's, when it is not nil: a var
+// global's writable copies, vardata.go), each function relocation to its
+// instance, and a dead IoTable entry to the pack's trap stub.
+func (pe *packEmit) constRelocs(cv *types.ConstValue, dataSym func(types.Reloc) string) []Reloc {
 	io := pe.isIoTable(cv.Type)
 	var rels []Reloc
 	for _, rl := range cv.Relocs {
 		var sym string
 		switch {
+		case rl.Kind == types.RelocData && dataSym != nil:
+			sym = dataSym(rl)
 		case rl.Kind == types.RelocData:
 			sym = pe.constSym(rl.Data)
 		case rl.Kind == types.RelocFn && io && pe.deadIoEntry(rl):

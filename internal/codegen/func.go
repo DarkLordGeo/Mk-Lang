@@ -46,6 +46,9 @@ type packGen struct {
 	reprs map[types.TypeID]*repr
 	// nonnull memoizes holdsNonnull (nonnull.go).
 	nonnull map[types.TypeID]bool
+	// varNeed memoizes varNeeds and mutHold holdsMutWord (vardata.go).
+	varNeed map[types.ConstID]bool
+	mutHold map[types.TypeID]bool
 	// siteRef memoizes siteRefType (&std.rt.Site).
 	siteRef types.TypeID
 	sigs    map[string]*lsig

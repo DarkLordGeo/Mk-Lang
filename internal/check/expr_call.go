@@ -1035,6 +1035,7 @@ func (u *unit) receiver(x ast.Expr, mode types.Receiver, v types.TypeID, n int) 
 	if adj.Kind != AdjNone || adj.Deref > 0 {
 		*u.b.adjust(x.ID()) = adj
 	}
+	u.packedReceiver(x, adj) // E1101, as for an explicit & or mut
 	return passed
 }
 

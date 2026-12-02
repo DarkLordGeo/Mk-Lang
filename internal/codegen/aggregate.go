@@ -343,8 +343,7 @@ func (g *packGen) defineGlobal(item types.ItemID, d *types.GlobalDecl) llvm.Valu
 	r := g.reprOf(d.Type)
 	var init llvm.Value
 	if d.HasValue {
-		cv := g.env.Consts().Get(d.Value)
-		init = g.constInit(cv)
+		init = g.varInit(g.env.Consts().Get(d.Value)) // writable pointees get copies (vardata.go)
 	} else {
 		init = m.ZeroInit(m.Array(max(r.size, 1), m.I(8)))
 	}

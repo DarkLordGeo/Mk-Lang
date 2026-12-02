@@ -1,0 +1,4 @@
+# A global, a field after a byte, torn-read detection on every carrier, and a 128-bit
+# count across the lo-to-hi carry.
+case ok
+stdout atomic128.out
