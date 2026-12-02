@@ -437,7 +437,8 @@ struct SpvSizeFrame {
 }
 
 // Every size it computes stays within SpirvMaxTypeSize, and each type is
-// sized once per call (sizes[ti]), so shared subtypes cost O(types + members).
+// sized once per call (sizes[ti]), so a subtype shared by many members is
+// walked once.
 SpvTypeSize(b: []u8, s: &SpvScratch, root_id: u32): Invalid!int {
     var stack: [64]SpvSizeFrame = [SpvSizeFrame(type_id: 0, step: 0, acc_size: 0, member_idx: 0); 64]
     var sizes: [512]int = [-1; 512]
@@ -809,6 +810,9 @@ ValidateAndParseSpirv(b: []u8, stage: Stage, entry: str, a: ?&Alloc): Error!?Spi
             val := if wc >= 5 { ReadWord(b, pos + 4) } else { u32(0) }
             try SpvAddDec(mut scr, SpvDecRec(target: tgt, member: mem, dec: dec, val: val), pos)
         } else if SpvTypeIdWord(op) {
+            if wc < 2 {
+                fail Invalid(misuse: Misuse.BadShader, at: pos)
+            }
             rid := ReadWord(b, pos + 1)
             w1 := if wc >= 3 { ReadWord(b, pos + 2) } else { u32(0) }
             w2 := if wc >= 4 { ReadWord(b, pos + 3) } else { u32(0) }
