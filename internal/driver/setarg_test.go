@@ -89,6 +89,30 @@ func TestSetParamArgumentCheck(t *testing.T) {
 	})
 }
 
+// TestSetParamArgumentImported: the generic whose body writes E as an error
+// is in another module, whose syntax the caller's check never reads: the
+// instance is refused all the same, at the importer's call.
+func TestSetParamArgumentImported(t *testing.T) {
+	t.Parallel()
+	dir := writeTree(t, pkgFiles(map[string]string{
+		"src/lib/lib.mk": "export error A\n\nexport G[E](x: &E): int {\n    if E is E | A {\n        return 1\n    }\n    return 0\n}\n",
+		"src/main/main.mk": "import src.lib\n\nexport Main(sys: &System): WriteError!void {\n    a := 1\n    e := lib.A\n" +
+			"    r := lib.G(&e) + lib.G(&a)\n    try sys.Print(\"{r}\\n\", (r))\n}\n",
+	}))
+	s, err := NewSession(Config{Root: dir, LazyStd: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := s.Check()
+	var got []string
+	for _, e := range r.Report.Diags {
+		got = append(got, e.Diag.Code.String())
+	}
+	if strings.Join(got, " ") != "E0701" || !strings.Contains(r.Report.Text(r.Sources), "lib.G(&a)") {
+		t.Fatalf("want one E0701 at lib.G(&a), got %v:\n%s", got, r.Report.Text(r.Sources))
+	}
+}
+
 func TestSetParamArgumentRuns(t *testing.T) {
 	t.Parallel()
 	out, errOut, code := buildRunText(t, setArgDecls+`
