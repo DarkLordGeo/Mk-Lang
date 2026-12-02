@@ -32,6 +32,7 @@ import std.tls
 | A server's certificate and key | `Identity` |
 | Read and write | `Conn.Read`, `Conn.WriteAll`, `Conn.Reader`, `Conn.Writer` |
 | The protocol the handshake chose | `Conn.Alpn` |
+| Resume a session | `cfg.resume`, `Conn.Session` and `cfg.session` on a client; `cfg.tickets` on a server; `Conn.Resumed` |
 | End a connection | `Conn.Close`, or `Conn.Abandon` on an error path |
 | `https` and `wss` clients | `Connector(&cfg)` in `http.ClientLimits.secure` or `websocket.Options.secure` |
 | An `https` server | `Acceptor(&cfg)` in `http.ServerOptions.secure` |
@@ -42,7 +43,8 @@ import std.tls
 - TLS 1.3 (RFC 8446), client and server, with X25519 and P-256 key shares, the cipher suites TLS_AES_128_GCM_SHA256, TLS_AES_256_GCM_SHA384 and TLS_CHACHA20_POLY1305_SHA256, HelloRetryRequest, KeyUpdate, ALPN and SNI. A server's key is P-256 or Ed25519.
 - A client accepts a server certificate whose key is P-256, P-384, RSA of 2048 bits or more, or Ed25519.
 - A TLS 1.2 client (RFC 5246) with ECDHE and AEAD suites and the extended master secret. It is off unless `min_version` is `Tls12`. A TLS 1.2 server without the extended master secret is refused with `Unsupported`.
-- There is no resumption, PSK, 0-RTT, client certificate, renegotiation or compression. A client asked for a certificate answers with none; a TLS 1.2 server's renegotiation request fails the connection with `Protocol`.
+- TLS 1.3 session resumption with tickets (RFC 8446 2.2), opt-in on each side: `psk_dhe_ke` only, so every resumed handshake still makes a fresh X25519 or P-256 exchange. A server seals its tickets statelessly with a `TicketKey` and accepts them for 7 days. QUIC handshakes neither ask for nor resume tickets.
+- There is no external PSK, 0-RTT, client certificate, renegotiation or compression. Without 0-RTT there is no early data to replay, so std.tls keeps no anti-replay state; a server skips early data a client sends anyway. A client asked for a certificate answers with none; a TLS 1.2 server's renegotiation request fails the connection with `Protocol`.
 
 Every key and secret lives in a `std.crypto` key object or in a buffer of the connection that is wiped when it is replaced or the connection ends. No branch, index or loop bound depends on a secret.
 
@@ -58,6 +60,9 @@ A `Config` is a plain record of settings: references and slices into your memory
 | `min_version` | `Tls13` | The lowest version a client accepts; `Tls12` turns on the TLS 1.2 client |
 | `handshake` | 10 s | The longest a handshake may take |
 | `close` | 5 s | The longest `Close` may wait for the peer |
+| `resume` | `false` | A client: ask for session tickets, keep the last one for `Conn.Session`, and offer `session` |
+| `session` | `none` | A client with `resume`: the `Session` to resume, from an earlier connection's `Conn.Session`; offered only to its host, until it expires |
+| `tickets` | `none` | A server: the `TicketKey` its tickets are sealed with; `none` issues and resumes none |
 
 With `roots` set to `none`, a client verifies against the system's roots: `x509.SystemPool`, or `x509.SystemRoots` under a `Sim`'s, `Recorder`'s or `Replayer`'s `Io`. See [the system's roots](x509.md#the-systems-roots).
 
@@ -67,7 +72,7 @@ A client checks the server's chain with `x509.Verify` for the `host` it was give
 
 `Client` and `Server` take the `net.Conn` and run the handshake. On success the returned `Conn` holds the connection; on failure the connection stays yours, mid-handshake, to `Close` or `Abandon`.
 
-A `tls.Conn` is linear, `Send` and `Share`. Its read half and its write half each have a lock, so one task can `Read` while another calls `WriteAll`. Its state, about 66 KiB, is on the heap you pass. It keeps that heap and the connection, but never its `Config`. It copies what it needs of the `Config` and the host name, such as the chosen ALPN protocol, so it outlives both.
+A `tls.Conn` is linear, `Send` and `Share`. Its read half and its write half each have a lock, so one task can `Read` while another calls `WriteAll`. Its state, about 72 KiB, is on the heap you pass. It keeps that heap and the connection, but never its `Config`. It copies what it needs of the `Config` and the host name, such as the chosen ALPN protocol, so it outlives both.
 
 The signature states it: the result is `from h, conn`, and the `Config` is a local that ends with the function.
 
@@ -376,7 +381,7 @@ Runs the client side of a TLS handshake over conn with the server
 named host, and returns the TLS connection. On success the Conn holds
 conn; on failure conn stays the caller's, mid-handshake, to Close or
 Abandon. Two scalar multiplications and the chain's checks; allocates
-the connection's state on h (about 66 KiB, freed by Close or Abandon)
+the connection's state on h (about 72 KiB, freed by Close or Abandon)
 and the handshake's buffers on an arena of h, freed before it returns.
 
 It speaks TLS 1.3 (RFC 8446), or TLS 1.2 (RFC 5246, ECDHE and AEAD
@@ -387,6 +392,14 @@ HelloRequest, since there is no renegotiation. The handshake uses c's
 roots, protocols and limits, and x509.Verify checks the server's chain
 for host at the wall clock. A server's request for a client certificate
 is answered with none.
+
+With c.resume, the client asks for session tickets, which Conn.Session
+returns, and offers c.session when it is a TLS 1.3 session of host that
+has not expired. A server that takes it resumes the session (RFC 8446
+2.2, Conn.Resumed): the chain is not sent or checked again, the session
+having been verified for host, and a fresh X25519 or P-256 exchange
+still keys the connection. A server that does not take it makes a full
+handshake.
 
 With roots none, the chain is checked against the system's pool,
 x509.SystemPool: on Linux the whole store is read and parsed by the
@@ -436,6 +449,18 @@ Fields:
   time.TimedOut; zero or less fails at once.
 - `close: time.Duration`: The longest a Close may wait for the peer before it fails with
   time.TimedOut, also under a NoCancel Io.
+- `resume: bool`: A client: whether it asks for TLS 1.3 session tickets (RFC 8446
+  4.2.9) and keeps the last one each connection gets, for
+  Conn.Session, and offers session. false asks for none.
+- `session: ?&Session`: A client with resume: the session to resume (RFC 8446 2.2), from
+  Conn.Session of an earlier connection. It is offered only to the
+  host it was verified for and until it expires; a server that does
+  not take it makes a full handshake. none resumes nothing.
+- `tickets: ?&TicketKey`: A server: the key its session tickets are sealed with. With one,
+  the server sends a ticket after each handshake whose client asked
+  for tickets, valid for 7 days, and resumes a client that offers a
+  ticket sealed under it within that time. none issues no ticket and
+  resumes nothing.
 
 ### `Conn`
 
@@ -523,6 +548,32 @@ error is its ReadError; whether it was a timeout is read from the
 scope. Bytes it buffered and the caller did not read are lost when it is
 dropped. O(1); allocates nothing.
 
+### `Conn.Resumed`
+
+```
+export Conn.Resumed(&self): bool
+```
+
+Whether the handshake resumed a session (RFC 8446 2.2): authenticated
+by a PSK from an earlier connection, with no certificate sent or
+checked. O(1); allocates nothing.
+
+### `Conn.Session`
+
+```
+export Conn.Session(&self, io: Io): Canceled!?Session
+```
+
+- Errors: Canceled
+
+The last session the server sent a ticket for (RFC 8446 4.6.1), to
+resume with Config.session in a later Client of the same host; none
+until a ticket arrived, and always none unless Config.resume was set.
+Tickets come after the handshake and Read takes them, so a session is
+here once a Read has returned data the server sent after its ticket.
+Each call copies the same session until a newer ticket replaces it.
+Errors: Canceled. O(1): copies about 2.4 KiB; allocates nothing.
+
 ### `Conn.WriteAll`
 
 ```
@@ -580,7 +631,7 @@ export const DefaultConfig: Config
 
 The default settings: trust the system's roots (roots is none), offer
 no application protocol, TLS 1.3 only, a 10-second handshake limit and
-a 5-second close limit, and no server identities.
+a 5-second close limit, no server identities, and no resumption.
 
 ### `Error`
 
@@ -742,18 +793,89 @@ Runs the server side of a TLS 1.3 handshake (RFC 8446) over conn, and
 returns the TLS connection. On success the Conn holds conn; on failure
 conn stays the caller's, mid-handshake, to Close or Abandon. One
 signature and two scalar multiplications; allocates the connection's
-state on h (about 66 KiB, freed by Close or Abandon) and the
+state on h (about 72 KiB, freed by Close or Abandon) and the
 handshake's buffers on an arena of h, freed before it returns.
 
 It presents the first of c's identities whose key the client's
 signature schemes allow (P-256 or Ed25519), and uses c's protocols and
 limits. It asks for no client certificate.
 
+With c.tickets it sends the client a session ticket once the handshake
+is done, when the client asked for tickets, and it resumes a session
+whose ticket it sealed under that key in the last 7 days (RFC 8446 2.2,
+Conn.Resumed): no certificate or signature, a fresh X25519 or P-256
+exchange. A ticket it cannot open, too old, or of another hash is
+ignored, and the handshake is a full one; a binder that does not match
+its ticket fails the handshake with Protocol (decrypt_error). It
+accepts no early data (0-RTT).
+
 Errors: the peer's Alert; Protocol and Unsupported, after the matching
 alert was sent (Unsupported: no common version, suite, group, scheme or
 protocol); the connection's net.Error, and time.TimedOut past
 c.handshake; OutOfMemory. A cancel leaves conn with the caller
 mid-handshake, with an unknown part of the handshake sent: close it.
+
+### `Session`
+
+```
+export struct Session
+```
+
+A TLS 1.3 session a client can resume (RFC 8446 2.2): a server's ticket,
+the secret it stands for, and the host it was verified for. Conn.Session
+returns one; Config.session offers it to a later Client of the same host
+until the ticket's lifetime ends (7 days at most) or the server's
+certificate expires, whichever comes first. It holds a secret: Wipe it
+when it is no longer needed. Plain, Send and Share; about 2.4 KiB.
+
+### `Session.Empty`
+
+```
+export Session.Empty(): Session
+```
+
+A session with no ticket, which is never offered: a value to fill, as
+from Conn.Session. O(1); allocates nothing.
+
+### `Session.Wipe`
+
+```
+export Session.Wipe(mut self)
+```
+
+Clears the session's secret and drops its ticket, so it is never
+offered again. O(1); allocates nothing.
+
+### `TicketKey`
+
+```
+export struct TicketKey
+```
+
+The key a server seals its session tickets with. Give one key to every
+server that should resume the others' sessions; make a new one to end
+every session sealed so far, and before about 2^32 tickets (each takes a
+random 96-bit nonce). It is a secret: Wipe it when done. Plain, Send and
+Share.
+
+### `TicketKey.New`
+
+```
+export TicketKey.New(io: Io): Canceled!TicketKey
+```
+
+- Errors: Canceled
+
+A new random ticket key. Errors: Canceled. O(1); allocates nothing.
+
+### `TicketKey.Wipe`
+
+```
+export TicketKey.Wipe(mut self)
+```
+
+Clears the key: tickets can no longer be sealed or opened under it.
+O(1); allocates nothing.
 
 ### `Unsupported`
 
