@@ -233,12 +233,52 @@ func (fe *fnEmit) needOut(outSize int32) {
 	}
 }
 
+// homeParams stores every incoming argument in its local's slot, in two
+// passes. The first stores each register argument (GP, XMM, the sret pointer
+// and the pointer of a Win64 indirect aggregate, spilled to a temporary) and
+// each stack-passed scalar part. The second copies the indirect aggregates,
+// a copy that runs through RSI, RDI, RCX and R10: on System V RDI, RSI and RCX
+// carry integer arguments, so no copy may run before every register argument
+// is stored.
 func (fe *fnEmit) homeParams() {
 	a := fe.a
 	if fe.sig.sret {
 		a.movStore(8, RBP, -fe.sretOff, fe.sig.sretReg)
 	}
 	callerStackBase := int32(16) // [rbp+0]=saved rbp, [rbp+8]=retaddr, [rbp+16]=arg stack
+	ptrTmp := make([]int32, fe.b.ParamCount)
+	for i := 0; i < int(fe.b.ParamCount); i++ {
+		loc := fe.sig.pLocs[i]
+		if fe.locals[i+1].size == 0 || loc.slot.Kind != abi.Indirect || loc.byval || !loc.partInReg[0] {
+			continue
+		}
+		ptrTmp[i] = fe.allocTemp(8, 8)
+		a.movStore(8, RBP, -ptrTmp[i], loc.gpRegs[0])
+	}
+	fe.homeDirectParams(callerStackBase)
+	for i := 0; i < int(fe.b.ParamCount); i++ {
+		loc := fe.sig.pLocs[i]
+		dst := fe.locals[i+1]
+		if dst.size == 0 || loc.slot.Kind != abi.Indirect {
+			continue
+		}
+		switch {
+		case loc.byval:
+			a.lea(RSI, RBP, callerStackBase+loc.bvOff)
+		case loc.partInReg[0]:
+			a.movLoad(8, RSI, RBP, -ptrTmp[i])
+		default:
+			a.movLoad(8, RSI, RBP, callerStackBase+loc.stkOff[0])
+		}
+		a.lea(RDI, RBP, -dst.off)
+		fe.copyBytes(RDI, 0, RSI, 0, dst.size)
+	}
+}
+
+// homeDirectParams stores every Direct argument, from its registers or the
+// caller's stack, using only RAX as scratch.
+func (fe *fnEmit) homeDirectParams(callerStackBase int32) {
+	a := fe.a
 	for i := 0; i < int(fe.b.ParamCount); i++ {
 		loc := fe.sig.pLocs[i]
 		dst := fe.locals[i+1]
@@ -246,16 +286,6 @@ func (fe *fnEmit) homeParams() {
 			continue
 		}
 		switch loc.slot.Kind {
-		case abi.Indirect:
-			if loc.byval {
-				a.lea(RSI, RBP, callerStackBase+loc.bvOff)
-			} else if loc.partInReg[0] {
-				a.movRR(RSI, loc.gpRegs[0])
-			} else {
-				a.movLoad(8, RSI, RBP, callerStackBase+loc.stkOff[0])
-			}
-			a.lea(RDI, RBP, -dst.off)
-			fe.copyBytes(RDI, 0, RSI, 0, dst.size)
 		case abi.Direct:
 			r := fe.pe.reprOf(dst.t)
 			if r.kind == rScalar && len(loc.slot.Parts) == 1 {
