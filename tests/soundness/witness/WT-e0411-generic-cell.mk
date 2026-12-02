@@ -1,5 +1,5 @@
 // verdict: reject E0411
-// note: Run[T] borrows its by-value x through Drain, which takes the Tok out of W's Spin and spends it, and then fails; the caller still owns the bytes it passed, Tok included, and its onerr spends that Tok a second time. Run's body cannot see the cell behind T, so its signature names T (SharedBeforeFail), and the instance whose argument for T holds a cell of a value that is not plain is E0411: called directly, with the cell inside a struct or an optional of T, and as a fn value (WT-e0411-generic-cell-chain and -scc reach Run through other generic bodies). Mutants M-e0411-generic-call and M-e0411-generic-site accept it
+// note: Run[T] borrows its by-value x through Drain, which takes the Tok out of W's Spin and spends it, and then fails; the caller still owns the bytes it passed, Tok included, and its onerr spends that Tok a second time. Run's body cannot see the cell behind T, so its signature names T (SharedBeforeFail), and the instance whose argument for T holds a cell of a value that is not plain is E0411: called directly, with the cell inside a struct or an optional of T, as a fn value, and as the by-value self of a method of a generic struct (Hold[T].Run) or of a generic impl (Twin[T]'s Go), where T is the owner's (WT-e0411-generic-cell-chain, -scc and -iface reach Run through other generic bodies). Mutants M-e0411-generic-call and M-e0411-generic-site accept it
 import std.atomic
 
 error Full
@@ -113,4 +113,54 @@ CallerValue(room: bool): Full!void {
     w := MakeW()
     onerr w.Close()
     try f(w, room)
+}
+
+struct Hold[T: Drainer] {
+    a: T
+}
+
+Hold[T].Run(self, room: bool): Full!void {
+    self.a.Drain()
+    if !room {
+        fail Full
+    }
+    Hold(a) := self
+    a.Close()
+}
+
+CallerHold(room: bool): Full!void {
+    h := Hold[W](a: MakeW())
+    onerr {
+        Hold(a) := h
+        a.Close()
+    }
+    try h.Run(room) // <- E0411
+}
+
+interface Runner {
+    Go(self, room: bool): Full!void
+}
+
+struct Twin[T] {
+    a: T
+}
+
+impl[T: Drainer] Runner for Twin[T] {
+    Go(self, room: bool): Full!void {
+        self.a.Drain()
+        if !room {
+            fail Full
+        }
+        Twin(a) := self
+        a.Close()
+    }
+}
+
+CallerTwin(room: bool): Full!void {
+    p := Twin[W](a: MakeW())
+    onerr {
+        Twin(a) := p
+        a.Close()
+    }
+    try p.Go(room) // <- E0411
 }

@@ -10,7 +10,7 @@
 // for a cell), openSite (a shared borrow of a by-value parameter of such a
 // type), calleeShared, instanceCells (the judgement at a call or fn value
 // of a generic instance), ifaceCells (a fallible interface call that takes
-// a by-value value back on its error edge) and unionU32.
+// a by-value value back on its error edge), fnName and unionU32.
 //
 // How: an open site goes into the parameter's changed set, flagged, so the
 // path-sensitive E0411 machinery decides whether an error exit follows it;
@@ -27,6 +27,7 @@ package borrow
 import (
 	"mk/internal/diag"
 	"mk/internal/mir"
+	"mk/internal/source"
 	"mk/internal/types"
 )
 
@@ -125,7 +126,7 @@ func (c *checker) instanceCells(ctx *stmtCtx, fn mir.FnRef) {
 			continue
 		}
 		if c.w.holdsMutexNonPlain(a) {
-			name, param := c.tab.Items().Get(fn.Item).Key.String(), "a type parameter"
+			name, param := c.fnName(fn.Item), "a type parameter"
 			if sig != nil && int(k) < len(sig.Generics) {
 				param = c.symbol(sig.Generics[k].Name)
 			}
@@ -147,6 +148,20 @@ func (c *checker) ifaceCells(t types.TypeID) {
 	if c.report {
 		c.shared = unionU32(c.shared, c.w.openCells(t))
 	}
+}
+
+// fnName is a function's name as its source writes it: Run, or Hold.Run
+// for a method of a named owner (an impl method has none, so Go).
+func (c *checker) fnName(id types.ItemID) string {
+	items := c.tab.Items()
+	it := items.Get(id)
+	name := c.symbol(it.Name)
+	if it.Owner != types.NoItem {
+		if o := items.Get(it.Owner); o.Name != source.NoSymbol {
+			return c.symbol(o.Name) + "." + name
+		}
+	}
+	return name
 }
 
 // sigGenerics is the body's generics, for naming its type parameters.

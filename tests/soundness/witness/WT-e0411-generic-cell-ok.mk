@@ -1,5 +1,5 @@
 // verdict: ok
-// note: the precision twins of WT-e0411-generic-cell: a Spin of a plain value passed by value into a fallible generic, a cell passed into a generic that cannot fail (it consumes the argument on every path), a cell passed by reference, a fallible generic that forwards its own by-value T (its callers are judged at their calls), the plain-cell instance as a fn value, through a generic body that takes the value back on the error edge and through a recursive pair, and a generic body that hands a Plain T to a fallible generic and takes it back on the error edge
+// note: the precision twins of WT-e0411-generic-cell: a Spin of a plain value passed by value into a fallible generic, a cell passed into a generic that cannot fail (it consumes the argument on every path), a cell passed by reference, a fallible generic that forwards its own by-value T (its callers are judged at their calls), the plain-cell instance as a fn value, through a generic body that takes the value back on the error edge, through a recursive pair, as the self of a generic struct's or impl's method and through a fallible interface call, and a generic body that hands a Plain T to a fallible generic and takes it back on the error edge
 import std.atomic
 
 error Full
@@ -149,6 +149,69 @@ PingPlain(room: bool): Full!void {
     n := N(s: atomic.Spin[i32].New(1))
     onerr n.Close()
     try Ping(n, 1, room)
+}
+
+struct Hold[T: Drainer] {
+    a: T
+}
+
+Hold[T].Run(self, room: bool): Full!void {
+    self.a.Drain()
+    if !room {
+        fail Full
+    }
+    Hold(a) := self
+    a.Close()
+}
+
+HoldPlain(room: bool): Full!void {
+    h := Hold[N](a: N(s: atomic.Spin[i32].New(1)))
+    onerr {
+        Hold(a) := h
+        a.Close()
+    }
+    try h.Run(room)
+}
+
+interface Runner {
+    Go(self, room: bool): Full!void
+}
+
+struct Twin[T] {
+    a: T
+}
+
+impl[T: Drainer] Runner for Twin[T] {
+    Go(self, room: bool): Full!void {
+        self.a.Drain()
+        if !room {
+            fail Full
+        }
+        Twin(a) := self
+        a.Close()
+    }
+}
+
+TwinPlain(room: bool): Full!void {
+    p := Twin[N](a: N(s: atomic.Spin[i32].New(1)))
+    onerr {
+        Twin(a) := p
+        a.Close()
+    }
+    try p.Go(room)
+}
+
+Through[R: Runner](r: R, room: bool): Full!void {
+    try r.Go(room)
+}
+
+ThroughPlain(room: bool): Full!void {
+    p := Twin[N](a: N(s: atomic.Spin[i32].New(1)))
+    onerr {
+        Twin(a) := p
+        a.Close()
+    }
+    try Through(p, room)
 }
 
 Keep[T](x: T, room: bool): Full!T {

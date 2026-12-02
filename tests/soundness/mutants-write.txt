@@ -133,7 +133,7 @@ file internal/borrow/sharedfail.go
 anchor \t\tif c.w.holdsMutexNonPlain(a) {\n
 replace \t\tif false {\n
 note an instance is never judged: a generic whose body borrows its by-value T shared before a failure names T in its SharedBeforeFail, but the call (or fn value) with T = a struct whose Spin holds a Tok is no error, so the instance changes the cell, fails, and the caller spends the Tok again
-witness WT-e0411-generic-cell.mk WT-e0411-generic-cell-chain.mk
+witness WT-e0411-generic-cell.mk WT-e0411-generic-cell-chain.mk WT-e0411-generic-cell-iface.mk
 end
 
 mutant M-e0411-generic-site
@@ -164,4 +164,14 @@ anchor \tif c.env.SharedBeforeFail != nil {\n\t\treturn c.env.SharedBeforeFail(i
 replace \t_ = item\n
 note a member of a recursive group reads the other members' published values instead of their working ones, which are empty until the group's check ends: Ping, which only forwards its T to Pong, names nothing, so Ping with T = a struct whose Spin holds a Tok reaches Pong's change unjudged
 witness WT-e0411-generic-cell-scc.mk
+end
+
+mutant M-e0411-generic-iface
+rule R2
+class R
+file internal/borrow/sharedfail.go
+anchor \tif c.report {\n\t\tc.shared = unionU32(c.shared, c.w.openCells(t))\n\t}\n
+replace \t_ = t\n
+note a fallible interface call that takes a by-value argument back on its error edge names nothing: Through[R] hands r to Go, whose impl for R = a generic struct of a Spin holding a Tok borrows its self shared and fails, so the call with that R changes the cell unjudged and the caller spends the Tok again
+witness WT-e0411-generic-cell-iface.mk
 end
