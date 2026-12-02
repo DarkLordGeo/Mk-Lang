@@ -1,0 +1,192 @@
+// Why: a generic whose body writes a type parameter as an error (`if E is
+// E | A`) has no instance for a type that is no set. A compile-time
+// evaluation can reach such an instance where no check reads the generic's
+// body: through another generic, through a generic of another module, or
+// in a generator's run. The build must report E0701 there, never an
+// internal error.
+// What: TestSetParamArgumentEval (consts, a global, a reader const, a
+// helper, a const value parameter, a struct field written W[T] in the
+// body, an array length and const generic arguments, a requires predicate,
+// gen lines), TestSetParamArgumentEvalFacts (the message, facts and trace
+// of one) and TestSetParamArgumentEvalWarm (a cache-backed edit cycle).
+// How: one package per case on disk, checked by Session.Check; each case
+// pins every diagnostic as path:line:col:code.
+
+package driver
+
+import (
+	"slices"
+	"strings"
+	"testing"
+)
+
+// setEvalLib is module src.lib: V's body alone writes E as an error, and
+// Outer, Add and OuterW reach V or UseW from their bodies.
+const setEvalLib = `export error A
+
+export struct W[E] {
+    f: fn(): E!int
+}
+
+export V[E: Plain](x: E): int {
+    if E is E | A {
+        return 1
+    }
+    return 0
+}
+
+export Outer[T: Plain](x: T): int {
+    return V(x) + 10
+}
+
+export Add[T: Plain](const k: int, x: T): int {
+    return V(x) + k
+}
+
+export UseW[T: Plain](x: T): int {
+    w: ?W[T] = none
+    _ = w
+    return 0
+}
+
+export OuterW[T: Plain](x: T): int {
+    return UseW(x) + 1
+}
+`
+
+const setEvalMain = `
+export Main(sys: &System): WriteError!void {
+    try sys.Print("x\n", ())
+}
+`
+
+// setEvalCheck checks a package of src/lib/lib.mk (setEvalLib then libMore)
+// and src/main.mk (main then a Main).
+func setEvalCheck(t *testing.T, libMore, main string) Result {
+	t.Helper()
+	return check(t, Config{Root: writeTree(t, pkgFiles(map[string]string{
+		"src/lib/lib.mk": setEvalLib + libMore,
+		"src/main.mk":    main + setEvalMain,
+	}))})
+}
+
+func TestSetParamArgumentEval(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name, lib, main string
+		want            []string
+	}{
+		{"imported direct", "", "import src.lib\n\nconst N: int = lib.V(1)\n",
+			[]string{"src/main.mk:3:7:E0701"}},
+		{"imported nested", "", "import src.lib\n\nconst N: int = lib.Outer(1)\n",
+			[]string{"src/main.mk:3:7:E0701"}},
+		{"global", "", "import src.lib\n\nvar G: int = lib.Outer(1)\n",
+			[]string{"src/main.mk:3:5:E0701"}},
+		{"reader const", "", "import src.lib\n\nconst N: int = lib.Outer(1)\nconst M: int = N + 1\n",
+			[]string{"src/main.mk:3:7:E0701"}},
+		{"non-generic helper", "", "import src.lib\n\nHelper(): int {\n    return lib.Outer(1)\n}\n\nconst N: int = Helper()\n",
+			[]string{"src/main.mk:7:7:E0701"}},
+		{"const value parameter", "", "import src.lib\n\nconst N: int = lib.Add(3, 1)\n",
+			[]string{"src/main.mk:3:7:E0701"}},
+		{"field in the body", "", "import src.lib\n\nconst N: int = lib.UseW(1)\n",
+			[]string{"src/main.mk:3:7:E0701"}},
+		{"field in a nested body", "", "import src.lib\n\nconst N: int = lib.OuterW(1)\n",
+			[]string{"src/main.mk:3:7:E0701"}},
+		{"array length", "", "import src.lib\n\nconst N: int = lib.Outer(1)\n\nstruct S {\n    a: [N]u8\n}\n",
+			[]string{"src/main.mk:3:7:E0701", "src/main.mk:3:16:E0701"}},
+		{"const generic argument", "", "import src.lib\n\nconst N: int = lib.Outer(1)\n\nstruct Buf[const K: int] {\n    a: [K]u8\n}\n\nstruct S {\n    b: Buf[N]\n}\n",
+			[]string{"src/main.mk:3:7:E0701", "src/main.mk:3:16:E0701"}},
+		{"const argument", "", "import src.lib\n\nconst N: int = lib.Outer(1)\n\nWidth(const w: int): int {\n    return w\n}\n\nexport F(): int {\n    return Width(N)\n}\n",
+			[]string{"src/main.mk:3:7:E0701"}},
+		{"requires predicate", "\nPred(k: int): bool {\n    return Outer(k) > 0\n}\n\nexport Lane(const k: int): int\n    requires Pred(k)\n{\n    return k\n}\n",
+			"import src.lib\n\nexport F(): int {\n    return lib.Lane(3)\n}\n",
+			[]string{"src/lib/lib.mk:33:12:E0701", "src/main.mk:4:12:E0701"}},
+		{"generator body", "\nexport Gen1(g: mut Gen, t: Type) {\n    n := Outer(1)\n    _ = n\n}\n",
+			"import src.lib\n\nstruct P {\n    x: int\n}\n\ngen lib.Gen1(P)\n",
+			[]string{"src/lib/lib.mk:33:10:E0701", "src/main.mk:7:1:E0701"}},
+		{"gen const argument", "\nexport const NC: int = Outer(1)\n\nexport Gen2(g: mut Gen, t: Type, n: int) {\n}\n",
+			"import src.lib\n\nstruct P {\n    x: int\n}\n\ngen lib.Gen2(P, lib.NC)\n",
+			[]string{"src/lib/lib.mk:32:14:E0701"}},
+		{"gen fuel", "\nexport const NC: int = Outer(1)\n\nexport Gen2(g: mut Gen, t: Type) {\n}\n",
+			"import src.lib\n\nstruct P {\n    x: int\n}\n\ngen lib.Gen2(P) fuel lib.NC\n",
+			[]string{"src/lib/lib.mk:32:14:E0701"}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			expectLines(t, setEvalCheck(t, c.lib, c.main), c.want...)
+		})
+	}
+}
+
+// TestSetParamArgumentEvalFacts: a same-module const that reaches the
+// instance through another generic gets E0701 at its name, naming the
+// instance and the type, with the evaluation's trace innermost first.
+func TestSetParamArgumentEvalFacts(t *testing.T) {
+	t.Parallel()
+	r := checkText(t, `error A
+
+V[E: Plain](x: E): int {
+    if E is E | A {
+        return 1
+    }
+    return 0
+}
+
+Outer[T: Plain](x: T): int {
+    return V(x) + 10
+}
+
+const N: int = Outer(1)
+
+export Main(sys: &System): WriteError!void {
+    try sys.Print("{N}\n", (N))
+}
+`)
+	if got := lines(r); len(got) != 1 || !strings.HasSuffix(got[0], ":14:7:E0701") {
+		t.Fatalf("want one E0701 at 14:7, got %q:\n%s", got, r.Report.Text(r.Sources))
+	}
+	d := r.Report.Diags[0].Diag
+	if d.Message != "main.V[int] puts `int` where its body has an error set" ||
+		fact(d, "type") != "int" || fact(d, "instance") != "main.V[int]" {
+		t.Errorf("message %q type %q instance %q", d.Message, fact(d, "type"), fact(d, "instance"))
+	}
+	tr, _ := d.FactValue("trace")
+	var names []string
+	for _, f := range tr.List {
+		names = append(names, f.List[0].Str)
+	}
+	if !slices.Equal(names, []string{"V", "Outer", "N"}) {
+		t.Errorf("trace %q, want [V Outer N]", names)
+	}
+	if len(d.Alternatives) != 1 || d.Alternatives[0] != "give the parameter an error set" {
+		t.Errorf("alternatives %q", d.Alternatives)
+	}
+}
+
+// TestSetParamArgumentEvalWarm: with one cache, the refused evaluation is
+// E0701, an edit of the generic that drops the set makes it clean, and
+// the edit undone gives E0701 again.
+func TestSetParamArgumentEvalWarm(t *testing.T) {
+	t.Parallel()
+	cache := t.TempDir()
+	dir := writeTree(t, pkgFiles(map[string]string{
+		"src/lib/lib.mk": setEvalLib,
+		"src/main.mk":    "import src.lib\n\nconst N: int = lib.Outer(1)\n" + setEvalMain,
+	}))
+	noSet := strings.Replace(setEvalLib, "    if E is E | A {\n        return 1\n    }\n", "", 1)
+	for i, step := range []struct {
+		lib  string
+		want []string
+	}{
+		{setEvalLib, []string{"src/main.mk:3:7:E0701"}},
+		{noSet, nil},
+		{setEvalLib, []string{"src/main.mk:3:7:E0701"}},
+	} {
+		writeFileAt(t, dir, "src/lib/lib.mk", step.lib)
+		r := check(t, Config{Root: dir, CacheDir: cache})
+		if got := lines(r); !slices.Equal(got, step.want) {
+			t.Fatalf("step %d: got %q, want %q:\n%s", i, got, step.want, r.Report.Text(r.Sources))
+		}
+	}
+}
