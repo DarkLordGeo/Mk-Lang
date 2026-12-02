@@ -144,3 +144,4 @@ X.FromP reject:E0501 reject:E0501 -
 X.ClauseRow2 ok ok -
 X.E0406 reject:E0406 reject:E0406 A06-K8
 X.D1.DeepMove ok ok -
+H77.plain ok ok -
