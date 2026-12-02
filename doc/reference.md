@@ -7213,7 +7213,64 @@ export Main(sys: &System): WriteError!void {
 - A type written `T` inside the branch is `X` as well, in every type position: a type argument (`Id[T](x)` is `Id[u32](x)`), a local's declared type, a conversion `T(n)` or `Cast[T](n)`, the arguments of a nested generic or a generic owner (`Box[T]`), and the signature and body of a `fn` literal written in the branch (`fn(y: T): T { .. }` there is a `fn(u32): u32`, and a value of type `T` it captures is a `u32`). `T` written as a value is not `X`: `T.Make()` is E0301, and so is `T(x: 1)` for a struct `X`; write `X`. The `else` branch keeps `T` opaque.
 - A branch that narrows `T` to another parameter follows that parameter's own narrowing: inside `if T is U { if U is u32 { ... } }` `T` is `u32`, its values and the types written `T` alike. Between the two tests `T` is `U`.
 - A value whose type is plain inside the branch needs no consuming there: it ends at the branch's end.
+- A bound that names a narrowed parameter is read narrowed too: inside `if T is int`, `U: Get[T]` is `Get[int]`, for a method of `U`, a call that asks `U` for a bound, a `for` loop over `U` and a `fields` visit.
+- `if T is T` always holds and narrows nothing: `T` keeps its own bounds there.
+- An `X` that holds `T` inside another type (`?T`, `[]T`, `Box[T]`, `fn(T)`, `E!int` for an `E`, `fn(): T!void`), directly or through an enclosing branch, is E0701 at `is`: no type is its own optional or its own error. A bare error set that lists `T` among its members (`if E is E | A`) is a set like any other.
+- A parameter written as an error (`E!int`, `A | E`) in the signature, a bound, the body, or a field of a struct or enum it fills, is an error set: `if E is X` with an `X` that is neither an error set nor a type parameter is E0701.
+- The subject of `is` is a type parameter: a `const` parameter is E0201.
 - `if T is` names one type and takes `else` and `else if T is` like any `if`; `||` and `&&` are E0101.
+
+```mk
+// verdict: reject E0701
+Depth[T: Plain](x: T): int {
+    if T is ?T { // <- E0701
+        return 1
+    }
+    return 0
+}
+
+Attempt[E](f: fn(): E!int): int {
+    if E is int { // <- E0701
+        return 1
+    }
+    return 0
+}
+```
+
+```mk
+// verdict: ok
+// U: Get[T] is Get[int] inside `if T is int`
+interface Get[T] {
+    Value(&self): T
+}
+
+struct Num {
+    n: int
+}
+
+impl Get[int] for Num {
+    Value(&self): int {
+        return self.n
+    }
+}
+
+Next[T, U: Get[T]](u: &U): int {
+    if T is int {
+        return u.Value() + 1
+    }
+    return 0
+}
+
+export Main(sys: &System): WriteError!void {
+    num := Num(n: 41)
+    a := Next[int, Num](&num)
+    try sys.Print("{a}\n", (a))
+}
+```
+
+```text
+42
+```
 
 ### Generic functions as values
 
