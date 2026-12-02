@@ -256,7 +256,7 @@ func (fg *fnGen) discriminant(p mir.Place) llvm.Value {
 		case sTag, sBool:
 			return fg.cur.Cast(llvm.ZExt, fg.loadScalar(a, r, true), i64)
 		case sRaw:
-			pv := fg.cur.Load(m.Ptr(), a.v, a.align)
+			pv := fg.cur.Load(m.Ptr(), a.v, a.align, fg.aliasMD(a)...)
 			return fg.nicheDiscr(g.layout(t), pv)
 		}
 		source.ICEf(fg.spanOf(fg.span), "codegen: discriminant of %s", g.tt.TypeString(t, nil))
@@ -265,12 +265,13 @@ func (fg *fnGen) discriminant(p mir.Place) llvm.Value {
 	if !l.HasTag || l.Tag.Size == 0 {
 		source.ICEf(fg.spanOf(fg.span), "codegen: discriminant of %s, which has no tag", g.tt.TypeString(t, nil))
 	}
-	ta := addr{v: fg.gep(a.v, l.Tag.Offset), align: alignAt(a.align, l.Tag.Offset)}
+	ta := addr{v: fg.gep(a.v, l.Tag.Offset), align: alignAt(a.align, l.Tag.Offset), scope: a.scope}
 	if l.Tag.Niche {
-		pv := fg.cur.Load(m.Ptr(), ta.v, ta.align)
+		pv := fg.cur.Load(m.Ptr(), ta.v, ta.align, fg.aliasMD(ta)...)
 		return fg.nicheDiscr(l, pv)
 	}
-	tv := fg.cur.Load(m.I(8*int(l.Tag.Size)), ta.v, ta.align, m.Metadata().NoUndef())
+	tmd := append([]llvm.Attach{m.Metadata().NoUndef()}, fg.aliasMD(ta)...)
+	tv := fg.cur.Load(m.I(8*int(l.Tag.Size)), ta.v, ta.align, tmd...)
 	return fg.intTo(tv, false, i64)
 }
 
@@ -302,7 +303,7 @@ func (fg *fnGen) slice(rv *mir.Rvalue) (llvm.Value, llvm.Value) {
 	if ty.Kind == types.KArray {
 		base, n, elem = a.v, m.ConstInt(i64, g.constLen(ty.Len)), ty.Elem
 	} else {
-		md := append([]llvm.Attach{m.Metadata().NonNull(), m.Metadata().NoUndef()}, fg.aliasHeaderMD(a)...)
+		md := append(g.slicePtrAttach(t), fg.aliasHeaderMD(a)...)
 		base = fg.cur.Load(m.Ptr(), a.v, alignAt(a.align, 0), md...)
 		n = fg.loadLen(addr{v: fg.gep(a.v, 8), align: alignAt(a.align, 8), scope: a.scope}, t)
 		elem = types.U8

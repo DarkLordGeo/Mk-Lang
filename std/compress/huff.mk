@@ -62,7 +62,9 @@ SymEntry(s: int, l: int, which: int): u32 {
     }
     if which == WDist {
         if s < 30 {
-            return (DistBase[s] << 16) | (DistExtra[s] << 4) | (KLen << 8) | ul
+            db := &DistBase
+            dx := &DistExtra
+            return (db[s] << 16) | (dx[s] << 4) | (KLen << 8) | ul
         }
         return (KBad << 8) | ul
     }
@@ -73,21 +75,22 @@ SymEntry(s: int, l: int, which: int): u32 {
         return (KEnd << 8) | ul
     }
     if s < 286 {
-        return (LenBase[s - 257] << 16) | (LenExtra[s - 257] << 4) | (KLen << 8) | ul
+        lb := &LenBase
+        lx := &LenExtra
+        return (lb[s - 257] << 16) | (lx[s - 257] << 4) | (KLen << 8) | ul
     }
     return (KBad << 8) | ul
 }
 
 // Rev is the low l bits of code in reverse order: a canonical code is
-// defined MSB first and read LSB first (section 3.1.1).
+// defined MSB first and read LSB first (section 3.1.1). Branchless 16-bit SWAR.
 Rev(code: int, l: int): int {
-    var r := 0
-    var c := code
-    for _ in 0..l {
-        r = (r << 1) | (c & 1)
-        c = c >> 1
-    }
-    return r
+    var x := Trunc[u32](code)
+    x = ((x & 0x5555) << 1) | ((x >> 1) & 0x5555)
+    x = ((x & 0x3333) << 2) | ((x >> 2) & 0x3333)
+    x = ((x & 0x0F0F) << 4) | ((x >> 4) & 0x0F0F)
+    x = ((x & 0x00FF) << 8) | ((x >> 8) & 0x00FF)
+    return Trunc[int](x >> Trunc[u32](16 - l))
 }
 
 // Build fills t with the decode table of the code whose lengths are lens

@@ -198,16 +198,17 @@ export Log(x: f64): f64 {
         }
         ix = (x * Two54).Bits() -% 0x0360000000000000 // subnormal: less 54 << 52
     }
+    lt := &LogT
     tmp := ix -% LogOff
     i := Trunc[int]((tmp >> 45) & 127) * 5
     k := Trunc[i64](tmp) >> 52
     z := f64.FromBits(ix -% (tmp & 0xFFF0000000000000))
-    invc := f64.FromBits(LogT[i])
-    r := ((z - f64.FromBits(LogT[i + 1])) - f64.FromBits(LogT[i + 2])) * invc
+    invc := f64.FromBits(lt[i])
+    r := ((z - f64.FromBits(lt[i + 1])) - f64.FromBits(lt[i + 2])) * invc
     kd := Cast[f64](k)
-    w := kd * LogLn2Hi + f64.FromBits(LogT[i + 3])
+    w := kd * LogLn2Hi + f64.FromBits(lt[i + 3])
     hi := w + r
-    lo := ((w - hi) + r) + (kd * LogLn2Lo + f64.FromBits(LogT[i + 4]))
+    lo := ((w - hi) + r) + (kd * LogLn2Lo + f64.FromBits(lt[i + 4]))
     r2 := r * r
     return lo + r2 * LogA2 + r * r2 * (LogA3 + r * LogA4 + r2 * (LogA5 + r * LogA6 + r2 * LogA7)) + hi
 }

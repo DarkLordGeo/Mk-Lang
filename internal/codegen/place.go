@@ -227,7 +227,7 @@ func (fg *fnGen) indexAddr(base addr, t types.TypeID, idx mir.LocalID, elem type
 	iv = fg.intTo(iv, ir.signed, m.I(64))
 	data := base
 	if g.tt.Get(t).IsSliceLike() {
-		md := append([]llvm.Attach{m.Metadata().NonNull(), m.Metadata().NoUndef()}, fg.aliasHeaderMD(base)...)
+		md := append(g.slicePtrAttach(t), fg.aliasHeaderMD(base)...)
 		data = addr{v: fg.cur.Load(m.Ptr(), base.v, alignAt(base.align, 0), md...)}
 	}
 	es, ea := g.sizeAlign(elem)
@@ -299,8 +299,7 @@ func (g *packGen) lenAttach(t types.TypeID) []llvm.Attach {
 // copies it with memcpyAligned, so that MemCpyOpt can forward the source.
 func (fg *fnGen) storeSlice(dst, src addr, t types.TypeID) {
 	m := fg.g.m
-	md := m.Metadata()
-	pmd := append([]llvm.Attach{md.NonNull(), md.NoUndef()}, fg.aliasHeaderMD(src)...)
+	pmd := append(fg.g.slicePtrAttach(t), fg.aliasHeaderMD(src)...)
 	p := fg.cur.Load(m.Ptr(), src.v, alignAt(src.align, 0), pmd...)
 	n := fg.loadLen(addr{v: fg.gep(src.v, 8), align: alignAt(src.align, 8), scope: src.scope}, t)
 	dmd := fg.aliasMD(dst)
@@ -330,7 +329,8 @@ func (fg *fnGen) loadScalar(a addr, r *repr, discr bool) llvm.Value {
 	if r.class == sPtr && len(fg.ptrAlignCap) > 0 {
 		maxAl = fg.ptrAlignCap[r.pointee]
 	}
-	md := fg.g.loadMDAligned(r, discr, maxAl)
+	allowDeref := len(fg.g.u.aliasList(fg.fi)) == 0
+	md := fg.g.loadMDAligned(r, discr, maxAl, allowDeref)
 	if a.scope != 0 {
 		md = append(md, fg.aliasMD(a)...) // aliasscope.go
 	}
@@ -393,37 +393,82 @@ func (fg *fnGen) store(a addr, v value) {
 			fg.storeSlice(a, v.a, v.t)
 			return
 		}
+		if (a.scope != 0 || v.a.scope != 0) && fg.storeSmallScalarAgg(a, v.a, v.t) {
+			return
+		}
 		size, _ := fg.g.sizeAlign(v.t)
 		fg.memcpy(a, v.a, size)
 	}
 }
 
-// memcpy copies n bytes with llvm.memcpy (the support pack defines memcpy).
+// storeSmallScalarAgg copies a non-tagged struct or record of 1..2 scalar
+// fields field-by-field when either side carries a scoped alias region, so
+// each load and store preserves its own !alias.scope / !noalias and scalar
+// metadata instead of losing them on llvm.memcpy.
+func (fg *fnGen) storeSmallScalarAgg(dst, src addr, t types.TypeID) bool {
+	g := fg.g
+	ty := g.tt.Get(t)
+	if ty.Kind != types.KRecord {
+		if ty.Kind != types.KNamed {
+			return false
+		}
+		if g.items.Get(ty.Item).Kind != types.KindStruct {
+			return false
+		}
+	}
+	l := g.layout(t)
+	if l.HasTag || len(l.Variants) > 0 || len(l.Fields) == 0 || len(l.Fields) > 2 {
+		return false
+	}
+	var rs [2]*repr
+	for i, f := range l.Fields {
+		r := g.reprOf(f.Type)
+		if r.kind != rScalar {
+			return false
+		}
+		rs[i] = r
+	}
+	if len(l.Fields) == 2 && l.Fields[0].Offset == l.Fields[1].Offset {
+		return false
+	}
+	var vs [2]llvm.Value
+	for i, f := range l.Fields {
+		sa := addr{v: fg.gep(src.v, f.Offset), align: alignAt(src.align, f.Offset), scope: src.scope}
+		vs[i] = fg.loadScalar(sa, rs[i], false)
+	}
+	for i, f := range l.Fields {
+		da := addr{v: fg.gep(dst.v, f.Offset), align: alignAt(dst.align, f.Offset), scope: dst.scope}
+		fg.storeScalar(da, rs[i], vs[i])
+	}
+	return true
+}
+
+// memcpy copies n bytes with llvm.memcpy (the support pack defines memcpy),
+// carrying both pointers' known alignments so MemCpyOpt can forward aligned
+// sources and preserving scoped alias metadata when both endpoints share one
+// alias region.
 func (fg *fnGen) memcpy(dst, src addr, n uint64) {
 	if n == 0 {
 		return
 	}
 	m := fg.g.m
 	f := m.IntrinsicFn("memcpy", m.Ptr(), m.Ptr(), m.I(64))
-	fg.cur.CallFunc(f, []llvm.Value{dst.v, src.v, m.ConstInt(m.I(64), n), m.ConstInt(m.I(1), 0)})
-}
-
-// memcpyAligned is memcpy with both pointers' known alignments as align
-// attributes, so that MemCpyOpt, when it forwards the source in place of
-// dst (processImmutArgument, call.go), knows the source is aligned as the
-// destination alloca without enforcing it.
-func (fg *fnGen) memcpyAligned(dst, src addr, n uint64) {
-	if n == 0 {
-		return
-	}
-	m := fg.g.m
-	f := m.IntrinsicFn("memcpy", m.Ptr(), m.Ptr(), m.I(64))
 	al := func(a addr) llvm.Attrs { return llvm.Attrs{}.Int("align", uint64(max(a.align, 1))) }
+	var md []llvm.Attach
+	if dst.scope != 0 && dst.scope == src.scope {
+		md = fg.aliasMD(dst)
+	}
 	fg.cur.Call(f.Type(), f.Ref(), []llvm.Value{dst.v, src.v, m.ConstInt(m.I(64), n), m.ConstInt(m.I(1), 0)},
-		[]llvm.Attrs{al(dst), al(src), {}, {}}, llvm.Attrs{}, llvm.Attrs{})
+		[]llvm.Attrs{al(dst), al(src), {}, {}}, llvm.Attrs{}, llvm.Attrs{}, md...)
 }
 
-// memset fills n bytes with c.
+// memcpyAligned is memcpy (which always carries pointer alignments).
+func (fg *fnGen) memcpyAligned(dst, src addr, n uint64) {
+	fg.memcpy(dst, src, n)
+}
+
+// memset fills n bytes with c, carrying dst's known alignment and scoped alias
+// metadata when present.
 func (fg *fnGen) memset(dst addr, c byte, n uint64) {
 	if n == 0 {
 		return
@@ -431,11 +476,12 @@ func (fg *fnGen) memset(dst addr, c byte, n uint64) {
 	m := fg.g.m
 	f := m.IntrinsicFn("memset", m.Ptr(), m.I(64))
 	args := []llvm.Value{dst.v, m.ConstInt(m.I(8), uint64(c)), m.ConstInt(m.I(64), n), m.ConstInt(m.I(1), 0)}
+	pattrs := []llvm.Attrs{llvm.Attrs{}.Int("align", uint64(max(dst.align, 1))), {}, {}, {}}
+	var md []llvm.Attach
 	if dst.scope != 0 {
-		fg.cur.Call(f.Type(), f.Ref(), args, nil, llvm.Attrs{}, llvm.Attrs{}, fg.aliasMD(dst)...)
-		return
+		md = fg.aliasMD(dst)
 	}
-	fg.cur.CallFunc(f, args)
+	fg.cur.Call(f.Type(), f.Ref(), args, pattrs, llvm.Attrs{}, llvm.Attrs{}, md...)
 }
 
 // temp is a fresh alloca of t's size in the entry block.

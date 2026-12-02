@@ -27,6 +27,8 @@ type VersionOptions struct {
 	NoBounds bool
 	// NoReduce turns the reduction versioning (rangereduce.go) off.
 	NoReduce bool
+	// NoZeroTrip omits 0-trip pre-checks (used for constant-time modules).
+	NoZeroTrip bool
 	// mut is the mutation test's wrong guard; zero outside it.
 	mut versionMut
 	// chunk is the reduction's pass-1 chunk in iterations, for tests that cross
@@ -91,12 +93,12 @@ func versionLoops(cfg *Config, b *mir.Body, opt VersionOptions) (out *mir.Body, 
 		}
 		if bounds < verMaxLoops && hasLatch(out) && len(out.Blocks) <= verMaxBlocks {
 			var sb int
-			out, sb = versionBounds(cfg, out, opt.mut, skip, verMaxLoops-bounds)
+			out, sb = versionBounds(cfg, out, opt.mut, opt.NoZeroTrip, skip, verMaxLoops-bounds)
 			bounds += sb
 		}
 		if bounds < verMaxLoops && len(out.Blocks) <= verMaxBlocks {
 			var mb int
-			out, mb = versionMonotone(cfg, out, opt.mut, verMaxLoops-bounds)
+			out, mb = versionMonotone(cfg, out, opt.mut, opt.NoZeroTrip, verMaxLoops-bounds)
 			bounds += mb
 		}
 	}
@@ -479,13 +481,14 @@ func sliceLike(tab *types.Table, t types.TypeID) bool {
 // change behind a reference (addr) and the slice locals whose value may
 // (hdr), and the private copy being built.
 type vctx struct {
-	cfg  *Config
-	tab  *types.Table
-	b    *mir.Body // the body read
-	g    *vcfg
-	addr []bool
-	hdr  []bool
-	mut  versionMut
+	cfg        *Config
+	tab        *types.Table
+	b          *mir.Body // the body read
+	g          *vcfg
+	addr       []bool
+	hdr        []bool
+	mut        versionMut
+	noZeroTrip bool
 	// chunk is the reduction's pass-1 chunk (versionReduce).
 	chunk uint64
 	out   *mir.Body // the copy written, nil until the first rewrite
@@ -1058,11 +1061,12 @@ func (x *vctx) retarget(from, old, nw mir.BlockID) {
 }
 
 // versionBounds versions up to limit qualifying innermost loops of b.
-func versionBounds(cfg *Config, b *mir.Body, mut versionMut, skip map[mir.BlockID]bool, limit int) (*mir.Body, int) {
+func versionBounds(cfg *Config, b *mir.Body, mut versionMut, noZeroTrip bool, skip map[mir.BlockID]bool, limit int) (*mir.Body, int) {
 	if limit <= 0 {
 		return b, 0
 	}
 	x := newVctx(cfg, b, mut)
+	x.noZeroTrip = noZeroTrip
 	done := 0
 	for _, l := range countedLoops(x.g, x.tab) {
 		if done >= limit {
@@ -1101,6 +1105,11 @@ func (x *vctx) versionLoop(l *vloop, checks []vcheck) {
 	e := &gen{x: x, blk: gb, span: span}
 	ty := l.ty
 	slow := l.h
+	if !x.noZeroTrip {
+		// 0-trip pre-check: skip guard arithmetic when c0 >= hi and keep slow cold.
+		*x.stmts(e.blk) = append(*x.stmts(e.blk), b.Blocks[l.h].Stmts[0])
+		e.test(mir.Copy(mir.LocalPlace(l.t)), false, l.exit)
+	}
 	maxI := mir.Imm(ty, 1<<63-1)
 	c0 := mir.Copy(mir.LocalPlace(l.c))
 	hm1, o1 := e.addOvf(true, ty, l.hi, mir.Imm(ty, 1))

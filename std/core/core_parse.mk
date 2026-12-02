@@ -125,6 +125,14 @@ export str.ParseFloat(self): ParseError!f64 {
     // here and LongDigits reads the same bytes again with truncation.
     start := i
     var mant: u64 = 0
+    for n - i >= 8 {
+        w := LoadWord(b, i)
+        if !IsDigits8(w) {
+            break
+        }
+        mant = mant *% 100000000 +% Digits8(w)
+        i += 8
+    }
     for i < n {
         d := b[i] -% 0x30
         if d > 9 {

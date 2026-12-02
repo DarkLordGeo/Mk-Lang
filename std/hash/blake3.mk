@@ -12,6 +12,7 @@
 // builds no state: one chunk, or the subtree recursion of the blake3 crate.
 
 import std.raw
+import std.simd.kernel
 
 // Blake3IV is BLAKE3's IV (SHA-256's).
 const Blake3IV: [8]u32 = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19]
@@ -55,8 +56,9 @@ Blake3Round(s: mut [16]u32, x0: u32, x1: u32, x2: u32, x3: u32, x4: u32, x5: u32
 // 7 0 4 13 1 11 12 5 9 14 15 8 applied r times), so no word is copied
 // between rounds and every index is a constant.
 Blake3Compress(cv: &[8]u32, m: &[16]u32, counter: u64, blen: u32, flags: u32): [16]u32 {
+    iv := &Blake3IV
     var s: [16]u32 = [cv[0], cv[1], cv[2], cv[3], cv[4], cv[5], cv[6], cv[7],
-        Blake3IV[0], Blake3IV[1], Blake3IV[2], Blake3IV[3],
+        iv[0], iv[1], iv[2], iv[3],
         Trunc[u32](counter), Trunc[u32](counter >> 32), blen, flags]
     Blake3Round(mut s, m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8], m[9], m[10], m[11], m[12], m[13], m[14], m[15])
     Blake3Round(mut s, m[2], m[6], m[3], m[10], m[7], m[0], m[4], m[13], m[1], m[11], m[12], m[5], m[9], m[14], m[15], m[8])
@@ -171,6 +173,15 @@ export Blake3State.Bytes(mut self, data: []u8) {
         // Blake3Subtree. Each chunk's chaining value joins the stack by
         // itself, so the chunk count needs no alignment.
         if Target.os != Os.Freestanding && self.blen == 0 && self.blocks == 0 {
+            if n - i > 16384 {
+                var cvs16: [16][8]u32 = [[0; 8]; 16]
+                for n - i > 16384 && kernel.Blake3Chunks16(data[i..i + 16384], self.chunk, mut cvs16) {
+                    for j in 0..16 {
+                        self.PushCv(cvs16[j])
+                    }
+                    i += 16384
+                }
+            }
             for n - i > 4096 {
                 cvs := Blake3Chunks4(data[i..i + 4096], self.chunk)
                 for j in 0..4 {
@@ -269,6 +280,18 @@ Blake3Subtree(data: []u8, chunk: u64, root: u32): [8]u32 {
     if Target.os != Os.Freestanding && n == 4096 {
         return Blake3Subtree4(data, chunk, root)
     }
+    if Target.os != Os.Freestanding && n == 16384 {
+        var cv16: [16][8]u32 = [[0; 8]; 16]
+        if kernel.Blake3Chunks16(data, chunk, mut cv16) {
+            return Blake3Merge16(&cv16, root)
+        }
+    }
+    if Target.os != Os.Freestanding && n == 8192 {
+        var cv8: [8][8]u32 = [[0; 8]; 8]
+        if kernel.Blake3Chunks8(data, chunk, mut cv8) {
+            return Blake3Merge8(&cv8, root)
+        }
+    }
     // n - 1 >= 1024, so q >= 1 and Clz64(q) <= 63.
     q := Cast[u64]((n - 1) / 1024)
     left := 1024 << (63 - raw.Clz64(q))
@@ -282,6 +305,9 @@ Blake3Subtree(data: []u8, chunk: u64, root: u32): [8]u32 {
 /// short input does not pay for the state's 1,728-byte stack.
 /// O(data.Len()); allocates nothing.
 export Blake3(data: []u8): [32]u8 {
+    if Target.os != Os.Freestanding && data.Len() <= 64 {
+        return kernel.Blake3Short64(data)
+    }
     cv := Blake3Subtree(data, 0, Blake3Root)
     var out: [32]u8 = [0; 32]
     for i in 0..8 {

@@ -629,7 +629,7 @@ func (b *Block) MustTailCallCC(cc CallingConv, fnTy Type, callee Value, args []V
 }
 
 func (b *Block) call(kw string, cc CallingConv, fnTy Type, callee Value, args []Value, argAttrs []Attrs, retAttrs Attrs, fnAttrs Attrs, md []Attach) Value {
-	if cc > PreserveNoneCC {
+	if cc > FastCC {
 		panic("llvm: Call: unknown calling convention")
 	}
 	b.ptr(callee, "Call")

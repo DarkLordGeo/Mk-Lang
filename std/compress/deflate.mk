@@ -17,7 +17,7 @@
 // stored form (DeflateBound).
 
 import std.hash
-import std.raw
+import std.simd.kernel
 
 const WSize = 32768
 const TSize = 32768
@@ -94,281 +94,62 @@ PutLe32(out: mut []u8, i: int, x: u32) {
     w[3] = Trunc[u8](x >> 24)
 }
 
-// HashS hashes the low 4 bytes of cv into 15 bits, HashL its low 7 bytes:
-// Go's hashLen with prime4bytes and prime7bytes (multiplicative hashes,
-// the top bits of the product).
-HashS(cv: u64): int {
-    return int((Trunc[u32](cv) *% 0x9E3779B1) >> 17)
-}
-
-HashL(cv: u64): int {
-    return Trunc[int](((cv << 8) *% 58295818150454627) >> 49)
-}
-
-// Common is the length of the common prefix of data at a and at b (a <
-// b), at most max, where b + max <= data.Len(): 8 bytes a step, the
-// first difference found by trailing zeros.
-Common(data: []u8, a: int, b: int, max: int): int {
-    var k := 0
-    for k + 8 <= max {
-        x := Le64(data, a + k) ^ Le64(data, b + k)
-        if x != 0 {
-            return k + raw.Ctz64(x) / 8
-        }
-        k += 8
-    }
-    for k < max && data[a + k] == data[b + k] {
-        k += 1
-    }
-    return k
-}
-
-// MatchLim is the match length at s against t < s, at most 254 (a match
-// found 4 bytes in, so 258 in all): Go's matchLenLimited.
-MatchLim(data: []u8, s: int, t: int): int {
-    max := if data.Len() - s > 254 { 254 } else { data.Len() - s }
-    return Common(data, t, s, max)
-}
-
-// MatchLong is the match length at s against t < s, at most MaxLong: Go's
-// matchLenLong, bounded so that the tables' entries stay below 2^32.
-MatchLong(data: []u8, s: int, t: int): int {
-    max := if data.Len() - s > MaxLong { MaxLong } else { data.Len() - s }
-    return Common(data, t, s, max)
-}
-
 // Lits adds the literals data[from..to], sending the block when it fills.
 Lits(e: mut Enc, out: mut []u8, data: []u8, syms: mut []u32, from: int, to: int) {
     var p := from
     for p < to {
-        c := data[p]
-        e.litf[int(c)] += 1
-        syms[e.nsym] = u32(c)
-        e.nsym += 1
-        p += 1
-        if e.nsym == BlockSyms {
-            FlushBlock(e, out, data, syms[..], p, false)
+        room := BlockSyms - e.nsym
+        rem := to - p
+        chunk := if rem < room { rem } else { room }
+        end := p + chunk
+        var nsym := e.nsym
+        for p < end {
+            c := data[p]
+            e.litf[int(c)] += 1
+            syms[nsym] = u32(c)
+            nsym += 1
+            p += 1
         }
-    }
-}
-
-// Match adds a match of l >= 4 bytes at s, distance dist, as matches of
-// at most 258 bytes, none shorter than 3 (Go's AddMatchLong), sending the
-// block when it fills.
-Match(e: mut Enc, out: mut []u8, data: []u8, syms: mut []u32, s: int, l: int, dist: int) {
-    dc := DistCode(dist)
-    dw := Cast[u32](dist) << 8
-    var p := s
-    var left := l
-    for left > 0 {
-        // 259 to 261 bytes go as 255 and a tail of at least 4, never a
-        // tail of 1 or 2, which no symbol codes.
-        k := if left <= 258 { left } else if left > 261 { 258 } else { 255 }
-        left -= k
-        syms[e.nsym] = dw | Cast[u32](k - 3)
-        e.nsym += 1
-        e.litf[257 + int(LenSym[k - 3])] += 1
-        e.distf[dc] += 1
-        p += k
-        if e.nsym == BlockSyms {
+        e.nsym = nsym
+        if nsym == BlockSyms {
             FlushBlock(e, out, data, syms[..], p, false)
         }
     }
 }
 
 // Scan is the matcher (Go's fastEncL6.encode, over data[start..], which is
-// at least 13 bytes, with data[0..start] as history): it adds the symbols
-// for data[start..r] and returns r, leaving the rest for literals. st is
-// the 4-byte table, lc and lp the last and the one-before-last positions
-// of the 7-byte table, each entry a position p as p - tbase + WSize (all
-// zeros at the start of a stream); tbase is updated by Rebase. No entry
-// names a position at or past start but one Scan wrote, and an entry for a
-// position before 0 (history slid out, Encoder) fails the distance check.
-Scan(e: mut Enc, out: mut []u8, data: []u8, start: int, tbase: mut int, st: mut []u32, lc: mut []u32, lp: mut []u32, syms: mut []u32): int {
-    n := data.Len()
-    slimit := n - Margin
-    var base := *tbase
+// at least 13 bytes, with data[0..start] as history): it delegates the hot
+// matching loop to kernel.DeflateScanBlock over st and interleaved lt (cur |
+// prev << 32), flushing each filled symbol block through FlushBlock.
+Scan(e: mut Enc, out: mut []u8, data: []u8, start: int, tbase: mut int, st: mut []u32, lt: mut []u64, syms: mut []u32): int {
     var s := start
     var emit := start
     var repeat := 1
-    var cv := Le64(data, start)
-    outer: for {
-        var nexts := s
-        var l := 0
-        var t := 0
-        for {
-            var hs := HashS(cv)
-            var hl := HashL(cv)
-            s = nexts
-            nexts = s + 1 + ((s - emit) >> SkipLog)
-            if nexts > slimit {
-                break outer
-            }
-            if nexts - base >= RebaseAt {
-                Rebase(st, lc, lp)
-                base += RebaseStep
-            }
-            sc := st[hs]
-            lcur := lc[hl]
-            lprev := lp[hl]
-            next := Le64(data, nexts)
-            ent := Trunc[u32](s - base + WSize)
-            st[hs] = ent
-            lp[hl] = lcur
-            lc[hl] = ent
-            hs = HashS(next)
-            hl = HashL(next)
-            nent := Trunc[u32](nexts - base + WSize)
-            c4 := Trunc[u32](cv)
-            t = base + int(lcur) - WSize
-            if s - t < WSize {
-                if c4 == Le32(data, t) {
-                    // The long candidate matches 4 bytes; try the one
-                    // before it too.
-                    st[hs] = nent
-                    lp[hl] = lc[hl]
-                    lc[hl] = nent
-                    t2 := base + int(lprev) - WSize
-                    if s - t2 < WSize && c4 == Le32(data, t2) {
-                        l = MatchLim(data, s + 4, t + 4) + 4
-                        l1 := MatchLim(data, s + 4, t2 + 4) + 4
-                        if l1 > l {
-                            t = t2
-                            l = l1
-                        }
-                    }
-                    break
-                }
-                t = base + int(lprev) - WSize
-                if s - t < WSize && c4 == Le32(data, t) {
-                    st[hs] = nent
-                    lp[hl] = lc[hl]
-                    lc[hl] = nent
-                    break
-                }
-            }
-            t = base + int(sc) - WSize
-            if s - t < WSize && c4 == Le32(data, t) {
-                // A 4-byte match from the short table: try the last
-                // distance one byte on, then the long candidates of nexts.
-                l = MatchLim(data, s + 4, t + 4) + 4
-                ncur := lc[hl]
-                nprev := lp[hl]
-                st[hs] = nent
-                lp[hl] = ncur
-                lc[hl] = nent
-                t2 := s - repeat + 1
-                if Le32(data, t2) == Trunc[u32](cv >> 8) {
-                    ml := MatchLim(data, s + 5, t2 + 4) + 4
-                    if ml > l {
-                        t = t2
-                        l = ml
-                        s += 1
-                        break
-                    }
-                }
-                t3 := base + int(ncur) - WSize
-                if nexts - t3 < WSize {
-                    if Le32(data, t3) == Trunc[u32](next) {
-                        ml := MatchLim(data, nexts + 4, t3 + 4) + 4
-                        if ml > l {
-                            t = t3
-                            s = nexts
-                            l = ml
-                        }
-                    }
-                    t4 := base + int(nprev) - WSize
-                    if nexts - t4 < WSize && Le32(data, t4) == Trunc[u32](next) {
-                        ml := MatchLim(data, nexts + 4, t4 + 4) + 4
-                        if ml > l {
-                            t = t4
-                            s = nexts
-                            l = ml
-                            break
-                        }
-                    }
-                }
-                break
-            }
-            cv = next
-        }
-        if l == 0 {
-            l = MatchLong(data, s + 4, t + 4) + 4
-        } else if l == 258 {
-            l += MatchLong(data, s + l, t + l)
-        }
-        // A longer match may end where this one ends: look up the 7-byte
-        // hash at the end, allowing the first 2 bytes to differ (the
-        // backward extension takes them back when they match).
-        at := s + l
-        if at < slimit {
-            hh := HashL(Le64(data, at))
-            s2 := s + 2
-            var t2 := base + int(lc[hh]) - WSize - l + 2
-            if s2 - t2 < WSize {
-                if s2 - t2 > 0 && t2 >= 0 {
-                    l2 := MatchLong(data, s2, t2)
-                    if l2 > l {
-                        t = t2
-                        l = l2
-                        s = s2
-                    }
-                }
-                t2 = base + int(lp[hh]) - WSize - l + 2
-                if s2 - t2 > 0 && s2 - t2 < WSize && t2 >= 0 {
-                    l2 := MatchLong(data, s2, t2)
-                    if l2 > l {
-                        t = t2
-                        l = l2
-                        s = s2
-                    }
-                }
-            }
-        }
-        for t > 0 && s > emit && data[t - 1] == data[s - 1] {
-            s -= 1
-            t -= 1
-            l += 1
-        }
-        Lits(e, out, data, syms, emit, s)
-        Match(e, out, data, syms, s, l, s - t)
-        repeat = s - t
-        s += l
-        emit = s
-        if nexts >= s {
-            s = nexts + 1
-        }
-        if s >= slimit {
+    var base := *tbase
+    for {
+        res := kernel.DeflateScanBlock(data, s, emit, repeat, base, st, lt, syms, e.nsym, mut e.litf[..], mut e.distf[..])
+        s = res.s
+        emit = res.emit
+        repeat = res.repeat
+        base = res.base
+        e.nsym = res.nsym
+        if res.done {
             break
         }
-        // Every long hash in the match and every second short one.
-        var i := nexts + 1
-        for i < s - 1 {
-            x := Le64(data, i)
-            v := Trunc[u32](i - base + WSize)
-            h1 := HashL(x)
-            h2 := HashL(x >> 8)
-            st[HashS(x)] = v
-            lp[h1] = lc[h1]
-            lc[h1] = v
-            lp[h2] = lc[h2]
-            lc[h2] = v + 1
-            i += 2
-        }
-        cv = Le64(data, s)
+        FlushBlock(e, out, data, syms[..], emit, false)
     }
     *tbase = base
     return emit
 }
 
 // Compress writes data as a complete deflate stream into out from q0 and
-// returns the offset after it. st, lc and lp are TSize zeros; syms holds
+// returns the offset after it. st and lt are TSize zeros; syms holds
 // BlockSyms symbols.
-Compress(data: []u8, out: mut []u8, q0: int, st: mut []u32, lc: mut []u32, lp: mut []u32, syms: mut []u32): int {
+Compress(data: []u8, out: mut []u8, q0: int, st: mut []u32, lt: mut []u64, syms: mut []u32): int {
     n := data.Len()
     var e := Enc(acc: 0, cnt: 0, q: q0, litf: [0; 286], distf: [0; 30], nsym: 0, bstart: 0)
     var base := 0
-    r := if n >= 13 { Scan(mut e, out, data, 0, mut base, st, lc, lp, syms) } else { 0 }
+    r := if n >= 13 { Scan(mut e, out, data, 0, mut base, st, lt, syms) } else { 0 }
     Lits(mut e, out, data, syms, r, n)
     FlushBlock(mut e, out, data, syms[..], n, true)
     ByteAlign(mut e, out)
@@ -383,20 +164,23 @@ FlushBlock(e: mut Enc, out: mut []u8, data: []u8, syms: []u32, end: int, final: 
     var dlen: [30]u8 = [0; 30]
     Lengths(e.litf[..], mut llen[..], 15)
     Lengths(e.distf[..], mut dlen[..], 15)
+    flens := &FixedLens
+    lextra := &LenExtra
+    dextra := &DistExtra
     var xbits := 0
     var dyn := 0
     var fixed := 0
     for s in 0..286 {
         f := e.litf[s]
         dyn += f * int(llen[s])
-        fixed += f * int(FixedLens[s])
+        fixed += f * int(flens[s])
     }
     for i in 0..29 {
-        xbits += e.litf[257 + i] * int(LenExtra[i])
+        xbits += e.litf[257 + i] * int(lextra[i])
     }
     for i in 0..30 {
         f := e.distf[i]
-        xbits += f * int(DistExtra[i])
+        xbits += f * int(dextra[i])
         dyn += f * int(dlen[i])
         fixed += f * 5
     }
@@ -412,7 +196,10 @@ FlushBlock(e: mut Enc, out: mut []u8, data: []u8, syms: []u32, end: int, final: 
         WriteStored(e, out, data[e.bstart..end], final)
     } else if fixed <= dyn {
         Bits(e, out, fin | (1 << 1), 3)
-        WriteSyms(e, out, syms[0..e.nsym], FixedCodes[..], FixedLens[..], FixedDistCodes[..], FixedDistLens[..])
+        fc := &FixedCodes
+        fdc := &FixedDistCodes
+        fdl := &FixedDistLens
+        WriteSyms(e, out, syms[0..e.nsym], fc[..], flens[..], fdc[..], fdl[..])
     } else {
         Bits(e, out, fin | (2 << 1), 3)
         WriteHeader(e, out, &h)
@@ -454,48 +241,10 @@ WriteStored(e: mut Enc, out: mut []u8, b: []u8, final: bool) {
 
 // WriteSyms sends the symbols with the given codes, then end of block.
 WriteSyms(e: mut Enc, out: mut []u8, syms: []u32, lc: []u16, ll: []u8, dc: []u16, dl: []u8) {
-    // The bit writer in locals: a literal adds at most 15 bits and each
-    // half of a match at most 28, so with fewer than 32 bits held before
-    // an add the 64-bit buffer never overflows.
-    var acc := e.acc
-    var cnt := e.cnt
-    var q := e.q
-    for s in syms {
-        if s >> 8 == 0 {
-            i := Trunc[int](s)
-            acc = acc | (u64(lc[i]) << cnt)
-            cnt += u64(ll[i])
-        } else {
-            l3 := Trunc[int](s & 0xFF)
-            dist := Trunc[int](s >> 8)
-            c := int(LenSym[l3])
-            acc = acc | (u64(lc[257 + c]) << cnt)
-            cnt += u64(ll[257 + c])
-            acc = acc | (Cast[u64](l3 + 3 - int(LenBase[c])) << cnt)
-            cnt += u64(LenExtra[c])
-            if cnt >= 32 {
-                PutLe32(out, q, Trunc[u32](acc))
-                q += 4
-                acc = acc >> 32
-                cnt -= 32
-            }
-            d := DistCode(dist)
-            acc = acc | (u64(dc[d]) << cnt)
-            cnt += u64(dl[d])
-            acc = acc | (Cast[u64](dist - int(DistBase[d])) << cnt)
-            cnt += u64(DistExtra[d])
-        }
-        if cnt >= 32 {
-            PutLe32(out, q, Trunc[u32](acc))
-            q += 4
-            acc = acc >> 32
-            cnt -= 32
-        }
-    }
-    e.acc = acc
-    e.cnt = cnt
-    e.q = q
-    Bits(e, out, u64(lc[256]), u64(ll[256]))
+    r := kernel.DeflateWriteSyms(out, e.acc, e.cnt, e.q, syms, lc, ll, dc, dl)
+    e.acc = r.acc
+    e.cnt = r.cnt
+    e.q = r.q
 }
 
 // HeaderPlan is a dynamic block's header (section 3.2.7): the counts, the
@@ -584,8 +333,9 @@ Plan(h: mut HeaderPlan) {
     }
     Lengths(pf[..], mut h.plen[..], 7)
     Codes(h.plen[..], mut h.pcode[..])
+    po := &PreOrder
     var ncl := 19
-    for ncl > 4 && h.plen[PreOrder[ncl - 1]] == 0 {
+    for ncl > 4 && h.plen[po[ncl - 1]] == 0 {
         ncl -= 1
     }
     h.ncl = ncl
@@ -610,11 +360,12 @@ RepeatExtra(sym: int): u8 {
 
 // WriteHeader sends the header h describes (after the 3 block-type bits).
 WriteHeader(e: mut Enc, out: mut []u8, h: &HeaderPlan) {
+    po := &PreOrder
     Bits(e, out, Cast[u64](h.nlit - 257), 5)
     Bits(e, out, Cast[u64](h.ndist - 1), 5)
     Bits(e, out, Cast[u64](h.ncl - 4), 4)
     for i in 0..h.ncl {
-        Bits(e, out, u64(h.plen[PreOrder[i]]), 3)
+        Bits(e, out, u64(h.plen[po[i]]), 3)
     }
     for j in 0..h.nr {
         sym := int(h.rsym[j])
@@ -625,37 +376,16 @@ WriteHeader(e: mut Enc, out: mut []u8, h: &HeaderPlan) {
     }
 }
 
-// Rebase lowers every entry of the three tables by RebaseStep.
-Rebase(st: mut []u32, lc: mut []u32, lp: mut []u32) {
-    for i in 0..st.Len() {
-        st[i] = Rebased(st[i])
-    }
-    for i in 0..lc.Len() {
-        lc[i] = Rebased(lc[i])
-    }
-    for i in 0..lp.Len() {
-        lp[i] = Rebased(lp[i])
-    }
-}
-
-// Rebased is table entry x lowered by RebaseStep, or 0 (empty) when it
-// falls out of the window.
-Rebased(x: u32): u32 {
-    step := Trunc[u32](RebaseStep)
-    return if x > step { x - step } else { 0 }
-}
-
-// DeflateInto compresses data into out from q, with its scratch (three
-// tables and the symbols: 448 KiB) from a sub-arena of a that it frees
+// DeflateInto compresses data into out from q, with its scratch (the
+// tables and symbols: 448 KiB) from a sub-arena of a that it frees
 // before it returns, so a keeps only the output.
 DeflateInto(a: &Arena, data: []u8, out: mut []u8, q: int): OutOfMemory!int {
     var s := try a.Sub()
     defer s.Free()
     st := try s.Slice[u32](TSize)
-    lc := try s.Slice[u32](TSize)
-    lp := try s.Slice[u32](TSize)
+    lt := try s.Slice[u64](TSize)
     syms := try s.Slice[u32](BlockSyms)
-    return Compress(data, out, q, st, lc, lp, syms)
+    return Compress(data, out, q, st, lt, syms)
 }
 
 /// Compresses data as one raw DEFLATE stream (RFC 1951). There is one

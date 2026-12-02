@@ -50,6 +50,7 @@ export view struct Regex {
     prefix: str
     pair: PrePair
     alt: []PreAlt
+    fixed_len: int
 }
 
 /// Compiles pattern into a Regex in a. The syntax is RE2's without
@@ -91,7 +92,72 @@ CompileIn(a: &Arena, pattern: str, max: int): Error!Regex from a {
     insts.CopyFrom(p.insts)
     edges := try a.Slice[Edge](p.edges.Len())
     edges.CopyFrom(p.edges)
-    return Regex(insts: insts[..], edges: edges[..], names: try KeptNames(a, t.names), groups: t.groups, start: p.start, anchor: anchor, dfa: try KeptDfa(a, d), rdfa: try KeptDfa(a, r), prefix: pre, pair: PairOf(pre), alt: alts[..])
+    fl := FixedLen(&t, t.root)
+    return Regex(insts: insts[..], edges: edges[..], names: try KeptNames(a, t.names), groups: t.groups, start: p.start, anchor: anchor, dfa: try KeptDfa(a, d), rdfa: try KeptDfa(a, r), prefix: pre, pair: PairOf(pre), alt: alts[..], fixed_len: if fl > 0 { fl } else { 0 })
+}
+
+// FixedLen returns the exact byte length of every match of node i, or -1 if
+// matches can vary in length. Used by Regex.Next to skip the reverse DFA scan.
+FixedLen(t: &Tree, id: int): int {
+    nd := t.nodes[id]
+    if nd.kind == KLit {
+        c := Cast[u32](nd.a)
+        if c >= 0xD800 && c <= 0xDFFF {
+            return -1
+        }
+        return Encode(c).n
+    }
+    if nd.kind == KCap {
+        return FixedLen(t, nd.a)
+    }
+    if nd.kind == KAssert {
+        return 0
+    }
+    if nd.kind == KClass {
+        if nd.b <= 0 {
+            return -1
+        }
+        for k in nd.a..nd.a + nd.b {
+            if t.ranges[k].hi >= 0x80 {
+                return -1
+            }
+        }
+        return 1
+    }
+    if nd.kind == KCat {
+        var total := 0
+        for k in nd.a..nd.a + nd.b {
+            l := FixedLen(t, t.kids[k])
+            if l < 0 || total + l > 1024 {
+                return -1
+            }
+            total += l
+        }
+        return total
+    }
+    if nd.kind == KAlt {
+        if nd.b <= 0 {
+            return -1
+        }
+        first := FixedLen(t, t.kids[nd.a])
+        if first < 0 {
+            return -1
+        }
+        for k in nd.a + 1..nd.a + nd.b {
+            if FixedLen(t, t.kids[k]) != first {
+                return -1
+            }
+        }
+        return first
+    }
+    if nd.kind == KRep && nd.b == nd.c && nd.b >= 0 && nd.b <= 1024 {
+        l := FixedLen(t, nd.a)
+        if l < 0 || l * nd.b > 1024 {
+            return -1
+        }
+        return l * nd.b
+    }
+    return -1
 }
 
 // KeptNames is a copy of names in a, each name's bytes included.
@@ -224,7 +290,7 @@ ExtractAlt(t: &Tree): PreAlt {
                 any_fold = true
             }
         }
-        for j in Cast[int](br.len)..4 {
+        for j in Cast[int](br.len)..8 {
             alt.br[k].c[j] = br.c[0]
         }
     }
@@ -393,19 +459,15 @@ CollectChecks(t: &Tree, id: int, off: mut int, list: mut [16]PreCheck, n: mut in
     return false
 }
 
-// PickChecks chooses up to 4 rarest checks from list[0..n].
+// PickChecks chooses up to 8 rarest checks from list[0..n], sorted rarest-first
+// so checks 0..3 drive the SIMD prefilter and checks 4..len-1 verify candidates
+// in place.
 PickChecks(list: &[16]PreCheck, n: int): PreBranch {
     z := PreCheck(off: 0, want: 0, fold: 0)
-    var br := PreBranch(len: 0, c: [z; 4])
-    if n <= 4 {
-        for k in 0..n {
-            br.c[k] = list[k]
-        }
-        br.len = Trunc[u8](n)
-        return br
-    }
+    var br := PreBranch(len: 0, c: [z; 8])
+    take := if n < 8 { n } else { 8 }
     var used: [16]bool = [false; 16]
-    for j in 0..4 {
+    for j in 0..take {
         var best := -1
         var brank := 999
         for k in 0..n {
@@ -420,7 +482,7 @@ PickChecks(list: &[16]PreCheck, n: int): PreBranch {
         used[best] = true
         br.c[j] = list[best]
     }
-    br.len = 4
+    br.len = Trunc[u8](take)
     return br
 }
 
@@ -431,12 +493,13 @@ PickChecks(list: &[16]PreCheck, n: int): PreBranch {
 Regex.Next(&self, s: str, pos: int): ?Hit {
     b := s.AsBytes()
     if self.dfa.ok {
-        if self.rdfa.ok {
+        if self.rdfa.ok || self.fixed_len > 0 {
             e := Scan(&self.dfa, s, pos, false, self.prefix, self.pair, self.alt)
             if e < 0 {
                 return none
             }
-            return some(Hit(lo: ScanRev(&self.rdfa, b, pos, e), hi: e, g0: -1, g1: -1))
+            lo := if self.fixed_len > 0 { e - self.fixed_len } else { ScanRev(&self.rdfa, b, pos, e) }
+            return some(Hit(lo: lo, hi: e, g0: -1, g1: -1))
         }
         if Scan(&self.dfa, s, pos, true, self.prefix, self.pair, self.alt) < 0 {
             return none
@@ -606,8 +669,12 @@ export Regex.Replace(&self, a: &Arena, s: str, with: str): OutOfMemory!str from 
                 try out.Push(with)
             }
             last = h.hi
-            w := if pos < n { Width(b[pos]) } else { 0 }
-            pos = if pos + w > h.hi { pos + w } else if pos + 1 > h.hi { pos + 1 } else { h.hi }
+            if h.hi > pos {
+                pos = h.hi
+            } else {
+                w := if pos < n { Width(b[pos]) } else { 0 }
+                pos = if pos + w > h.hi { pos + w } else if pos + 1 > h.hi { pos + 1 } else { h.hi }
+            }
         }
         if last < n {
             try out.Push(s[last..n])

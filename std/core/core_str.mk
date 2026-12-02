@@ -96,7 +96,7 @@ export str.Trim(self): str {
         }
         end -= n
     }
-    return self[start..end]
+    return SubStrTrusted(self, start, end)
 }
 
 /// An iterator over the pieces between occurrences of sep, empty pieces kept.
@@ -119,7 +119,7 @@ export str.SplitOnce(self, sep: str): ?(before: str, after: str) from self {
     i := self.Find(sep) else {
         return none
     }
-    return some((before: self[..i], after: self[i + sep.Len()..]))
+    return some((before: SubStrTrusted(self, 0, i), after: SubStrTrusted(self, i + sep.Len(), self.Len())))
 }
 
 /// An iterator over the lines, each without its \n or \r\n; a final newline
@@ -290,30 +290,55 @@ MaxSuffix(p: []u8, greater: bool): Suffix {
 /// it compares eight bytes at a time at every length, then the tail.
 export BytesEqual(b: []u8, at: int, p: []u8): bool {
     m := p.Len()
-    if Target.os != Os.Freestanding {
-        if m > 16 {
-            return simd.Equal(b[at..at + m], p)
-        }
-        if m >= 8 {
-            return LoadWord(b, at) == LoadWord(p, 0) && LoadWord(b, at + m - 8) == LoadWord(p, m - 8)
-        }
+    if m == 0 {
+        return true
     }
-    var j := 0
-    if Target.os == Os.Freestanding {
-        for j + 8 <= m {
-            if LoadWord(b, at + j) != LoadWord(p, j) {
+    if at < 0 || m > b.Len() - at {
+        raw.Fail(2, "BytesEqual: index out of range")
+    }
+    if Target.os != Os.Freestanding && m > 16 {
+        return simd.Equal(b[at..at + m], p)
+    }
+    unsafe "0 <= at and at + m <= b.Len(), and m == p.Len()" {
+        bp := raw.Offset(raw.Data(b), at)
+        pp := raw.Data(p)
+        if m <= 16 {
+            if m >= 8 {
+                a0 := raw.ReadUnaligned(raw.PtrCast[u8, u64](bp))
+                b0 := raw.ReadUnaligned(raw.PtrCast[u8, u64](pp))
+                a1 := raw.ReadUnaligned(raw.PtrCast[u8, u64](raw.Offset(bp, m -% 8)))
+                b1 := raw.ReadUnaligned(raw.PtrCast[u8, u64](raw.Offset(pp, m -% 8)))
+                return ((a0 ^ b0) | (a1 ^ b1)) == 0
+            }
+            if m >= 4 {
+                a0 := raw.ReadUnaligned(raw.PtrCast[u8, u32](bp))
+                b0 := raw.ReadUnaligned(raw.PtrCast[u8, u32](pp))
+                a1 := raw.ReadUnaligned(raw.PtrCast[u8, u32](raw.Offset(bp, m -% 4)))
+                b1 := raw.ReadUnaligned(raw.PtrCast[u8, u32](raw.Offset(pp, m -% 4)))
+                return ((a0 ^ b0) | (a1 ^ b1)) == 0
+            }
+            if m >= 2 {
+                a0 := raw.ReadUnaligned(raw.PtrCast[u8, u16](bp))
+                b0 := raw.ReadUnaligned(raw.PtrCast[u8, u16](pp))
+                a1 := raw.ReadUnaligned(raw.PtrCast[u8, u16](raw.Offset(bp, m -% 2)))
+                b1 := raw.ReadUnaligned(raw.PtrCast[u8, u16](raw.Offset(pp, m -% 2)))
+                return ((a0 ^ b0) | (a1 ^ b1)) == 0
+            }
+            return raw.Read(bp) == raw.Read(pp)
+        }
+        var j := 0
+        for j +% 8 <= m {
+            a0 := raw.ReadUnaligned(raw.PtrCast[u8, u64](raw.Offset(bp, j)))
+            b0 := raw.ReadUnaligned(raw.PtrCast[u8, u64](raw.Offset(pp, j)))
+            if a0 != b0 {
                 return false
             }
-            j += 8
+            j = j +% 8
         }
+        a1 := raw.ReadUnaligned(raw.PtrCast[u8, u64](raw.Offset(bp, m -% 8)))
+        b1 := raw.ReadUnaligned(raw.PtrCast[u8, u64](raw.Offset(pp, m -% 8)))
+        return a1 == b1
     }
-    for j < m {
-        if b[at + j] != p[j] {
-            return false
-        }
-        j += 1
-    }
-    return true
 }
 
 /// The byte length of the Unicode White_Space scalar that starts at byte i

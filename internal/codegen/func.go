@@ -64,14 +64,15 @@ type packGen struct {
 	// is used by one goroutine, so it needs no lock.
 	soleFx map[int]soleEffect
 	// fnsigs are the lowered signatures of Funcs by index.
-	fnsigs  map[int]*lsig
-	syms    *symIndex
-	consts  map[types.ConstID]llvm.Value
-	files   map[string]*llvm.Global
-	sites   map[siteKey]llvm.Value
-	hooks   map[string]*hook
-	globals map[types.ItemID]llvm.Value
-	nconst  int
+	fnsigs       map[int]*lsig
+	internalABIs map[int]bool
+	syms         *symIndex
+	consts       map[types.ConstID]llvm.Value
+	files        map[string]*llvm.Global
+	sites        map[siteKey]llvm.Value
+	hooks        map[string]*hook
+	globals      map[types.ItemID]llvm.Value
+	nconst       int
 	// constDepth is constGlobal's nesting (const.go).
 	constDepth int
 	// staticMax is staticAlignOf the unit once bigStatic needed it, and
@@ -360,6 +361,9 @@ type fnGen struct {
 	// coldBlock marks blocks on std.runtime.Cold() paths for cold branch
 	// weights and cold call attributes (term.go, call.go).
 	coldBlock map[mir.BlockID]bool
+	// errBlock marks blocks leading exclusively to error-return exits
+	// (term.go), memoized once per unprofiled function.
+	errBlock map[mir.BlockID]bool
 	// ptrAlignCap clamps !align metadata on sPtr loads inside a canonical
 	// polymorphic function shared across Alias instances (sig.go).
 	ptrAlignCap map[types.TypeID]uint32
@@ -402,6 +406,9 @@ func (g *packGen) emitFunc(fi int) {
 		if fg.pgo == nil {
 			fg.coldGuard = findColdGuards(fg.b)
 		}
+	}
+	if fg.pgo == nil && !g.ctModule(fi) {
+		fg.errBlock = findErrBlocks(fg.b)
 	}
 	fg.emitBlocks()
 }

@@ -27,12 +27,14 @@ import std.simd
 /// keeps it off x86_64-freestanding.
 export Utf8To16Step(v: simd.Vec[u8, 16]): (read: int, wrote: int, units: simd.Vec[u16, 8]) {
     lead := ((v & simd.Vec[u8, 16].Splat(0xC0)) != simd.Vec[u8, 16].Splat(0x80)).Bits()
-    e := StepIndex[Cast[int]((lead >> 1) & 0xFFF)]
+    idx_tab := &StepIndex
+    e := idx_tab[Cast[int]((lead >> 1) & 0xFFF)]
     if e == 0 {
         return (read: 0, wrote: 0, units: simd.Vec[u16, 8].Zero())
     }
     id := Cast[int](e & 0x3FF)
-    p := simd.Lookup16[16](simd.Vec[u8, 16].FromSlice(StepShuf[..], id * 16), v)
+    shuf := &StepShuf
+    p := simd.Lookup16[16](simd.Vec[u8, 16].FromSlice(shuf[..], id * 16), v)
     var u := simd.Vec[u16, 8].Zero()
     if id < StepWide {
         w := p.Reinterpret[u16, 8]()

@@ -244,7 +244,7 @@ const MtClass: int = 3
 
 test "RT-HeapMag-RefillOrder a magazine's refills hand out a fresh page's blocks in rising address order" {
     var hs := MtCache()
-    var mag := Mag(n: 0, cap: 16, items: [raw.Null[u8](); 16])
+    var mag := Mag(n: 0, cap: 16, items: [raw.Null[u8](); 64])
     first := MagAlloc(raw.OfMut(mut hs), raw.OfMut(mut mag), MtClass)
     Assert(!raw.IsNull(first) && raw.Addr(first) % Trunc[uint](PageBytes) == 0)
     // 40 blocks over five refills (each hands out its first block, then 8
@@ -259,7 +259,7 @@ test "RT-HeapMag-RefillOrder a magazine's refills hand out a fresh page's blocks
 
 test "RT-HeapMag-DrainOrder a full magazine gives back its newer half in the order it was freed, then the freed block" {
     var hs := MtCache()
-    var mag := Mag(n: 0, cap: 16, items: [raw.Null[u8](); 16])
+    var mag := Mag(n: 0, cap: 16, items: [raw.Null[u8](); 64])
     // 17 blocks of one fresh page; the cache is private, so no lock.
     var bs: [17]*u8 = [raw.Null[u8](); 17]
     for k in 0..17 {

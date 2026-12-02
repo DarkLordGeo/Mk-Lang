@@ -358,75 +358,75 @@ FoldU64K[K](x: u64): u64 {
 // the caller's pack (FoldU64K).
 FoldStr[K](s: str): u64 {
     n := s.Len()
-    var a0 := FoldF0
-    var a1 := FoldF4
-    var i := 0
-    for n -% i >= 32 {
-        a0 = Fold(LoadU64(s, i) ^ a0, LoadU64(s, i +% 8) ^ FoldF1)
-        a1 = Fold(LoadU64(s, i +% 16) ^ a1, LoadU64(s, i +% 24) ^ FoldF1)
-        i = i +% 32
-    }
-    // lane is the lane of the next pair.
-    var lane := 0
-    if n -% i >= 16 {
-        a0 = Fold(LoadU64(s, i) ^ a0, LoadU64(s, i +% 8) ^ FoldF1)
-        lane = 1
-        i = i +% 16
-    }
-    var w: u64 = 0
-    var half := false
-    if n -% i >= 8 {
-        w = LoadU64(s, i)
-        half = true
-        i = i +% 8
-    }
-    // The r = n - i < 8 bytes left: from one load of s's last 8 bytes when
-    // s has 8, shifted down (the bytes before i are already absorbed), else
-    // they are all of s, read with a fixed number of loads and no loop
-    // (after foldhash's hash_bytes_short): 4 to 7 bytes from two
-    // overlapping 4-byte reads, b[0..4] and b[n - 4..n] shifted up by n - 4
-    // bytes (the bytes both cover are equal, so the or is exact, and LLVM
-    // combines each four byte loads into one); 1 to 3 bytes from the
-    // first, the middle and the last byte, which cover them all (n = 1
-    // reads one byte three times, n = 2 the second twice). Every index is
-    // below n, so no load reads past s.
-    r := n -% i
-    var t: u64 = 0
-    if n >= 8 {
-        if r > 0 {
-            t = LoadU64(s, n -% 8) >> ((64 -% 8 *% r) & 63)
+    p := raw.StrData(s)
+    unsafe "0 <= i <= n and every read stays inside s[0..n]" {
+        if n < 8 {
+            var t: u64 = 0
+            if n >= 4 {
+                j := n -% 4
+                lo := u64(raw.ReadUnaligned(raw.PtrCast[u8, u32](p)))
+                hi := u64(raw.ReadUnaligned(raw.PtrCast[u8, u32](raw.Offset(p, j))))
+                t = lo | (hi << ((8 *% j) & 63))
+            } else if n > 0 {
+                m := n >> 1
+                e := n -% 1
+                t = u64(raw.Read(p)) | (u64(raw.Read(raw.Offset(p, m))) << ((8 *% m) & 63)) | (u64(raw.Read(raw.Offset(p, e))) << ((8 *% e) & 63))
+            }
+            t = t | (Trunc[u64](0xFF) << ((8 *% n) & 63))
+            return FoldEnd(t ^ FoldF0, FoldF2 ^ Trunc[u64](n +% 1))
         }
-    } else if n >= 4 {
-        b := s.AsBytes()
-        j := n -% 4
-        lo := u64(b[0]) | (u64(b[1]) << 8) | (u64(b[2]) << 16) | (u64(b[3]) << 24)
-        hi := u64(b[j]) | (u64(b[j +% 1]) << 8) | (u64(b[j +% 2]) << 16) | (u64(b[j +% 3]) << 24)
-        t = lo | (hi << ((8 *% j) & 63))
-    } else if n > 0 {
-        b := s.AsBytes()
-        m := n >> 1
-        e := n -% 1
-        t = u64(b[0]) | (u64(b[m]) << ((8 *% m) & 63)) | (u64(b[e]) << ((8 *% e) & 63))
-    }
-    t = t | (Trunc[u64](0xFF) << ((8 *% r) & 63))
-    if r == 7 {
-        if !half {
-            w = t
+        var a0 := FoldF0
+        var a1 := FoldF4
+        var i := 0
+        for n -% i >= 32 {
+            w0 := raw.ReadUnaligned(raw.PtrCast[u8, u64](raw.Offset(p, i)))
+            w1 := raw.ReadUnaligned(raw.PtrCast[u8, u64](raw.Offset(p, i +% 8)))
+            w2 := raw.ReadUnaligned(raw.PtrCast[u8, u64](raw.Offset(p, i +% 16)))
+            w3 := raw.ReadUnaligned(raw.PtrCast[u8, u64](raw.Offset(p, i +% 24)))
+            a0 = Fold(w0 ^ a0, w1 ^ FoldF1)
+            a1 = Fold(w2 ^ a1, w3 ^ FoldF1)
+            i = i +% 32
+        }
+        var lane := 0
+        if n -% i >= 16 {
+            w0 := raw.ReadUnaligned(raw.PtrCast[u8, u64](raw.Offset(p, i)))
+            w1 := raw.ReadUnaligned(raw.PtrCast[u8, u64](raw.Offset(p, i +% 8)))
+            a0 = Fold(w0 ^ a0, w1 ^ FoldF1)
+            lane = 1
+            i = i +% 16
+        }
+        var w: u64 = 0
+        var half := false
+        if n -% i >= 8 {
+            w = raw.ReadUnaligned(raw.PtrCast[u8, u64](raw.Offset(p, i)))
             half = true
-        } else if lane == 0 {
-            a0 = Fold(w ^ a0, t ^ FoldF1)
-            half = false
-        } else {
-            a1 = Fold(w ^ a1, t ^ FoldF1)
-            half = false
+            i = i +% 8
         }
-        t = 0
+        r := n -% i
+        var t: u64 = 0
+        if r > 0 {
+            t = raw.ReadUnaligned(raw.PtrCast[u8, u64](raw.Offset(p, n -% 8))) >> ((64 -% 8 *% r) & 63)
+        }
+        t = t | (Trunc[u64](0xFF) << ((8 *% r) & 63))
+        if r == 7 {
+            if !half {
+                w = t
+                half = true
+            } else if lane == 0 {
+                a0 = Fold(w ^ a0, t ^ FoldF1)
+                half = false
+            } else {
+                a1 = Fold(w ^ a1, t ^ FoldF1)
+                half = false
+            }
+            t = 0
+        }
+        total := Trunc[u64](n +% 1) ^ a1 ^ FoldF4
+        if half {
+            return FoldEnd(w ^ a0, t ^ FoldF2 ^ total)
+        }
+        return FoldEnd(t ^ a0, FoldF2 ^ total)
     }
-    total := Trunc[u64](n +% 1) ^ a1 ^ FoldF4
-    if half {
-        return FoldEnd(w ^ a0, t ^ FoldF2 ^ total)
-    }
-    return FoldEnd(t ^ a0, FoldF2 ^ total)
 }
 
 // Sip is SipHash's state as a plain value, so the one-shot hashes below
@@ -490,25 +490,35 @@ export SipStr(s: str): u64 {
 // the 0xFF fill the last word.
 SipStrKeyed(k0: u64, k1: u64, s: str): u64 {
     n := s.Len()
+    p := raw.StrData(s)
     var st := Sip(v0: 0x736f6d6570736575 ^ k0, v1: 0x646f72616e646f6d ^ k1, v2: 0x6c7967656e657261 ^ k0, v3: 0x7465646279746573 ^ k1)
-    var i := 0
-    for n - i >= 8 {
-        st = SipCompress(st, LoadU64(s, i))
-        i += 8
+    unsafe "0 <= i <= n and every read stays inside s[0..n]" {
+        var i := 0
+        for n -% i >= 8 {
+            st = SipCompress(st, raw.ReadUnaligned(raw.PtrCast[u8, u64](raw.Offset(p, i))))
+            i = i +% 8
+        }
+        r := n -% i
+        var t: u64 = 0
+        if n >= 8 {
+            if r > 0 {
+                t = raw.ReadUnaligned(raw.PtrCast[u8, u64](raw.Offset(p, n -% 8))) >> ((64 -% 8 *% r) & 63)
+            }
+        } else if r >= 4 {
+            j := r -% 4
+            lo := u64(raw.ReadUnaligned(raw.PtrCast[u8, u32](p)))
+            hi := u64(raw.ReadUnaligned(raw.PtrCast[u8, u32](raw.Offset(p, j))))
+            t = lo | (hi << ((8 *% j) & 63))
+        } else if r > 0 {
+            m := r >> 1
+            e := r -% 1
+            t = u64(raw.Read(p)) | (u64(raw.Read(raw.Offset(p, m))) << ((8 *% m) & 63)) | (u64(raw.Read(raw.Offset(p, e))) << ((8 *% e) & 63))
+        }
+        t = t | (Trunc[u64](0xFF) << ((8 *% r) & 63))
+        if r == 7 {
+            st = SipCompress(st, t)
+            t = 0
+        }
+        return SipEnd(st, t, n +% 1)
     }
-    b := s.AsBytes()
-    var t: u64 = 0
-    var k := 0
-    for i < n {
-        t = t | (u64(b[i]) << (8 * k))
-        k += 1
-        i += 1
-    }
-    t = t | (Trunc[u64](0xFF) << (8 * k))
-    k += 1
-    if k == 8 {
-        st = SipCompress(st, t)
-        t = 0
-    }
-    return SipEnd(st, t, n + 1)
 }

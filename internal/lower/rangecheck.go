@@ -798,6 +798,7 @@ func (p *rangePass) run(blk mir.BlockID, st []ival, hook rangeHook, emit func(mi
 	if zs != nil {
 		z = zs.cur
 		copy(z, zs.state(blk))
+		p.zNarrowIntervals(st, z)
 	}
 	for j := range block.Stmts {
 		s := &block.Stmts[j]
@@ -869,9 +870,11 @@ func (p *rangePass) run(blk mir.BlockID, st []ival, hook rangeHook, emit func(mi
 				f := p.fbuf
 				copy(f, st)
 				if p.refine(f, k, ival{0, 0}, 0) && (!zok || p.zRefine(zf, op, ta, tb, small, false)) {
+					p.zNarrowIntervals(f, zf)
 					emit(c.Target, f, zf)
 				}
 				if p.refine(st, k, ival{1, 1}, 0) && (!zok || p.zRefine(z, op, ta, tb, small, true)) {
+					p.zNarrowIntervals(st, z)
 					emit(t.Default, st, z)
 				}
 				return
@@ -905,9 +908,12 @@ func (p *rangePass) run(blk mir.BlockID, st []ival, hook rangeHook, emit func(mi
 			}
 		}
 		if ze != nil && !(t.HasErr && t.Err.Block == t.Target) {
+			ste := p.fbuf
+			copy(ste, st)
+			p.zNarrowIntervals(ste, ze)
 			for _, s := range p.succsOf(blk) {
 				if s == t.Target {
-					emit(s, st, ze)
+					emit(s, ste, ze)
 				} else {
 					emit(s, st, z)
 				}

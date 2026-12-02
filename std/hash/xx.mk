@@ -9,6 +9,7 @@
 // allocation.
 
 import std.raw
+import std.simd.kernel
 
 const XxPrime32A: u64 = 0x9E3779B1
 const XxPrime32B: u64 = 0x85EBCA77
@@ -173,44 +174,51 @@ export Xx(data: []u8): u64 {
 // Xx9To16 is XXH3-64 for 9 to 16 bytes from the first and the last 8 (they
 // overlap below 16).
 Xx9To16(a: u64, b: u64, n: int): u64 {
-    lo := a ^ (XxK0[3] ^ XxK0[4])
-    hi := b ^ (XxK0[5] ^ XxK0[6])
+    k0 := &XxK0
+    lo := a ^ (k0[3] ^ k0[4])
+    hi := b ^ (k0[5] ^ k0[6])
     return XxAvalanche(Trunc[u64](n) +% ByteSwap64(lo) +% hi +% Fold(lo, hi))
 }
 
 // XxOver16 is XXH3-64 for lengths over 16.
 XxOver16(data: []u8): u64 {
     n := data.Len()
+    k0 := &XxK0
     if n <= 128 {
         var acc := Trunc[u64](n) *% XxPrime1
         if n > 32 {
             if n > 64 {
                 if n > 96 {
-                    acc = acc +% XxMix16(data, 48, XxK0[12], XxK0[13])
-                    acc = acc +% XxMix16(data, n - 64, XxK0[14], XxK0[15])
+                    acc = acc +% XxMix16(data, 48, k0[12], k0[13])
+                    acc = acc +% XxMix16(data, n - 64, k0[14], k0[15])
                 }
-                acc = acc +% XxMix16(data, 32, XxK0[8], XxK0[9])
-                acc = acc +% XxMix16(data, n - 48, XxK0[10], XxK0[11])
+                acc = acc +% XxMix16(data, 32, k0[8], k0[9])
+                acc = acc +% XxMix16(data, n - 48, k0[10], k0[11])
             }
-            acc = acc +% XxMix16(data, 16, XxK0[4], XxK0[5])
-            acc = acc +% XxMix16(data, n - 32, XxK0[6], XxK0[7])
+            acc = acc +% XxMix16(data, 16, k0[4], k0[5])
+            acc = acc +% XxMix16(data, n - 32, k0[6], k0[7])
         }
-        acc = acc +% XxMix16(data, 0, XxK0[0], XxK0[1])
-        acc = acc +% XxMix16(data, n - 16, XxK0[2], XxK0[3])
+        acc = acc +% XxMix16(data, 0, k0[0], k0[1])
+        acc = acc +% XxMix16(data, n - 16, k0[2], k0[3])
         return XxAvalanche(acc)
     }
     if n <= 240 {
+        k3 := &XxK3
+        k7 := &XxK7
         var acc := Trunc[u64](n) *% XxPrime1
         for k in 0..8 {
-            acc = acc +% XxMix16(data, 16 * k, XxK0[2 * k], XxK0[2 * k + 1])
+            acc = acc +% XxMix16(data, 16 * k, k0[2 * k], k0[2 * k + 1])
         }
         acc = XxAvalanche(acc)
         rounds := n / 16
         for k in 8..rounds {
-            acc = acc +% XxMix16(data, 16 * k, XxK3[2 * (k - 8)], XxK3[2 * (k - 8) + 1])
+            acc = acc +% XxMix16(data, 16 * k, k3[2 * (k - 8)], k3[2 * (k - 8) + 1])
         }
-        acc = acc +% XxMix16(data, n - 16, XxK7[14], XxK7[15])
+        acc = acc +% XxMix16(data, n - 16, k7[14], k7[15])
         return XxAvalanche(acc)
+    }
+    if Target.os != Os.Freestanding {
+        return kernel.XxLongKernel(data)
     }
     return XxLong(data)
 }
@@ -221,8 +229,9 @@ XxUpTo16(data: []u8): u64 {
     if n > 8 {
         return Xx9To16(Le64(data, 0), Le64(data, n - 8), n)
     }
+    k0 := &XxK0
     if n >= 4 {
-        x := (u64(Le32(data, n - 4)) +% (u64(Le32(data, 0)) << 32)) ^ (XxK0[1] ^ XxK0[2])
+        x := (u64(Le32(data, n - 4)) +% (u64(Le32(data, 0)) << 32)) ^ (k0[1] ^ k0[2])
         var h := x ^ raw.RotL64(x, 49) ^ raw.RotL64(x, 24)
         h = h *% 0x9FB21C651E98DF25
         h = h ^ ((h >> 35) +% Trunc[u64](n))
@@ -231,10 +240,10 @@ XxUpTo16(data: []u8): u64 {
     }
     if n > 0 {
         c := (u32(data[0]) << 16) | (u32(data[n >> 1]) << 24) | u32(data[n - 1]) | (Trunc[u32](n) << 8)
-        flip := Trunc[u32](XxK0[0]) ^ Trunc[u32](XxK0[0] >> 32)
+        flip := Trunc[u32](k0[0]) ^ Trunc[u32](k0[0] >> 32)
         return Xx64Avalanche(u64(c ^ flip))
     }
-    return Xx64Avalanche(XxK0[7] ^ XxK0[8])
+    return Xx64Avalanche(k0[7] ^ k0[8])
 }
 
 // XxAcc is XXH3's accumulate_512: the 64-byte stripe of b at i against the

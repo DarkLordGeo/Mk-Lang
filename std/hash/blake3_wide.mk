@@ -126,12 +126,40 @@ Blake3Chunks4(data: []u8, chunk: u64): [4][8]u32 {
 // Blake3Subtree4 is the chaining value of the 4-chunk subtree over data
 // (exactly 4,096 bytes) whose first chunk counter is chunk: the four leaves
 // at once, then the two parents and the top one, which carries root.
+Blake3TopParent(l: &[8]u32, r: &[8]u32, root: u32): [8]u32 {
+    p := Blake3ParentWords(l, r)
+    return Blake3Cv(&Blake3IV, &p, 0, 64, Blake3Parent | root)
+}
+
+Blake3Merge8(cv: &[8][8]u32, root: u32): [8]u32 {
+    p0 := Blake3ParentWords(&cv[0], &cv[1])
+    l0 := Blake3Cv(&Blake3IV, &p0, 0, 64, Blake3Parent)
+    p1 := Blake3ParentWords(&cv[2], &cv[3])
+    r0 := Blake3Cv(&Blake3IV, &p1, 0, 64, Blake3Parent)
+    pl := Blake3ParentWords(&l0, &r0)
+    l := Blake3Cv(&Blake3IV, &pl, 0, 64, Blake3Parent)
+    p2 := Blake3ParentWords(&cv[4], &cv[5])
+    l1 := Blake3Cv(&Blake3IV, &p2, 0, 64, Blake3Parent)
+    p3 := Blake3ParentWords(&cv[6], &cv[7])
+    r1 := Blake3Cv(&Blake3IV, &p3, 0, 64, Blake3Parent)
+    pr := Blake3ParentWords(&l1, &r1)
+    r := Blake3Cv(&Blake3IV, &pr, 0, 64, Blake3Parent)
+    return Blake3TopParent(&l, &r, root)
+}
+
+Blake3Merge16(cv: &[16][8]u32, root: u32): [8]u32 {
+    var lv: [8][8]u32 = [cv[0], cv[1], cv[2], cv[3], cv[4], cv[5], cv[6], cv[7]]
+    var rv: [8][8]u32 = [cv[8], cv[9], cv[10], cv[11], cv[12], cv[13], cv[14], cv[15]]
+    l := Blake3Merge8(&lv, 0)
+    r := Blake3Merge8(&rv, 0)
+    return Blake3TopParent(&l, &r, root)
+}
+
 Blake3Subtree4(data: []u8, chunk: u64, root: u32): [8]u32 {
     cv := Blake3Chunks4(data, chunk)
     pl := Blake3ParentWords(&cv[0], &cv[1])
     l := Blake3Cv(&Blake3IV, &pl, 0, 64, Blake3Parent)
     pr := Blake3ParentWords(&cv[2], &cv[3])
     r := Blake3Cv(&Blake3IV, &pr, 0, 64, Blake3Parent)
-    p := Blake3ParentWords(&l, &r)
-    return Blake3Cv(&Blake3IV, &p, 0, 64, Blake3Parent | root)
+    return Blake3TopParent(&l, &r, root)
 }

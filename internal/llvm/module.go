@@ -97,11 +97,15 @@ type CallingConv uint8
 const (
 	CCC CallingConv = iota
 	PreserveNoneCC
+	FastCC
 )
 
 func (cc CallingConv) String() string {
-	if cc == PreserveNoneCC {
+	switch cc {
+	case PreserveNoneCC:
 		return "preserve_nonecc"
+	case FastCC:
+		return "fastcc"
 	}
 	return ""
 }
@@ -299,7 +303,7 @@ func (m *Module) newFunction(name string, sig FuncSig, decl bool) *Function {
 	for _, a := range sig.ParamAttrs {
 		m.checkAttrs(a, what)
 	}
-	if sig.CC > PreserveNoneCC {
+	if sig.CC > FastCC {
 		panic("llvm: " + what + ": unknown calling convention")
 	}
 	if sig.Linkage.local() && sig.Visibility != Default {

@@ -10,7 +10,7 @@
 // invalid entries have bit 7 set, so a pair costs one test; the vector
 // paths in hex_simd.mk take every whole block past 32 bytes.
 
-import std.rt
+import std.simd.kernel
 
 const HexDigits: str = "0123456789abcdef"
 
@@ -35,7 +35,7 @@ const HexDec: [256]u8 = HexTable()
 HexEncodeTo(dst: mut []u8, data: []u8) {
     digits := HexDigits.AsBytes()
     var i := 0
-    if data.Len() >= 32 {
+    if data.Len() >= 16 {
         i = HexEncodeVec(mut dst[..], data)
     }
     for i < data.Len() {
@@ -51,9 +51,7 @@ HexEncodeTo(dst: mut []u8, data: []u8) {
 /// O(n); allocates 2 * data.Len() bytes in a.
 export HexEncode(a: &Arena, data: []u8): OutOfMemory!str from a {
     out := try a.Slice[u8](2 * data.Len())
-    HexEncodeTo(mut out[..], data)
-    // Must: every byte written is an ASCII hex digit.
-    return rt.StrFrom(out[..]).Must()
+    return kernel.HexEncodeStrKernel(mut out[..], data)
 }
 
 /// HexDecode is the bytes s spells in hex, either case, in a. Fails with
@@ -65,7 +63,7 @@ export HexDecode(a: &Arena, s: str): Error|OutOfMemory![]u8 from a {
     n := b.Len()
     out := try a.Slice[u8](n / 2)
     var i := 0
-    if n >= 64 {
+    if n >= 32 {
         i = HexDecodeVec(mut out[..], b)
     }
     dec := &HexDec

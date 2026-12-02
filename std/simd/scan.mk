@@ -341,3 +341,155 @@ ValidWtf8Scalar(s: []u8): bool {
     }
     return true
 }
+
+/// Copies and ASCII-case-maps the longest ASCII prefix (bytes < 0x80) of src
+/// into dst, up to min(dst.Len(), src.Len()), returning how many bytes were
+/// written. When upper is true, 'a'..'z' map to 'A'..'Z'; otherwise 'A'..'Z'
+/// map to 'a'..'z'. Uses AVX-512BW, AVX2, or 16-lane vectors on hosted targets.
+/// O(prefix length); allocates nothing.
+export AsciiCasePrefix[const upper: bool](dst: mut []u8, src: []u8): int {
+    n := if dst.Len() < src.Len() { dst.Len() } else { src.Len() }
+    if Target.os == Os.Freestanding || n < 16 {
+        return AsciiCasePrefixScalar[upper](dst, src, n)
+    }
+    if n >= 128 && Cpu().Has("avx512bw") {
+        unsafe "Cpu() reports avx512bw, which AsciiCasePrefixAvx512's clause names" {
+            return AsciiCasePrefixAvx512[upper](dst, src, n)
+        }
+    }
+    if n >= 64 && Cpu().Has("avx2") {
+        unsafe "Cpu() reports avx2, which AsciiCasePrefixAvx2's clause names" {
+            return AsciiCasePrefixAvx2[upper](dst, src, n)
+        }
+    }
+    return AsciiCasePrefixN[16, upper](dst, src, n)
+}
+
+AsciiCasePrefixAvx2[const upper: bool](dst: mut []u8, src: []u8, n: int): int cpu "avx2" {
+    return AsciiCasePrefixN[32, upper](dst, src, n)
+}
+
+AsciiCasePrefixAvx512[const upper: bool](dst: mut []u8, src: []u8, n: int): int cpu "avx512bw" {
+    return AsciiCasePrefixN[64, upper](dst, src, n)
+}
+
+AsciiCasePrefixN[const N: int, const upper: bool](dst: mut []u8, src: []u8, n: int): int
+    requires N == 16 || N == 32 || N == 64 {
+    lo := Vec[u8, N].Splat(if upper { 0x61 } else { 0x41 })
+    span := Vec[u8, N].Splat(26)
+    bit := Vec[u8, N].Splat(0x20)
+    zero := Vec[u8, N].Zero()
+    high := Vec[u8, N].Splat(0x80)
+    var i := 0
+    for i + 2 * N <= n {
+        v0 := Vec[u8, N].FromSlice(src, i)
+        v1 := Vec[u8, N].FromSlice(src, i + N)
+        if ((v0 | v1) >= high).Any() {
+            break
+        }
+        m0 := (v0 -% lo) < span
+        m1 := (v1 -% lo) < span
+        (v0 ^ m0.Select(bit, zero)).CopyTo(dst, i)
+        (v1 ^ m1.Select(bit, zero)).CopyTo(dst, i + N)
+        i += 2 * N
+    }
+    for i + N <= n {
+        v := Vec[u8, N].FromSlice(src, i)
+        if (v >= high).Any() {
+            break
+        }
+        m := (v -% lo) < span
+        (v ^ m.Select(bit, zero)).CopyTo(dst, i)
+        i += N
+    }
+    if i < n && n >= N {
+        vt := Vec[u8, N].FromSlice(src, n - N)
+        if !(vt >= high).Any() {
+            mt := (vt -% lo) < span
+            (vt ^ mt.Select(bit, zero)).CopyTo(dst, n - N)
+            return n
+        }
+    }
+    lo_b: u8 = if upper { 0x61 } else { 0x41 }
+    for i < n {
+        c := src[i]
+        if c >= 0x80 {
+            return i
+        }
+        dst[i] = if c -% lo_b < 26 { c ^ 0x20 } else { c }
+        i += 1
+    }
+    return i
+}
+
+AsciiCasePrefixScalar[const upper: bool](dst: mut []u8, src: []u8, n: int): int {
+    lo_b: u8 = if upper { 0x61 } else { 0x41 }
+    var i := 0
+    for i < n {
+        c := src[i]
+        if c >= 0x80 {
+            return i
+        }
+        dst[i] = if c -% lo_b < 26 { c ^ 0x20 } else { c }
+        i += 1
+    }
+    return i
+}
+
+/// Copies src into dst (for min(dst.Len(), src.Len()) bytes), replacing every
+/// byte equal to old with new. Uses AVX-512BW, AVX2, or 16-lane vectors on
+/// hosted targets. O(n); allocates nothing.
+export ReplaceByte(dst: mut []u8, src: []u8, old: u8, new: u8) {
+    n := if dst.Len() < src.Len() { dst.Len() } else { src.Len() }
+    if Target.os == Os.Freestanding || n < 16 {
+        for i in 0..n {
+            c := src[i]
+            dst[i] = if c == old { new } else { c }
+        }
+        return
+    }
+    if n >= 128 && Cpu().Has("avx512bw") {
+        unsafe "Cpu() reports avx512bw, which ReplaceByteAvx512's clause names" {
+            ReplaceByteAvx512(dst, src, n, old, new)
+            return
+        }
+    }
+    if n >= 64 && Cpu().Has("avx2") {
+        unsafe "Cpu() reports avx2, which ReplaceByteAvx2's clause names" {
+            ReplaceByteAvx2(dst, src, n, old, new)
+            return
+        }
+    }
+    ReplaceByteN[16](dst, src, n, old, new)
+}
+
+ReplaceByteAvx2(dst: mut []u8, src: []u8, n: int, old: u8, new: u8) cpu "avx2" {
+    ReplaceByteN[32](dst, src, n, old, new)
+}
+
+ReplaceByteAvx512(dst: mut []u8, src: []u8, n: int, old: u8, new: u8) cpu "avx512bw" {
+    ReplaceByteN[64](dst, src, n, old, new)
+}
+
+ReplaceByteN[const N: int](dst: mut []u8, src: []u8, n: int, old: u8, new: u8)
+    requires N == 16 || N == 32 || N == 64 {
+    vo := Vec[u8, N].Splat(old)
+    vn := Vec[u8, N].Splat(new)
+    var i := 0
+    for i + 2 * N <= n {
+        v0 := Vec[u8, N].FromSlice(src, i)
+        v1 := Vec[u8, N].FromSlice(src, i + N)
+        (v0 == vo).Select(vn, v0).CopyTo(dst, i)
+        (v1 == vo).Select(vn, v1).CopyTo(dst, i + N)
+        i += 2 * N
+    }
+    for i + N <= n {
+        v := Vec[u8, N].FromSlice(src, i)
+        (v == vo).Select(vn, v).CopyTo(dst, i)
+        i += N
+    }
+    if i < n {
+        vt := Vec[u8, N].FromSlice(src, n - N)
+        (vt == vo).Select(vn, vt).CopyTo(dst, n - N)
+    }
+}

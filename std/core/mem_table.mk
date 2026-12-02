@@ -106,6 +106,71 @@ TextKeyInlineStr[K](k: &TextKey, n: int): str {
     }
 }
 
+// TextKeyInlineRead packs a native inline TextKey of length 0..15 using
+// unchecked unaligned word loads instead of per-byte bounds checks.
+TextKeyInlineRead[V](k: str): TextKey {
+    n := k.Len()
+    p := raw.StrData(k)
+    var w0: u64 = 0
+    var w1: u64 = 0
+    unsafe "caller guarantees 0 <= n <= 15 and p points to n valid bytes of k" {
+        if n >= 8 {
+            w0 = raw.ReadUnaligned(raw.PtrCast[u8, u64](p))
+            if n > 8 {
+                w1 = raw.ReadUnaligned(raw.PtrCast[u8, u64](raw.Offset(p, n -% 8))) >> ((8 *% (16 -% n)) & 63)
+            }
+        } else if n >= 4 {
+            j := n -% 4
+            lo := u64(raw.ReadUnaligned(raw.PtrCast[u8, u32](p)))
+            hi := u64(raw.ReadUnaligned(raw.PtrCast[u8, u32](raw.Offset(p, j))))
+            w0 = lo | (hi << ((8 *% j) & 63))
+        } else if n > 0 {
+            m := n >> 1
+            e := n -% 1
+            w0 = u64(raw.Read(p)) | (u64(raw.Read(raw.Offset(p, m))) << ((8 *% m) & 63)) | (u64(raw.Read(raw.Offset(p, e))) << ((8 *% e) & 63))
+        }
+    }
+    return TextKeyInlineOf[V](w0, w1 | ((0x80 | Trunc[u64](n)) << 56))
+}
+
+// StrEqFast compares two strings with unchecked unaligned word loads after one
+// length check, instantiated in the caller's pack via K.
+StrEqFast[K](a: str, b: str): bool {
+    n := a.Len()
+    if n != b.Len() {
+        return false
+    }
+    pa := raw.StrData(a)
+    pb := raw.StrData(b)
+    unsafe "pa and pb each point to n valid bytes (a.Len() == b.Len() == n)" {
+        if n >= 8 {
+            if n > 16 && raw.Same(pa, pb) {
+                return true
+            }
+            var i := 0
+            for n -% i > 8 {
+                if raw.ReadUnaligned(raw.PtrCast[u8, u64](raw.Offset(pa, i))) != raw.ReadUnaligned(raw.PtrCast[u8, u64](raw.Offset(pb, i))) {
+                    return false
+                }
+                i = i +% 8
+            }
+            off := n -% 8
+            return raw.ReadUnaligned(raw.PtrCast[u8, u64](raw.Offset(pa, off))) == raw.ReadUnaligned(raw.PtrCast[u8, u64](raw.Offset(pb, off)))
+        }
+        if n >= 4 {
+            off := n -% 4
+            return raw.ReadUnaligned(raw.PtrCast[u8, u32](pa)) == raw.ReadUnaligned(raw.PtrCast[u8, u32](pb)) &&
+                raw.ReadUnaligned(raw.PtrCast[u8, u32](raw.Offset(pa, off))) == raw.ReadUnaligned(raw.PtrCast[u8, u32](raw.Offset(pb, off)))
+        }
+        if n >= 2 {
+            off := n -% 2
+            return raw.ReadUnaligned(raw.PtrCast[u8, u16](pa)) == raw.ReadUnaligned(raw.PtrCast[u8, u16](pb)) &&
+                raw.ReadUnaligned(raw.PtrCast[u8, u16](raw.Offset(pa, off))) == raw.ReadUnaligned(raw.PtrCast[u8, u16](raw.Offset(pb, off)))
+        }
+        return n == 0 || raw.Read(pa) == raw.Read(pb)
+    }
+}
+
 // TableNextPtr is the first full slot at or after i in the table at t, along
 // with the table's capacity and slot array, without creating a &Table retag.
 TableNextPtr[K, V](t: *Table[K, V], i: int): (idx: int, cap: int, slots: *Slot[K, V]) {

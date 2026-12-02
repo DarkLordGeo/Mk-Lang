@@ -35,6 +35,7 @@ func paramAttrs(t *testing.T, ll, symbol string) (ret string, params []string) {
 // such as a Cell; no nonnull on ?&T or *T; no pointee facts on an aggregate
 // passed indirectly.
 func TestAttributes(t *testing.T) {
+	t.Parallel()
 	e := newTestEnv()
 	pt := e.structT("Point", types.Int, types.Int)
 	cell := e.structT("CellInt", types.Int)
@@ -48,14 +49,14 @@ func TestAttributes(t *testing.T) {
 	rows := []row{
 		{"RefFrozen", e.tt.Ref(pt), []string{"ptr noundef nonnull align 8 dereferenceable(16) noalias readonly"}},
 		{"RefCell", e.tt.Ref(cell), []string{"ptr noundef nonnull align 8 dereferenceable(8)"}},
-		{"MutPoint", e.tt.Mut(pt), []string{"ptr noundef nonnull align 8 dereferenceable(16) noalias"}},
-		{"MutCell", e.tt.Mut(cell), []string{"ptr noundef nonnull align 8 dereferenceable(8) noalias"}},
+		{"MutPoint", e.tt.Mut(pt), []string{"ptr noundef nonnull align 8 dereferenceable(16) noalias writable"}},
+		{"MutCell", e.tt.Mut(cell), []string{"ptr noundef nonnull align 8 dereferenceable(8) noalias writable"}},
 		{"OptRef", e.tt.Optional(e.tt.Ref(types.Int)), []string{"ptr noundef"}},
 		{"Raw", e.tt.RawPtr(types.Int), []string{"ptr noundef"}},
 		{"Fn", e.tt.Fn(types.FnType{Result: types.Void}), []string{"ptr noundef"}},
-		{"SliceInt", e.tt.Slice(types.Int), []string{"ptr noundef nonnull noalias readonly", "i64 noundef range(i64 0, 9007199254740993)"}},
-		{"SliceCell", e.tt.Slice(cell), []string{"ptr noundef nonnull", "i64 noundef range(i64 0, 9007199254740993)"}},
-		{"MutSlice", e.tt.MutSlice(types.Int), []string{"ptr noundef nonnull noalias", "i64 noundef range(i64 0, 9007199254740993)"}},
+		{"SliceInt", e.tt.Slice(types.Int), []string{"ptr noundef nonnull align 8 noalias readonly", "i64 noundef range(i64 0, 9007199254740993)"}},
+		{"SliceCell", e.tt.Slice(cell), []string{"ptr noundef nonnull align 8", "i64 noundef range(i64 0, 9007199254740993)"}},
+		{"MutSlice", e.tt.MutSlice(types.Int), []string{"ptr noundef nonnull align 8 noalias", "i64 noundef range(i64 0, 9007199254740993)"}},
 		{"Str", types.Str, []string{"ptr noundef nonnull noalias readonly", "i64 noundef range(i64 0, 72057594037927937)"}},
 		{"SliceZero", e.tt.Slice(e.structT("Z0")), []string{"ptr noundef nonnull noalias readonly", "i64 noundef range(i64 0, -9223372036854775808)"}}, // [0, 2^63)
 		{"Bool", types.Bool, []string{"i1 noundef zeroext"}},

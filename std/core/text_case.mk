@@ -9,6 +9,8 @@
 // scalar's encoded length (U+023A becomes U+2C65, 2 bytes to 3), so the text
 // is reserved at the input's length and grows only then.
 
+import std.simd
+
 // CaseRange maps lo..=hi by adding up (upper) or low (lower), or, when the
 // delta is CaseAlternate, by alternating case from lo (upper at even
 // offsets).
@@ -22,65 +24,149 @@ struct CaseRange {
 // CaseAlternate marks an alternating row: MaxRune + 1, no real delta.
 const CaseAlternate: i32 = 0x110000
 
+// Fast L1 delta tables for 2-byte UTF-8 scalars U+0080..U+07FF (Latin-1,
+// Latin Extended, Greek, Cyrillic, Armenian, Hebrew, Arabic), built once at
+// compile time from CaseTable so they stay automatically in sync with UCD.
+const CaseFastLow: [1920]i16 = BuildCaseFast(false)
+const CaseFastUp: [1920]i16 = BuildCaseFast(true)
+
+BuildCaseFast(upper: bool): [1920]i16 {
+    var fast: [1920]i16 = [0; 1920]
+    tab := &CaseTable
+    for k in 0..tab.Len() {
+        r := tab[k]
+        if r.lo >= 0x800 {
+            break
+        }
+        if r.hi < 0x80 {
+            continue
+        }
+        delta := if upper { r.up } else { r.low }
+        if delta == 0 {
+            continue
+        }
+        start := if r.lo < 0x80 { u32(0x80) } else { r.lo }
+        end := if r.hi >= 0x800 { u32(0x7FF) } else { r.hi }
+        var v := start
+        for v <= end {
+            var d: i32 = delta
+            if delta == CaseAlternate {
+                bit: u32 = if upper { 0 } else { 1 }
+                target := r.lo + (((v - r.lo) & ~Trunc[u32](1)) | bit)
+                d = Trunc[i32](target) - Trunc[i32](v)
+            }
+            fast[Trunc[int](v) - 0x80] = Trunc[i16](d)
+            v += 1
+        }
+    }
+    return fast
+}
+
 /// A copy of the text in a with each scalar lowercased by Unicode's simple
 /// one-to-one mapping, the same for every locale: "ÀÉ İ" gives "àé i". A
 /// scalar maps to one scalar, whose encoding may be longer. For caseless
 /// matching use std.text's FoldCase. OutOfMemory when the arena cannot grow.
-/// O(n log k) for k case ranges, ASCII O(1) per byte; allocates about n
-/// bytes, once in the common case.
+/// O(n) for ASCII and 2-byte UTF-8, O(log k) for higher scalars; allocates
+/// about n bytes, once in the common case.
 export str.ToLower(self, a: &Arena): OutOfMemory!str from a {
-    return try CaseMapped(self, a, false)
+    return try CaseMapped[false](self, a)
 }
 
 /// A copy of the text in a with each scalar uppercased by Unicode's simple
 /// one-to-one mapping, as ToLower: "Straße" gives "STRAßE", since Unicode's
 /// simple mapping gives ß no uppercase. OutOfMemory when the arena cannot grow.
-/// O(n log k) for k case ranges, ASCII O(1) per byte; allocates about n bytes,
-/// as ToLower.
+/// O(n) for ASCII and 2-byte UTF-8, O(log k) for higher scalars; allocates
+/// about n bytes, as ToLower.
 export str.ToUpper(self, a: &Arena): OutOfMemory!str from a {
-    return try CaseMapped(self, a, true)
+    return try CaseMapped[true](self, a)
 }
 
-// CaseMapped copies s into a new Text in a with every scalar mapped. The
-// output is staged 64 bytes at a time in the frame, then appended; with
-// the reserve, the common case makes one arena allocation of s.Len() bytes.
-CaseMapped(s: str, a: &Arena, upper: bool): OutOfMemory!str from a {
-    var t := Text.New(a)
-    try t.Reserve(s.Len())
+// CaseMapped copies s into a new Text in a with every scalar mapped. ASCII
+// runs use SIMD (AVX-512BW/AVX2/SSE2/NEON) directly into t's buffer; 2-byte
+// UTF-8 scalars (U+0080..U+07FF) use the flat L1 delta table; higher scalars
+// fall back to CaseOf binary search.
+CaseMapped[const upper: bool](s: str, a: &Arena): OutOfMemory!str from a {
     b := s.AsBytes()
     n := b.Len()
-    var buf: [68]u8 = [0; 68]
+    if n == 0 {
+        return ""
+    }
+    var t := Text.New(a)
+    try t.Reserve(n)
+    fast := if upper { &CaseFastUp } else { &CaseFastLow }
+    lo_b: u8 = if upper { 0x61 } else { 0x41 }
+    var out := ByteViewMut(t.ptr, t.cap)
     var o := 0
     var i := 0
     for i < n {
+        // Fast path while output has room for at least 4 bytes past remaining input.
         c := b[i]
         if c < 0x80 {
-            var m := c
-            if upper {
-                if c >= 0x61 && c <= 0x7A {
-                    m = c - 0x20
+            if i + 16 <= n && LoadWord(b, i) & 0x8080808080808080 == 0 {
+                if o + (n - i) > t.cap {
+                    t.used = o
+                    try t.GrowFor(n - i)
+                    out = ByteViewMut(t.ptr, t.cap)
                 }
-            } else if c >= 0x41 && c <= 0x5A {
-                m = c + 0x20
+                k := simd.AsciiCasePrefix[upper](mut out[o..], b[i..])
+                o += k
+                i += k
+                continue
             }
-            buf[o] = m
+            if o >= t.cap {
+                t.used = o
+                try t.GrowFor(n - i + 4)
+                out = ByteViewMut(t.ptr, t.cap)
+            }
+            out[o] = if c -% lo_b < 26 { c ^ 0x20 } else { c }
             o += 1
             i += 1
-        } else {
-            k := ScalarLen(c)
-            var v := u32(c) & (0x7F >> Trunc[u32](k))
-            for j in 1..k {
-                v = (v << 6) | (u32(b[i + j]) & 0x3F)
-            }
-            o += PutScalar(mut buf[o..o + 4], CaseOf(v, upper))
-            i += k
+            continue
         }
-        if o >= 64 {
-            try t.PushBytes(buf[0..o])
-            o = 0
+        if c < 0xE0 {
+            v := ((u32(c) & 0x1F) << 6) | (u32(b[i + 1]) & 0x3F)
+            mv := Trunc[u32](Trunc[i32](v) + i32(fast[Trunc[int](v) - 0x80]))
+            if mv < 0x800 {
+                if o + 2 > t.cap {
+                    t.used = o
+                    try t.GrowFor(n - i + 4)
+                    out = ByteViewMut(t.ptr, t.cap)
+                }
+                if mv < 0x80 {
+                    out[o] = Trunc[u8](mv)
+                    o += 1
+                } else {
+                    out[o] = Trunc[u8](0xC0 | (mv >> 6))
+                    out[o + 1] = Trunc[u8](0x80 | (mv & 0x3F))
+                    o += 2
+                }
+            } else {
+                if o + 4 > t.cap {
+                    t.used = o
+                    try t.GrowFor(n - i + 4)
+                    out = ByteViewMut(t.ptr, t.cap)
+                }
+                o += PutScalar(mut out[o..o + 4], mv)
+            }
+            i += 2
+            continue
+        }
+        if o + 4 > t.cap {
+            t.used = o
+            try t.GrowFor(n - i + 4)
+            out = ByteViewMut(t.ptr, t.cap)
+        }
+        if c < 0xF0 {
+            v := ((u32(c) & 0x0F) << 12) | ((u32(b[i + 1]) & 0x3F) << 6) | (u32(b[i + 2]) & 0x3F)
+            o += PutScalar(mut out[o..o + 4], CaseOf(v, upper))
+            i += 3
+        } else {
+            v := ((u32(c) & 0x07) << 18) | ((u32(b[i + 1]) & 0x3F) << 12) | ((u32(b[i + 2]) & 0x3F) << 6) | (u32(b[i + 3]) & 0x3F)
+            o += PutScalar(mut out[o..o + 4], CaseOf(v, upper))
+            i += 4
         }
     }
-    try t.PushBytes(buf[0..o])
+    t.used = o
     return TextInto(t)
 }
 

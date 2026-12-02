@@ -26,6 +26,9 @@ import std.simd
 export FoldCase(a: &Arena, s: str): OutOfMemory!str from a {
     b := s.AsBytes()
     n := b.Len()
+    if n >= 32 && simd.IsAscii(b) {
+        return try s.ToLower(a)
+    }
     var size := 0
     var changed := false
     var i := 0
@@ -96,20 +99,7 @@ export FoldCase(a: &Arena, s: str): OutOfMemory!str from a {
         c := b[i]
         if c < 0x80 {
             if Target.os != Os.Freestanding && i + 16 <= n && o + 16 <= size {
-                // Bit 5 set in each upper-case lane: its lower case. All 16
-                // lanes are stored; those past the ASCII ones are written
-                // again by what follows, since out is written in order to
-                // its end.
-                v := simd.Vec[u8, 16].FromSlice(b, i)
-                up := (v >= simd.Vec[u8, 16].Splat(0x41)) & (v <= simd.Vec[u8, 16].Splat(0x5A))
-                (v | up.Select(simd.Vec[u8, 16].Splat(0x20), simd.Vec[u8, 16].Zero())).CopyTo(out, o)
-                hi := (v >= simd.Vec[u8, 16].Splat(0x80)).Bits()
-                if hi == 0 {
-                    o += 16
-                    i += 16
-                    continue
-                }
-                k := raw.Ctz64(hi)
+                k := simd.AsciiCasePrefix[false](mut out[o..], b[i..])
                 o += k
                 i += k
                 continue

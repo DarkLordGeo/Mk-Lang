@@ -17,8 +17,8 @@
 // bytes first. The forgiving decode is used only when the caller names
 // Base64Forgiving.
 
-import std.rt
 import std.simd
+import std.simd.kernel
 
 /// Alphabet is a base64 alphabet and its padding rule: Base64, Base64Url,
 /// Base64Raw, Base64UrlRaw or Base64Forgiving.
@@ -96,7 +96,7 @@ export Base64EncodeTo(dst: mut []u8, data: []u8, alphabet: Alphabet): int {
     enc := if alphabet.url { &UrlEnc } else { &StdEnc }
     var i := 0
     var o := 0
-    if n >= 32 {
+    if n >= 16 {
         (read, wrote) := Base64EncodeVec(mut dst[..], data, alphabet.url)
         i = read
         o = wrote
@@ -139,11 +139,9 @@ export Base64EncodeTo(dst: mut []u8, data: []u8, alphabet: Alphabet): int {
 /// Base64Encode is the encoding of data under alphabet, in a. O(n);
 /// allocates Base64Len(data.Len(), alphabet) bytes in a.
 export Base64Encode(a: &Arena, data: []u8, alphabet: Alphabet): OutOfMemory!str from a {
-    out := try a.Slice[u8](Base64Len(data.Len(), alphabet))
-    _ = Base64EncodeTo(mut out[..], data, alphabet)
-    // Must: every byte written is one of the alphabet's ASCII characters
-    // or `=`, which is valid UTF-8.
-    return rt.StrFrom(out[..]).Must()
+    total := Base64Len(data.Len(), alphabet)
+    out := try a.Slice[u8](total)
+    return kernel.Base64EncodeStrKernel(mut out[..], data, alphabet.url, alphabet.pad, total)
 }
 
 // Shape is the work of one strict decode: data is the length of s without

@@ -172,21 +172,22 @@ const PowLogT: [384]u64 = [
 // error is about 2^-68: every step is exact but the sum of the small terms
 // in lo and the series.
 PowLog(ix: u64): (hi: f64, lo: f64) {
+    pt := &PowLogT
     tmp := ix -% LogOff
     i := Trunc[int]((tmp >> 45) & 127) * 3
     k := Trunc[i64](tmp) >> 52
     iz := ix -% (tmp & 0xFFF0000000000000)
     z := f64.FromBits(iz)
-    invc := f64.FromBits(PowLogT[i])
+    invc := f64.FromBits(pt[i])
     // z = zhi + zlo with zhi of 21 bits: both products are exact, and so is
     // their sum, r = z invc - 1 (TestSTDMATH_Tables).
     zhi := f64.FromBits((iz +% 0x80000000) & 0xFFFFFFFF00000000)
     r := (zhi * invc - 1.0) + (z - zhi) * invc
     kd := Cast[f64](k)
     // k ln2 + ln c is exact; t2 + lo2 = t1 + r exactly (|t1| >= |r| or t1 = 0).
-    t1 := kd * LogLn2Hi + f64.FromBits(PowLogT[i + 1])
+    t1 := kd * LogLn2Hi + f64.FromBits(pt[i + 1])
     t2 := t1 + r
-    lo1 := kd * LogLn2Lo + f64.FromBits(PowLogT[i + 2])
+    lo1 := kd * LogLn2Lo + f64.FromBits(pt[i + 2])
     lo2 := (t1 - t2) + r
     // -r^2/2 = -rh^2/2, exact for rh of 26 bits, less rl (r + rh) / 2.
     rh := f64.FromBits(r.Bits() & 0xFFFFFFFFF8000000)

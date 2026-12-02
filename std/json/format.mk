@@ -18,19 +18,13 @@
 // such a json.Number. The check is what keeps the output JSON: Value's variants
 // are public, so a Number is not only Parse's.
 
-import std.core
-import std.raw
-
 // Out is the output buffer of one Format call on an array or an object.
 // Small pieces ("," ":" quotes, short strings) are copied into it, and it
-// goes to the writer in one Bytes call when full and at the end, as Zig's
-// buffered std.Io.Writer and Go's encodeState buffer do: a Text's writer has
-// no buffer of its own and pays an indirect call and a UTF-8 check per
-// write. Pieces are never split, so every flush is whole scalars (a Text's
-// writer refuses a split one); a piece longer than the buffer goes to the
-// writer directly, uncopied. 512 bytes on the stack; no allocation.
+// goes to the writer in one Bytes call when full (2048 bytes) and at the end.
+const OutCap = 2048
+
 struct Out {
-    b: [512]u8
+    b: [2048]u8
     n: int
 }
 
@@ -53,7 +47,7 @@ impl Format for Value {
                 try WriteStr(w, *s)
             }
             _ {
-                var o := Out(b: [0; 512], n: 0)
+                var o := Out(b: [0; 2048], n: 0)
                 try Emit(self, mut o, w)
                 if o.n > 0 {
                     try w.Bytes(o.b[0..o.n])
@@ -123,107 +117,63 @@ ValidNumber(s: str): bool {
 // to w when it is longer than the buffer.
 Put(o: mut Out, w: mut Writer, s: str): WriteError!void {
     k := s.Len()
-    if o.n + k > 512 {
+    if o.n +% k > OutCap {
         if o.n > 0 {
             try w.Bytes(o.b[0..o.n])
             o.n = 0
         }
-        if k > 512 {
+        if k > OutCap {
             try w.Str(s)
             return
         }
     }
-    (mut o.b[o.n..o.n + k]).CopyFrom(s.AsBytes())
-    o.n += k
+    (mut o.b[o.n..o.n +% k]).CopyFrom(s.AsBytes())
+    o.n = o.n +% k
 }
 
 // PutByte appends one ASCII byte.
 PutByte(o: mut Out, w: mut Writer, c: u8): WriteError!void {
-    if o.n == 512 {
+    if o.n == OutCap {
         try w.Bytes(o.b[0..o.n])
         o.n = 0
     }
     o.b[o.n] = c
-    o.n += 1
+    o.n = o.n +% 1
 }
 
-// WideStr is the length from which PutStr and WriteStr take the 16-byte
-// vector step: below it the 8-byte loop alone is faster on short strings,
-// and from it the vector is (the json-write and jsonlong-write bench
-// rows).
-const WideStr = 32
-
-// PutStr appends s as a JSON string, quotes included: the unescaped runs
-// whole, found 16 bytes per step (Special16), then 8, each escape by
-// PutEscape.
+// PutStr appends s as a JSON string, quotes included.
 PutStr(o: mut Out, w: mut Writer, s: str): WriteError!void {
     b := s.AsBytes()
     n := b.Len()
+    first := NextSpecial(s, 0)
+    if first == n {
+        if o.n +% n +% 2 <= OutCap {
+            o.b[o.n] = 0x22
+            if n > 0 {
+                (mut o.b[o.n +% 1..o.n +% 1 +% n]).CopyFrom(b)
+            }
+            o.b[o.n +% n +% 1] = 0x22
+            o.n = o.n +% n +% 2
+            return
+        }
+        try PutByte(o, w, 0x22)
+        try Put(o, w, s)
+        try PutByte(o, w, 0x22)
+        return
+    }
     try PutByte(o, w, 0x22)
-    if n >= WideStr {
-        var start := 0
-        var i := 0
-        for i < n {
-            if i + 8 <= n {
-                // The last 7 bytes pay one compare each.
-                if i + 16 <= n {
-                    m := Special16(b, i)
-                    if m == 0 {
-                        i += 16
-                        continue
-                    }
-                    i += raw.Ctz64(m)
-                } else {
-                    m := Special(core.LoadU64(s, i))
-                    if m == 0 {
-                        i += 8
-                        continue
-                    }
-                    i += raw.Ctz64(m) / 8
-                }
-            }
-            c := b[i]
-            if c != 0x22 && c != 0x5C && c >= 0x20 {
-                i += 1
-                continue
-            }
-            if start < i {
-                try Put(o, w, s[start..i])
-            }
-            try PutEscape(o, w, c)
-            i += 1
-            start = i
+    var start := 0
+    var i := first
+    for i < n {
+        if start < i {
+            try Put(o, w, s[start..i])
         }
-        if start < n {
-            try Put(o, w, s[start..n])
-        }
-    } else {
-        var start := 0
-        var i := 0
-        for i < n {
-            if i + 8 <= n {
-                m := Special(core.LoadU64(s, i))
-                if m == 0 {
-                    i += 8
-                    continue
-                }
-                i += raw.Ctz64(m) / 8
-            }
-            c := b[i]
-            if c != 0x22 && c != 0x5C && c >= 0x20 {
-                i += 1
-                continue
-            }
-            if start < i {
-                try Put(o, w, s[start..i])
-            }
-            try PutEscape(o, w, c)
-            i += 1
-            start = i
-        }
-        if start < n {
-            try Put(o, w, s[start..n])
-        }
+        try PutEscape(o, w, b[i])
+        start = i +% 1
+        i = NextSpecial(s, start)
+    }
+    if start < n {
+        try Put(o, w, s[start..n])
     }
     try PutByte(o, w, 0x22)
 }
@@ -257,70 +207,26 @@ WriteStr(w: mut Writer, s: str): WriteError!void {
     b := s.AsBytes()
     n := b.Len()
     try w.Str("\"")
-    if n >= WideStr {
-        var start := 0
-        var i := 0
-        for i < n {
-            if i + 8 <= n {
-                // The last 7 bytes pay one compare each.
-                if i + 16 <= n {
-                    m := Special16(b, i)
-                    if m == 0 {
-                        i += 16
-                        continue
-                    }
-                    i += raw.Ctz64(m)
-                } else {
-                    m := Special(core.LoadU64(s, i))
-                    if m == 0 {
-                        i += 8
-                        continue
-                    }
-                    i += raw.Ctz64(m) / 8
-                }
-            }
-            c := b[i]
-            if c != 0x22 && c != 0x5C && c >= 0x20 {
-                i += 1
-                continue
-            }
-            if start < i {
-                try w.Str(s[start..i])
-            }
-            try WriteEscape(w, c)
-            i += 1
-            start = i
+    first := NextSpecial(s, 0)
+    if first == n {
+        if n > 0 {
+            try w.Str(s)
         }
-        if start < n {
-            try w.Str(s[start..n])
+        try w.Str("\"")
+        return
+    }
+    var start := 0
+    var i := first
+    for i < n {
+        if start < i {
+            try w.Str(s[start..i])
         }
-    } else {
-        var start := 0
-        var i := 0
-        for i < n {
-            if i + 8 <= n {
-                m := Special(core.LoadU64(s, i))
-                if m == 0 {
-                    i += 8
-                    continue
-                }
-                i += raw.Ctz64(m) / 8
-            }
-            c := b[i]
-            if c != 0x22 && c != 0x5C && c >= 0x20 {
-                i += 1
-                continue
-            }
-            if start < i {
-                try w.Str(s[start..i])
-            }
-            try WriteEscape(w, c)
-            i += 1
-            start = i
-        }
-        if start < n {
-            try w.Str(s[start..n])
-        }
+        try WriteEscape(w, b[i])
+        start = i +% 1
+        i = NextSpecial(s, start)
+    }
+    if start < n {
+        try w.Str(s[start..n])
     }
     try w.Str("\"")
 }
@@ -349,5 +255,5 @@ WriteEscape(w: mut Writer, c: u8): WriteError!void {
 
 // HexDigit is the lower-case hex digit of d, 0 to 15.
 HexDigit(d: u8): u8 {
-    return if d < 10 { 0x30 + d } else { 0x57 + d }
+    return if d < 10 { 0x30 +% d } else { 0x57 +% d }
 }

@@ -15,12 +15,20 @@
 package driver
 
 import (
+	"strings"
+
 	"mk/internal/lower"
 	"mk/internal/mir"
 	"mk/internal/mono"
 	"mk/internal/source"
 	"mk/internal/types"
 )
+
+func isCTKey(key string) bool {
+	return strings.HasPrefix(key, "std.crypto.") ||
+		strings.HasPrefix(key, "std.simd.kernel.") ||
+		strings.HasPrefix(key, "std.hash.")
+}
 
 // noLoopVersions turns the versions off, and noLeafInline the inliner, for
 // the tests that compare a build with them and without
@@ -49,7 +57,11 @@ func (w *world) codegenBody(in *mono.Instances, i int, packOf []int) *mir.Body {
 		nb = lower.InlineLeaves(w.sem5.lcfg, b, func(id types.ItemID, args []types.GenericArg) *mir.Body { return w.leafOf(in, i, packOf, id, args) })
 	}
 	if !noLoopVersions {
-		opt := lower.VersionOptions{NoBounds: w.cfg.TestHooks.NoBoundsChecks, NoReduce: w.cfg.TestHooks.NoOverflowChecks}
+		opt := lower.VersionOptions{
+			NoBounds:   w.cfg.TestHooks.NoBoundsChecks,
+			NoReduce:   w.cfg.TestHooks.NoOverflowChecks,
+			NoZeroTrip: isCTKey(in.List[i].Key.Text),
+		}
 		nb = lower.VersionLoops(w.sem5.lcfg, nb, opt)
 	}
 	nb = lower.CleanMIR(w.sem5.lcfg, nb)

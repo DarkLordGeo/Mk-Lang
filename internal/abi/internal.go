@@ -32,7 +32,7 @@ func LowerInternal(tt *types.Table, layout LayoutOf, target types.Target, params
 	}
 	v := newView(tt, layout, target)
 	if target.Arch == types.ArchX64 && target.OS == types.OSWindows {
-		sig = lowerWin64Pairs(sig, v, params, result)
+		sig = lowerWin64Pairs(sig, v, params, result, true)
 	}
 	if sl, ok := internalRet3(v, result, sig.Ret); ok {
 		sig.Ret = sl
@@ -51,15 +51,15 @@ func LowerTail(tt *types.Table, layout LayoutOf, target types.Target, params []t
 	if target.Arch != types.ArchX64 || target.OS != types.OSWindows {
 		return sig
 	}
-	return lowerWin64Pairs(sig, newView(tt, layout, target), params, result)
+	return lowerWin64Pairs(sig, newView(tt, layout, target), params, result, false)
 }
 
-func lowerWin64Pairs(sig Sig, v *view, params []types.TypeID, result types.TypeID) Sig {
-	if sl, ok := internalPair(v, result, sig.Ret); ok {
+func lowerWin64Pairs(sig Sig, v *view, params []types.TypeID, result types.TypeID, allowFloat bool) Sig {
+	if sl, ok := internalPair(v, result, sig.Ret, allowFloat); ok {
 		sig.Ret = sl
 	}
 	for i, p := range params {
-		if sl, ok := internalPair(v, p, sig.Params[i]); ok {
+		if sl, ok := internalPair(v, p, sig.Params[i], allowFloat); ok {
 			sig.Params[i] = sl
 		}
 	}
@@ -86,17 +86,36 @@ func (v *view) flatIntAgg(t types.TypeID) (flat, bool) {
 
 // internalPair is the Direct slot of an Indirect Win64 slot sl of type t
 // when t is an aggregate of 9 to 16 bytes, aligned to at most 8, whose
-// leaves are integers and pointers of at most 8 bytes at aligned offsets:
-// System V's two INTEGER eightbytes.
-func internalPair(v *view, t types.TypeID, sl Slot) (Slot, bool) {
+// leaves are aligned and at most 8 bytes: System V's two register eightbytes.
+// When allowFloat is false (LowerTail), only INTEGER eightbytes qualify.
+func internalPair(v *view, t types.TypeID, sl Slot, allowFloat bool) (Slot, bool) {
 	if sl.Kind != Indirect || sl.Size <= 8 || sl.Size > 16 || sl.Align > 8 {
 		return Slot{}, false
 	}
-	if _, ok := v.flatIntAgg(t); !ok {
+	if !allowFloat {
+		if _, ok := v.flatIntAgg(t); !ok {
+			return Slot{}, false
+		}
+		c := sysvClassify(v, t)
+		if c.memory || c.needSSE != 0 || len(c.slot.Parts) != 2 {
+			return Slot{}, false
+		}
+		return c.slot, true
+	}
+	if _, ok := v.scalarOf(t); ok {
 		return Slot{}, false
 	}
+	fl := v.flatten(t)
+	if fl.unaligned || len(fl.leaves) == 0 {
+		return Slot{}, false
+	}
+	for _, l := range fl.leaves {
+		if l.size > 8 {
+			return Slot{}, false
+		}
+	}
 	c := sysvClassify(v, t)
-	if c.memory || c.needSSE != 0 || len(c.slot.Parts) != 2 {
+	if c.memory || len(c.slot.Parts) != 2 {
 		return Slot{}, false
 	}
 	return c.slot, true

@@ -147,6 +147,7 @@ func viewStructT(e *testEnv, name string, mutView, plainView bool, fields ...typ
 }
 
 func TestAliasStructDepth1AndDepth2IR(t *testing.T) {
+	t.Parallel()
 	e := newTestEnv()
 	mutI64 := e.tt.MutSlice(types.I64)
 	slI64 := e.tt.Slice(types.I64)
@@ -299,7 +300,7 @@ func TestAliasStructDepth1AndDepth2IR(t *testing.T) {
 			ptrLoads := 0
 			lenLoads := 0
 			for _, ln := range lines {
-				if strings.Contains(ln, "load ptr, ptr %") && strings.Contains(ln, "!nonnull") && !strings.Contains(ln, "!align ") {
+				if strings.Contains(ln, "load ptr, ptr %") && strings.Contains(ln, "!nonnull") && !strings.Contains(ln, "!dereferenceable ") {
 					if err := md.lineHasScopeLabel(ln, "param 0 header", []string{"param 0.f0", "param 0.f1", "param 0.f2", "param 0.f3"}, nil); err != nil {
 						t.Errorf("MutFields ptr load: %v", err)
 					}
@@ -657,6 +658,7 @@ func asmFuncSection(asm, sym string) string {
 }
 
 func TestAliasStructO2NoReloadsAndVectorize(t *testing.T) {
+	t.Parallel()
 	needLLVM(t)
 	e := newTestEnv()
 	execB := vmExecBody(e, "Exec")
@@ -805,6 +807,7 @@ func makeNegMutPairFn(e *testEnv, name string, st types.TypeID, mutField, roFiel
 }
 
 func TestAliasStructSoundnessNegative(t *testing.T) {
+	t.Parallel()
 	e := newTestEnv()
 	mutI64 := e.tt.MutSlice(types.I64)
 	slI64 := e.tt.Slice(types.I64)
@@ -892,6 +895,7 @@ func TestAliasStructSoundnessNegative(t *testing.T) {
 }
 
 func TestAliasStructNativeExecution(t *testing.T) {
+	t.Parallel()
 	needLLVM(t)
 
 	// Part A: Execute MIR Exec(vm, prog) and PoolLoop natively via clang -O0 and -O2 on Windows.
@@ -1175,7 +1179,6 @@ export Main(sys: &System): OutOfMemory|WriteError!void {
 			}
 			cmd := exec.Command(exe, append(args, ".")...)
 			cmd.Dir = dir
-			cmd.Env = append(os.Environ(), "MK_CACHE="+filepath.Join(dir, ".mk-cache"))
 			out, err := cmd.CombinedOutput()
 			if err != nil {
 				t.Fatalf("mk %v: %v\n%s", args, err, out)

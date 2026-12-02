@@ -3,10 +3,10 @@ target triple = "x86_64-unknown-linux-gnu"
 
 @mk.s.1 = private unnamed_addr constant [9 x i8] c"main/t.mk", align 1
 @mk.pos.mk.main.Stop.0 = private unnamed_addr constant { ptr, i64, i32, i32 } { ptr @mk.s.1, i64 9, i32 11, i32 3 }, align 8
-@mk.fr.mk.main.Max = private constant { ptr, ptr, i32 } { ptr @mk.main.Max, ptr null, i32 0 }, section "mk_funcs", align 8, !associated !25
-@mk.fr.mk.main.Pick = private constant { ptr, ptr, i32 } { ptr @mk.main.Pick, ptr null, i32 0 }, section "mk_funcs", align 8, !associated !26
-@mk.fr.mk.main.Load = private constant { ptr, ptr, i32 } { ptr @mk.main.Load, ptr null, i32 0 }, section "mk_funcs", align 8, !associated !27
-@mk.fr.mk.main.Stop = private constant { ptr, ptr, i32 } { ptr @mk.main.Stop, ptr null, i32 0 }, section "mk_funcs", align 8, !associated !28
+@mk.fr.mk.main.Max = private constant { ptr, ptr, i32 } { ptr @mk.main.Max, ptr null, i32 0 }, section "mk_funcs", align 8, !associated !26
+@mk.fr.mk.main.Pick = private constant { ptr, ptr, i32 } { ptr @mk.main.Pick, ptr null, i32 0 }, section "mk_funcs", align 8, !associated !27
+@mk.fr.mk.main.Load = private constant { ptr, ptr, i32 } { ptr @mk.main.Load, ptr null, i32 0 }, section "mk_funcs", align 8, !associated !28
+@mk.fr.mk.main.Stop = private constant { ptr, ptr, i32 } { ptr @mk.main.Stop, ptr null, i32 0 }, section "mk_funcs", align 8, !associated !29
 @llvm.compiler.used = appending global [4 x ptr] [ptr @mk.fr.mk.main.Max, ptr @mk.fr.mk.main.Pick, ptr @mk.fr.mk.main.Load, ptr @mk.fr.mk.main.Stop], section "llvm.metadata"
 
 define hidden noundef i64 @mk.main.Max(i64 noundef %p0, i64 noundef %p1) nounwind uwtable "probe-stack"="inline-asm" "stack-probe-size"="4096" !dbg !7 {
@@ -90,20 +90,20 @@ entry:
   br label %b0, !dbg !19
 
 b0:
-  %v2 = load ptr, ptr %v1, align 8, !nonnull !5, !noundef !5, !dbg !20
-  %v3 = load i8, ptr %v2, align 1, !range !21, !noundef !5, !dbg !20
+  %v2 = load ptr, ptr %v1, align 8, !nonnull !5, !noundef !5, !dereferenceable !21, !dbg !20
+  %v3 = load i8, ptr %v2, align 1, !range !22, !noundef !5, !dbg !20
   store i8 %v3, ptr %v0, align 1, !dbg !20
-  %v4 = load i8, ptr %v0, align 1, !range !21, !noundef !5, !dbg !20
+  %v4 = load i8, ptr %v0, align 1, !range !22, !noundef !5, !dbg !20
   ret i8 %v4, !dbg !20
 }
 
-define hidden void @mk.main.Stop() nounwind uwtable noreturn "probe-stack"="inline-asm" "stack-probe-size"="4096" !dbg !22 {
+define hidden void @mk.main.Stop() nounwind uwtable noreturn "probe-stack"="inline-asm" "stack-probe-size"="4096" !dbg !23 {
 entry:
-  br label %b0, !dbg !23
+  br label %b0, !dbg !24
 
 b0:
-  call void @mk.std.rt.PanicAt(i32 noundef 15, ptr noundef nonnull align 1 dereferenceable(1) noalias readonly @mk.pos.mk.main.Stop.0) nounwind noreturn cold, !dbg !24
-  unreachable, !dbg !24
+  call void @mk.std.rt.PanicAt(i32 noundef 15, ptr noundef nonnull align 1 dereferenceable(1) noalias readonly @mk.pos.mk.main.Stop.0) nounwind noreturn cold, !dbg !25
+  unreachable, !dbg !25
 }
 
 declare hidden void @mk.std.rt.PanicAt(i32 noundef, ptr noundef nonnull align 1 dereferenceable(1) noalias readonly) nounwind noreturn cold
@@ -131,11 +131,12 @@ declare hidden void @mk.std.rt.PanicAt(i32 noundef, ptr noundef nonnull align 1 
 !18 = distinct !DISubprogram(name: "main.Load", linkageName: "mk.main.Load", scope: !4, file: !4, line: 1, type: !6, scopeLine: 1, spFlags: DISPFlagDefinition, unit: !3)
 !19 = !DILocation(line: 1, column: 1, scope: !18)
 !20 = !DILocation(line: 9, column: 3, scope: !18)
-!21 = !{i8 -56, i8 -55, i8 0, i8 2}
-!22 = distinct !DISubprogram(name: "main.Stop", linkageName: "mk.main.Stop", scope: !4, file: !4, line: 1, type: !6, scopeLine: 1, spFlags: DISPFlagDefinition, unit: !3)
-!23 = !DILocation(line: 1, column: 1, scope: !22)
-!24 = !DILocation(line: 11, column: 3, scope: !22)
-!25 = !{ptr @mk.main.Max}
-!26 = !{ptr @mk.main.Pick}
-!27 = !{ptr @mk.main.Load}
-!28 = !{ptr @mk.main.Stop}
+!21 = !{i64 1}
+!22 = !{i8 -56, i8 -55, i8 0, i8 2}
+!23 = distinct !DISubprogram(name: "main.Stop", linkageName: "mk.main.Stop", scope: !4, file: !4, line: 1, type: !6, scopeLine: 1, spFlags: DISPFlagDefinition, unit: !3)
+!24 = !DILocation(line: 1, column: 1, scope: !23)
+!25 = !DILocation(line: 11, column: 3, scope: !23)
+!26 = !{ptr @mk.main.Max}
+!27 = !{ptr @mk.main.Pick}
+!28 = !{ptr @mk.main.Load}
+!29 = !{ptr @mk.main.Stop}

@@ -64,7 +64,7 @@ export str.FromC(p: *u8): str {
 ValidUtf8(b: []u8): bool {
     n := b.Len()
     if Target.os != Os.Freestanding {
-        if n >= 256 {
+        if n >= 64 {
             return simd.ValidUtf8(b)
         }
     }

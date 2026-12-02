@@ -60,10 +60,12 @@ func internalUnit(e *testEnv) (*Unit, func() *Unit) {
 	return mk(), mk
 }
 
-// internalDef is Callee's definition under the internal ABI.
-var internalDef = regexp.MustCompile(`(?m)^define dso_local \{ i64, i64 \} @mk\.main\.Callee\(ptr [^%]*%p0, i64 [^%]*%p1, i64 [^%]*%p2, i64 [^%]*%p3, ptr [^%]*%p4, ptr [^%]*%p5\)`)
+// internalDef is Callee's definition under the internal ABI: str as ptr+i64,
+// Pair as two i64, FPair as two double, Big (32B) by reference.
+var internalDef = regexp.MustCompile(`(?m)^define dso_local \{ i64, i64 \} @mk\.main\.Callee\(ptr [^%]*%p0, i64 [^%]*%p1, i64 [^%]*%p2, i64 [^%]*%p3, double [^%]*%p4, double [^%]*%p5, ptr [^%]*%p6\)`)
 
 func TestInternalABIWin64(t *testing.T) {
+	t.Parallel()
 	e := newTestEnv()
 	u, mk := internalUnit(e)
 	for _, prof := range []types.Profile{types.Dev, types.Release} {
@@ -102,6 +104,7 @@ func TestInternalABIWin64(t *testing.T) {
 // TestInternalABIOtherTargets: System V and AAPCS64 already pass these
 // values in registers, so internalABI changes no other target's IR.
 func TestInternalABIOtherTargets(t *testing.T) {
+	t.Parallel()
 	e := newTestEnv()
 	u, mk := internalUnit(e)
 	for _, target := range types.Targets() {
@@ -121,6 +124,7 @@ func TestInternalABIOtherTargets(t *testing.T) {
 // TestInternalABIValueIsICE: a fn value of a function mono did not mark
 // AddrTaken would be a C pointer to an internal-ABI body; codegen refuses.
 func TestInternalABIValueIsICE(t *testing.T) {
+	t.Parallel()
 	e := newTestEnv()
 	u, _ := internalUnit(e)
 	g := newPackGen(u, 0, e, &Config{Target: types.X86_64Windows, Profile: types.Dev}, nil)
@@ -137,6 +141,7 @@ func TestInternalABIValueIsICE(t *testing.T) {
 // Callee the C ABI (internalABI excludes tailItems), so pack 0, whose
 // Caller calls it, must change its facts though none of its bodies did.
 func TestInternalABIPackFacts(t *testing.T) {
+	t.Parallel()
 	build := func(become bool) (*testEnv, *Unit) {
 		e := newTestEnv()
 		params := []types.TypeID{types.Str}
@@ -178,6 +183,7 @@ func TestInternalABIPackFacts(t *testing.T) {
 // reads it; an IoTable entry no body reads waits unmarked), and the pack
 // emits without the fnRef ICE.
 func TestInternalABIConstValues(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"var", "section", "read"} {
 		t.Run(kind, func(t *testing.T) {
 			e := newTestEnv()
@@ -218,6 +224,7 @@ func TestInternalABIConstValues(t *testing.T) {
 // TestInternalABINotUnderDebug: --debug keeps the C ABI, which cdb and
 // WinDbg read a parameter of more than 8 bytes by.
 func TestInternalABINotUnderDebug(t *testing.T) {
+	t.Parallel()
 	e := newTestEnv()
 	u, _ := internalUnit(e)
 	for _, prof := range []types.Profile{types.Dev, types.Release} {
@@ -232,6 +239,7 @@ func TestInternalABINotUnderDebug(t *testing.T) {
 // a third pack, gives Callee the C ABI (valueFns), so Callee's own pack
 // must change its facts though none of its bodies did.
 func TestInternalABIOwnPackFacts(t *testing.T) {
+	t.Parallel()
 	build := func(read bool) (*testEnv, *Unit) {
 		e := newTestEnv()
 		params := []types.TypeID{types.Str}

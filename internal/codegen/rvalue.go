@@ -309,9 +309,12 @@ func (fg *fnGen) binary(rv *mir.Rvalue, a, b value) llvm.Value {
 		return fg.cur.Bin(ops[[2]bool{op == mir.Div, ar.signed}], x, y, 0)
 	case mir.Shl, mir.Shr:
 		br := g.reprOf(b.t)
-		amt := fg.intTo(y, br.signed, m.I(64))
-		fg.trap(fg.cur.ICmp(llvm.IUGE, amt, m.ConstInt(m.I(64), uint64(ar.ssa.Bits()))), types.PanicShiftAmount)
-		amt = fg.intTo(y, br.signed, ar.ssa)
+		bits := uint64(ar.ssa.Bits())
+		if c, ok := constDivisor(rv.B, br); !ok || c >= bits {
+			amt := fg.intTo(y, br.signed, m.I(64))
+			fg.trap(fg.cur.ICmp(llvm.IUGE, amt, m.ConstInt(m.I(64), bits)), types.PanicShiftAmount)
+		}
+		amt := fg.intTo(y, br.signed, ar.ssa)
 		switch {
 		case op == mir.Shl:
 			return fg.cur.Bin(llvm.Shl, x, amt, 0)
@@ -451,18 +454,18 @@ func (fg *fnGen) strCompare(op mir.BinOp, a, b value) llvm.Value {
 	m := fg.g.m
 	i64 := m.I(64)
 	ld := func(v value) (llvm.Value, llvm.Value) {
-		md := fg.aliasHeaderMD(v.a)
-		pmd := append([]llvm.Attach{m.Metadata().NonNull(), m.Metadata().NoUndef()}, md...)
-		nmd := append([]llvm.Attach{m.Metadata().NoUndef()}, md...)
+		pmd := append(fg.g.slicePtrAttach(v.t), fg.aliasHeaderMD(v.a)...)
 		p := fg.cur.Load(m.Ptr(), v.a.v, alignAt(v.a.align, 0), pmd...)
-		n := fg.cur.Load(i64, fg.gep(v.a.v, 8), alignAt(v.a.align, 8), nmd...)
+		n := fg.loadLen(addr{v: fg.gep(v.a.v, 8), align: alignAt(v.a.align, 8), scope: v.a.scope}, v.t)
 		return p, n
 	}
 	pa, la := ld(a)
 	pb, lb := ld(b)
 	// DeclareAs: a Mk extern may declare memcmp with another type.
+	ro := llvm.Attrs{}.Flag("captures(none)").Flag("readonly")
 	memcmp := m.DeclareAs(symMemcmp, llvm.FuncSig{Linkage: llvm.External, Ret: m.I(32), Params: []llvm.Type{m.Ptr(), m.Ptr(), i64},
-		FnAttrs: llvm.Attrs{}.Flag("nounwind")})
+		ParamAttrs: []llvm.Attrs{ro, ro, {}},
+		FnAttrs:    llvm.Attrs{}.Flag("nounwind").Flag("willreturn").Flag("memory(argmem: read)")})
 	zero32 := m.ConstInt(m.I(32), 0)
 	if op == mir.Eq || op == mir.Ne {
 		i8 := m.I(8)

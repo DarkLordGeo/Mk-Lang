@@ -44,6 +44,7 @@ type lsig struct {
 	array    []bool
 	retArray bool
 	variadic bool
+	cc       llvm.CallingConv
 }
 
 // lowerSig lowers a Mk signature for the build's target under its C ABI;
@@ -93,8 +94,8 @@ func (g *packGen) lowerFrom(key string, s abi.Sig, params []types.TypeID, result
 		// result straight into it instead of a temporary and a copy
 		// (IndexByteAvx512's 16-byte copy of IndexByteAligned's ?int was a
 		// store-forwarding stall per call).
-		ra := llvm.Attrs{}.Typed("sret", m.Array(s.Ret.Size, m.I(8))).Flag("noalias").
-			Flag("nonnull").Int("align", uint64(max(s.Ret.Align, 1)))
+		ra := llvm.Attrs{}.Typed("sret", m.Array(s.Ret.Size, m.I(8))).Flag("noundef").Flag("noalias").
+			Flag("nonnull").Flag("captures(none)").Int("align", uint64(max(s.Ret.Align, 1)))
 		if s.Ret.Size > 0 {
 			ra = ra.Flag("writable").Int("dereferenceable", s.Ret.Size)
 		}
@@ -291,6 +292,9 @@ func (g *packGen) paramFacts(t types.TypeID, sl abi.Slot, n int) []llvm.Attrs {
 		a := g.pointeeFacts(nu.Flag("nonnull"), r.pointee)
 		if ty.Kind == types.KMut {
 			a = a.Flag("noalias")
+			if sz, _ := g.sizeAlign(r.pointee); sz > 0 {
+				a = a.Flag("writable")
+			}
 		} else if g.freezeSafe(r.pointee) {
 			a = a.Flag("noalias").Flag("readonly")
 		}
@@ -299,6 +303,11 @@ func (g *packGen) paramFacts(t types.TypeID, sl abi.Slot, n int) []llvm.Attrs {
 		out[0] = extAttr(nu, sl.Ext)
 	case ty.IsSliceLike() && n == 2:
 		a := nu.Flag("nonnull")
+		if ty.Kind != types.KStr {
+			if _, ea := g.sizeAlign(ty.Elem); ea > 1 {
+				a = a.Int("align", uint64(ea))
+			}
+		}
 		switch {
 		case ty.Kind == types.KStr:
 			a = a.Flag("noalias").Flag("readonly")
@@ -369,26 +378,28 @@ func tuneCPU(cpu string) string {
 	return cpu
 }
 
+// slicePtrAttach is the metadata of a slice/str data-pointer load: !nonnull,
+// !noundef, and !align for slices with element alignment > 1.
+func (g *packGen) slicePtrAttach(t types.TypeID) []llvm.Attach {
+	md := g.m.Metadata()
+	out := []llvm.Attach{md.NonNull(), md.NoUndef()}
+	if ty := g.tt.Get(t); ty.Kind == types.KSlice || ty.Kind == types.KMutSlice {
+		if _, ea := g.sizeAlign(ty.Elem); ea > 1 {
+			out = append(out, md.Align(uint64(ea)))
+		}
+	}
+	return out
+}
+
 // funcSig is the llvm.FuncSig of a lowered signature.
 func (g *packGen) funcSig(ls *lsig, linkage llvm.Linkage, vis llvm.Visibility, dsoLocal bool, attrs llvm.Attrs) llvm.FuncSig {
-	return llvm.FuncSig{Linkage: linkage, Visibility: vis, DSOLocal: dsoLocal, Ret: ls.ret, RetAttrs: ls.rattrs,
+	return llvm.FuncSig{Linkage: linkage, Visibility: vis, DSOLocal: dsoLocal, CC: ls.cc, Ret: ls.ret, RetAttrs: ls.rattrs,
 		Params: ls.ltypes, ParamAttrs: ls.lattrs, Variadic: ls.variadic, FnAttrs: attrs}
 }
 
-// internalABI reports whether Funcs[fi] is declared, defined and called
-// under abi.LowerInternal: when not under --debug, on x86_64 and AArch64, a
-// Mk function with a body that only Mk direct calls reach, each of which
-// lowers it by funcSigOf as its definition does. Never an extern or export
-// extern (C names), a function whose address is taken (a fn value, asm sym
-// operand, const or export root: C may call it), a spawned one (its thunk),
-// a naked or section function, one on a `become` edge (a musttail call
-// needs the caller's lowering, which a fn value's may not be), Main (the
-// support pack calls it by its C ABI), std.task.Start (the entry stub's)
-// or one codegen calls by its key (codegenCalled, std.task's FromC pair),
-// and none whose address some pack's IR takes (valueFns), whatever
-// AddrTaken says. Every input is in the unit digest or, for tailItems and
-// valueFns, in PackFacts per member and per direct call.
-func (g *packGen) internalABI(fi int) bool {
+// directOnly reports whether Funcs[fi] is only reached by Mk direct calls and
+// is eligible for internal calling conventions / signature lowering.
+func (g *packGen) directOnly(fi int) bool {
 	tg := g.cfg.Target
 	if (tg.Arch != types.ArchX64 && tg.Arch != types.ArchArm64) || g.cfg.Debug {
 		return false
@@ -402,10 +413,25 @@ func (g *packGen) internalABI(fi int) bool {
 	case k == keyFromCNeeded || k == keyRunFromC, k == types.ItemKey(g.cfg.RootModule, "Main"), !g.cfg.Main.IsZero() && k == g.cfg.Main:
 		return false
 	}
-	if !g.internalDiffers(f) || g.u.tailItems()[f.Item] || g.valueFns()[fi] {
+	if g.u.tailItems()[f.Item] || g.valueFns()[fi] {
 		return false
 	}
 	return true
+}
+
+// internalABI reports whether Funcs[fi] is declared, defined and called
+// under abi.LowerInternal: when not under --debug, on x86_64 and AArch64, a
+// Mk function with a body that only Mk direct calls reach. Memoized per pack.
+func (g *packGen) internalABI(fi int) bool {
+	if v, ok := g.internalABIs[fi]; ok {
+		return v
+	}
+	v := g.directOnly(fi) && g.internalDiffers(&g.u.Funcs[fi])
+	if g.internalABIs == nil {
+		g.internalABIs = map[int]bool{}
+	}
+	g.internalABIs[fi] = v
+	return v
 }
 
 func (g *packGen) internalDiffers(f *Func) bool {
@@ -660,6 +686,9 @@ func (g *packGen) withSharedPtrBounds(fi int, ls *lsig) *lsig {
 		a := pointeeFactsSizeAlign(llvm.Attrs{}.Flag("noundef").Flag("nonnull"), b.params[i].size, b.params[i].align)
 		if g.tt.Kind(pt) == types.KMut {
 			a = a.Flag("noalias")
+			if b.params[i].size > 0 {
+				a = a.Flag("writable")
+			}
 		} else if b.params[i].freezeSafe {
 			a = a.Flag("noalias").Flag("readonly")
 		}

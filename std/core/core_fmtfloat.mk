@@ -196,6 +196,51 @@ FmtFixed(w: mut Writer, neg: bool, mant: u64, exp: int, mant_bits: int, prec: in
 // digits after the point: Go's fmtEFG for 'f'.
 FmtDigitsF(w: mut Writer, neg: bool, s: []u8, dp: int, prec: int): WriteError!void {
     nd := s.Len()
+    int_len := if dp > 0 { dp } else { 1 }
+    total := (if neg { 1 } else { 0 }) + int_len + (if prec > 0 { 1 + prec } else { 0 })
+    if total <= 64 {
+        var buf: [64]u8 = [0; 64]
+        var o := 0
+        if neg {
+            buf[0] = 0x2D
+            o = 1
+        }
+        if dp > 0 {
+            m := IntMin(nd, dp)
+            for k in 0..m {
+                buf[o] = s[k]
+                o += 1
+            }
+            for _ in m..dp {
+                buf[o] = 0x30
+                o += 1
+            }
+        } else {
+            buf[o] = 0x30
+            o += 1
+        }
+        if prec > 0 {
+            buf[o] = 0x2E
+            o += 1
+            lz := IntMin(prec, IntMax(0, -dp))
+            for _ in 0..lz {
+                buf[o] = 0x30
+                o += 1
+            }
+            off := dp + lz
+            m := IntMin(prec - lz, IntMax(0, nd - off))
+            for k in 0..m {
+                buf[o] = s[off + k]
+                o += 1
+            }
+            for _ in 0..prec - lz - m {
+                buf[o] = 0x30
+                o += 1
+            }
+        }
+        try w.Bytes(buf[0..o])
+        return
+    }
     if neg {
         try w.Str("-")
     }

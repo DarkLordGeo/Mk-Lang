@@ -109,6 +109,7 @@ func aliasTestUnit(e *testEnv) *Unit {
 }
 
 func TestAliasScopes(t *testing.T) {
+	t.Parallel()
 	decl := regexp.MustCompile(`call void @llvm\.experimental\.noalias\.scope\.decl\(metadata (![0-9]+)\)`)
 	tagged := regexp.MustCompile(`(store i(?:64|32|8) [12]|load i(?:64|32|8)), ptr %v[0-9]+, align [148](?:, !noundef ![0-9]+)?, !alias\.scope (![0-9]+), !noalias (![0-9]+)`)
 	tagged3 := regexp.MustCompile(`(store i64 1|load i64), ptr %v[0-9]+, align 8(?:, !noundef ![0-9]+)?, !alias\.scope (![0-9]+), !noalias (![0-9]+)`)
@@ -234,7 +235,7 @@ func TestAliasScopes(t *testing.T) {
 				t.Errorf("%s: scoped alias metadata beside the noalias parameters", target.Name)
 			}
 			fn := fnText(ll, "mk.main.Kern")
-			if !strings.Contains(fn, "ptr noundef nonnull noalias readonly %p0") || !strings.Contains(fn, "ptr noundef nonnull noalias %p2") {
+			if !strings.Contains(fn, "ptr noundef nonnull align 8 noalias readonly %p0") || !strings.Contains(fn, "ptr noundef nonnull align 8 noalias %p2") {
 				t.Errorf("%s Kern: expected direct noalias ptr parameters:\n%s", target.Name, fn)
 			}
 		})
@@ -283,6 +284,7 @@ func TestAliasScopes(t *testing.T) {
 // After clang -O2 both stores to c[i] stay in every one, because the read
 // may alias c[i] as far as LLVM is told.
 func TestAliasMarkDropped(t *testing.T) {
+	t.Parallel()
 	decl := regexp.MustCompile(`noalias\.scope\.decl\(metadata`)
 	scoped := regexp.MustCompile(`(?m)^ +(?:%v[0-9]+ = )?(load|store) ([a-z0-9]+).*!alias\.scope`)
 	stores := regexp.MustCompile(`store i64 [12], ptr`)
@@ -418,6 +420,7 @@ func axpyBody(e *testEnv, name string, cVar bool) *mir.Body {
 // tags every element load/store with the right scopes, compiles cleanly at
 // clang -O3 -S without runtime alias checks, and vectorizes with NEON.
 func TestAliasScopesAarch64Loop(t *testing.T) {
+	t.Parallel()
 	decl := regexp.MustCompile(`call void @llvm\.experimental\.noalias\.scope\.decl\(metadata (![0-9]+)\)`)
 	taggedF64 := regexp.MustCompile(`(load double|store double %v[0-9]+), ptr %v[0-9]+, align 8(?:, !noundef ![0-9]+)?, !alias\.scope (![0-9]+), !noalias (![0-9]+)`)
 	neon2d := regexp.MustCompile(`(?:\bv[0-9]+|f(?:mul|add))\.2d\b`)

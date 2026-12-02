@@ -3,23 +3,23 @@ target triple = "x86_64-unknown-linux-gnu"
 
 @mk.s.1 = private unnamed_addr constant [9 x i8] c"main/t.mk", align 1
 @mk.pos.mk.main.AddI32.0 = private unnamed_addr constant { ptr, i64, i32, i32 } { ptr @mk.s.1, i64 9, i32 2, i32 5 }, align 8
-@mk.fr.mk.main.AddI32 = private constant { ptr, ptr, i32 } { ptr @mk.main.AddI32, ptr null, i32 0 }, section "mk_funcs", align 8, !associated !77
-@mk.fr.mk.main.SubU8 = private constant { ptr, ptr, i32 } { ptr @mk.main.SubU8, ptr null, i32 0 }, section "mk_funcs", align 8, !associated !78
-@mk.fr.mk.main.MulInt = private constant { ptr, ptr, i32 } { ptr @mk.main.MulInt, ptr null, i32 0 }, section "mk_funcs", align 8, !associated !79
-@mk.fr.mk.main.WrapAdd = private constant { ptr, ptr, i32 } { ptr @mk.main.WrapAdd, ptr null, i32 0 }, section "mk_funcs", align 8, !associated !80
-@mk.fr.mk.main.DivI64 = private constant { ptr, ptr, i32 } { ptr @mk.main.DivI64, ptr null, i32 0 }, section "mk_funcs", align 8, !associated !81
-@mk.fr.mk.main.RemU32 = private constant { ptr, ptr, i32 } { ptr @mk.main.RemU32, ptr null, i32 0 }, section "mk_funcs", align 8, !associated !82
-@mk.fr.mk.main.DivBy7 = private constant { ptr, ptr, i32 } { ptr @mk.main.DivBy7, ptr null, i32 0 }, section "mk_funcs", align 8, !associated !83
-@mk.fr.mk.main.DivByM1 = private constant { ptr, ptr, i32 } { ptr @mk.main.DivByM1, ptr null, i32 0 }, section "mk_funcs", align 8, !associated !84
-@mk.fr.mk.main.ShlU32 = private constant { ptr, ptr, i32 } { ptr @mk.main.ShlU32, ptr null, i32 0 }, section "mk_funcs", align 8, !associated !85
-@mk.fr.mk.main.ShrI16 = private constant { ptr, ptr, i32 } { ptr @mk.main.ShrI16, ptr null, i32 0 }, section "mk_funcs", align 8, !associated !86
-@mk.fr.mk.main.LtI8 = private constant { ptr, ptr, i32 } { ptr @mk.main.LtI8, ptr null, i32 0 }, section "mk_funcs", align 8, !associated !87
-@mk.fr.mk.main.GeU64 = private constant { ptr, ptr, i32 } { ptr @mk.main.GeU64, ptr null, i32 0 }, section "mk_funcs", align 8, !associated !88
-@mk.fr.mk.main.FAdd = private constant { ptr, ptr, i32 } { ptr @mk.main.FAdd, ptr null, i32 0 }, section "mk_funcs", align 8, !associated !89
-@mk.fr.mk.main.FNe = private constant { ptr, ptr, i32 } { ptr @mk.main.FNe, ptr null, i32 0 }, section "mk_funcs", align 8, !associated !90
-@mk.fr.mk.main.FLe = private constant { ptr, ptr, i32 } { ptr @mk.main.FLe, ptr null, i32 0 }, section "mk_funcs", align 8, !associated !91
-@mk.fr.mk.main.StrEq = private constant { ptr, ptr, i32 } { ptr @mk.main.StrEq, ptr null, i32 0 }, section "mk_funcs", align 8, !associated !92
-@mk.fr.mk.main.StrLt = private constant { ptr, ptr, i32 } { ptr @mk.main.StrLt, ptr null, i32 0 }, section "mk_funcs", align 8, !associated !93
+@mk.fr.mk.main.AddI32 = private constant { ptr, ptr, i32 } { ptr @mk.main.AddI32, ptr null, i32 0 }, section "mk_funcs", align 8, !associated !78
+@mk.fr.mk.main.SubU8 = private constant { ptr, ptr, i32 } { ptr @mk.main.SubU8, ptr null, i32 0 }, section "mk_funcs", align 8, !associated !79
+@mk.fr.mk.main.MulInt = private constant { ptr, ptr, i32 } { ptr @mk.main.MulInt, ptr null, i32 0 }, section "mk_funcs", align 8, !associated !80
+@mk.fr.mk.main.WrapAdd = private constant { ptr, ptr, i32 } { ptr @mk.main.WrapAdd, ptr null, i32 0 }, section "mk_funcs", align 8, !associated !81
+@mk.fr.mk.main.DivI64 = private constant { ptr, ptr, i32 } { ptr @mk.main.DivI64, ptr null, i32 0 }, section "mk_funcs", align 8, !associated !82
+@mk.fr.mk.main.RemU32 = private constant { ptr, ptr, i32 } { ptr @mk.main.RemU32, ptr null, i32 0 }, section "mk_funcs", align 8, !associated !83
+@mk.fr.mk.main.DivBy7 = private constant { ptr, ptr, i32 } { ptr @mk.main.DivBy7, ptr null, i32 0 }, section "mk_funcs", align 8, !associated !84
+@mk.fr.mk.main.DivByM1 = private constant { ptr, ptr, i32 } { ptr @mk.main.DivByM1, ptr null, i32 0 }, section "mk_funcs", align 8, !associated !85
+@mk.fr.mk.main.ShlU32 = private constant { ptr, ptr, i32 } { ptr @mk.main.ShlU32, ptr null, i32 0 }, section "mk_funcs", align 8, !associated !86
+@mk.fr.mk.main.ShrI16 = private constant { ptr, ptr, i32 } { ptr @mk.main.ShrI16, ptr null, i32 0 }, section "mk_funcs", align 8, !associated !87
+@mk.fr.mk.main.LtI8 = private constant { ptr, ptr, i32 } { ptr @mk.main.LtI8, ptr null, i32 0 }, section "mk_funcs", align 8, !associated !88
+@mk.fr.mk.main.GeU64 = private constant { ptr, ptr, i32 } { ptr @mk.main.GeU64, ptr null, i32 0 }, section "mk_funcs", align 8, !associated !89
+@mk.fr.mk.main.FAdd = private constant { ptr, ptr, i32 } { ptr @mk.main.FAdd, ptr null, i32 0 }, section "mk_funcs", align 8, !associated !90
+@mk.fr.mk.main.FNe = private constant { ptr, ptr, i32 } { ptr @mk.main.FNe, ptr null, i32 0 }, section "mk_funcs", align 8, !associated !91
+@mk.fr.mk.main.FLe = private constant { ptr, ptr, i32 } { ptr @mk.main.FLe, ptr null, i32 0 }, section "mk_funcs", align 8, !associated !92
+@mk.fr.mk.main.StrEq = private constant { ptr, ptr, i32 } { ptr @mk.main.StrEq, ptr null, i32 0 }, section "mk_funcs", align 8, !associated !93
+@mk.fr.mk.main.StrLt = private constant { ptr, ptr, i32 } { ptr @mk.main.StrLt, ptr null, i32 0 }, section "mk_funcs", align 8, !associated !94
 @llvm.compiler.used = appending global [17 x ptr] [ptr @mk.fr.mk.main.AddI32, ptr @mk.fr.mk.main.SubU8, ptr @mk.fr.mk.main.MulInt, ptr @mk.fr.mk.main.WrapAdd, ptr @mk.fr.mk.main.DivI64, ptr @mk.fr.mk.main.RemU32, ptr @mk.fr.mk.main.DivBy7, ptr @mk.fr.mk.main.DivByM1, ptr @mk.fr.mk.main.ShlU32, ptr @mk.fr.mk.main.ShrI16, ptr @mk.fr.mk.main.LtI8, ptr @mk.fr.mk.main.GeU64, ptr @mk.fr.mk.main.FAdd, ptr @mk.fr.mk.main.FNe, ptr @mk.fr.mk.main.FLe, ptr @mk.fr.mk.main.StrEq, ptr @mk.fr.mk.main.StrLt], section "llvm.metadata"
 
 define hidden noundef i32 @mk.main.AddI32(i32 noundef %p0, i32 noundef %p1) nounwind uwtable "probe-stack"="inline-asm" "stack-probe-size"="4096" !dbg !7 {
@@ -404,16 +404,16 @@ entry:
 b0:
   %v5 = load ptr, ptr %v1, align 8, !nonnull !5, !noundef !5, !dbg !71
   %v6 = getelementptr inbounds i8, ptr %v1, i64 8, !dbg !71
-  %v7 = load i64, ptr %v6, align 8, !noundef !5, !dbg !71
+  %v7 = load i64, ptr %v6, align 8, !range !72, !noundef !5, !dbg !71
   %v8 = load ptr, ptr %v2, align 8, !nonnull !5, !noundef !5, !dbg !71
   %v9 = getelementptr inbounds i8, ptr %v2, i64 8, !dbg !71
-  %v10 = load i64, ptr %v9, align 8, !noundef !5, !dbg !71
+  %v10 = load i64, ptr %v9, align 8, !range !72, !noundef !5, !dbg !71
   store i8 0, ptr %v11, align 1, !dbg !71
   %v12 = icmp eq i64 %v7, %v10, !dbg !71
   br i1 %v12, label %x1, label %x2, !dbg !71
 
 x1:
-  %v13 = call i32 @memcmp(ptr %v5, ptr %v8, i64 %v7) nounwind, !dbg !71
+  %v13 = call i32 @memcmp(ptr captures(none) readonly %v5, ptr captures(none) readonly %v8, i64 %v7) nounwind willreturn memory(argmem: read), !dbg !71
   %v14 = icmp eq i32 %v13, 0, !dbg !71
   %v15 = zext i1 %v14 to i8, !dbg !71
   store i8 %v15, ptr %v11, align 1, !dbg !71
@@ -424,43 +424,43 @@ x2:
   %v17 = trunc i8 %v16 to i1, !dbg !71
   %v18 = zext i1 %v17 to i8, !dbg !71
   store i8 %v18, ptr %v0, align 1, !dbg !71
-  %v19 = load i8, ptr %v0, align 1, !range !52, !noundef !5, !dbg !72
-  %v20 = trunc i8 %v19 to i1, !dbg !72
-  ret i1 %v20, !dbg !72
+  %v19 = load i8, ptr %v0, align 1, !range !52, !noundef !5, !dbg !73
+  %v20 = trunc i8 %v19 to i1, !dbg !73
+  ret i1 %v20, !dbg !73
 }
 
-define hidden noundef zeroext i1 @mk.main.StrLt(ptr noundef nonnull noalias readonly %p0, i64 noundef range(i64 0, 72057594037927937) %p1, ptr noundef nonnull noalias readonly %p2, i64 noundef range(i64 0, 72057594037927937) %p3) nounwind uwtable "probe-stack"="inline-asm" "stack-probe-size"="4096" !dbg !73 {
+define hidden noundef zeroext i1 @mk.main.StrLt(ptr noundef nonnull noalias readonly %p0, i64 noundef range(i64 0, 72057594037927937) %p1, ptr noundef nonnull noalias readonly %p2, i64 noundef range(i64 0, 72057594037927937) %p3) nounwind uwtable "probe-stack"="inline-asm" "stack-probe-size"="4096" !dbg !74 {
 entry:
-  %v0 = alloca [1 x i8], align 1, !dbg !74
-  %v1 = alloca [16 x i8], align 8, !dbg !74
-  %v2 = alloca [16 x i8], align 8, !dbg !74
-  store ptr %p0, ptr %v1, align 8, !dbg !74
-  %v3 = getelementptr inbounds i8, ptr %v1, i64 8, !dbg !74
-  store i64 %p1, ptr %v3, align 8, !dbg !74
-  store ptr %p2, ptr %v2, align 8, !dbg !74
-  %v4 = getelementptr inbounds i8, ptr %v2, i64 8, !dbg !74
-  store i64 %p3, ptr %v4, align 8, !dbg !74
-  br label %b0, !dbg !74
+  %v0 = alloca [1 x i8], align 1, !dbg !75
+  %v1 = alloca [16 x i8], align 8, !dbg !75
+  %v2 = alloca [16 x i8], align 8, !dbg !75
+  store ptr %p0, ptr %v1, align 8, !dbg !75
+  %v3 = getelementptr inbounds i8, ptr %v1, i64 8, !dbg !75
+  store i64 %p1, ptr %v3, align 8, !dbg !75
+  store ptr %p2, ptr %v2, align 8, !dbg !75
+  %v4 = getelementptr inbounds i8, ptr %v2, i64 8, !dbg !75
+  store i64 %p3, ptr %v4, align 8, !dbg !75
+  br label %b0, !dbg !75
 
 b0:
-  %v5 = load ptr, ptr %v1, align 8, !nonnull !5, !noundef !5, !dbg !75
-  %v6 = getelementptr inbounds i8, ptr %v1, i64 8, !dbg !75
-  %v7 = load i64, ptr %v6, align 8, !noundef !5, !dbg !75
-  %v8 = load ptr, ptr %v2, align 8, !nonnull !5, !noundef !5, !dbg !75
-  %v9 = getelementptr inbounds i8, ptr %v2, i64 8, !dbg !75
-  %v10 = load i64, ptr %v9, align 8, !noundef !5, !dbg !75
-  %v11 = icmp ult i64 %v7, %v10, !dbg !75
-  %v12 = select i1 %v11, i64 %v7, i64 %v10, !dbg !75
-  %v13 = call i32 @memcmp(ptr %v5, ptr %v8, i64 %v12) nounwind, !dbg !75
-  %v14 = icmp ult i64 %v7, %v10, !dbg !75
-  %v15 = icmp slt i32 %v13, 0, !dbg !75
-  %v16 = icmp eq i32 %v13, 0, !dbg !75
-  %v17 = select i1 %v16, i1 %v14, i1 %v15, !dbg !75
-  %v18 = zext i1 %v17 to i8, !dbg !75
-  store i8 %v18, ptr %v0, align 1, !dbg !75
-  %v19 = load i8, ptr %v0, align 1, !range !52, !noundef !5, !dbg !76
-  %v20 = trunc i8 %v19 to i1, !dbg !76
-  ret i1 %v20, !dbg !76
+  %v5 = load ptr, ptr %v1, align 8, !nonnull !5, !noundef !5, !dbg !76
+  %v6 = getelementptr inbounds i8, ptr %v1, i64 8, !dbg !76
+  %v7 = load i64, ptr %v6, align 8, !range !72, !noundef !5, !dbg !76
+  %v8 = load ptr, ptr %v2, align 8, !nonnull !5, !noundef !5, !dbg !76
+  %v9 = getelementptr inbounds i8, ptr %v2, i64 8, !dbg !76
+  %v10 = load i64, ptr %v9, align 8, !range !72, !noundef !5, !dbg !76
+  %v11 = icmp ult i64 %v7, %v10, !dbg !76
+  %v12 = select i1 %v11, i64 %v7, i64 %v10, !dbg !76
+  %v13 = call i32 @memcmp(ptr captures(none) readonly %v5, ptr captures(none) readonly %v8, i64 %v12) nounwind willreturn memory(argmem: read), !dbg !76
+  %v14 = icmp ult i64 %v7, %v10, !dbg !76
+  %v15 = icmp slt i32 %v13, 0, !dbg !76
+  %v16 = icmp eq i32 %v13, 0, !dbg !76
+  %v17 = select i1 %v16, i1 %v14, i1 %v15, !dbg !76
+  %v18 = zext i1 %v17 to i8, !dbg !76
+  store i8 %v18, ptr %v0, align 1, !dbg !76
+  %v19 = load i8, ptr %v0, align 1, !range !52, !noundef !5, !dbg !77
+  %v20 = trunc i8 %v19 to i1, !dbg !77
+  ret i1 %v20, !dbg !77
 }
 
 declare { i32, i1 } @llvm.sadd.with.overflow.i32(i32, i32)
@@ -471,7 +471,7 @@ declare { i8, i1 } @llvm.usub.with.overflow.i8(i8, i8)
 
 declare { i64, i1 } @llvm.smul.with.overflow.i64(i64, i64)
 
-declare i32 @memcmp(ptr, ptr, i64) nounwind
+declare i32 @memcmp(ptr captures(none) readonly, ptr captures(none) readonly, i64) nounwind willreturn memory(argmem: read)
 
 !llvm.dbg.cu = !{!3}
 !llvm.module.flags = !{!0, !1}
@@ -547,25 +547,26 @@ declare i32 @memcmp(ptr, ptr, i64) nounwind
 !69 = distinct !DISubprogram(name: "main.StrEq", linkageName: "mk.main.StrEq", scope: !4, file: !4, line: 1, type: !6, scopeLine: 1, spFlags: DISPFlagDefinition, unit: !3)
 !70 = !DILocation(line: 1, column: 1, scope: !69)
 !71 = !DILocation(line: 2, column: 5, scope: !69)
-!72 = !DILocation(line: 3, column: 1, scope: !69)
-!73 = distinct !DISubprogram(name: "main.StrLt", linkageName: "mk.main.StrLt", scope: !4, file: !4, line: 1, type: !6, scopeLine: 1, spFlags: DISPFlagDefinition, unit: !3)
-!74 = !DILocation(line: 1, column: 1, scope: !73)
-!75 = !DILocation(line: 2, column: 5, scope: !73)
-!76 = !DILocation(line: 3, column: 1, scope: !73)
-!77 = !{ptr @mk.main.AddI32}
-!78 = !{ptr @mk.main.SubU8}
-!79 = !{ptr @mk.main.MulInt}
-!80 = !{ptr @mk.main.WrapAdd}
-!81 = !{ptr @mk.main.DivI64}
-!82 = !{ptr @mk.main.RemU32}
-!83 = !{ptr @mk.main.DivBy7}
-!84 = !{ptr @mk.main.DivByM1}
-!85 = !{ptr @mk.main.ShlU32}
-!86 = !{ptr @mk.main.ShrI16}
-!87 = !{ptr @mk.main.LtI8}
-!88 = !{ptr @mk.main.GeU64}
-!89 = !{ptr @mk.main.FAdd}
-!90 = !{ptr @mk.main.FNe}
-!91 = !{ptr @mk.main.FLe}
-!92 = !{ptr @mk.main.StrEq}
-!93 = !{ptr @mk.main.StrLt}
+!72 = !{i64 0, i64 72057594037927937}
+!73 = !DILocation(line: 3, column: 1, scope: !69)
+!74 = distinct !DISubprogram(name: "main.StrLt", linkageName: "mk.main.StrLt", scope: !4, file: !4, line: 1, type: !6, scopeLine: 1, spFlags: DISPFlagDefinition, unit: !3)
+!75 = !DILocation(line: 1, column: 1, scope: !74)
+!76 = !DILocation(line: 2, column: 5, scope: !74)
+!77 = !DILocation(line: 3, column: 1, scope: !74)
+!78 = !{ptr @mk.main.AddI32}
+!79 = !{ptr @mk.main.SubU8}
+!80 = !{ptr @mk.main.MulInt}
+!81 = !{ptr @mk.main.WrapAdd}
+!82 = !{ptr @mk.main.DivI64}
+!83 = !{ptr @mk.main.RemU32}
+!84 = !{ptr @mk.main.DivBy7}
+!85 = !{ptr @mk.main.DivByM1}
+!86 = !{ptr @mk.main.ShlU32}
+!87 = !{ptr @mk.main.ShrI16}
+!88 = !{ptr @mk.main.LtI8}
+!89 = !{ptr @mk.main.GeU64}
+!90 = !{ptr @mk.main.FAdd}
+!91 = !{ptr @mk.main.FNe}
+!92 = !{ptr @mk.main.FLe}
+!93 = !{ptr @mk.main.StrEq}
+!94 = !{ptr @mk.main.StrLt}

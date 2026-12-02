@@ -114,6 +114,7 @@ func normalize(ll, fn string, facts *regexp.Regexp) string {
 }
 
 func TestFoldRespectsFacts(t *testing.T) {
+	t.Parallel()
 	e := newTestEnv()
 	d := foldUnit(e)
 	ll := emit(t, e, d.u, types.X86_64Linux, types.Release)
@@ -121,7 +122,7 @@ func TestFoldRespectsFacts(t *testing.T) {
 		a, b  string
 		facts *regexp.Regexp
 	}{
-		{d.firstRef, d.firstOpt, regexp.MustCompile(`, !nonnull !\d+|, !align !\d+|, !noundef !\d+|nonnull align 8 dereferenceable\(8\) `)},
+		{d.firstRef, d.firstOpt, regexp.MustCompile(`, !nonnull !\d+|, !align !\d+|, !dereferenceable !\d+|, !noundef !\d+|nonnull align 8 dereferenceable\(8\) `)},
 		{d.wrap1, d.wrap2, regexp.MustCompile(`, !range !\d+`)},
 		{d.keepInt, d.keepCell, regexp.MustCompile(` noalias readonly`)},
 	}
@@ -137,9 +138,9 @@ func TestFoldRespectsFacts(t *testing.T) {
 			t.Errorf("%s and %s differ beyond %s:\n%s\n%s", p.a, p.b, p.facts, na, nb)
 		}
 	}
-	elem := regexp.MustCompile(`!nonnull !\d+, !noundef !\d+, !align`)
+	elem := regexp.MustCompile(`!nonnull !\d+, !noundef !\d+, !align !\d+, !dereferenceable`)
 	if !elem.MatchString(fnText(ll, d.firstRef)) || elem.MatchString(fnText(ll, d.firstOpt)) {
-		t.Error("!nonnull is not on exactly First[&int]'s element load")
+		t.Error("!nonnull+!dereferenceable is not on exactly First[&int]'s element load")
 	}
 	for _, target := range runTargets {
 		t.Run(target.Name, func(t *testing.T) {

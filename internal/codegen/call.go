@@ -116,7 +116,12 @@ func (fg *fnGen) callRaw(callee llvm.Value, fnTy llvm.Type, ls *lsig, args []val
 			}
 		}
 	}
-	res := fg.cur.Call(fnTy, callee, largs, ls.lattrs, ls.rattrs, fnAttrs, md...)
+	var res llvm.Value
+	if ls.cc != llvm.CCC {
+		res = fg.cur.CallCC(ls.cc, fnTy, callee, largs, ls.lattrs, ls.rattrs, fnAttrs, md...)
+	} else {
+		res = fg.cur.Call(fnTy, callee, largs, ls.lattrs, ls.rattrs, fnAttrs, md...)
+	}
 	if ls.result != types.Never {
 		for _, cl := range callLives {
 			fg.lifetimeEnd(cl.size, cl.ptr)

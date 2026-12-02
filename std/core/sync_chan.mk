@@ -173,7 +173,13 @@ QPush[T](q: mut WaitQ[T], w: *ChanWaiter[T]) {
 QPop[T](q: mut WaitQ[T]): *ChanWaiter[T] {
     w := q.head
     if !raw.IsNull(w) {
-        QRemove(q, w)
+        n := WNext(w)
+        q.head = n
+        if raw.IsNull(n) {
+            q.tail = raw.Null[ChanWaiter[T]]()
+        } else {
+            WSetPrev(n, raw.Null[ChanWaiter[T]]())
+        }
     }
     return w
 }
@@ -268,14 +274,13 @@ export Chan[T].Send(&self, io: Io, x: T into self): Canceled|Closed!void {
     }
     st := self.st
     ChanLock(st, io)
-    var m := ChanMetaGet(st)
+    m := ChanMetaMut(st)
     if m.closed {
         ChanUnlock(st, io)
         fail Closed
     }
     r := QPop(mut m.rq)
     if !raw.IsNull(r) {
-        ChanMetaPut(st, m)
         WFill(r, x)
         k := Hand(r, 1)
         ChanUnlock(st, io)
@@ -297,7 +302,6 @@ export Chan[T].Send(&self, io: Io, x: T into self): Canceled|Closed!void {
             m.used - (m.cap - m.head)
         }
         m.used += 1
-        ChanMetaPut(st, m)
         RingPut(m.buf, at, x)
         if ChanWatched(st) {
             SelFireOne(st) // a value is buffered: one watching Select may now Recv
@@ -312,7 +316,6 @@ export Chan[T].Send(&self, io: Io, x: T into self): Canceled|Closed!void {
         state: raw.Atomic[u32].New(0), io: io, elem: ElemOf(&x), value: none)
     w := WaiterOf(mut cell)
     QPush(mut m.sq, w)
-    ChanMetaPut(st, m)
     if ChanWatched(st) {
         SelFireOne(st) // a sender is parked: one watching Select may now Recv
     }
@@ -343,14 +346,13 @@ export Chan[T].Send(&self, io: Io, x: T into self): Canceled|Closed!void {
 export Chan[T].TrySend(&self, x: T into self): Closed!?T {
     st := self.st
     ChanLockNoIo(st)
-    var m := ChanMetaGet(st)
+    m := ChanMetaMut(st)
     if m.closed {
         ChanUnlockNoIo(st)
         fail Closed
     }
     r := QPop(mut m.rq)
     if !raw.IsNull(r) {
-        ChanMetaPut(st, m)
         WFill(r, x)
         k := Hand(r, 1)
         ChanUnlockNoIo(st)
@@ -365,7 +367,6 @@ export Chan[T].TrySend(&self, x: T into self): Closed!?T {
             m.used - (m.cap - m.head)
         }
         m.used += 1
-        ChanMetaPut(st, m)
         RingPut(m.buf, at, x)
         if ChanWatched(st) {
             SelFireOne(st) // a value is buffered: one watching Select may now Recv
@@ -393,11 +394,10 @@ export Chan[T].Recv(&self, io: Io): Canceled|Closed!T {
     }
     st := self.st
     ChanLock(st, io)
-    var m := ChanMetaGet(st)
+    m := ChanMetaMut(st)
     s := QPop(mut m.sq)
     if !raw.IsNull(s) {
         if m.cap == 0 {
-            ChanMetaPut(st, m)
             x := TakeElem(WElem(s))
             k := Hand(s, 1)
             ChanUnlock(st, io)
@@ -414,7 +414,6 @@ export Chan[T].Recv(&self, io: Io): Canceled|Closed!T {
         if m.head == m.cap {
             m.head = 0
         }
-        ChanMetaPut(st, m)
         k := Hand(s, 1)
         ChanUnlock(st, io)
         WakeCell(k)
@@ -430,7 +429,6 @@ export Chan[T].Recv(&self, io: Io): Canceled|Closed!T {
             m.head = 0
         }
         m.used -= 1
-        ChanMetaPut(st, m)
         x := RingTake(m.buf, at)
         ChanUnlock(st, io)
         if IsNative(io) && ChanCoopHit() {
@@ -446,7 +444,6 @@ export Chan[T].Recv(&self, io: Io): Canceled|Closed!T {
         state: raw.Atomic[u32].New(0), io: io, elem: raw.Null[T](), value: none)
     w := WaiterOf(mut cell)
     QPush(mut m.rq, w)
-    ChanMetaPut(st, m)
     ChanUnlock(st, io)
     state := ParkCell(st, w, io, true)
     ChanWaiter(next: _, prev: _, state: _, io: _, elem: _, value) := cell
@@ -494,13 +491,12 @@ ParkCell[T](st: *ChanState[T], w: *ChanWaiter[T], io: Io, recv: bool): u32 {
                 ChanUnlock(st, io)
                 return state2
             }
-            var m := ChanMetaGet(st)
+            m := ChanMetaMut(st)
             if recv {
                 QRemove(mut m.rq, w)
             } else {
                 QRemove(mut m.sq, w)
             }
-            ChanMetaPut(st, m)
             ChanUnlock(st, io)
             return ParkCanceled
         }
@@ -515,7 +511,7 @@ ParkCell[T](st: *ChanState[T], w: *ChanWaiter[T], io: Io, recv: bool): u32 {
 export Chan[T].Close(&self) {
     st := self.st
     ChanLockNoIo(st)
-    var m := ChanMetaGet(st)
+    m := ChanMetaMut(st)
     if m.closed {
         ChanUnlockNoIo(st)
         return
@@ -535,7 +531,6 @@ export Chan[T].Close(&self) {
         }
         Release(s, 2)
     }
-    ChanMetaPut(st, m)
     if ChanWatched(st) {
         SelFireAll(st) // closed: watching Selects may now Recv (Closed)
     }
@@ -733,7 +728,7 @@ export ChanPass[T](c: &Chan[T], p: *SelPark) {
     st := c.st
     io := SelParkIo(p)
     ChanLock(st, io)
-    m := ChanMetaGet(st)
+    m := ChanMetaRef(st)
     if (m.used > 0 || !raw.IsNull(m.sq.head) || m.closed) && ChanWatched(st) {
         SelFireOne(st)
     }
@@ -747,7 +742,7 @@ export ChanPass[T](c: &Chan[T], p: *SelPark) {
 export ChanReady[T](c: &Chan[T]): bool {
     st := c.st
     ChanLockNoIo(st)
-    m := ChanMetaGet(st)
+    m := ChanMetaRef(st)
     ready := m.used > 0 || !raw.IsNull(m.sq.head) || m.closed
     ChanUnlockNoIo(st)
     return ready
@@ -772,7 +767,7 @@ export ChanWatch[T](c: &Chan[T], p: *SelPark, i: int): bool {
     st := c.st
     io := SelParkIo(p)
     ChanLock(st, io)
-    m := ChanMetaGet(st)
+    m := ChanMetaRef(st)
     if m.used > 0 || !raw.IsNull(m.sq.head) || m.closed {
         ChanUnlock(st, io)
         return true

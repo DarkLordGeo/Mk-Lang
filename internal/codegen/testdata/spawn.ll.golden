@@ -9,15 +9,15 @@ target triple = "x86_64-unknown-linux-gnu"
 @mk.pos.mk.main.RunV.0 = private unnamed_addr constant { ptr, i64, i32, i32 } { ptr @mk.s.1, i64 9, i32 10, i32 8 }, align 8
 @mk.pos.mk.main.RunV.1 = private unnamed_addr constant { ptr, i64, i32, i32 } { ptr @mk.s.1, i64 9, i32 10, i32 30 }, align 8
 @mk.pos.mk.main.RunW.0 = private unnamed_addr constant { ptr, i64, i32, i32 } { ptr @mk.s.1, i64 9, i32 12, i32 8 }, align 8
-@mk.fr.mk.main.Work = private constant { ptr, ptr, i32 } { ptr @mk.main.Work, ptr null, i32 0 }, section "mk_funcs", align 8, !associated !41
-@mk.fr.mk.main.Run = private constant { ptr, ptr, i32 } { ptr @mk.main.Run, ptr null, i32 0 }, section "mk_funcs", align 8, !associated !42
-@mk.fr.mk.main.Fail = private constant { ptr, ptr, i32 } { ptr @mk.main.Fail, ptr null, i32 0 }, section "mk_funcs", align 8, !associated !43
-@mk.fr.mk.main.RunE = private constant { ptr, ptr, i32 } { ptr @mk.main.RunE, ptr null, i32 0 }, section "mk_funcs", align 8, !associated !44
-@mk.fr.mk.main.RunV = private constant { ptr, ptr, i32 } { ptr @mk.main.RunV, ptr null, i32 0 }, section "mk_funcs", align 8, !associated !45
-@mk.fr.mk.main.RunW = private constant { ptr, ptr, i32 } { ptr @mk.main.RunW, ptr null, i32 0 }, section "mk_funcs", align 8, !associated !46
-@mk.fr.mk.main.Work.go = private constant { ptr, ptr, i32 } { ptr @mk.main.Work.go, ptr null, i32 2 }, section "mk_funcs", align 8, !associated !47
-@mk.fr.mk.main.Fail.go.1 = private constant { ptr, ptr, i32 } { ptr @mk.main.Fail.go.1, ptr null, i32 2 }, section "mk_funcs", align 8, !associated !48
-@mk.fr.mk.go.fn.2 = private constant { ptr, ptr, i32 } { ptr @mk.go.fn.2, ptr null, i32 2 }, section "mk_funcs", align 8, !associated !49
+@mk.fr.mk.main.Work = private constant { ptr, ptr, i32 } { ptr @mk.main.Work, ptr null, i32 0 }, section "mk_funcs", align 8, !associated !42
+@mk.fr.mk.main.Run = private constant { ptr, ptr, i32 } { ptr @mk.main.Run, ptr null, i32 0 }, section "mk_funcs", align 8, !associated !43
+@mk.fr.mk.main.Fail = private constant { ptr, ptr, i32 } { ptr @mk.main.Fail, ptr null, i32 0 }, section "mk_funcs", align 8, !associated !44
+@mk.fr.mk.main.RunE = private constant { ptr, ptr, i32 } { ptr @mk.main.RunE, ptr null, i32 0 }, section "mk_funcs", align 8, !associated !45
+@mk.fr.mk.main.RunV = private constant { ptr, ptr, i32 } { ptr @mk.main.RunV, ptr null, i32 0 }, section "mk_funcs", align 8, !associated !46
+@mk.fr.mk.main.RunW = private constant { ptr, ptr, i32 } { ptr @mk.main.RunW, ptr null, i32 0 }, section "mk_funcs", align 8, !associated !47
+@mk.fr.mk.main.Work.go = private constant { ptr, ptr, i32 } { ptr @mk.main.Work.go, ptr null, i32 2 }, section "mk_funcs", align 8, !associated !48
+@mk.fr.mk.main.Fail.go.1 = private constant { ptr, ptr, i32 } { ptr @mk.main.Fail.go.1, ptr null, i32 2 }, section "mk_funcs", align 8, !associated !49
+@mk.fr.mk.go.fn.2 = private constant { ptr, ptr, i32 } { ptr @mk.go.fn.2, ptr null, i32 2 }, section "mk_funcs", align 8, !associated !50
 @llvm.compiler.used = appending global [9 x ptr] [ptr @mk.fr.mk.main.Work, ptr @mk.fr.mk.main.Run, ptr @mk.fr.mk.main.Fail, ptr @mk.fr.mk.main.RunE, ptr @mk.fr.mk.main.RunV, ptr @mk.fr.mk.main.RunW, ptr @mk.fr.mk.main.Work.go, ptr @mk.fr.mk.main.Fail.go.1, ptr @mk.fr.mk.go.fn.2], section "llvm.metadata"
 
 define hidden void @mk.main.Work(ptr %p0, i64 %p1, i64 noundef %p2) nounwind uwtable "probe-stack"="inline-asm" "stack-probe-size"="4096" !dbg !7 {
@@ -60,7 +60,7 @@ b1:
   %v7 = call noundef ptr @mk.std.task.SpawnAlloc(ptr noundef nonnull align 8 dereferenceable(128) %v1, i64 noundef 24, i64 noundef 8, ptr noundef nonnull align 8 dereferenceable(24) noalias readonly @mk.pos.mk.main.Run.1) nounwind, !dbg !13
   store ptr %v7, ptr %v6, align 8, !dbg !13
   %v8 = load ptr, ptr %v6, align 8, !noundef !5, !dbg !13
-  call void @llvm.memcpy.p0.p0.i64(ptr %v8, ptr %v0, i64 16, i1 false), !dbg !13
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v8, ptr align 8 %v0, i64 16, i1 false), !dbg !13
   %v9 = getelementptr inbounds i8, ptr %v8, i64 16, !dbg !13
   store i64 7, ptr %v9, align 8, !dbg !13
   call void @mk.std.task.Spawn(ptr noundef nonnull align 8 dereferenceable(128) %v1, ptr noundef @mk.main.Work.go, ptr noundef %v8) nounwind, !dbg !13
@@ -84,7 +84,7 @@ b0:
   store i32 758105338, ptr %v2, align 8, !dbg !20
   %v4 = getelementptr inbounds i8, ptr %v2, i64 8, !dbg !20
   store i64 %v3, ptr %v4, align 8, !dbg !20
-  call void @llvm.memcpy.p0.p0.i64(ptr %v0, ptr %v2, i64 16, i1 false), !dbg !20
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v0, ptr align 8 %v2, i64 16, i1 false), !dbg !20
   %v5 = load i32, ptr %v0, align 8, !dbg !20
   %v6 = getelementptr inbounds i8, ptr %v0, i64 8, !dbg !20
   %v7 = load i64, ptr %v6, align 8, !dbg !20
@@ -186,13 +186,13 @@ b0:
 
 b1:
   store ptr %v2, ptr %v3, align 8, !dbg !38
-  %v14 = load ptr, ptr %v3, align 8, !nonnull !5, !noundef !5, !align !39, !dbg !38
+  %v14 = load ptr, ptr %v3, align 8, !nonnull !5, !noundef !5, !align !39, !dereferenceable !40, !dbg !38
   call void @mk.std.task.Cancel(ptr noundef nonnull align 8 dereferenceable(128) %v14) nounwind, !dbg !38
   br label %b2, !dbg !38
 
 b2:
-  call void @mk.std.task.Join(ptr noundef nonnull align 8 dereferenceable(128) %v2, i1 noundef zeroext true) nounwind, !dbg !40
-  ret void, !dbg !40
+  call void @mk.std.task.Join(ptr noundef nonnull align 8 dereferenceable(128) %v2, i1 noundef zeroext true) nounwind, !dbg !41
+  ret void, !dbg !41
 }
 
 declare void @PrintNum(i64 noundef) nounwind
@@ -253,7 +253,7 @@ x2:
   ret i1 %v11, !dbg !26
 
 x3:
-  call void @llvm.memcpy.p0.p0.i64(ptr %p2, ptr %v1, i64 16, i1 false), !dbg !26
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %p2, ptr align 8 %v1, i64 16, i1 false), !dbg !26
   %v13 = zext i1 true to i8, !dbg !26
   store i8 %v13, ptr %v12, align 1, !dbg !26
   %v14 = load i8, ptr %v12, align 1, !range !16, !noundef !5, !dbg !26
@@ -322,13 +322,14 @@ declare hidden void @mk.std.task.Cancel(ptr noundef nonnull align 8 dereferencea
 !37 = !DILocation(line: 12, column: 8, scope: !35)
 !38 = !DILocation(line: 12, column: 30, scope: !35)
 !39 = !{i64 8}
-!40 = !DILocation(line: 12, column: 40, scope: !35)
-!41 = !{ptr @mk.main.Work}
-!42 = !{ptr @mk.main.Run}
-!43 = !{ptr @mk.main.Fail}
-!44 = !{ptr @mk.main.RunE}
-!45 = !{ptr @mk.main.RunV}
-!46 = !{ptr @mk.main.RunW}
-!47 = !{ptr @mk.main.Work.go}
-!48 = !{ptr @mk.main.Fail.go.1}
-!49 = !{ptr @mk.go.fn.2}
+!40 = !{i64 128}
+!41 = !DILocation(line: 12, column: 40, scope: !35)
+!42 = !{ptr @mk.main.Work}
+!43 = !{ptr @mk.main.Run}
+!44 = !{ptr @mk.main.Fail}
+!45 = !{ptr @mk.main.RunE}
+!46 = !{ptr @mk.main.RunV}
+!47 = !{ptr @mk.main.RunW}
+!48 = !{ptr @mk.main.Work.go}
+!49 = !{ptr @mk.main.Fail.go.1}
+!50 = !{ptr @mk.go.fn.2}

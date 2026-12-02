@@ -124,14 +124,14 @@ export struct HeapState {
 struct Mag {
     n: u32
     cap: u32
-    items: [16]*u8
+    items: [64]*u8
 }
 
 const MagCarriers: int = 256
 const MagClasses: int = 32
 
-const MagCaps: [32]u8 = [16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 12, 10, 9, 8,
-    6, 5, 4, 4, 3, 2, 2, 2]
+const MagCaps: [32]u8 = [64, 64, 64, 64, 64, 64, 64, 64, 48, 48, 48, 48, 32, 32, 32, 32, 24, 24, 24, 24, 16, 14, 12, 10,
+    8, 6, 4, 4, 3, 2, 2, 2]
 
 /// MagInit maps the per-carrier magazines of every possible carrier (256
 /// entries by 32 classes, committed zero; pages are touched only by the
@@ -154,9 +154,9 @@ export MagInit(): bool {
     return true
 }
 
-// CurrentCarrier returns the calling thread's carrier index in 0..255, or -1
-// for a foreign thread, scheduler code, or before MagInit.
-CurrentCarrier(hs: *HeapState): int {
+// CurrentCarrierOn returns the calling thread's carrier index in 0..255, or -1
+// for a foreign thread, scheduler code, or before MagInit, reusing st.
+CurrentCarrierOn(st: *RtState, hs: *HeapState): int {
     unsafe "the RtState page and the running task's slot header" {
         if raw.IsNull((*hs).mags) {
             return -1
@@ -169,29 +169,23 @@ CurrentCarrier(hs: *HeapState): int {
             return int((*h).carrier)
         }
         sp := StackPointer()
-        st := R()
         // Edge: StartOn's SetSysStack stored carrier 0's entry on Main's
         // thread, in program order, before Main ran on that stack, so
         // Main reads it; any other thread's stack pointer lies outside
         // it whether it reads the entry, 0 or half of it (hi is stored
         // first, and a hi of 0 matches no stack pointer).
-        lo := Trunc[uint]((*st).sys_lo[0].Load())
-        if lo == 0 || sp < lo || sp >= Trunc[uint]((*st).sys_hi[0].Load()) {
+        lo := Trunc[uint]((*st).sys_lo[0].LoadOrd(0))
+        if lo == 0 || sp < lo || sp >= Trunc[uint]((*st).sys_hi[0].LoadOrd(0)) {
             return -1
         }
         return 0
     }
 }
 
-// MagAt returns carrier cid's magazine of class ci, initializing cap lazily.
-MagAt(hs: *HeapState, cid: int, ci: int): *Mag {
-    unsafe "hs.mags has 256 * 32 entries, cid is in 0..255, ci is in 0..31" {
-        m := raw.Offset((*hs).mags, cid * MagClasses + ci)
-        if (*m).cap == 0 {
-            (*m).cap = u32(MagCaps[ci])
-        }
-        return m
-    }
+// CurrentCarrier returns the calling thread's carrier index in 0..255, or -1
+// for a foreign thread, scheduler code, or before MagInit.
+CurrentCarrier(hs: *HeapState): int {
+    return CurrentCarrierOn(R(), hs)
 }
 
 // SegOf returns the 4 MiB-aligned SegHeader containing page metadata m.
@@ -234,19 +228,19 @@ PushDelayedHead(head: *raw.Atomic[uint], m: *PageMeta) {
     }
 }
 
-// FreeRemote pushes a small block p onto its page's lock-free xthread_free
-// CAS freelist without acquiring HeapState.lock, and schedules the page once
-// per drain cycle onto hs.delayed.
-FreeRemote(hs: *HeapState, m: *PageMeta, p: *u8) {
-    unsafe "p is a live small block of page m" {
+// FreeRemoteChain pushes a pre-linked LIFO chain (head -> ... -> tail) of
+// small blocks belonging to page m onto m.xthread_free with one CAS, and
+// schedules the page once per drain cycle onto hs.delayed.
+FreeRemoteChain(hs: *HeapState, m: *PageMeta, head: *u8, tail: *u8) {
+    unsafe "head..tail is a non-empty chain of live small blocks of page m" {
         // Edge: relaxed Load reads head+tag for CAS; retry observes returned value.
         var old := (*m).xthread_free.LoadOrd(0)
         for {
             tag := old & DelayMask
-            raw.Write(raw.PtrCast[u8, *u8](p), raw.FromAddr[u8](old & ~DelayMask))
+            raw.Write(raw.PtrCast[u8, *u8](tail), raw.FromAddr[u8](old & ~DelayMask))
             new_tag := if tag == DelayUse { DelayFreeing } else { tag }
-            // Edge: acq_rel CAS publishes *p link written above to the drainer.
-            (ok, value: seen) := (*m).xthread_free.CasOrd(old, raw.Addr(p) | new_tag, 3, 0, true)
+            // Edge: acq_rel CAS publishes all chain links written above to the drainer.
+            (ok, value: seen) := (*m).xthread_free.CasOrd(old, raw.Addr(head) | new_tag, 3, 0, true)
             if ok {
                 if tag == DelayUse {
                     PushDelayedHead(raw.Of(&(*hs).delayed), m)
@@ -266,6 +260,13 @@ FreeRemote(hs: *HeapState, m: *PageMeta, p: *u8) {
             old = seen
         }
     }
+}
+
+// FreeRemote pushes a small block p onto its page's lock-free xthread_free
+// CAS freelist without acquiring HeapState.lock, and schedules the page once
+// per drain cycle onto hs.delayed.
+FreeRemote(hs: *HeapState, m: *PageMeta, p: *u8) {
+    FreeRemoteChain(hs, m, p, p)
 }
 
 // DrainPageXThread atomically steals all blocks on m.xthread_free into m.free.
@@ -348,6 +349,42 @@ PagePop(m: *PageMeta): *u8 {
             return p
         }
         return raw.Null[u8]()
+    }
+}
+
+// PagePopMany pops up to max_n blocks from m into dst[0..got-1] in allocation
+// order, draining xthread_free once up front. Caller holds hs.lock.
+PagePopMany(m: *PageMeta, dst: **u8, max_n: int): int {
+    unsafe "hs.lock is held; dst has room for max_n pointers" {
+        // Edge: relaxed load skips CAS drain when no remote blocks are pending.
+        if ((*m).xthread_free.LoadOrd(0) & ~DelayMask) != 0 {
+            DrainPageXThread(m, false)
+        }
+        var got := 0
+        var fl := (*m).free
+        for got < max_n && !raw.IsNull(fl) {
+            raw.Write(raw.Offset(dst, got), fl)
+            fl = raw.Read(raw.PtrCast[u8, *u8](fl))
+            got = got +% 1
+        }
+        (*m).free = fl
+        avail := int((*m).capacity) -% int((*m).bump)
+        if got < max_n && avail > 0 {
+            need := max_n -% got
+            take := if need < avail { need } else { avail }
+            blk := int((*m).block)
+            var ptr := raw.Offset(PageAddr(SegOf(m), int((*m).index)), int((*m).bump) *% blk)
+            for _ in 0..take {
+                raw.Write(raw.Offset(dst, got), ptr)
+                ptr = raw.Offset(ptr, blk)
+                got = got +% 1
+            }
+            (*m).bump = (*m).bump +% Trunc[u16](take)
+        }
+        if got > 0 {
+            (*m).used = (*m).used +% Trunc[u16](got)
+        }
+        return got
     }
 }
 
@@ -446,11 +483,31 @@ export AbandonCarrier(cid: int) {
             mg := raw.Offset((*hs).mags, base + ci)
             n := int((*mg).n)
             (*mg).n = 0
+            if n == 0 {
+                continue
+            }
+            items := raw.Of(&(*mg).items[0])
+            var cur_m := raw.Null[PageMeta]()
+            var run_head := raw.Null[u8]()
+            var run_tail := raw.Null[u8]()
             for j in 0..n {
-                q := (*mg).items[j]
+                q := raw.Read(raw.Offset(items, j))
                 qh := HeaderOf(q, 16)
-                qm := raw.Of(&(*qh).pages[Trunc[int]((raw.Addr(q) - (*qh).base) >> 16)])
-                FreeRemote(hs, qm, q)
+                qm := raw.Of(&(*qh).pages[Trunc[int]((raw.Addr(q) & Trunc[uint](SegBytes - 1)) >> 16)])
+                if raw.Same(qm, cur_m) {
+                    raw.Write(raw.PtrCast[u8, *u8](q), run_head)
+                    run_head = q
+                } else {
+                    if !raw.IsNull(cur_m) {
+                        FreeRemoteChain(hs, cur_m, run_head, run_tail)
+                    }
+                    cur_m = qm
+                    run_head = q
+                    run_tail = q
+                }
+            }
+            if !raw.IsNull(cur_m) {
+                FreeRemoteChain(hs, cur_m, run_head, run_tail)
             }
         }
     }
@@ -460,56 +517,143 @@ export AbandonCarrier(cid: int) {
 // cache under one lock. Keeps SmallAlloc's address order on fresh pages.
 MagAlloc(hs: *HeapState, m: *Mag, ci: int): *u8 {
     unsafe "m is this carrier's magazine" {
-        if (*m).n > 0 {
-            (*m).n -= 1
-            return (*m).items[int((*m).n)]
+        if (*m).cap == 0 {
+            caps := &MagCaps
+            (*m).cap = u32(caps[ci])
+        }
+        n0 := (*m).n
+        if n0 > 0 {
+            n1 := n0 -% 1
+            (*m).n = n1
+            return raw.Read(raw.Offset(raw.Of(&(*m).items[0]), int(n1)))
         }
         cid := CurrentCarrier(hs)
-        claim := if cid >= 0 { Trunc[u32](cid + 1) } else { 0 }
+        claim := if cid >= 0 { Trunc[u32](cid +% 1) } else { 0 }
+        half := int((*m).cap / 2)
+        dst := raw.Of(&(*m).items[0])
+        classes := &Classes
+        cls := classes[ci]
+        var p := raw.Null[u8]()
+        var filled := 0
         Lock(&(*hs).lock)
-        p := SmallAllocClaim(hs, ci, claim)
-        if !raw.IsNull(p) {
-            for (*m).n < (*m).cap / 2 {
-                q := SmallAllocClaim(hs, ci, claim)
-                if raw.IsNull(q) {
-                    break
+        // Edge: quick relaxed check sweeps remotely freed pages before scanning hs.lists.
+        if (*hs).delayed.LoadOrd(0) != 0 {
+            DrainGlobalDelayed(hs)
+        }
+        var pg := (*hs).lists[ci]
+        for !raw.IsNull(pg) {
+            if raw.IsNull(p) {
+                p = PagePop(pg)
+                if raw.IsNull(p) {
+                    nxt := (*pg).next
+                    ListRemove(hs, ci, pg)
+                    pg = nxt
+                    continue
                 }
-                (*m).items[int((*m).n)] = q
-                (*m).n += 1
+                // Edge: relaxed Load assigns owner hint on first carrier claim.
+                if claim != 0 && (*pg).owner.LoadOrd(0) == 0 {
+                    // Edge: release Store publishes carrier owner hint for future HeapFree.
+                    (*pg).owner.StoreOrd(claim, 2)
+                }
+            }
+            if filled < half {
+                got := PagePopMany(pg, raw.Offset(dst, filled), half -% filled)
+                if got > 0 {
+                    if claim != 0 && (*pg).owner.LoadOrd(0) == 0 {
+                        (*pg).owner.StoreOrd(claim, 2)
+                    }
+                    filled = filled +% got
+                }
+            }
+            if filled >= half {
+                break
+            }
+            nxt := (*pg).next
+            ListRemove(hs, ci, pg)
+            pg = nxt
+        }
+        for raw.IsNull(p) || filled < half {
+            (s, i: idx) := FindRun(hs, 1)
+            if raw.IsNull(s) || !TakePages(s, idx, 1) {
+                break
+            }
+            npg := raw.Of(&(*s).pages[idx])
+            (*npg).class = Trunc[u16](ci +% 1)
+            (*npg).block = Trunc[u16](cls)
+            (*npg).capacity = Trunc[u16](PageBytes / cls)
+            (*npg).bump = 0
+            (*npg).used = 0
+            (*npg).free = raw.Null[u8]()
+            (*npg).xnext = raw.Null[PageMeta]()
+            // Edge: initializes owner hint and DelayUse before first block escapes.
+            (*npg).owner.StoreOrd(claim, 2)
+            (*npg).xthread_free.StoreOrd(DelayUse, 2)
+            ListPush(hs, ci, npg)
+            if raw.IsNull(p) {
+                p = PagePop(npg)
+            }
+            if filled < half {
+                filled = filled +% PagePopMany(npg, raw.Offset(dst, filled), half -% filled)
             }
         }
         Unlock(&(*hs).lock)
+        (*m).n = Trunc[u32](filled)
         var i := 0
-        var j := int((*m).n) - 1
+        var j := filled -% 1
         for i < j {
-            t := (*m).items[i]
-            (*m).items[i] = (*m).items[j]
-            (*m).items[j] = t
-            i += 1
-            j -= 1
+            t := raw.Read(raw.Offset(dst, i))
+            raw.Write(raw.Offset(dst, i), raw.Read(raw.Offset(dst, j)))
+            raw.Write(raw.Offset(dst, j), t)
+            i = i +% 1
+            j = j -% 1
         }
         return p
     }
 }
 
 // MagFree pushes p on m, or spills the newer half of a full m plus p onto each
-// page's lock-free xthread_free CAS freelist without acquiring HeapState.lock.
+// page's lock-free xthread_free CAS freelist without acquiring HeapState.lock,
+// coalescing consecutive same-page blocks into one CAS chain.
 MagFree(hs: *HeapState, m: *Mag, p: *u8) {
     unsafe "m is this carrier's magazine; p is a small block" {
-        if (*m).n < (*m).cap {
-            (*m).items[int((*m).n)] = p
-            (*m).n += 1
+        if (*m).cap == 0 {
+            ph := HeaderOf(p, 16)
+            pm := raw.Of(&(*ph).pages[Trunc[int]((raw.Addr(p) & Trunc[uint](SegBytes - 1)) >> 16)])
+            caps := &MagCaps
+            (*m).cap = u32(caps[int((*pm).class) -% 1])
+        }
+        n0 := (*m).n
+        if n0 < (*m).cap {
+            raw.Write(raw.Offset(raw.Of(&(*m).items[0]), int(n0)), p)
+            (*m).n = n0 +% 1
             return
         }
         h := (*m).cap / 2
-        e := (*m).n
+        e := n0
         (*m).n = h
-        count := int(e) - int(h) + 1
+        count := int(e) -% int(h) +% 1
+        items := raw.Of(&(*m).items[0])
+        var cur_m := raw.Null[PageMeta]()
+        var run_head := raw.Null[u8]()
+        var run_tail := raw.Null[u8]()
         for step in 0..count {
-            q := if step == count - 1 { p } else { (*m).items[int(h) + step] }
+            q := if step == count -% 1 { p } else { raw.Read(raw.Offset(items, int(h) +% step)) }
             qh := HeaderOf(q, 16)
-            qm := raw.Of(&(*qh).pages[Trunc[int]((raw.Addr(q) - (*qh).base) >> 16)])
-            FreeRemote(hs, qm, q)
+            qm := raw.Of(&(*qh).pages[Trunc[int]((raw.Addr(q) & Trunc[uint](SegBytes - 1)) >> 16)])
+            if raw.Same(qm, cur_m) {
+                raw.Write(raw.PtrCast[u8, *u8](q), run_head)
+                run_head = q
+            } else {
+                if !raw.IsNull(cur_m) {
+                    FreeRemoteChain(hs, cur_m, run_head, run_tail)
+                }
+                cur_m = qm
+                run_head = q
+                run_tail = q
+            }
+        }
+        if !raw.IsNull(cur_m) {
+            FreeRemoteChain(hs, cur_m, run_head, run_tail)
         }
     }
 }
@@ -535,11 +679,14 @@ Real(p: *u8): bool {
 // checks it against ClassIndex and the scan for every n.
 SmallClassOf(n: int): int {
     if n <= 128 {
-        return (n + 15) / 16 - 1
+        if n <= 16 {
+            return 0
+        }
+        return (n -% 1) >> 4
     }
-    v := Trunc[u64](n - 1)
-    b := 63 - raw.Clz64(v)
-    return 8 + 4 * (b - 7) + Trunc[int]((v >> Trunc[u64](b - 2)) & 3)
+    v := Trunc[u64](n -% 1)
+    b := 63 -% raw.Clz64(v)
+    return 8 +% ((b -% 7) << 2) +% Trunc[int]((v >> Trunc[u64](b -% 2)) & 3)
 }
 
 // ClassIndex is the smallest class holding n whose size is a multiple of
@@ -564,7 +711,8 @@ ClassIndex(n: int, align: int): int {
     if align >= 1 && align <= 16 && align & (align - 1) == 0 {
         return i
     }
-    for i < 31 && Classes[i] % align != 0 {
+    classes := &Classes
+    for i < 31 && classes[i] % align != 0 {
         i += 1
     }
     return i
@@ -883,9 +1031,11 @@ SmallAllocClaim(hs: *HeapState, ci: int, claim: u32): *u8 {
             return raw.Null[u8]()
         }
         pg = raw.Of(&(*s).pages[i])
+        classes := &Classes
+        cls := classes[ci]
         (*pg).class = Trunc[u16](ci + 1)
-        (*pg).block = Trunc[u16](Classes[ci])
-        (*pg).capacity = Trunc[u16](PageBytes / Classes[ci])
+        (*pg).block = Trunc[u16](cls)
+        (*pg).capacity = Trunc[u16](PageBytes / cls)
         (*pg).bump = 0
         (*pg).used = 0
         (*pg).free = raw.Null[u8]()
@@ -1076,7 +1226,7 @@ export HeapAlloc(var size: int, align: int): *u8 {
         }
         size = 1
     }
-    _ = EnsureState()
+    st := EnsureState()
     if align > 4096 || size > LargeMax {
         return HugeAlloc(size, align)
     }
@@ -1084,8 +1234,8 @@ export HeapAlloc(var size: int, align: int): *u8 {
     if align > n {
         n = align
     }
-    hs := HS()
     unsafe "the cache, under its lock; m is this carrier's magazine" {
+        hs := raw.Of(&(*st).hs)
         if n > SmallMax {
             Lock(&(*hs).lock)
             p := LargeAlloc(hs, n)
@@ -1095,12 +1245,14 @@ export HeapAlloc(var size: int, align: int): *u8 {
         // The fast path: ClassIndex is SmallClassOf's computation with no loop at
         // a power-of-two align of 16 or less, then the magazine's pop inline.
         ci := ClassIndex(n, align)
-        cid := CurrentCarrier(hs)
+        cid := CurrentCarrierOn(st, hs)
         if cid >= 0 {
-            m := MagAt(hs, cid, ci)
-            if (*m).n > 0 {
-                (*m).n -= 1
-                return (*m).items[int((*m).n)]
+            m := raw.Offset((*hs).mags, (cid << 5) +% ci)
+            n0 := (*m).n
+            if n0 > 0 {
+                n1 := n0 -% 1
+                (*m).n = n1
+                return raw.Read(raw.Offset(raw.Of(&(*m).items[0]), int(n1)))
             }
             return MagAlloc(hs, m, ci)
         }
@@ -1130,7 +1282,7 @@ export HeapResize(p: *u8, old: int, new: int, align: int): bool {
         if (*h).kind == KindHuge {
             return new <= (*h).cap || HugeGrow(h, p, new)
         }
-        i := Trunc[int]((raw.Addr(p) - (*h).base) >> 16)
+        i := Trunc[int]((raw.Addr(p) & Trunc[uint](SegBytes - 1)) >> 16)
         m := raw.Of(&(*h).pages[i])
         return if (*m).class == SpanHead { new <= int((*m).span) * PageBytes } else { new <= int((*m).block) }
     }
@@ -1157,7 +1309,7 @@ export HeapUsable(p: *u8, align: int): int {
         if (*h).kind == KindHuge {
             return (*h).cap
         }
-        i := Trunc[int]((raw.Addr(p) - (*h).base) >> 16)
+        i := Trunc[int]((raw.Addr(p) & Trunc[uint](SegBytes - 1)) >> 16)
         m := raw.Of(&(*h).pages[i])
         return if (*m).class == SpanHead { int((*m).span) * PageBytes } else { int((*m).block) }
     }
@@ -1181,8 +1333,9 @@ export HeapFree(p: *u8, size: int, align: int) {
             _ = (*HS()).spare.Add(extra)
             return
         }
-        hs := HS()
-        i := Trunc[int]((raw.Addr(p) - (*h).base) >> 16)
+        st := R()
+        hs := raw.Of(&(*st).hs)
+        i := Trunc[int]((raw.Addr(p) & Trunc[uint](SegBytes - 1)) >> 16)
         m := raw.Of(&(*h).pages[i])
         // p is live and owned by the caller, so its page keeps its class
         // (a page is reassigned only once none of its blocks is in use),
@@ -1194,16 +1347,17 @@ export HeapFree(p: *u8, size: int, align: int) {
             Unlock(&(*hs).lock)
             return
         }
-        cid := CurrentCarrier(hs)
+        cid := CurrentCarrierOn(st, hs)
         if cid >= 0 {
             // Edge: relaxed load checks owner hint; zero or matching carrier enters Mag.
             ow := (*m).owner.LoadOrd(0)
-            if ow == Trunc[u32](cid + 1) || ow == 0 {
-                mg := MagAt(hs, cid, int((*m).class) - 1)
-                // The push inline; MagFree only to give half back.
-                if (*mg).n < (*mg).cap {
-                    (*mg).items[int((*mg).n)] = p
-                    (*mg).n += 1
+            if ow == Trunc[u32](cid +% 1) || ow == 0 {
+                mg := raw.Offset((*hs).mags, (cid << 5) +% (int((*m).class) -% 1))
+                // The push inline; MagFree initializes cap on first use or spills half back.
+                n0 := (*mg).n
+                if n0 < (*mg).cap {
+                    raw.Write(raw.Offset(raw.Of(&(*mg).items[0]), int(n0)), p)
+                    (*mg).n = n0 +% 1
                     return
                 }
                 MagFree(hs, mg, p)

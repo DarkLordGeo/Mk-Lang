@@ -277,39 +277,7 @@ KeyEq[K: Eq](a: &K, b: &K): bool {
 // Generic over the key type only, so it is instantiated, and can be
 // inlined, in the caller's pack (FoldU64K).
 StrEq[K](a: str, b: str): bool {
-    n := a.Len()
-    if n != b.Len() {
-        return false
-    }
-    if n >= 8 {
-        if n > 16 && raw.Same(raw.StrData(a), raw.StrData(b)) {
-            return true
-        }
-        var i := 0
-        for n -% i > 8 {
-            if LoadU64(a, i) != LoadU64(b, i) {
-                return false
-            }
-            i = i +% 8
-        }
-        return LoadU64(a, n -% 8) == LoadU64(b, n -% 8)
-    }
-    x := a.AsBytes()
-    y := b.AsBytes()
-    if n >= 4 {
-        j := n -% 4
-        xl := u32(x[0]) | (u32(x[1]) << 8) | (u32(x[2]) << 16) | (u32(x[3]) << 24)
-        yl := u32(y[0]) | (u32(y[1]) << 8) | (u32(y[2]) << 16) | (u32(y[3]) << 24)
-        xh := u32(x[j]) | (u32(x[j +% 1]) << 8) | (u32(x[j +% 2]) << 16) | (u32(x[j +% 3]) << 24)
-        yh := u32(y[j]) | (u32(y[j +% 1]) << 8) | (u32(y[j +% 2]) << 16) | (u32(y[j +% 3]) << 24)
-        return xl == yl && xh == yh
-    }
-    if n == 0 {
-        return true
-    }
-    m := n >> 1
-    e := n -% 1
-    return x[0] == y[0] && x[m] == y[m] && x[e] == y[e]
+    return StrEqFast[K](a, b)
 }
 
 // TableFind is the slot of the key equal to k, whose hash is hash, or -1.
@@ -402,11 +370,11 @@ FirstFree[K, V](t: &Table[K, V], hash: u64): int {
 
 FirstFreeSimd[K, V](t: &Table[K, V], hash: u64): int {
     mask := t.cap -% 1
-    vdel := simd.Vec[u8, 16].Splat(CtrlDeleted)
+    vzero := simd.Vec[i8, 16].Zero()
     var pos := H1(hash) & mask
     var stride := 0
     for {
-        m := (GroupAt16(t.ctrl, pos) >= vdel).Bits()
+        m := (GroupAt16(t.ctrl, pos).Reinterpret[i8, 16]() < vzero).Bits()
         if m != 0 {
             return (pos +% raw.Ctz64(m)) & mask
         }
@@ -472,7 +440,7 @@ TableLookupSimd[K: Hash + Eq, V](t: &Table[K, V], hash: u64, k: &K): (at: int, f
     mask := t.cap -% 1
     vh2 := simd.Vec[u8, 16].Splat(H2(hash))
     vemp := simd.Vec[u8, 16].Splat(CtrlEmpty)
-    vdel := simd.Vec[u8, 16].Splat(CtrlDeleted)
+    vzero := simd.Vec[i8, 16].Zero()
     var pos := H1(hash) & mask
     var stride := 0
     var free := -1
@@ -487,7 +455,7 @@ TableLookupSimd[K: Hash + Eq, V](t: &Table[K, V], hash: u64, k: &K): (at: int, f
             m = m & (m -% 1)
         }
         if free < 0 {
-            f := (g >= vdel).Bits()
+            f := (g.Reinterpret[i8, 16]() < vzero).Bits()
             if f != 0 {
                 free = (pos +% raw.Ctz64(f)) & mask
             }

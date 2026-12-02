@@ -306,8 +306,10 @@ var ermsInline = map[string][2]string{
 // themselves, and keeps them in llvm.used.
 func (s *support) memFunctions() {
 	m := s.m
-	ptr, i64, i32, i8 := m.Ptr(), m.I(64), m.I(32), m.I(8)
+	ptr, i64, i32, i16, i8 := m.Ptr(), m.I(64), m.I(32), m.I(16), m.I(8)
 	attrs := s.fnAttrs().Str("no-builtins", "")
+	useVec := !s.cfg.GeneralRegsOnly && (s.t.Arch == types.ArchX64 || s.t.Arch == types.ArchArm64)
+	v16 := m.Vector(16, i8)
 	c8 := m.ConstInt(i64, 8)
 	c1 := m.ConstInt(i64, 1)
 	zero := m.ConstInt(i64, 0)
@@ -367,22 +369,35 @@ func (s *support) memFunctions() {
 		w1.Store(b2, w1.GEPBytes(d, h, false), 1)
 		w1.Store(c, at(w1, d, n, 1, true), 1)
 		w1.Br(done)
-		moveWords(upTo32, d, src, n, i64, []off{{0, false}, {8, false}, {16, true}, {8, true}})
-		upTo32.Br(done)
-		moveWords(upTo64, d, src, n, i64, []off{{0, false}, {8, false}, {16, false}, {24, false}, {32, true}, {24, true}, {16, true}, {8, true}})
-		upTo64.Br(done)
+		if useVec {
+			moveWords(upTo32, d, src, n, v16, []off{{0, false}, {16, true}})
+			upTo32.Br(done)
+			moveWords(upTo64, d, src, n, v16, []off{{0, false}, {16, false}, {32, true}, {16, true}})
+			upTo64.Br(done)
+		} else {
+			moveWords(upTo32, d, src, n, i64, []off{{0, false}, {8, false}, {16, true}, {8, true}})
+			upTo32.Br(done)
+			moveWords(upTo64, d, src, n, i64, []off{{0, false}, {8, false}, {16, false}, {24, false}, {32, true}, {24, true}, {16, true}, {8, true}})
+			upTo64.Br(done)
+		}
 	}
-	// copyForward copies n > 64 bytes from s to d forward in 32-byte
-	// blocks, then the last 32 bytes, loaded before the loop, as one
-	// overlapping block: one loop exit per call, not a word loop and a byte
-	// loop of varying trip counts. Right for d <= s overlapping too:
-	// each block is loaded before it is stored, a store never reaches a
-	// later block's source, and the tail is read before any store.
+	// copyForward copies n > 64 bytes from s to d forward in 64-byte vector
+	// blocks (32-byte i64 blocks under general-regs-only), then the last
+	// block, loaded before the loop, as one overlapping block. Right for
+	// d <= s overlapping too: each block is loaded before it is stored, a
+	// store never reaches a later block's source, and the tail is read before
+	// any store.
 	copyForward := func(f *llvm.Function, from *llvm.Block, d, src, n llvm.Value, pfx string, done *llvm.Block) {
-		tail := []off{{32, true}, {24, true}, {16, true}, {8, true}}
-		tv := make([]llvm.Value, len(tail))
-		for i, o := range tail {
-			tv[i] = from.Load(i64, at(from, src, n, o.k, o.fromEnd), 1)
+		elemT, step, lanes := i64, int64(32), 4
+		if useVec {
+			elemT, step = v16, 64
+		}
+		eb := step / int64(lanes)
+		tail := make([]off, lanes)
+		tv := make([]llvm.Value, lanes)
+		for k := range lanes {
+			tail[k] = off{step - int64(k)*eb, true}
+			tv[k] = from.Load(elemT, at(from, src, n, tail[k].k, true), 1)
 		}
 		i := newCounter(from, m, zero)
 		w := f.NewBlock(pfx + "w")
@@ -391,34 +406,34 @@ func (s *support) memFunctions() {
 		from.Br(w)
 		iv := i.get(w)
 		left := w.Bin(llvm.Sub, n, iv, 0)
-		w.CondBr(w.ICmp(llvm.IUGT, left, m.ConstInt(i64, 32)), wb, t)
+		w.CondBr(w.ICmp(llvm.IUGT, left, m.ConstInt(i64, uint64(step))), wb, t)
 		iv = i.get(wb)
 		ps, pd := wb.GEPBytes(src, iv, false), wb.GEPBytes(d, iv, false)
 		var vs [4]llvm.Value
 		for k := range vs {
-			vs[k] = wb.Load(i64, at(wb, ps, n, int64(8*k), false), 1)
+			vs[k] = wb.Load(elemT, at(wb, ps, n, int64(k)*eb, false), 1)
 		}
 		for k := range vs {
-			wb.Store(vs[k], at(wb, pd, n, int64(8*k), false), 1)
+			wb.Store(vs[k], at(wb, pd, n, int64(k)*eb, false), 1)
 		}
-		i.set(wb, wb.Bin(llvm.Add, iv, m.ConstInt(i64, 32), 0))
+		i.set(wb, wb.Bin(llvm.Add, iv, m.ConstInt(i64, uint64(step)), 0))
 		wb.Br(w)
 		for k, o := range tail {
-			t.Store(tv[k], at(t, d, n, o.k, o.fromEnd), 1)
+			t.Store(tv[k], at(t, d, n, o.k, true), 1)
 		}
 		t.Br(done)
 	}
 
-	// copyBackward is copyForward's mirror for memmove's d > s overlap:
-	// 32-byte blocks from the end, then the first 32 bytes,
-	// loaded before the loop, as one overlapping block. A block is loaded
-	// before it is stored, a store lands above every block still to be
-	// read (d > s, blocks are 32 bytes apart), and the head is read before
-	// any store.
+	// copyBackward is copyForward's mirror for memmove's d > s overlap.
 	copyBackward := func(f *llvm.Function, from *llvm.Block, d, src, n llvm.Value, pfx string, done *llvm.Block) {
+		elemT, step, lanes := i64, int64(32), 4
+		if useVec {
+			elemT, step = v16, 64
+		}
+		eb := step / int64(lanes)
 		var hv [4]llvm.Value
 		for k := range hv {
-			hv[k] = from.Load(i64, at(from, src, n, int64(8*k), false), 1)
+			hv[k] = from.Load(elemT, at(from, src, n, int64(k)*eb, false), 1)
 		}
 		j := newCounter(from, m, n)
 		w := f.NewBlock(pfx + "w")
@@ -426,20 +441,20 @@ func (s *support) memFunctions() {
 		t := f.NewBlock(pfx + "t")
 		from.Br(w)
 		jv := j.get(w)
-		w.CondBr(w.ICmp(llvm.IUGT, jv, m.ConstInt(i64, 32)), wb, t)
-		jv = wb.Bin(llvm.Sub, j.get(wb), m.ConstInt(i64, 32), 0)
+		w.CondBr(w.ICmp(llvm.IUGT, jv, m.ConstInt(i64, uint64(step))), wb, t)
+		jv = wb.Bin(llvm.Sub, j.get(wb), m.ConstInt(i64, uint64(step)), 0)
 		ps, pd := wb.GEPBytes(src, jv, false), wb.GEPBytes(d, jv, false)
 		var vs [4]llvm.Value
 		for k := range vs {
-			vs[k] = wb.Load(i64, at(wb, ps, n, int64(8*k), false), 1)
+			vs[k] = wb.Load(elemT, at(wb, ps, n, int64(k)*eb, false), 1)
 		}
 		for k := range vs {
-			wb.Store(vs[k], at(wb, pd, n, int64(8*k), false), 1)
+			wb.Store(vs[k], at(wb, pd, n, int64(k)*eb, false), 1)
 		}
 		j.set(wb, jv)
 		wb.Br(w)
 		for k := range hv {
-			t.Store(hv[k], at(t, d, n, int64(8*k), false), 1)
+			t.Store(hv[k], at(t, d, n, int64(k)*eb, false), 1)
 		}
 		t.Br(done)
 	}
@@ -493,6 +508,18 @@ func (s *support) memFunctions() {
 	// stores each word where it was read, unchanged.
 	{
 		group := func(b *llvm.Block, from int64, fromEnd bool) {
+			if useVec {
+				g := make([]off, 0, 4)
+				for k := int64(0); k < 64; k += 16 {
+					if fromEnd {
+						g = append(g, off{from - k, true})
+					} else {
+						g = append(g, off{from + k, false})
+					}
+				}
+				moveWords(b, f.Param(0), f.Param(1), f.Param(2), v16, g)
+				return
+			}
 			g := make([]off, 0, 8)
 			for k := int64(0); k < 64; k += 8 {
 				if fromEnd {
@@ -545,82 +572,234 @@ func (s *support) memFunctions() {
 	ret.Ret(&d0)
 	memmove := f
 
-	// memset(d, c, n): c splatted to an i64, or rep stosb from ermsMin
-	// bytes on System V x86_64.
+	// memset(d, c, n): overlapping size classes up to 64 bytes, rep stosb from
+	// ermsMin bytes on System V x86_64, then a 64-byte <16 x i8> vector loop
+	// (32-byte i64 loop under general-regs-only) with an overlapping tail.
 	f = s.define(symMemset, ptr, []llvm.Type{ptr, i32, i64}, attrs)
 	e = f.NewBlock("entry")
 	ret = f.NewBlock("ret")
 	{
+		d, n := f.Param(0), f.Param(2)
 		cb := e.Cast(llvm.Trunc, f.Param(1), i8)
 		cw := e.Bin(llvm.Mul, e.Cast(llvm.ZExt, cb, i64), m.ConstInt(i64, 0x0101010101010101), 0)
-		i := newCounter(e, m, zero)
+		var cv llvm.Value
+		if useVec {
+			v0 := e.InsertElement(m.Poison(v16), cb, m.ConstInt(i32, 0))
+			cv = e.ShuffleVector(v0, m.Poison(v16), make([]int, 16))
+		}
+		le16, gt16 := f.NewBlock("le16"), f.NewBlock("gt16")
+		le32, gt32 := f.NewBlock("le32"), f.NewBlock("gt32")
+		le64, gt64 := f.NewBlock("le64"), f.NewBlock("gt64")
+		e.CondBr(e.ICmp(llvm.IULE, n, m.ConstInt(i64, 16)), le16, gt16)
+		// 0..16 bytes.
+		w8, lt8, w4, lt4, w1 := f.NewBlock("w8"), f.NewBlock("lt8"), f.NewBlock("w4"), f.NewBlock("lt4"), f.NewBlock("w1")
+		le16.CondBr(le16.ICmp(llvm.IUGE, n, c8), w8, lt8)
+		w8.Store(cw, d, 1)
+		w8.Store(cw, at(w8, d, n, 8, true), 1)
+		w8.Br(ret)
+		lt8.CondBr(lt8.ICmp(llvm.IUGE, n, m.ConstInt(i64, 4)), w4, lt4)
+		cw32 := w4.Cast(llvm.Trunc, cw, i32)
+		w4.Store(cw32, d, 1)
+		w4.Store(cw32, at(w4, d, n, 4, true), 1)
+		w4.Br(ret)
+		lt4.CondBr(lt4.ICmp(llvm.IEQ, n, zero), ret, w1)
+		h := w1.Bin(llvm.LShr, n, c1, 0)
+		w1.Store(cb, d, 1)
+		w1.Store(cb, w1.GEPBytes(d, h, false), 1)
+		w1.Store(cb, at(w1, d, n, 1, true), 1)
+		w1.Br(ret)
+		// 17..64 bytes.
+		gt16.CondBr(gt16.ICmp(llvm.IULE, n, m.ConstInt(i64, 32)), le32, gt32)
+		gt32.CondBr(gt32.ICmp(llvm.IULE, n, m.ConstInt(i64, 64)), le64, gt64)
+		if useVec {
+			le32.Store(cv, d, 1)
+			le32.Store(cv, at(le32, d, n, 16, true), 1)
+			le32.Br(ret)
+			le64.Store(cv, d, 1)
+			le64.Store(cv, at(le64, d, n, 16, false), 1)
+			le64.Store(cv, at(le64, d, n, 32, true), 1)
+			le64.Store(cv, at(le64, d, n, 16, true), 1)
+			le64.Br(ret)
+		} else {
+			for _, o := range []off{{0, false}, {8, false}, {16, true}, {8, true}} {
+				le32.Store(cw, at(le32, d, n, o.k, o.fromEnd), 1)
+			}
+			le32.Br(ret)
+			for _, o := range []off{{0, false}, {8, false}, {16, false}, {24, false}, {32, true}, {24, true}, {16, true}, {8, true}} {
+				le64.Store(cw, at(le64, d, n, o.k, o.fromEnd), 1)
+			}
+			le64.Br(ret)
+		}
+		// > 64 bytes.
+		elemV, step := cw, int64(32)
+		if useVec {
+			elemV, step = cv, 64
+		}
+		eb := step / 4
+		big := ermsFrom(f, gt64, n, symRepStosb, []llvm.Type{ptr, i32, i64})
+		i := newCounter(big, m, zero)
 		w := f.NewBlock("w")
 		wb := f.NewBlock("wb")
 		t := f.NewBlock("t")
-		tb := f.NewBlock("tb")
-		ermsFrom(f, e, f.Param(2), symRepStosb, []llvm.Type{ptr, i32, i64}).Br(w)
+		big.Br(w)
 		iv := i.get(w)
-		w.CondBr(w.ICmp(llvm.IUGE, w.Bin(llvm.Sub, f.Param(2), iv, 0), c8), wb, t)
+		w.CondBr(w.ICmp(llvm.IUGT, w.Bin(llvm.Sub, n, iv, 0), m.ConstInt(i64, uint64(step))), wb, t)
 		iv = i.get(wb)
-		wb.Store(cw, wb.GEPBytes(f.Param(0), iv, false), 1)
-		i.set(wb, wb.Bin(llvm.Add, iv, c8, 0))
+		pd := wb.GEPBytes(d, iv, false)
+		for k := range 4 {
+			wb.Store(elemV, at(wb, pd, n, int64(k)*eb, false), 1)
+		}
+		i.set(wb, wb.Bin(llvm.Add, iv, m.ConstInt(i64, uint64(step)), 0))
 		wb.Br(w)
-		iv = i.get(t)
-		t.CondBr(t.ICmp(llvm.IULT, iv, f.Param(2)), tb, ret)
-		iv = i.get(tb)
-		tb.Store(cb, tb.GEPBytes(f.Param(0), iv, false), 1)
-		i.set(tb, tb.Bin(llvm.Add, iv, c1, 0))
-		tb.Br(t)
+		for k := range 4 {
+			t.Store(elemV, at(t, d, n, step-int64(k)*eb, true), 1)
+		}
+		t.Br(ret)
 	}
 	d0 = f.Param(0)
 	ret.Ret(&d0)
 	memset := f
 
-	// compareWords emits the word loop of memcmp and bcmp: while 8 bytes
-	// are left it compares a word of each, branching to differ (with both
-	// words) at the first unequal pair; then the tail bytes from the same
-	// counter. byteDiffer gets the two zero-extended bytes. Unaligned i64
-	// loads are what glibc and musl do on x86_64 and AArch64.
-	compareWords := func(f *llvm.Function, e *llvm.Block, pfx string,
+	// compareWords emits memcmp (eqOnly=false) or bcmp (eqOnly=true): byte-0
+	// early exit for unrelated strings, overlapping 2/4/8-byte comparisons up
+	// to 16 bytes, then a 32-byte <16 x i8> vector loop (8-byte i64 loop under
+	// general-regs-only) with an overlapping tail.
+	compareWords := func(f *llvm.Function, e *llvm.Block, pfx string, eqOnly bool,
 		wordDiffer func(b *llvm.Block, a, c llvm.Value), byteDiffer func(b *llvm.Block, a, c llvm.Value)) {
-		i := newCounter(e, m, zero)
-		w := f.NewBlock(pfx + "w")
-		wb := f.NewBlock(pfx + "wb")
-		wn := f.NewBlock(pfx + "wn")
-		wd := f.NewBlock(pfx + "wd")
-		t := f.NewBlock(pfx + "t")
-		tb := f.NewBlock(pfx + "tb")
-		tn := f.NewBlock(pfx + "tn")
-		td := f.NewBlock(pfx + "td")
+		pa, pb, n := f.Param(0), f.Param(1), f.Param(2)
 		same := f.NewBlock(pfx + "same")
-		// The first byte first: most calls on unrelated strings end there,
-		// and the branch on n >= 8 that follows depends on the data, so on
-		// random lengths it is mispredicted often (sortstr, 1 to 16 bytes:
-		// 1.157 times the byte loop's time without this test, measured with
-		// tools/bench).
 		b0 := f.NewBlock(pfx + "b0")
 		d0 := f.NewBlock(pfx + "d0")
-		e.CondBr(e.ICmp(llvm.IEQ, f.Param(2), zero), same, b0)
-		a0 := b0.Cast(llvm.ZExt, b0.Load(i8, f.Param(0), 1), i32)
-		c0 := b0.Cast(llvm.ZExt, b0.Load(i8, f.Param(1), 1), i32)
-		b0.CondBr(b0.ICmp(llvm.INE, a0, c0), d0, w)
+		e.CondBr(e.ICmp(llvm.IEQ, n, zero), same, b0)
+		a0 := b0.Cast(llvm.ZExt, b0.Load(i8, pa, 1), i32)
+		c0 := b0.Cast(llvm.ZExt, b0.Load(i8, pb, 1), i32)
+		le16, gt16 := f.NewBlock(pfx+"le16"), f.NewBlock(pfx+"gt16")
+		b0.CondBr(b0.ICmp(llvm.INE, a0, c0), d0, le16)
 		byteDiffer(d0, a0, c0)
-		w.CondBr(w.ICmp(llvm.IUGE, w.Bin(llvm.Sub, f.Param(2), i.get(w), 0), c8), wb, t)
-		iv := i.get(wb)
-		aw := wb.Load(i64, wb.GEPBytes(f.Param(0), iv, false), 1)
-		bw := wb.Load(i64, wb.GEPBytes(f.Param(1), iv, false), 1)
-		wb.CondBr(wb.ICmp(llvm.INE, aw, bw), wd, wn)
-		wordDiffer(wd, aw, bw)
-		i.set(wn, wn.Bin(llvm.Add, i.get(wn), c8, 0))
-		wn.Br(w)
-		t.CondBr(t.ICmp(llvm.IULT, i.get(t), f.Param(2)), tb, same)
-		iv = i.get(tb)
-		av := tb.Cast(llvm.ZExt, tb.Load(i8, tb.GEPBytes(f.Param(0), iv, false), 1), i32)
-		bv := tb.Cast(llvm.ZExt, tb.Load(i8, tb.GEPBytes(f.Param(1), iv, false), 1), i32)
-		tb.CondBr(tb.ICmp(llvm.INE, av, bv), td, tn)
-		byteDiffer(td, av, bv)
-		i.set(tn, tn.Bin(llvm.Add, i.get(tn), c1, 0))
-		tn.Br(t)
+
+		// Small branch: check <= 16 vs > 16.
+		sm := f.NewBlock(pfx + "sm")
+		le16.CondBr(le16.ICmp(llvm.IULE, n, m.ConstInt(i64, 16)), sm, gt16)
+		w8, lt8 := f.NewBlock(pfx+"w8"), f.NewBlock(pfx+"lt8")
+		w8n, w8d, w8t, w8td := f.NewBlock(pfx+"w8n"), f.NewBlock(pfx+"w8d"), f.NewBlock(pfx+"w8t"), f.NewBlock(pfx+"w8td")
+		sm.CondBr(sm.ICmp(llvm.IUGE, n, c8), w8, lt8)
+		aw0 := w8.Load(i64, pa, 1)
+		bw0 := w8.Load(i64, pb, 1)
+		w8.CondBr(w8.ICmp(llvm.INE, aw0, bw0), w8d, w8n)
+		wordDiffer(w8d, aw0, bw0)
+		aw1 := w8n.Load(i64, at(w8n, pa, n, 8, true), 1)
+		bw1 := w8n.Load(i64, at(w8n, pb, n, 8, true), 1)
+		w8n.CondBr(w8n.ICmp(llvm.INE, aw1, bw1), w8td, w8t)
+		wordDiffer(w8td, aw1, bw1)
+		w8t.Br(same)
+
+		w4, lt4 := f.NewBlock(pfx+"w4"), f.NewBlock(pfx+"lt4")
+		w4n, w4d, w4td := f.NewBlock(pfx+"w4n"), f.NewBlock(pfx+"w4d"), f.NewBlock(pfx+"w4td")
+		lt8.CondBr(lt8.ICmp(llvm.IUGE, n, m.ConstInt(i64, 4)), w4, lt4)
+		a32_0 := w4.Cast(llvm.ZExt, w4.Load(i32, pa, 1), i64)
+		b32_0 := w4.Cast(llvm.ZExt, w4.Load(i32, pb, 1), i64)
+		w4.CondBr(w4.ICmp(llvm.INE, a32_0, b32_0), w4d, w4n)
+		wordDiffer(w4d, a32_0, b32_0)
+		a32_1 := w4n.Cast(llvm.ZExt, w4n.Load(i32, at(w4n, pa, n, 4, true), 1), i64)
+		b32_1 := w4n.Cast(llvm.ZExt, w4n.Load(i32, at(w4n, pb, n, 4, true), 1), i64)
+		w4n.CondBr(w4n.ICmp(llvm.INE, a32_1, b32_1), w4td, same)
+		wordDiffer(w4td, a32_1, b32_1)
+
+		// 1..3 bytes (byte 0 already matched).
+		w2, w2d, w2n, w2td := f.NewBlock(pfx+"w2"), f.NewBlock(pfx+"w2d"), f.NewBlock(pfx+"w2n"), f.NewBlock(pfx+"w2td")
+		lt4.CondBr(lt4.ICmp(llvm.IEQ, n, c1), same, w2)
+		a1 := w2.Cast(llvm.ZExt, w2.Load(i8, at(w2, pa, n, 1, false), 1), i32)
+		b1 := w2.Cast(llvm.ZExt, w2.Load(i8, at(w2, pb, n, 1, false), 1), i32)
+		w2.CondBr(w2.ICmp(llvm.INE, a1, b1), w2d, w2n)
+		byteDiffer(w2d, a1, b1)
+		a2 := w2n.Cast(llvm.ZExt, w2n.Load(i8, at(w2n, pa, n, 1, true), 1), i32)
+		b2 := w2n.Cast(llvm.ZExt, w2n.Load(i8, at(w2n, pb, n, 1, true), 1), i32)
+		w2n.CondBr(w2n.ICmp(llvm.INE, a2, b2), w2td, same)
+		byteDiffer(w2td, a2, b2)
+
+		// > 16 bytes.
+		if useVec {
+			vecDiff := func(b *llvm.Block, baseA, baseB, mask16 llvm.Value) {
+				if eqOnly {
+					r := m.ConstInt(i32, 1)
+					b.Ret(&r)
+					return
+				}
+				tz := b.Cast(llvm.ZExt, b.CallFunc(m.IntrinsicFn("cttz", i16), []llvm.Value{mask16, m.ConstInt(m.I(1), 1)}), i64)
+				ab := b.Cast(llvm.ZExt, b.Load(i8, b.GEPBytes(baseA, tz, false), 1), i32)
+				bb := b.Cast(llvm.ZExt, b.Load(i8, b.GEPBytes(baseB, tz, false), 1), i32)
+				diff := b.Bin(llvm.Sub, ab, bb, 0)
+				b.Ret(&diff)
+			}
+			i := newCounter(gt16, m, zero)
+			vl := f.NewBlock(pfx + "vl")
+			vb := f.NewBlock(pfx + "vb")
+			vd := f.NewBlock(pfx + "vd")
+			vn := f.NewBlock(pfx + "vn")
+			vr := f.NewBlock(pfx + "vr")
+			vr1 := f.NewBlock(pfx + "vr1")
+			vr1d := f.NewBlock(pfx + "vr1d")
+			vt := f.NewBlock(pfx + "vt")
+			vtd := f.NewBlock(pfx + "vtd")
+			gt16.Br(vl)
+			iv := i.get(vl)
+			vl.CondBr(vl.ICmp(llvm.IUGE, vl.Bin(llvm.Sub, n, iv, 0), m.ConstInt(i64, 32)), vb, vr)
+			iv = i.get(vb)
+			qa, qb := vb.GEPBytes(pa, iv, false), vb.GEPBytes(pb, iv, false)
+			va0, vb0 := vb.Load(v16, qa, 1), vb.Load(v16, qb, 1)
+			va1, vb1 := vb.Load(v16, at(vb, qa, n, 16, false), 1), vb.Load(v16, at(vb, qb, n, 16, false), 1)
+			df0 := vb.ICmp(llvm.INE, va0, vb0)
+			df1 := vb.ICmp(llvm.INE, va1, vb1)
+			anyM := vb.Cast(llvm.BitCast, vb.Bin(llvm.Or, df0, df1, 0), i16)
+			vb.CondBr(vb.ICmp(llvm.INE, anyM, m.ConstInt(i16, 0)), vd, vn)
+			if eqOnly {
+				r := m.ConstInt(i32, 1)
+				vd.Ret(&r)
+			} else {
+				m0 := vd.Cast(llvm.BitCast, df0, i16)
+				vd0, vd1 := f.NewBlock(pfx+"vd0"), f.NewBlock(pfx+"vd1")
+				vd.CondBr(vd.ICmp(llvm.INE, m0, m.ConstInt(i16, 0)), vd0, vd1)
+				vecDiff(vd0, qa, qb, m0)
+				m1 := vd1.Cast(llvm.BitCast, df1, i16)
+				vecDiff(vd1, at(vd1, qa, n, 16, false), at(vd1, qb, n, 16, false), m1)
+			}
+			i.set(vn, vn.Bin(llvm.Add, iv, m.ConstInt(i64, 32), 0))
+			vn.Br(vl)
+
+			// 0..31 bytes left: if > 16 check 16 at i, then overlapping 16 at n-16.
+			iv = i.get(vr)
+			vr.CondBr(vr.ICmp(llvm.IUGT, vr.Bin(llvm.Sub, n, iv, 0), m.ConstInt(i64, 16)), vr1, vt)
+			qa1, qb1 := vr1.GEPBytes(pa, iv, false), vr1.GEPBytes(pb, iv, false)
+			mr1 := vr1.Cast(llvm.BitCast, vr1.ICmp(llvm.INE, vr1.Load(v16, qa1, 1), vr1.Load(v16, qb1, 1)), i16)
+			vr1.CondBr(vr1.ICmp(llvm.INE, mr1, m.ConstInt(i16, 0)), vr1d, vt)
+			vecDiff(vr1d, qa1, qb1, mr1)
+
+			qat, qbt := at(vt, pa, n, 16, true), at(vt, pb, n, 16, true)
+			mt := vt.Cast(llvm.BitCast, vt.ICmp(llvm.INE, vt.Load(v16, qat, 1), vt.Load(v16, qbt, 1)), i16)
+			vt.CondBr(vt.ICmp(llvm.INE, mt, m.ConstInt(i16, 0)), vtd, same)
+			vecDiff(vtd, qat, qbt, mt)
+		} else {
+			i := newCounter(gt16, m, zero)
+			w := f.NewBlock(pfx + "w")
+			wb := f.NewBlock(pfx + "wb")
+			wn := f.NewBlock(pfx + "wn")
+			wd := f.NewBlock(pfx + "wd")
+			t := f.NewBlock(pfx + "t")
+			td := f.NewBlock(pfx + "td")
+			gt16.Br(w)
+			w.CondBr(w.ICmp(llvm.IUGT, w.Bin(llvm.Sub, n, i.get(w), 0), c8), wb, t)
+			iv := i.get(wb)
+			aw := wb.Load(i64, wb.GEPBytes(pa, iv, false), 1)
+			bw := wb.Load(i64, wb.GEPBytes(pb, iv, false), 1)
+			wb.CondBr(wb.ICmp(llvm.INE, aw, bw), wd, wn)
+			wordDiffer(wd, aw, bw)
+			i.set(wn, wn.Bin(llvm.Add, iv, c8, 0))
+			wn.Br(w)
+			awt := t.Load(i64, at(t, pa, n, 8, true), 1)
+			bwt := t.Load(i64, at(t, pb, n, 8, true), 1)
+			t.CondBr(t.ICmp(llvm.INE, awt, bwt), td, same)
+			wordDiffer(td, awt, bwt)
+		}
 		z := m.ConstInt(i32, 0)
 		same.Ret(&z)
 	}
@@ -631,7 +810,7 @@ func (s *support) memFunctions() {
 	f = s.define(symMemcmp, i32, []llvm.Type{ptr, ptr, i64}, attrs)
 	e = f.NewBlock("entry")
 	memcmp := f
-	compareWords(f, e, "", func(b *llvm.Block, aw, bw llvm.Value) {
+	compareWords(f, e, "", false, func(b *llvm.Block, aw, bw llvm.Value) {
 		x := b.Bin(llvm.Xor, aw, bw, 0)
 		tz := b.CallFunc(m.IntrinsicFn("cttz", i64), []llvm.Value{x, m.ConstInt(m.I(1), 1)})
 		sh := b.Bin(llvm.And, tz, m.ConstInt(i64, ^uint64(7)), 0)
@@ -645,14 +824,14 @@ func (s *support) memFunctions() {
 	})
 
 	// bcmp(a, b, n): 0 when equal, else 1 (LLVM emits bcmp for an
-	// equality-only memcmp on Linux): the word loop with no byte search.
+	// equality-only memcmp on Linux): the word/vector loop with no byte search.
 	f = s.define(symBcmp, i32, []llvm.Type{ptr, ptr, i64}, attrs)
 	e = f.NewBlock("entry")
 	one := func(b *llvm.Block, _, _ llvm.Value) {
 		r := m.ConstInt(i32, 1)
 		b.Ret(&r)
 	}
-	compareWords(f, e, "", one, one)
+	compareWords(f, e, "", true, one, one)
 
 	m.Used(m.FuncRef(memcpy), m.FuncRef(memmove), m.FuncRef(memset), m.FuncRef(memcmp), m.FuncRef(f))
 }

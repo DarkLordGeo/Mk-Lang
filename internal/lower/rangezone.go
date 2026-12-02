@@ -900,3 +900,41 @@ func (p *rangePass) zCallLen(st []ival, z []int64, t *mir.Terminator) []int64 {
 	p.zLen(z, v)
 	return ze
 }
+
+// zNarrowIntervals intersects each tracked integer's interval in st with its
+// unary bounds in the closed zone z (0 - v <= z[v] => v >= -z[v],
+// v - 0 <= z[v*m] => v <= z[v*m]). Every finite entry in z is a sound upper
+// bound on v_i - v_j in mathematical integers.
+func (p *rangePass) zNarrowIntervals(st []ival, z []int64) {
+	zs := p.zs
+	if zs == nil || z == nil {
+		return
+	}
+	m := zs.m
+	for k, v := range zs.zv {
+		if v <= 0 {
+			continue
+		}
+		lo := z[int(v)]
+		hi := z[int(v)*m]
+		if lo == zInf && hi == zInf {
+			continue
+		}
+		in := p.info[k]
+		cur := in.load(st[k])
+		zb := cur
+		if lo != zInf {
+			if zLo := wInt(-lo); zLo.cmp(zb.lo) > 0 {
+				zb.lo = zLo
+			}
+		}
+		if hi != zInf {
+			if zHi := wInt(hi); zHi.cmp(zb.hi) < 0 {
+				zb.hi = zHi
+			}
+		}
+		if zb.lo.cmp(zb.hi) <= 0 {
+			st[k] = in.store(zb)
+		}
+	}
+}

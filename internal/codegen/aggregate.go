@@ -31,7 +31,9 @@ func (fg *fnGen) aggregate(p mir.Place, dt types.TypeID, rv *mir.Rvalue) {
 	alias := false
 	for i, o := range ops {
 		vals[i] = fg.operand(o)
-		alias = alias || fg.mayAlias(p, o) || (o.Kind != mir.OpConst && o.Kind != mir.OpImm && o.Place.Local == p.Local)
+		if vals[i].kind == rAgg {
+			alias = alias || fg.mayAlias(p, o) || (o.Kind != mir.OpConst && o.Kind != mir.OpImm && o.Place.Local == p.Local)
+		}
 	}
 	dr := g.reprOf(dt)
 	if dr.kind == rZero {
@@ -88,7 +90,7 @@ func (fg *fnGen) aggregate(p mir.Place, dt types.TypeID, rv *mir.Rvalue) {
 		v := l.Variants[rv.Variant]
 		if l.Tag.Niche {
 			if len(v.Fields) == 0 {
-				fg.memset(d, 0, l.Shape.Size)
+				fg.cur.Store(m.Null(), at(l.Tag.Offset).v, alignAt(d.align, l.Tag.Offset), fg.aliasMD(d)...)
 			} else {
 				putFields(v.Fields, vals)
 			}
@@ -112,7 +114,7 @@ func (fg *fnGen) aggregate(p mir.Place, dt types.TypeID, rv *mir.Rvalue) {
 	case mir.AggNone:
 		l := g.layout(dt)
 		if l.Tag.Niche {
-			fg.memset(d, 0, l.Shape.Size)
+			fg.cur.Store(m.Null(), at(l.Tag.Offset).v, alignAt(d.align, l.Tag.Offset), fg.aliasMD(d)...)
 		} else {
 			tag(0)
 		}

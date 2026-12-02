@@ -173,11 +173,11 @@ func (fg *fnGen) intrinsicCall(item types.ItemID, t *mir.Terminator, args []valu
 	pointee := func(v value) types.TypeID { return g.tt.Get(v.t).Elem }
 	sliceWord := func(v value, off uint64) llvm.Value {
 		a := fg.addrOf(v)
-		md := fg.aliasHeaderMD(a)
 		if off == 0 {
-			return fg.cur.Load(ptr, a.v, alignAt(a.align, 0), append([]llvm.Attach{m.Metadata().NonNull(), m.Metadata().NoUndef()}, md...)...)
+			md := append(g.slicePtrAttach(v.t), fg.aliasHeaderMD(a)...)
+			return fg.cur.Load(ptr, a.v, alignAt(a.align, 0), md...)
 		}
-		return fg.cur.Load(i64, fg.gep(a.v, off), alignAt(a.align, off), append([]llvm.Attach{m.Metadata().NoUndef()}, md...)...)
+		return fg.loadLen(addr{v: fg.gep(a.v, off), align: alignAt(a.align, off), scope: a.scope}, v.t)
 	}
 	call := func(name string, retT llvm.Type, params []llvm.Type, vals []llvm.Value) llvm.Value {
 		// DeclareAs: a Mk extern may declare the same C name.
@@ -302,7 +302,11 @@ func (fg *fnGen) intrinsicCall(item types.ItemID, t *mir.Terminator, args []valu
 		fg.cur.CallFunc(m.IntrinsicFn("memset", ptr, i64), []llvm.Value{args[0].v, args[1].v, args[2].v, m.ConstInt(m.I(1), 0)})
 		fg.cur.Br(fg.blocks[t.Target])
 	case "std.raw.Compare":
-		c := call(symMemcmp, m.I(32), []llvm.Type{ptr, ptr, i64}, []llvm.Value{args[0].v, args[1].v, args[2].v})
+		ro := llvm.Attrs{}.Flag("captures(none)").Flag("readonly")
+		f := m.DeclareAs(symMemcmp, llvm.FuncSig{Linkage: llvm.External, Ret: m.I(32), Params: []llvm.Type{ptr, ptr, i64},
+			ParamAttrs: []llvm.Attrs{ro, ro, {}},
+			FnAttrs:    llvm.Attrs{}.Flag("nounwind").Flag("willreturn").Flag("memory(argmem: read)")})
+		c := fg.cur.CallFunc(f, []llvm.Value{args[0].v, args[1].v, args[2].v})
 		ret(fg.cur.Cast(llvm.SExt, c, i64))
 	case "std.raw.Slice", "std.raw.SliceMut", "std.raw.Str":
 		retAgg(args[0].v, args[1].v)
@@ -319,7 +323,7 @@ func (fg *fnGen) intrinsicCall(item types.ItemID, t *mir.Terminator, args []valu
 			ret(m.ConstInt(i64, g.constLen(ty.Len)))
 			return
 		}
-		ret(fg.cur.Load(i64, fg.cur.GEPBytes(args[0].v, m.ConstInt(i64, 8), true), 8, m.Metadata().NoUndef()))
+		ret(fg.cur.Load(i64, fg.cur.GEPBytes(args[0].v, m.ConstInt(i64, 8), true), 8, g.lenAttach(self)...))
 	case "std.raw.Forget":
 		fg.cur.Br(fg.blocks[t.Target])
 	case "std.rt.FramePointers":

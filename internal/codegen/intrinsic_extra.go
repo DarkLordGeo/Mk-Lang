@@ -361,10 +361,11 @@ func (fg *fnGen) sliceAsBytes(t *mir.Terminator, args []value) {
 	g, m := fg.g, fg.g.m
 	ptr, i64 := m.Ptr(), m.I(64)
 	a := fg.addrOf(args[0])
-	p := fg.cur.Load(ptr, a.v, alignAt(a.align, 0), m.Metadata().NonNull(), m.Metadata().NoUndef())
-	n := fg.cur.Load(i64, fg.gep(a.v, 8), alignAt(a.align, 8), m.Metadata().NoUndef())
-	elemSize, _ := g.sizeAlign(g.tt.Get(args[0].t).Elem)
-	bytes := fg.cur.Bin(llvm.Mul, n, m.ConstInt(i64, elemSize), 0)
+	st := args[0].t
+	p := fg.cur.Load(ptr, a.v, alignAt(a.align, 0), append(g.slicePtrAttach(st), fg.aliasHeaderMD(a)...)...)
+	n := fg.loadLen(addr{v: fg.gep(a.v, 8), align: alignAt(a.align, 8), scope: a.scope}, st)
+	elemSize, _ := g.sizeAlign(g.tt.Get(st).Elem)
+	bytes := fg.cur.Bin(llvm.Mul, n, m.ConstInt(i64, elemSize), llvm.NUW|llvm.NSW)
 	d, _ := fg.placeAddr(t.Dest)
 	fg.cur.Store(p, d.v, alignAt(d.align, 0))
 	fg.cur.Store(bytes, fg.gep(d.v, 8), alignAt(d.align, 8))

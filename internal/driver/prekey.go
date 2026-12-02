@@ -491,7 +491,46 @@ func (pw *packWorld) namedFact(t types.TypeID) source.Hash {
 	x.Hash(hs.Type(t))
 	x.Hash(hs.Layout(&l))
 	x.Hash(pw.DeclHash(it))
-	x.String(fmt.Sprintf("%+v", w.sem5.chk.Facts(t)))
+	f := w.sem5.chk.Facts(t)
+	x.Uvarint(uint64(f.Kind))
+	var bits uint64
+	if f.Carrier {
+		bits |= 1 << 0
+	}
+	if f.View {
+		bits |= 1 << 1
+	}
+	if f.MutView {
+		bits |= 1 << 2
+	}
+	if f.PlainView {
+		bits |= 1 << 3
+	}
+	if f.Allocator {
+		bits |= 1 << 4
+	}
+	if f.Interior {
+		bits |= 1 << 5
+	}
+	if f.LoanInterior {
+		bits |= 1 << 6
+	}
+	if f.SliceImpl {
+		bits |= 1 << 7
+	}
+	if f.Send {
+		bits |= 1 << 8
+	}
+	if f.Share {
+		bits |= 1 << 9
+	}
+	if f.Freeze {
+		bits |= 1 << 10
+	}
+	if f.IsFn {
+		bits |= 1 << 11
+	}
+	x.Uvarint(bits)
 	h = x.Sum()
 	pw.mu.Lock()
 	pw.shallow[t] = h

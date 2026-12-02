@@ -8,6 +8,7 @@
 // The raw byte operations are mem_slots.mk's.
 
 import std.raw
+import std.simd
 
 /// A growable text buffer in an arena, always valid UTF-8: build a str
 /// piece by piece with Push, PushChar or a Writer, then take it with Str
@@ -32,6 +33,15 @@ export Text.Push(mut self, s: str): OutOfMemory!void {
 
 /// Appends c's UTF-8 encoding. OutOfMemory as Push. Amortized O(1).
 export Text.PushChar(mut self, c: char): OutOfMemory!void {
+    v := u32(c)
+    if v < 0x80 {
+        if self.used == self.cap {
+            try self.GrowFor(1)
+        }
+        ByteViewMut(self.ptr, self.cap)[self.used] = Trunc[u8](v)
+        self.used = self.used +% 1
+        return
+    }
     var buf: [4]u8 = [0; 4]
     n := EncodeChar(c, mut buf)
     try self.PushBytes(buf[0..n])
@@ -67,6 +77,7 @@ Text.Replacing(mut self, s: str, old: str, new: str): OutOfMemory!void {
     m := old.Len()
     nb := new.AsBytes()
     if m == 0 {
+        try self.Room(n + nb.Len())
         try self.PushBytes(nb)
         var i := 0
         for i < n {
@@ -77,13 +88,46 @@ Text.Replacing(mut self, s: str, old: str, new: str): OutOfMemory!void {
         }
         return
     }
-    if nb.Len() <= m {
-        try self.Room(n)
+    try self.Room(n)
+    if m == 1 {
+        oc := old.Byte(0)
+        if nb.Len() == 1 {
+            dst := ByteViewMut(ByteAt(self.ptr, self.used), n)
+            simd.ReplaceByte(dst, b, oc, nb[0])
+            self.used = self.used +% n
+            return
+        }
+        var at := 0
+        for at < n {
+            p := IndexByteIn(b, oc, at) else {
+                break
+            }
+            try self.PushBytes(b[at..p])
+            try self.PushBytes(nb)
+            at = p + 1
+        }
+        try self.PushBytes(b[at..n])
+        return
     }
+    if m > n {
+        try self.PushBytes(b)
+        return
+    }
+    op := old.AsBytes()
+    pr := if n - m + 1 >= PairRankMin { FindPair(op) } else { Pair(lo: 0, hi: m - 1) }
     var at := 0
     for at <= n - m {
-        p := FindFrom(s, old, at) else {
+        r := PairFindWith(b, op, pr, at)
+        var p := r
+        if r == -1 {
             break
+        }
+        if r < -1 {
+            if tw := TwoWay(b, op, -2 - r) {
+                p = tw
+            } else {
+                break
+            }
         }
         try self.PushBytes(b[at..p])
         try self.PushBytes(nb)

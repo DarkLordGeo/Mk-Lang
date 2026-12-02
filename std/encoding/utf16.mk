@@ -61,10 +61,11 @@ Utf16Run(b: []u8, stop: int, last: bool, be: bool, out: mut []u8, write: bool, s
                     three := (w >= x800).Bits()
                     lo := Trunc[int]((two & 0xF) | ((three & 0xF) << 4))
                     hi := Trunc[int]((two >> 4) | (three & 0xF0))
+                    plen := &PackLen
                     Pack(Utf8Words(w.WidenLo[u32, 4]()), lo).CopyTo(out, o)
-                    o += int(PackLen[lo])
+                    o += int(plen[lo])
                     Pack(Utf8Words(w.WidenHi[u32, 4]()), hi).CopyTo(out, o)
-                    o += int(PackLen[hi])
+                    o += int(plen[hi])
                     i += 16
                     continue
                 }

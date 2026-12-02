@@ -17,6 +17,7 @@ import (
 )
 
 func TestLowerInternal(t *testing.T) {
+	t.Parallel()
 	w := loadSuite(t)
 	pairChanged := 0
 	ret3Changed := 0
@@ -53,10 +54,7 @@ func TestLowerInternal(t *testing.T) {
 				}
 				sv := sysvClassify(newView(w.tt, w.layout, types.X86_64Linux), types_[i])
 				ok := slots[i].Kind == Indirect && slots[i].Size > 8 && slots[i].Size <= 16 && islots[i].Kind == Direct &&
-					len(islots[i].Parts) == 2 && !sv.memory && sv.needSSE == 0 && reflect.DeepEqual(islots[i], sv.slot)
-				for _, p := range islots[i].Parts {
-					ok = ok && p.Class == types.RegInt
-				}
+					len(islots[i].Parts) == 2 && !sv.memory && reflect.DeepEqual(islots[i], sv.slot)
 				if !ok {
 					t.Errorf("Win64 %s slot %d: internal %+v, C %+v, System V %+v", r.name, i, islots[i], slots[i], sv.slot)
 				}
@@ -73,6 +71,7 @@ func TestLowerInternal(t *testing.T) {
 }
 
 func TestLowerInternalRet3(t *testing.T) {
+	t.Parallel()
 	w := newWorld()
 	err := w.parse(`
 error Er1
@@ -152,6 +151,7 @@ fn no_big32() Big32
 }
 
 func TestLowerTail(t *testing.T) {
+	t.Parallel()
 	w := loadSuite(t)
 	winPairs := 0
 	for _, target := range types.Targets() {

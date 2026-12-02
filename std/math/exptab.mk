@@ -197,14 +197,15 @@ ExpScaled(tmp: f64, sbits: u64, up: bool): f64 {
 // 0 and |x| < 88, so that they are not a call; tests_fast32.mk holds the
 // two to the same bits.
 ExpCore(x: f64, xtail: f64): f64 {
+    et := &ExpT
     kd0 := x * ExpInvLn2N + ExpShift
     ki := kd0.Bits()
     kd := kd0 - ExpShift
     // x - kd ExpLn2HiN is exact (Sterbenz) and so is the product.
     r := (x - kd * ExpLn2HiN) - kd * ExpLn2LoN + xtail
     i := Trunc[int](ki & 127) * 2
-    tail := f64.FromBits(ExpT[i])
-    sbits := ExpT[i + 1] +% (ki << 45)
+    tail := f64.FromBits(et[i])
+    sbits := et[i + 1] +% (ki << 45)
     r2 := r * r
     tmp := tail + r + r2 * (ExpQ2 + r * ExpQ3) + r2 * r2 * (ExpQ4 + r * ExpQ5)
     if x.Bits() & AbsMask64 >= 0x4080000000000000 {
@@ -223,11 +224,10 @@ ExpCore(x: f64, xtail: f64): f64 {
 export Exp(x: f64): f64 {
     b := x.Bits()
     a := b & AbsMask64
-    if a < 0x3C90000000000000 {
-        return 1.0 + x // |x| < 2^-54
-    }
-    if a >= 0x4090000000000000 {
-        // |x| >= 1024, an infinity or a NaN
+    if a -% 0x3C90000000000000 >= 0x4090000000000000 - 0x3C90000000000000 {
+        if a < 0x3C90000000000000 {
+            return 1.0 + x // |x| < 2^-54
+        }
         if a > ExpMask64 {
             return Nan
         }

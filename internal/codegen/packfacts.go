@@ -192,6 +192,12 @@ func PackFacts(u *Unit, p int, env Env, cfg Config, h *source.Hasher) bool {
 	for _, e := range hints {
 		h.String(u.Funcs[e].Symbol)
 	}
+	globalByItem := make(map[types.ItemID]*Global, len(u.Globals))
+	for i := range u.Globals {
+		if _, exists := globalByItem[u.Globals[i].Item]; !exists {
+			globalByItem[u.Globals[i].Item] = &u.Globals[i]
+		}
+	}
 	walkPackConstsRefs(u, p, env, cfg, func(types.TypeID) {}, func(f types.FnRef) {
 		if fi, ok := fg.findFunc(f.Item, f.Args); ok {
 			cf := &u.Funcs[fi]
@@ -211,13 +217,10 @@ func PackFacts(u *Unit, p int, env Env, cfg Config, h *source.Hasher) bool {
 		}
 	}, func(item types.ItemID) {
 		h.String(items.Get(item).Key.String())
-		for _, gl := range u.Globals {
-			if gl.Item == item {
-				h.Bool(gl.Pack == p)
-				h.Bool(gl.Local)
-				h.Bool(gl.Pack == p && gl.Define)
-				break
-			}
+		if gl, ok := globalByItem[item]; ok {
+			h.Bool(gl.Pack == p)
+			h.Bool(gl.Local)
+			h.Bool(gl.Pack == p && gl.Define)
 		}
 	}, func(sitePath string) {
 		h.String(DisplaySitePath(sitePath, cfg.Display))
@@ -295,15 +298,14 @@ func PackRefs(u *Unit, p int, env Env, cfg Config, fnRef func(fi int, ref types.
 	}
 	var walkGlobal func(item types.ItemID)
 	if globalRef != nil {
-		walkGlobal = func(item types.ItemID) {
-			own := false
-			for _, gl := range u.Globals {
-				if gl.Item == item && gl.Pack == p {
-					own = true
-					break
-				}
+		ownGlobal := make(map[types.ItemID]bool)
+		for _, gl := range u.Globals {
+			if gl.Pack == p {
+				ownGlobal[gl.Item] = true
 			}
-			globalRef(item, own)
+		}
+		walkGlobal = func(item types.ItemID) {
+			globalRef(item, ownGlobal[item])
 		}
 	}
 	walkPackConstsRefs(u, p, env, cfg, func(types.TypeID) {}, func(f types.FnRef) {
@@ -385,33 +387,43 @@ func walkPackConstsRefs(u *Unit, p int, env Env, cfg Config, visit func(types.Ty
 		visit(t)
 	}
 	seenC := map[types.ConstID]bool{}
-	var walk func(id types.ConstID)
-	walk = func(id types.ConstID) {
-		if id == types.NoConst || seenC[id] {
+	var stack []types.ConstID
+	walk := func(root types.ConstID) {
+		if root == types.NoConst || seenC[root] {
 			return
 		}
-		seenC[id] = true
-		cv := consts.Get(id)
-		if cv == nil {
-			return
-		}
-		ty(cv.Type)
-		if sitePath != nil && len(cfg.Display) > 0 && hasSiteItem && cv.Type == siteTy &&
-			len(cv.Bytes) == 24 && len(cv.Relocs) == 1 && cv.Relocs[0].Kind == types.RelocData && cv.Relocs[0].Offset == 0 {
-			file := consts.Get(cv.Relocs[0].Data).Bytes
-			n := types.LoadUint(cv.Bytes[8:], 8)
-			if n <= uint64(len(file)) {
-				sitePath(string(file[:n]))
+		stack = append(stack[:0], root)
+		for len(stack) > 0 {
+			id := stack[len(stack)-1]
+			stack = stack[:len(stack)-1]
+			if id == types.NoConst || seenC[id] {
+				continue
 			}
-		}
-		for _, rl := range cv.Relocs {
-			switch rl.Kind {
-			case types.RelocData:
-				walk(rl.Data)
-			case types.RelocFn:
-				g.relocFnTypes(rl.Fn, ty)
-				if fnRef != nil {
-					fnRef(rl.Fn)
+			seenC[id] = true
+			cv := consts.Get(id)
+			if cv == nil {
+				continue
+			}
+			ty(cv.Type)
+			if sitePath != nil && len(cfg.Display) > 0 && hasSiteItem && cv.Type == siteTy &&
+				len(cv.Bytes) == 24 && len(cv.Relocs) == 1 && cv.Relocs[0].Kind == types.RelocData && cv.Relocs[0].Offset == 0 {
+				file := consts.Get(cv.Relocs[0].Data).Bytes
+				n := types.LoadUint(cv.Bytes[8:], 8)
+				if n <= uint64(len(file)) {
+					sitePath(string(file[:n]))
+				}
+			}
+			for _, rl := range cv.Relocs {
+				if rl.Kind == types.RelocFn {
+					g.relocFnTypes(rl.Fn, ty)
+					if fnRef != nil {
+						fnRef(rl.Fn)
+					}
+				}
+			}
+			for k := len(cv.Relocs) - 1; k >= 0; k-- {
+				if rl := cv.Relocs[k]; rl.Kind == types.RelocData && rl.Data != types.NoConst && !seenC[rl.Data] {
+					stack = append(stack, rl.Data)
 				}
 			}
 		}

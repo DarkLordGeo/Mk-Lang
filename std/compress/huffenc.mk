@@ -231,9 +231,10 @@ const DistSym: [512]u8 = DistSymTable()
 
 // DistCode is the distance code of dist (1 to 32768).
 DistCode(dist: int): int {
+    ds := &DistSym
     d := dist - 1
     if d < 256 {
-        return int(DistSym[d])
+        return int(ds[d])
     }
-    return int(DistSym[256 + (d >> 7)])
+    return int(ds[256 + (d >> 7)])
 }

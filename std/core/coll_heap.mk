@@ -771,26 +771,7 @@ TextKeyOf[V](k: str): TextKey {
     if n > TextKeyInline || Evaluating() {
         return TextKey(p: raw.StrData(k), n: Trunc[u64](n))
     }
-    var w0: u64 = 0
-    var w1: u64 = 0
-    if n >= 8 {
-        w0 = LoadU64(k, 0)
-        if n > 8 {
-            w1 = LoadU64(k, n -% 8) >> ((8 *% (16 -% n)) & 63)
-        }
-    } else if n >= 4 {
-        b := k.AsBytes()
-        j := n -% 4
-        lo := u64(b[0]) | (u64(b[1]) << 8) | (u64(b[2]) << 16) | (u64(b[3]) << 24)
-        hi := u64(b[j]) | (u64(b[j +% 1]) << 8) | (u64(b[j +% 2]) << 16) | (u64(b[j +% 3]) << 24)
-        w0 = lo | (hi << ((8 *% j) & 63))
-    } else if n > 0 {
-        b := k.AsBytes()
-        m := n >> 1
-        e := n -% 1
-        w0 = u64(b[0]) | (u64(b[m]) << ((8 *% m) & 63)) | (u64(b[e]) << ((8 *% e) & 63))
-    }
-    return TextKeyInlineOf[V](w0, w1 | ((0x80 | Trunc[u64](n)) << 56))
+    return TextKeyInlineRead[V](k)
 }
 
 // TextKeyStr is the text of the key at k: a view of the inline bytes in

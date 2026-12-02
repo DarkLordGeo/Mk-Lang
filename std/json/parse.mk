@@ -25,7 +25,7 @@
 import std.core
 import std.raw
 import std.simd
-import std.rt
+import std.simd.kernel
 
 // MaxDepth is the deepest nesting Parse accepts.
 const MaxDepth = 512
@@ -82,7 +82,7 @@ ParseValue(a: &Arena, text: str into a, p: mut Cursor): Error!Value from a, text
     if c == 0x5B {
         return try ParseArray(a, text, p)
     }
-    if c == 0x2D || c >= 0x30 && c <= 0x39 {
+    if c == 0x2D || (c -% 0x30) < 10 {
         e := try ScanNumber(b, i)
         p.i = e
         return Value.Number(text: text[i..e])
@@ -215,35 +215,50 @@ ParseStr(a: &Arena, text: str, p: mut Cursor): Error!str from a, text {
 }
 
 // NextSpecial is the index of the first byte of s at or after i0 that is
-// '"', '\' or below 0x20, or s.Len(): 16 bytes a vector while 16 remain,
-// then one SWAR word, then bytes. Each step's answer is exact, so it is
-// the byte loop's (TestSTDVECTOR_JsonScanDiff). The scan runs past the
-// string's end into the rest of the text, which is where the closing quote
-// is found; a load never passes s.Len().
+// '"', '\' or below 0x20, or s.Len(): checks the first 32 bytes inline with
+// 16-byte SIMD (zero cross-package overhead on short keys and strings), then
+// delegates >= 64-byte runs to kernel.JsonNextSpecial (AVX-512BW / AVX2).
 NextSpecial(s: str, i0: int): int {
     b := s.AsBytes()
     n := b.Len()
     var i := i0
-    for i + 16 <= n {
+    if i +% 16 <= n {
         m := Special16(b, i)
         if m != 0 {
-            return i + raw.Ctz64(m)
+            return i +% raw.Ctz64(m)
         }
-        i += 16
+        i = i +% 16
+        if i +% 16 <= n {
+            m2 := Special16(b, i)
+            if m2 != 0 {
+                return i +% raw.Ctz64(m2)
+            }
+            i = i +% 16
+            if n -% i >= 64 {
+                return kernel.JsonNextSpecial(b, i)
+            }
+            for i +% 16 <= n {
+                m3 := Special16(b, i)
+                if m3 != 0 {
+                    return i +% raw.Ctz64(m3)
+                }
+                i = i +% 16
+            }
+        }
     }
-    if i + 8 <= n {
+    if i +% 8 <= n {
         m := Special(core.LoadU64(s, i))
         if m != 0 {
-            return i + raw.Ctz64(m) / 8
+            return i +% (raw.Ctz64(m) >> 3)
         }
-        i += 8
+        i = i +% 8
     }
     for i < n {
         c := b[i]
         if c == 0x22 || c == 0x5C || c < 0x20 {
             return i
         }
-        i += 1
+        i = i +% 1
     }
     return n
 }
@@ -296,71 +311,12 @@ Unescape(a: &Arena, text: str, start: int, first: int, p: mut Cursor): Error!str
         end = NextSpecial(text, end + try EscapeLen(b, end))
     }
     out := try a.Slice[u8](end - start)
-    var k := first - start
-    (mut out[0..k]).CopyFrom(b[start..first])
-    var j := first
-    for j < end {
-        c := b[j]
-        if c != 0x5C {
-            // The next escape, 16 bytes a step: the first pass
-            // checked every byte up to end, the closing quote, so the
-            // next special byte is a backslash or end itself.
-            r := NextSpecial(text, j + 1)
-            (mut out[k..k + (r - j)]).CopyFrom(b[j..r])
-            k += r - j
-            j = r
-            continue
-        }
-        e := b[j + 1]
-        d: u8 = if e == 0x22 || e == 0x5C || e == 0x2F {
-            e
-        } else if e == 0x62 {
-            0x08
-        } else if e == 0x66 {
-            0x0C
-        } else if e == 0x6E {
-            0x0A
-        } else if e == 0x72 {
-            0x0D
-        } else if e == 0x74 {
-            0x09
-        } else if e == 0x75 {
-            var cp := Hex4(b, j + 2, end)
-            if cp < 0 {
-                fail Syntax(offset: j)
-            }
-            var step := 6
-            if cp >= 0xDC00 && cp <= 0xDFFF {
-                fail Syntax(offset: j)
-            }
-            if cp >= 0xD800 && cp <= 0xDBFF {
-                // A high surrogate needs a low one right after it.
-                if j + 12 > end || b[j + 6] != 0x5C || b[j + 7] != 0x75 {
-                    fail Syntax(offset: j)
-                }
-                lo := Hex4(b, j + 8, end)
-                if lo < 0xDC00 || lo > 0xDFFF {
-                    fail Syntax(offset: j)
-                }
-                cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00)
-                step = 12
-            }
-            k += PutUtf8(out, k, cp)
-            j += step
-            continue
-        } else {
-            fail Syntax(offset: j)
-        }
-        out[k] = d
-        k += 1
-        j += 2
+    dec := kernel.JsonUnescapeStr(out, text, start, first, end)
+    if !dec.ok {
+        fail Syntax(offset: dec.err_off)
     }
     p.i = end + 1
-    // The copy is valid UTF-8: its runs are slices of text between ASCII
-    // bytes, and each escape is encoded as UTF-8 of a scalar (no surrogate).
-    // rt.StrFrom checks it again (simd.ValidUtf8), one pass over the
-    // copy, since std.json has no unsafe; it cannot fail.
-    return rt.StrFrom(out[0..k]).Must()
+    return dec.s
 }
 
 // EscapeLen checks the escape whose backslash is at b[j] and returns its
@@ -466,40 +422,50 @@ ScanNumber(b: []u8, i0: int): Syntax!int {
     n := b.Len()
     var i := i0
     if b[i] == 0x2D {
-        i += 1
+        i = i +% 1
     }
     if i >= n {
         fail Syntax(offset: n)
     }
-    if b[i] == 0x30 {
-        i += 1
-    } else if b[i] >= 0x31 && b[i] <= 0x39 {
-        i = Digits(b, i + 1)
+    c0 := b[i]
+    if c0 == 0x30 {
+        i = i +% 1
+    } else if (c0 -% 0x31) < 9 {
+        i = i +% 1
+        for i < n && (b[i] -% 0x30) < 10 {
+            i = i +% 1
+        }
     } else {
         fail Syntax(offset: i)
     }
     if i < n && b[i] == 0x2E {
-        i += 1
+        i = i +% 1
         if i >= n {
             fail Syntax(offset: n)
         }
-        if b[i] < 0x30 || b[i] > 0x39 {
+        if (b[i] -% 0x30) >= 10 {
             fail Syntax(offset: i)
         }
-        i = Digits(b, i + 1)
+        i = i +% 1
+        for i < n && (b[i] -% 0x30) < 10 {
+            i = i +% 1
+        }
     }
     if i < n && (b[i] | 0x20) == 0x65 {
-        i += 1
+        i = i +% 1
         if i < n && (b[i] == 0x2B || b[i] == 0x2D) {
-            i += 1
+            i = i +% 1
         }
         if i >= n {
             fail Syntax(offset: n)
         }
-        if b[i] < 0x30 || b[i] > 0x39 {
+        if (b[i] -% 0x30) >= 10 {
             fail Syntax(offset: i)
         }
-        i = Digits(b, i + 1)
+        i = i +% 1
+        for i < n && (b[i] -% 0x30) < 10 {
+            i = i +% 1
+        }
     }
     return i
 }
@@ -537,10 +503,10 @@ SkipWs(b: []u8, i: int): int {
     var j := i
     for j < n {
         c := b[j]
-        if c != 0x20 && c != 0x0A && c != 0x0D && c != 0x09 {
+        if c > 0x20 || (c != 0x20 && c != 0x0A && c != 0x0D && c != 0x09) {
             return j
         }
-        j += 1
+        j = j +% 1
     }
     return j
 }

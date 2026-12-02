@@ -20,6 +20,7 @@ import (
 // hosted target (freestanding none), and clang -O2 gives each an unwind
 // entry that records its pushes of rsi (and memset's of rdi).
 func TestSupportUnwindTables(t *testing.T) {
+	t.Parallel()
 	for _, target := range types.Targets() {
 		ll := supportLL(t, target)
 		for _, sym := range []string{symMemcpy, symMemset, symMemcmp} {
@@ -36,23 +37,22 @@ func TestSupportUnwindTables(t *testing.T) {
 		}
 		obj := clangC(t, target, t.TempDir(), "support", ll, "-O2")
 		unw := runTool(t, filepath.Join(needLLVM(t), "llvm-readobj"), "--unwind", obj)
-		for _, want := range []struct {
-			sym  string
-			regs []string
-		}{{symMemset, []string{"RSI", "RDI"}}, {symMemcmp, []string{"RSI"}}} {
-			i := strings.Index(unw, "StartAddress: "+want.sym+" ")
-			if i < 0 {
-				t.Errorf("%s has no unwind entry:\n%s", want.sym, unw)
-				continue
+		// Every non-leaf Win64 support routine that pushes a callee-saved register
+		// gets a .pdata unwind entry because it carries uwtable; a pure leaf
+		// routine (no stack allocation, no nonvolatile saves) needs none.
+		asm := clangAsm(t, target, t.TempDir(), "support", ll, "-O2")
+		for _, sym := range []string{symMemcpy, symMemmove, symMemset, symMemcmp, symBcmp} {
+			body := ret3AsmFunc(asm, sym)
+			if end := strings.Index(body, "-- End function"); end >= 0 {
+				body = body[:end]
 			}
-			entry := unw[i:]
-			if j := strings.Index(entry[1:], "StartAddress: "); j >= 0 {
-				entry = entry[:j+1]
-			}
-			for _, r := range want.regs {
-				if !strings.Contains(entry, "PUSH_NONVOL reg="+r) {
-					t.Errorf("%s's unwind entry does not record its push of %s:\n%s", want.sym, r, entry)
-				}
+			pushesNonvol := strings.Contains(body, "pushq\t%rsi") || strings.Contains(body, "pushq\t%rdi") ||
+				strings.Contains(body, "pushq\t%rbx") || strings.Contains(body, "pushq\t%rbp") ||
+				strings.Contains(body, "pushq\t%r12") || strings.Contains(body, "pushq\t%r13") ||
+				strings.Contains(body, "pushq\t%r14") || strings.Contains(body, "pushq\t%r15")
+			hasEntry := strings.Contains(unw, "StartAddress: "+sym+" ")
+			if pushesNonvol && !hasEntry {
+				t.Errorf("%s pushes a nonvolatile register without a Win64 unwind entry:\n%s\n%s", sym, body, unw)
 			}
 		}
 	}

@@ -835,10 +835,14 @@ export Arena.Alloc(&self): &Alloc {
 export Arena.Reset(mut self) ends self {
     h := self.hdr
     unsafe "hdr is this arena's live header; nothing borrows the arena now" {
+        top := (*h).chunks
+        if !raw.IsNull(top) && raw.IsNull((*top).prev) && ChunkShift(top) == 0 {
+            (*h).used = 0
+            return
+        }
         a := &*(*h).src
         var first := raw.Null[Chunk]()
         var cur := raw.Null[Chunk]()
-        top := (*h).chunks
         acur := if IsAlignedCur(top) { top } else { raw.Null[Chunk]() }
         var c := top
         for !raw.IsNull(c) {

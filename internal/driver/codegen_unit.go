@@ -13,6 +13,7 @@ package driver
 
 import (
 	"slices"
+	"sync"
 
 	"mk/internal/codegen"
 	"mk/internal/diag"
@@ -149,15 +150,51 @@ func (w *world) unitOf(in *mono.Instances, packs []mono.Pack, pkg []*modNode) *c
 			packOf[fi] = p
 		}
 	}
-	for i := range in.List {
-		inst := &in.List[i]
-		if inst.ShareOf > 0 {
-			u.Funcs[i] = codegen.Func{Symbol: inst.Symbol, Key: inst.Key.Text, Item: inst.Item, Args: inst.Args,
-				Pack: -1, Alias: inst.ShareOf}
-			continue
+	if w.cfg.Profile.Optimized() && len(in.List) > 1 {
+		faults := make([]*source.InternalError, len(in.List))
+		var wg sync.WaitGroup
+		for i := range in.List {
+			inst := &in.List[i]
+			if inst.ShareOf > 0 {
+				u.Funcs[i] = codegen.Func{Symbol: inst.Symbol, Key: inst.Key.Text, Item: inst.Item, Args: inst.Args,
+					Pack: -1, Alias: inst.ShareOf}
+				continue
+			}
+			if inst.Body == nil {
+				u.Funcs[i] = codegen.Func{Symbol: inst.Symbol, Key: inst.Key.Text, Item: inst.Item, Args: inst.Args,
+					Spawned: inst.Spawned, AddrTaken: inst.AddrTaken, Pack: -1}
+				continue
+			}
+			wg.Add(1)
+			w.sem <- struct{}{}
+			sym := inst.Symbol
+			go func(i int, sym string) {
+				defer wg.Done()
+				defer func() { <-w.sem }()
+				faults[i] = source.Guard("codegenBody "+sym, source.Span{}, func() {
+					inst := &in.List[i]
+					u.Funcs[i] = codegen.Func{Symbol: inst.Symbol, Key: inst.Key.Text, Item: inst.Item, Args: inst.Args,
+						Body: w.codegenBody(in, i, packOf), Spawned: inst.Spawned, AddrTaken: inst.AddrTaken, Pack: -1}
+				})
+			}(i, sym)
 		}
-		u.Funcs[i] = codegen.Func{Symbol: inst.Symbol, Key: inst.Key.Text, Item: inst.Item, Args: inst.Args,
-			Body: w.codegenBody(in, i, packOf), Spawned: inst.Spawned, AddrTaken: inst.AddrTaken, Pack: -1}
+		wg.Wait()
+		for _, ie := range faults {
+			if ie != nil {
+				panic(ie)
+			}
+		}
+	} else {
+		for i := range in.List {
+			inst := &in.List[i]
+			if inst.ShareOf > 0 {
+				u.Funcs[i] = codegen.Func{Symbol: inst.Symbol, Key: inst.Key.Text, Item: inst.Item, Args: inst.Args,
+					Pack: -1, Alias: inst.ShareOf}
+				continue
+			}
+			u.Funcs[i] = codegen.Func{Symbol: inst.Symbol, Key: inst.Key.Text, Item: inst.Item, Args: inst.Args,
+				Body: w.codegenBody(in, i, packOf), Spawned: inst.Spawned, AddrTaken: inst.AddrTaken, Pack: -1}
+		}
 	}
 	for p, pk := range packs {
 		u.Packs[p] = append([]int(nil), pk.Members...)

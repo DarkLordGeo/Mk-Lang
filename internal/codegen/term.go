@@ -70,8 +70,8 @@ func (fg *fnGen) switchTerm(t *mir.Terminator) {
 	}
 	counts := fg.edgeCounts(nsucc)
 	var errBlock map[mir.BlockID]bool
-	if counts == nil && !fg.g.ctModule(fg.fi) {
-		errBlock = findErrBlocks(fg.b)
+	if counts == nil {
+		errBlock = fg.errBlock
 	}
 	if def != nil {
 		def = fg.edge(len(cases), def)
@@ -256,11 +256,11 @@ func (fg *fnGen) tryBitmaskSwitch(on llvm.Value, cases []mir.SwitchCase, defID m
 	return true
 }
 
-// findColdGuards identifies nested-loop versioning guard chains (from lower's
-// versionNestedBounds) so unprofiled codegen marks their fallback edges cold.
-// Marking a 2D fallback loop cold stops LLVM's LoopVectorizer and register
-// allocator from bloating/spilling the hot fast nest for the cold fallback,
-// while leaving 1D loops (whose guards often take the 0-trip exit) untouched.
+// findColdGuards identifies loop-versioning guard chains (from lower's
+// versionBounds, versionMonotone and versionNestedBounds) so unprofiled
+// codegen marks their fallback edges cold. Every 1D and 2D versioner places a
+// 0-trip exit before its guard chain, so the fallback header is reached only
+// on an out-of-bounds or overflow failure.
 func findColdGuards(b *mir.Body) map[int]mir.BlockID {
 	nb := len(b.Blocks)
 	isHeader := func(id mir.BlockID) bool {
@@ -281,62 +281,11 @@ func findColdGuards(b *mir.Body) map[int]mir.BlockID {
 	if len(candEnds) == 0 {
 		return nil
 	}
-	succ := make([][]int, nb)
 	preds := make([][]int, nb)
 	for i := range nb {
 		for _, s := range b.Successors(mir.BlockID(i), nil) {
-			si := int(s)
-			succ[i] = append(succ[i], si)
-			preds[si] = append(preds[si], i)
+			preds[int(s)] = append(preds[int(s)], i)
 		}
-	}
-	// Compute dominators once to test whether a fallback header encloses an inner loop.
-	var idom, rpoPos []int32
-	var isNested func(slow mir.BlockID) bool
-	isNested = func(slow mir.BlockID) bool {
-		if idom == nil {
-			idom, rpoPos = mirDominators(nb, succ, preds)
-		}
-		dom := func(a, c int) bool {
-			if rpoPos[a] < 0 || rpoPos[c] < 0 {
-				return false
-			}
-			for x := int32(c); ; x = idom[x] {
-				if int(x) == a {
-					return true
-				}
-				if x == 0 {
-					return false
-				}
-			}
-		}
-		h := int(slow)
-		var stack []int
-		for _, p := range preds[h] {
-			if dom(h, p) {
-				stack = append(stack, p)
-			}
-		}
-		if len(stack) == 0 {
-			return false
-		}
-		in := make([]bool, nb)
-		in[h] = true
-		for len(stack) > 0 {
-			u := stack[len(stack)-1]
-			stack = stack[:len(stack)-1]
-			if in[u] {
-				continue
-			}
-			in[u] = true
-			for _, p := range preds[u] {
-				if dom(u, p) {
-					return true // u != h is an inner loop header inside slow
-				}
-				stack = append(stack, p)
-			}
-		}
-		return false
 	}
 
 	var out map[int]mir.BlockID
@@ -374,9 +323,6 @@ func findColdGuards(b *mir.Body) map[int]mir.BlockID {
 				if fb.Term.Span != sb.Term.Span || fb.Stmts[0].Rvalue != sb.Stmts[0].Rvalue {
 					break
 				}
-				if !isNested(other) {
-					break
-				}
 				slow = other
 			} else if other != slow {
 				break
@@ -398,71 +344,6 @@ func findColdGuards(b *mir.Body) map[int]mir.BlockID {
 		}
 	}
 	return out
-}
-
-func mirDominators(nb int, succ, preds [][]int) (idom, pos []int32) {
-	pos = make([]int32, nb)
-	idom = make([]int32, nb)
-	for i := range nb {
-		pos[i], idom[i] = -1, -1
-	}
-	seen := make([]bool, nb)
-	type frame struct{ b, i int }
-	var post []int
-	stack := []frame{{0, 0}}
-	seen[0] = true
-	for len(stack) > 0 {
-		f := &stack[len(stack)-1]
-		if f.i < len(succ[f.b]) {
-			s := succ[f.b][f.i]
-			f.i++
-			if !seen[s] {
-				seen[s] = true
-				stack = append(stack, frame{s, 0})
-			}
-			continue
-		}
-		post = append(post, f.b)
-		stack = stack[:len(stack)-1]
-	}
-	rpo := make([]int, 0, len(post))
-	for i := len(post) - 1; i >= 0; i-- {
-		pos[post[i]] = int32(len(rpo))
-		rpo = append(rpo, post[i])
-	}
-	idom[0] = 0
-	inter := func(x, y int32) int32 {
-		for x != y {
-			for pos[x] > pos[y] {
-				x = idom[x]
-			}
-			for pos[y] > pos[x] {
-				y = idom[y]
-			}
-		}
-		return x
-	}
-	for changed := true; changed; {
-		changed = false
-		for _, u := range rpo[1:] {
-			nd := int32(-1)
-			for _, p := range preds[u] {
-				if idom[p] < 0 {
-					continue
-				}
-				if nd < 0 {
-					nd = int32(p)
-				} else {
-					nd = inter(nd, int32(p))
-				}
-			}
-			if nd >= 0 && idom[u] != nd {
-				idom[u] = nd
-				changed = true
-			}
-		}
-	}
-	return idom, pos
 }
 
 // findColdBlocks returns every MIR block that exclusively lies on or

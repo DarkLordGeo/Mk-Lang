@@ -33,10 +33,11 @@ func strEqBodies(e *testEnv) []*mir.Body {
 }
 
 func TestStrEqualBranchesOnLength(t *testing.T) {
+	t.Parallel()
 	e := newTestEnv()
 	bodies := strEqBodies(e)
 	ll := emit(t, e, unitOf(e, bodies), types.X86_64Linux, types.Dev)
-	call := regexp.MustCompile(`(?m)^(x[0-9]+):\n(?:  .*\n)*?  %v[0-9]+ = call i32 @memcmp\(ptr %v[0-9]+, ptr %v[0-9]+, i64 (%v[0-9]+)\)`)
+	call := regexp.MustCompile(`(?m)^(x[0-9]+):\n(?:  .*\n)*?  %v[0-9]+ = call i32 @memcmp\(ptr(?: captures\(none\) readonly)? %v[0-9]+, ptr(?: captures\(none\) readonly)? %v[0-9]+, i64 (%v[0-9]+)\)`)
 	for _, fn := range []string{"mk.main.StrEq", "mk.main.StrNe", "mk.main.EqGet"} {
 		ir := funcIR(t, ll, fn)
 		if strings.Contains(ir, "select") {
@@ -92,6 +93,7 @@ func TestStrEqualBranchesOnLength(t *testing.T) {
 // TestStrEqualRun runs StrEq, StrNe and EqGet natively, at -O0 and -O2,
 // over equal, unequal-length and same-length unequal pairs.
 func TestStrEqualRun(t *testing.T) {
+	t.Parallel()
 	long := strings.Repeat("q", 1000)
 	pairs := [][2]string{{"GET", "GET"}, {"GET", "GEX"}, {"GET", "GE"}, {"", ""}, {"", "a"}, {"POST", "post"},
 		{"abcdefghij", "abcdefghij"}, {"abcdefghij", "abcdefghiJ"}, {"Jbcdefghij", "abcdefghij"},

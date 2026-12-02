@@ -27,9 +27,9 @@ import std.simd
 // bytes for its pair; below it the pair is the first and last bytes.
 const PairRankMin: int = 256
 
-// PairAvx2Min is the start count from which PairFind tests Cpu() for avx2:
-// below it the 16-lane kernel finishes in a few steps.
+// PairAvx2Min / PairAvx512Min are the start counts for avx2 and avx512bw.
 const PairAvx2Min: int = 64
+const PairAvx512Min: int = 128
 
 // PairRank is the rank of every byte as FindPair sees it: higher is
 // commoner in text. Space first, the lowercase letters in English frequency
@@ -84,10 +84,11 @@ FindPair(p: []u8): Pair {
     if m == 2 {
         return Pair(lo: 0, hi: 1)
     }
+    rank := &PairRank
     var a := 0
-    var ra := PairRank[Cast[int](p[0])]
+    var ra := rank[Cast[int](p[0])]
     for k in 1..m {
-        r := PairRank[Cast[int](p[k])]
+        r := rank[Cast[int](p[k])]
         if r < ra {
             a = k
             ra = r
@@ -98,7 +99,7 @@ FindPair(p: []u8): Pair {
     var rb: u8 = 0
     for k in 0..m {
         if k + gap <= a || k >= a + gap {
-            r := PairRank[Cast[int](p[k])]
+            r := rank[Cast[int](p[k])]
             if b < 0 || r < rb {
                 b = k
                 rb = r
@@ -108,7 +109,7 @@ FindPair(p: []u8): Pair {
     if b < 0 {
         for k in 0..m {
             if k != a {
-                r := PairRank[Cast[int](p[k])]
+                r := rank[Cast[int](p[k])]
                 if b < 0 || r < rb {
                     b = k
                     rb = r
@@ -129,11 +130,39 @@ FindPair(p: []u8): Pair {
 PairFind(b: []u8, p: []u8, from: int): int {
     if Target.os != Os.Freestanding {
         l := b.Len() - p.Len() + 1
-        // Ranking costs two passes over the needle, as much as scanning a
-        // short haystack; there the first and last bytes (Mula's pair)
-        // do, and a poor pair costs at most a few verifications.
-        pr := if l - from >= PairRankMin { FindPair(p) } else { Pair(lo: 0, hi: p.Len() - 1) }
-        if l - from >= PairAvx2Min && simd.Cpu().Has("avx2") {
+        rem := l - from
+        if rem < PairAvx2Min {
+            return PairFindN[16](b, p, Pair(lo: 0, hi: p.Len() - 1), from)
+        }
+        pr := if rem >= PairRankMin { FindPair(p) } else { Pair(lo: 0, hi: p.Len() - 1) }
+        if rem >= PairAvx512Min && simd.Cpu().Has("avx512bw") {
+            unsafe "Cpu() reports avx512bw, which PairFindAvx512's clause names" {
+                return PairFindAvx512(b, p, pr, from)
+            }
+        }
+        if simd.Cpu().Has("avx2") {
+            unsafe "Cpu() reports avx2, which PairFindAvx2's clause names" {
+                return PairFindAvx2(b, p, pr, from)
+            }
+        }
+        return PairFindN[16](b, p, pr, from)
+    }
+    return -2 - from
+}
+
+PairFindWith(b: []u8, p: []u8, pr: Pair, from: int): int {
+    if Target.os != Os.Freestanding {
+        l := b.Len() - p.Len() + 1
+        rem := l - from
+        if rem < PairAvx2Min {
+            return PairFindN[16](b, p, pr, from)
+        }
+        if rem >= PairAvx512Min && simd.Cpu().Has("avx512bw") {
+            unsafe "Cpu() reports avx512bw, which PairFindAvx512's clause names" {
+                return PairFindAvx512(b, p, pr, from)
+            }
+        }
+        if simd.Cpu().Has("avx2") {
             unsafe "Cpu() reports avx2, which PairFindAvx2's clause names" {
                 return PairFindAvx2(b, p, pr, from)
             }
@@ -147,12 +176,14 @@ PairFindAvx2(b: []u8, p: []u8, pr: Pair, from: int): int cpu "avx2" {
     return PairFindN[32](b, p, pr, from)
 }
 
+PairFindAvx512(b: []u8, p: []u8, pr: Pair, from: int): int cpu "avx512bw" {
+    return PairFindN[64](b, p, pr, from)
+}
+
 // PairFindN is PairFind with the pair pr chosen, at N starts a step.
 PairFindN[const N: int](b: []u8, p: []u8, pr: Pair, from: int): int
     requires N == 2 || N == 4 || N == 8 || N == 16 || N == 32 || N == 64 {
     m := p.Len()
-    // The l starts 0..l: the two loads of a step run over views of
-    // length l offset by lo and hi, so one test bounds both.
     l := b.Len() - m + 1
     lo := pr.lo
     hi := pr.hi
@@ -161,7 +192,7 @@ PairFindN[const N: int](b: []u8, p: []u8, pr: Pair, from: int): int
     var i := from
     if l - i < N {
         for i < l {
-            if b[i + lo] == x && b[i + hi] == y && BytesEqual(b, i, p) {
+            if b[i + lo] == x && b[i + hi] == y && (m == 2 || BytesEqual(b, i, p)) {
                 return i
             }
             i += 1
@@ -172,21 +203,49 @@ PairFindN[const N: int](b: []u8, p: []u8, pr: Pair, from: int): int
     vy := simd.Vec[u8, N].Splat(y)
     w1 := b[lo..lo + l]
     w2 := b[hi..hi + l]
-    // Verification may compare up to slack bytes more than the scan has
-    // passed before Two-Way takes over.
     slack := 8 * m + 256
     var work := 0
+    if N >= 32 {
+        for i + 2 * N <= l {
+            m0 := ((simd.Vec[u8, N].FromSlice(w1, i) == vx) & (simd.Vec[u8, N].FromSlice(w2, i) == vy)).Bits()
+            m1 := ((simd.Vec[u8, N].FromSlice(w1, i + N) == vx) & (simd.Vec[u8, N].FromSlice(w2, i + N) == vy)).Bits()
+            if (m0 | m1) != 0 {
+                var mm := m0
+                for mm != 0 {
+                    c := i + raw.Ctz64(mm)
+                    if m == 2 || BytesEqual(b, c, p) {
+                        return c
+                    }
+                    work += m
+                    if work > c + 1 - from + slack {
+                        return -2 - (c + 1)
+                    }
+                    mm = mm & (mm - 1)
+                }
+                mm = m1
+                for mm != 0 {
+                    c := i + N + raw.Ctz64(mm)
+                    if m == 2 || BytesEqual(b, c, p) {
+                        return c
+                    }
+                    work += m
+                    if work > c + 1 - from + slack {
+                        return -2 - (c + 1)
+                    }
+                    mm = mm & (mm - 1)
+                }
+            }
+            i += 2 * N
+        }
+    }
     for i + N <= l {
         var mask := ((simd.Vec[u8, N].FromSlice(w1, i) == vx) & (simd.Vec[u8, N].FromSlice(w2, i) == vy)).Bits()
         for mask != 0 {
             c := i + raw.Ctz64(mask)
-            if BytesEqual(b, c, p) {
+            if m == 2 || BytesEqual(b, c, p) {
                 return c
             }
             work += m
-            // Tested at each failed start, so one step's candidates
-            // cannot overrun the budget by N needle lengths; every start
-            // to c has been tried.
             if work > c + 1 - from + slack {
                 return -2 - (c + 1)
             }
@@ -195,12 +254,11 @@ PairFindN[const N: int](b: []u8, p: []u8, pr: Pair, from: int): int
         i += N
     }
     if i < l {
-        // The last N starts, of which the first N - (l - i) were tried.
         t := l - N
         var mask := ((simd.Vec[u8, N].FromSlice(w1, t) == vx) & (simd.Vec[u8, N].FromSlice(w2, t) == vy)).Bits() >> (N - (l - i))
         for mask != 0 {
             c := i + raw.Ctz64(mask)
-            if BytesEqual(b, c, p) {
+            if m == 2 || BytesEqual(b, c, p) {
                 return c
             }
             mask = mask & (mask - 1)

@@ -65,11 +65,12 @@ type monoCheck struct {
 }
 
 // versionMonotone versions up to limit qualifying monotone while-loops of b.
-func versionMonotone(cfg *Config, b *mir.Body, mut versionMut, limit int) (*mir.Body, int) {
+func versionMonotone(cfg *Config, b *mir.Body, mut versionMut, noZeroTrip bool, limit int) (*mir.Body, int) {
 	if limit <= 0 {
 		return b, 0
 	}
 	x := newVctx(cfg, b, mut)
+	x.noZeroTrip = noZeroTrip
 	done := 0
 	for _, ml := range x.monoLoops() {
 		if done >= limit {
@@ -524,6 +525,14 @@ func (x *vctx) emitMonoVersion(ml *monoLoop, checks []monoCheck) {
 	ty := l.ty
 	slow := l.h
 	zero := mir.Imm(ty, 0)
+	if !x.noZeroTrip {
+		// 0-trip pre-check: execute the header's own compare and branch directly to
+		// l.exit when the loop executes zero iterations, keeping slow cold.
+		hb := &b.Blocks[l.h]
+		*x.stmts(e.blk) = append(*x.stmts(e.blk), hb.Stmts[0])
+		exitBad := b.Cases[hb.Term.Cases.Start].Target != l.exit
+		e.test(hb.Term.On, exitBad, l.exit)
+	}
 
 	var ivLo, ivHi mir.Operand
 	switch ml.kind {
@@ -587,7 +596,15 @@ func (x *vctx) emitMonoVersion(ml *monoLoop, checks []monoCheck) {
 		ivLo, ivHi = a0, b0
 	}
 
+	seenSimple := map[lenSrc]bool{}
+	checkedBaseLo := false
 	for _, c := range checks {
+		if c.base == nil {
+			if seenSimple[c.n] {
+				continue
+			}
+			seenSimple[c.n] = true
+		}
 		lo := ivLo
 		up := ivHi
 		if c.base != nil {
@@ -597,8 +614,11 @@ func (x *vctx) emitMonoVersion(ml *monoLoop, checks []monoCheck) {
 			e.test(ov1, true, slow)
 			up, ov2 = e.addOvf(c.neg, ty, ivHi, bv)
 			e.test(ov2, true, slow)
+			e.test(e.bin(mir.Ge, ty, lo, zero), false, slow)
+		} else if !checkedBaseLo {
+			checkedBaseLo = true
+			e.test(e.bin(mir.Ge, ty, lo, zero), false, slow)
 		}
-		e.test(e.bin(mir.Ge, ty, lo, zero), false, slow)
 		var n mir.Operand
 		switch c.n.kind {
 		case 0:

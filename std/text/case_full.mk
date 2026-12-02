@@ -13,6 +13,8 @@
 // two-stage block table (CasePageIdx + CaseBlocks + CaseRules + CaseMulti)
 // generated from UCD 18.0.0 SpecialCasing.txt and UnicodeData.txt.
 
+import std.simd
+
 /// Language tailoring for full Unicode case conversion (UCD SpecialCasing.txt).
 export enum CaseLocale {
     /// Default locale-independent rules, including Greek Final_Sigma.
@@ -65,6 +67,12 @@ struct CaseRule {
 CaseMapFull(a: &Arena, s: str, upper: bool, locale: CaseLocale): OutOfMemory!str from a {
     b := s.AsBytes()
     n := b.Len()
+    if n > 0 && locale == CaseLocale.Default && simd.IsAscii(b) {
+        if upper {
+            return try s.ToUpper(a)
+        }
+        return try s.ToLower(a)
+    }
     var t := Text.New(a)
     turkic := match locale {
         .Turkish { true }

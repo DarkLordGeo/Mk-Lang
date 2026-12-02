@@ -337,6 +337,15 @@ func (mt *Meta) Align(n uint64) Attach {
 	return Attach{"align", mt.add(false)}
 }
 
+// Dereferenceable is the attachment !dereferenceable !{i64 n} for a load of a
+// non-null pointer whose pointee is at least n readable bytes.
+func (mt *Meta) Dereferenceable(n uint64) Attach {
+	b := append(mt.sc[:0], "!{i64 "...)
+	b = strconv.AppendUint(b, n, 10)
+	mt.sc = append(b, '}')
+	return Attach{"dereferenceable", mt.add(false)}
+}
+
 // BranchWeights is !{!"branch_weights", i32 w...}; br takes true then
 // false, switch the default then the cases in order.
 func (mt *Meta) BranchWeights(ws ...uint32) MD {

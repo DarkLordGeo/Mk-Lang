@@ -268,8 +268,9 @@ func (s *simdCall) ext(v llvm.Value, signed bool, to llvm.Type) llvm.Value {
 // slice is argument i, a []T or mut []T: its data pointer and length.
 func (s *simdCall) slice(i int) (llvm.Value, llvm.Value) {
 	a := s.fg.addrOf(s.args[i])
-	p := s.fg.cur.Load(s.m.Ptr(), a.v, alignAt(a.align, 0), s.m.Metadata().NonNull(), s.m.Metadata().NoUndef())
-	n := s.fg.cur.Load(s.m.I(64), s.fg.gep(a.v, 8), alignAt(a.align, 8), s.m.Metadata().NoUndef())
+	t := s.args[i].t
+	p := s.fg.cur.Load(s.m.Ptr(), a.v, alignAt(a.align, 0), append(s.g.slicePtrAttach(t), s.fg.aliasHeaderMD(a)...)...)
+	n := s.fg.loadLen(addr{v: s.fg.gep(a.v, 8), align: alignAt(a.align, 8), scope: a.scope}, t)
 	return p, n
 }
 
@@ -996,6 +997,37 @@ func (s *simdCall) lookup16() {
 		b := s.fg.cur
 		in := b.ICmp(llvm.IULT, idx, s.constSplat(u8, n, 16))
 		sel := b.Select(in, idx, s.constSplat(u8, n, 0x80))
+		feats := "," + s.g.featuresOf(s.fg.fi) + ","
+		cpu := s.g.cfg.CPU
+		hasAVX512BW := strings.Contains(feats, ",+avx512bw,") || cpu == "x86-64-v4"
+		hasAVX2 := hasAVX512BW || strings.Contains(feats, ",+avx2,") || cpu == "x86-64-v3"
+		if n == 64 && hasAVX512BW {
+			t32 := s.shuffle(table, table, 32, func(j int) int { return j })
+			t64 := s.shuffle(t32, t32, 64, func(j int) int { return j })
+			s.storeVec(s.call("x86.avx512.pshuf.b.512", nil, t64, sel), types.U8)
+			return
+		}
+		if n >= 32 && hasAVX2 {
+			t32 := s.shuffle(table, table, 32, func(j int) int { return j })
+			var parts []llvm.Value
+			for lo := 0; lo < n; lo += 32 {
+				chunk := sel
+				if n > 32 {
+					chunk = s.half(sel, lo, 32)
+				}
+				parts = append(parts, s.call("x86.avx2.pshuf.b", nil, t32, chunk))
+			}
+			for len(parts) > 1 {
+				var next []llvm.Value
+				for k := 0; k < len(parts); k += 2 {
+					w := int(parts[k].Ty.Len())
+					next = append(next, s.shuffle(parts[k], parts[k+1], 2*w, func(j int) int { return j }))
+				}
+				parts = next
+			}
+			s.storeVec(parts[0], types.U8)
+			return
+		}
 		var parts []llvm.Value
 		for lo := 0; lo < n; lo += 16 {
 			chunk := sel
@@ -1005,6 +1037,27 @@ func (s *simdCall) lookup16() {
 			parts = append(parts, s.call("x86.ssse3.pshuf.b.128", nil, table, chunk))
 		}
 		for len(parts) > 1 { // concatenate pairwise, in order
+			var next []llvm.Value
+			for k := 0; k < len(parts); k += 2 {
+				w := int(parts[k].Ty.Len())
+				next = append(next, s.shuffle(parts[k], parts[k+1], 2*w, func(j int) int { return j }))
+			}
+			parts = next
+		}
+		s.storeVec(parts[0], types.U8)
+		return
+	}
+	if tg.Arch == types.ArchArm64 && n >= 16 {
+		v16 := s.m.Vector(16, u8)
+		var parts []llvm.Value
+		for lo := 0; lo < n; lo += 16 {
+			chunk := idx
+			if n > 16 {
+				chunk = s.half(idx, lo, 16)
+			}
+			parts = append(parts, s.call("aarch64.neon.tbl1", []llvm.Type{v16}, table, chunk))
+		}
+		for len(parts) > 1 {
 			var next []llvm.Value
 			for k := 0; k < len(parts); k += 2 {
 				w := int(parts[k].Ty.Len())

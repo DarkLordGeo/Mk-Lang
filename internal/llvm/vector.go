@@ -154,9 +154,20 @@ func init() {
 	sat := func(m *Module, o []Type) (Type, []Type, []bool) { return o[0], []Type{o[1]}, nil }
 	intrinsics["fptosi.sat"] = intrinsicSig{2, sat}
 	intrinsics["fptoui.sat"] = intrinsicSig{2, sat}
-	// pshufb on 16 bytes (SSSE3): Lookup16's lowering on x86_64.
+	// pshufb on 16/32/64 bytes (SSSE3/AVX2/AVX-512BW) and NEON tbl1: Lookup16's lowerings.
 	intrinsics["x86.ssse3.pshuf.b.128"] = intrinsicSig{0, func(m *Module, o []Type) (Type, []Type, []bool) {
 		v := m.Vector(16, m.I(8))
 		return v, []Type{v, v}, nil
+	}}
+	intrinsics["x86.avx2.pshuf.b"] = intrinsicSig{0, func(m *Module, o []Type) (Type, []Type, []bool) {
+		v := m.Vector(32, m.I(8))
+		return v, []Type{v, v}, nil
+	}}
+	intrinsics["x86.avx512.pshuf.b.512"] = intrinsicSig{0, func(m *Module, o []Type) (Type, []Type, []bool) {
+		v := m.Vector(64, m.I(8))
+		return v, []Type{v, v}, nil
+	}}
+	intrinsics["aarch64.neon.tbl1"] = intrinsicSig{1, func(m *Module, o []Type) (Type, []Type, []bool) {
+		return o[0], []Type{o[0], o[0]}, nil
 	}}
 }

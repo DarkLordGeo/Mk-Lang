@@ -23,6 +23,7 @@
 import std.core
 import std.raw
 import std.simd
+import std.simd.kernel
 
 // A transition cell: the next state's row offset, and DfaMatch when a
 // match ended before the byte. Row 0 is the dead state.
@@ -554,6 +555,9 @@ Scan(d: &Dfa, s: str, pos: int, earliest: bool, pre: str, pair: PrePair, alts: [
             i = i +% 1
         }
     } else {
+        if n - pos >= 512 {
+            return kernel.RegexDfaScan(b, pos, cls, trans, st, d.eot, earliest)
+        }
         for i < n {
             e := trans[Cast[int](st) +% Cast[int](cls[Cast[int](b[i])])]
             if e & DfaMatch != 0 {
@@ -590,8 +594,9 @@ ByteRank(c: u8): int {
     if c == 0x20 {
         return 255
     }
+    lr := &LetterRank
     if c >= 0x61 && c <= 0x7A {
-        return Cast[int](LetterRank[Cast[int](c - 0x61)])
+        return Cast[int](lr[Cast[int](c - 0x61)])
     }
     if c == 0x0A || c == 0x2E || c == 0x2C || c == 0x3D || c == 0x3A || c == 0x2F || c == 0x5F || c == 0x2D || c == 0x22 || c == 0x27 || c == 0x28 || c == 0x29 || c == 0x3B {
         return 150
@@ -600,7 +605,7 @@ ByteRank(c: u8): int {
         return 120
     }
     if c >= 0x41 && c <= 0x5A {
-        return Cast[int](LetterRank[Cast[int](c - 0x41)]) / 2
+        return Cast[int](lr[Cast[int](c - 0x41)]) / 2
     }
     if (c >= 0x21 && c <= 0x7E) || c == 0x09 || c == 0x0D {
         return 80
@@ -678,6 +683,41 @@ PairOf(pre: str): PrePair {
     return RarePair(pre.AsBytes())
 }
 
+// FindPreByte finds the first occurrence of needle in b[from..n], checking the
+// first 16 bytes inline before calling simd.IndexByte so dense single-byte
+// prefilters (e.g. "<[^>]*>") avoid cross-package dispatch overhead.
+FindPreByte(b: []u8, from: int, needle: u8): ?int {
+    n := b.Len()
+    if Target.os != Os.Freestanding && n - from >= 16 {
+        mask := (simd.Vec[u8, 16].FromSlice(b, from) == simd.Vec[u8, 16].Splat(needle)).Bits()
+        if mask != 0 {
+            return some(from +% raw.Ctz64(mask))
+        }
+        if from +% 16 == n {
+            return none
+        }
+        k := simd.IndexByte(b[from +% 16..n], needle) else {
+            return none
+        }
+        return some(from +% 16 +% k)
+    }
+    k := simd.IndexByte(b[from..n], needle) else {
+        return none
+    }
+    return some(from + k)
+}
+
+FindPrePairWide(s: str, b: []u8, pre: str, p: []u8, pr: PrePair, from: int): ?int {
+    r := kernel.RegexFindPair(b, p, pr.lo, pr.hi, from)
+    if r >= 0 {
+        return some(r)
+    }
+    if r == -1 {
+        return none
+    }
+    return core.FindFrom(s, pre, -2 - r)
+}
+
 // FindPrePair is FindPre with pre's pair given, as Compile keeps it, so a
 // scan that restarts the prefilter after each failed candidate does not
 // rank the prefix again.
@@ -687,17 +727,14 @@ FindPrePair(s: str, pre: str, pr: PrePair, from: int): ?int {
     m := p.Len()
     n := b.Len()
     if m == 1 {
-        k := simd.IndexByte(b[from..n], p[0]) else {
-            return none
-        }
-        return some(from + k)
+        return FindPreByte(b, from, p[0])
     }
     if m == 0 || m > n - from {
         return core.FindFrom(s, pre, from)
     }
     l := n - m + 1
     if l - from >= 256 {
-        return core.FindFrom(s, pre, from)
+        return FindPrePairWide(s, b, pre, p, pr, from)
     }
     if Target.os == Os.Freestanding || l - from < 16 {
         return core.FindFrom(s, pre, from)
@@ -749,13 +786,13 @@ struct PreCheck {
 
 struct PreBranch {
     len: u8
-    c: [4]PreCheck
+    c: [8]PreCheck
 }
 
 // PreAlt is a SIMD prefilter for an unanchored pattern whose every match
 // satisfies at least one of n (1..4) fixed-offset branches.
 // mode: 0 off, 1 = 1-byte start set (2..4 bytes, off 0, exact),
-// 2 = 2-branch exact (up to 4 checks/branch), 3 = up to 4-branch (exact or folded).
+// 2 = 2-branch exact (up to 8 checks/branch), 3 = up to 4-branch (exact or folded).
 struct PreAlt {
     mode: u8
     n: u8
@@ -766,7 +803,7 @@ struct PreAlt {
 
 EmptyPreAlt(): PreAlt {
     z := PreCheck(off: 0, want: 0, fold: 0)
-    b := PreBranch(len: 0, c: [z; 4])
+    b := PreBranch(len: 0, c: [z; 8])
     return PreAlt(mode: 0, n: 0, max_off: 0, fold: false, br: [b; 4])
 }
 
@@ -790,27 +827,111 @@ FindPreAlt(b: []u8, alt: &PreAlt, from: int): int {
     if alt.mode == 2 {
         a := alt.br[0].c
         d := alt.br[1].c
-        wa0 := b[Cast[int](a[0].off)..Cast[int](a[0].off) + l]
-        wa1 := b[Cast[int](a[1].off)..Cast[int](a[1].off) + l]
-        wa2 := b[Cast[int](a[2].off)..Cast[int](a[2].off) + l]
-        wa3 := b[Cast[int](a[3].off)..Cast[int](a[3].off) + l]
-        wb0 := b[Cast[int](d[0].off)..Cast[int](d[0].off) + l]
-        wb1 := b[Cast[int](d[1].off)..Cast[int](d[1].off) + l]
-        wb2 := b[Cast[int](d[2].off)..Cast[int](d[2].off) + l]
-        wb3 := b[Cast[int](d[3].off)..Cast[int](d[3].off) + l]
+        a_len := Cast[int](alt.br[0].len)
+        b_len := Cast[int](alt.br[1].len)
+        if (a_len > 4 || b_len > 4) && l - i >= 64 {
+            a_off: [8]u8 = [a[0].off, a[1].off, a[2].off, a[3].off, a[4].off, a[5].off, a[6].off, a[7].off]
+            a_want: [8]u8 = [a[0].want, a[1].want, a[2].want, a[3].want, a[4].want, a[5].want, a[6].want, a[7].want]
+            b_off: [8]u8 = [d[0].off, d[1].off, d[2].off, d[3].off, d[4].off, d[5].off, d[6].off, d[7].off]
+            b_want: [8]u8 = [d[0].want, d[1].want, d[2].want, d[3].want, d[4].want, d[5].want, d[6].want, d[7].want]
+            return kernel.RegexFindPreAlt2(b, i, Cast[int](alt.max_off), a_len, b_len, a_off, a_want, b_off, b_want)
+        }
         va0 := simd.Vec[u8, 16].Splat(a[0].want)
+        vb0 := simd.Vec[u8, 16].Splat(d[0].want)
+        if a_len <= 2 && b_len <= 2 {
+            va1 := simd.Vec[u8, 16].Splat(a[1].want)
+            vb1 := simd.Vec[u8, 16].Splat(d[1].want)
+            a0o := Cast[int](a[0].off)
+            a1o := Cast[int](a[1].off)
+            b0o := Cast[int](d[0].off)
+            b1o := Cast[int](d[1].off)
+            for _ in 0..2 {
+                if i +% 16 > l {
+                    return i
+                }
+                m0 := if a_len == 1 {
+                    simd.Vec[u8, 16].FromSlice(b, i +% a0o) == va0
+                } else {
+                    (simd.Vec[u8, 16].FromSlice(b, i +% a0o) == va0) & (simd.Vec[u8, 16].FromSlice(b, i +% a1o) == va1)
+                }
+                m1 := if b_len == 1 {
+                    simd.Vec[u8, 16].FromSlice(b, i +% b0o) == vb0
+                } else {
+                    (simd.Vec[u8, 16].FromSlice(b, i +% b0o) == vb0) & (simd.Vec[u8, 16].FromSlice(b, i +% b1o) == vb1)
+                }
+                mask := (m0 | m1).Bits()
+                if mask != 0 {
+                    return i +% raw.Ctz64(mask)
+                }
+                i = i +% 16
+            }
+            if l - i >= 128 {
+                a_off: [8]u8 = [a[0].off, a[1].off, a[2].off, a[3].off, a[4].off, a[5].off, a[6].off, a[7].off]
+                a_want: [8]u8 = [a[0].want, a[1].want, a[2].want, a[3].want, a[4].want, a[5].want, a[6].want, a[7].want]
+                b_off: [8]u8 = [d[0].off, d[1].off, d[2].off, d[3].off, d[4].off, d[5].off, d[6].off, d[7].off]
+                b_want: [8]u8 = [d[0].want, d[1].want, d[2].want, d[3].want, d[4].want, d[5].want, d[6].want, d[7].want]
+                return kernel.RegexFindPreAlt2(b, i, Cast[int](alt.max_off), a_len, b_len, a_off, a_want, b_off, b_want)
+            }
+            for i +% 16 <= l {
+                m0 := if a_len == 1 {
+                    simd.Vec[u8, 16].FromSlice(b, i +% a0o) == va0
+                } else {
+                    (simd.Vec[u8, 16].FromSlice(b, i +% a0o) == va0) & (simd.Vec[u8, 16].FromSlice(b, i +% a1o) == va1)
+                }
+                m1 := if b_len == 1 {
+                    simd.Vec[u8, 16].FromSlice(b, i +% b0o) == vb0
+                } else {
+                    (simd.Vec[u8, 16].FromSlice(b, i +% b0o) == vb0) & (simd.Vec[u8, 16].FromSlice(b, i +% b1o) == vb1)
+                }
+                mask := (m0 | m1).Bits()
+                if mask != 0 {
+                    return i +% raw.Ctz64(mask)
+                }
+                i = i +% 16
+            }
+            return i
+        }
         va1 := simd.Vec[u8, 16].Splat(a[1].want)
         va2 := simd.Vec[u8, 16].Splat(a[2].want)
         va3 := simd.Vec[u8, 16].Splat(a[3].want)
-        vb0 := simd.Vec[u8, 16].Splat(d[0].want)
         vb1 := simd.Vec[u8, 16].Splat(d[1].want)
         vb2 := simd.Vec[u8, 16].Splat(d[2].want)
         vb3 := simd.Vec[u8, 16].Splat(d[3].want)
+        // Check first 32 bytes inline to avoid cross-package / Cpu() overhead on dense matches.
+        for _ in 0..2 {
+            if i +% 16 > l {
+                return i
+            }
+            m0 := (simd.Vec[u8, 16].FromSlice(b, i +% Cast[int](a[0].off)) == va0) &
+                (simd.Vec[u8, 16].FromSlice(b, i +% Cast[int](a[1].off)) == va1) &
+                (simd.Vec[u8, 16].FromSlice(b, i +% Cast[int](a[2].off)) == va2) &
+                (simd.Vec[u8, 16].FromSlice(b, i +% Cast[int](a[3].off)) == va3)
+            m1 := (simd.Vec[u8, 16].FromSlice(b, i +% Cast[int](d[0].off)) == vb0) &
+                (simd.Vec[u8, 16].FromSlice(b, i +% Cast[int](d[1].off)) == vb1) &
+                (simd.Vec[u8, 16].FromSlice(b, i +% Cast[int](d[2].off)) == vb2) &
+                (simd.Vec[u8, 16].FromSlice(b, i +% Cast[int](d[3].off)) == vb3)
+            mask := (m0 | m1).Bits()
+            if mask != 0 {
+                return i +% raw.Ctz64(mask)
+            }
+            i = i +% 16
+        }
+        if l - i >= 128 {
+            a_off: [8]u8 = [a[0].off, a[1].off, a[2].off, a[3].off, a[4].off, a[5].off, a[6].off, a[7].off]
+            a_want: [8]u8 = [a[0].want, a[1].want, a[2].want, a[3].want, a[4].want, a[5].want, a[6].want, a[7].want]
+            b_off: [8]u8 = [d[0].off, d[1].off, d[2].off, d[3].off, d[4].off, d[5].off, d[6].off, d[7].off]
+            b_want: [8]u8 = [d[0].want, d[1].want, d[2].want, d[3].want, d[4].want, d[5].want, d[6].want, d[7].want]
+            return kernel.RegexFindPreAlt2(b, i, Cast[int](alt.max_off), a_len, b_len, a_off, a_want, b_off, b_want)
+        }
         for i +% 16 <= l {
-            m0 := (simd.Vec[u8, 16].FromSlice(wa0, i) == va0) & (simd.Vec[u8, 16].FromSlice(wa1, i) == va1) &
-                (simd.Vec[u8, 16].FromSlice(wa2, i) == va2) & (simd.Vec[u8, 16].FromSlice(wa3, i) == va3)
-            m1 := (simd.Vec[u8, 16].FromSlice(wb0, i) == vb0) & (simd.Vec[u8, 16].FromSlice(wb1, i) == vb1) &
-                (simd.Vec[u8, 16].FromSlice(wb2, i) == vb2) & (simd.Vec[u8, 16].FromSlice(wb3, i) == vb3)
+            m0 := (simd.Vec[u8, 16].FromSlice(b, i +% Cast[int](a[0].off)) == va0) &
+                (simd.Vec[u8, 16].FromSlice(b, i +% Cast[int](a[1].off)) == va1) &
+                (simd.Vec[u8, 16].FromSlice(b, i +% Cast[int](a[2].off)) == va2) &
+                (simd.Vec[u8, 16].FromSlice(b, i +% Cast[int](a[3].off)) == va3)
+            m1 := (simd.Vec[u8, 16].FromSlice(b, i +% Cast[int](d[0].off)) == vb0) &
+                (simd.Vec[u8, 16].FromSlice(b, i +% Cast[int](d[1].off)) == vb1) &
+                (simd.Vec[u8, 16].FromSlice(b, i +% Cast[int](d[2].off)) == vb2) &
+                (simd.Vec[u8, 16].FromSlice(b, i +% Cast[int](d[3].off)) == vb3)
             mask := (m0 | m1).Bits()
             if mask != 0 {
                 return i +% raw.Ctz64(mask)
@@ -820,13 +941,49 @@ FindPreAlt(b: []u8, alt: &PreAlt, from: int): int {
         return i
     }
     nb := Cast[int](alt.n)
+    if i +% 16 <= l {
+        var any := simd.Mask[u8, 16].FromBits(0)
+        for k in 0..nb {
+            br := alt.br[k]
+            c := br.c
+            lim_j := if Cast[int](br.len) > 4 { 4 } else { Cast[int](br.len) }
+            var m := (simd.Vec[u8, 16].FromSlice(b, i +% Cast[int](c[0].off)) | simd.Vec[u8, 16].Splat(c[0].fold)) == simd.Vec[u8, 16].Splat(c[0].want)
+            for j in 1..lim_j {
+                m = m & ((simd.Vec[u8, 16].FromSlice(b, i +% Cast[int](c[j].off)) | simd.Vec[u8, 16].Splat(c[j].fold)) == simd.Vec[u8, 16].Splat(c[j].want))
+            }
+            any = any | m
+        }
+        mask := any.Bits()
+        if mask != 0 {
+            return i +% raw.Ctz64(mask)
+        }
+        i = i +% 16
+    }
+    if l - i >= 128 {
+        var lens: [4]u8 = [0; 4]
+        var offs: [16]u8 = [0; 16]
+        var wants: [16]u8 = [0; 16]
+        var folds: [16]u8 = [0; 16]
+        for k in 0..nb {
+            br := alt.br[k]
+            lens[k] = if br.len > 4 { 4 } else { br.len }
+            for j in 0..4 {
+                idx := k * 4 + j
+                offs[idx] = br.c[j].off
+                wants[idx] = br.c[j].want
+                folds[idx] = br.c[j].fold
+            }
+        }
+        return kernel.RegexFindPreAltN(b, i, Cast[int](alt.max_off), nb, alt.fold, lens, offs, wants, folds)
+    }
     for i +% 16 <= l {
         var any := simd.Mask[u8, 16].FromBits(0)
         for k in 0..nb {
             br := alt.br[k]
             c := br.c
+            lim_j := if Cast[int](br.len) > 4 { 4 } else { Cast[int](br.len) }
             var m := (simd.Vec[u8, 16].FromSlice(b, i +% Cast[int](c[0].off)) | simd.Vec[u8, 16].Splat(c[0].fold)) == simd.Vec[u8, 16].Splat(c[0].want)
-            for j in 1..Cast[int](br.len) {
+            for j in 1..lim_j {
                 m = m & ((simd.Vec[u8, 16].FromSlice(b, i +% Cast[int](c[j].off)) | simd.Vec[u8, 16].Splat(c[j].fold)) == simd.Vec[u8, 16].Splat(c[j].want))
             }
             any = any | m

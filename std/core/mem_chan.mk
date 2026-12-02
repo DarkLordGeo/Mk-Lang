@@ -168,6 +168,20 @@ ChanMetaPut[T](st: *ChanState[T], m: ChanMeta[T]) {
     }
 }
 
+// ChanMetaMut borrows the plain fields of st in place; the caller holds the lock.
+ChanMetaMut[T](st: *ChanState[T]): mut ChanMeta[T] {
+    unsafe "st is a live ChanState; its lock is held, so no one else reads or writes m" {
+        return mut (*st).m
+    }
+}
+
+// ChanMetaRef borrows the plain fields of st read-only in place; the caller holds the lock.
+ChanMetaRef[T](st: *ChanState[T]): &ChanMeta[T] {
+    unsafe "st is a live ChanState; its lock is held, so no one else writes m" {
+        return &(*st).m
+    }
+}
+
 // ChanWatched reports whether a Select watches the channel (xq is not
 // empty): the one test an operation that may make the channel ready pays
 // when nobody watches; the caller holds the lock.
