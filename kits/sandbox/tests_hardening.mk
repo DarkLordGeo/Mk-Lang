@@ -198,6 +198,87 @@ CheckRuntimeBase(insns: []SockFilter, arch: u32, deny: u32) {
     }
 }
 
+// SignalNrs are, for arch, the calls that send a signal to a process or a
+// thread named by id: tgkill, tkill, kill, rt_sigqueueinfo,
+// rt_tgsigqueueinfo and pidfd_send_signal.
+SignalNrs(arch: u32): [6]u32 {
+    return [
+        ArchNr(arch, 234, 131),
+        ArchNr(arch, 200, 130),
+        ArchNr(arch, 62, 129),
+        ArchNr(arch, 129, 138),
+        ArchNr(arch, 297, 240),
+        424,
+    ]
+}
+
+// SignalArgs is a call's arguments (tgid or pid, tid, signal).
+SignalArgs(tgid: u64, tid: u64, sig: u64): [6]u64 {
+    var v := NoArgs()
+    v[0] = tgid
+    v[1] = tid
+    v[2] = sig
+    return v
+}
+
+test "the compute preset lets no call signal another process" (sys: &System) {
+    a := sys.arena
+    f := MinimalComputeSeccomp(a, 1).Must()
+    insns := f.Build(a).Must()
+    arch := HostAuditArch()
+    tgids: [5]u64 = [1, 2, 300, 0x7FFFFFFF, 0xFFFFFFFF_FFFFFFFF]
+    sigs: [3]u64 = [0, 9, 23]
+    for nr in SignalNrs(arch) {
+        for tgid in tgids {
+            for sig in sigs {
+                Assert(EvalSeccompBpf(insns, arch, nr, SignalArgs(tgid, tgid, sig)) == RetErrno(1))
+            }
+        }
+    }
+}
+
+test "the runtime base signals no other process on x86_64 and aarch64 under any default" (sys: &System) {
+    a := sys.arena
+    archs: [2]u32 = [AuditArchX8664, AuditArchAarch64]
+    defaults: [4]u32 = [RetErrno(1), RetErrno(13), SeccompRetKillProcess, SeccompRetTrap]
+    for arch in archs {
+        for d in defaults {
+            var f := NewSeccompFilter(a, arch, d)
+            f.AllowRuntimeBase().Must()
+            insns := f.Build(a).Must()
+            for nr in SignalNrs(arch) {
+                Assert(EvalSeccompBpf(insns, arch, nr, SignalArgs(1, 1, 9)) == d)
+                Assert(EvalSeccompBpf(insns, arch, nr, SignalArgs(4242, 4243, 23)) == d)
+                Assert(EvalSeccompBpf(insns, arch, nr, SignalArgs(0, 0, 0)) == d)
+            }
+        }
+    }
+}
+
+// Clone3Nr is clone3's number on both architectures.
+const Clone3Nr: u32 = 435
+
+test "clone3 fails with ENOSYS under the runtime base so libc falls back to clone" (sys: &System) {
+    a := sys.arena
+    // glibc's thread creation retries with clone only when clone3 fails with ENOSYS.
+    archs: [2]u32 = [AuditArchX8664, AuditArchAarch64]
+    defaults: [5]u32 = [RetErrno(1), RetErrno(95), SeccompRetKillProcess, SeccompRetTrap, SeccompRetAllow]
+    var size_args := NoArgs()
+    size_args[1] = 88 // sizeof(struct clone_args)
+    for arch in archs {
+        for d in defaults {
+            var f := NewSeccompFilter(a, arch, d)
+            f.AllowRuntimeBase().Must()
+            insns := f.Build(a).Must()
+            Assert(EvalSeccompBpf(insns, arch, Clone3Nr, NoArgs()) == RetErrno(38))
+            Assert(EvalSeccompBpf(insns, arch, Clone3Nr, size_args) == RetErrno(38))
+        }
+    }
+    preset := MinimalComputeSeccomp(a, 1).Must()
+    p_insns := preset.Build(a).Must()
+    Assert(EvalSeccompBpf(p_insns, HostAuditArch(), Clone3Nr, size_args) == RetErrno(38))
+}
+
 IsOsFailedCode(err: Error, want: i64): bool {
     match err {
         OsFailed(code: c, op: _) { return c == want }

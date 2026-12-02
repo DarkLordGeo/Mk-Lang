@@ -8,4 +8,5 @@ const Package = pkg.Package(
     bins: [pkg.Bin(name: "sandboxlinux", root: "app", subsystem: "console")],
     deps: [pkg.Dep(name: "sandbox", kit: "sandbox")],
     unsafe_modules: ["app"],
+    replace: [pkg.Dep(name: "kit:sandbox", path: "../../../kits/sandbox")],
 )
