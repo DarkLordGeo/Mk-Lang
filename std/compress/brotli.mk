@@ -77,6 +77,10 @@ const BInBufCap = 4096
 const BInitialPoolCap = 4096
 const BInitialWinCap = 1024
 
+// The most prefix trees a meta-block declares: 256 literal trees, 256
+// insert-and-copy block types and 256 distance trees.
+const BMaxTrees = 768
+
 // Order in which complex prefix code-length code lengths are stored (RFC 3.5).
 const BrClOrder: [18]int = [1, 2, 3, 4, 0, 5, 17, 6, 16, 7, 8, 9, 10, 11, 12, 13, 14, 15]
 
@@ -221,6 +225,19 @@ BAllocIn(a: &Arena): ?mut []u8 {
         return none
     }
     return some(s)
+}
+
+// BTakeIn asks the arena again for the input buffer NewBState could not
+// take. Nothing has been decoded while it is missing, so OutOfMemory is
+// the only error the state can hold then, and taking the buffer clears it.
+BTakeIn(s: mut BState) {
+    if s.in_buf.IsSome() {
+        return
+    }
+    if b := BAllocIn(s.arena) {
+        s.in_buf = some(b)
+        s.bad = BBOk
+    }
 }
 
 // NewBState initializes a fresh Brotli decoder state bounded by window_limit.
@@ -394,23 +411,30 @@ export view struct BrotliDecoder {
 }
 
 /// Returns a BrotliDecoder using a, permitting any RFC 7932 window size
-/// (WBITS 10..24, up to 16 MiB - 16 B). Allocation failures record OutOfMemory
-/// in Cause.
+/// (WBITS 10..24, up to 16 MiB - 16 B). It cannot fail: when a cannot give
+/// the input buffer, Cause is OutOfMemory and each Read asks a again.
 export BrotliDecoder.New(a: &Arena): BrotliDecoder {
     return BrotliDecoder(f: core.Filtered[BState].New(NewBState(a, BrMaxWindow)))
 }
 
 /// Returns a BrotliDecoder whose sliding window is bounded by window_limit
-/// bytes. Streams declaring a larger window fail with TooLarge.
+/// bytes. Streams declaring a larger window fail with TooLarge. It cannot
+/// fail, as New.
 export BrotliDecoder.NewWithLimit(a: &Arena, window_limit: int): BrotliDecoder {
     return BrotliDecoder(f: core.Filtered[BState].New(NewBState(a, window_limit)))
 }
 
 /// Reads up to buf.Len() uncompressed bytes from r, returning 0 at the end of
 /// the brotli stream. Fails with Error on malformed, truncated, or oversized
-/// streams, or ReadError when reading from r fails.
+/// streams, or ReadError when reading from r fails. While the arena has not
+/// given the input buffer it asks again, and fails with OutOfMemory when the
+/// arena still cannot; an allocation that fails later ends the stream with
+/// OutOfMemory.
 export BrotliDecoder.Read(mut self, r: mut Reader, buf: mut []u8): Error|ReadError!int {
     s := self.f.Mut()
+    if buf.Len() > 0 {
+        BTakeIn(s)
+    }
     if err := BCause(&*s) {
         fail err
     }
@@ -428,6 +452,8 @@ export BrotliDecoder.Read(mut self, r: mut Reader, buf: mut []u8): Error|ReadErr
 
 /// Wraps r as a Reader yielding uncompressed bytes using buf as its inline
 /// buffer. Any compress.Error is surfaced as ReadError and retained in Cause.
+/// While the arena has not given the input buffer, each read asks it again,
+/// as Read does.
 export BrotliDecoder.Reader(mut self, r: mut Reader, buf: mut []u8): Reader from self, r, buf {
     return (&BrotliPort).Reader(mut self.f, r, buf)
 }
@@ -1371,33 +1397,54 @@ BInitWindowSpec(s: mut BState, wbits: int): ReadError!void {
     s.phase = BPMbStart
 }
 
+// BEnsureCmapCap ensures the literal or distance context map holds at
+// least need entries, growing as BEnsureTreeCap does up to the 64 literal
+// or 4 distance contexts of 256 block types.
 BEnsureCmapCap(s: mut BState, is_dist: bool, need: int): ReadError!void {
     have := if is_dist { s.cmap_d_cap } else { s.cmap_l_cap }
     if have >= need {
         return
     }
-    next := s.arena.Slice[u8](need) else {
+    cap := BGrowCap(have, need, if is_dist { 4 * 256 } else { 64 * 256 })
+    next := s.arena.Slice[u8](cap) else {
         fail BSetErr(s, BBOom)
     }
     if is_dist {
         s.cmap_d = some(next)
-        s.cmap_d_cap = need
+        s.cmap_d_cap = cap
     } else {
         s.cmap_l = some(next)
-        s.cmap_l_cap = need
+        s.cmap_l_cap = cap
     }
 }
 
-// BEnsureTreeCap ensures s.trees holds at least need descriptors.
+// BEnsureTreeCap ensures s.trees holds at least need descriptors. It
+// grows to twice the old capacity or need, whichever is more, up to the
+// 768 a meta-block can declare, so meta-blocks that each declare more
+// trees leave at most twice the largest array in the arena.
 BEnsureTreeCap(s: mut BState, need: int): ReadError!void {
     if s.trees_cap >= need {
         return
     }
-    next := s.arena.Slice[BTree](need) else {
+    cap := BGrowCap(s.trees_cap, need, BMaxTrees)
+    next := s.arena.Slice[BTree](cap) else {
         fail BSetErr(s, BBOom)
     }
     s.trees = some(next)
-    s.trees_cap = need
+    s.trees_cap = cap
+}
+
+// BGrowCap is the capacity a buffer of cap entries grows to for need:
+// twice cap or need, whichever is more, but at most max when need is.
+BGrowCap(cap: int, need: int, max: int): int {
+    var c := 2 * cap
+    if c < need {
+        c = need
+    }
+    if c > max && need <= max {
+        c = max
+    }
+    return c
 }
 
 BFinishMetaBlock(s: mut BState) {
@@ -1900,6 +1947,7 @@ BStepCommand(s: mut BState, r: mut Reader, dst: mut []u8, dp: mut int): ReadErro
 
 // BrotliFill is the FilterPort fill function driving decompression into dst.
 BrotliFill(s: mut BState, r: mut Reader, dst: mut []u8): ReadError!int {
+    BTakeIn(s)
     if s.bad != BBOk {
         fail ReadError
     }

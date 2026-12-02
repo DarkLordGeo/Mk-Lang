@@ -35,7 +35,7 @@ const probeLimit = 30 * time.Second
 
 // Job is one process the exec-jobs child starts. Case and Suite name the
 // budgets it draws on (30 s a case, 3 min a suite): the jobs of one case (its
-// seeds) share CaseSeconds, the jobs of one (target, profile) share
+// seeds) share CaseSeconds, the jobs of one (target, mode) share
 // SuiteSeconds, and the child gives each job only what is left of both.
 type Job struct {
 	Argv         []string `json:"argv"`
@@ -126,6 +126,7 @@ func (h *harness) runLinux(d *Dogfood, cases []*Case, runs []*RunReport) {
 				cr.Status, cr.Reason = "skip", s.Skip
 				continue
 			}
+			cr.spec = s
 			// queued until a result of the case is judged: a batch that
 			// does not run leaves no case passed.
 			cr.Status = "queued"
@@ -147,8 +148,8 @@ func (h *harness) runLinux(d *Dogfood, cases []*Case, runs []*RunReport) {
 				if !ok {
 					break
 				}
-				j.Case, j.CaseSeconds = rr.Target+" "+rr.Profile+" "+c.Name, h.caseLimit.Seconds()
-				j.Suite, j.SuiteSeconds = rr.Target+" "+rr.Profile, h.suiteLimit.Seconds()
+				j.Case, j.CaseSeconds = rr.Target+" "+rr.mode().Name+" "+c.Name, h.caseLimit.Seconds()
+				j.Suite, j.SuiteSeconds = rr.Target+" "+rr.mode().Name, h.suiteLimit.Seconds()
 				cr.Command = strings.Join(j.Argv, " ")
 				jobs = append(jobs, j)
 				refs = append(refs, pending{rr, c, s, cr, x, work})
@@ -202,7 +203,7 @@ func (h *harness) runLinux(d *Dogfood, cases []*Case, runs []*RunReport) {
 	}
 	for _, rr := range runs {
 		for _, cr := range rr.Cases {
-			h.say("    %-4s %s %s %s", cr.Status, rr.Profile, cr.Name, firstOf(cr.Diffs, cr.Reason))
+			h.say("    %-4s %s %s %s", cr.Status, rr.mode().Name, cr.Name, firstOf(cr.Diffs, cr.Reason))
 		}
 	}
 }
