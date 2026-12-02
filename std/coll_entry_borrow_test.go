@@ -145,6 +145,26 @@ export Main(sys: &System) {
     _ = try e.Insert(a, k, n)
 }
 `, "3 E0504"},
+		{"arena entry insert of a linear value", `F(m: mut Map[int, Box[int]], b: Box[int]): OutOfMemory!void {
+    k := 1
+    var e := m.Entry(&k)
+    _ = try e.Insert(k, b)
+}
+
+G[V](m: mut Map[int, V], v: V): OutOfMemory!void {
+    k := 1
+    var e := m.Entry(&k)
+    _ = try e.Insert(k, v)
+}
+
+H(m: mut Map[int, Box[int]], b: Box[int]): OutOfMemory!void {
+    try m.Set(1, b)
+}
+
+J[V](m: mut Map[int, V], v: V): OutOfMemory!void {
+    try m.Set(1, v)
+}
+`, "4 E0701,10 E0701,14 E0701,18 E0701"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

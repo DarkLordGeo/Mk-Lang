@@ -87,7 +87,7 @@ export MapEntry[K, V].Value(mut self): ?mut V from self {
 /// Inserts k with v at the entry's place and returns the value, writable;
 /// the entry then finds it. k must equal the key the entry was made with,
 /// and that key must be absent: either is a panic (code 8). The arena
-/// frees the entries unconsumed, so a linear K or V panics (code 8) too.
+/// frees the entries unconsumed, so a call with a linear K or V is E0701.
 /// OutOfMemory when the table cannot grow, and then the caller still owns
 /// k and v and the entry is unchanged. k is not hashed again: one Eq with
 /// the entry's key. Expected O(1); growth is amortized O(1) and allocates

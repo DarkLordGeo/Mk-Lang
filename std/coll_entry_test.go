@@ -542,10 +542,10 @@ func TestCollEntry_Targets(t *testing.T) {
 }
 
 // TestCollEntry_Panics: an entry's Insert of a key that is present, or of
-// a key other than the entry's, panics with code 8 on every map kind, and
-// so does an arena map entry's Insert of a linear value, which the arena
-// would free unconsumed; a HeapMap entry's Insert that grows with another
-// allocator panics with code 12. Each exits 101 and names the call.
+// a key other than the entry's, panics with code 8 on every map kind (an
+// arena map entry's Insert of a linear value is E0701, in
+// TestCollEntry_BorrowRejections); a HeapMap entry's Insert that grows with
+// another allocator panics with code 12. Each exits 101 and names the call.
 func TestCollEntry_Panics(t *testing.T) {
 	t.Parallel()
 	cases := []struct{ name, body, msg string }{
@@ -592,15 +592,6 @@ func TestCollEntry_Panics(t *testing.T) {
     k := 1
     var e := m.Entry(&k)
     _ = try e.Insert(3, 2)`, "MapEntry.Insert of another key"},
-		{"arena linear value", `var m := Map[int, Box[int]].New(sys.arena)
-    k := 1
-    var e := m.Entry(&k)
-    b := try Box[int].New(sys.heap.Alloc(), 1)
-    v := e.Insert(k, b) else {
-        b.Free(sys.heap.Alloc())
-        return
-    }
-    _ = v.Ref()`, "MapEntry.Insert would store a linear value in an arena"},
 		{"text present", `a := sys.heap.Alloc()
     var m := TextMap[int].New(a)
     defer m.Free(a)
