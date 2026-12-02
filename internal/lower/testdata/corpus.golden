@@ -13451,6 +13451,201 @@ body m.UseMut generics=1 params=1 {
   bb0:
     return normal
 }
+== memory.md, ok block 43
+body m#impl(m.Drain for m.Slot):Drain generics=0 params=1 {
+  let _0: void // return
+  let _1: &Slot // param 1 self
+  let _2: &Spin[?Res] // temp
+  let _3: SpinGuard[?Res] // temp
+  let _4: SpinGuard[?Res] // var g
+  let _5: mut SpinGuard[?Res] // temp
+  let _6: mut ?Res // temp
+  let _7: ?Res // temp
+  let _8: ?Res // temp
+  let _9: ?Res // v
+  let _10: void // temp
+  let _11: ?Res // temp
+  let _12: u64 // temp
+  let _13: Res // r
+  let _14: void // temp
+  bb0:
+    _2 = &(*_1).0
+    _3 = call std.atomic.Spin:Lock[?Res](copy _2) -> bb1
+  bb1:
+    _4 = move _3
+    scope_end _3
+    scope_end _2
+    _5 = mut _4
+    _6 = call std.atomic.SpinGuard:Mut[?Res](move _5) -> bb2
+  bb2:
+    _7 = none()
+    _8 = call std.core.Replace[?Res](move _6, move _7) -> bb3
+  bb3:
+    _9 = move _8
+    scope_end _8
+    scope_end _7
+    scope_end _6
+    scope_end _5
+    _10 = call std.atomic.SpinGuard:Unlock[?Res](move _4) -> bb4
+  bb4:
+    scope_end _10
+    _11 = move _9
+    _12 = Discriminant(_11)
+    switch copy _12 [1: bb5, _: bb6]
+  bb5:
+    _13 = move (_11 as some).0
+    _14 = call m.Res:Close(move _13) -> bb8
+  bb6:
+    goto bb7
+  bb7:
+    scope_end _12
+    scope_end _11
+    scope_end _9
+    scope_end _4
+    return normal
+  bb8:
+    scope_end _14
+    scope_end _13
+    goto bb7
+}
+body m#impl(std.core.Format for m.Full):Format generics=0 params=2 {
+  let _0: WriteError!void // return
+  let _1: &Full // param 1 self
+  let _2: mut Writer // param 2 w
+  let _3: WriteError // temp
+  let _4: void // temp
+  bb0:
+    _4 = call std.core.Writer:Str(reborrow copy _2, const str "Full") -> bb2 err try _3 -> bb1
+  bb1:
+    _0 = err(copy _3)
+    scope_end _4
+    scope_end _3
+    return try
+  bb2:
+    scope_end _4
+    scope_end _3
+    _0 = ok()
+    return normal
+}
+body m.Caller generics=0 params=0 {
+  let _0: Full!Slot // return
+  let _1: Res // temp
+  let _2: ?Res // temp
+  let _3: Spin[?Res] // temp
+  let _4: Slot // s
+  let _5: Full // temp
+  let _6: bool // temp
+  let _7: &Slot // temp
+  let _8: void // temp
+  let _9: void // temp
+  bb0:
+    _1 = call m.Acquire(const str "a") -> bb1
+  bb1:
+    _2 = some(move _1)
+    _3 = call std.atomic.Spin:New[?Res](move _2) -> bb2
+  bb2:
+    _4 = m.Slot(move _3)
+    scope_end _3
+    scope_end _2
+    scope_end _1
+    _6 = call m.Cond() -> bb4
+  bb3:
+    _0 = err(copy _5)
+    onerr_guard _4 -> bb7, bb6
+  bb4:
+    _7 = &_4
+    _8 = call m.Check[Slot](copy _7, copy _6) -> bb5 err try _5 -> bb3
+  bb5:
+    scope_end _8
+    scope_end _7
+    scope_end _6
+    scope_end _5
+    _0 = ok(move _4)
+    scope_end _4
+    return normal
+  bb6:
+    scope_end _8
+    scope_end _7
+    scope_end _6
+    scope_end _5
+    scope_end _4
+    return try
+  bb7 (onerr 0):
+    _9 = call m.Slot:Close(move _4) -> bb8
+  bb8 (onerr 0):
+    scope_end _9
+    goto bb6
+}
+body m.Check generics=1 params=2 {
+  let _0: Full!void // return
+  let _1: &$0 // param 1 x
+  let _2: bool // param 2 room
+  let _3: void // temp
+  let _4: bool // temp
+  let _5: Full // temp
+  bb0:
+    _3 = call m.Drain.method0[$0](copy _1) -> bb1
+  bb1:
+    scope_end _3
+    _4 = Not(copy _2)
+    switch copy _4 [0: bb3, _: bb2]
+  bb2:
+    _5 = m.Full()
+    _0 = err(copy _5)
+    scope_end _5
+    scope_end _4
+    return fail new-error
+  bb3:
+    goto bb4
+  bb4:
+    scope_end _4
+    _0 = ok()
+    return normal
+}
+body m.Slot:Close generics=0 params=1 {
+  let _0: void // return
+  let _1: Slot // param 1 self
+  let _2: Slot // temp
+  let _3: Spin[?Res] // s
+  let _4: ?Res // temp
+  let _5: u64 // temp
+  let _6: Res // r
+  let _7: void // temp
+  bb0:
+    _2 = move _1
+    _3 = move _2.0
+    scope_end _2
+    _4 = call std.atomic.Spin:Into[?Res](move _3) -> bb1
+  bb1:
+    _5 = Discriminant(_4)
+    switch copy _5 [1: bb2, _: bb3]
+  bb2:
+    _6 = move (_4 as some).0
+    _7 = call m.Res:Close(move _6) -> bb5
+  bb3:
+    goto bb4
+  bb4:
+    scope_end _5
+    scope_end _4
+    scope_end _3
+    return normal
+  bb5:
+    scope_end _7
+    scope_end _6
+    goto bb4
+}
+body m.Use generics=1 params=1 {
+  let _0: void // return
+  let _1: &$0 // param 1 x
+  bb0:
+    return normal
+}
+body m.UseMut generics=1 params=1 {
+  let _0: void // return
+  let _1: mut $0 // param 1 x
+  bb0:
+    return normal
+}
 == overview.md, ok block 1
 body m.Use generics=1 params=1 {
   let _0: void // return
