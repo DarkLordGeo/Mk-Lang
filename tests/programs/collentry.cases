@@ -1,3 +1,0 @@
-# Map entries, hashed lookups, HeapList.SwapRemove and Truncate: both profiles, both targets.
-case ok
-stdout collentry.out

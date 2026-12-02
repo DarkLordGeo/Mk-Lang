@@ -1937,7 +1937,7 @@ Every type in the table is a `view`, because its memory sits behind a private po
 - `File`, `Stream` and `Listener`, which hold no references;
 - `Io`, `Heap` and `Alloc`, which are handles. `Io` holds no loans.
 
-The iterators `Split`, `Lines`, `Words`, `Scalars`, `MapIter`, `MapIterMut`, `TextMapIter`, `TextMapIterMut`, `Chunks`, `ChunksMut`, `SliceIterMut`, `PoolIter`, `PoolIterMut`, `HeapPoolIter`, `HeapPoolIterMut`, `SmallListIter`, `DequeIter`, `DequeIterMut`, `BTreeIter`, `BTreeIterMut` and `BitsetIterOnes` are views too, and so are the map entries `MapEntry`, `HeapMapEntry` and `TextMapEntry`.
+The iterators `Split`, `Lines`, `Words`, `Scalars`, `MapIter`, `MapIterMut`, `TextMapIter`, `TextMapIterMut`, `Chunks`, `ChunksMut`, `SliceIterMut`, `PoolIter`, `PoolIterMut`, `HeapPoolIter`, `HeapPoolIterMut`, `SmallListIter`, `DequeIter`, `DequeIterMut`, `BTreeIter`, `BTreeIterMut` and `BitsetIterOnes` are views too.
 
 ### Zero-valid types
 
@@ -11969,7 +11969,7 @@ See also: [the tour](overview.md), which teaches the Mk forms in order, and [the
 
 The standard library is a set of modules under `std`. A small set of names, the prelude, is visible in every module without an import. Everything else comes from an `import std.x` line, and you name it through the module's last component: `fs.Open`, `time.Now`.
 
-Prelude, no import needed: `Alloc Arch Arena Block Box Canceled Cell Chan Chunks ChunksMut Closed Code Eq Field Flow FlowKind Format Free Gen Guard Hash HashKey Hasher Heap HeapList HeapMap HeapMapEntry HeapText Io Limits Lines List Map MapEntry MapIter MapIterMut Method Mutex Ord Os OutOfMemory Param ParseError Path Print ReadError Reader Receiver Replace Scalars Scope Set Slice SliceIterMut Split StackSize Swap System TargetInfo Text TextMap TextMapEntry TextMapIter TextMapIterMut Type TypeKind Utf8Error Variant Words WriteError Writer`. Of these, `Gen Type Code Block Field Variant Method Param TypeKind Receiver Flow FlowKind` are the generator API of section 11, so a generator module names them with no import.
+Prelude, no import needed: `Alloc Arch Arena Block Box Canceled Cell Chan Chunks ChunksMut Closed Code Eq Field Flow FlowKind Format Free Gen Guard Hash HashKey Hasher Heap HeapList HeapMap HeapText Io Limits Lines List Map MapIter MapIterMut Method Mutex Ord Os OutOfMemory Param ParseError Path Print ReadError Reader Receiver Replace Scalars Scope Set Slice SliceIterMut Split StackSize Swap System TargetInfo Text TextMap TextMapIter TextMapIterMut Type TypeKind Utf8Error Variant Words WriteError Writer`. Of these, `Gen Type Code Block Field Variant Method Param TypeKind Receiver Flow FlowKind` are the generator API of section 11, so a generator module names them with no import.
 
 The prelude is exactly these names, and `std.core` exports them; [std.core](std/core.md) documents them. `TargetInfo`, `Arch` and `Os` are declared in `std.target` and re-exported by `std.core` as aliases, so they are the same types. The built-in bounds `Plain`, `Send`, `Share` and `Fields` are not prelude names but universe names, like `Assert`: no module declares them.
 
@@ -12213,9 +12213,6 @@ Map[K, V].Set(mut self, k: K into self, v: V into self): OutOfMemory!void
 Map[K, V].Replace(mut self, k: K into self, v: V into self): OutOfMemory!?V
 Map[K, V].Ensure(mut self, k: K into self, v: V into self): OutOfMemory!mut V from self
 Map[K, V].Has(&self, k: &K): bool
-Map[K, V].Entry(mut self, k: &K): MapEntry[K, V] from self, k
-Map[K, V].KeyHash(&self, k: &K): u64
-Map[K, V].GetHashed(&self, hash: u64, k: &K): ?&V
 Map[K, V].Remove(mut self, k: &K): ?V
 Map[K, V].Len(&self): int
 Map[K, V].Iter(&self): MapIter[K, V]
@@ -12227,9 +12224,6 @@ Map[K, V].ShrinkToFit(mut self)
 Map[K, V].Clear(mut self)
 MapIter[K, V].Next(mut self): ?(key: &K, value: &V) from self.map
 MapIterMut[K, V].Next(mut self): ?(key: &K, value: mut V) from self.map
-MapEntry[K, V].Found(&self): bool
-MapEntry[K, V].Value(mut self): ?mut V from self
-MapEntry[K, V].Insert(mut self, k: K into self, v: V into self): OutOfMemory!mut V from self
 
 Set[T].New(a: &Arena): Set[T]
 Set[T].NewKeyed(a: &Arena, key: HashKey): Set[T]
@@ -12258,9 +12252,6 @@ HeapList[T].Push(mut self, a: &Alloc, x: T into self): OutOfMemory!void
 HeapList[T].Pop(mut self): ?T
 HeapList[T].Len(&self): int
 HeapList[T].Remove(mut self, i: int): T
-HeapList[T].SwapRemove(mut self, i: int): T
-HeapList[T].Truncate(mut self, n: int)
-HeapList[T].Resize(mut self, a: &Alloc, n: int, x: T into self): OutOfMemory!void
 HeapList[T].Insert(mut self, a: &Alloc, i: int, x: T into self): OutOfMemory!void
 HeapList[T].Extend(mut self, a: &Alloc, xs: []T): OutOfMemory!void *xs into self
 HeapList[T].Clear(mut self)
@@ -12278,13 +12269,6 @@ HeapMap[K, V].GetMut(mut self, k: &K): ?mut V
 HeapMap[K, V].Set(mut self, a: &Alloc, k: K into self, v: V into self): OutOfMemory!void
 HeapMap[K, V].Replace(mut self, a: &Alloc, k: K into self, v: V into self): OutOfMemory!?V
 HeapMap[K, V].Ensure(mut self, a: &Alloc, k: K into self, v: V into self): OutOfMemory!mut V from self
-HeapMap[K, V].Has(&self, k: &K): bool
-HeapMap[K, V].Entry(mut self, k: &K): HeapMapEntry[K, V] from self, k
-HeapMap[K, V].KeyHash(&self, k: &K): u64
-HeapMap[K, V].GetHashed(&self, hash: u64, k: &K): ?&V
-HeapMapEntry[K, V].Found(&self): bool
-HeapMapEntry[K, V].Value(mut self): ?mut V from self
-HeapMapEntry[K, V].Insert(mut self, a: &Alloc, k: K into self, v: V into self): OutOfMemory!mut V from self
 HeapMap[K, V].Remove(mut self, k: &K): ?V
 HeapMap[K, V].Len(&self): int
 HeapMap[K, V].Iter(&self): MapIter[K, V]
@@ -12304,13 +12288,6 @@ TextMap[V].GetMut(mut self, k: str): ?mut V
 TextMap[V].Set(mut self, a: &Alloc, k: str, v: V into self): OutOfMemory!void
 TextMap[V].Replace(mut self, a: &Alloc, k: str, v: V into self): OutOfMemory!?V
 TextMap[V].Ensure(mut self, a: &Alloc, k: str, v: V into self): OutOfMemory!mut V from self
-TextMap[V].Has(&self, k: str): bool
-TextMap[V].Entry(mut self, k: str): TextMapEntry[V] from self, k
-TextMap[V].KeyHash(&self, k: str): u64
-TextMap[V].GetHashed(&self, hash: u64, k: str): ?&V
-TextMapEntry[V].Found(&self): bool
-TextMapEntry[V].Value(mut self): ?mut V from self
-TextMapEntry[V].Insert(mut self, a: &Alloc, v: V into self): OutOfMemory!mut V from self
 TextMap[V].Remove(mut self, a: &Alloc, k: str): ?V
 TextMap[V].Len(&self): int
 TextMap[V].Iter(&self): TextMapIter[V]
