@@ -3,10 +3,10 @@
 // this file is the module's front door.
 //
 // What: the errors, Config, DefaultConfig, Version, Identity and
-// SystemPoolOf. The key schedule, records, messages, connection and roles
-// are in files of their own. Not built: resumption and PSK, 0-RTT, client
-// certificates, renegotiation, compression. Experimental until it has had
-// an outside security review.
+// SystemPoolOf. The key schedule, records, messages, connection, roles and
+// session resumption are in files of their own. Not built: external PSKs,
+// 0-RTT, client certificates, renegotiation, compression. Experimental
+// until it has had an outside security review.
 //
 // How: every secret, key and IV lives in a key object of std.crypto (Prk,
 // AesGcm) or in a fixed array of this module that is wiped with
@@ -88,14 +88,29 @@ export struct Config {
     /// The longest a Close may wait for the peer before it fails with
     /// time.TimedOut, also under a NoCancel Io.
     export close: time.Duration
+    /// A client: whether it asks for TLS 1.3 session tickets (RFC 8446
+    /// 4.2.9) and keeps the last one each connection gets, for
+    /// Conn.Session, and offers session. false asks for none.
+    export resume: bool
+    /// A client with resume: the session to resume (RFC 8446 2.2), from
+    /// Conn.Session of an earlier connection. It is offered only to the
+    /// host it was verified for and until it expires; a server that does
+    /// not take it makes a full handshake. none resumes nothing.
+    export session: ?&Session
+    /// A server: the key its session tickets are sealed with. With one,
+    /// the server sends a ticket after each handshake whose client asked
+    /// for tickets, and resumes a client that offers a ticket sealed under
+    /// it, for up to 7 days from the session's full handshake. none issues
+    /// no ticket and resumes nothing.
+    export tickets: ?&TicketKey
     sealed: u8
 }
 
 /// The default settings: trust the system's roots (roots is none), offer
 /// no application protocol, TLS 1.3 only, a 10-second handshake limit and
-/// a 5-second close limit, and no server identities.
+/// a 5-second close limit, no server identities, and no resumption.
 export const DefaultConfig: Config = Config(roots: none, identities: [], alpn: [], min_version: Version.Tls13,
-    handshake: time.Seconds(10), close: time.Seconds(5), sealed: 0)
+    handshake: time.Seconds(10), close: time.Seconds(5), resume: false, session: none, tickets: none, sealed: 0)
 
 // SystemPoolOf is the pool a client with roots none verifies against:
 // x509.SystemPool's, kept for the process in one block of h, or, where it
