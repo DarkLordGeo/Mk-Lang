@@ -182,11 +182,6 @@ export HeapMapEntry[K, V].Insert(mut self, a: &Alloc, k: K into self, v: V into 
     return SlotMut(ValueAt(self.map.slots, j), 0)
 }
 
-/// Whether k is present. Expected O(1); allocates nothing.
-export HeapMap[K, V].Has(&self, k: &K): bool {
-    return TableFind(&self.t, TableHash(&self.t, k), k) >= 0
-}
-
 /// The map's hash of k, for GetHashed. A map made by NewKeyed hashes under
 /// its own key, so the hash belongs to this map. Expected O(1) for a fixed
 /// size key, O(k's bytes) for text; allocates nothing.
@@ -248,12 +243,6 @@ export TextMapEntry[V].Insert(mut self, a: &Alloc, v: V into self): OutOfMemory!
     SlotWrite(ValueAt(self.map.slots, j), 0, v)
     self.at = j
     return SlotMut(ValueAt(self.map.slots, j), 0)
-}
-
-/// Whether k is present. Expected O(1 + k.Len()); allocates nothing.
-export TextMap[V].Has(&self, k: str): bool {
-    p := TextProbe(&self.t, k)
-    return TableFind(&self.t, p.hash, &p.key) >= 0
 }
 
 /// The map's hash of k, for GetHashed. A map made by NewKeyed hashes under

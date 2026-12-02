@@ -3,8 +3,8 @@
 // a free with the wrong allocator must be caught, not corrupt the heap.
 //
 // What: HeapList, HeapMap, TextMap (with TextMapIter) and HeapText, each with
-// New, its growth and lookup methods, and the release trio Free, FreeEmpty
-// and FreeEach.
+// New, its growth, editing and lookup methods, and the release trio Free,
+// FreeEmpty and FreeEach.
 //
 // How: each container records the allocator it was made with and compares it
 // with the one passed in only when it allocates or frees (panic code 12 on a
@@ -333,6 +333,11 @@ export HeapMap[K, V].Get(&self, k: &K): ?&V {
     return some(SlotRef(ValueAt(self.t.slots, i), 0))
 }
 
+/// Whether k is present. Expected O(1); allocates nothing.
+export HeapMap[K, V].Has(&self, k: &K): bool {
+    return TableFind(&self.t, TableHash(&self.t, k), k) >= 0
+}
+
 /// The value stored for k, writable in place, or none. Expected O(1); allocates
 /// nothing.
 export HeapMap[K, V].GetMut(mut self, k: &K): ?mut V {
@@ -536,6 +541,12 @@ export TextMap[V].Get(&self, k: str): ?&V {
         return none
     }
     return some(SlotRef(ValueAt(self.t.slots, i), 0))
+}
+
+/// Whether k is present. Expected O(1 + k.Len()); allocates nothing.
+export TextMap[V].Has(&self, k: str): bool {
+    p := TextProbe(&self.t, k)
+    return TableFind(&self.t, p.hash, &p.key) >= 0
 }
 
 /// The value stored for k, writable in place, or none. Expected O(1 + k.Len());
