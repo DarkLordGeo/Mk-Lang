@@ -10,7 +10,7 @@
 // How: stack and byval arguments are stored first, register arguments are
 // loaded last, so no copy can clobber an argument register; a scalar staged
 // into an 8-byte temporary is loaded at its part's width with the slot's
-// extension, as invokeCall always did.
+// extension, as invokeCall does.
 
 package native
 

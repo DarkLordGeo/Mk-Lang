@@ -13,7 +13,9 @@
 // argument is staged into a temporary, stack parts are written into that
 // area at [rbp + 16 + offset], an indirect argument passes on the pointer
 // the caller received (kept in a frame slot when it came in a register, left
-// in place when it came on the stack), a hidden result pointer passes on the
+// in place when it came on the stack) after its homed copy, which the body
+// may have changed through a shared reference, is copied back through that
+// pointer, a hidden result pointer passes on the
 // caller's own, register arguments are loaded last, and the epilogue ends in
 // a jump to the callee (through R11 for a fn value).
 
@@ -99,6 +101,21 @@ func (fe *fnEmit) emitTailCall(t *mir.Terminator) {
 		}
 	}
 	const incoming = 16 // [rbp] saved rbp, [rbp+8] return address
+	// An indirect argument passes on the pointer it came in, but the body
+	// worked on its homed copy, which a non-var parameter of an
+	// interior-mutable type may have changed: copy it back first.
+	for i, loc := range ns.pLocs {
+		dst := fe.locals[i+1]
+		if loc.slot.Kind != abi.Indirect || dst.size == 0 {
+			continue
+		}
+		if loc.partInReg[0] {
+			a.movLoad(8, RAX, RBP, -fe.inPtr[i])
+		} else {
+			a.movLoad(8, RAX, RBP, incoming+loc.stkOff[0])
+		}
+		fe.copyBytes(RAX, 0, RBP, -dst.off, dst.size)
+	}
 	for i, loc := range ns.pLocs {
 		if loc.slot.Kind != abi.Direct {
 			continue
