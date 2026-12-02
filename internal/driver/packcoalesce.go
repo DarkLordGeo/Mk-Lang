@@ -59,9 +59,8 @@ const (
 	// this count keep mono.Partition's exact packs.
 	userCoalesceThreshold = 16
 
-	// userPackBuckets is the target bucket count across small user modules in
-	// optimized (ThinLTO) multi-module builds: keeps ThinLTO backend spawns low
-	// while preserving balanced 8-core scheduling.
+	// userPackBuckets is the default budget for optimized builds, outside the
+	// smaller budget for distributed COFF ThinLTO.
 	userPackBuckets = 16
 
 	// devUserPackBuckets is the target bucket count for dev (non-LTO) builds:
@@ -110,6 +109,7 @@ func (w *world) coalescePacks(in *mono.Instances, packs []mono.Pack) []mono.Pack
 	var small []modGroup
 	userPackCount := 0
 	optimized := w.cfg.Profile.Optimized()
+	coffLTO := w.useCOFFThinLTOPacks()
 	isolateAsm := !optimized && w.cfg.Backend == BackendNative && w.cfg.Target.Arch == types.ArchX64 &&
 		(w.cfg.Target.OS == types.OSWindows || w.cfg.Target.OS == types.OSLinux)
 	// mono.Partition sorts packs by owning module, so each module is one run.
@@ -136,9 +136,9 @@ func (w *world) coalescePacks(in *mono.Instances, packs []mono.Pack) []mono.Pack
 			if isolateAsm {
 				var asm []mono.Pack
 				ps, asm = splitAsmPacks(in, ps, path)
-				out = append(out, superPacks(in, asm, path, optimized)...)
+				out = append(out, superPacks(in, asm, path, optimized, coffLTO)...)
 			}
-			out = append(out, superPacks(in, ps, path, optimized)...)
+			out = append(out, superPacks(in, ps, path, optimized, coffLTO)...)
 		} else {
 			small = append(small, modGroup{path: path, owner: owner, packs: ps, ops: ops})
 		}
@@ -155,7 +155,9 @@ func (w *world) coalescePacks(in *mono.Instances, packs []mono.Pack) []mono.Pack
 		}
 	} else {
 		targetBuckets := userPackBuckets
-		if !optimized {
+		if coffLTO {
+			targetBuckets = coffThinLTOBuckets
+		} else if !optimized {
 			targetBuckets = devUserPackBuckets
 		}
 		if len(small) <= targetBuckets {
@@ -321,10 +323,13 @@ func packFragment(in *mono.Instances, pk mono.Pack, path string, start, end int)
 // a member that would exceed the ops cap. An indivisible oversized member
 // stays alone. Cap-driven cuts can shift until the next unchanged name cut
 // (or the end of the module), but cannot affect packs beyond it.
-func superPacks(in *mono.Instances, packs []mono.Pack, path string, optimized bool) []mono.Pack {
+func superPacks(in *mono.Instances, packs []mono.Pack, path string, optimized, coffLTO bool) []mono.Pack {
 	modulus, maxOps := uint64(iface.PackCutModulus*8), uint64(16_000)
 	if optimized {
 		modulus, maxOps = iface.PackCutModulus*16, 24_000
+		if coffLTO {
+			modulus = iface.PackCutModulus * coffThinLTOCutFactor
+		}
 	}
 	var out, pending []mono.Pack
 	var ops uint64
