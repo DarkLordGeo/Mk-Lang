@@ -228,7 +228,7 @@ func (fg *fnGen) declareLocals() {
 			continue
 		}
 		a := fg.localAddr(mir.LocalID(li)).v
-		if a.IsZero() || !a.Ty.IsPtr() {
+		if !a.Ty.IsPtr() {
 			continue
 		}
 		scope := fg.dbgSP

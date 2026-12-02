@@ -4,8 +4,9 @@
 // What: repr (a type's representation) with reprOf and computeRepr,
 // sizeAlign and layout, and loadMD and tagMD (load metadata).
 //
-// How: every local lives in memory; scalars are loaded and stored with their
-// scalar type, aggregates are bytes read through types.Layout. Loads carry
+// How: a single-use scalar temporary selected by ssaTemps (ssatemp.go) is kept
+// as an SSA value. In memory, scalars are loaded and stored with their scalar
+// type, and aggregates are bytes read through types.Layout. Loads carry
 // !range, !nonnull, !noundef and !align, which are sound because writing
 // through a raw pointer under a live loan, or making an invalid bool, char
 // or enum value, is undefined behaviour. reprOf memoizes per pack.

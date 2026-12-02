@@ -2,9 +2,9 @@
 // element, a deref) uses the type's layout, and loads and stores must carry
 // the facts LLVM needs to optimize them.
 //
-// What: readAddr and placeAddr, downcast and the variant and error helpers,
-// indexAddr, the slice length helpers (lenMax, loadLen, storeSlice), scalar
-// loads and stores, operand, the memory helpers, entry allocas and
+// What: readAddr, localAddr and placeAddr, downcast and the variant and error
+// helpers, indexAddr, the slice length helpers (lenMax, loadLen, storeSlice),
+// scalar loads and stores, operand, the memory helpers, entry allocas and
 // frameProbe.
 //
 // How: a place is an address at types.Layout offsets; a downcast selects a
