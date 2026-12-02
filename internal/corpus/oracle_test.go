@@ -195,7 +195,8 @@ func judgeKnown(t *testing.T, or *oracleRun, target string) {
 // OracleQuickBase, 64 accepted programs, 4 seeds each, one batch: an LLVM
 // dev build, an LLVM release build, a --backend=native dev build and the
 // evaluator half, all four equal but for the divergences oracle4_known.txt
-// lists, each of which must still reproduce. The native side must emit some
+// lists, each of which must still reproduce. The evaluator must run every
+// program (a refusal fails the set, so its side is never compared on fewer). The native side must emit some
 // program's code itself (internal/native falls back to LLVM per pack), or
 // it would compare nothing LLVM dev does not. Its time is logged, never
 // asserted. The Linux leaf cross-builds the same batch and runs it in WSL,
@@ -230,6 +231,9 @@ func TestOracle_Quick(t *testing.T) {
 				needWSLRun(t, target, true)
 			}
 			or := runOracleBatch(t, check, "quick", progs, seeds, nil, target)
+			if or.noEval != 0 {
+				t.Errorf("the evaluator ran %d of %d programs; it must run every one", len(progs)-or.noEval, len(progs))
+			}
 			judgeKnown(t, or, target)
 			nat, fb, why := or.cover.counts()
 			if nat == 0 {

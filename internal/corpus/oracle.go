@@ -475,10 +475,12 @@ func OracleEval(check UnitChecker, unit string, p SoundProgram, ks []uint64, wan
 // a full program's io or a is the soundness host's alone.
 // An oracle program is accepted, trap-free and fuel-free by construction, so
 // a rejection, a violation, a Skipped run or an evaluator error is an error.
-// A tagged run that refuses an operation the evaluator does not perform (a
-// fact of the run such as runtime.Cycles, an extern, an asm block) is the
-// one exception: the evaluator cannot run p, and the error is an
-// *OracleEvalRefused, on which the oracle compares p's compiled sides alone.
+// A tagged run that refuses a fact of the run (oracleRunFact: a bodiless
+// extern such as runtime.Cycles, an asm block) is the one exception: the
+// evaluator cannot run p, and the error is an *OracleEvalRefused, on which an
+// oracle that lists p as a program the evaluator may refuse compares its
+// compiled sides alone. Any other refusal (pointer-bytes, raw-access,
+// global, io, ...) is an error like the rest.
 func OracleEvalSeam(s *driver.CorpusSession, unit string, p SoundProgram, ks []uint64) ([]int64, error) {
 	out := s.CheckUnit(driver.UnitInput{Name: unit, Files: []driver.UnitFile{{Path: "sound.mk", Text: p.Text}}})
 	if class, codes := classifySound(out.Report); class != "accepted" {
@@ -490,7 +492,7 @@ func OracleEvalSeam(s *driver.CorpusSession, unit string, p SoundProgram, ks []u
 		switch {
 		case len(tr.Violations) > 0:
 			return nil, fmt.Errorf("evaluator half: program %#x k %#x: tagged run: %s (a soundness finding)", p.Seed, k, tr.Violations[0].Text)
-		case tr.Skipped == "" && tr.ErrKind == "refused":
+		case tr.Skipped == "" && tr.ErrKind == "refused" && oracleRunFact(tr.ErrText):
 			return nil, &OracleEvalRefused{Seed: p.Seed, K: k, What: tr.ErrText}
 		case tr.Skipped != "" || tr.ErrKind != "":
 			return nil, fmt.Errorf("evaluator half: program %#x k %#x: tagged run skipped %q, err %s %s", p.Seed, k, tr.Skipped, tr.ErrKind, tr.ErrText)
@@ -515,6 +517,19 @@ type OracleEvalRefused struct {
 
 func (e *OracleEvalRefused) Error() string {
 	return fmt.Sprintf("evaluator half: program %#x k %#x: the evaluator cannot run it: refused %s", e.Seed, e.K, e.What)
+}
+
+// oracleRunFacts are the refusals that are facts of the run, spelled as
+// types.Refusal's String: a call of a bodiless extern and an asm statement.
+// The evaluator never performs them, whatever it is given; every other
+// refusal is of something a correct evaluator runs in an oracle program.
+var oracleRunFacts = []string{"extern", "asm"}
+
+// oracleRunFact reports whether what, a refused run's ErrText ("extern:
+// runtime.Cycles is a fact of the run"), refuses one of oracleRunFacts.
+func oracleRunFact(what string) bool {
+	kind, _, _ := strings.Cut(what, ":")
+	return slices.Contains(oracleRunFacts, kind)
 }
 
 // oraclePlain reports whether the evaluator half also runs p in the plain
