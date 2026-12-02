@@ -617,9 +617,9 @@ func (c *checker) boundaryOriginSetsForStore(st *state, t *mir.Terminator, fv *f
 				alloc := !c.allocReferent(args[qi])
 				var rd setID
 				if round == 0 {
-					rd = c.behindOrigin(st, argH[qi], orig.Path, alloc)
+					rd = c.behindOrigin(st, argH[qi], orig.Path, alloc, c.argReferent(args[qi]))
 				} else {
-					base := c.behindOrigin(st, own[qi], orig.Path, alloc)
+					base := c.behindOrigin(st, own[qi], orig.Path, alloc, c.argReferent(args[qi]))
 					rd = c.sets.unite(base, c.sets.minus(argH[qi], own[qi]))
 				}
 				S = c.sets.unite(S, rd)
@@ -641,56 +641,6 @@ func (c *checker) boundaryOriginSetsForStore(st *state, t *mir.Terminator, fv *f
 	return S, sh, drop, dropAt
 }
 
-func (c *checker) behindOrigin(st *state, src setID, path []uint32, alloc bool) setID {
-	if len(path) == 0 {
-		return c.behindKeep(st, src, alloc)
-	}
-	if narrowed := c.fieldBehindPath(st, src, path); narrowed != emptySet {
-		return narrowed
-	}
-	return c.behindKeep(st, src, alloc)
-}
-
-func (c *checker) fieldBehindPath(st *state, src setID, path []uint32) setID {
-	if src == emptySet || len(path) == 0 {
-		return emptySet
-	}
-	cur := src
-	for _, step := range path {
-		var next setID
-		for _, l := range c.sets.get(cur) {
-			lo := &c.loans[l]
-			t := lo.target
-			if t == noRoot {
-				return emptySet
-			}
-			ri := &c.roots[t]
-			switch {
-			case ri.nfields > 0:
-				if fs := c.sets.fieldSets(st.get(t).fv); fs != nil && int(step) < len(fs) {
-					next = c.sets.unite(next, fs[step])
-				} else {
-					next = c.sets.unite(next, c.held(st, t))
-				}
-			case ri.kind == rkAbstract && ri.param != types.NoParam && int(ri.param) < len(c.params):
-				pi := &c.params[ri.param]
-				if int(step) < len(pi.n2F) && pi.n2F[step] != noRoot {
-					next = c.sets.unite(next, c.held(st, pi.n2F[step]))
-				} else {
-					next = c.sets.unite(next, c.held(st, t))
-				}
-			default:
-				next = c.sets.unite(next, c.held(st, t))
-			}
-		}
-		if next == emptySet {
-			return emptySet
-		}
-		cur = next
-	}
-	return cur
-}
-
 func (c *checker) applyBoundaryResult(st *state, t *mir.Terminator, fv *flowView, argH []setID) (setID, fvID) {
 	bs := fv.boundary
 	var wholePair types.OriginPair
@@ -700,7 +650,8 @@ func (c *checker) applyBoundaryResult(st *state, t *mir.Terminator, fv *flowView
 			break
 		}
 	}
-	res := c.boundaryResultSet(st, bs, wholePair, argH)
+	args := c.body.Args[t.Args.Start:t.Args.End()]
+	res := c.boundaryResultSet(st, bs, wholePair, args, argH)
 	if t.Dest.Proj.Len != 0 || t.Dest.Local == mir.NoLocal {
 		return res, 0
 	}
@@ -720,7 +671,7 @@ func (c *checker) applyBoundaryResult(st *state, t *mir.Terminator, fv *flowView
 		found := false
 		for _, r := range bs.Returns {
 			if !r.Whole && r.Field == uint32(i) {
-				out[i] = c.boundaryResultSet(st, bs, r.OriginPair, argH)
+				out[i] = c.boundaryResultSet(st, bs, r.OriginPair, args, argH)
 				found = true
 				break
 			}
@@ -732,7 +683,7 @@ func (c *checker) applyBoundaryResult(st *state, t *mir.Terminator, fv *flowView
 	return res, c.sets.internFV(out)
 }
 
-func (c *checker) boundaryResultSet(st *state, bs *types.BoundarySummary, pair types.OriginPair, argH []setID) setID {
+func (c *checker) boundaryResultSet(st *state, bs *types.BoundarySummary, pair types.OriginPair, args []mir.Arg, argH []setID) setID {
 	var out setID
 	addBit := func(id uint32) {
 		switch {
@@ -753,7 +704,11 @@ func (c *checker) boundaryResultSet(st *state, bs *types.BoundarySummary, pair t
 			case types.OriginBehindAny:
 				out = c.sets.unite(out, c.behind(st, h))
 			case types.OriginBehindPath:
-				out = c.sets.unite(out, c.behindOrigin(st, h, orig.Path, true))
+				base := types.NoType
+				if int(orig.Param) <= len(args) {
+					base = c.argReferent(args[orig.Param-1])
+				}
+				out = c.sets.unite(out, c.behindOrigin(st, h, orig.Path, true, base))
 			}
 		}
 	}
