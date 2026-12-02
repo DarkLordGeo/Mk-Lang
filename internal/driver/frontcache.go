@@ -21,11 +21,12 @@
 //   - The module prefix holds, for every module of the reader's transitive
 //     dependency closure (not only the direct imports), its path, API hash
 //     and shape hash, and a context hash (build ID, target, profile, the
-//     module's own flags). Names, impls and member lists of the closure are
-//     therefore covered by the prefix, and the stored external reads keep
-//     only what the API and shape parts do not cover: bodies, layouts,
-//     private items' signatures, shapes, fields and values, pkg.mk fields
-//     and files.
+//     module's own flags). Exported names, impls and member lists of the
+//     closure are therefore covered by the prefix, and the stored external
+//     reads keep only what the API and shape parts do not cover: bodies,
+//     layouts, private items' signatures, shapes, fields and values, the
+//     absence of a missed name in another module or type (a private item of
+//     that name is in no API part), pkg.mk fields and files.
 //   - Function results are stored per item with the module's interface, and
 //     inside a module that missed, a plain function is reused on its own
 //     when its function candidate validates (funccache.go).
@@ -1025,8 +1026,10 @@ func (b *build) shapes(items []types.ItemID) []iface.ShapeRec {
 // externalReads are the module's reads that the prefix does not cover:
 // every read of stage 5, of each unit (resolve's, its body's with the
 // evaluations it ran, borrow's; funccache.go) and of each evaluation the
-// module ran, minus same-module reads, minus the name, impl and member
-// reads (the closure's API parts are in the prefix), minus the
+// module ran, minus same-module reads, minus the name lists, impl and
+// member reads (the closure's API parts are in the prefix), but with the
+// ReadNoItem reads of other modules' namespaces (a private item of the
+// missed name is in no API part; noitemreads.go), minus the
 // signature, shape, value and exported-fields reads of exported items
 // (their API and shape parts; a ReadFields "all", which reads private
 // fields too, is kept), minus Target reads (the target is in the
@@ -1054,7 +1057,14 @@ func (b *build) externalReads(m *modNode, world iface.World) ([]types.Read, stri
 	var index map[string]types.TypeID
 	for _, r := range rs.Sorted() {
 		switch r.Kind {
-		case types.ReadExports, types.ReadImpl, types.ReadNoImpl, types.ReadNoItem, types.ReadTarget:
+		case types.ReadExports, types.ReadImpl, types.ReadNoImpl, types.ReadTarget:
+			continue
+		case types.ReadNoItem:
+			// A miss in another module's namespace: no API hash names
+			// that module's private items (noitemreads.go).
+			if !b.ownNamespace(m, r.Key) {
+				out = append(out, r)
+			}
 			continue
 		case types.ReadPkg, types.ReadFile, types.ReadData:
 			out = append(out, r)

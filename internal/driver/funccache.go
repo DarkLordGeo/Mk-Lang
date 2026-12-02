@@ -523,8 +523,10 @@ func (b *build) anchorIdents(m *modNode, a iface.Anchor) []string {
 
 // filled returns rs with every zero hash of a positive read filled from
 // world, every impl read's hash set to its impl set (implreads.go; the
-// negative ReadNoImpl too), and the target reads dropped (the target is in
-// every prefix); false names the first read the session cannot answer.
+// negative ReadNoImpl too), every ReadNoItem's hash set to its folded-name
+// neighbourhood (noitemreads.go), and the target reads dropped (the target
+// is in every prefix); false names the first read the session cannot
+// answer.
 func filled(world iface.World, rs []types.Read) ([]types.Read, types.Read, bool) {
 	var out types.ReadSet
 	for _, r := range rs {
@@ -543,7 +545,15 @@ func filled(world iface.World, rs []types.Read) ([]types.Read, types.Read, bool)
 			r.Hash = h
 			out.Add(r)
 			continue
-		case r.Kind.IsNegative() || !r.Hash.IsZero() || r.Kind == types.ReadFile || r.Kind == types.ReadData:
+		case r.Kind == types.ReadNoItem:
+			h, ok := fillNoItem(world, r)
+			if !ok {
+				return nil, r, false
+			}
+			r.Hash = h
+			out.Add(r)
+			continue
+		case !r.Hash.IsZero() || r.Kind == types.ReadFile || r.Kind == types.ReadData:
 			out.Add(r)
 			continue
 		}
