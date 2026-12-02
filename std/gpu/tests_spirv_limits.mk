@@ -114,11 +114,15 @@ SpvLimReflect(a: &Alloc, b: []u8): ?Misuse {
     return none
 }
 
-SpvLimIsLimit(m: ?Misuse): bool {
+SpvLimIs(m: ?Misuse, want: Misuse): bool {
     return match m {
-        some(x) { x == Misuse.LimitExceeded }
+        some(x) { x == want }
         none { false }
     }
+}
+
+SpvLimIsLimit(m: ?Misuse): bool {
+    return SpvLimIs(m, Misuse.LimitExceeded)
 }
 
 test "spirv type size: array stride times length past 64 bits is LimitExceeded" (sys: &System) {
@@ -358,4 +362,81 @@ test "spirv type size: a doubling struct chain is sized in linear time" (sys: &S
     }
     SpvLimTail(a, mut big, 260, SpvLimStorage)
     Assert(SpvLimIsLimit(SpvLimCheck(big.Items())))
+}
+
+test "spirv type opcodes without a result word are BadShader" (sys: &System) {
+    a := sys.arena
+    ops: [8]u16 = [31, 33, 34, 35, 36, 37, 38, 39]
+    for i in 0..8 {
+        // As the last word of the module.
+        var last := List[u8].New(a)
+        PushHeader(a, mut last, 0x00010600, 10)
+        PushOp(a, mut last, ops[i], 1)
+        Assert(SpvLimIs(SpvLimCheck(last.Items()), Misuse.BadShader))
+        // In the middle of a module.
+        var mid := List[u8].New(a)
+        SpvLimStart(a, mut mid, 10)
+        PushOp(a, mut mid, ops[i], 1)
+        PushOp2(a, mut mid, SpvOpTypeFloat, 2, 32)
+        Assert(SpvLimIs(SpvLimCheck(mid.Items()), Misuse.BadShader))
+    }
+}
+
+// The reflected size of a storage block whose members are the first n of
+// mem, over these types: 2 f32, 11 vec4, 12 f32[3] (stride 4), 13 runtime
+// f32[], 14 vec3, 15 mat3 of vec3, 16 mat2 of vec4, 17 bool, 18 f64. decs 1
+// puts member 0 at offset 16 and member 1 at offset 0; decs 2 gives 13 a
+// stride of 8.
+SpvLimSized(sys: &System, mem: [4]u32, n: int, decs: int): Error!int {
+    a := sys.arena
+    var buf := List[u8].New(a)
+    SpvLimStart(a, mut buf, 200)
+    SpvLimBlockDecs(a, mut buf)
+    PushOp3(a, mut buf, SpvOpDecorate, 12, SpvDecArrayStride, 4)
+    if decs == 1 {
+        PushOp4(a, mut buf, SpvOpMemberDecorate, 90, 0, SpvDecOffset, 16)
+        PushOp4(a, mut buf, SpvOpMemberDecorate, 90, 1, SpvDecOffset, 0)
+    } else if decs == 2 {
+        PushOp3(a, mut buf, SpvOpDecorate, 13, SpvDecArrayStride, 8)
+    }
+    PushOp2(a, mut buf, SpvOpTypeFloat, 2, 32)
+    PushOp3(a, mut buf, SpvOpTypeInt, 3, 32, 0)
+    PushOp3(a, mut buf, SpvOpConstant, 3, 4, 3)
+    PushOp3(a, mut buf, SpvOpTypeVector, 11, 2, 4)
+    PushOp3(a, mut buf, SpvOpTypeArray, 12, 2, 4)
+    PushOp2(a, mut buf, SpvOpTypeRuntimeArray, 13, 2)
+    PushOp3(a, mut buf, SpvOpTypeVector, 14, 2, 3)
+    PushOp3(a, mut buf, SpvOpTypeMatrix, 15, 14, 3)
+    PushOp3(a, mut buf, SpvOpTypeMatrix, 16, 11, 2)
+    PushOp1(a, mut buf, SpvOpTypeBool, 17)
+    PushOp2(a, mut buf, SpvOpTypeFloat, 18, 64)
+    PushOp(a, mut buf, SpvOpTypeStruct, 2 + n)
+    PushWord(a, mut buf, 90)
+    for i in 0..n {
+        PushWord(a, mut buf, mem[i])
+    }
+    PushOp3(a, mut buf, SpvOpTypePointer, 91, SpvScStorageBuffer, 90)
+    PushOp3(a, mut buf, SpvOpVariable, 91, 99, SpvScStorageBuffer)
+    h := sys.heap.Alloc()
+    r := try ReflectSpirv(h, buf.Items(), Stage.Compute, "main")
+    size := r.bindings[0].block_size
+    r.Free(h)
+    return size
+}
+
+test "spirv type size: struct, runtime array, matrix, bool and f64 sizes are exact" (sys: &System) {
+    // f32 at 0, vec4 at 4, f32[3] at 20: 32 bytes.
+    Assert(try SpvLimSized(sys, [2, 11, 12, 0], 3, 0) == 32)
+    // f32 at 16 and vec4 at 0: the block ends at 20.
+    Assert(try SpvLimSized(sys, [2, 11, 0, 0], 2, 1) == 20)
+    // f32 then a runtime array: one element, of its stride or its size.
+    Assert(try SpvLimSized(sys, [2, 13, 0, 0], 2, 2) == 12)
+    Assert(try SpvLimSized(sys, [2, 13, 0, 0], 2, 0) == 8)
+    // mat3 of vec3 has 16-byte columns (48), mat2 of vec4 is 32.
+    Assert(try SpvLimSized(sys, [15, 0, 0, 0], 1, 0) == 48)
+    Assert(try SpvLimSized(sys, [15, 16, 0, 0], 2, 0) == 80)
+    // bool is 4 bytes and f64 8.
+    Assert(try SpvLimSized(sys, [17, 18, 0, 0], 2, 0) == 12)
+    // The same member type twice is sized the same both times.
+    Assert(try SpvLimSized(sys, [11, 11, 11, 11], 4, 0) == 64)
 }
