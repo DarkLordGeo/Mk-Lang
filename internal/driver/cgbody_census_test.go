@@ -47,10 +47,15 @@ export Main(sys: &System): json.Error|url.Error!int {
 // cannot share them or leave them unvisited.
 func cgBodyManyModules(n int) map[string]string {
 	files := map[string]string{
-		"pkg.mk": "// Why: describe the generated package's executable.\n" +
-			"// What: Package declares the app bin.\n" +
-			"// How: app is the root, with no external dependencies.\n\n" +
-			manifest(map[string]string{"bins": `[pkg.Bin(name: "app", root: "app", link_script: "", cpu: "", subsystem: "console")]`}),
+		"pkg.mk": `// Why: describe the generated package's executable.
+// What: Package declares the app bin.
+// How: app is the root, with no external dependencies.
+
+const Package = pkg.Package(
+    name: "p",
+    bins: [pkg.Bin(name: "app", root: "app", subsystem: "console")],
+)
+`,
 	}
 	var app, calls strings.Builder
 	app.WriteString("// Why: make each leaf module reachable from the bin.\n" +
