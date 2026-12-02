@@ -12,8 +12,8 @@
 // one's under `<canonical id>@<12 hex>/`, which exists only in memory, so it
 // is written out. A kit or a collection package, the user's own editable
 // code, is never copied: its prefix is a real relative path, or `<8 hex>@dir/`,
-// which Session.SourceDirs maps to its directory, and Session.DepDirs gives
-// the directory of a kit or collection dependency by local name.
+// which Session.SourceDirs maps to its directory. Session.DepDirs gives
+// the resolved directories of path, kit and collection dependencies.
 
 package lsp
 
@@ -24,9 +24,9 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
+	"time"
 
 	"mk/internal/driver"
 	"mk/internal/source"
@@ -96,29 +96,28 @@ func (s *Server) materializeDeps(r *root, sm *source.SourceMap, sess *driver.Ses
 		}
 		r.depFiles = append(r.depFiles, osPath)
 	}
-	index := vendorIndexOf(r.dir)
+	index := s.vendorIndexOf(r.dir)
 	urls := s.manifestDepArg(r, "url")
 	sources, versions := s.manifestDepArg(r, "source"), s.manifestDepArg(r, "version")
 	kits, cols := s.manifestDepArg(r, "kit"), s.manifestDepArg(r, "collection")
 	for name, rel := range s.manifestDeps(r) {
+		if d := driverDirs[name]; d != "" && (rel != "" || kits[name] != "" || cols[name] != "") {
+			r.depDirs[name] = d
+			continue
+		}
 		if kits[name] != "" || cols[name] != "" {
-			// A kit or a collection package: its directory is the driver's, since a
-			// collection's root is in --collection and MK_COLLECTIONS, not in pkg.mk.
-			if d := driverDirs[name]; d != "" {
-				r.depDirs[name] = d
-			}
 			continue
 		}
 		if src := sources[name]; src != "" {
 			// A source package: vendor/<canonical id> through
 			// the index, else its fetched tree `<canonical id>@<hash>/`.
-			cid := sourceCIDOf(src, versions[name])
-			if major, ok := majorOf("v" + versions[name]); ok && index[src+"@v"+major] == cid {
+			if cid := index.Source(src, versions[name]); cid != "" {
 				if d := filepath.Join(r.dir, "vendor", cid); s.hasDepFileUnder(r, d) {
 					r.depDirs[name] = d
 					continue
 				}
 			}
+			cid := sourceCIDOf(src, versions[name])
 			for _, f := range firsts {
 				if strings.HasPrefix(f, cid+"@") {
 					r.depDirs[name] = filepath.Join(s.depsDirOf(r), f)
@@ -127,36 +126,28 @@ func (s *Server) materializeDeps(r *root, sm *source.SourceMap, sess *driver.Ses
 			}
 			continue
 		}
-		// 1.3's layout is vendor/<canonical id>, found in vendor/index.txt
-		// by the path or url; 1.2's was vendor/<name>.
-		vendored := filepath.Join(r.dir, "vendor", name)
-		key := urls[name]
+		cid := index.URL(urls[name])
 		if rel != "" {
-			key = path.Clean(rel)
+			cid = s.vendorPathID(index, r.dir, rel)
 		}
-		if cid := index[key]; cid != "" {
-			vendored = filepath.Join(r.dir, "vendor", cid)
-		} else if rel == "" && urls[name] != "" {
-			// The index writes a url without its credentials (the
-			// driver's redactURL), so a url package is found by the
-			// canonical id its whole url gives.
-			if d := filepath.Join(r.dir, "vendor", urlCIDOf(urls[name])); s.hasDepFileUnder(r, d) {
-				vendored = d
+		if !index.Present() {
+			cid = name
+		}
+		if cid != "" {
+			if d := filepath.Join(r.dir, "vendor", cid); s.hasDepFileUnder(r, d) {
+				r.depDirs[name] = d
+				continue
 			}
 		}
-		switch {
-		case s.hasDepFileUnder(r, vendored):
-			r.depDirs[name] = vendored
-		case rel != "":
-			r.depDirs[name] = filepath.Join(r.dir, filepath.FromSlash(rel))
-		default:
-			// A fetched tree is `<canonical id>@<hash>/`.
-			cid := urlCIDOf(urls[name])
-			for _, f := range firsts {
-				if strings.HasPrefix(f, cid+"@") {
-					r.depDirs[name] = filepath.Join(s.depsDirOf(r), f)
-					break
-				}
+		if rel != "" {
+			continue // an unresolved path dependency gives no snapshot
+		}
+		// A fetched tree is `<canonical id>@<hash>/`.
+		cid = urlCIDOf(urls[name])
+		for _, f := range firsts {
+			if strings.HasPrefix(f, cid+"@") {
+				r.depDirs[name] = filepath.Join(s.depsDirOf(r), f)
+				break
 			}
 		}
 	}
@@ -207,41 +198,51 @@ func (s *Server) manifestDepArg(r *root, arg string) map[string]string {
 	return out
 }
 
-// vendorIndexOf reads dir's vendor/index.txt: the canonical id of each vendored package by its first
-// field, a path relative to dir or a url.
-func vendorIndexOf(dir string) map[string]string {
-	out := map[string]string{}
-	b, err := os.ReadFile(filepath.Join(dir, "vendor", "index.txt"))
-	if err != nil {
-		return out
+// pathDepDir is the path named by a path dependency in dir's manifest.
+func pathDepDir(dir, rel string) string {
+	p := filepath.FromSlash(rel)
+	if filepath.IsAbs(p) {
+		return filepath.Clean(p)
 	}
-	for _, line := range strings.Split(string(b), "\n") {
-		f := strings.Fields(line)
-		if len(f) != 4 {
-			continue
-		}
-		key := f[0]
-		if major, ok := majorOf(f[1]); ok {
-			// A source package's line (1.3): its id hashes the source and
-			// major, and it is found by them.
-			key = f[0] + "@v" + major
-		}
-		if vendorIDOf(key, f[2]) {
-			out[key] = f[2]
-		}
-	}
-	return out
+	return filepath.Join(dir, p)
 }
 
-// majorOf is the major of an index line's version field "vX.Y.Z"; false
-// for "-" (a path or url package).
-func majorOf(v string) (string, bool) {
-	rest, ok := strings.CutPrefix(v, "v")
-	if !ok {
-		return "", false
+type scannedVendorIndex struct {
+	size int64
+	mod  time.Time
+	view driver.VendorIndex
+}
+
+// vendorIndexOf reuses the driver's parsed rows while the index's size and
+// modification time match. Workspace and collection keys are derived at
+// lookup time. Only the worker reads or updates this cache.
+func (s *Server) vendorIndexOf(dir string) driver.VendorIndex {
+	file := filepath.Join(dir, "vendor", "index.txt")
+	key := pathKey(file)
+	info, err := os.Stat(file)
+	if os.IsNotExist(err) {
+		delete(s.files.vendor, key)
+		return driver.VendorIndex{}
 	}
-	major, _, ok := strings.Cut(rest, ".")
-	return major, ok && major != ""
+	if c, ok := s.files.vendor[key]; ok && err == nil && c.size == info.Size() && c.mod.Equal(info.ModTime()) {
+		return c.view
+	}
+	view, readErr := driver.ReadVendorIndex(dir)
+	if readErr != nil {
+		s.logf("%v", readErr)
+	} else if err == nil {
+		s.files.vendor[key] = scannedVendorIndex{size: info.Size(), mod: info.ModTime(), view: view}
+	}
+	return view
+}
+
+// vendorPathID looks up a path dependency against the current manifests.
+func (s *Server) vendorPathID(index driver.VendorIndex, dir, rel string) string {
+	cid, err := index.Path(driver.Config{Root: dir, StdDir: s.opt.StdDir, Jobs: s.opt.Jobs, ReadFile: s.bufferText}, rel)
+	if err != nil {
+		s.logf("resolve vendor path keys for %s: %v", dir, err)
+	}
+	return cid
 }
 
 // sourceCIDOf is a source package's canonical id as the driver forms it
@@ -292,27 +293,6 @@ func urlCIDOf(raw string) string {
 	}
 	sum := sha256.Sum256([]byte(raw))
 	return string(b) + "_" + hex.EncodeToString(sum[:4])
-}
-
-// vendorIDOf reports whether id is a canonical id the index may name for
-// key (as the driver checks it): `<identifier>_<8 hex>`,
-// the hex the first 4 bytes of SHA-256 over key, a path key case-folded on
-// Windows. Any other id is ignored, so it never reaches a file path.
-func vendorIDOf(key, id string) bool {
-	i := strings.LastIndexByte(id, '_')
-	if i <= 0 {
-		return false
-	}
-	for _, c := range []byte(id[:i]) {
-		if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '_') {
-			return false
-		}
-	}
-	if !strings.Contains(key, "://") && runtime.GOOS == "windows" {
-		key = strings.ToLower(key)
-	}
-	sum := sha256.Sum256([]byte(key))
-	return id[i+1:] == hex.EncodeToString(sum[:4])
 }
 
 // searchModule are the declarations of one module of the package or of
