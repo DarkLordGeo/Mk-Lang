@@ -165,7 +165,8 @@ type cImports struct {
 	treePrefix string
 	// unlinked: the package's code is not linked by this command
 	// (depPkg.linkedIn), so its C imports are translated for the check
-	// only and compile no objects (cObjects).
+	// only, compile no objects (cObjects) and give the link no SDK import
+	// library (addSDKImportLibs).
 	unlinked bool
 	// vendoredShim are the externs (c.<name>.<item>) only a shim defines
 	// in vendored views read in place of a translation.
