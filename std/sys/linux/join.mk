@@ -26,20 +26,21 @@ export ThreadStartJoin(entry: fn(*u8), arg: *u8, stack: int): OsResult {
     if LibcBuild() {
         return PthreadStart(entry, arg, stack, true)
     }
-    total := (stack + 4095) / 4096 * 4096 + 4096
-    base := Reserve(total, 4096)
+    ps := PageSize()
+    total := ThreadMapBytes(stack, ps)
+    base := Reserve(total, ps)
     if raw.IsNull(base) {
         return FailWith(MapError(12))
     }
     unsafe "the mapping is this thread's stack until ThreadJoin unmaps it" {
-        if !Commit(raw.Offset(base, 4096), total - 4096) {
+        if !Commit(raw.Offset(base, ps), total - ps) {
             Release(base, total)
             return FailWith(MapError(12))
         }
         _ = StackTable()
         top := raw.Offset(base, total - 64)
         rec := raw.PtrCast[u8, ThreadRec](top)
-        raw.Write(rec, ThreadRec(entry: entry, arg: arg, tid: 0, ctid: 1, lo: raw.Addr(base) + 4096,
+        raw.Write(rec, ThreadRec(entry: entry, arg: arg, tid: 0, ctid: 1, lo: raw.Addr(base) + Trunc[uint](ps),
             hi: raw.Addr(base) + Trunc[uint](total), alt: 0))
         r := Clone(CloneThread, top, raw.Of(&(*rec).tid), raw.Of(&(*rec).ctid), 0, ThreadMain, top)
         if IsErr(r) {
@@ -76,7 +77,7 @@ export ThreadJoin(h: i64) {
         if alt != 0 {
             Release(raw.FromAddr[u8](alt), AltStackBytes)
         }
-        lo := (*rec).lo - 4096
+        lo := (*rec).lo - Trunc[uint](PageSize())
         hi := (*rec).hi
         Release(raw.FromAddr[u8](lo), Trunc[int](hi - lo))
     }

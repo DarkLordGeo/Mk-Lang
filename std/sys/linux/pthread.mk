@@ -69,18 +69,16 @@ PthreadStart(entry: fn(*u8), arg: *u8, stack: int, joinable: bool): OsResult {
     if joinable && join == 0 {
         return Fail(38)
     }
-    size := (stack + 4095) / 4096 * 4096
-    want := size + PthreadSlack
-    usable := if want < PthreadStackMin() { PthreadStackMin() } else { want }
-    prefix := if joinable { 8192 } else { 4096 }
+    ps := PageSize()
+    (size, prefix, usable) := PthreadLayout(stack, joinable, ps)
     total := prefix + usable
-    base := Reserve(total, 4096)
+    base := Reserve(total, ps)
     if raw.IsNull(base) {
         return FailWith(MapError(12))
     }
     unsafe "the mapping is the new thread's stack for its whole life; the table's slots are the libc functions the entry bound" {
         stack_base := raw.Offset(base, prefix)
-        if (joinable && !Commit(base, 4096)) || !Commit(stack_base, usable) {
+        if (joinable && !Commit(base, ps)) || !Commit(stack_base, usable) {
             Release(base, total)
             return FailWith(MapError(12))
         }
@@ -132,6 +130,20 @@ PthreadStart(entry: fn(*u8), arg: *u8, stack: int, joinable: bool): OsResult {
     }
 }
 
+// PthreadLayout is PthreadStart's mapping for a stack of stack bytes on
+// pages of page bytes: size, the stack rounded up to whole pages (what
+// the thread records); prefix, the pages below the stack (a guard page,
+// and for a joinable thread the join record's page below it); usable, the
+// stack glibc is given: size and PthreadSlack, at least PthreadStackMin,
+// in whole pages.
+PthreadLayout(stack: int, joinable: bool, page: int): (size: int, prefix: int, usable: int) {
+    size := PageRoundTo(stack, page)
+    want := size + PthreadSlack
+    usable := PageRoundTo(if want < PthreadStackMin() { PthreadStackMin() } else { want }, page)
+    prefix := if joinable { 2 * page } else { page }
+    return (size: size, prefix: prefix, usable: usable)
+}
+
 PthreadJoin(h: i64) {
     unsafe "h points to the mapped join record of a joinable pthread that has not been joined" {
         base := raw.FromAddr[u8](Trunc[uint](h))
@@ -156,7 +168,8 @@ PthreadJoin(h: i64) {
 // glibc. A joined thread's mappings are released by its joiner.
 PthreadMain(p: *u8): *u8 {
     var top: u64 = 0
-    hi := (raw.Addr(raw.Of(&top)) + 4095) & ~Trunc[uint](4095)
+    ps := Trunc[uint](PageSize())
+    hi := (raw.Addr(raw.Of(&top)) + ps - 1) & ~(ps - 1)
     unsafe "p is the PthreadRec in PthreadStart's frame, which waits for tid" {
         rec := raw.PtrCast[u8, PthreadRec](p)
         f := (*rec).entry
@@ -167,7 +180,7 @@ PthreadMain(p: *u8): *u8 {
             lo = floor
         }
         if lo > floor {
-            _ = GuardPage(raw.FromAddr[u8](lo - 4096))
+            _ = GuardPage(raw.FromAddr[u8](lo - ps))
         }
         (*rec).alt = AltStackInit()
         e := StackClaim(lo, hi)

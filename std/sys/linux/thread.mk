@@ -56,7 +56,7 @@ const StackTableBytes: int = 16384
 /// page and clones onto it. value is the tid. stack is 1 to MaxThreadStack
 /// bytes; anything else is refused with EINVAL (Other) before anything is
 /// mapped, as on Windows. Used as given, the size would overflow stack +
-/// 4096 (a panic) near int's largest value, 0 would put the ThreadRec in
+/// a page (a panic) near int's largest value, 0 would put the ThreadRec in
 /// the guard page, and a size that is not a multiple of 16 would misalign
 /// the new thread's stack (StackArg).
 /// O(1) system calls; maps the thread's stack and its guard page, kept for
@@ -73,13 +73,14 @@ export ThreadStart(entry: fn(*u8), arg: *u8, stack: int): OsResult {
         // PthreadStart, and a libc-mode bin no clone path.
         return PthreadStart(entry, arg, stack, false)
     }
-    total := (stack + 4095) / 4096 * 4096 + 4096
-    base := Reserve(total, 4096)
+    ps := PageSize()
+    total := ThreadMapBytes(stack, ps)
+    base := Reserve(total, ps)
     if raw.IsNull(base) {
         return FailWith(MapError(12))
     }
     unsafe "the mapping is this thread's stack for its whole life" {
-        if !Commit(raw.Offset(base, 4096), total - 4096) {
+        if !Commit(raw.Offset(base, ps), total - ps) {
             Release(base, total)
             return FailWith(MapError(12))
         }
@@ -88,7 +89,7 @@ export ThreadStart(entry: fn(*u8), arg: *u8, stack: int): OsResult {
         _ = StackTable()
         top := raw.Offset(base, total - 64)
         rec := raw.PtrCast[u8, ThreadRec](top)
-        raw.Write(rec, ThreadRec(entry: entry, arg: arg, tid: 0, ctid: 0, lo: raw.Addr(base) + 4096,
+        raw.Write(rec, ThreadRec(entry: entry, arg: arg, tid: 0, ctid: 0, lo: raw.Addr(base) + Trunc[uint](ps),
             hi: raw.Addr(base) + Trunc[uint](total), alt: 0))
         r := Clone(CloneThread, top, raw.Of(&(*rec).tid), raw.Of(&(*rec).ctid), 0, ThreadMain, top)
         if IsErr(r) {
@@ -97,6 +98,14 @@ export ThreadStart(entry: fn(*u8), arg: *u8, stack: int): OsResult {
         }
         return Ok(i64(r))
     }
+}
+
+// ThreadMapBytes is the mapping ThreadStart and ThreadStartJoin make for a
+// stack of stack bytes on pages of page bytes: one guard page, then the
+// stack rounded up to whole pages. ThreadJoin unmaps it from the guard
+// page, one page below the recorded lo.
+ThreadMapBytes(stack: int, page: int): int {
+    return PageRoundTo(stack, page) + page
 }
 
 // ThreadMain runs on the new thread's stack, below its ThreadRec.
@@ -123,7 +132,7 @@ StackTable(): *u8 {
     // sees the page.
     var v := Stacks.page.Load()
     if v == 0 {
-        p := Reserve(StackTableBytes, 4096)
+        p := Reserve(StackTableBytes, PageSize())
         if raw.IsNull(p) {
             return p
         }
@@ -203,7 +212,7 @@ export ThreadInit(): bool {
 // AltStackInit is ThreadInit, giving the alternate stack's address, or 0
 // when it could not be mapped or installed (then it is unmapped).
 AltStackInit(): uint {
-    p := Reserve(AltStackBytes, 4096)
+    p := Reserve(AltStackBytes, PageSize())
     if raw.IsNull(p) {
         return 0
     }
