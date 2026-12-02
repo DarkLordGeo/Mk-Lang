@@ -11856,7 +11856,7 @@ This table lists the importable modules and the names each one exports. The [lib
 | `std.atomic` | `AtomicInt AtomicBool Atomic Spin SpinGuard Order Relaxed Acquire Release AcqRel SeqCst Fence Unordered Pause` |
 | `std.mmio` | `Load Store Fence Reg`, every call inside an unsafe block |
 | `std.mem` | `Fixed FixedHeap Fallback Counting Limit Failing Null Pool PoolIter PoolIterMut HeapPool HeapPoolIter HeapPoolIterMut Handle AllocTable OffsetOf Prefetch Zeroed AsBytes SliceAsBytes` |
-| `std.coll` | `SmallList HeapSmallList SmallListIter Deque HeapDeque DequeIter DequeIterMut PriorityQueue HeapPriorityQueue BTree HeapBTree BTreeIter BTreeIterMut Bitset HeapBitset BitsetIterOnes` |
+| `std.coll` | `SmallList HeapSmallList SmallListIter Deque HeapDeque DequeIter DequeIterMut PriorityQueue HeapPriorityQueue BTree HeapBTree BTreeIter BTreeIterMut IndexMap HeapIndexMap IndexMapIter IndexMapIterMut Bitset HeapBitset BitsetIterOnes` |
 | `std.text` | `Graphemes Clusters Normalize Form FoldCase Width ToUtf16 FromUtf16 WordBounds SentenceBounds Bounds ParagraphBounds BidiLevels Levels Run Direction Mirror LineBreaks Breaks Capped Sink CategoryOf Category ScriptOf Script ScriptExtensions Has Property UnicodeVersion` |
 | `std.math` | `Min Max Abs Sqrt Rng Integer AddOverflow SubOverflow MulOverflow WrapI32 WrapU32 CastSat CastSatF32 MulWide DivWide AddCarry SubBorrow`, the functions of section 18 in `f64` and with an `F32` suffix in `f32`, the integer bit operations with a width suffix, `Gcd CheckedPow CheckedPowU64 Pi E Ln2 Sqrt2 Inf Nan ShortestDigits ShortestDigitsInto ExactDigits Digits DigitMode` |
 | `std.simd` | `Vec Mask Lane CpuFeatures Choice Cpu Lanes Lookup16 Dispatch IndexByte IndexAny Count Equal Compare ValidUtf8 ValidWtf8 IsAscii Utf16Len Utf16LenBytes LastIndexByte Dot Sum` |
@@ -13313,6 +13313,33 @@ HeapBTree[K, V].RangeMut(mut self, lo: &K, hi: &K): BTreeIterMut[K, V] from self
 HeapBTree[K, V].Free(self, a: &Alloc)
 HeapBTree[K, V].FreeEmpty(self, a: &Alloc)
 HeapBTree[K, V].FreeEach(self, a: &Alloc, const release: fn(K, V))
+IndexMap[K, V].New(a: &Arena): IndexMap[K, V]
+IndexMap[K, V].Get(&self, k: &K): ?&V
+IndexMap[K, V].GetMut(mut self, k: &K): ?mut V
+IndexMap[K, V].Has(&self, k: &K): bool
+IndexMap[K, V].Set(mut self, k: K into self, v: V into self): OutOfMemory!void
+IndexMap[K, V].Replace(mut self, k: K into self, v: V into self): OutOfMemory!?V
+IndexMap[K, V].Ensure(mut self, k: K into self, v: V into self): OutOfMemory!mut V from self
+IndexMap[K, V].Remove(mut self, k: &K): ?V
+IndexMap[K, V].Len(&self): int
+IndexMap[K, V].Iter(&self): IndexMapIter[K, V]
+IndexMap[K, V].IterMut(mut self): IndexMapIterMut[K, V] from self
+IndexMapIter[K, V].Next(mut self): ?(key: &K, value: &V) from self.t
+IndexMapIterMut[K, V].Next(mut self): ?(key: &K, value: mut V) from self.slots
+HeapIndexMap[K, V].New(a: &Alloc): HeapIndexMap[K, V]
+HeapIndexMap[K, V].Get(&self, k: &K): ?&V
+HeapIndexMap[K, V].GetMut(mut self, k: &K): ?mut V
+HeapIndexMap[K, V].Has(&self, k: &K): bool
+HeapIndexMap[K, V].Set(mut self, a: &Alloc, k: K into self, v: V into self): OutOfMemory!void
+HeapIndexMap[K, V].Replace(mut self, a: &Alloc, k: K into self, v: V into self): OutOfMemory!?V
+HeapIndexMap[K, V].Ensure(mut self, a: &Alloc, k: K into self, v: V into self): OutOfMemory!mut V from self
+HeapIndexMap[K, V].Remove(mut self, k: &K): ?V
+HeapIndexMap[K, V].Len(&self): int
+HeapIndexMap[K, V].Iter(&self): IndexMapIter[K, V]
+HeapIndexMap[K, V].IterMut(mut self): IndexMapIterMut[K, V] from self
+HeapIndexMap[K, V].Free(self, a: &Alloc)
+HeapIndexMap[K, V].FreeEmpty(self, a: &Alloc)
+HeapIndexMap[K, V].FreeEach(self, a: &Alloc, const release: fn(K, V))
 Bitset.New(a: &Arena, bits: int): OutOfMemory!Bitset
 Bitset.Set(mut self, i: int)
 Bitset.Remove(mut self, i: int)
