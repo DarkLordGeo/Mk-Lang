@@ -167,6 +167,7 @@ func (c *checker) coarsenBoundaryIfOverBudget() {
 	if bs == nil || len(bs.Returns)+len(bs.Writes) <= maxBoundarySummaryRows {
 		return
 	}
+	c.res.Coarsened = true
 	if len(bs.Returns) > 0 {
 		var whole types.OriginPair
 		for _, r := range bs.Returns {

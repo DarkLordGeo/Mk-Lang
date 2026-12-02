@@ -583,8 +583,18 @@ func (b *build) solveSCCGroup(m *modNode, cm *checker.Module, g *sccGroup, nodeB
 		pendingRunnable = append(pendingRunnable, u)
 	}
 
+	// reading, while a step evaluates a member, is told which members'
+	// working summaries the member's check reads.
+	index := make(map[types.ItemID]int, len(pendingRunnable))
+	for i, u := range pendingRunnable {
+		index[u.id] = i
+	}
+	var reading func(int)
 	privCallee := func(id types.ItemID) *types.BoundarySummary {
 		if bs, ok := curBoundary[id]; ok {
+			if reading != nil {
+				reading(index[id])
+			}
 			return bs
 		}
 		if fd, ok := w.items.Get(id).Decl.(*types.FuncDecl); ok {
@@ -595,52 +605,55 @@ func (b *build) solveSCCGroup(m *modNode, cm *checker.Module, g *sccGroup, nodeB
 
 	// Step 1: Anchored backward MustEndOnSuccess least fixpoint.
 	if len(pendingRunnable) > 0 {
-		for {
-			changed := false
-			nextEnds := make(map[types.ItemID][]types.ParamIndex, len(pendingRunnable))
-			for _, u := range pendingRunnable {
-				env := w.borrowEnv(u.draft.in, u.it)
-				env.PrivateCallee = privCallee
-				env.MustEndOnSuccess = curBoundary[u.id].MustEndOnSuccess
-				ends := borrow.InferMustEnd(u.draft.mb, env)
-				merged := mergeSortedParams(curBoundary[u.id].MustEndOnSuccess, ends)
-				nextEnds[u.id] = merged
-				if !slices.Equal(curBoundary[u.id].MustEndOnSuccess, merged) {
-					changed = true
-				}
-			}
-			for _, u := range pendingRunnable {
-				curBoundary[u.id].MustEndOnSuccess = nextEnds[u.id]
-			}
-			if !changed {
-				break
-			}
-		}
+		nextEnds := make([][]types.ParamIndex, len(pendingRunnable))
+		sccFixpoint(len(pendingRunnable), func(i int, read func(int)) {
+			// The proof reads the callees' working sets, never its own,
+			// which only the merge below grows.
+			u := pendingRunnable[i]
+			env := w.borrowEnv(u.draft.in, u.it)
+			env.PrivateCallee = privCallee
+			reading = read
+			ends := borrow.InferMustEnd(u.draft.mb, env)
+			reading = nil
+			nextEnds[i] = mergeSortedParams(curBoundary[u.id].MustEndOnSuccess, ends)
+		}, func(i int) bool {
+			bs := curBoundary[pendingRunnable[i].id]
+			changed := !slices.Equal(bs.MustEndOnSuccess, nextEnds[i])
+			bs.MustEndOnSuccess = nextEnds[i]
+			return changed
+		})
 
-		// Step 2: Monotone BoundarySummary forward fixpoint.
-		for {
-			changed := false
-			nextBounds := make(map[types.ItemID]*types.BoundarySummary, len(pendingRunnable))
-			for _, u := range pendingRunnable {
-				env := w.borrowEnv(u.draft.in, u.it)
-				env.PrivateCallee = privCallee
-				env.MustEndOnSuccess = curBoundary[u.id].MustEndOnSuccess
-				res := borrow.InferSummary(u.draft.mb, env)
-				joined := joinBoundarySummaries(curBoundary[u.id], res.Boundary)
-				joined.MustEndOnSuccess = slices.Clone(curBoundary[u.id].MustEndOnSuccess)
-				joined.Canonicalize()
-				nextBounds[u.id] = joined
-				if !curBoundary[u.id].Equal(joined) {
-					changed = true
-				}
-			}
-			for _, u := range pendingRunnable {
-				curBoundary[u.id] = nextBounds[u.id]
-			}
-			if !changed {
-				break
-			}
+		// Step 2: BoundarySummary forward fixpoint, monotone until a summary
+		// goes over the row budget; then it is solved again by rounds from
+		// start, whose working values step 2 replaces but never mutates.
+		nextBounds := make([]*types.BoundarySummary, len(pendingRunnable))
+		start := make([]*types.BoundarySummary, len(pendingRunnable))
+		for i, u := range pendingRunnable {
+			start[i] = curBoundary[u.id]
 		}
+		sccFixpointExact(len(pendingRunnable), func(i int, read func(int)) bool {
+			u := pendingRunnable[i]
+			env := w.borrowEnv(u.draft.in, u.it)
+			env.PrivateCallee = privCallee
+			env.MustEndOnSuccess = curBoundary[u.id].MustEndOnSuccess
+			reading = read
+			res := borrow.InferSummary(u.draft.mb, env)
+			reading = nil
+			joined := joinBoundarySummaries(curBoundary[u.id], res.Boundary)
+			joined.MustEndOnSuccess = slices.Clone(curBoundary[u.id].MustEndOnSuccess)
+			joined.Canonicalize()
+			nextBounds[i] = joined
+			return res.Coarsened
+		}, func(i int) bool {
+			id := pendingRunnable[i].id
+			changed := !curBoundary[id].Equal(nextBounds[i])
+			curBoundary[id] = nextBounds[i]
+			return changed
+		}, func() {
+			for i, u := range pendingRunnable {
+				curBoundary[u.id] = start[i]
+			}
+		})
 	}
 
 	// Step 3: Verification replay, deferred E0608 check, proved folding, and store.
