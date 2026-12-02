@@ -91,7 +91,7 @@ func boundaryCases() []floatCase {
 		{"f32 just below the overflow tie", twoPowDigits(128, 103, -1) + ".0", 32, 0x7F7FFFFF, true},
 		{"1e310 written with 1001 digits", "1" + strings.Repeat("0", 1000) + ".0e-690", 64, 0, false},
 		{"1 written with 100001 digits", "1" + strings.Repeat("0", 100000) + ".0e-100000", 64, 0x3FF0000000000000, true},
-		{"an exponent past 10000", "0." + strings.Repeat("0", 100000) + "1e100005", 64, 0x40F86A0000000000, true},
+		{"an exponent past 10000", "0." + strings.Repeat("0", 100000) + "1e100005", 64, 0x40C3880000000000, true},
 		{"a huge exponent", "1e99999999999999999999", 64, 0, false},
 		{"a huge negative exponent", "1e-99999999999999999999", 64, 0, true},
 		{"zero with a huge exponent", "0.0e99999999999999999999", 64, 0, true},
