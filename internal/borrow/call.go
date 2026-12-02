@@ -195,6 +195,9 @@ func (c *checker) call(st *state, ctx *stmtCtx, t *mir.Terminator) []out {
 	if t.Callee.Kind == mir.CallValue {
 		c.operand(st, ctx, t.Callee.Value)
 	}
+	if t.Callee.Kind == mir.CallDirect {
+		c.instanceCells(ctx, t.Callee.Fn)
+	}
 	// The roots whose ends the call clears on success.
 	endsRoots := c.endsArgs(ctx, t, fv)
 	// A fallible call consumes a by-value argument only on success:
@@ -395,6 +398,9 @@ func (c *checker) call(st *state, ctx *stmtCtx, t *mir.Terminator) []out {
 			// type of this body (Env.Facts is only total on those).
 			if !c.w.byValueParam(fv.paramTypes[s.i]) || c.w.plain(s.ty) {
 				continue
+			}
+			if t.Callee.Kind == mir.CallInterface {
+				c.ifaceCells(s.ty)
 			}
 			if sl, ok := c.argSlots[mir.LocalID(s.r)]; ok {
 				c.restoreSlot(es, sl, s.e) // the slot's source, not the slot

@@ -320,7 +320,7 @@ So the callee must leave such a parameter unchanged on every path that can still
 - not moved, assigned, or written through a field;
 - not borrowed `mut`, and not given to a `mut self` method;
 - not consumed by a `defer` or `onerr`;
-- for an inline cell in it that holds a non-plain value in its own bytes, not borrowed at all. A cell is a `Mutex`, the `SpinCore` inside an `atomic.Spin`, or a struct or enum whose own declared fields hold inline a raw pointer or an atomic word: a `raw.Atomic`, or a type whose bytes are all atomic words, such as `atomic.AtomicBool` or a struct of one `raw.Atomic`; the value is any other field of it (`Mutex[Res]`, `atomic.Spin[?Res]`, `sync.Once[Res]`, a lock word beside a `?Res`). A `Mutex[i32]` or an atomic word beside a plain count is no atomic word, so a struct holding one beside a `Res` is no cell. `Box[Res]` is no such cell, since its value is behind a pointer, and neither is a generic struct with no such field of its own, such as `Pair[X]`, whatever `X` holds: the cells inside `X` are judged as its fields. The rule reads only the declarations, not which modules `pkg.mk` permits `unsafe`.
+- for an inline cell in it that holds a non-plain value in its own bytes, not borrowed at all. A cell is a `Mutex`, the `SpinCore` inside an `atomic.Spin`, or a struct or enum whose own declared fields hold inline a raw pointer or an atomic word: a `raw.Atomic`, or a type whose bytes are all atomic words, such as `atomic.AtomicBool` or a struct of one `raw.Atomic`; the value is any other field of it (`Mutex[Res]`, `atomic.Spin[?Res]`, `sync.Once[Res]`, a lock word beside a `?Res`). A `Mutex[i32]` or an atomic word beside a plain count is no atomic word, so a struct holding one beside a `Res` is no cell. `Box[Res]` is no such cell, since its value is behind a pointer, and neither is a generic struct with no such field of its own, such as `Pair[X]`, whatever `X` holds: the cells inside `X` are judged as its fields. A generic body is checked once, so it cannot see a cell behind a type parameter `T` that neither `Plain` nor `Freeze` bounds: a shared borrow of a by-value parameter whose type holds `T` inline, followed by a path to an error exit, names `T` in the function's signature instead, and an instance whose argument for `T` holds such a cell is E0411 at the call or fn value. A generic that hands its own `T` to an instance that names it, or takes the value back on a fallible interface call's error edge, names its `T` in turn ([H77](#6-hard-cases)). The rule reads only the declarations, not which modules `pkg.mk` permits `unsafe`.
 
 Changing it and then failing is E0411 at the change:
 
@@ -2551,6 +2551,105 @@ These are programs that memory models tend to get wrong, with Mk's verdict and t
 | H74 | `Shared.New(arena.Alloc(), x)`, `Clone`, `Free` the original, `Reset` the arena, read the clone | Reject E0301: `Shared.New` takes `&Heap` | Reject | R18: a view on raw pointers takes `&Heap` |
 | H75 | Bounded `Push` of a linear `T` that fails with `Full` before moving the item | Accept, and the caller still owns the item on the error edge | Accept with `Result<(), T>` | R2: consume only on success |
 | H76 | `Push` the item, then `fail` on a later check | Reject E0411 | Accept, the item is dropped | R2 |
+| H77 | A generic borrows its by-value `T` shared, then fails, with `T` a struct whose `Spin` holds a `Res` | Reject E0411 at the instance | Accept, the value is dropped | R2: the signature names `T` |
+
+H77 in full. `Put` is checked once for every `T`, and its body changes nothing it can see, but `Drain` empties the cell of a `Slot` and closes the `Res`. When `Put` then fails, the caller still owns the `Slot` it passed, and its `onerr` would close the same `Res` again:
+
+```mk
+// verdict: reject E0411
+import std.atomic
+
+error Full
+
+interface Drain {
+    Drain(&self)
+}
+
+struct Slot {
+    s: atomic.Spin[?Res]
+}
+
+impl Drain for Slot {
+    Drain(&self) {
+        var g := self.s.Lock()
+        v := Replace(g.Mut(), none)
+        g.Unlock()
+        if r := v {
+            r.Close()
+        }
+    }
+}
+
+Slot.Close(self) {
+    Slot(s) := self
+    if r := s.Into() {
+        r.Close()
+    }
+}
+
+Put[T: Drain](x: T, room: bool): Full!T {
+    x.Drain()
+    if !room {
+        fail Full
+    }
+    return x
+}
+
+Caller(): Full!Slot {
+    s := Slot(s: atomic.Spin[?Res].New(some(Acquire("a"))))
+    onerr s.Close()
+    return try Put(s, Cond()) // <- E0411
+}
+```
+
+`Put`'s signature names `T`, since its body borrows `x` shared and can fail after, so the call with `T = Slot` is E0411. The same `Put` with a plain cell, such as a `Spin[i32]`, is accepted, and so is a `T` bound by `Plain`. Fix: pass the value by reference, so a failure hands nothing back:
+
+```mk
+// verdict: ok
+import std.atomic
+
+error Full
+
+interface Drain {
+    Drain(&self)
+}
+
+struct Slot {
+    s: atomic.Spin[?Res]
+}
+
+impl Drain for Slot {
+    Drain(&self) {
+        var g := self.s.Lock()
+        v := Replace(g.Mut(), none)
+        g.Unlock()
+        if r := v {
+            r.Close()
+        }
+    }
+}
+
+Slot.Close(self) {
+    Slot(s) := self
+    if r := s.Into() {
+        r.Close()
+    }
+}
+
+Check[T: Drain](x: &T, room: bool): Full!void {
+    x.Drain()
+    if !room {
+        fail Full
+    }
+}
+
+Caller(): Full!Slot {
+    s := Slot(s: atomic.Spin[?Res].New(some(Acquire("a"))))
+    onerr s.Close()
+    try Check(&s, Cond())
+    return s
+}
+```
 
 ## 7. Programs Rust accepts and Mk rejects, with mechanical rewrites
 

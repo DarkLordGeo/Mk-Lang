@@ -990,6 +990,10 @@ func (c *checker) rvalueOne(st *state, ctx *stmtCtx, s *mir.Statement) setID {
 		}
 		_, l := c.staticOf(rv.Item, c.body.PlaceType(s.Place), false)
 		return c.sets.of(uint32(l))
+	case mir.RvFnRef:
+		// A fn value of a generic instance: the instance is judged here, as
+		// a call of it would be (sharedfail.go).
+		c.instanceCells(ctx, rv.Fn)
 	}
 	// RvFnRef, RvSizeOf, RvAlignOf, RvFieldCount, RvTypeIs, RvFieldName,
 	// RvConstArg: hold nothing.
