@@ -3,7 +3,8 @@
 // (RFC 9113 10.5); pure rate-limiting and progress state lets the engine and
 // fake-clock tests check these defences deterministically.
 //
-// What: abuse-limit constants, Bucket, Progress, and UpdateGate.
+// What: abuse-limit constants (MaxInterim among them), Bucket, Progress, and
+// UpdateGate.
 //
 // How: Bucket uses exact nanosecond-remainder accumulation so sub-second calls
 // refill at rate/sec without drift or overflow; Progress records when a stream
@@ -15,6 +16,10 @@ import std.time
 
 /// Maximum CONTINUATION frames allowed on one field block.
 export const MaxContinuations: int = 32
+
+/// Maximum interim 1xx heads a client takes before a response's final head;
+/// one more fails the response with BadField and resets its stream.
+export const MaxInterim: int = 5
 
 /// Maximum owed PING ACK payloads queued at once.
 export const MaxOwedPings: int = 32

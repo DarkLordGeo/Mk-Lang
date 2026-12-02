@@ -29,6 +29,7 @@ const ServerRxWindow: i64 = 16384
 struct ExState {
     rx_state: int
     saw_interim: bool
+    interim: int
     tx_final: bool
     tx_fin: bool
     rx_fin_seen: bool
@@ -60,6 +61,7 @@ NewExchange(s: &Session, stream: net.MuxStream, tx_fin: bool, req_was_head: bool
     ex := ExState(
         rx_state: RxWantHead,
         saw_interim: false,
+        interim: 0,
         tx_final: false,
         tx_fin: tx_fin,
         rx_fin_seen: false,
@@ -248,6 +250,7 @@ Exchange.NextFrame(&self, io: Io, es: mut ExState): Error!?FrameHeader {
             fail self.sess.RecordFatal(io, H3IdError)
         }
         if fh.kind != FrameData && fh.kind != FrameHeaders {
+            try self.sess.ChargeFrame(io)
             es.skip_rem = fh.length
             continue
         }
@@ -380,6 +383,7 @@ WriteHeadersFrame(s: &Session, io: Io, stream: &net.MuxStream, frame_bytes: []u8
 export Exchange.Open[F: hf.Field](s: &Session, io: Io, pseudo: &hf.Pseudo, headers: []F, end: bool): Error!Exchange from s {
     try s.Poll(io)
     try s.CheckFatal(io)
+    try s.FlushOwedQpack(io)
 
     m_bytes := pseudo.method.AsBytes()
     sc_bytes := pseudo.scheme.AsBytes()
@@ -487,6 +491,7 @@ export Exchange.Open[F: hf.Field](s: &Session, io: Io, pseudo: &hf.Pseudo, heade
 export Exchange.Accept(s: &Session, io: Io): Error!Exchange from s {
     for {
         try s.Poll(io)
+        try s.FlushOwedQpack(io)
         var g := s.state_mu.Lock(io.NoCancel()).Must()
         st := mut *g.Mut()
         if fe := st.fatal_err {
@@ -545,6 +550,10 @@ Exchange.HeadInner(&self, a: &Arena, io: Io, es: mut ExState): Error!(ok: bool, 
         }
         if res.status >= 100 && res.status < 200 {
             es.saw_interim = true
+            es.interim += 1
+            if es.interim > MaxInterim {
+                return (ok: false, status: 0, headers: List[hf.FieldView].New(a).Done()[..], content_length: none, too_large: false, stream_code: H3ExcessiveLoad)
+            }
             block.Reset()
             continue
         }
@@ -567,10 +576,11 @@ Exchange.HeadInner(&self, a: &Arena, io: Io, es: mut ExState): Error!(ok: bool, 
 }
 
 /// Reads and validates the HTTP/3 response head on a client Exchange,
-/// consuming any 1xx interim responses and returning the final status, regular
-/// header views in a, and Content-Length (RFC 9114 4.1, 4.3.2). Errors:
-/// TooLarge, Violation, StreamReset, or net.Error. O(headers); allocates
-/// returned strings and FieldViews on a.
+/// consuming up to MaxInterim 1xx interim responses (one more is a stream
+/// H3_EXCESSIVE_LOAD) and returning the final status, regular header views
+/// in a, and Content-Length (RFC 9114 4.1, 4.3.2). Errors: TooLarge,
+/// Violation, StreamReset, or net.Error. O(headers); allocates returned
+/// strings and FieldViews on a.
 export Exchange.Head(&self, a: &Arena, io: Io): Error!(status: int, headers: []hf.FieldView, content_length: ?i64) from a {
     try self.sess.PollStreams(io, !self.sess.is_server)
     var g := try self.st.Lock(io)
@@ -748,6 +758,9 @@ Exchange.ReadInner(&self, io: Io, es: mut ExState, buf: mut []u8): Error!(n: int
         }
 
         if fh.kind == FrameData {
+            if fh.length == 0 {
+                try self.sess.ChargeFrame(io)
+            }
             if !es.body_exempt {
                 if cl := es.expected_cl {
                     if fh.length > Cast[u64](cl - es.body_read) {

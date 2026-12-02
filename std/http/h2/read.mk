@@ -234,6 +234,18 @@ ChargeControl(st: mut State, now: time.Instant): Violation!void {
     }
 }
 
+// ChargeDiscarded charges a frame the engine drops unread to the control
+// budget.
+Conn.ChargeDiscarded(&self, nc: Io, now: time.Instant): Violation!void {
+    var sg := self.Core().st.Lock(nc).Must()
+    st := mut *sg.Mut()
+    ChargeControl(st, now) else ce {
+        sg.Unlock()
+        fail ce
+    }
+    sg.Unlock()
+}
+
 MarkStreamError(a: &Alloc, st: mut State, idx: int, code: u32, now: time.Instant): Violation|OutOfMemory!void {
     try ChargeReset(st, now)
     var admitted_ids: [16]u32 = [0; 16]
@@ -490,23 +502,26 @@ Conn.DispatchFrame(&self, nc: Io, hblock: mut HeapList[u8], rp: mut ReadParser, 
             try self.HandleSettings(nc, rp, ack, entries, now)
         }
         .Ping(ack, data) {
+            // The engine sends no PING of its own, so every ACK is unsolicited.
+            var sg := self.Core().st.Lock(nc).Must()
+            st := mut *sg.Mut()
+            ChargeControl(st, now) else ce {
+                sg.Unlock()
+                fail ce
+            }
             if !ack {
-                var sg := self.Core().st.Lock(nc).Must()
-                st := mut *sg.Mut()
-                ChargeControl(st, now) else ce {
-                    sg.Unlock()
-                    fail ce
-                }
                 st.owed.QueuePing(data) else pe {
                     sg.Unlock()
                     fail pe
                 }
-                sg.Unlock()
+            }
+            sg.Unlock()
+            if !ack {
                 self.Core().wr_wake.NotifyOne()
             }
         }
         .Goaway(last, code, debug: _) {
-            self.HandleGoaway(nc, last, code)
+            try self.HandleGoaway(nc, last, code, now)
         }
         .WindowUpdate(stream, increment) {
             try self.HandleWindowUpdate(nc, stream, increment, now)
@@ -560,6 +575,7 @@ Conn.DispatchFrame(&self, nc: Io, hblock: mut HeapList[u8], rp: mut ReadParser, 
             rp.cont_promised = promised
         }
         .Unknown(kind: _, stream: _) {
+            try self.ChargeDiscarded(nc, now)
         }
     }
 }
@@ -582,6 +598,13 @@ Conn.HandleSettings(&self, nc: Io, rp: mut ReadParser, ack: bool, entries: []u8,
     var sg := self.Core().st.Lock(nc).Must()
     st := mut *sg.Mut()
     if ack {
+        // The engine sends one SETTINGS, so a later ACK is unsolicited.
+        if st.our_settings_acked {
+            ChargeControl(st, now) else ce {
+                sg.Unlock()
+                fail ce
+            }
+        }
         if !st.our_settings_acked {
             st.our_settings_acked = true
             if st.our_initial_window < InitialWindow {
@@ -632,10 +655,14 @@ Conn.HandleSettings(&self, nc: Io, rp: mut ReadParser, ack: bool, entries: []u8,
     self.Core().wr_wake.NotifyOne()
 }
 
-Conn.HandleGoaway(&self, nc: Io, last: u32, code: u32) {
+Conn.HandleGoaway(&self, nc: Io, last: u32, code: u32, now: time.Instant): Violation!void {
     a := self.heap.Alloc()
     var sg := self.Core().st.Lock(nc).Must()
     st := mut *sg.Mut()
+    ChargeControl(st, now) else ce {
+        sg.Unlock()
+        fail ce
+    }
     st.goaway_recvd = true
     if last < st.goaway_last {
         st.goaway_last = last
@@ -665,15 +692,17 @@ Conn.HandleGoaway(&self, nc: Io, last: u32, code: u32) {
     sg.Unlock()
 }
 
+// An update that credits no DATA sent is charged even on a stream that no
+// longer sends, where it changes nothing.
 CheckSlotWindowUpdate(st: mut State, idx: int, increment: u32, now: time.Instant): Violation!int {
     slot := mut st.streams.slots.ItemsMut()[idx]
-    if slot.state == StClosed || slot.state == StHalfLocal {
-        return 0
-    }
     if slot.send_gate.Charge(int(increment)) {
         if !st.control_bucket.Take(now) {
             fail Violation(code: EnhanceYourCalm, stream: 0)
         }
+    }
+    if slot.state == StClosed || slot.state == StHalfLocal {
+        return 0
     }
     slot.send_win.Grow(int(increment)) else {
         return 2
@@ -714,6 +743,10 @@ Conn.HandleWindowUpdate(&self, nc: Io, stream: u32, increment: u32, now: time.In
     }
     if increment == 0 {
         if st.reset_set.Has(stream) {
+            ChargeControl(st, now) else ce {
+                sg.Unlock()
+                fail ce
+            }
             sg.Unlock()
             return
         }
@@ -738,12 +771,13 @@ Conn.HandleWindowUpdate(&self, nc: Io, stream: u32, increment: u32, now: time.In
         self.Core().wr_wake.NotifyOne()
         return
     }
-    if st.reset_set.Has(stream) {
-        sg.Unlock()
-        return
-    }
     idx := st.streams.Find(stream)
-    if idx < 0 {
+    if idx < 0 || st.reset_set.Has(stream) {
+        // A finished or reset stream takes no credit.
+        ChargeControl(st, now) else ce {
+            sg.Unlock()
+            fail ce
+        }
         sg.Unlock()
         return
     }
@@ -948,7 +982,16 @@ Conn.HandleData(&self, nc: Io, stream: u32, data: []u8, padded: int, end: bool, 
             fail ce
         }
     }
+    // An empty DATA that only ends a dropped stream is charged here; one that
+    // does not end it was charged above.
+    dropped_empty := data.Len() == 0 && end
     if !self.is_client && st.owed.goaway_sent && stream > st.last_processed_id {
+        if dropped_empty {
+            ChargeControl(st, now) else ce {
+                sg.Unlock()
+                fail ce
+            }
+        }
         sg.Unlock()
         if wake_writer {
             core_.wr_wake.NotifyOne()
@@ -956,6 +999,12 @@ Conn.HandleData(&self, nc: Io, stream: u32, data: []u8, padded: int, end: bool, 
         return
     }
     if st.reset_set.Has(stream) {
+        if dropped_empty {
+            ChargeControl(st, now) else ce {
+                sg.Unlock()
+                fail ce
+            }
+        }
         sg.Unlock()
         if wake_writer {
             core_.wr_wake.NotifyOne()
@@ -1001,6 +1050,11 @@ Conn.HandleData(&self, nc: Io, stream: u32, data: []u8, padded: int, end: bool, 
         return
     }
     if rc == 5 {
+        // The inline 413 holds no stream slot, so the reset budget bounds it.
+        ChargeReset(st, now) else ce {
+            sg.Unlock()
+            fail ce
+        }
         (admitted_n, admitted_ids) := ReleaseAdmissionOn413(st, idx, stream, end)
         if admitted_n > 0 {
             AdmitStreams(st, admitted_ids[0..admitted_n])

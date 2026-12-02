@@ -160,6 +160,7 @@ linear view struct Stream {
     cli_body_malformed: bool
     cli_head_status: int
     cli_head_cl: ?i64
+    cli_interim: int
     cli_eof: bool
     cli_pages: PageQueue
 }
@@ -203,6 +204,7 @@ Stream.New(a: &Alloc, next_free: int): Stream {
         cli_body_malformed: false,
         cli_head_status: 0,
         cli_head_cl: none,
+        cli_interim: 0,
         cli_eof: false,
         cli_pages: PageQueue.New(a),
     )
@@ -442,6 +444,7 @@ StreamTable.AllocSlot(mut self, a: &Alloc into self, id: u32, send_init: int, re
     s.cli_body_malformed = false
     s.cli_head_status = 0
     s.cli_head_cl = none
+    s.cli_interim = 0
     s.cli_eof = false
     self.active += 1
     self.open += 1
