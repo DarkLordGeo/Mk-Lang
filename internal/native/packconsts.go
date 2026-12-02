@@ -7,14 +7,20 @@
 // (internal/mono/deadio.go); codegen points each such entry at a trap stub
 // (deadIoEntry) instead of a function the unit does not hold.
 //
+// An inline intrinsic has no body: codegen wraps it when it is a value
+// (codegen/wrapper.go), so such a pack goes to LLVM too.
+//
 // What: packEmit.constsReason (the pack-level check over every const the
-// pack can emit), isIoTable, deadIoEntry, constRelocs (the data relocations
+// pack can emit), fnRefReason (the same check for an RvFnRef),
+// inlineIntrinsic, isIoTable, deadIoEntry, constRelocs (the data relocations
 // of a const or a var global's value) and deadEntrySym (the pack's stub).
 //
 // How: constsReason walks the roots codegen's unitConsts walks, restricted
 // to the pack, and follows data relocations on an explicit stack; an
-// over-page alignment on Windows, or a function value with no instance
-// that is not a dead IoTable entry, sends the pack to LLVM. The stub is
+// over-page alignment on Windows, a function value naming an inline
+// intrinsic (whether or not mono holds a bodiless instance of it), or a
+// function value with no instance that is not a dead IoTable entry, sends
+// the pack to LLVM. The stub is
 // created on first use, so a pack without dead entries is unchanged; its
 // name carries the pack's first symbol because the object writers make
 // every function linker-global, and it has the standard prologue so the
@@ -113,11 +119,26 @@ func (pe *packEmit) constsReason() string {
 			case types.RelocData:
 				push(rl.Data)
 			case types.RelocFn:
+				if pe.inlineIntrinsic(rl.Fn.Item) {
+					return reasonIntrinsicValue
+				}
 				if _, ok := pe.findFunc(rl.Fn.Item, rl.Fn.Args); !ok && !(io && pe.deadIoEntry(rl)) {
 					return "function value without an instance"
 				}
 			}
 		}
+	}
+	return ""
+}
+
+// fnRefReason is a fallback reason when RvFnRef rv of body b names a
+// function this backend cannot take the address of, else "".
+func (pe *packEmit) fnRefReason(b *mir.Body, rv *mir.Rvalue) string {
+	if pe.inlineIntrinsic(rv.Fn.Item) {
+		return reasonIntrinsicValue
+	}
+	if _, ok := pe.findFunc(rv.Fn.Item, b.GenericArgs[rv.Fn.Args.Start:rv.Fn.Args.End()]); !ok {
+		return "function value without an instance"
 	}
 	return ""
 }
@@ -128,15 +149,25 @@ func (pe *packEmit) isIoTable(t types.TypeID) bool {
 	return ty.Kind == types.KNamed && pe.items.Get(ty.Item).Key == keyIoTable
 }
 
+// reasonIntrinsicValue is the fallback reason of a pack naming an inline
+// intrinsic as a fn value.
+const reasonIntrinsicValue = "inline intrinsic function value"
+
+// inlineIntrinsic reports whether item is a std intrinsic lowered inline at
+// each call (every intrinsic but the support-pack bodies). It has no body,
+// and the instance mono may hold of it defines no symbol, so a fn value
+// naming it needs LLVM's pack-local wrapper.
+func (pe *packEmit) inlineIntrinsic(item types.ItemID) bool {
+	it := pe.items.Get(item)
+	fd, ok := it.Decl.(*types.FuncDecl)
+	return ok && fd.Intrinsic && !supportBodies[it.Key.String()]
+}
+
 // deadIoEntry reports whether rl, a relocation of a const IoTable, names a
 // function the unit holds no instance of: an entry no instance reads. An
 // inline intrinsic is not one (LLVM gives it a wrapper).
 func (pe *packEmit) deadIoEntry(rl types.Reloc) bool {
-	if rl.Kind != types.RelocFn {
-		return false
-	}
-	it := pe.items.Get(rl.Fn.Item)
-	if fd, ok := it.Decl.(*types.FuncDecl); ok && fd.Intrinsic && !supportBodies[it.Key.String()] {
+	if rl.Kind != types.RelocFn || pe.inlineIntrinsic(rl.Fn.Item) {
 		return false
 	}
 	_, ok := pe.findFunc(rl.Fn.Item, rl.Fn.Args)
