@@ -265,6 +265,93 @@ test "VM CodeRegion.Decommit over committed and uncommitted runs, and outside wh
     Assert(mis == 5)
 }
 
+// AllZero is whether every byte of [offset, offset + len) of c reads zero
+// through both views.
+AllZero(c: mut CodeRegion, offset: int, len: int): bool {
+    unsafe "the pages are committed: the executable view reads them" {
+        for k in 0..len / 8 {
+            if raw.Read(raw.FromAddr[u64](c.Entry(offset + 8 * k))) != 0 {
+                return false
+            }
+        }
+    }
+    var w := c.EditRange(offset, len) else {
+        return false
+    }
+    defer w.Done()
+    var b := w.Bytes()
+    for k in 0..len {
+        if b[k] != 0 {
+            return false
+        }
+    }
+    return true
+}
+
+test "VM Commit over one run of fresh and decommitted pages reads zero in each and runs code there" {
+    ps := PageSize()
+    var c := CodeRegion.Reserve(8 * ps) else {
+        Assert(false)
+        return
+    }
+    defer c.Release()
+    c.Commit(2 * ps, 2 * ps) else {
+        Assert(false)
+    }
+    var w := c.EditRange(2 * ps, 2 * ps) else {
+        Assert(false)
+        return
+    }
+    var b := w.Bytes()
+    for k in 0..2 * ps {
+        b[k] = 0xCC
+    }
+    w.Done()
+    c.Decommit(2 * ps, 2 * ps) else {
+        Assert(false)
+    }
+    // Pages 0, 1, 4 and 5 were never committed, 2 and 3 were decommitted:
+    // one run of six uncommitted pages.
+    c.Commit(0, 6 * ps) else {
+        Assert(false)
+    }
+    Assert(AllZero(mut c, 0, 6 * ps))
+    for p in 0..6 {
+        EmitRet(mut c, p * ps, Trunc[u8](p + 40)) else {
+            Assert(false)
+        }
+    }
+    for p in 0..6 {
+        Assert(CallAt(c.Entry(p * ps)) == u32(Trunc[u8](p + 40)))
+    }
+    // A region from New: every byte of a written page reads zero again.
+    var n := CodeRegion.New(3 * ps) else {
+        Assert(false)
+        return
+    }
+    defer n.Release()
+    var wn := n.Edit() else {
+        Assert(false)
+        return
+    }
+    var bn := wn.Bytes()
+    for k in 0..3 * ps {
+        bn[k] = 0x5A
+    }
+    wn.Done()
+    n.Decommit(0, 3 * ps) else {
+        Assert(false)
+    }
+    n.Commit(ps, 2 * ps) else {
+        Assert(false)
+    }
+    Assert(AllZero(mut n, ps, 2 * ps))
+    n.Commit(0, ps) else {
+        Assert(false)
+    }
+    Assert(AllZero(mut n, 0, 3 * ps))
+}
+
 test "VM a read through the executable view of a decommitted page faults [exit 101: panic: invalid memory access at]" {
     ps := PageSize()
     var c := CodeRegion.New(2 * ps) else {
