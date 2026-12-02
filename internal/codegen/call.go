@@ -409,25 +409,28 @@ func (fg *fnGen) finishCall(t *mir.Terminator, callee llvm.Value, fnTy llvm.Type
 	fg.cur.Br(fg.blocks[t.Err.Block])
 }
 
+// partBitBytes is the width in bytes of a register part of LLVM type ty:
+// iN, float, double, ptr or a vector such as <2 x float>.
 func partBitBytes(m *llvm.Module, ty llvm.Type) uint64 {
-	switch ty {
-	case m.Ptr(), m.Double():
+	switch {
+	case ty == m.Ptr() || ty == m.Double():
 		return 8
-	case m.Float():
+	case ty == m.Float():
 		return 4
+	case ty.IsVector():
+		return ty.Len() * partBitBytes(m, ty.Elem(0))
 	}
 	return uint64(ty.Bits()) / 8
 }
 
+// toIntPart is part v as an integer of its width, to shift and truncate.
 func (fg *fnGen) toIntPart(v llvm.Value) llvm.Value {
 	m := fg.g.m
-	switch v.Ty {
-	case m.Ptr():
+	switch {
+	case v.Ty == m.Ptr():
 		return fg.cur.Cast(llvm.PtrToInt, v, m.I(64))
-	case m.Float():
-		return fg.cur.Cast(llvm.BitCast, v, m.I(32))
-	case m.Double():
-		return fg.cur.Cast(llvm.BitCast, v, m.I(64))
+	case v.Ty == m.Float() || v.Ty == m.Double() || v.Ty.IsVector():
+		return fg.cur.Cast(llvm.BitCast, v, m.I(8*int(partBitBytes(m, v.Ty))))
 	}
 	return v
 }
