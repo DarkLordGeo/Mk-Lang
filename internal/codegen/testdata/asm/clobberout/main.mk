@@ -4,7 +4,8 @@
 // What: one function per output form (out, lateout, inout, inlateout, a
 // discarded out, several outputs beside explicit vector registers, an f32
 // and a Vec in xmm_reg, ymm_reg under avx2, zmm_reg and kreg under
-// avx512f), each next to clobber_abi("C"); Main prints their results.
+// avx512f, an inout across a call that changes xmm0 to xmm5), each next
+// to clobber_abi("C"); Main prints their results.
 // How: run by internal/codegen TestClobberABIClassOutputsNative at dev and
 // release on the host and built for the other x86_64 targets.
 import std.simd
@@ -18,6 +19,23 @@ CallInOut(): f64 {
     var r: f64 = 1.0
     unsafe "Seven follows the C ABI and changes no xmm register" {
         asm("sub rsp, 40\ncall {f}\nadd rsp, 40\naddsd {r}, {r}", f: sym Seven, r: inout(xmm_reg) r, clobber_abi("C"))
+    }
+    return r
+}
+
+// TrashLow zeroes xmm0 to xmm5, which a C callee may change on both ABIs.
+naked TrashLow() {
+    unsafe "changes only caller-saved registers" {
+        asm("xorps xmm0, xmm0\nxorps xmm1, xmm1\nxorps xmm2, xmm2\nxorps xmm3, xmm3\nxorps xmm4, xmm4\nxorps xmm5, xmm5\nret")
+    }
+}
+
+// An inout read after a call of TrashLow: on Windows its register is one
+// of xmm6 to xmm15, whose low halves a C callee keeps, so it is 2.
+CallTrashInOut(): f64 {
+    var r: f64 = 1.0
+    unsafe "TrashLow follows the C ABI" {
+        asm("sub rsp, 40\ncall {f}\nadd rsp, 40\naddsd {r}, {r}", f: sym TrashLow, r: inout(xmm_reg) r, clobber_abi("C"))
     }
     return r
 }
@@ -156,4 +174,5 @@ export Main(sys: &System): WriteError!void {
     } else {
         try Print(mut w, "no avx512f\n")
     }
+    try Print(mut w, "{t}\n", (t: CallTrashInOut()))
 }

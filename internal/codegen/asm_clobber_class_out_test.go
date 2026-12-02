@@ -6,9 +6,11 @@
 // Windows, Linux, freestanding, general-regs-only, aarch64 Linux and macOS,
 // with and without avx512f, beside explicit registers and up to a full
 // register file; TestClobberABIClassOutputsNative runs
-// testdata/asm/clobberout at dev and release and builds it for Linux.
+// testdata/asm/clobberout at dev and release and builds it and
+// testdata/asm/clobberout_arm64 for the other targets.
 // How: each module's constraint string is checked (every class output in
-// one register of the clobber set, named once, no explicit operand's) and
+// one register of the clobber set, named once, no explicit operand's,
+// xmm6 to xmm15 first on Windows) and
 // the module is compiled by clang at -O0 and -O2.
 
 package codegen
@@ -40,6 +42,7 @@ type classOutCase struct {
 	n        int
 	explicit []mir.AsmOperand // explicit operands, Out/In filled in by the builder
 	allowed  []string         // the registers a class output may be pinned to
+	first    string           // the register the first output takes, when set
 }
 
 // classOutModule emits the case's function A(p: ty) and returns the module
@@ -75,6 +78,8 @@ func classOutModule(t *testing.T, tc classOutCase) (string, string) {
 		ops = append(ops, op)
 		h := "{" + strconv.Itoa(i) + "}"
 		switch {
+		case arm && tc.ty == types.F32:
+			tmpl = append(tmpl, "fmov {"+strconv.Itoa(i)+":s}, wzr")
 		case arm:
 			tmpl = append(tmpl, "fmov {"+strconv.Itoa(i)+":d}, xzr")
 		case tc.class == "kreg":
@@ -143,19 +148,26 @@ func TestClobberABIClassOutputs(t *testing.T) {
 		t    types.Target
 	}{{"windows", types.X86_64Windows}, {"linux", types.X86_64Linux}, {"freestanding", types.X86_64Freestanding}}
 	for _, tg := range x86 {
+		// On Windows a 16-byte or narrower output takes xmm6 to xmm15 first:
+		// a C callee keeps their low halves.
+		first, one, oneAll := "xmm0", lo, all
+		if tg.t.OS == types.OSWindows {
+			first, one, oneAll = "xmm6", regRange("xmm", 6, 15), regRange("xmm", 6, 15)
+		}
 		for _, prof := range []types.Profile{types.Dev, types.Release} {
 			cfg := Config{Target: tg.t, Profile: prof}
 			pn := tg.name + "-" + prof.String()
 			for _, k := range kinds {
 				cases = append(cases,
-					classOutCase{name: pn + "/xmm/" + k.name, cfg: cfg, kind: k.kind, discard: k.discard, class: "xmm_reg", ty: types.F64, n: 1, allowed: lo},
-					classOutCase{name: pn + "/xmm-avx512f/" + k.name, cfg: cfg, cpu: []string{"avx512f"}, kind: k.kind, discard: k.discard, class: "xmm_reg", ty: types.F64, n: 1, allowed: lo},
-					classOutCase{name: pn + "/zmm-avx512f/" + k.name, cfg: cfg, cpu: []string{"avx512f"}, kind: k.kind, discard: k.discard, class: "zmm_reg", ty: types.F64, n: 1, allowed: all},
-					classOutCase{name: pn + "/kreg-avx512f/" + k.name, cfg: cfg, cpu: []string{"avx512f"}, kind: k.kind, discard: k.discard, class: "kreg", ty: types.U16, n: 1, allowed: kmask})
+					classOutCase{name: pn + "/xmm/" + k.name, cfg: cfg, kind: k.kind, discard: k.discard, class: "xmm_reg", ty: types.F64, n: 1, allowed: one, first: first},
+					classOutCase{name: pn + "/xmm-f32/" + k.name, cfg: cfg, kind: k.kind, discard: k.discard, class: "xmm_reg", ty: types.F32, n: 1, allowed: one, first: first},
+					classOutCase{name: pn + "/xmm-avx512f/" + k.name, cfg: cfg, cpu: []string{"avx512f"}, kind: k.kind, discard: k.discard, class: "xmm_reg", ty: types.F64, n: 1, allowed: one, first: first},
+					classOutCase{name: pn + "/zmm-avx512f/" + k.name, cfg: cfg, cpu: []string{"avx512f"}, kind: k.kind, discard: k.discard, class: "zmm_reg", ty: types.F64, n: 1, allowed: oneAll, first: first},
+					classOutCase{name: pn + "/kreg-avx512f/" + k.name, cfg: cfg, cpu: []string{"avx512f"}, kind: k.kind, discard: k.discard, class: "kreg", ty: types.U16, n: 1, allowed: kmask, first: "k1"})
 			}
 			cases = append(cases,
 				// Every low xmm register, one output each.
-				classOutCase{name: pn + "/xmm16", cfg: cfg, kind: mir.AsmLateOut, class: "xmm_reg", ty: types.F64, n: 16, allowed: lo},
+				classOutCase{name: pn + "/xmm16", cfg: cfg, kind: mir.AsmLateOut, class: "xmm_reg", ty: types.F64, n: 16, allowed: lo, first: first},
 				classOutCase{name: pn + "/xmm8-out", cfg: cfg, kind: mir.AsmOut, class: "xmm_reg", ty: types.F64, n: 8, allowed: lo},
 				classOutCase{name: pn + "/zmm32", cfg: cfg, cpu: []string{"avx512f"}, kind: mir.AsmLateOut, class: "zmm_reg", ty: types.F64, n: 32, allowed: all},
 				classOutCase{name: pn + "/kreg7", cfg: cfg, cpu: []string{"avx512f"}, kind: mir.AsmLateOut, class: "kreg", ty: types.U16, n: 7, allowed: kmask},
@@ -180,10 +192,12 @@ func TestClobberABIClassOutputs(t *testing.T) {
 			cfg := Config{Target: tg, Profile: prof}
 			pn := tg.Name + "-" + prof.String()
 			for _, k := range kinds {
-				cases = append(cases, classOutCase{name: pn + "/vreg/" + k.name, cfg: cfg, kind: k.kind, discard: k.discard, class: "vreg", ty: types.F64, n: 1, allowed: vregs})
+				cases = append(cases, classOutCase{name: pn + "/vreg/" + k.name, cfg: cfg, kind: k.kind, discard: k.discard, class: "vreg", ty: types.F64, n: 1, allowed: vregs, first: "d0"},
+					classOutCase{name: pn + "/vreg-f32/" + k.name, cfg: cfg, kind: k.kind, discard: k.discard, class: "vreg", ty: types.F32, n: 1, allowed: vregs, first: "s0"})
 			}
 			cases = append(cases,
-				classOutCase{name: pn + "/vreg32", cfg: cfg, kind: mir.AsmLateOut, class: "vreg", ty: types.F64, n: 32, allowed: vregs},
+				classOutCase{name: pn + "/vreg32", cfg: cfg, kind: mir.AsmLateOut, class: "vreg", ty: types.F64, n: 32, allowed: vregs, first: "d0"},
+				classOutCase{name: pn + "/vreg32-f32", cfg: cfg, kind: mir.AsmOut, class: "vreg", ty: types.F32, n: 32, allowed: vregs, first: "s0"},
 				classOutCase{name: pn + "/vreg-explicit", cfg: cfg, kind: mir.AsmOut, class: "vreg", ty: types.F64, n: 4, allowed: vregs,
 					explicit: []mir.AsmOperand{{Kind: mir.AsmIn, Reg: "v0"}, {Kind: mir.AsmOut, Reg: "d1"}, {Kind: mir.AsmInOut, Reg: "v2"}}})
 		}
@@ -209,6 +223,9 @@ func TestClobberABIClassOutputs(t *testing.T) {
 				allowed[family(r)] = true
 			}
 			// The first n parts are the class outputs, in operand order.
+			if tc.first != "" && strings.TrimLeft(parts[0], "=&") != "{"+tc.first+"}" {
+				t.Errorf("the first output is %q, want {%s}", parts[0], tc.first)
+			}
 			pinned := map[string]bool{}
 			for i := 0; i < tc.n; i++ {
 				p := parts[i]
@@ -265,15 +282,18 @@ func TestClobberABIClassOutputs(t *testing.T) {
 
 // TestClobberABIClassOutputsNative builds testdata/asm/clobberout with mk
 // and runs it at dev and release on an x86_64 host, and builds it for
-// x86_64-linux and x86_64-windows: xmm_reg outputs of every kind, an f32
+// x86_64-linux and x86_64-windows, and testdata/asm/clobberout_arm64 (vreg
+// outputs of 4, 8 and 16 bytes) for aarch64-linux and aarch64-macos: xmm_reg outputs of every kind, an f32
 // and a Vec, outputs beside explicit vector registers, ymm_reg under avx2,
-// zmm_reg and kreg under avx512f, each next to clobber_abi("C").
+// zmm_reg and kreg under avx512f, each next to clobber_abi("C"), and on
+// Windows an xmm_reg inout that keeps its value across a call that changes
+// xmm0 to xmm5.
 func TestClobberABIClassOutputsNative(t *testing.T) {
 	t.Parallel()
 	needLLVM(t)
 	exe := simdMkExe(t)
-	src := filepath.Join("testdata", "asm", "clobberout")
-	copySrc := func(t *testing.T) string {
+	copySrc := func(t *testing.T, pkg string) string {
+		src := filepath.Join("testdata", "asm", pkg)
 		dir := t.TempDir()
 		for _, n := range []string{"main.mk", "pkg.mk"} {
 			b, err := os.ReadFile(filepath.Join(src, n))
@@ -287,10 +307,14 @@ func TestClobberABIClassOutputsNative(t *testing.T) {
 		return dir
 	}
 	for _, prof := range []string{"dev", "release"} {
-		for _, target := range []string{"x86_64-linux", "x86_64-windows"} {
+		for _, target := range []string{"x86_64-linux", "x86_64-windows", "aarch64-linux", "aarch64-macos"} {
 			t.Run(target+"-"+prof, func(t *testing.T) {
 				t.Parallel()
-				dir := copySrc(t)
+				pkg := "clobberout"
+				if strings.HasPrefix(target, "aarch64") {
+					pkg = "clobberout_arm64"
+				}
+				dir := copySrc(t, pkg)
 				args := []string{"build", "--target", target, "-o", filepath.Join(dir, "out.bin")}
 				if prof == "release" {
 					args = append(args, "--release")
@@ -307,7 +331,7 @@ func TestClobberABIClassOutputsNative(t *testing.T) {
 			if runtime.GOARCH != "amd64" {
 				t.Skip("runs only on an x86_64 host")
 			}
-			dir := copySrc(t)
+			dir := copySrc(t, "clobberout")
 			args := []string{"run"}
 			if prof == "release" {
 				args = append(args, "--release")
@@ -320,7 +344,7 @@ func TestClobberABIClassOutputsNative(t *testing.T) {
 			}
 			lines := strings.Split(strings.TrimSpace(strings.ReplaceAll(string(out), "\r\n", "\n")), "\n")
 			want := []string{"2 7", "3 3 3 3 1.5", "5 3.5 2.5 2.5 12"}
-			if len(lines) != 5 || !slices.Equal(lines[:3], want) {
+			if len(lines) != 6 || !slices.Equal(lines[:3], want) {
 				t.Fatalf("output %q, want the lines %q, then avx2 and avx512f lines", out, want)
 			}
 			if lines[3] != "avx2 140" && lines[3] != "no avx2" {
@@ -328,6 +352,11 @@ func TestClobberABIClassOutputsNative(t *testing.T) {
 			}
 			if lines[4] != "avx512f 240 42435" && lines[4] != "no avx512f" {
 				t.Errorf("zmm_reg and kreg outputs: got %q, want \"avx512f 240 42435\"", lines[4])
+			}
+			// An xmm_reg inout across a call that changes xmm0 to xmm5 keeps
+			// its value on Windows, where it sits in xmm6 to xmm15.
+			if runtime.GOOS == "windows" && lines[5] != "2" {
+				t.Errorf("inout across a call: got %q, want \"2\"", lines[5])
 			}
 			t.Logf("%s; %s", lines[3], lines[4])
 		})
