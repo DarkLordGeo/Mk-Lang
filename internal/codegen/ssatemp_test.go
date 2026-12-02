@@ -206,10 +206,6 @@ func TestSSATemps_Disqualifiers(t *testing.T) {
 		{"slice place", func(f *fnb, l mir.LocalID) {
 			f.assign(place(f.local(f.e.tt.Slice(types.I32))), mir.Rvalue{Kind: mir.RvSlice, Place: place(l)}, 0)
 		}},
-		{"slice bounds", func(f *fnb, l mir.LocalID) {
-			f.assign(place(f.local(f.e.tt.Slice(types.I32))), mir.Rvalue{Kind: mir.RvSlice, Place: place(1),
-				HasLo: true, A: mir.Copy(place(l)), HasHi: true, B: mir.Copy(place(l))}, 0)
-		}},
 		{"another switch read", func(f *fnb, l mir.LocalID) {
 			f.term(mir.Terminator{Kind: mir.TermSwitch, On: mir.Copy(place(l)), Default: 0})
 		}},
@@ -240,6 +236,65 @@ func TestSSATemps_Disqualifiers(t *testing.T) {
 			f.term(mir.Terminator{Kind: mir.TermUnreachable})
 			checkSSATemps(t, f, cfg, witness)
 			f.b.Locals[slot.id].Kind = mir.LocalTemp
+			checkSSATemps(t, f, cfg, witness)
+		})
+	}
+}
+
+func TestSSATemps_AdditionalProjectedRead(t *testing.T) {
+	cfg := Config{Target: types.X86_64Windows, Profile: types.Dev}
+	for _, context := range []string{"assignment", "switch"} {
+		t.Run(context, func(t *testing.T) {
+			e := newTestEnv()
+			ptr := e.tt.RawPtr(types.I32)
+			f := e.body(e.fn("Temps", []types.TypeID{ptr}, types.I32, 0))
+			p, witness := f.local(ptr), f.local(types.I32)
+			f.assign(place(p), use(mir.Copy(place(1))), 0)
+			f.assign(place(f.local(ptr)), use(mir.Copy(place(p))), 0)
+			f.assign(place(witness), use(mir.Imm(types.I32, 7)), 0)
+			f.assign(place(mir.ReturnLocal), use(mir.Copy(place(witness))), 0)
+			f.ret(0)
+			checkSSATemps(t, f, cfg, p, witness)
+
+			read := mir.Copy(f.b.Place(p, mir.Projection{Kind: mir.ProjDeref, Type: types.I32}))
+			switch context {
+			case "assignment":
+				f.assign(place(f.local(types.I32)), use(read), 0)
+			case "switch":
+				done := f.newBlock()
+				f.term(mir.Terminator{Kind: mir.TermSwitch, On: read, Default: done})
+				f.cur = done
+				f.ret(0)
+			}
+			if err := f.b.Validate(&mir.Env{Types: e.tt}); err != nil {
+				t.Fatal(err)
+			}
+			checkSSATemps(t, f, cfg, witness)
+		})
+	}
+}
+
+func TestSSATemps_AdditionalSliceBoundRead(t *testing.T) {
+	cfg := Config{Target: types.X86_64Windows, Profile: types.Dev}
+	for _, bound := range []string{"lower", "upper"} {
+		t.Run(bound, func(t *testing.T) {
+			f, l, witness := ssaTempPair()
+			n := types.ConstArg{Kind: types.CAValue, Value: f.e.intConst(types.Int, 64)}
+			array := f.local(f.e.tt.Array(n, types.I32))
+			f.assign(place(array), mir.Rvalue{Kind: mir.RvRepeat, A: mir.Imm(types.I32, 0), Len: n}, 0)
+			checkSSATemps(t, f, cfg, l, witness)
+
+			rv := mir.Rvalue{Kind: mir.RvSlice, Place: place(array)}
+			switch bound {
+			case "lower":
+				rv.HasLo, rv.A = true, mir.Copy(place(l))
+			case "upper":
+				rv.HasHi, rv.B = true, mir.Copy(place(l))
+			}
+			f.assign(place(f.local(f.e.tt.Slice(types.I32))), rv, 0)
+			if err := f.b.Validate(&mir.Env{Types: f.e.tt}); err != nil {
+				t.Fatal(err)
+			}
 			checkSSATemps(t, f, cfg, witness)
 		})
 	}
@@ -355,6 +410,44 @@ func TestSSATemps_UnknownKindDisablesBody(t *testing.T) {
 			block := &f.b.Blocks[f.cur]
 			block.Term.Spawn = mir.NoLocal
 			tc.edit(f, &block.Stmts[0], &block.Term)
+			checkSSATemps(t, f, cfg)
+		})
+	}
+}
+
+func TestSSATemps_UnknownConstArgKindDisablesBody(t *testing.T) {
+	cfg := Config{Target: types.X86_64Windows, Profile: types.Dev}
+	for _, tc := range []struct {
+		name string
+		kind mir.RvalueKind
+	}{
+		{"repeat length", mir.RvRepeat},
+		{"const argument", mir.RvConstArg},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, l, witness := ssaTempPair()
+			f.cur = f.newBlock()
+			n := types.ConstArg{Kind: types.CAValue, Value: f.e.intConst(types.Int, 2)}
+			rv := mir.Rvalue{Kind: tc.kind, Len: n, Type: types.Int}
+			destType := types.Int
+			if tc.kind == mir.RvRepeat {
+				rv.A = mir.Imm(types.Int, 0)
+				destType = f.e.tt.Array(n, types.Int)
+			}
+			dest := f.local(destType)
+			f.assign(place(dest), rv, 0)
+			f.term(mir.Terminator{Kind: mir.TermUnreachable})
+			if err := f.b.Validate(&mir.Env{Types: f.e.tt}); err != nil {
+				t.Fatal(err)
+			}
+			checkSSATemps(t, f, cfg, l, witness)
+
+			// Keep the repeat's length and destination array type in agreement.
+			n.Kind = types.ConstArgKind(255)
+			if tc.kind == mir.RvRepeat {
+				f.b.Locals[dest].Type = f.e.tt.Array(n, types.Int)
+			}
+			f.b.Blocks[f.cur].Stmts[0].Rvalue.Len = n
 			checkSSATemps(t, f, cfg)
 		})
 	}
