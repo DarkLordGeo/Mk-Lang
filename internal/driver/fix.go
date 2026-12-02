@@ -2,10 +2,9 @@
 // uncovers the next; the loop has to reach a fixed point across the module
 // and report the whole chain.
 //
-// What: Session.Fix with FixOptions, FixRound, AppliedFix and FixResult;
-// the progress tests better, passedManifest and clauseMovedUp; the
-// candidate plumbing (fixCand, provenFixes, nonOverlapping, overlay); and
-// the short-form round (shortForms, printShaped, shortFormEdit).
+// What: Session.Fix with FixOptions, FixRound and FixResult;
+// the progress tests passedManifest and clauseMovedUp; provenFixes;
+// and the short-form round (shortForms, printShaped, shortFormEdit).
 //
 // How: candidates are applied to an in-memory overlay and the package is
 // recompiled; a set is kept only when the recompile shows progress, so
@@ -16,10 +15,8 @@ package driver
 
 import (
 	"os"
-	"path/filepath"
 	"sort"
 	"strings"
-	"sync"
 
 	"mk/internal/ast"
 	"mk/internal/diag"
@@ -39,13 +36,6 @@ type FixOptions struct {
 	// Canonical runs the canonical rounds of doc/style.md
 	// (canonical.go) once the package checks clean.
 	Canonical bool
-}
-
-// AppliedFix is one proven fix the loop kept.
-type AppliedFix struct {
-	Code diag.Code
-	At   string // file:line:col of the diagnostic
-	Why  string
 }
 
 // FixRound is one round of the chain: the phase it started from, how many
@@ -323,44 +313,6 @@ func clauseMovedUp(set []fixCand, after, before Result) bool {
 	return internalCount(after.Report) == 0 && movedUp(after, before, set[0].d)
 }
 
-// better reports whether report a is progress over b: a later phase, or
-// the same phase with fewer diagnostics.
-func better(a, b diag.Report) bool {
-	// An edit that makes the compiler fail is never progress, whatever the
-	// other diagnostics do (PhaseInternal sorts first, but an E0000 beside
-	// later-phase errors leaves Report.Phase at the later phase).
-	if internalCount(a) > internalCount(b) {
-		return false
-	}
-	if len(a.Diags) == 0 {
-		return true
-	}
-	if a.Phase != b.Phase {
-		return a.Phase > b.Phase
-	}
-	return len(a.Diags) < len(b.Diags)
-}
-
-func internalCount(r diag.Report) int {
-	n := 0
-	for _, e := range r.Diags {
-		if e.Diag.Code == diag.E0000 {
-			n++
-		}
-	}
-	return n
-}
-
-// fixCand is one proven fix with its edits resolved to an OS path and
-// byte offsets in the overlay's text.
-type fixCand struct {
-	path    string
-	edits   []diag.Edit
-	applied AppliedFix
-	// d is the diagnostic the fix came from (nil for a rewrite round's).
-	d *diag.Diagnostic
-}
-
 // provenFixes are the report's proven fixes whose edits all lie in one
 // package file the session read (never std, never a generated file).
 func (s *Session) provenFixes(res Result, ov *overlay) []fixCand {
@@ -399,130 +351,6 @@ func lineColOf(text string, off uint32) (int, int) {
 	off = min(off, uint32(len(text)))
 	before := text[:off]
 	return strings.Count(before, "\n") + 1, int(off) - strings.LastIndexByte(before, '\n')
-}
-
-// osPath maps a source file of the report to the package file it was read
-// from, or "" for std, a generated file or anything the overlay never read.
-func (s *Session) osPath(sm *source.SourceMap, id source.FileID, ov *overlay) string {
-	f := sm.File(id)
-	if f == nil {
-		return ""
-	}
-	if s.cfg.StdTests != "" {
-		return s.stdOSPath(f.Path, ov)
-	}
-	rel, ok := strings.CutPrefix(f.Path, s.root.prefix)
-	if !ok {
-		return ""
-	}
-	p := filepath.Clean(filepath.Join(s.root.dir, filepath.FromSlash(rel)))
-	if !ov.wasRead(p) {
-		return ""
-	}
-	return p
-}
-
-// nonOverlapping keeps, in report order, the fixes whose edits overlap no
-// edit kept before (the rest come back next round).
-func nonOverlapping(cs []fixCand) []fixCand {
-	var out []fixCand
-	taken := map[string][][2]uint32{}
-	for _, c := range cs {
-		clash := false
-		for _, e := range c.edits {
-			for _, r := range taken[c.path] {
-				if e.Span.Start < r[1] && r[0] < e.Span.End || e.Span.Start == r[0] {
-					clash = true
-				}
-			}
-		}
-		if clash {
-			continue
-		}
-		for _, e := range c.edits {
-			taken[c.path] = append(taken[c.path], [2]uint32{e.Span.Start, e.Span.End})
-		}
-		out = append(out, c)
-	}
-	return out
-}
-
-// overlay is the fix loop's view of the package files: edited text by OS
-// path, read through to the session's ReadFile otherwise. It keeps the
-// normalized text a diagnostic's offsets index.
-type overlay struct {
-	mu    sync.Mutex
-	files map[string]string // edited or read files, normalized
-	seen  map[string]bool
-	base  func(string) ([]byte, error)
-}
-
-func (o *overlay) read(p string) ([]byte, error) {
-	p = filepath.Clean(p)
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	if o.seen == nil {
-		o.seen = map[string]bool{}
-	}
-	if t, ok := o.files[p]; ok {
-		o.seen[p] = true
-		return []byte(t), nil
-	}
-	b, err := o.base(p)
-	if err == nil {
-		o.seen[p] = true
-		o.files[p] = source.Normalize(b)
-	}
-	return b, err
-}
-
-func (o *overlay) wasRead(p string) bool {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	return o.seen[p]
-}
-
-func (o *overlay) snapshot() map[string]string {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	m := make(map[string]string, len(o.files))
-	for k, v := range o.files {
-		m[k] = v
-	}
-	return m
-}
-
-func (o *overlay) restore(m map[string]string) {
-	o.mu.Lock()
-	o.files = m
-	o.mu.Unlock()
-}
-
-// apply makes every edit of the set, per file from the last offset back.
-func (o *overlay) apply(set []fixCand) {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	byFile := map[string][]diag.Edit{}
-	var paths []string
-	for _, c := range set {
-		if _, ok := byFile[c.path]; !ok {
-			paths = append(paths, c.path)
-		}
-		byFile[c.path] = append(byFile[c.path], c.edits...)
-	}
-	sort.Strings(paths)
-	for _, p := range paths {
-		text := o.files[p]
-		es := byFile[p]
-		sort.SliceStable(es, func(i, j int) bool { return es[i].Span.Start > es[j].Span.Start })
-		for _, e := range es {
-			if int(e.Span.End) > len(text) || e.Span.Start > e.Span.End {
-				continue
-			}
-			text = text[:e.Span.Start] + e.Text + text[e.Span.End:]
-		}
-		o.files[p] = text
-	}
 }
 
 // shortForms is the short form (no empty record) as mk fix writes it (no
