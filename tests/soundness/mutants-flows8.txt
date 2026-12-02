@@ -556,6 +556,27 @@ note a precision row: a body read through a reference to the payload of its &?H 
 witness fieldbehind-subplace-payload-ok.mk
 end
 
+# The level rule (subplace.go): a body read tags a parameter's inner loan only in the share of behind that the parameter's loan of its referent gives.
+mutant M-FBL-level
+rule R8, R10
+class R
+file internal/borrow/subplace.go
+anchor \tout = c.sets.unite(out, c.behind(st, rest))\n
+replace \tout = c.tag(c.sets.unite(out, c.behind(st, rest)), p)\n
+note every share of behind has its inner loans tagged with the read's path, not only the share of the parameter's loan of its referent: a read through a reference below the referent (v := *n of n := &q.nx, the payload of a &?H parameter, a ?&?H, c := *q, a Box, an early return from a loop, a store through out, a local copy reached through &c, a join of q with a deeper t) is tagged B(1, [0]), mh's field a, and the result or store leaves out the loan on y that g.a holds
+witness fieldbehind-level-deref.mk fieldbehind-level-payload.mk fieldbehind-level-refopt.mk fieldbehind-level-copy.mk fieldbehind-level-box.mk fieldbehind-level-loop.mk fieldbehind-level-store.mk fieldbehind-level-local.mk fieldbehind-level-join.mk
+end
+
+mutant M-FBL-never
+rule R8, R10
+class P
+file internal/borrow/subplace.go
+anchor \tif pi := &c.params[lo.param]; pi.carrier && (lo.target == pi.n1 || lo.target == pi.n1A) {\n
+replace \tif pi := &c.params[lo.param]; false && pi.carrier && (lo.target == pi.n1 || lo.target == pi.n1A) {\n
+note a precision row: no share of behind is read at the referent's level, so a read through the parameter's own reference (q.a, h.a in a some(h) arm of a &?H parameter) is B(1, *) and holds the loan on g that mh.nx holds, or on y that mh's field b holds, and y may not end first
+witness fieldbehind-level-ok.mk fieldbehind-subplace-payload-ok.mk
+end
+
 mutant M-FBP-alloc-keep
 rule R11
 class R

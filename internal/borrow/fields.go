@@ -320,7 +320,7 @@ func (c *checker) splitRead(st *state, p pathID) (s setID, fv fvID, ok bool) {
 		}
 		for _, sp := range pi.steps[rest:] {
 			if sp.kind == stDeref {
-				return c.tag(c.behind(st, h), p), 0, true
+				return c.behindTagged(st, h, p), 0, true
 			}
 		}
 		return h, 0, true
