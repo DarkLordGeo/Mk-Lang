@@ -261,17 +261,11 @@ func (m *Manifest) inTreeDeps() []string {
 // module the package's modules import, directly or not, join them, as
 // runtimeRoots do. A dependency the command does not link
 // (depPkg.linkedIn: a test-only package outside mk test, a dependency's
-// own test dependency always) adds no module, nor does its C build, and
-// the std modules only its modules import join no closure: the walk does
-// not pass through them.
+// own test dependency always) adds no module, nor does its C build.
 func (s *Session) linkedMods() []*modNode {
 	var out []*modNode
-	unlinked := map[*modNode]bool{}
 	for _, b := range s.depBs {
 		if s.unlinked[b] {
-			for _, m := range b.mods {
-				unlinked[m] = true
-			}
 			continue
 		}
 		out = append(out, b.mods...)
@@ -284,7 +278,7 @@ func (s *Session) linkedMods() []*modNode {
 	var std []*modNode
 	var visit func(m *modNode)
 	visit = func(m *modNode) {
-		if m == nil || seen[m] || unlinked[m] {
+		if m == nil || seen[m] {
 			return
 		}
 		seen[m] = true

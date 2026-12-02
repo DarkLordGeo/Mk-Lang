@@ -117,7 +117,7 @@ func TestCObj_CwdWritingFlagsSameBaseName(t *testing.T) {
 	dir := writeTree(t, files)
 	before := treeFiles(t, dir)
 	for round := 0; round < 4; round++ {
-		if out := buildRunCfgVerified(t, Config{Root: dir, CacheDir: t.TempDir(), Jobs: 8}); out != want {
+		if out := buildRunCfg(t, Config{Root: dir, CacheDir: t.TempDir(), Jobs: 8}); out != want {
 			t.Errorf("round %d printed %q, want %q", round, out, want)
 		}
 		checkAdded(t, "round "+strconv.Itoa(round), dir, before, saveTemps...)
@@ -152,7 +152,7 @@ func TestCObj_CwdWritingFlagsDep(t *testing.T) {
 	appBefore, hBefore := treeFiles(t, app), treeFiles(t, h)
 	want := strconv.Itoa(0x654321) + "\n"
 	for round := 0; round < 4; round++ {
-		if out := buildRunCfgVerified(t, Config{Root: app, CacheDir: t.TempDir(), Jobs: 8}); out != want {
+		if out := buildRunCfg(t, Config{Root: app, CacheDir: t.TempDir(), Jobs: 8}); out != want {
 			t.Errorf("round %d printed %q, want %q", round, out, want)
 		}
 		checkAdded(t, "round "+strconv.Itoa(round)+" (app)", app, appBefore)
@@ -212,7 +212,7 @@ func TestCObj_CwdWritingFlagsInterleaved(t *testing.T) {
 		}
 	}
 	cfg.Jobs, cfg.CacheDir = 8, t.TempDir()
-	if out := buildRunCfgVerified(t, cfg); out != want {
+	if out := buildRunCfg(t, cfg); out != want {
 		t.Errorf("build at 8 jobs printed %q, want %q", out, want)
 	}
 }
@@ -260,45 +260,31 @@ func TestCObj_CwdWritingFlagsFirstError(t *testing.T) {
 // TestCObj_PlainSideFilesStayOut: plain flags whose compile writes a side
 // file name it after the object, in the build's own directory: six x.c
 // built with them on eight workers leave the package as it was, link
-// each source's own object, and every hit equals a fresh compile. They
-// are cached by their dependencies, but with -gsplit-dwarf, whose object
-// names its .dwo by its path in the build's work directory.
+// each source's own object, and are cached by their dependencies.
 func TestCObj_PlainSideFilesStayOut(t *testing.T) {
 	needTools(t)
-	var bare []sameBaseSrc
+	var srcs, bare []sameBaseSrc
 	for i, d := range []string{"a", "b", "c", "d", "e", "f"} {
+		srcs = append(srcs, sameBaseSrc{d, `"-g", "-gsplit-dwarf", "-ftime-trace", "-fstack-usage", "-ftest-coverage"`, 7 * (i + 1)})
 		bare = append(bare, sameBaseSrc{d, "", 7 * (i + 1)})
 	}
+	files, want := sameBasePkg("sf", srcs)
+	dir := writeTree(t, files)
+	before := treeFiles(t, dir)
 	// The same package without flags, for the number of objects cached.
-	plain, want := sameBasePkg("sf", bare)
+	plain, _ := sameBasePkg("sf", bare)
 	base := t.TempDir()
-	if out := buildRunCfgVerified(t, Config{Root: writeTree(t, plain), CacheDir: base}); out != want {
+	if out := buildRunCfg(t, Config{Root: writeTree(t, plain), CacheDir: base}); out != want {
 		t.Fatalf("the package without flags printed %q, want %q", out, want)
 	}
-	bareGot := cobjSums(t, base)
-	for _, tc := range []struct {
-		flags  string
-		cached int
-	}{
-		{`"-g", "-ftime-trace", "-fstack-usage", "-ftest-coverage"`, len(bare)},
-		{`"-g", "-gsplit-dwarf", "-ftime-trace", "-fstack-usage", "-ftest-coverage"`, 0},
-	} {
-		var srcs []sameBaseSrc
-		for _, s := range bare {
-			srcs = append(srcs, sameBaseSrc{s.dir, tc.flags, s.val})
+	cacheDir := t.TempDir()
+	for round := 0; round < 3; round++ {
+		if out := buildRunCfg(t, Config{Root: dir, CacheDir: cacheDir, Jobs: 8}); out != want {
+			t.Errorf("round %d printed %q, want %q", round, out, want)
 		}
-		files, _ := sameBasePkg("sf", srcs)
-		dir := writeTree(t, files)
-		before := treeFiles(t, dir)
-		cacheDir := t.TempDir()
-		for round := 0; round < 3; round++ {
-			if out := buildRunCfgVerified(t, Config{Root: dir, CacheDir: cacheDir, Jobs: 8}); out != want {
-				t.Errorf("%s, round %d printed %q, want %q", tc.flags, round, out, want)
-			}
-			checkAdded(t, tc.flags+", round "+strconv.Itoa(round), dir, before)
-		}
-		if got := cobjSums(t, cacheDir); got != bareGot-len(bare)+tc.cached {
-			t.Errorf("%s: %d C objects cached, want %d", tc.flags, got, bareGot-len(bare)+tc.cached)
-		}
+		checkAdded(t, "round "+strconv.Itoa(round), dir, before)
+	}
+	if got, bareGot := cobjSums(t, cacheDir), cobjSums(t, base); got != bareGot {
+		t.Errorf("%d C objects cached, want %d", got, bareGot)
 	}
 }

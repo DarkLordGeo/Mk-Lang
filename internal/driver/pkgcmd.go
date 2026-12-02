@@ -540,7 +540,7 @@ func (s *Session) Tree() (PkgResult, error) {
 			}
 			seen[p] = true
 			res.Lines = append(res.Lines, l)
-			visit(p.man, n.walkLocal(p), indent+"  ")
+			visit(p.man, p.local, indent+"  ")
 		}
 	}
 	visit(n.manifestOf(nil), n.walkedRoot, "  ")
@@ -591,7 +591,7 @@ func (s *Session) Why(target string) (PkgResult, error) {
 				continue
 			}
 			on[p] = true
-			walk(p.man, n.walkLocal(p), c, on)
+			walk(p.man, p.local, c, on)
 			delete(on, p)
 		}
 	}

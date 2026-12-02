@@ -169,7 +169,6 @@ const Package = pkg.Package(
 - On a target the `Dep` does not cover, its name is not importable (E0202), and its package takes no part in the build: its modules are not checked, and its C code and libraries are not built or linked, unless another `Dep` that covers the target reaches it.
 - The resolution does not depend on the target: every `Dep` is resolved, recorded in `pkg.sum` and copied by `mk vendor`, so one lock file and one `vendor/` serve every target.
 - A name bound by several `Dep`s (in `deps` and `test_deps`) is importable on a target any of them covers.
-- What is left on a target decides what is test-only there: a package that, on that target, only `test_deps` reach is linked by `mk test` alone, though a `deps` entry for another target names it.
 
 ### Kits and named collections
 

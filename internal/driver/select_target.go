@@ -5,9 +5,8 @@
 // nothing, and two selections must never both cover one target.
 //
 // What: targetArch, knownTargetOS, knownTargetArch, covers, coveredTargets,
-// TargetSel.matches and TargetSel.label, Dep.covers, Session.narrowDeps
-// (the build's dependencies for its target), and the manifest decoder's
-// checks of these fields (checkTargetPair, checkSelections).
+// TargetSel.matches and TargetSel.label, Dep.covers, and the manifest
+// decoder's checks of these fields (checkTargetPair, checkSelections).
 //
 // How: the OS and architecture names are the two halves of mk's target
 // names (types.AllTargets), so a new target extends both sets with no
@@ -85,33 +84,6 @@ func (s TargetSel) label() string {
 
 // covers reports whether the dependency joins the build for t.
 func (d Dep) covers(t types.Target) bool { return covers(d.OS, d.Arch, t) }
-
-// narrowDeps narrows the resolved dependencies (s.deps, s.depRoot) to the
-// build for the session's target (targetDeps): a package that no Dep
-// covering the target reaches is not checked, built or linked, though the
-// walk (s.walked and s.walkedLocal, pkg.sum, mk vendor) keeps it. The tests are then
-// classified again on what is left (classifyTests, markTestOnly), so a
-// package that on this target only a test Dep reaches is test-only here,
-// though a plain Dep for another target names it too.
-func (s *Session) narrowDeps(pkgT *srcTree, pkgMan *Manifest) {
-	s.walkedLocal = make(map[*depPkg]map[string]*depPkg, len(s.walked))
-	for _, p := range s.walked {
-		s.walkedLocal[p] = p.local // targetDeps sets a new map, never edits this one
-	}
-	s.deps, s.depRoot = targetDeps(s.cfg.Target, s.deps, s.depRoot, pkgMan)
-	dw := &depWalk{order: s.deps, rootLocal: s.depRoot}
-	dw.classifyTests(pkgMan)
-	dw.markTestOnly(pkgMan, pkgT, s.testing || s.prop)
-}
-
-// walkLocal is p's local names as the walk bound them, the same on every
-// target (walkedLocal), for the views of the resolution.
-func (s *Session) walkLocal(p *depPkg) map[string]*depPkg {
-	if l, ok := s.walkedLocal[p]; ok {
-		return l
-	}
-	return p.local
-}
 
 // checkTargetPair checks the os and arch of the selector at field path
 // path: arch "" or an architecture of a supported target, and with both
