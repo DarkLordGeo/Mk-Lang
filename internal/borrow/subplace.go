@@ -46,7 +46,11 @@
 // reference parameter's loan of its referent that parameter's inner loan
 // when the referent's type can reach a value of its own type (deepOf,
 // deep.go): a read behind it is a read below the referent as well as at it,
-// and the level rule tags only the first.
+// and the level rule tags only the first. A local's loan of a whole split
+// root or payload whose type can reach a value of its own type gets a deep
+// twin there, the same borrow that wholePlaceLoan never narrows: the result
+// holds both, so a field read behind it keeps the original's field set at
+// the place's level and the whole place below it.
 
 package borrow
 
@@ -58,7 +62,7 @@ import "mk/internal/types"
 // false when base is NoType.
 func (c *checker) wholePlaceLoan(l loanID, base types.TypeID) bool {
 	lo := &c.loans[l]
-	if lo.place == noPath || base == types.NoType {
+	if lo.place == noPath || lo.deep || base == types.NoType {
 		return false
 	}
 	pi := c.paths.get(lo.place)

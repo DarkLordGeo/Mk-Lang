@@ -14,10 +14,12 @@
 // and the other containers) lead below it. Meeting the type itself below its
 // own level answers yes, so mutual recursion (H -> G -> ?&H) does. So does
 // every opaque component, wherever it is met: a type parameter or Self, a raw
-// pointer, a fn type, an allocator, a mut or loan-interior view, an item with
-// no struct or enum declaration, or a std view whose type arguments are any
-// of these. A view declared outside std is walked through its fields, where
-// its raw pointers answer yes. A walk past maxReferents types answers yes.
+// pointer, a fn type, an allocator, a mut or loan-interior view, a view with
+// no type argument (dyn.SharedRef, a dyn.OfShared type), an item with no
+// struct or enum declaration, or a std view whose type arguments are any of
+// these. A generic view declared outside std is walked through its fields,
+// where its raw pointers answer yes. A walk past maxReferents types answers
+// yes.
 
 package borrow
 
@@ -97,10 +99,11 @@ func (w *walker) selfReachWalk(root types.TypeID) bool {
 }
 
 // selfReachNamed classifies named type t for selfReach: opaque when the walk
-// cannot see what it reaches (an allocator, a mut or loan-interior view, an
-// item with no struct or enum declaration); std with its type arguments when
-// it is a std view, whose storage holds values of those types; else neither,
-// and its inline fields are walked.
+// cannot see what it reaches (an allocator, a mut or loan-interior view, a
+// view with no type argument, an item with no struct or enum declaration);
+// std with its type arguments when it is a generic std view, whose storage
+// holds values of those types; else neither, and its inline fields are
+// walked.
 func (w *walker) selfReachNamed(t types.TypeID, ty *types.Type) (args []types.TypeID, opaque, std bool) {
 	f := w.factsOf(t)
 	if f.Allocator || f.MutView || f.View && f.LoanInterior || w.items == nil || ty.Item == types.NoItem {
@@ -115,13 +118,19 @@ func (w *walker) selfReachNamed(t types.TypeID, ty *types.Type) (args []types.Ty
 	if !f.View {
 		return nil, false, false
 	}
-	if m := w.items.Module(it.Module); m == nil || !m.Std {
-		return nil, false, false
-	}
 	for _, a := range ty.Args {
 		if !a.IsConst {
 			args = append(args, a.Type)
 		}
+	}
+	if len(args) == 0 {
+		// A view's storage is what its unsafe code makes of it; with no type
+		// argument its type names none of it (dyn.SharedRef holds the
+		// address of any T as a &u8).
+		return nil, true, false
+	}
+	if m := w.items.Module(it.Module); m == nil || !m.Std {
+		return nil, false, false
 	}
 	return args, false, true
 }
