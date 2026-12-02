@@ -94,8 +94,8 @@ func clobberABIArm64() []string {
 }
 
 // arm64Family is the 64-bit (or q) register an aarch64 register name is
-// part of: w5 is x5, v3, d3 and s3 are q3, lr is x30; any other name is
-// returned lowered.
+// part of: w5 is x5, v3, d3, s3, h3 and b3 are q3, lr is x30; any other
+// name is returned lowered.
 func arm64Family(r string) string {
 	r = strings.ToLower(r)
 	if r == "lr" {
@@ -105,7 +105,7 @@ func arm64Family(r string) string {
 		switch r[0] {
 		case 'w':
 			return "x" + r[1:]
-		case 'v', 'd', 's':
+		case 'v', 'd', 's', 'h', 'b':
 			return "q" + r[1:]
 		}
 	}
@@ -268,10 +268,12 @@ func (g *packGen) asmSymbol(item types.ItemID, at source.Span) string {
 // an output of class xmm_reg, ymm_reg, zmm_reg or kreg (vreg on aarch64)
 // takes, or "". clobber_abi makes every such register the function can
 // allocate a discarded lateout, so a class output would find none; it
-// takes the lowest one its class holds that no explicit operand and no
-// earlier output names (kreg never k0, xmm_reg and ymm_reg only xmm0 to
-// xmm15), in the width of its type, and drops that lateout. With no such
-// register left it keeps its class.
+// takes the first one its class holds that no explicit operand and no
+// earlier output names (kreg k1 to k7, never k0; xmm_reg and ymm_reg xmm0
+// to xmm15), named in the width of its type (bN to qN on aarch64: LLVM
+// gives a tied 4-byte input no vN), and that lateout is dropped. On Windows a value of at
+// most 16 bytes takes xmm6 to xmm15 first, whose low halves a C callee
+// keeps. With no such register left the output keeps its class.
 func (fg *fnGen) asmPins(a *mir.Asm, evex, sse bool) []string {
 	g := fg.g
 	arm := g.cfg.Target.Arch == types.ArchArm64
@@ -292,8 +294,13 @@ func (fg *fnGen) asmPins(a *mir.Asm, evex, sse bool) []string {
 			continue
 		}
 		size, _ := g.sizeAlign(op.Type)
-		fam, hi := "xmm", 15
-		var name string
+		fam, lo, hi, name := "xmm", 0, 15, "xmm"
+		switch {
+		case size > 32:
+			name = "zmm"
+		case size > 16:
+			name = "ymm"
+		}
 		switch {
 		case arm && op.Reg == "vreg":
 			fam, hi = "q", 31
@@ -304,28 +311,21 @@ func (fg *fnGen) asmPins(a *mir.Asm, evex, sse bool) []string {
 		case arm:
 			continue
 		case op.Reg == "kreg" && evex:
-			fam, hi, name = "k", 7, "k"
+			fam, lo, hi, name = "k", 1, 7, "k"
 		case op.Reg == "zmm_reg" && evex:
 			hi = 31
 		case (op.Reg == "xmm_reg" || op.Reg == "ymm_reg" || op.Reg == "zmm_reg") && sse:
 		default:
 			continue
 		}
-		if name == "" {
-			switch {
-			case size > 32:
-				name = "zmm"
-			case size > 16:
-				name = "ymm"
-			default:
-				name = "xmm"
-			}
-		}
-		lo := 0
-		if fam == "k" {
-			lo = 1 // kreg is k1 to k7: k0 cannot predicate
-		}
+		var order []int
 		for n := lo; n <= hi; n++ {
+			order = append(order, n)
+		}
+		if fam == "xmm" && size <= 16 && g.cfg.Target.OS == types.OSWindows {
+			order = slices.Concat(order[6:16], order[:6], order[16:]) // a C callee keeps xmm6 to xmm15's low halves
+		}
+		for _, n := range order {
 			if r := fam + strconv.Itoa(n); !taken[r] {
 				taken[r] = true
 				pins[i] = name + strconv.Itoa(n)
