@@ -188,7 +188,7 @@ On Linux a drive letter and `\` are ordinary bytes: `C:`, `C:\` and `C:a` are ea
 | Look for a value | `Has`, `Index` |
 | Sort and search | `Sort`, `SortStable`, `SortStableInPlace`, `Search` |
 | Cut into views | `SplitAt`, `GetPair`, `Chunks`, `ChunksMut` |
-| Grow | `List[T].New(a)`, `HeapList[T].New(a)`, then `Push`, `Insert`, `Pop`, `Remove`, `Clear`; `Truncate`, `List.Resize`, `Extend`, `HeapList.SwapRemove` |
+| Grow | `List[T].New(a)`, `HeapList[T].New(a)`, then `Push`, `Insert`, `Pop`, `Remove`, `Clear`; `Truncate`, `Resize`, `Extend`, `HeapList.SwapRemove` |
 | Exchange places | `Swap(a, b)`, `Replace(dst, x)` |
 
 - `Len` is O(1). `Get` and `GetMut` return `none` out of range and never panic; indexing `xs[i]` out of range panics (code 2).
@@ -267,7 +267,7 @@ A `List[T]` is a growable array in an arena; `HeapList[T]` is its linear heap fo
 - `Push` is amortized O(1). `Pop` is O(1). `Insert(i, x)` and `Remove(i)` are O(Len() - i) and panic (code 2) out of range; `Insert` checks before it grows.
 - `List.Truncate(n)` keeps the first `n` elements; an `n` at or above `Len()` changes nothing. It panics (code 2) for a negative `n`. `HeapList.Truncate(n)` does the same and panics (code 11) when it would drop a linear element, as `Clear` does.
 - `HeapList.SwapRemove(i)` removes and returns element `i` in O(1) by moving the last element into its place, so the order changes. It panics (code 2) out of range.
-- `List.Resize(n, x)` makes the length `n`: it keeps the first `n` elements and appends copies of `x`, growing at most once. `T` must be plain (E0701 otherwise). It panics (code 2) for a negative `n`. It is how a body generic in a plain `T` fills a list with one value: there a second `Push(x)` of the same `x` is E0604, since it would store `x` through the copies already in the list, and a plain `T` may hold a `&Cell` that `Push`'s `x into self` lets it write.
+- `List.Resize(n, x)` and `HeapList.Resize(a, n, x)` make the length `n`: each keeps the first `n` elements and appends copies of `x`, growing at most once. `T` must be plain (E0701 otherwise). It panics (code 2) for a negative `n`. It is how a body generic in a plain `T` fills a list with one value: there a second `Push(x)` of the same `x` is E0604, since it would store `x` through the copies already in the list, and a plain `T` may hold a `&Cell` that `Push`'s `x into self` lets it write.
 - `Clear` empties the list and keeps its capacity.
 - `List.Done()` ends the list and returns a `mut []T` that lives as long as the arena.
 - `List.Extend(xs)` and `HeapList.Extend(a, xs)` append copies of a plain `T` (E0701 otherwise): they grow at most once, write each new element once, and leave the list unchanged on `OutOfMemory`.
@@ -456,7 +456,7 @@ So a linear value is never dropped behind your back: either the call refuses to 
 | Function | Needs |
 |---|---|
 | `Has`, `Index` | `T: Eq` |
-| `Fill`, `CopyFrom`, `HeapList.Extend`, `List.Extend`, `List.Resize` | `T: Plain` |
+| `Fill`, `CopyFrom`, `HeapList.Extend`, `HeapList.Resize`, `List.Extend`, `List.Resize` | `T: Plain` |
 | `Arena.Slice[T]`, `Arena.SliceAligned[T]` | A zero-valid `T`: its all-zero bytes are a value of it. Both fill their elements with zeros |
 | `Free`, `Set`, `Ensure`, `Replace`, `Remove` and others | The rules above |
 

@@ -236,6 +236,32 @@ export HeapList[T].Truncate(mut self, n: int) {
     self.n = n
 }
 
+/// Makes the length n: keeps the first n elements and appends copies of x
+/// up to n, growing at most once. The elements are copies, so T must be
+/// plain: a call with any other T is E0701. The call stores x once, so a
+/// body generic in T can fill a list with one value; there a second Push of
+/// the same value is E0604, since it would store it through the copies
+/// already in the list.
+/// Panics (code 2) when n < 0. OutOfMemory when the buffer cannot grow, and
+/// then the list is unchanged. O(n - Len()) for n above Len(), else O(1),
+/// plus a copy of Len() elements when it grows; a growth checks that a is
+/// the list's allocator (code 12), allocates from a and frees the old
+/// buffer. A Resize that does not grow does not look at a.
+export HeapList[T].Resize(mut self, a: &Alloc, n: int, x: T into self): OutOfMemory!void {
+    if n < 0 {
+        raw.Fail(2, "HeapList.Resize: negative length")
+    }
+    if n > self.n {
+        if n > self.cap {
+            try self.Grow(a, n, "HeapList.Resize")
+        }
+        for i in self.n..n {
+            SlotWrite(self.ptr, i, x) // i < n <= cap: an empty slot
+        }
+    }
+    self.n = n // T is plain: dropping the tail drops nothing
+}
+
 /// Inserts x before element i (i == Len() appends). Panics (code 2) unless
 /// 0 <= i <= Len(), before any growth. OutOfMemory when the buffer cannot
 /// grow, and then the caller still owns x. O(Len() - i); growth allocates

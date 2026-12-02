@@ -12042,6 +12042,7 @@ HeapList[T].Len(&self): int
 HeapList[T].Remove(mut self, i: int): T
 HeapList[T].SwapRemove(mut self, i: int): T
 HeapList[T].Truncate(mut self, n: int)
+HeapList[T].Resize(mut self, a: &Alloc, n: int, x: T into self): OutOfMemory!void
 HeapList[T].Insert(mut self, a: &Alloc, i: int, x: T into self): OutOfMemory!void
 HeapList[T].Extend(mut self, a: &Alloc, xs: []T): OutOfMemory!void *xs into self
 HeapList[T].Clear(mut self)

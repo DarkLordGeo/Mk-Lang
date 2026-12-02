@@ -548,9 +548,10 @@ func (c *Checker) byValueChildren(t types.TypeID) []types.TypeID {
 // `T: Plain`. The library's published signatures cannot carry them, so
 // check adds the bound to the function's body (where `s[i].Eq(x)` then
 // type-checks) and checks it at every call (E0701). std.core's
-// `HeapList[T].Extend`, `List[T].Extend` and `List[T].Resize` copy elements
-// and need `T: Plain` the same way; their calls are judged by implicitBounds
-// (zerovalid.go), since they do not come through a Slice.
+// `HeapList[T].Extend`, `HeapList[T].Resize`, `List[T].Extend` and
+// `List[T].Resize` copy elements and need `T: Plain` the same way; their
+// calls are judged by implicitBounds (zerovalid.go), since they do not come
+// through a Slice.
 func (c *Checker) sliceImplicit(it *types.Item) (types.Bound, bool) {
 	if c.listCopies(it) {
 		return types.Bound{Kind: types.BoundPlain}, true
@@ -571,10 +572,10 @@ func (c *Checker) sliceImplicit(it *types.Item) (types.Bound, bool) {
 }
 
 // listCopies reports whether it is std.core's `HeapList[T].Extend`,
-// `List[T].Extend`, `List[T].Resize`, or std.coll's `SmallList[T, N].Extend`
-// / `HeapSmallList[T, N].Extend`, which copy elements and which KnownItems
-// does not name: matched by module, owner and name, as freebound.go's release
-// rows are.
+// `HeapList[T].Resize`, `List[T].Extend`, `List[T].Resize`, or std.coll's
+// `SmallList[T, N].Extend` / `HeapSmallList[T, N].Extend`, which copy
+// elements and which KnownItems does not name: matched by module, owner and
+// name, as freebound.go's release rows are.
 func (c *Checker) listCopies(it *types.Item) bool {
 	if it.Kind != types.KindFunc || it.Owner == types.NoItem {
 		return false
@@ -594,7 +595,7 @@ func (c *Checker) listCopies(it *types.Item) bool {
 	owner := c.cfg.Interner.Str(o.Name)
 	switch mod.Path {
 	case "std.core":
-		return owner == "List" || (owner == "HeapList" && name == "Extend")
+		return owner == "List" || owner == "HeapList"
 	case "std.coll":
 		return (owner == "SmallList" || owner == "HeapSmallList") && name == "Extend"
 	}
