@@ -255,12 +255,15 @@ func oracleShapeQuick(t testing.TB) []SoundProgram {
 	return out
 }
 
-// TestOracleShape_Planted: one batch of one program of every kind, the
-// listed forms left out, where program i's plant is built on compiled side
-// i mod 3 (dev, release, native) only; each planted program shows on every
-// seed as that side alone out of line, with its owner, and nothing else
-// differs. The Linux leaf runs the same batch for x86_64-linux, only with
-// MK_LINUX=1 under the WSL lock.
+// TestOracleShape_Planted: a set of one program of every kind, the listed
+// forms left out, in the batches the oracle runs; program i of a batch has
+// its plant built on one compiled side only, by turns dev, release and
+// native for a kind internal/native emits, dev and release for one it
+// leaves to LLVM. Each planted program shows on every seed as that side
+// alone out of line, with its owner, against the other three sides, or the
+// other two for a program compared without the evaluator; nothing else
+// differs, and the set holds such a program. The Linux leaf runs the same
+// batches for x86_64-linux, only with MK_LINUX=1 under the WSL lock.
 func TestOracleShape_Planted(t *testing.T) {
 	t.Parallel()
 	s := soundSess(t)
@@ -269,21 +272,7 @@ func TestOracleShape_Planted(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var progs []SoundProgram
-	var seeds [][]uint64
-	plants := map[OracleSide][]SoundProgram{}
-	set := OracleShapeSet(0x504c414e54, 1, known.Without())
-	for _, p := range set {
-		progs = append(progs, p.SoundProgram)
-		seeds = append(seeds, RunSeeds(p.Seed, 3))
-	}
-	for _, side := range OracleCompiled {
-		plants[side] = slices.Clone(progs)
-	}
-	for i, p := range set {
-		side := OracleCompiled[i%3]
-		plants[side][i].Text = strings.Replace(p.Text, p.Plant[0], p.Plant[1], 1)
-	}
+	batches := shapeTestBatches(shapeTestSet(0x504c414e54, 1, known))
 	targets := []string{driver.HostTarget().Name}
 	if linuxRun() && targets[0] != "x86_64-linux" {
 		targets = append(targets, "x86_64-linux")
@@ -293,29 +282,57 @@ func TestOracleShape_Planted(t *testing.T) {
 			if target == "x86_64-linux" && driver.HostTarget().Name != target {
 				needWSLRun(t, target, true)
 			}
-			or := runOracleBatch(t, check, "shapeplant", progs, seeds, plants, target)
-			got := map[int]int{}
-			for _, d := range or.diffs {
-				side := OracleCompiled[d.Program%3]
-				owner := map[OracleSide]string{SideDev: "codegen", SideRelease: "codegen", SideNative: "native"}[side]
-				var in []string
-				for _, s := range OracleSides {
-					if s != side {
-						in = append(in, s.String())
+			compiledOnly := 0
+			for bi, set := range batches {
+				var progs []SoundProgram
+				var seeds [][]uint64
+				plants := map[OracleSide][]SoundProgram{}
+				planted := make([]OracleSide, len(set))
+				for _, p := range set {
+					progs = append(progs, p.SoundProgram)
+					seeds = append(seeds, RunSeeds(p.Seed, 3))
+				}
+				for _, side := range OracleCompiled {
+					plants[side] = slices.Clone(progs)
+				}
+				for i, p := range set {
+					sides := OracleCompiled[:]
+					if !shapeNativeEmitted(p.Kind) {
+						sides = []OracleSide{SideDev, SideRelease}
+					}
+					planted[i] = sides[i%len(sides)]
+					plants[planted[i]][i].Text = strings.Replace(p.Text, p.Plant[0], p.Plant[1], 1)
+					if shapeTestEvalOut(p) {
+						compiledOnly++
 					}
 				}
-				want := fmt.Sprintf("%s differs; %s", side, strings.Join(in, " = "))
-				if d.Presentation != want || d.Owner != owner || !slices.Equal(d.Out, []OracleSide{side}) {
-					t.Errorf("program %d (%s, plant in %s) k %#x: %s (%s), owner %s; want %s, owner %s",
-						d.Program, set[d.Program].Kind, set[d.Program].PlantForm, d.K, d.Presentation, oracleValues(d), d.Owner, want, owner)
+				or := shapeTestRun(t, check, fmt.Sprintf("shapeplant%d", bi), set, seeds, plants, target)
+				got := map[int]int{}
+				for _, d := range or.diffs {
+					side := planted[d.Program]
+					owner := map[OracleSide]string{SideDev: "codegen", SideRelease: "codegen", SideNative: "native"}[side]
+					var in []string
+					for _, s := range OracleSides {
+						if s != side && (s != SideEval || !shapeTestEvalOut(set[d.Program])) {
+							in = append(in, s.String())
+						}
+					}
+					want := fmt.Sprintf("%s differs; %s", side, strings.Join(in, " = "))
+					if d.Presentation != want || d.Owner != owner || !slices.Equal(d.Out, []OracleSide{side}) {
+						t.Errorf("batch %d program %d (%s, plant in %s) k %#x: %s (%s), owner %s; want %s, owner %s",
+							bi, d.Program, set[d.Program].Kind, set[d.Program].PlantForm, d.K, d.Presentation, oracleValues(d), d.Owner, want, owner)
+					}
+					got[d.Program]++
 				}
-				got[d.Program]++
+				for i, p := range set {
+					if got[i] != len(seeds[i]) {
+						t.Errorf("batch %d program %d (%s): the plant in %s (%q to %q) on %s shows on %d of %d seeds",
+							bi, i, p.Kind, p.PlantForm, p.Plant[0], p.Plant[1], planted[i], got[i], len(seeds[i]))
+					}
+				}
 			}
-			for i, p := range set {
-				if got[i] != len(seeds[i]) {
-					t.Errorf("program %d (%s): the plant in %s (%q to %q) on %s shows on %d of %d seeds",
-						i, p.Kind, p.PlantForm, p.Plant[0], p.Plant[1], OracleCompiled[i%3], got[i], len(seeds[i]))
-				}
+			if compiledOnly == 0 {
+				t.Error("the set holds no program compared on its compiled sides alone, so no plant shows against two sides")
 			}
 		})
 	}
