@@ -210,7 +210,7 @@ func (t *Tools) Link(ctx context.Context, j LinkJob) error {
 	if j.Format == COFF && j.Debug {
 		return t.pdbLink(ctx, j)
 	}
-	_, err = t.runLinker(ctx, j.Format, args, filepath.Dir(j.Output))
+	_, err = t.runLinker(ctx, j.Format, args, filepath.Dir(j.Output), processFinalLink)
 	return err
 }
 
@@ -577,7 +577,7 @@ func (t *Tools) thinLink(ctx context.Context, j LinkJob) error {
 		if err != nil {
 			return err
 		}
-		_, err = t.runLinker(ctx, COFF, args, filepath.Dir(j.Output))
+		_, err = t.runLinker(ctx, COFF, args, filepath.Dir(j.Output), processFinalLink)
 		return err
 	}
 	// (1) The index link.
@@ -585,7 +585,7 @@ func (t *Tools) thinLink(ctx context.Context, j LinkJob) error {
 	if err != nil {
 		return err
 	}
-	if _, err := t.runLinkerIn(ctx, COFF, iargs, work, true); err != nil {
+	if _, err := t.runLinkerIn(ctx, COFF, iargs, work, true, processIndexLink); err != nil {
 		return err
 	}
 	// (2) The backends.
@@ -609,7 +609,7 @@ func (t *Tools) thinLink(ctx context.Context, j LinkJob) error {
 		if fargs, err = linkArgs(fj); err != nil {
 			return err
 		}
-		_, err = t.runLinker(ctx, COFF, fargs, filepath.Dir(j.Output))
+		_, err = t.runLinker(ctx, COFF, fargs, filepath.Dir(j.Output), processFinalLink)
 	}
 	if j.LTOCacheDir != "" {
 		pruneThinCache(j.LTOCacheDir, j.LTOCacheSize, time.Now())
@@ -863,7 +863,7 @@ func (t *Tools) thinBackend(ctx context.Context, j LinkJob, work, name string, r
 		}
 	}
 	runArgs := t.thinCC1Args(ctx, j.Tune, name, name+".thinlto.bc", out, args)
-	_, runErr := run(ctx, NameClang, t.Clang, runArgs, work)
+	_, runErr := t.process(processThinBackend).run(ctx, NameClang, t.Clang, runArgs, work)
 	if keyDone != nil {
 		<-keyDone
 	}
@@ -952,7 +952,7 @@ func (t *Tools) pdbLink(ctx context.Context, j LinkJob) error {
 		}
 	}
 	args = append(args, "/pdb:"+pdb, "/pdbsourcepath:.")
-	if _, err := t.runLinkerIn(ctx, COFF, args, work, true); err != nil {
+	if _, err := t.runLinkerIn(ctx, COFF, args, work, true, processFinalLink); err != nil {
 		return err
 	}
 	if err := os.Rename(filepath.Join(work, pdb), filepath.Join(filepath.Dir(j.Output), pdb)); err != nil {
@@ -1033,7 +1033,7 @@ func (t *Tools) LinkStub(ctx context.Context, obj, soname, verScript, out string
 	if err != nil {
 		return err
 	}
-	_, err = t.runLinker(ctx, ELF, args, filepath.Dir(out))
+	_, err = t.runLinker(ctx, ELF, args, filepath.Dir(out), processOther)
 	return err
 }
 

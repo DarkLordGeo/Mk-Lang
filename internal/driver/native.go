@@ -281,11 +281,12 @@ func (s *Session) startTools() {
 		go func() {
 			defer close(s.disc.done)
 			if ie := source.Guard("toolchain discovery", source.Span{}, func() {
-				run := toolchain.VersionOutput
+				o := s.cfg.toolchainOptions()
+				run := o.VersionOutput
 				if h := s.cfg.TestHooks.OnVersionRun; h != nil {
 					run = func(clang string) (string, error) {
 						h(clang)
-						return toolchain.VersionOutput(clang)
+						return o.VersionOutput(clang)
 					}
 				}
 				// The world's store opens after this starts (runCheck);
@@ -295,10 +296,9 @@ func (s *Session) startTools() {
 				if !s.cfg.NoCache && !s.cfg.CacheVerify {
 					st, _ = cache.Open(s.cacheDir(), cache.Options{Budget: s.cfg.CacheBudget, Now: s.cfg.TestHooks.CacheNow})
 				}
-				cc1Get, cc1Put := cc1StoreHooks(st)
-				s.disc.t, s.disc.err = toolchain.Discover(toolchain.Options{LLVMDir: s.cfg.LLVMDir,
-					VersionLine: func(clang string) (string, error) { return versionLine(st, clang, run) },
-					CC1Get:      cc1Get, CC1Put: cc1Put})
+				o.CC1Get, o.CC1Put = cc1StoreHooks(st)
+				o.VersionLine = func(clang string) (string, error) { return versionLine(st, clang, run) }
+				s.disc.t, s.disc.err = toolchain.Discover(o)
 			}); ie != nil {
 				s.disc.err = fmt.Errorf("%s", ie.What)
 			}

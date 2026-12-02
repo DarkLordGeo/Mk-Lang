@@ -38,7 +38,7 @@ func (c *CorpusSession) tools() (*toolchain.Tools, *diag.Diagnostic) {
 			c.tl = c.w.cfg.Tools
 			return
 		}
-		t, err := toolchain.Discover(toolchain.Options{LLVMDir: c.w.cfg.LLVMDir})
+		t, err := toolchain.Discover(c.w.cfg.toolchainOptions())
 		if err != nil {
 			c.tlErr = toolErr(err, "no usable LLVM toolchain: "+err.Error())
 			return

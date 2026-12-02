@@ -22,6 +22,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
+	"sync/atomic"
 
 	"mk/internal/cache"
 	"mk/internal/diag"
@@ -261,6 +262,9 @@ type packLog struct {
 	// emitted are the packs whose IR codegen generated (Trace.PacksEmitted).
 	emitted []string
 	linked  bool
+	// Body rewrites run in parallel before any pack is emitted.
+	cgBodyRuns      atomic.Int64
+	cgBodyRewritten atomic.Int64
 	// verify holds MK_CACHE_VERIFY's mismatches, reported with the build's
 	// diagnostics while the build goes on with the recomputed files.
 	verify []*diag.Diagnostic
@@ -340,6 +344,8 @@ func (l *packLog) into(t *Trace) {
 	t.PacksCompiled = append(t.PacksCompiled, l.compiled...)
 	t.PacksFromCache = append(t.PacksFromCache, l.fromCache...)
 	t.PacksEmitted = append(t.PacksEmitted, l.emitted...)
+	t.CGBodyRuns = int(l.cgBodyRuns.Load())
+	t.CGBodyRewritten = int(l.cgBodyRewritten.Load())
 	t.Linked = t.Linked || l.linked
 }
 

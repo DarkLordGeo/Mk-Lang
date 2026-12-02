@@ -110,11 +110,11 @@ func quotePOSIX(a string) string {
 // is link.rsp, named relatively, so a PDB, which records the command line,
 // does not depend on a random name; otherwise a new temporary file, by
 // its absolute path. A ToolError names the whole command, not the file.
-func (t *Tools) runLinkerIn(ctx context.Context, f Format, args []string, dir string, private bool) ([]byte, error) {
+func (t *Tools) runLinkerIn(ctx context.Context, f Format, args []string, dir string, private bool, class string) ([]byte, error) {
 	tool, path, pre := t.linker(f)
 	full := append(append([]string(nil), pre...), args...)
 	if path == "" || len(CommandLine(path, full)) < responseFileAt {
-		return run(ctx, tool, path, full, dir)
+		return t.process(class).run(ctx, tool, path, full, dir)
 	}
 	text := []byte(rspText(f, args))
 	var at, file string
@@ -143,7 +143,7 @@ func (t *Tools) runLinkerIn(ctx context.Context, f Format, args []string, dir st
 	if q := rspQuoting(f); q != "" {
 		rargs = append(rargs, q)
 	}
-	out, err := run(ctx, tool, path, append(rargs, "@"+at), dir)
+	out, err := t.process(class).run(ctx, tool, path, append(rargs, "@"+at), dir)
 	var te *ToolError
 	if errors.As(err, &te) {
 		te.Command = CommandLine(path, full)

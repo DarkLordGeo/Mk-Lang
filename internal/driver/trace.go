@@ -15,7 +15,7 @@ import (
 
 // Trace is the per-build work log. Every list is sorted (paths and keys
 // bytewise) whatever the order the workers finished in, so it is
-// deterministic; counts are derived from the lists.
+// deterministic.
 type Trace struct {
 	FilesParsed      []string    // source paths as diagnostics print them; std as std/...
 	ModulesResolved  []string    // module paths that ran stage 3
@@ -29,8 +29,13 @@ type Trace struct {
 	// PacksEmitted are the pack names whose IR codegen generated, the support
 	// pack included (a pack whose pre-emission key hits is not).
 	PacksEmitted []string
-	Linked       bool
-	NotStored    []string // units not written to the cache, with the reason
+	// CGBodyRuns counts bodies passed to the optimized codegen-only
+	// rewrites, including on pack-cache hits. CGBodyRewritten counts the
+	// subset for which the passes produced a different body.
+	CGBodyRuns      int
+	CGBodyRewritten int
+	Linked          bool
+	NotStored       []string // units not written to the cache, with the reason
 	// ManifestChecked are the modules the manifest step checked: std.pkg,
 	// then each manifest module by its file path (std/pkg.mk, pkg.mk). Sorted,
 	// never compacted: std.pkg appears exactly once per session.

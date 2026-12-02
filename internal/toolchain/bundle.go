@@ -42,8 +42,8 @@ func (t *Tools) linker(f Format) (tool, path string, pre []string) {
 // runLinker runs the format's linker (linker) with args in dir. Every link
 // goes through it: plain, ThinLTO index and final, PDB and stub links. A
 // long command line goes through a response file (rsp.go).
-func (t *Tools) runLinker(ctx context.Context, f Format, args []string, dir string) ([]byte, error) {
-	return t.runLinkerIn(ctx, f, args, dir, false)
+func (t *Tools) runLinker(ctx context.Context, f Format, args []string, dir, class string) ([]byte, error) {
+	return t.runLinkerIn(ctx, f, args, dir, false, class)
 }
 
 // RealPath is p made absolute with every symbolic link and junction among

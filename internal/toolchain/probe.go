@@ -1,7 +1,7 @@
 // Why: codegen must print the exact datalayout and triple clang uses for a
 // target, or every compile warns about an overridden module.
 //
-// What: TargetFacts, its Header, and Probe.
+// What: TargetFacts, its Header, Probe and ProbeClang.
 //
 // How: clang compiles an empty IR file to text; the two lines are read
 // from the output, and the driver caches them by (Identity, triple).
@@ -42,6 +42,12 @@ func (f TargetFacts) Header() string {
 	return fmt.Sprintf("target datalayout = %q\ntarget triple = %q\n", f.DataLayout, f.Triple)
 }
 
+// ProbeClang runs a Clang query and returns its stdout. Clang failures
+// are returned as *ToolError, with stderr captured in the error.
+func (t *Tools) ProbeClang(ctx context.Context, args []string, dir string) ([]byte, error) {
+	return t.process(processProbe).run(ctx, NameClang, t.Clang, args, dir)
+}
+
 // Probe runs `clang --target=<triple> -x ir -S -emit-llvm -o - <empty.ll>`
 // on an empty IR file (never C) in a temporary directory and reads
 // the `target datalayout` and `target triple` lines. clang's warnings are
@@ -68,7 +74,7 @@ func (t *Tools) Probe(ctx context.Context, triple string) (TargetFacts, error) {
 	if err := os.WriteFile(empty, nil, 0o644); err != nil {
 		return TargetFacts{}, err
 	}
-	out, err := run(ctx, NameClang, t.Clang, probeArgs(triple, empty), dir)
+	out, err := t.ProbeClang(ctx, probeArgs(triple, empty), dir)
 	if err != nil {
 		return TargetFacts{}, err
 	}

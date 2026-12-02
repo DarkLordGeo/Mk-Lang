@@ -296,6 +296,9 @@ type TestHooks struct {
 	// harness counts the processes a build starts). It changes
 	// nothing the build computes.
 	OnVersionRun func(clang string)
+	// OnProcess observes toolchain child processes. Calls may come from
+	// discovery or pack workers concurrently. It changes no build result.
+	OnProcess func(tool, class string)
 	// NoTrapForm builds an x86_64-windows release executable with every
 	// failing check in the call form (trapform.go), so a test compares the
 	// two forms' output. The packs differ, so their keys do too.
@@ -517,6 +520,9 @@ func (c Config) normalize() (Config, error) {
 		}
 		c.CacheDir = abs
 	}
+	if c.Tools != nil && c.TestHooks.OnProcess != nil {
+		c.Tools = c.Tools.WithProcessObserver(c.TestHooks.OnProcess)
+	}
 	return c, nil
 }
 
@@ -567,7 +573,7 @@ func normalizeCollections(env string, explicit map[string]string) (map[string]st
 // toolchainOptions is how a native step discovers LLVM when Config.Tools is
 // nil: --llvm first.
 func (c Config) toolchainOptions() toolchain.Options {
-	return toolchain.Options{LLVMDir: c.LLVMDir}
+	return toolchain.Options{LLVMDir: c.LLVMDir, OnProcess: c.TestHooks.OnProcess}
 }
 
 // DefaultTextCap is the diagnostic cap of text output (diag.DefaultTextCap);

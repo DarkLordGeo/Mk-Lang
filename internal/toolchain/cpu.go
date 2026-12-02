@@ -53,7 +53,7 @@ func (t *Tools) ResolveCPU(ctx context.Context, triple, cpu string) (string, err
 	}
 	out := filepath.Join(dir, "empty.o")
 	if cpu == CPUNative {
-		_, stderr, err := runBoth(ctx, NameClang, t.Clang, nativeArgs(triple, empty, out), dir)
+		_, stderr, err := t.process(processProbe).runBoth(ctx, NameClang, t.Clang, nativeArgs(triple, empty, out), dir)
 		if err != nil {
 			return "", scrubDir(err, dir)
 		}
@@ -67,7 +67,7 @@ func (t *Tools) ResolveCPU(ctx context.Context, triple, cpu string) (string, err
 	if err != nil {
 		return "", err
 	}
-	if _, err := run(ctx, NameClang, t.Clang, args, dir); err != nil {
+	if _, err := t.ProbeClang(ctx, args, dir); err != nil {
 		return "", scrubDir(err, dir)
 	}
 	return cpu, nil

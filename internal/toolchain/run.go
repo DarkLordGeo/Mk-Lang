@@ -93,6 +93,10 @@ func run(ctx context.Context, tool, path string, args []string, dir string) ([]b
 // runBoth is run that also returns stderr on success, for the queries whose
 // answer clang prints there (-###, ResolveCPU).
 func runBoth(ctx context.Context, tool, path string, args []string, dir string) ([]byte, []byte, error) {
+	return processEvent{}.runBoth(ctx, tool, path, args, dir)
+}
+
+func (e processEvent) runBoth(ctx context.Context, tool, path string, args []string, dir string) ([]byte, []byte, error) {
 	cmdline := CommandLine(path, args)
 	if path == "" {
 		return nil, nil, &ToolError{Tool: tool, Command: cmdline, ExitCode: ExitNotStarted, Err: errNoTool}
@@ -104,6 +108,10 @@ func runBoth(ctx context.Context, tool, path string, args []string, dir string) 
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	err := cmd.Run()
+	if cmd.Process != nil {
+		// Classify the result before the observer can change the context.
+		defer e.note(tool)
+	}
 	if err == nil {
 		return stdout.Bytes(), stderr.Bytes(), nil
 	}
