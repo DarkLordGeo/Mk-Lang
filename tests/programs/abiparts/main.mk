@@ -2,7 +2,7 @@
 // whose offset is wrong, or a <2 x float> part that is dropped, loses data with no diagnostic.
 // What: Main makes, passes and returns values whose register parts are not contiguous in memory
 // (a 4-byte field alone in its eightbyte) or end in two f32s, plain and as E!T, on the ok and the
-// error edge, from this module, from parts and through a generic, and prints every field.
+// error edge, from this module, from parts, through a generic and a become, and prints every field.
 // How: every call is direct; k is the argument count (1), so nothing folds. Expected output:
 // abiparts.out.
 
@@ -57,6 +57,20 @@ Keep[T](v: T, k: int): parts.Bad!T {
         fail parts.Bad(at: k)
     }
     return v
+}
+
+KeepGone[T](v: T, k: int): parts.Gone!T {
+    if k < 0 {
+        fail parts.Gone
+    }
+    return v
+}
+
+Spin(n: int, p: parts.PI, acc: i32): i32 {
+    if n == 0 {
+        return acc + p.a * 100 + p.b.x * 10000
+    }
+    become Spin(n - 1, p, acc + 1)
 }
 
 Echo[T](v: T): T {
@@ -115,6 +129,39 @@ export Main(sys: &System): WriteError!void {
         parts.AI(x: -1)
     }
     try sys.Print("gone {g}\n", (g: gone.x))
+    tv := parts.TryV3(5 * k) else {
+        parts.V3(a: 0.0, b: 0.0, c: 0.0)
+    }
+    try sys.Print("try v3 {a} {b} {c}\n", (a: tv.a, b: tv.b, c: tv.c))
+    pv := parts.PairV3(6 * k) else {
+        parts.V3(a: 0.0, b: 0.0, c: 0.0)
+    }
+    try sys.Print("pair v3 {a} {b} {c}\n", (a: pv.a, b: pv.b, c: pv.c))
+    pe := parts.PairV3(-6 * k) else e {
+        match e {
+            parts.E2(a, b) {
+                parts.V3(a: a, b: b, c: 0.0)
+            }
+        }
+    }
+    try sys.Print("pair e2 {a} {b}\n", (a: pe.a, b: pe.b))
+    pa := parts.Pt3AF(7 * k) else {
+        parts.AF(x: 0.0)
+    }
+    try sys.Print("pt3 af {a}\n", (a: pa.x))
+    pb := parts.Pt3AF(-2 * k) else e {
+        match e {
+            parts.Pt3(a, b, c) {
+                parts.AF(x: a + b * 10.0 + c * 100.0)
+            }
+        }
+    }
+    try sys.Print("pt3 af err {a}\n", (a: pb.x))
+    kg := KeepGone(tv, k) else {
+        parts.V3(a: 0.0, b: 0.0, c: 0.0)
+    }
+    try sys.Print("keep gone v3 {a} {b} {c}\n", (a: kg.a, b: kg.b, c: kg.c))
+    try sys.Print("spin {s}\n", (s: Spin(4 * k, q, 0)))
     try sys.Print("sum pf {s}\n", (s: parts.SumPF(p, parts.MakePF(k))))
     try sys.Print("sum pi {s}\n", (s: parts.SumPI(q, parts.MakePI(k))))
     lv := LocalV3(3 * k) else {

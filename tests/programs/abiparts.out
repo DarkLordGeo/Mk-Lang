@@ -8,6 +8,13 @@ pt3 2.5 3.5 4.5
 bad -100
 try af 2.25 ai 12 w3 9 10
 gone -1
+try v3 5.25 5.5 5.75
+pair v3 7.25 8.25 9.25
+pair e2 -6.5 -7.5
+pt3 af 7.125
+pt3 af err -642
+keep gone v3 5.25 5.5 5.75
+spin 70604
 sum pf 1926.75
 sum pi 3276
 local v3 3.5 4.5 5.5
