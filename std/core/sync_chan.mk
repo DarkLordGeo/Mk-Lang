@@ -162,7 +162,9 @@ ChanLockNoIo[T](st: *ChanState[T]) {
 // through that resolution and answers 0 off a task. It also answers 0 for
 // Main in no scope; that caller spins, which is safe: with Main in no scope
 // no other task lives, so no task is queued on the lock or owed it, and the
-// holder is a thread that runs on its own.
+// holder is a thread that runs on its own. (std.task's RootFor also leaves a
+// task at depth 0 between a root scope's Join and EndRoot, a window that
+// makes no channel call.)
 ChanOffTask(): bool {
     if Native.tab.Load() == 0 {
         return false

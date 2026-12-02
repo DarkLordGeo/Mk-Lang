@@ -4,10 +4,11 @@
 // does: a spin keeps its carrier, and a lock handed to a waiter that only
 // that carrier can run is then never released.
 // What: test blocks where one task makes those calls from a switched custom
-// stack while tasks, and threads that are no task, contend for the lock, at
-// one carrier (the [env] tag) and at the default count; a control that makes
-// the same calls on the task's own stack; and Main, in no scope, making them
-// from an external stack against threads.
+// stack while tasks, and threads that are no task, contend for the lock (the
+// [env] tag runs them at one carrier, where a wrong spin never ends); a
+// control that makes the same calls on the task's own stack; and Main, in no
+// scope, making them from an external stack while threads keep the lock
+// contended.
 // How: CallOnCustomStack (tests_roots.mk) runs the calls on a heap stack
 // registered with EnterExternalStack; OffChan with its thread and task
 // bodies (tests_chan_offtask.mk) makes the contention. A wrong spin never
@@ -20,10 +21,12 @@ import std.rt
 import std.sys
 
 // ExtChanArg is what one call on the custom stack reads: the shared run and
-// whether to close the channel after the other calls.
+// whether to close the channel after the other calls; open is written back:
+// false when the TrySend found the channel closed.
 struct ExtChanArg {
     c: *OffChan
     close: bool
+    open: bool
 }
 
 // ExtChanOps runs on the custom stack: ChanReady, ChanHasWatcher and a
@@ -42,6 +45,7 @@ ExtChanOps(arg: uint) {
         if open && !r.IsSome() {
             _ = (*c).sent.FetchAdd(1, atomic.SeqCst)
         }
+        (*x).open = open
         if (*x).close {
             (*c).ch.Close()
             (*c).ch.Close()
@@ -77,15 +81,17 @@ ExtChanStackFree(s: ExtChanStack) {
 }
 
 // ExtChanCall runs ExtChanOps over c, on the custom stack when onext is
-// true, else on the caller's own.
-ExtChanCall(s: &ExtChanStack, c: &OffChan, close: bool, onext: bool) {
-    var arg := ExtChanArg(c: raw.Of(c), close: close)
+// true, else on the caller's own; false when its TrySend found the channel
+// closed.
+ExtChanCall(s: &ExtChanStack, c: &OffChan, close: bool, onext: bool): bool {
+    var arg := ExtChanArg(c: raw.Of(c), close: close, open: false)
     a := raw.Addr(raw.Of(&arg))
     if onext {
         CallOnCustomStack(s.top, s.fn_addr, a)
     } else {
         ExtChanOps(a)
     }
+    return arg.open
 }
 
 // ExtChanTask makes rounds calls, the last one closing the channel when close
@@ -94,7 +100,7 @@ ExtChanTask(io: Io, c: &OffChan, rounds: int, close: bool, onext: bool) {
     s := ExtChanStackNew()
     var ext := EnterExternalStack(s.lo, s.hi)
     for i in 0..rounds {
-        ExtChanCall(&s, c, close && i == rounds - 1, onext)
+        _ = ExtChanCall(&s, c, close && i == rounds - 1, onext)
         io.Yield() else {}
     }
     ext.Leave()
@@ -170,16 +176,7 @@ test "Chan lock taken from a task on its own stack, rendezvous, against tasks an
     }
 }
 
-// ExtChanSendN and ExtChanRecvN send and receive n values each.
-ExtChanSendN(io: Io, c: &OffChan, n: int) {
-    for _ in 0..n {
-        c.ch.Send(io, OffBigOf(1)) else {
-            return
-        }
-        _ = c.sent.FetchAdd(1, atomic.SeqCst)
-    }
-}
-
+// ExtChanRecvN receives n values, or fewer when the channel closes.
 ExtChanRecvN(io: Io, c: &OffChan, n: int) {
     for _ in 0..n {
         v := c.ch.Recv(io) else {
@@ -195,7 +192,9 @@ test "Chan lock taken by Main in no scope from an external stack, against two th
         return
     }
     a := env.heap.Alloc()
-    var c := OffChan(ch: core.Chan[OffBig].New(a, 2).Must(), rounds: 100_000, sent: atomic.Atomic[i64].New(0),
+    // The threads' rounds never run out: they send until Main closes the
+    // channel, so they contend for its lock through all of Main's calls.
+    var c := OffChan(ch: core.Chan[OffBig].New(a, 2).Must(), rounds: 1_000_000_000_000, sent: atomic.Atomic[i64].New(0),
         got: atomic.Atomic[i64].New(0))
     var hs: [4]i64 = [0; 4]
     unsafe "c outlives every thread: each is joined below, before c goes" {
@@ -206,21 +205,24 @@ test "Chan lock taken by Main in no scope from an external stack, against two th
             hs[t] = r.value
         }
     }
-    // Tasks contend with the threads first, so a contended ChanLock leaves
-    // the native Io in the channel and Main's later lock waits take the
-    // slow path. Every task has ended when the scope does.
+    // Receiving tasks contend with the threads first, so a contended
+    // ChanLock leaves the native Io in the channel and Main's later lock
+    // waits take the slow path. The threads feed them, so every task ends
+    // with the scope while the channel stays open.
     scope s := env.io.Scope() {
         for _ in 0..4 {
-            s.go ExtChanSendN(env.io, &c, 2_000)
             s.go ExtChanRecvN(env.io, &c, 2_000)
         }
     }
+    Assert(c.got.Load(atomic.SeqCst) == 8_000)
     // Main is in no scope now: no other task lives.
     Assert(core.TaskDepth() == 0)
     st := ExtChanStackNew()
     var ext := EnterExternalStack(st.lo, st.hi)
     for i in 0..50_000 {
-        ExtChanCall(&st, &c, i == 49_999, true)
+        open := ExtChanCall(&st, &c, i == 49_999, true)
+        // Only Main closes the channel, in its last call.
+        Assert(open || i == 49_999)
         // Only Main receives: ChanReady true means a value is buffered or
         // the channel is closed, so this Recv does not wait.
         if core.ChanReady(&c.ch) {
