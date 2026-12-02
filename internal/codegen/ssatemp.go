@@ -6,7 +6,10 @@
 
 package codegen
 
-import "mk/internal/mir"
+import (
+	"mk/internal/mir"
+	"mk/internal/types"
+)
 
 type ssaTempLocal struct {
 	defBlock  int // one-based, or zero before the definition
@@ -188,10 +191,15 @@ func (s *ssaTempScan) rvalue(rv *mir.Rvalue) (define, known bool) {
 				return false, false
 			}
 		}
-	case mir.RvRepeat:
-		return false, s.operand(rv.A, true)
+	case mir.RvRepeat, mir.RvConstArg:
+		switch rv.Len.Kind {
+		case types.CAParam, types.CAValue, types.CASizeOf:
+			return false, rv.Kind == mir.RvConstArg || s.operand(rv.A, true)
+		default:
+			return false, false
+		}
 	case mir.RvFnRef, mir.RvGlobalRef, mir.RvConstRef, mir.RvSizeOf, mir.RvAlignOf,
-		mir.RvFieldCount, mir.RvTypeIs, mir.RvFieldName, mir.RvConstArg:
+		mir.RvFieldCount, mir.RvTypeIs, mir.RvFieldName:
 		// None names a local.
 	default:
 		return false, false
