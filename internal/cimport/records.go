@@ -296,6 +296,11 @@ func (e *emitter) transparent(d *decl, name string, l *recLayout) bool {
 			if typ == "" || e.ptrOnly[f.anon] != "" {
 				return false
 			}
+		} else if e.loweredIn(f.t) {
+			// A lowered typedef's packed struct places its value at an
+			// offset its type's alignment does not divide, which a by-value
+			// call classifies otherwise than C does: the record is opaque.
+			return false
 		} else {
 			typ, why = e.mkType(e.unalias(f.t, 0), d.imp)
 			if why != "" {
@@ -529,7 +534,8 @@ func (e *emitter) emitComMethods(d *decl, name string, fields []mkField, sc *nam
 // record or a function type: a struct field naming such an alias, whose own
 // expansion names the struct back (EXPR_EVAL, a function pointer taking
 // *MIDL_STUB_MESSAGE, in a field of that struct), is E0907 in check. Integer
-// typedefs stay, so the fields read as the C does.
+// typedefs stay, so the fields read as the C does, and so does a typedef
+// whose alignment is not its type's, which is its own struct or none.
 func (e *emitter) unalias(t *ctype, depth int) *ctype {
 	if t == nil || depth > 64 {
 		return t
@@ -537,6 +543,9 @@ func (e *emitter) unalias(t *ctype, depth int) *ctype {
 	switch t.kind {
 	case tTypedef:
 		if _, ok := specialTypedefs[t.name]; ok {
+			return t
+		}
+		if _, moved := e.movedTypedef(t); moved {
 			return t
 		}
 		d := e.u.typedefs[t.name]
@@ -624,13 +633,15 @@ func (e *emitter) opaque(d *decl, name string, l *recLayout) {
 				why = r
 			}
 		} else {
-			typ, why = e.mkType(f.t, d.imp)
+			typ, why = e.mkType(e.stripAligned(f.t), d.imp)
 		}
 		if why != "" {
 			e.skippedDecl(d.imp, "member", cname+"."+f.name, "member: "+why)
 			continue
 		}
-		sz, al, ok := e.sizeAlign(f.t)
+		// A member of a typedef skipped or lowered for its alignment is
+		// read as the type below it, at that type's alignment.
+		sz, al, ok := e.sizeAlign(e.stripAligned(f.t))
 		if f.anon != nil {
 			if la := e.lay[f.anon.dumpKey]; la != nil && f.t.kind != tArray && f.t.kind != tPointer {
 				sz, al, ok = la.size, la.align, true

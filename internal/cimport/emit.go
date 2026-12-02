@@ -61,6 +61,8 @@ type emitter struct {
 	varProbes map[string]*macro
 	// merged records C typedefs merged into their tag's Mk name, per import.
 	merged []map[string]string
+	// tdShapes is how each typedef binds, once asked (typedefShape).
+	tdShapes map[*decl]tdShape
 }
 
 // modOut is one import's binding text being written.
@@ -331,10 +333,14 @@ func (e *emitter) paramType(t *ctype, imp int) (string, string) {
 }
 
 // byValue is why a parameter or result of type t cannot cross a call by
-// value through the binding, "" when it can: a record aligned over 8
-// (overAligned), or on SysV a record whose Mk form classifies otherwise
-// than Clang's (sseRecord).
+// value through the binding, "" when it can: a typedef whose alignment is
+// not its type's (typedefByValue), a record aligned over 8 (overAligned),
+// or on SysV a record whose Mk form classifies otherwise than Clang's
+// (sseRecord).
 func (e *emitter) byValue(t *ctype) string {
+	if why := e.typedefByValue(t); why != "" {
+		return why
+	}
 	r := e.resolve(t)
 	if r == nil || r.kind != tRecord {
 		return ""
@@ -349,8 +355,11 @@ func (e *emitter) byValue(t *ctype) string {
 }
 
 // sizeAlign is t's size and alignment, or false when the binding cannot
-// say.
+// say: a typedef's own when an aligned attribute down its chain sets it.
 func (e *emitter) sizeAlign(t *ctype) (int64, int64, bool) {
+	if l, _ := e.chainLayout(t); l != nil {
+		return l.size, l.align, true
+	}
 	t = e.resolve(t)
 	if t == nil {
 		return 0, 0, false
@@ -445,10 +454,10 @@ func (e *emitter) name() {
 		if _, ok := specialTypedefs[d.name]; ok {
 			continue
 		}
-		if o := e.u.byID[d.owned]; o != nil && o.name == "" && (o.kind == dRecord || o.kind == dEnum) {
+		if o := e.u.byID[d.owned]; o != nil && o.name == "" && (o.kind == dRecord || o.kind == dEnum) && !e.typedefShape(d).moved() {
 			continue
 		}
-		if r := e.resolve(d.under); r != nil && (r.kind == tRecord || r.kind == tEnum) {
+		if r := e.resolve(d.under); r != nil && (r.kind == tRecord || r.kind == tEnum) && !e.typedefShape(d).moved() {
 			if td := e.tagDecl(r); td != nil && td.name != "" && fold(pascal(td.name)) == fold(pascal(d.name)) {
 				continue
 			}
@@ -484,9 +493,21 @@ func (e *emitter) name() {
 			if e.u.typedefs[d.name] != d {
 				continue
 			}
-			// typedef struct { } T: the record takes T's name.
+			// typedef struct { } T: the record takes T's name, unless T's
+			// alignment is not the record's: then T is its own item and the
+			// record takes T's name with its kind.
+			moved := e.typedefShape(d).moved()
 			if o := e.u.byID[d.owned]; o != nil && o.name == "" && (o.kind == dRecord || o.kind == dEnum) {
-				if _, done := e.mkName[o]; !done {
+				if _, done := e.mkName[o]; !done && moved {
+					kind := "Struct"
+					switch {
+					case o.kind == dEnum:
+						kind = "Enum"
+					case o.union:
+						kind = "Union"
+					}
+					e.mkName[o] = e.scopes[o.imp].fresh(pascal(d.name)+kind, "Type")
+				} else if !done {
 					mk := e.scopes[o.imp].fresh(pascal(d.name), "Type")
 					e.mkName[o] = mk
 					e.mkName[d] = ""
@@ -495,8 +516,8 @@ func (e *emitter) name() {
 				}
 			}
 			// typedef struct S S, or a typedef whose name folds like its
-			// record's: one item.
-			if r := e.resolve(d.under); r != nil && (r.kind == tRecord || r.kind == tEnum) {
+			// record's: one item, when it has the record's alignment.
+			if r := e.resolve(d.under); r != nil && (r.kind == tRecord || r.kind == tEnum) && !moved {
 				if td := e.tagDecl(r); td != nil && td.name != "" && fold(pascal(td.name)) == fold(pascal(d.name)) {
 					e.mkName[d] = ""
 					if mk := e.mkName[td]; mk != "" {
@@ -714,7 +735,7 @@ func (e *emitter) enum(d *decl) {
 }
 
 // typedef binds a typedef as a type alias, unless its record took its
-// name.
+// name; one whose alignment is not its type's as alignedTypedef does.
 func (e *emitter) typedef(d *decl) {
 	n, ok := e.mkName[d]
 	if !ok || n == "" {
@@ -725,6 +746,9 @@ func (e *emitter) typedef(d *decl) {
 	if m, ok := specialTypedefs[d.name]; ok {
 		fmt.Fprintf(&e.mods[d.imp].items, "\n// C: typedef %s\nexport type %s = %s\n", d.name, n, m)
 		st.Direct++
+		return
+	}
+	if e.alignedTypedef(d, n) {
 		return
 	}
 	t, why := e.mkType(d.under, d.imp)

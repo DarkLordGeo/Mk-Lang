@@ -6,8 +6,9 @@
 // layout. Asked once the whole unit is read, it gives the layout C code
 // sees.
 // What: recordLayouts, the layout of every complete record of the unit
-// from one Clang run over the unit and a trailer, filed by dump key;
-// layoutTrailer, that trailer.
+// (and of every typedef an aligned attribute is written on,
+// typedefalign.go) from one Clang run over the unit and a trailer, filed by
+// dump key; layoutTrailer, that trailer.
 // How: the trailer takes the size of each record through a C expression
 // of its type: `struct S` for a named record, a typedef or a variable of
 // it for an unnamed one, and a member of its parent, through pointers and
@@ -37,7 +38,8 @@ const layoutPrefix = "__mk_l_"
 
 // recordLayouts runs Clang over the unit text tu followed by the layout
 // trailer of u, in workDir with the base arguments, and returns every
-// layout it prints, filed by dump key.
+// layout it prints, filed by dump key, and the size and alignment of each
+// typedef an aligned attribute is written on, filed as "typedef <name>".
 func recordLayouts(ctx context.Context, cl Clang, base []string, workDir, tu string, u *unit) (map[string]*recLayout, error) {
 	head := strings.Count(tu, "\n")
 	if err := os.WriteFile(filepath.Join(workDir, "layout.c"), []byte(tu+layoutTrailer(u)), 0o644); err != nil {
@@ -53,6 +55,7 @@ func recordLayouts(ctx context.Context, cl Clang, base []string, workDir, tu str
 		}
 	}
 	lay := parseLayouts(string(dump))
+	typedefLayouts(u, lay)
 	aliasTypedefLayouts(u, lay)
 	return lay, nil
 }
@@ -60,7 +63,8 @@ func recordLayouts(ctx context.Context, cl Clang, base []string, workDir, tu str
 // layoutTrailer is C text that, after the unit, makes Clang lay out every
 // complete record of u: one `typedef char __mk_l_<n>[sizeof(...) + 1];`
 // line per record reached, each after the #undef lines of the names it
-// spells.
+// spells; then the probe of each typedef an aligned attribute is written
+// on (typedefalign.go).
 func layoutTrailer(u *unit) string {
 	lt := &trailer{undef: map[string]bool{}, seen: map[*decl]bool{}}
 	unnamed := map[string]*decl{}
@@ -103,6 +107,7 @@ func layoutTrailer(u *unit) string {
 			}
 		}
 	}
+	lt.typedefs(u)
 	return lt.b.String()
 }
 
