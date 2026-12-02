@@ -126,8 +126,8 @@ func (pe *packEmit) emitFunc(fi int, f *Func) (*FuncSym, error) {
 	// Allocate stack slots [rbp - off] for every local.
 	cur := int32(0)
 	if fe.win {
-		// Win64 non-volatile RDI/RSI are saved at [rbp - 8] and [rbp - 16].
-		cur = 16
+		// The Win64 prologue saves RDI and RSI at [rbp - 8] and [rbp - 16].
+		cur = win64SavedBytes
 	}
 	if sig.sret {
 		cur += 8
@@ -149,12 +149,6 @@ func (pe *packEmit) emitFunc(fi int, f *Func) (*FuncSym, error) {
 	fe.localsEnd = alignUp32Signed(cur, 16)
 	fe.curTemp = fe.localsEnd
 	fe.maxTemp = fe.localsEnd
-
-	// Preserve Win64 non-volatile scratch registers before parameter homing.
-	if fe.win {
-		fe.a.movStore(8, RBP, -8, RDI)
-		fe.a.movStore(8, RBP, -16, RSI)
-	}
 
 	// Home incoming ABI arguments before block 0.
 	fe.homeParams()
@@ -178,12 +172,19 @@ func (pe *packEmit) emitFunc(fi int, f *Func) (*FuncSym, error) {
 		}
 	}
 
-	// Build final prologue (push rbp; mov rbp, rsp; allocStack) + body.
+	// Build the final prologue + body: on Win64 the fixed prologue that
+	// saves RDI and RSI (win64UnwindInfo describes it), elsewhere push rbp;
+	// mov rbp, rsp (ELF .eh_frame describes it); then reserve the frame.
 	frameSize := alignUp32Signed(fe.maxTemp+fe.maxOut, 16)
 	pro := newX64Asm()
-	pro.push(RBP)
-	pro.movRR(RBP, RSP)
-	prologLen := uint8(pro.off()) // 4 bytes: matches Win64 UNWIND_INFO and ELF .eh_frame
+	if fe.win {
+		emitWin64Prologue(pro)
+		frameSize -= win64SavedBytes // the pushes reserved the save slots
+	} else {
+		pro.push(RBP)
+		pro.movRR(RBP, RSP)
+	}
+	prologLen := uint8(pro.off())
 	if frameSize > 0 {
 		pro.allocStack(fe.win, frameSize)
 	}

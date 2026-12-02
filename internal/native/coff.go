@@ -8,7 +8,8 @@
 //
 // How: assigns each function its own COMDAT .text section plus associative
 // .mkfn$M and .pdata sections (so /OPT:REF keeps rows and unwind data tied to
-// live functions), shares one 8-byte RBP-frame UNWIND_INFO in .xdata, packs
+// live functions), shares one UNWIND_INFO in .xdata (win64UnwindInfo: the
+// fixed prologue's RBP, RDI and RSI pushes and RBP frame), packs
 // data sections and relocations deterministically, and serializes little-endian
 // COFF headers.
 
@@ -257,14 +258,11 @@ func buildCOFF(mod *ObjModule) ([]byte, error) {
 		c.symIdx[pl.ds.Name] = idx
 	}
 
-	// Emit shared .xdata UNWIND_INFO if any functions exist (Version=1, PrologSize=4, Codes=2, FrameReg=RBP(5)).
+	// Emit the shared .xdata UNWIND_INFO of the fixed Win64 prologue if any
+	// functions exist.
 	var xdataSym uint32
 	if len(mod.Funcs) > 0 {
-		xdata := []byte{
-			0x01, 0x04, 0x02, 0x05, // Ver 1, Flags 0, Prolog 4, Count 2, FrameReg RBP (5), FrameOff 0
-			0x04, 0x03, // offset 4: UWOP_SET_FPREG
-			0x01, 0x50, // offset 1: UWOP_PUSH_NONVOL RBP
-		}
+		xdata := win64UnwindInfo()
 		c.secs = append(c.secs, &coffSection{
 			name:  ".xdata",
 			data:  xdata,
