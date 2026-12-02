@@ -635,12 +635,23 @@ func (c *checker) isOtherParamN2FLoan(p types.ParamIndex, l loanID, step int) bo
 	return false
 }
 
+// resolveWriteTargets resolves a pathed store (`x into p.a.b`) from base, the
+// argument's loans. A step indexes the type of what the loan met at that
+// step borrows: for a split local, the field the loan borrows (all of the
+// root, or one field, where every write through it lands: splitStepField);
+// for a parameter's node, the parameter's own struct only when the loan
+// borrows all of it (paramStructStep), and the write's path in that
+// parameter is the place's path followed by the rest of the store path
+// (abstractWritePrefix).
 func (c *checker) resolveWriteTargets(st *state, base setID, path []uint32) writePlan {
 	var plan writePlan
 	cur := base
+	pre := writePrefixes{}
+	sub := c.argSubPlaceOf(base)
 	for si, step := range path {
 		last := si == len(path)-1
 		var next setID
+		nextPre := writePrefixes{}
 		for _, l := range c.sets.get(cur) {
 			lo := &c.loans[l]
 			t := lo.target
@@ -649,22 +660,27 @@ func (c *checker) resolveWriteTargets(st *state, base setID, path []uint32) writ
 			}
 			ri := &c.roots[t]
 			if ri.nfields > 0 {
-				if f0 := c.fieldOfLoan(loanID(l), t); f0 >= 0 && f0 != int(step) {
-					continue
+				f, typ := c.splitStepField(loanID(l), t, step)
+				if si == 0 && sub.has {
+					// The argument points inside what l borrows, at a type
+					// the step's index does not name in t: every field.
+					f = -1
 				}
 				fs := c.sets.fieldSets(st.get(t).fv)
 				fldSet := emptySet
-				if fs != nil && int(step) < len(fs) {
-					fldSet = fs[step]
-				} else if fs == nil {
+				if f >= 0 && fs != nil && f < len(fs) {
+					fldSet = fs[f]
+				} else if fs == nil || f < 0 {
 					fldSet = c.held(st, t)
 				}
-				if !last && c.fieldIsRefLike(ri.typ, step) {
+				if !last && (si == 0 && sub.has || c.fieldIsRefLike(typ, step)) {
 					next = c.sets.unite(next, fldSet)
-					continue
+					if !(si == 0 && sub.has) {
+						continue
+					}
 				}
 				if (lo.excl || ri.writable) && ri.carrier {
-					plan.direct = append(plan.direct, rootField{root: t, fld: int(step)})
+					plan.direct = append(plan.direct, rootField{root: t, fld: f})
 				}
 				if fldSet != emptySet {
 					plan.walkSet = c.sets.unite(plan.walkSet, fldSet)
@@ -673,40 +689,64 @@ func (c *checker) resolveWriteTargets(st *state, base setID, path []uint32) writ
 			}
 			if ri.kind == rkAbstract && ri.param != types.NoParam && int(ri.param) < len(c.params) {
 				pi := &c.params[ri.param]
-				if int(step) < len(pi.n2F) && pi.n2F[step] != noRoot {
+				own, known := c.abstractWritePrefix(loanID(l), t, si, pre, sub)
+				var sp []uint32
+				if known {
+					sp = concatPaths(append([]uint32(nil), own...), path[si:])
+				}
+				follow := func(m uint32) {
+					next = c.sets.add(next, m)
+					if known {
+						nextPre.add(m, concatPaths(append([]uint32(nil), own...), []uint32{step}))
+					}
+				}
+				whole := c.paramStructStep(loanID(l), t, si, sub)
+				if whole && int(step) < len(pi.n2F) && pi.n2F[step] != noRoot {
 					if fl := pi.n2FLoan[step]; fl != noLoan {
 						if last {
+							// The field itself is written in t, and what it
+							// points at is reached through its own node.
+							if (lo.excl || ri.writable) && ri.carrier {
+								plan.direct = append(plan.direct, rootField{root: t, fld: -1, storePath: sp})
+							}
 							plan.walkSet = c.sets.add(plan.walkSet, uint32(fl))
 							if len(plan.walkPath) == 0 {
-								plan.walkPath = path[si:]
+								plan.walkPath = sp
 							}
 						} else {
-							next = c.sets.add(next, uint32(fl))
+							follow(uint32(fl))
 						}
 						continue
 					}
 				}
-				if int(ri.param) < len(c.roots) {
+				if whole && int(ri.param) < len(c.roots) {
 					if ft, ok := c.fieldTypeAt(c.roots[ri.param].typ, step); ok && c.w.allocRefs(ft) && pi.nA != noRoot {
-						plan.direct = append(plan.direct, rootField{root: pi.nA, fld: -1, storePath: path[si:]})
+						plan.direct = append(plan.direct, rootField{root: pi.nA, fld: -1, storePath: sp})
 						continue
 					}
 				}
-				if (lo.excl || ri.writable) && ri.carrier {
-					plan.direct = append(plan.direct, rootField{root: t, fld: -1, storePath: path[si:]})
+				direct := (lo.excl || ri.writable) && ri.carrier
+				if direct {
+					plan.direct = append(plan.direct, rootField{root: t, fld: -1, storePath: sp})
 				}
 				for _, m := range c.sets.get(c.held(st, t)) {
-					if c.isOtherParamN2FLoan(ri.param, loanID(m), int(step)) {
+					if whole && c.isOtherParamN2FLoan(ri.param, loanID(m), int(step)) {
+						continue
+					}
+					if last && direct && c.loans[m].target == t {
+						// t's loan of itself (an isolated field node's entry
+						// set) leads back to t, which takes the store above
+						// at its own path.
 						continue
 					}
 					if last {
 						plan.walkSet = c.sets.add(plan.walkSet, m)
 					} else {
-						next = c.sets.add(next, m)
+						follow(m)
 					}
 				}
 				if len(plan.walkPath) == 0 {
-					plan.walkPath = path[si:]
+					plan.walkPath = sp
 				}
 				continue
 			}
@@ -716,7 +756,7 @@ func (c *checker) resolveWriteTargets(st *state, base setID, path []uint32) writ
 				next = c.sets.unite(next, c.held(st, t))
 			}
 		}
-		cur = next
+		cur, pre = next, nextPre
 		if cur == emptySet {
 			break
 		}

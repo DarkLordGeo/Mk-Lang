@@ -5,7 +5,7 @@ The records of the dynamic soundness checker, the program generator and the misc
 | Path | Holds |
 |---|---|
 | `header.mk` | The generator's helper header. It is a copy of `internal/corpus/soundheader.go`'s `soundHeader`; `TestSoundGen_HeaderFile` keeps the two equal and `-update` rewrites this file |
-| `mutants.txt`, `mutants-flows8.txt`, `mutants-fld3.txt` | The mutant tables of the mutation test: one block per mutant, applied to one file of `internal/borrow` or `internal/check` only through `go test -overlay`. A row's `witness` line names the witnesses it must flip |
+| `mutants.txt`, `mutants-flows8.txt`, `mutants-fld3.txt`, `mutants-write.txt` | The mutant tables of the mutation test: one block per mutant, applied to one file of `internal/borrow` or `internal/check` only through `go test -overlay`. A row's `witness` line names the witnesses it must flip |
 | `witness/` | The compiled witnesses: one-file programs and package directories (`pkg.mk` and `main.mk`), each judged by its verdict and markers (`TestFlowsWitnesses`) |
 | `found/open/` | Violations (`F<id>.mk`) and compiler crashes on generated programs (`C<id>.mk`) not yet closed. `TestSound_FoundOpen` requires each to still reproduce |
 | `found/closed/` | Closed ones, each a one-file corpus unit judged by its verdict (`TestSound_FoundClosed`) |
