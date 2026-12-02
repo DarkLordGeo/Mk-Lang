@@ -6,8 +6,9 @@
 // of one, or a call in a narrowed branch.
 //
 // What: TestE1101_CFnFieldsBound (each route that meets Fields[B] with such
-// a struct, and the negatives: no fn, a nested struct, this module's own
-// struct), TestE1101_CFnFieldsBoundBindingModule and
+// a struct, a concrete loop in a narrowed branch (E1101), a Print-shaped
+// record (refused by its text), and the negatives: no fn, a nested struct,
+// this module's own struct), TestE1101_CFnFieldsBoundBindingModule and
 // TestE1101_CFnFieldsBoundNote (the diagnostic names the field).
 //
 // How: the C import module of cfnptr_escape_test.go (cFnSrc); each row
@@ -70,6 +71,8 @@ func TestE1101_CFnFieldsBound(t *testing.T) {
 		{"narrowed call", "F[T: Plain](x: T): ?fn(i32): i32 {\n\tif T is cmod.CB {\n\t\treturn Visit(x)\n\t}\n\treturn none\n}\n", "E0701@6:10"},
 		{"narrowed call in fields loop", "Inner[T: Plain](x: T): ?fn(i32): i32 {\n\tif T is cmod.CB {\n\t\treturn Visit(x)\n\t}\n\treturn none\n}\n\nOuter[A: Fields[Plain] + Plain](h: A): ?fn(i32): i32 {\n\tfor _, v in fields(&h) {\n\t\tg := Inner(*v)\n\t\tif !g.IsNone() {\n\t\t\treturn g\n\t\t}\n\t}\n\treturn none\n}\n\nF(h: cmod.Holder): ?fn(i32): i32 {\n\treturn Outer(h)\n}\n", "E0701@6:10"},
 		{"narrowed fields-bounded param", "F[T: Fields[Plain] + Plain](x: T) {\n\tif T is cmod.CB {\n\t\t_ = x\n\t}\n}\n", "E0701@5:7"},
+		{"narrowed fields loop", "F[T: Plain](x: T) {\n\tif T is cmod.CB {\n\t\tfor _, v in fields(&x) {\n\t\t\t_ = v\n\t\t}\n\t}\n}\n", "E1101@6:23"},
+		{"print-shaped record", "Log[A: Fields[Format] + Plain](const f: str, args: A) {\n}\n\nF(c: cmod.CB) {\n\tLog(\"x\", c)\n}\n", "E0706@8:6"},
 		{"in unsafe", "F(c: cmod.CB): ?fn(i32): i32 {\n\tunsafe \"test\" {\n\t\treturn Visit(c)\n\t}\n}\n", "E0701@6:10"},
 		{"other inner bound", "Each[A: Fields[Send] + Plain](x: A) {\n\tfor _, v in fields(&x) {\n\t\t_ = v\n\t}\n}\n\nF(c: cmod.CB) {\n\tEach(c)\n}\n", "E0701@11:2"},
 
