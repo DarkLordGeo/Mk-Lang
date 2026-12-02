@@ -192,7 +192,9 @@ func judgeKnown(t *testing.T, or *oracleRun, target string) {
 }
 
 // TestOracle_Quick is the quick set: profile oracle, base
-// OracleQuickBase, 64 accepted programs, 4 seeds each, one batch: an LLVM
+// OracleQuickBase, 64 accepted programs, then two shape programs of every
+// kind (oracleShapeQuick, the forms of oracleshape_known.txt left out), 4
+// seeds each, one batch: an LLVM
 // dev build, an LLVM release build, a --backend=native dev build and the
 // evaluator half, all four equal but for the divergences oracle4_known.txt
 // lists, each of which must still reproduce. The evaluator must run every
@@ -206,6 +208,11 @@ func TestOracle_Quick(t *testing.T) {
 	check := sessChecker(s)
 	t0 := time.Now()
 	progs, seeds, _ := oracleAccepted(t, check, "quick", ProfileOracle, OracleQuickBase, 0, 64, 4)
+	generated := len(progs)
+	for _, p := range oracleShapeQuick(t) {
+		progs = append(progs, p)
+		seeds = append(seeds, RunSeeds(p.Seed, 4))
+	}
 	gen := time.Since(t0)
 	// The GenVersion 8 shapes among the quick set: programs with each.
 	var views []string
@@ -220,7 +227,7 @@ func TestOracle_Quick(t *testing.T) {
 			views = append(views, fmt.Sprintf("S%02d %d", id, n))
 		}
 	}
-	t.Logf("quick set: %d programs; with a view shape: %s", len(progs), strings.Join(views, ", "))
+	t.Logf("quick set: %d programs (%d generated, %d shape programs); with a view shape: %s", len(progs), generated, len(progs)-generated, strings.Join(views, ", "))
 	targets := []string{driver.HostTarget().Name}
 	if linuxRun() && targets[0] != "x86_64-linux" {
 		targets = append(targets, "x86_64-linux")
@@ -330,7 +337,8 @@ type OracleRecord struct {
 	Command      map[string]string `json:"command"`
 }
 
-// TestOracle_Long is the long set (MK_SOUND=1): batches of 128
+// TestOracle_Long is the long set (MK_SOUND=1): a batch of 128 shape
+// programs (16 of every kind, from the run's base), then batches of 128
 // accepted oracle-profile programs, 4 seeds each, for MK_SOUND_SECONDS
 // (default 600), on the host target; each difference minimised and
 // recorded under tests/soundness/miscompile/open/, and the run record
@@ -357,6 +365,20 @@ func TestOracle_Long(t *testing.T) {
 	deadline := t0.Add(time.Duration(secs) * time.Second)
 	next := first
 	var buildMS int64
+	// One batch of shape programs first: every kind, from the run's base,
+	// the forms of oracleshape_known.txt left out.
+	known, err := LoadOracleShapeKnown()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var shapeProgs []SoundProgram
+	var shapeSeeds [][]uint64
+	for _, p := range OracleShapeSet(base, OracleBatchMax/len(OracleShapeKinds), known.Without()) {
+		shapeProgs = append(shapeProgs, p.SoundProgram)
+		shapeSeeds = append(shapeSeeds, RunSeeds(p.Seed, 4))
+	}
+	or := oracleLongBatch(t, check, rec, label, shapeProgs, shapeSeeds, nil, target, true)
+	buildMS += or.dev.BuildMS + or.rel.BuildMS + or.nat.BuildMS
 	for time.Now().Before(deadline) {
 		var progs []SoundProgram
 		var seeds [][]uint64
