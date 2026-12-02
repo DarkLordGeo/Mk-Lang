@@ -7,7 +7,9 @@
 // How: the quick tier runs only the dogfoods whose package, std
 // dependencies or compiler changed since their last whole-folder pass
 // (run -changed); the full and soak tiers run all of them, then cover, which
-// measures execution on Windows. The Windows and freestanding runs go under
+// measures execution on Windows. Every run builds each dogfood in the three
+// modes (llvm-dev, native-dev, llvm-release; -modes) and compares each
+// case's output across them. The Windows and freestanding runs go under
 // the tripwire; the Linux run goes in a second process without it, because
 // tools/dogfood takes the WSL lock itself (tools/wsl-lock.ps1 around its
 // exec-jobs child, -p 1 by construction), so the gate must not take it too.
@@ -27,6 +29,11 @@ type dfStep struct {
 	sp   spec
 	note string
 }
+
+// dogfoodModes are the modes every dogfood run builds and compares: the
+// LLVM backend in dev and release, and the native backend in dev (the
+// harness leaves it out on x86_64-freestanding).
+const dogfoodModes = "llvm-dev,native-dev,llvm-release"
 
 // dogfoodSteps runs tools/dogfood's run (and cover in the full and soak
 // tiers).
@@ -65,6 +72,7 @@ func (g *gate) dogfoodPlan(goos string) []dfStep {
 	if g.tier == "quick" {
 		runArgs = append(runArgs, "-changed")
 	}
+	runArgs = append(runArgs, "-modes", dogfoodModes)
 	argv := func(target, out string) []string {
 		a := append(append([]string{}, base...), runArgs...)
 		a = append(a, "-target", target, "-json", out)

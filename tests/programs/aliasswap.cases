@@ -1,0 +1,5 @@
+# A run test of scoped alias facts on mut struct parameters passed on to a call that swaps the
+# struct's slice fields, directly, as a method, generic, nested, through a view, across modules
+# and two calls deep. Both profiles, both targets: the same lines everywhere.
+case ok
+stdout aliasswap.out

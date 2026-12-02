@@ -1,0 +1,4 @@
+# A run test of scoped alias facts on `mut` parameters lent on whole to a call: a plain referent
+# keeps its scopes, one holding slices loses them. Both profiles, both targets: the same lines.
+case ok
+stdout aliaslend.out

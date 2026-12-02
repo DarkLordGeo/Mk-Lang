@@ -1,0 +1,34 @@
+outer
+e=Worse(n: 1) a=1
+e=Worse(n: 1) a=1
+e=Worse(n: 1) b=2
+e=Worse(n: 1) a=1
+e=Worse(n: 1) b=2
+g=Bad a=1
+g=Bad b=2
+inner
+a=1 e=Worse(n: 1)
+b=2 e=Worse(n: 1)
+a=1 e=Worse(n: 1)
+a=1 g=Bad
+both
+e=Worse(n: 1) g=Bad
+triple
+Worse(n: 1) 1 2
+1 Worse(n: 1) 2
+1 Bad 2
+1 2 Bad
+Worse(n: 1) Bad Worse(n: 1)
+param
+a Worse(n: 1)
+b Worse(n: 1)
+a Bad
+ac Worse(n: 1)
+bc Worse(n: 1)
+ac Bad
+ad Bad
+acd Worse(n: 1)
+acf Worse(n: 1)
+bcd Worse(n: 1)
+bcf Worse(n: 1)
+none

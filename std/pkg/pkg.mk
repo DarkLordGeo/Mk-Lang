@@ -76,6 +76,12 @@ export struct Dep {
     export kit: str
     /// A named local collection (`collections` in pkg.mk, `--collection`, or `MK_COLLECTIONS`).
     export collection: str
+    /// The target OS the dependency is part of the build for: "windows",
+    /// "linux", "macos", "freestanding" or "nutshell"; "" for every OS.
+    export os: str
+    /// The target architecture the dependency is part of the build for:
+    /// "x86_64" or "aarch64"; "" for every architecture.
+    export arch: str
 }
 
 /// A C source file of the package, compiled by Clang for the target and
@@ -109,11 +115,13 @@ export struct AsmSource {
     export target: str
 }
 
-/// One target OS's module directories: each name an import path, each dir
-/// package-relative.
+/// The module directories of the targets with one OS, and one architecture
+/// when arch is set: each name an import path, each dir package-relative.
 export struct Select {
     export os: str
     export modules: []Module
+    /// "x86_64" or "aarch64"; "" for every architecture of the OS.
+    export arch: str
 }
 
 /// One selected module: its import name and its directory.
@@ -125,9 +133,14 @@ export struct Module {
 /// A library the package's extern functions resolve to, for one target:
 /// kind "dynamic", which the OS loader opens
 /// at start, "lazy", loaded on the first call of one of its functions
-/// (x86_64-windows only), or "static", an archive linked in; target "x86_64-windows",
-/// "x86_64-linux" or "aarch64-linux"; a dynamic or lazy name is the loader's exact file name; path is
-/// package-relative: "", a .def name list, the .dll, or the .lib or .a.
+/// (x86_64-windows only), "static", an archive linked in, "static-crt", an
+/// archive linked in with the C runtime's startup, which runs its constructors
+/// and sets up its thread-local storage (x86_64-windows only), or "framework",
+/// an Apple framework (macOS only); target "x86_64-windows", "x86_64-linux",
+/// "aarch64-linux", "aarch64-macos" or "x86_64-macos"; a dynamic or lazy name
+/// is the loader's exact file name, a framework's its name; path is
+/// package-relative: "", a .def name list, the .dll, the .tbd or .dylib (macOS),
+/// or the .lib or .a.
 export struct Link {
     export name: str
     export kind: str

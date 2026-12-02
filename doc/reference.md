@@ -3454,6 +3454,7 @@ rect 3 by 4
 - The arms cover every value of the scrutinee types (E0306). See [exhaustiveness](#exhaustiveness).
 - Each arm has as many comma-separated patterns as `match` has scrutinees (E0101), an optional `if cond` guard, and a block, one arm per line. There is no fall-through between arms.
 - A guard `if cond` has type `bool` (E0301). Pattern bindings are borrowed immutably while `cond` runs, before any arm moves happen; if `cond` evaluates to `false`, subsequent arms are tried.
+- A guard that writes what its arm's bindings reach, or borrows it `mut`, is E0501. A guard whose arm binds nothing through the scrutinee may write what a match reads through a reference (`match &e`, `match mut e`, or a reference-typed `e`): the arms after a failed guard test the value as the guard left it, and if none of them matches it, the match panics `unreachable`. `match e` tests a copy made when the match begins, so a guard that writes `e` does not change what the later arms see.
 - `match e` moves a value that is not plain, and `match &e` and `match mut e` do not. See [what a binding holds](#what-a-binding-holds).
 
 ```mk
@@ -3472,6 +3473,51 @@ Classify(a: int, b: int): str {
     }
 }
 ```
+
+```mk
+// verdict: ok
+Bump(c: mut int): bool {
+    *c += 1
+    return false
+}
+
+export Main(sys: &System): WriteError!void {
+    var v := 2
+    r := mut v
+    k := match r {
+        2 if Bump(r) { "two" } // the guard leaves 3 in v
+        3 { "three" }
+        _ { "other" }
+    }
+    try sys.Print("{k}\n", (k))
+}
+```
+
+```text
+three
+```
+
+```mk
+// verdict: reject E0501
+enum Cell {
+    Num(n: int)
+    Text(s: str)
+}
+
+ToText(c: mut Cell): bool {
+    *c = Cell.Text(s: "x")
+    return false
+}
+
+First(c: mut Cell): int {
+    match c {
+        .Num(n) if ToText(c) { return *n } // <- E0501
+        .Num(n) { return *n }
+        .Text(s) { return s.Len() }
+    }
+}
+```
+
 - On a linear value, each arm of `match e` consumes all of it: every linear part is bound, taken apart by a struct pattern (`some(Res(id))`, or `some(Token())` for a struct with no fields), or tested to a variant that holds nothing linear; in an arm of [alternatives](#alternatives), by the side that matched. `_`, also inside a constructor (`some(_)`, `ok(_)`), consumes nothing, so an arm that leaves a linear part is E0402 ([R2](memory.md#r2-linear-values-are-consumed-exactly-once-on-every-path)).
 - A `match` on a result or an error set is in [section 9](#match-on-a-result).
 
@@ -4444,7 +4490,7 @@ The arms of a `match` must cover every value of the scrutinee's type (E0306). Th
 | `str` | Always needs `_` or a binding |
 
 - Arms are tried from top to bottom ([`match`](#match)), so put specific patterns before general ones. An arm that an earlier arm already covers is not reported. It never runs.
-- An arm with an `if` guard can fail at run time, so it does not count toward exhaustiveness.
+- An arm with an `if` guard can fail at run time, so it does not count toward exhaustiveness. A guard that writes what the match reads through a reference can leave a value that only earlier arms match; the match then panics `unreachable` at run time ([`match`](#match)).
 - A multi-scrutinee `match` checks combinations of patterns across all columns together.
 - An `open enum` or open error set from another package needs `_` or a binding as well, for the members a later release may add. See [open sets](codebase.md#open-sets).
 - A destructuring binding needs a pattern that cannot fail (below).
@@ -6125,6 +6171,7 @@ Denied is denied
 ```
 
 - A `match` on a result or on an error set must cover every case (E0306). An `err(x)` arm covers every error.
+- An arm that binds the whole scrutinee, `x { }`, holds the `E!T` itself, not its value or its error: handle it with `try`, `else`, `match` or `.Must()` (E0802).
 - Errors have no `==`: `e == Denied` is E0301. Test for a member with `match`.
 
 ```mk
@@ -6868,7 +6915,7 @@ export Main(sys: &System): WriteError!void {
 - An interface may take type parameters, `Source[T]`.
 - A method may have type parameters of its own, `Each[T: Format](&self, x: T)`, and `const` parameters.
 - A member without a receiver, `New(): Self`, is called on a concrete type, `Count.New()`. A type parameter is not a value, so `T.New()` is E0301.
-- An interface has no default method bodies (E0101), no associated types and no inheritance. To require two interfaces, bound by both: `T: Source[int] + Merge`.
+- An interface has no default method bodies (E0101), no associated types and no inheritance. To require two interfaces, bound by both: `T: Source[int] + Merge`. When two of the bounds declare a method of one name, `x.M()` on a value of `T` is E0206 (`ambiguous-member`) whatever the order of the bounds: rename one of the methods, or keep one of the bounds.
 
 An interface is a bound, never the type of a value. `&Shape` is E0301; take a type parameter `[T: Shape]`, or see [values of an interface](#values-of-an-interface-dynof):
 
@@ -6923,7 +6970,7 @@ box(7) 2.25
 ```
 
 - A type has at most one `impl` of each interface, whatever the arguments: `impl Shape for Box[int]` with `impl Shape for Box[f64]`, or `impl Source[int]` with `impl Source[str]` for one type, are E0704.
-- An `impl` lives in the module that declares the interface or the one that declares the type (E0704 elsewhere). So `impl Format for int` is possible only in the library.
+- An `impl` lives in the module that declares the interface or the one that declares the type (E0704 elsewhere). An `impl` for a built-in type, such as `int`, `str`, `[]T`, `?T` or `&T`, lives in the interface's module. So `impl Format for int` is possible only in the library.
 - `impl[T: Eq] I for Box[T]` implements `I` for each `Box[T]` whose `T` meets the bound. An `impl` for a bare type parameter, `impl[T] I for T`, is E0704.
 - A missing method, an extra one, or a signature that differs from the interface's, such as `mut self` for `&self`, is E0707.
 - Calling an interface's method on a type with no `impl` of it is E0702, and the message names the `impl` to write.
@@ -7028,7 +7075,7 @@ Five bounds are not interfaces: the compiler computes them from a type's fields.
 | `Send` | A value of `T` may move to another task | [section 12](#12-concurrency) |
 | `Share` | A `&T` may be shared with another task | [section 12](#12-concurrency) |
 | `Freeze` | `T` has no interior mutability (`Cell`, `Mutex`, `Chan`, `Arena`, `Scope`, `mut view`, or references/slices reaching them), allowing higher-order callbacks under [R16](memory.md#r16-globals) | [R16](memory.md#r16-globals) |
-| `Fields[B]` | Every exported field of `T` meets `B`, so `fields(&x)` / `fields(mut x)` can visit them | [`fields`](#fields) |
+| `Fields[B]` | Every exported field of `T` meets `B`, so `fields(&x)` / `fields(mut x)` can visit them. A C import's struct with a function-pointer field meets none outside its binding module, in `unsafe` or not ([C imports](#c-imports)) | [`fields`](#fields) |
 
 ```mk
 // verdict: ok
@@ -7517,7 +7564,7 @@ These rules apply at a call, or at a function named as a value, outside a generi
 - A clause that reads only arguments known there is checked as above, and only false is reported.
 - A clause that reads an unknown argument and names a `var` or a parameter that is not `const` is a run-time contract, and needs no restating. For an imported function this is decided from the clause's text, so a `var` reached through an import (`cfg.Limit`) does need restating.
 - Any other clause must be restated by the enclosing function, as `Forward` restates `requires k < 4`. So must a clause that reads a `const` parameter or generic that the caller passes on. A missing restatement is E0706 at the inner call.
-- The restated clause writes the argument in place of the callee's parameter, and the callee's type parameter, bare or in `SizeOf[T]()`, as the call writes it. Every other name must mean what it means in the callee, and an item of another module is named through the file's import. A clause that names an item the caller cannot name the same way is E0706 at the call: `cannot be judged here`.
+- The restated clause writes the argument in place of the callee's parameter, and the callee's type parameter, bare or in `SizeOf[T]()`, as the call writes it. Every other name must mean what it means in the callee, and an item of another module is named through the file's import. A clause that names an item the caller cannot name the same way is E0706 at the call: `cannot be judged here`. So is a clause of an imported function that names an item through an import of its file, as `lim.Lim`, since which module the file binds `lim` to is not part of the function's signature: name it through an item of the function's own module, as `lib.Cap` for `export const Cap: int = lim.Lim`. A capitalized word there, as `Os` in `Os.Linux`, is the prelude's.
 - The restated clause is then checked at each call of the enclosing function, by these same rules.
 - No restatement is needed when the caller's own clauses list each value of every `const` generic the clause names, as `requires N == 2 || N == 4`. Each may list at most 64 values. The clause must hold for every combination, at most 4,096 of them. A range such as `N >= 0 && N < 3` is not a list.
 - In a `fn` literal, a `requires` or an `ensures`, the enclosing function is the one it is written in. A struct invariant has nowhere to restate a clause, so a clause there is not checked.
@@ -8225,6 +8272,14 @@ These types are in the prelude, so a generator module needs no import for them. 
 
 A `fn` type or a method whose result is an error union held as a value (`fn(&R): R` with `type R = Bad!int`, a function that cannot fail) has no spelling in generated code: a written `E!T` result is one that fails. `t.Name()`, a `Type` splice and `m.Signature()` of one stop the run with E0901 at the `gen` line, naming the type or method, and the line emits nothing.
 
+A spliced `fn` type keeps its flows: `from` (per field too), every `into` target and path, and `*q into p.f`. When the types decided that the result points behind a parameter (`fn(s: &Slot): &int`, which no `from` writes), the generated type writes no `from` and its types decide again. These `fn` types have no spelling and stop the run the same way:
+
+- one whose `into`, store or per-field `from` names a private field of another module's struct;
+- a generic instance's whose result the declaration's types decided points behind a parameter, as in `fn(s: &Cell[T]): &T`: the instance's types are not the ones that decided;
+- a generic instance's whose `from` names a parameter that holds no loans in the instance, which a written `from` drops, or a type of the line's own module for which the declaration view cannot tell (a struct with no field that holds loans may be a view).
+
+`f.Type()` of a field whose type the declaration view cannot give before the checker runs, such as a field typed with an error-set parameter of a generic in the line's own module, also stops the run with E0901.
+
 A generator reports bad input with `Fail`. This one refuses a type that is not a struct:
 
 ```mk
@@ -8346,7 +8401,7 @@ See also: [`std.derive`](std/derive.md), [`std.build`](std/build.md) for embedde
 | E0301 | type-mismatch | An array literal passed as a `[]T` outside a const; `fields(x)` without `&` or `mut`, or lockstep `fields` arguments of differing types; a splice of a type that cannot splice; a same-module `SizeOf` passed to a non-`int` integer const parameter in a signature or type ([the stage rule](#the-stage-rule)) |
 | E0306 | non-exhaustive | A `match` on `Target.os` or `Target.arch` without `_` ([the target](#branching-on-the-target)) |
 | E0609 | literal-captures | A `fn` literal in a `fields` loop that captures the loop's names ([`fields`](#fields)) |
-| E0701 | bound-unmet | A `Fields[B]` argument with a field that lacks `B` |
+| E0701 | bound-unmet | A `Fields[B]` argument with a field that lacks `B`, or a C import's struct with a function-pointer field |
 | E0704 | impl-conflict | A `gen` line whose `impl` is a duplicate or an orphan ([errors in generated code](#errors-in-generated-code)) |
 | E0705 | not-const | `EvalArena()` outside a compile-time evaluation ([arenas](#compile-time-arenas-and-static-slices)) |
 | E0711 | cannot-infer | `[]` with no expected array type |
@@ -9405,7 +9460,7 @@ notes (3)
 | `import src.text` | A module of this package, by its directory |
 | `import c.sqlite3` | A C import the manifest declares ([section 14](#c-imports)) |
 | `export` before an item or a field | Visible outside the module |
-| `pkg.Select(os: ..., modules: [...])` | A module whose directory depends on the target ([below](#per-target-modules)) |
+| `pkg.Select(os: ..., arch: ..., modules: [...])` | A module whose directory depends on the target ([below](#per-target-modules)) |
 | `--target name` | The target to check or build for ([below](#targets)) |
 
 The manifest, dependencies, versions and workspaces are in [packages](packages.md). The `mk` commands and their flags are in [the `mk` command](tools.md).
@@ -9647,10 +9702,27 @@ export Main(sys: &System): WriteError!void {
 built for windows
 ```
 
+A selection with an `arch` picks a directory per architecture, here for code written per instruction set:
+
+```mk
+// verdict: parse
+const Package = pkg.Package(
+    name: "kern",
+    targets: [
+        pkg.Select(os: "linux", arch: "x86_64", modules: [pkg.Module(name: "kern.native", dir: "src/kern/x64")]),
+        pkg.Select(os: "linux", arch: "aarch64", modules: [pkg.Module(name: "kern.native", dir: "src/kern/arm")]),
+        pkg.Select(os: "windows", modules: [pkg.Module(name: "kern.native", dir: "src/kern/x64")]),
+    ],
+)
+```
+
 - A selection's `os` is the last part of a target's name: `windows`, `linux`, `freestanding`, `nutshell` or `macos`.
-- A directory that a selection names is a module only on its own target, and only under the selection's name.
+- A selection's `arch` is the first part, `x86_64` or `aarch64`, and narrows it to the targets of that architecture. Left out, the selection covers every architecture of its OS. Any other `arch`, or one that no target has with the selection's `os` (`aarch64` with `windows`), is E0202 `invalid` at the field.
+- One selection at most covers a target. Two selections for one OS name two different architectures; two that both cover a target are E0202 `invalid`, reported at the later one. A selection without an `arch` covers every architecture of its OS, so it shares its OS with no other selection.
+- Every selection maps the same module names. A name one selection maps and another lacks is E0202 `invalid` at its `pkg.Module`, naming each selection by its OS, or by its target name when it has an `arch` (`aarch64-linux`).
+- A directory that a selection names is a module only on the targets the selection covers, and only under the selection's name.
 - On a target that no selection covers, the import is E0202, `reason: not-found`. A package that builds for a target must select a directory for it.
-- Each target is checked separately. Run `mk check --target x86_64-linux` to inspect a specific target, or `mk check --all-targets` to check every declared OS and verify exported `pkg.Select` API parity (E0213). Private helpers, private fields, type sizes, and constant values may differ per OS.
+- Each target is checked separately. Run `mk check --target x86_64-linux` to inspect a specific target, or `mk check --all-targets` to check one target of every selection (the `x86_64` one when it covers one) and verify exported `pkg.Select` API parity (E0213). Private helpers, private fields, type sizes, and constant values may differ per target.
 - In `unsafe_modules`, name the selected directory, `"src/os/windows"`, not the import name ([packages](packages.md#2-the-manifest)).
 
 ### Freestanding
@@ -10205,7 +10277,7 @@ How C declarations appear in Mk:
 | `extern int geom_count;` | `export extern var geom_count: i32`, with its C name. Declared again, it binds once, with the type the declarations give together: `extern int z[];` then `extern int z[3];` is `[3]i32` |
 | `struct geom_point` | `struct GeomPoint`, its fields in snake_case: `maxCount` is `max_count` |
 | `enum geom_kind` and its constants | `type GeomKind = i32` and `const GeomKindLine: GeomKind = 1` |
-| `union num` | A struct of bytes with a getter and a setter per member: `Num.I`, `Num.SetI` |
+| `union num` | A struct of bytes with a getter and a setter per member: `Num.I`, `Num.SetI`. Safe code writes the bytes, so a getter returns no value whose bits Mk trusts: a function pointer member reads as its address, a `uint` that `raw.FnFromAddr` turns into a `fn` in `unsafe`; a `_Bool`, or an enum whose fixed type is `_Bool`, reads its byte compared with 0; an array of them reads as `u8`s; a struct holding one has a setter only |
 | A record whose layout no Mk struct has (a packed record with a bitfield, say) | Also a struct of bytes with a getter and a setter per member and bitfield. A member or a bitfield's unit that the record's alignment does not align is read and written at alignment 1. A bitfield's unit holds no byte of another member but the bitfields next to it, so a setter stores none of a neighbour's bytes, as C's own store does not: it is the smallest integer at an aligned offset that holds the field, else the smallest at the field's first byte. A bitfield that no such unit inside the record holds (a 20-bit field at byte 3 of a 6-byte packed record, or after an `int` at byte 1) is read and written through its own bytes alone; one spanning more than 8 bytes gets no accessor. A signed bitfield reads sign-extended: one of a signed type, of an enum whose fixed type is signed, or of an enum without one that has a negative constant (on the `x86_64-windows` target, where such an enum is `int`, any enum without a fixed type) |
 | An incomplete `struct opaque` | An empty `struct Opaque`, used through `*Opaque` |
 | `DECLARE_HANDLE(HWND)` | `struct HwndStruct` and `type Hwnd = *HwndStruct` |
@@ -10215,7 +10287,7 @@ How C declarations appear in Mk:
 | `static const` and `INITGUID` `DEFINE_GUID` | `export const` (`VkPipelineStage2CopyBit`, `IidIdxgiFactory6: windows.Guid`) when initialized by a constant expression, needing no `dxguid.lib` |
 | A `static inline` function | An `extern` that a generated shim defines in the same build, if the program uses it |
 | A function-like macro | Bound only when `macros` declares its prototype, also through a shim |
-| A function-pointer field | `?fn(...)`. Reading it needs `unsafe` (E1101): calling it runs C code |
+| A function-pointer field | `?fn(...)`. Reading it needs `unsafe` (E1101): calling it runs C code. A pattern or destructure that binds it, or matches it with anything but `_`, and a `fields` loop over the struct read it too. Such a struct meets no `Fields[B]` (E0701), since a generic `fields` loop cannot tell it holds C code |
 
 - Types and constants become PascalCase, and fields snake_case. Functions keep their C names. Each declaration's C form is in a comment above it.
 - A COM-style struct (whose first field is `lp_vtbl: *Vtbl`, where `Vtbl` holds function pointers whose first parameter is `*Self`) emits one `&self` method per vtable slot (`(*device).GetNodeCount()`). Because safe code could forge `lp_vtbl`, calling or naming the method outside `unsafe` is E1101.
@@ -10317,7 +10389,7 @@ const Package = pkg.Package(
 | Field | Values |
 |---|---|
 | `name` | A dynamic or lazy library's exact file name, as the loader looks it up, with no separator. A static library's name labels it in diagnostics |
-| `kind` | `"dynamic"`: the OS loader opens it when the program starts. `"lazy"`: a DLL loaded on the first call of one of its functions, never in the import table (`x86_64-windows` only). `"static"`: an archive linked into the executable |
+| `kind` | `"dynamic"`: the OS loader opens it when the program starts. `"lazy"`: a DLL loaded on the first call of one of its functions, never in the import table (`x86_64-windows` only). `"static"`: an archive linked into the executable. `"static-crt"`: an archive linked with the C runtime's startup, which runs its constructors before `Main` and gives every thread its thread-local storage (`x86_64-windows` only) |
 | `path` | Package-relative. A Windows DLL, dynamic or lazy: `""` for the host's System32 copy (on a Windows host only), a `.def` file listing one exported name per line (on any host), or the `.dll` itself, which mk copies beside the executable. A Linux library: `""`, or a `.def` whose names may carry `@VERSION`. An archive: the `.lib` or `.a` file |
 | `target` | `"x86_64-windows"`, `"x86_64-linux"` or `"aarch64-linux"` |
 
@@ -10326,7 +10398,9 @@ const Package = pkg.Package(
 - Only functions resolve through links. An `extern var` in a DLL or a shared object is E0001.
 - Windows looks for a linked DLL only in KnownDLLs, the executable's directory and System32, never in the current directory or `PATH`. Ship a third-party DLL beside the executable. A lazy DLL is searched the same way (`LoadLibraryExW` with `LOAD_LIBRARY_SEARCH_APPLICATION_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32`).
 - An archive must be built with no C runtime: `-ffreestanding -fno-stack-protector` for Clang or GCC, `/GS- /Zl` for MSVC. A symbol it needs that nothing supplies is E0001, naming the member and the symbol.
-- An archive member that holds static constructors or thread-local storage is E0001: a Mk program never sets them up.
+- An archive member that holds static constructors or thread-local storage is E0001: a Mk program never sets them up. Linked `"static-crt"`, its constructors (`.CRT$XI*`, `.CRT$XC*`), TLS callbacks (`.CRT$XL*`) and `.tls` data are set up; terminators (`.CRT$XT*`, `.CRT$XP*`, a C `destructor`), dynamic thread-local initializers (`.CRT$XD*`) and a call of `atexit`, as a C++ static object with a destructor makes, are still E0001: an Mk program runs nothing at exit. So is a `.CRT$X*` section outside the startup's tables, which run only the sections strictly between `.CRT$XIA` and `.CRT$XIZ`, `.CRT$XCA` and `.CRT$XCZ`, and `.CRT$XLA` and `.CRT$XLZ`. `"static-crt"` for another target, or in a dynamic library bin, is E0202.
+- In an executable with a `"static-crt"` link, the initializers, constructors and TLS callbacks of its archives and C sources run before the Mk runtime starts, and a TLS callback runs on each new thread before its Mk code. They must not call an `export extern` of the program: a member or C source with such code that references one, itself or through other members and C sources, is E0001 naming the export. Call it from a function `Main` calls.
+- An `extern var` bound to a thread-local variable (`_Thread_local`, `__declspec(thread)`) is E0001: it would read the image's initial copy, not the calling thread's. Read and write the variable through a C function.
 - A Linux bin with a dynamic link loads the system C library ([system-libc mode](std/libc.md#system-libc-mode-on-linux)).
 - To open a library while the program runs, use [std.dl](std/dl.md).
 
@@ -10743,7 +10817,7 @@ const Boot: u32 = 1 section "boot data" // <- E0706
 | E0001 | toolchain | A C source that does not compile, an `extern` no library defines, a `--cpu` below the baseline ([`extern`](#calling-c-extern), [CPU features](#cpu-features)) |
 | E0101 | syntax | `unsafe` with no reason or an empty one, a `cpu` clause before `requires` or after `section` ([`unsafe` blocks](#unsafe-blocks), [CPU features](#cpu-features)) |
 | E0202 | unknown-module | `std.raw` imported outside `unsafe_modules`, a fault in a `pkg.Link` ([who may](#who-may-write-unsafe-code), [linking](#linking-libraries)) |
-| E0213 | target-api-mismatch | With `--all-targets`, a used C item or `pkg.Select` module differs between targets, an unselected OS fails to check or lacks `pkg.Select`, or a C target has no sysroot (`reason: no-sysroot`) ([per-target modules](#per-target-modules), [C imports](#c-imports)) |
+| E0213 | target-api-mismatch | With `--all-targets`, a used C item or `pkg.Select` module differs between targets, a selection's target fails to check or a declared target lacks `pkg.Select`, or a C target has no sysroot (`reason: no-sysroot`) ([per-target modules](#per-target-modules), [C imports](#c-imports)) |
 | E0215 | grant-missing | A fetched package's unsafe code without `unsafe_deps` ([who may](#who-may-write-unsafe-code)) |
 | E0301 | type-mismatch | Arithmetic on a raw pointer ([raw pointers](#raw-pointers)) |
 | E0404 | assign-immutable | Assigning to an `extern var` ([sections](#sections-linker-symbols-and-device-registers)) |
@@ -10840,7 +10914,7 @@ backtrace:
 
 - The report points at the clause that failed; the backtrace shows the caller.
 - A function may have several `requires` clauses. Each is checked in order, and the report names the one that failed.
-- A clause may call functions, such as `requires Sorted(xs)`, if they take no `Io`.
+- A clause may call functions, such as `requires Sorted(xs)`, if they take no `Io`, even inside another value ([what a contract may contain](#what-a-contract-may-contain)).
 - A clause that reads only const parameters, consts and literals is checked at compile time, at each call, in every build: a false clause is E0706 at the call. See [compile-time requirements](#compile-time-requirements).
 - A clause whose value is fixed by each instance of a generic function (over type or `const` parameters) is computed once for that instance. That works when it uses only the instance's const arguments, literals, `SizeOf`, `AlignOf` and operators, with no call and no named const. A clause that holds for the instance is not checked again on entry, in any build. A compile-time evaluation of a generic function's instance skips it too, so it costs no fuel there; a function whose only const arguments are `const` value parameters does not have per-value instances, so it still runs its clauses on entry in dev builds and at compile time. A clause that is false or would panic is still checked on entry, as is one the compiler cannot compute this way, such as a clause that [only the entry check judges](#checked-only-on-entry).
 - In a release build a run-time clause is not checked. With `--release`, the program above divides by zero instead.
@@ -10930,12 +11004,12 @@ A function of the struct's module that returns the struct, and a `mut self` meth
 
 ### What a contract may contain
 
-A contract is a `bool` expression with no side effects. It may read the parameters, `result` and the fields, and call functions that take no `Io`.
+A contract is a `bool` expression with no side effects. It may read the parameters, `result` and the fields, and call functions that take no `Io`. A parameter takes an `Io` when its type holds one: `Io` itself, or a reference, optional, slice, array, error union or record over such a type, a struct or enum with such a field (a private one included), or a generic type with such an argument, as `Box[Io]`. A raw pointer is not followed. A generic function's or a generic type's method's parameters are judged at the call's type arguments: `Ready[T](x: &T)` called with an `&Io`, or a method of `Holder[T]` called on a `Holder[Io]`, takes an `Io`.
 
 | Not allowed in a contract | Error |
 |---|---|
 | `try` | E0101 |
-| A call of a function that takes `Io` | E0101 |
+| A call of a function that takes `Io`, or a value that holds one | E0101 |
 | An assignment | E0101 (an assignment is a statement, not an expression) |
 | A contract on an interface method | E0101: put it on the functions of each `impl` |
 
@@ -11100,7 +11174,7 @@ See also: [write a test and a property](cookbook.md#write-a-test-and-a-property)
 
 | Code | Name | Reported for |
 |---|---|---|
-| E0101 | syntax | `try`, an `Io` call or an assignment in a contract; a contract on an interface method; a second test parameter ([what a contract may contain](#what-a-contract-may-contain), [tests](#tests)) |
+| E0101 | syntax | `try`, a call taking an `Io` (or a value that holds one) or an assignment in a contract; a contract on an interface method; a second test parameter ([what a contract may contain](#what-a-contract-may-contain), [tests](#tests)) |
 | E0201 | unknown-name | `result` outside an `ensures` |
 | E0206 | duplicate-name | Two tests of one module with the same name ([tests](#tests)) |
 | E0301 | type-mismatch | A test parameter whose type is not `&System` ([tests](#tests)) |
@@ -11774,7 +11848,7 @@ This table lists the importable modules and the names each one exports. The [lib
 | Import | Names |
 |---|---|
 | `std.fs` | `File Dir Entry Info ReadText ReadBytes WriteAll Create Open Rename Remove MakeDir Stat Error OpenWith OpenPath Options DefaultOptions ReadOnly ReadWrite CreateNew Append Whence LockMode Kind Permissions Map Mapping Walk Walker WalkEntry MakeDirAll RemoveAll Copy CreateTemp TempDir Symlink ReadLink StatLink StatPath SetModified SetPermissions Cwd Absolute` |
-| `std.net` | `Listen Dial Listener Stream Bind Datagram SharedDatagram Addr ParseAddr Resolve Error ListenWith ListenOptions DefaultListenOptions ListenUnix DialUnix Shutdown Conn NewConn Transport ReserveConn ConnSlot Secure SecureFailure Pass Passed Mux MuxStream MuxReady MuxLimits MuxListener MuxDialer MuxServer MuxEngine MuxListening ListenWinPipe DialWinPipe WinPipeListener WinPipe WinCurrentPid DuplicateHandle` |
+| `std.net` | `Listen Dial Listener Stream Bind Datagram SharedDatagram Addr ParseAddr Resolve Error ListenWith ListenOptions DefaultListenOptions ListenUnix DialUnix Shutdown Conn NewConn Transport ReserveConn ConnSlot Secure SecureFailure Pass Passed Mux MuxStream MuxReady MuxLimits MuxListener MuxDialer MuxServer MuxEngine MuxListening ListenWinPipe ListenWinPipeWith DialWinPipe WinPipeListener WinPipe WinCurrentPid DuplicateHandle` |
 | `std.time` | `Instant Duration Now Seconds Millis Minutes Hours Micros Nanos ParseDuration Time Wall FromUnix Date FromDate Zone Database LocalName ParseRfc3339 ParseHttpDate FormatHttpDate TimedOut Error` |
 | `std.time.tzdata` | `Database`, the embedded zones, linked only into a binary that names it |
 | `std.proc` | `Run Output Supervise WaitSignal Signal Exit Error Pipe PipeReader PipeWriter Spawn Command DefaultCommand Env Stdio Child Status Pty Pass Inherited` |
@@ -11782,7 +11856,7 @@ This table lists the importable modules and the names each one exports. The [lib
 | `std.atomic` | `AtomicInt AtomicBool Atomic Spin SpinGuard Order Relaxed Acquire Release AcqRel SeqCst Fence Unordered Pause` |
 | `std.mmio` | `Load Store Fence Reg`, every call inside an unsafe block |
 | `std.mem` | `Fixed FixedHeap Fallback Counting Limit Failing Null Pool PoolIter PoolIterMut HeapPool HeapPoolIter HeapPoolIterMut Handle AllocTable OffsetOf Prefetch Zeroed AsBytes SliceAsBytes` |
-| `std.coll` | `SmallList HeapSmallList SmallListIter Deque HeapDeque DequeIter DequeIterMut PriorityQueue HeapPriorityQueue BTree HeapBTree BTreeIter BTreeIterMut Bitset HeapBitset BitsetIterOnes` |
+| `std.coll` | `SmallList HeapSmallList SmallListIter Deque HeapDeque DequeIter DequeIterMut PriorityQueue HeapPriorityQueue BTree HeapBTree BTreeIter BTreeIterMut IndexMap HeapIndexMap IndexMapIter IndexMapIterMut Bitset HeapBitset BitsetIterOnes` |
 | `std.text` | `Graphemes Clusters Normalize Form FoldCase Width ToUtf16 FromUtf16 WordBounds SentenceBounds Bounds ParagraphBounds BidiLevels Levels Run Direction Mirror LineBreaks Breaks Capped Sink CategoryOf Category ScriptOf Script ScriptExtensions Has Property UnicodeVersion` |
 | `std.math` | `Min Max Abs Sqrt Rng Integer AddOverflow SubOverflow MulOverflow WrapI32 WrapU32 CastSat CastSatF32 MulWide DivWide AddCarry SubBorrow`, the functions of section 18 in `f64` and with an `F32` suffix in `f32`, the integer bit operations with a width suffix, `Gcd CheckedPow CheckedPowU64 Pi E Ln2 Sqrt2 Inf Nan ShortestDigits ShortestDigitsInto ExactDigits Digits DigitMode` |
 | `std.simd` | `Vec Mask Lane CpuFeatures Choice Cpu Lanes Lookup16 Dispatch IndexByte IndexAny Count Equal Compare ValidUtf8 ValidWtf8 IsAscii Utf16Len Utf16LenBytes LastIndexByte Dot Sum` |
@@ -11814,7 +11888,7 @@ This table lists the importable modules and the names each one exports. The [lib
 | `std.csv` | `Records Record Options DefaultOptions WriteRecord Codec Error` |
 | `std.dl` | `Open Present Library Search Error`, Provisional |
 | `std.runtime` | `Processors Carriers StackBounds StackRemaining ExternalStack EnterExternalStack WithExternalStack RootScope Root Blocking Stop BlockingStop YieldIfNeeded ReadyRead ReadyWrite Ready Waker PanicInfo AddFaultFilter RemoveFaultFilter FaultContext FaultAction FaultKind FilterId RegCount ForeignIo Foreign ForeignContext IoTable IoResult SysErr IoStat IoAddr IoChild IoCallArgs IoWords InertTable Dedicated Thread Joined TaskIo Cycles Likely Unlikely Cold WriteDump Unsupported OsError Error`; `AddFaultFilter`, `RemoveFaultFilter`, `ForeignIo` and `ForeignContext` only inside an unsafe block, and `ForeignIo` and the `Io` table Provisional |
-| `std.vm` | `PageSize Reserve Region CodeRegion CodeWriter SharedRegion VolatileSlice Prot Misaligned Unsupported Os Error`, every call inside an unsafe block |
+| `std.vm` | `PageSize Reserve Region CodeRegion CodeSlice CodeWriter SharedRegion VolatileSlice Prot Misaligned Unsupported Os Error`, every call inside an unsafe block |
 | `std.linux` | `Syscall`, `Syscall0`..`Syscall5`, `Nr`, `NrX64`, `NrA64`, `Nrs`, unsafe blocks only, on `x86_64-linux` and `aarch64-linux` only |
 | `std.testing` | `Fuzz FuzzSys Bench BenchSys ExpectPanic` |
 | `std.image` | `Compare DecodeLimits DecodePng DefaultDecodeLimits Difference EncodePng Error Image Invalid Pixels TooLarge Unsupported Why`, Provisional |
@@ -11996,6 +12070,10 @@ List[T].Extend(mut self, xs: []T): OutOfMemory!void *xs into self
 List[T].Insert(mut self, i: int, x: T into self): OutOfMemory!void
 List[T].Remove(mut self, i: int): T
 List[T].Done(self): mut []T
+List[T].WithCapacity(a: &Arena, n: int): OutOfMemory!List[T]
+List[T].Cap(&self): int
+List[T].Reserve(mut self, n: int): OutOfMemory!void
+List[T].ShrinkToFit(mut self)
 
 Map[K, V].New(a: &Arena): Map[K, V]
 Map[K, V].NewKeyed(a: &Arena, key: HashKey): Map[K, V]
@@ -12009,6 +12087,11 @@ Map[K, V].Remove(mut self, k: &K): ?V
 Map[K, V].Len(&self): int
 Map[K, V].Iter(&self): MapIter[K, V]
 Map[K, V].IterMut(mut self): MapIterMut[K, V] from self
+Map[K, V].WithCapacity(a: &Arena, n: int): OutOfMemory!Map[K, V]
+Map[K, V].Cap(&self): int
+Map[K, V].Reserve(mut self, n: int): OutOfMemory!void
+Map[K, V].ShrinkToFit(mut self)
+Map[K, V].Clear(mut self)
 MapIter[K, V].Next(mut self): ?(key: &K, value: &V) from self.map
 MapIterMut[K, V].Next(mut self): ?(key: &K, value: mut V) from self.map
 
@@ -12017,6 +12100,11 @@ Set[T].NewKeyed(a: &Arena, key: HashKey): Set[T]
 Set[T].Add(mut self, x: T into self): OutOfMemory!bool
 Set[T].Has(&self, x: &T): bool
 Set[T].Remove(mut self, x: &T): bool
+Set[T].WithCapacity(a: &Arena, n: int): OutOfMemory!Set[T]
+Set[T].Cap(&self): int
+Set[T].Reserve(mut self, n: int): OutOfMemory!void
+Set[T].ShrinkToFit(mut self)
+Set[T].Clear(mut self)
 
 Text.New(a: &Arena): Text
 Text.Push(mut self, s: str): OutOfMemory!void
@@ -12037,6 +12125,10 @@ HeapList[T].Remove(mut self, i: int): T
 HeapList[T].Insert(mut self, a: &Alloc, i: int, x: T into self): OutOfMemory!void
 HeapList[T].Extend(mut self, a: &Alloc, xs: []T): OutOfMemory!void *xs into self
 HeapList[T].Clear(mut self)
+HeapList[T].WithCapacity(a: &Alloc, n: int): OutOfMemory!HeapList[T]
+HeapList[T].Cap(&self): int
+HeapList[T].Reserve(mut self, a: &Alloc, n: int): OutOfMemory!void
+HeapList[T].ShrinkToFit(mut self, a: &Alloc)
 HeapList[T].Free(self, a: &Alloc)
 HeapList[T].FreeEmpty(self, a: &Alloc)
 HeapList[T].FreeEach(self, a: &Alloc, const release: fn(T))
@@ -12051,6 +12143,11 @@ HeapMap[K, V].Remove(mut self, k: &K): ?V
 HeapMap[K, V].Len(&self): int
 HeapMap[K, V].Iter(&self): MapIter[K, V]
 HeapMap[K, V].IterMut(mut self): MapIterMut[K, V] from self
+HeapMap[K, V].WithCapacity(a: &Alloc, n: int): OutOfMemory!HeapMap[K, V]
+HeapMap[K, V].Cap(&self): int
+HeapMap[K, V].Reserve(mut self, a: &Alloc, n: int): OutOfMemory!void
+HeapMap[K, V].ShrinkToFit(mut self, a: &Alloc)
+HeapMap[K, V].Clear(mut self)
 HeapMap[K, V].Free(self, a: &Alloc)
 HeapMap[K, V].FreeEmpty(self, a: &Alloc)
 HeapMap[K, V].FreeEach(self, a: &Alloc, const release: fn(K, V))
@@ -12065,6 +12162,11 @@ TextMap[V].Remove(mut self, a: &Alloc, k: str): ?V
 TextMap[V].Len(&self): int
 TextMap[V].Iter(&self): TextMapIter[V]
 TextMap[V].IterMut(mut self): TextMapIterMut[V] from self
+TextMap[V].WithCapacity(a: &Alloc, n: int): OutOfMemory!TextMap[V]
+TextMap[V].Cap(&self): int
+TextMap[V].Reserve(mut self, a: &Alloc, n: int): OutOfMemory!void
+TextMap[V].ShrinkToFit(mut self, a: &Alloc)
+TextMap[V].Clear(mut self, a: &Alloc)
 TextMapIter[V].Next(mut self): ?(key: str, value: &V) from self.map
 TextMapIterMut[V].Next(mut self): ?(key: str, value: mut V) from self.map
 TextMap[V].Free(self, a: &Alloc)
@@ -12376,6 +12478,7 @@ Passed.Adopt(p: rt.Passed): Passed
 net.WinCurrentPid(): net.Error!u32
 net.DuplicateHandle(handle: uint, target_pid: u32): net.Error!uint
 net.ListenWinPipe(io: Io, name: str): net.Error!WinPipeListener
+net.ListenWinPipeWith(io: Io, name: str, sddl: str): net.Error!WinPipeListener
 WinPipeListener.Accept(mut self, io: Io): net.Error!WinPipe
 WinPipeListener.Close(self)
 net.DialWinPipe(io: Io, name: str): net.Error!WinPipe
@@ -12383,6 +12486,8 @@ WinPipe.PeerPid(&self): u32
 WinPipe.Read(mut self, io: Io, buf: mut []u8): net.Error!int
 WinPipe.WriteAll(&self, io: Io, data: []u8): net.Error!void
 WinPipe.SendHandles(&self, io: Io, data: []u8, handles: []uint): net.Error!void
+WinPipe.PushHandles(&self, io: Io, data: []u8, handles: []uint): net.Error!void
+WinPipe.TrustPushedHandles(mut self)
 WinPipe.RecvHandles(mut self, a: &Alloc, io: Io, buf: mut []u8, into: mut HeapList[uint]): net.Error!int
 WinPipe.Close(self)
 Conn.Read(&self, io: Io, buf: mut []u8): net.Error!int
@@ -13139,6 +13244,10 @@ Deque[T].Iter(&self): DequeIter[T] from self
 Deque[T].IterMut(mut self): DequeIterMut[T] from self
 Deque[T].AsSlices(&self): (front: []T, back: []T) from self
 Deque[T].Clear(mut self)
+Deque[T].WithCapacity(a: &Arena, n: int): OutOfMemory!Deque[T]
+Deque[T].Cap(&self): int
+Deque[T].Reserve(mut self, n: int): OutOfMemory!void
+Deque[T].ShrinkToFit(mut self)
 HeapDeque[T].New(a: &Alloc): HeapDeque[T]
 HeapDeque[T].Push(mut self, a: &Alloc, x: T into self): OutOfMemory!void
 HeapDeque[T].PushFront(mut self, a: &Alloc, x: T into self): OutOfMemory!void
@@ -13151,6 +13260,10 @@ HeapDeque[T].Iter(&self): DequeIter[T] from self
 HeapDeque[T].IterMut(mut self): DequeIterMut[T] from self
 HeapDeque[T].AsSlices(&self): (front: []T, back: []T) from self
 HeapDeque[T].Clear(mut self)
+HeapDeque[T].WithCapacity(a: &Alloc, n: int): OutOfMemory!HeapDeque[T]
+HeapDeque[T].Cap(&self): int
+HeapDeque[T].Reserve(mut self, a: &Alloc, n: int): OutOfMemory!void
+HeapDeque[T].ShrinkToFit(mut self, a: &Alloc)
 HeapDeque[T].Free(self, a: &Alloc)
 HeapDeque[T].FreeEmpty(self, a: &Alloc)
 HeapDeque[T].FreeEach(self, a: &Alloc, const release: fn(T))
@@ -13200,6 +13313,33 @@ HeapBTree[K, V].RangeMut(mut self, lo: &K, hi: &K): BTreeIterMut[K, V] from self
 HeapBTree[K, V].Free(self, a: &Alloc)
 HeapBTree[K, V].FreeEmpty(self, a: &Alloc)
 HeapBTree[K, V].FreeEach(self, a: &Alloc, const release: fn(K, V))
+IndexMap[K, V].New(a: &Arena): IndexMap[K, V]
+IndexMap[K, V].Get(&self, k: &K): ?&V
+IndexMap[K, V].GetMut(mut self, k: &K): ?mut V
+IndexMap[K, V].Has(&self, k: &K): bool
+IndexMap[K, V].Set(mut self, k: K into self, v: V into self): OutOfMemory!void
+IndexMap[K, V].Replace(mut self, k: K into self, v: V into self): OutOfMemory!?V
+IndexMap[K, V].Ensure(mut self, k: K into self, v: V into self): OutOfMemory!mut V from self
+IndexMap[K, V].Remove(mut self, k: &K): ?V
+IndexMap[K, V].Len(&self): int
+IndexMap[K, V].Iter(&self): IndexMapIter[K, V]
+IndexMap[K, V].IterMut(mut self): IndexMapIterMut[K, V] from self
+IndexMapIter[K, V].Next(mut self): ?(key: &K, value: &V) from self.t
+IndexMapIterMut[K, V].Next(mut self): ?(key: &K, value: mut V) from self.slots
+HeapIndexMap[K, V].New(a: &Alloc): HeapIndexMap[K, V]
+HeapIndexMap[K, V].Get(&self, k: &K): ?&V
+HeapIndexMap[K, V].GetMut(mut self, k: &K): ?mut V
+HeapIndexMap[K, V].Has(&self, k: &K): bool
+HeapIndexMap[K, V].Set(mut self, a: &Alloc, k: K into self, v: V into self): OutOfMemory!void
+HeapIndexMap[K, V].Replace(mut self, a: &Alloc, k: K into self, v: V into self): OutOfMemory!?V
+HeapIndexMap[K, V].Ensure(mut self, a: &Alloc, k: K into self, v: V into self): OutOfMemory!mut V from self
+HeapIndexMap[K, V].Remove(mut self, k: &K): ?V
+HeapIndexMap[K, V].Len(&self): int
+HeapIndexMap[K, V].Iter(&self): IndexMapIter[K, V]
+HeapIndexMap[K, V].IterMut(mut self): IndexMapIterMut[K, V] from self
+HeapIndexMap[K, V].Free(self, a: &Alloc)
+HeapIndexMap[K, V].FreeEmpty(self, a: &Alloc)
+HeapIndexMap[K, V].FreeEach(self, a: &Alloc, const release: fn(K, V))
 Bitset.New(a: &Arena, bits: int): OutOfMemory!Bitset
 Bitset.Set(mut self, i: int)
 Bitset.Remove(mut self, i: int)
@@ -14190,7 +14330,7 @@ struct PanicInfo {
     export column: int
 }
 
-// std.vm, unsafe only. Region, CodeRegion, CodeWriter, SharedRegion, VolatileSlice, Prot and Error below are vm's
+// std.vm, unsafe only. Region, CodeRegion, CodeSlice, CodeWriter, SharedRegion, VolatileSlice, Prot and Error below are vm's
 error Misaligned
 error Unsupported
 error Os(code: i64)
@@ -14205,14 +14345,23 @@ Region.Protect(&self, offset: int, len: int, p: Prot): vm.Error!void
 Region.Release(self)
 CodeRegion.New(size: int): vm.Error!CodeRegion
 CodeRegion.Reserve(size: int): vm.Error!CodeRegion
+CodeRegion.ReserveAligned(size: int, align: int): vm.Error!CodeRegion
 CodeRegion.Size(&self): int
 CodeRegion.Entry(&self, offset: int): uint
 CodeRegion.Commit(mut self, offset: int, len: int): vm.Error!void
+CodeRegion.Decommit(mut self, offset: int, len: int): vm.Error!void
 CodeRegion.Edit(mut self): vm.Error!CodeWriter from self
 CodeRegion.EditRange(mut self, offset: int, len: int): vm.Error!CodeWriter from self
 CodeRegion.RegisterUnwind(mut self, offset: int, len: int): vm.Error!void
 CodeRegion.UnregisterUnwind(mut self)
 CodeRegion.Release(self)
+CodeRegion.Split(&self, offset: int, len: int): vm.Error!CodeSlice from self
+CodeSlice.Entry(&self, offset: int): uint
+CodeSlice.Commit(mut self, offset: int, len: int): vm.Error!void
+CodeSlice.Decommit(mut self, offset: int, len: int): vm.Error!void
+CodeSlice.Edit(mut self): vm.Error!CodeWriter from self
+CodeSlice.EditRange(mut self, offset: int, len: int): vm.Error!CodeWriter from self
+CodeSlice.Done(self)
 CodeWriter.Bytes(mut self): mut []u8 from self
 CodeWriter.Flush(&self, offset: int, len: int)
 CodeWriter.Done(self)

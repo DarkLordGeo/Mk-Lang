@@ -3,10 +3,13 @@
 // ABI downgrade clamping, and serialization on all targets before syscall installation.
 //
 // What: Landlock FS/Net access constants, LandlockRuleset, ClampFsAccessForAbi,
-// ClampNetAccessForAbi, SerializeRulesetAttr, and ApplyLandlock.
+// ClampNetAccessForAbi, SerializeRulesetAttr, ParseStatThreads, ProcessThreadCount,
+// and ApplyLandlock.
 //
 // How: models kernel ABI versions 1..5 bitmasks, serializes exact kernel ruleset
-// attributes, and delegates enforcement to sandbox.plat on Linux.
+// attributes, and delegates enforcement to sandbox.plat on Linux. landlock_restrict_self
+// binds only the calling thread, so ApplyLandlock refuses a process running more than
+// one thread (counted from /proc/self/stat).
 
 import plat
 
@@ -158,11 +161,82 @@ export LandlockAbi(): Error!int {
     return Cast[int](v)
 }
 
+/// ParseStatThreads returns num_threads, field 20 of a /proc/<pid>/stat line, or -1
+/// when stat is not such a line. Fields are counted after the last ')', since the
+/// command name in field 2 may hold spaces and parentheses.
+export ParseStatThreads(stat: []u8): int {
+    var close := -1
+    for i, c in stat {
+        if c == 0x29 { // ')'
+            close = i
+        }
+    }
+    if close < 0 {
+        return -1
+    }
+    // Field 3 (state) is the first field after ") ", so field 20 is the 18th.
+    var field := 0
+    var i := close + 1
+    for i < stat.Len() {
+        for i < stat.Len() && stat[i] == 0x20 {
+            i += 1
+        }
+        if i >= stat.Len() || stat[i] == 0x0A {
+            return -1
+        }
+        field += 1
+        start := i
+        for i < stat.Len() && stat[i] != 0x20 && stat[i] != 0x0A {
+            i += 1
+        }
+        if field == 18 {
+            if i - start > 9 {
+                return -1
+            }
+            var n := 0
+            for j in start..i {
+                d := stat[j]
+                if d < 0x30 || d > 0x39 {
+                    return -1
+                }
+                n = n * 10 + Cast[int](d - 0x30)
+            }
+            return n
+        }
+    }
+    return -1
+}
+
+/// ProcessThreadCount returns how many threads the calling process runs on Linux.
+export ProcessThreadCount(): Error!int {
+    if Target.os != Os.Linux {
+        fail UnsupportedTarget
+    }
+    var buf: [1024]u8 = [0; 1024]
+    n := plat.LinuxReadProcSelfStat(mut buf[..])
+    if n < 0 {
+        fail OsFailed(code: -n, op: "read /proc/self/stat")
+    }
+    threads := ParseStatThreads(buf[0..Cast[int](n)])
+    if threads < 1 {
+        fail OsFailed(code: 0, op: "parse /proc/self/stat num_threads")
+    }
+    return threads
+}
+
 /// ApplyLandlock creates a Landlock ruleset clamped to kernel ABI, attaches rules,
-/// enables NO_NEW_PRIVS, and restricts the calling thread on Linux.
+/// enables NO_NEW_PRIVS, and restricts the calling thread on Linux. The kernel binds
+/// the ruleset to the calling thread only, and Mk tasks move between carrier
+/// threads, so the process must run exactly one thread: start it with MK_CARRIERS=1
+/// and MK_IO=epoll (io_uring workers are threads too) and call this before any
+/// runtime.Thread or Dedicated. With more threads ApplyLandlock fails InvalidRule
+/// and restricts nothing.
 export ApplyLandlock(a: &Arena, ruleset: &LandlockRuleset): Error!void {
     if Target.os != Os.Linux {
         fail UnsupportedTarget
+    }
+    if try ProcessThreadCount() != 1 {
+        fail InvalidRule(reason: "landlock restricts only the calling thread: the process must run one thread")
     }
     abi := try LandlockAbi()
     eff_fs := ClampFsAccessForAbi(ruleset.handled_fs, abi)

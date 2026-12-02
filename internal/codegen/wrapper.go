@@ -37,7 +37,9 @@ func (g *packGen) inlineIntrinsic(item types.ItemID) bool {
 }
 
 // scopeMakers are the intrinsics whose result is a scope record that
-// std.task.Enter links into its parent, so it must be written in place.
+// std.task.Enter links into its parent, so it must be written in place:
+// the wrapper's sret slot, whose address the parent keeps (lowerFrom gives
+// no sret captures(none)).
 var scopeMakers = map[string]bool{"std.core.Io:Scope": true, "std.core.Io:ScopeOf": true, "std.core.Io:ScopeWith": true}
 
 // wrapperFeatures is the target-features string a wrapper taken in

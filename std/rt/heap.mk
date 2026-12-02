@@ -4,12 +4,14 @@
 //
 // What: the process heap behind ProcessHeap: HeapAlloc, HeapResize,
 // HeapUsable and HeapFree over segments, pages and size classes (Classes),
-// the per-carrier magazines (Mag, MagInit), and TrimHeap, which returns the
-// pages of empty segments.
+// the per-carrier magazines (Mag, MagInit), and TrimHeap, which releases
+// the empty segments beyond the ones it keeps.
 //
 // How: it follows mimalloc: 4 MiB segments of 64 KiB pages, 32 size classes
 // carved lazily from pages, large spans of whole pages, huge blocks in their
-// own reservation. Each carrier has a per-carrier magazine (`Mag`), while every
+// own reservation. Each segment sits on the span queue of its longest run of
+// free pages, so a page or a span is found in O(1) queue steps, never by
+// walking the segments. Each carrier has a per-carrier magazine (`Mag`), while every
 // page tracks an owning carrier hint (`PageMeta.owner`) and a lock-free
 // `xthread_free` CAS freelist (scheduled once per cycle onto `HeapState.delayed`
 // via a 2-bit delay state machine). Remote/cross-carrier frees and magazine
@@ -32,6 +34,17 @@ const SpanHead: u16 = 0xFFFF
 const SpanTail: u16 = 0xFFFE
 // HeaderCommit is the committed part of a segment's header page.
 const HeaderCommit: int = 8192
+// MaxAlign is the largest alignment HeapAlloc serves (1 GiB, std.mem's
+// largest too); a larger one, and one that is not a power of two, is a null
+// block.
+const MaxAlign: int = 1 << 30
+// The span queues: queue b in 1 to SpanMaxRun holds the small segments
+// whose longest run of free pages is b (SpanMaxRun and over: SpanMaxRun, the
+// pages of the largest span), 0 the full ones, and SpanAllFree the ones with
+// every page free, searched last so they can go idle and be trimmed.
+const SpanMaxRun: int = 16
+const SpanAllFree: int = 17
+const SpanQueues: int = 18
 
 // 2-bit delayed-free state stored in the low bits of PageMeta.xthread_free.
 const DelayUse: uint = 0
@@ -81,11 +94,24 @@ struct SegHeader {
     free_pages: u64
     bytes: int
     cap: int
+    // The segment list (HeapState.segs), the heap's first segment at its
+    // head for good: prev makes TrimHeap's unlink of a released segment
+    // O(1).
     next: *SegHeader
+    prev: *SegHeader
     // The list of idle segments (HeapState.idle_head), while idle == 1:
     // O(1) to add, remove and trim.
     idle_prev: *SegHeader
     idle_next: *SegHeader
+    // The span queue this segment is on (SpanQueueOf its free_pages) and
+    // its links there.
+    queue: u32
+    queue_prev: *SegHeader
+    queue_next: *SegHeader
+    // Used in the heap's first segment only: the heads of the span queues,
+    // and bit b of queue_mask set while queue b is not empty.
+    queue_mask: u64
+    queues: [18]*SegHeader
     pages: [64]PageMeta
 }
 
@@ -441,7 +467,7 @@ DrainGlobalDelayed(hs: *HeapState) {
                     if (*m).in_list != 0 {
                         PageListRemove(raw.Of(&(*hs).lists[ci]), m)
                     }
-                    FreePages(SegOf(m), int((*m).index), 1)
+                    FreePages(hs, SegOf(m), int((*m).index), 1)
                 }
                 m = nxt
             }
@@ -574,7 +600,7 @@ MagAlloc(hs: *HeapState, m: *Mag, ci: int): *u8 {
         }
         for raw.IsNull(p) || filled < half {
             (s, i: idx) := FindRun(hs, 1)
-            if raw.IsNull(s) || !TakePages(s, idx, 1) {
+            if raw.IsNull(s) || !TakePages(hs, s, idx, 1) {
                 break
             }
             npg := raw.Of(&(*s).pages[idx])
@@ -706,8 +732,8 @@ ClassIndex(n: int, align: int): int {
     }
     // A power of two of 16 or less divides every class, so the step below
     // would not move: skip it, and its division by a value only known at
-    // run time. Any other align (0 included, which the division traps on)
-    // still takes the step.
+    // run time. Any other align still takes the step (HeapAlloc passes
+    // powers of two only, so never 0, which the division traps on).
     if align >= 1 && align <= 16 && align & (align - 1) == 0 {
         return i
     }
@@ -725,7 +751,9 @@ PageAddr(s: *SegHeader, i: int): *u8 {
     }
 }
 
-// NewSegment reserves a segment, commits its header and links it.
+// NewSegment reserves a segment, commits its header and links it: the
+// first one at the head of hs.segs, where it stays and holds the span
+// queues, every later one just after it; then on queue SpanAllFree.
 NewSegment(hs: *HeapState): *SegHeader {
     p := sys.Reserve(SegBytes, SegBytes)
     if raw.IsNull(p) {
@@ -742,9 +770,109 @@ NewSegment(hs: *HeapState): *SegHeader {
         (*s).kind = KindSmall
         (*s).free_pages = AllFree
         (*s).bytes = SegBytes
-        (*s).next = (*hs).segs
-        (*hs).segs = s
+        root := (*hs).segs
+        if raw.IsNull(root) {
+            (*hs).segs = s
+        } else {
+            n := (*root).next
+            (*s).prev = root
+            (*s).next = n
+            if !raw.IsNull(n) {
+                (*n).prev = s
+            }
+            (*root).next = s
+        }
+        QueueLink((*hs).segs, s)
         return s
+    }
+}
+
+// SpanQueueOf is the span queue of a small segment whose free pages are f:
+// SpanAllFree when every page is free, else the length of f's longest run
+// of set bits, at most SpanMaxRun. After j steps of run &= run >> 1, bit i
+// of run is set exactly when bits i to i + j of f are, so the steps until
+// run is 0 are the longest run's length. O(SpanMaxRun).
+SpanQueueOf(f: u64): int {
+    if f == AllFree {
+        return SpanAllFree
+    }
+    var run := f
+    var n := 0
+    for run != 0 && n < SpanMaxRun {
+        run = run & (run >> 1)
+        n += 1
+    }
+    return n
+}
+
+// QueueLink puts s at the head of the span queue of its free pages, among
+// the queues of root (the heap's first segment); QueueUnlink takes it off
+// its queue. The cache lock is held. O(1) each, besides SpanQueueOf.
+QueueLink(root: *SegHeader, s: *SegHeader) {
+    unsafe "root and s are segments of one cache, under its lock" {
+        q := SpanQueueOf((*s).free_pages)
+        h := (*root).queues[q]
+        (*s).queue = Trunc[u32](q)
+        (*s).queue_prev = raw.Null[SegHeader]()
+        (*s).queue_next = h
+        if !raw.IsNull(h) {
+            (*h).queue_prev = s
+        }
+        (*root).queues[q] = s
+        (*root).queue_mask = (*root).queue_mask | (Trunc[u64](1) << Trunc[u64](q))
+    }
+}
+
+QueueUnlink(root: *SegHeader, s: *SegHeader) {
+    unsafe "root and s are segments of one cache, under its lock" {
+        q := int((*s).queue)
+        p := (*s).queue_prev
+        n := (*s).queue_next
+        if raw.IsNull(p) {
+            (*root).queues[q] = n
+            if raw.IsNull(n) {
+                (*root).queue_mask = (*root).queue_mask & ~(Trunc[u64](1) << Trunc[u64](q))
+            }
+        } else {
+            (*p).queue_next = n
+        }
+        if !raw.IsNull(n) {
+            (*n).queue_prev = p
+        }
+        (*s).queue_prev = raw.Null[SegHeader]()
+        (*s).queue_next = raw.Null[SegHeader]()
+    }
+}
+
+// Requeue moves s to the span queue of its free pages after they changed,
+// when that is another queue. The cache lock is held.
+Requeue(hs: *HeapState, s: *SegHeader) {
+    unsafe "the segments of the cache, under its lock" {
+        if SpanQueueOf((*s).free_pages) != int((*s).queue) {
+            root := (*hs).segs
+            QueueUnlink(root, s)
+            QueueLink(root, s)
+        }
+    }
+}
+
+// SpanFind is the segment with the fewest free pages in a row that still
+// holds k (1 <= k <= SpanMaxRun), with the lowest index of such a run
+// there, or a null segment: the head of the first span queue from k up that
+// is not empty (one Ctz64 over the queue mask), and RunIn over its map.
+// O(k), whatever the number of segments.
+SpanFind(hs: *HeapState, k: int): (s: *SegHeader, i: int) {
+    unsafe "the segments of the cache, under its lock" {
+        root := (*hs).segs
+        if raw.IsNull(root) {
+            return (s: root, i: -1)
+        }
+        m := (*root).queue_mask >> Trunc[u64](k)
+        if m == 0 {
+            return (s: raw.Null[SegHeader](), i: -1)
+        }
+        s := (*root).queues[k + raw.Ctz64(m)]
+        return (s: s, i: RunIn((*s).free_pages, k))
     }
 }
 
@@ -766,39 +894,27 @@ CommitPages(s: *SegHeader, i: int, k: int): bool {
 
 // FindRun finds k free pages in a row in some segment (a new one if
 // needed); it returns the segment and the first index, or a null segment.
-// First fit over the segment list (RunIn per segment): O(segments x k)
-// word operations (k <= 16); the header page (bit 0) is never free. Worst case: every segment
-// fragmented below k pages, all walked (mimalloc keeps span queues by size
-// to avoid the walk; the change to make if a profile shows the walk).
+// Best fit over the span queues (SpanFind): O(k) for k <= SpanMaxRun,
+// whatever the number of segments; the header page (bit 0) is never free.
+// The segments with every page free come last, so the others fill first
+// and the empty ones can stay empty for TrimHeap.
 FindRun(hs: *HeapState, k: int): (s: *SegHeader, i: int) {
-    unsafe "the segment list of the cache, under its lock" {
-        var s := (*hs).segs
-        for !raw.IsNull(s) {
-            if (*s).kind == KindSmall {
-                i := RunIn((*s).free_pages, k)
-                if i >= 0 {
-                    return (s: s, i: i)
-                }
-            }
-            s = (*s).next
-        }
+    (s, i) := SpanFind(hs, k)
+    if !raw.IsNull(s) {
+        return (s: s, i: i)
+    }
+    unsafe "the cache, under its lock" {
         // Edge: quick relaxed check sweeps remotely freed unowned pages before NewSegment.
         if (*hs).delayed.LoadOrd(0) != 0 {
             DrainGlobalDelayed(hs)
-            s = (*hs).segs
-            for !raw.IsNull(s) {
-                if (*s).kind == KindSmall {
-                    i := RunIn((*s).free_pages, k)
-                    if i >= 0 {
-                        return (s: s, i: i)
-                    }
-                }
-                s = (*s).next
+            (s: s2, i: i2) := SpanFind(hs, k)
+            if !raw.IsNull(s2) {
+                return (s: s2, i: i2)
             }
         }
-        n := NewSegment(hs)
-        return (s: n, i: 1)
     }
+    n := NewSegment(hs)
+    return (s: n, i: 1)
 }
 
 // RunIn is the lowest i with bits i to i + k - 1 of f all set, or -1:
@@ -816,8 +932,9 @@ RunIn(f: u64, k: int): int {
     return if run == 0 { -1 } else { raw.Ctz64(run) }
 }
 
-// TakePages marks pages [i, i+k) of s used and commits them.
-TakePages(s: *SegHeader, i: int, k: int): bool {
+// TakePages marks pages [i, i+k) of s used and commits them, and moves s
+// to the span queue of the pages left free.
+TakePages(hs: *HeapState, s: *SegHeader, i: int, k: int): bool {
     if !CommitPages(s, i, k) {
         return false
     }
@@ -826,17 +943,17 @@ TakePages(s: *SegHeader, i: int, k: int): bool {
             (*s).free_pages = (*s).free_pages & ~(Trunc[u64](1) << Trunc[u64](j))
         }
         if (*s).idle == 1 {
-            IdleUnlink(s)
+            IdleUnlink(hs, s)
         }
     }
+    Requeue(hs, s)
     return true
 }
 
-// IdleLink adds s to the head of the idle list and counts it (idle 0 to
+// IdleLink adds s to the head of hs's idle list and counts it (idle 0 to
 // 1); IdleUnlink removes it and uncounts it (1 to 0). The cache lock is
 // held. O(1) each.
-IdleLink(s: *SegHeader) {
-    hs := HS()
+IdleLink(hs: *HeapState, s: *SegHeader) {
     unsafe "the shared cache and segment s, under its lock" {
         (*s).idle = 1
         (*s).idle_prev = raw.Null[SegHeader]()
@@ -847,12 +964,11 @@ IdleLink(s: *SegHeader) {
             (*(*hs).idle_head).idle_prev = s
         }
         (*hs).idle_head = s
-        EmptyAdd(1)
+        EmptyAdd(hs, 1)
     }
 }
 
-IdleUnlink(s: *SegHeader) {
-    hs := HS()
+IdleUnlink(hs: *HeapState, s: *SegHeader) {
     unsafe "the shared cache and segment s, under its lock" {
         p := (*s).idle_prev
         n := (*s).idle_next
@@ -869,7 +985,7 @@ IdleUnlink(s: *SegHeader) {
         (*s).idle_prev = raw.Null[SegHeader]()
         (*s).idle_next = raw.Null[SegHeader]()
         (*s).idle = 0
-        EmptyAdd(-1)
+        EmptyAdd(hs, -1)
     }
 }
 
@@ -880,10 +996,9 @@ const AllFree: u64 = 0xFFFF_FFFF_FFFF_FFFE
 // TrimKeepSegs is how many empty segments keep their pages.
 const TrimKeepSegs: int = 8
 
-// EmptyAdd changes the count of committed empty segments by d; the cache
+// EmptyAdd changes hs's count of committed empty segments by d; the cache
 // lock is held.
-EmptyAdd(d: int) {
-    hs := HS()
+EmptyAdd(hs: *HeapState, d: int) {
     unsafe "the shared cache, under its lock" {
         (*hs).empty += d
         if d > 0 && (*hs).empty == TrimKeepSegs + 1 {
@@ -896,21 +1011,27 @@ EmptyAdd(d: int) {
     }
 }
 
-/// TrimHeap decommits the pages of up to TrimHeapBatch empty segments
-/// beyond the TrimKeepSegs empty ones that keep theirs, the
-/// ones empty longest first, and says whether it did any. Called by an idle
-/// carrier (std.task Idle), never on an allocation or a free. Each segment
-/// costs O(1) list steps and one system call over its pages above the
-/// header, under the cache lock (the pages are free, so no block is there
-/// and nobody reads them; a later TakePages commits each page again through
-/// its committed flag, so the Decommit cannot move outside the lock without
+/// TrimHeap releases up to TrimHeapBatch empty segments beyond the
+/// TrimKeepSegs empty ones that keep their pages, the ones empty longest
+/// first, and says whether it did any. Called by an idle carrier (std.task
+/// Idle), never on an allocation or a free. Each segment costs O(1) list
+/// steps and one system call, under the cache lock: an empty segment holds
+/// no block and none of its pages is on a list, so nothing reads it once it
+/// is off the segment list and its span queue. The heap's first segment,
+/// which holds the span queues, stays: its pages above the header are
+/// decommitted instead, and a later TakePages commits each again through
+/// its committed flag (so the Decommit cannot move outside the lock without
 /// a TakePages committing a page it then drops). The lock is let go between
 /// segments, so an allocation waits for one system call at most.
 export TrimHeap(): bool {
     if raw.IsNull(R()) {
         return false
     }
-    hs := HS()
+    return TrimOn(HS())
+}
+
+// TrimOn is TrimHeap over the cache hs.
+TrimOn(hs: *HeapState): bool {
     var did := false
     unsafe "the shared cache, under its lock" {
         // Edge: quick relaxed check reclaims unowned pages freed remotely before trimming.
@@ -931,10 +1052,23 @@ export TrimHeap(): bool {
                 Unlock(&(*hs).lock)
                 return did
             }
-            IdleUnlink(s)
-            sys.Decommit(PageAddr(s, 1), SegBytes - PageBytes)
-            for j in 1..64 {
-                (*s).pages[j].committed = 0
+            IdleUnlink(hs, s)
+            root := (*hs).segs
+            if raw.Same(s, root) {
+                sys.Decommit(PageAddr(s, 1), SegBytes - PageBytes)
+                for j in 1..64 {
+                    (*s).pages[j].committed = 0
+                }
+            } else {
+                // Not the first segment, so prev is not null.
+                p := (*s).prev
+                n := (*s).next
+                (*p).next = n
+                if !raw.IsNull(n) {
+                    (*n).prev = p
+                }
+                QueueUnlink(root, s)
+                sys.Release(raw.PtrCast[SegHeader, u8](s), SegBytes)
             }
             Unlock(&(*hs).lock)
             did = true
@@ -964,8 +1098,10 @@ export HeapEmptySegments(): int {
     }
 }
 
-// FreePages returns pages [i, i+k) of s to the segment (still committed).
-FreePages(s: *SegHeader, i: int, k: int) {
+// FreePages returns pages [i, i+k) of s to the segment (still committed),
+// moves s to the span queue of its free pages, and makes it idle when every
+// page is free.
+FreePages(hs: *HeapState, s: *SegHeader, i: int, k: int) {
     unsafe "pages of segment s, under the cache lock" {
         for j in i..i + k {
             (*s).pages[j].class = 0
@@ -980,9 +1116,10 @@ FreePages(s: *SegHeader, i: int, k: int) {
             (*s).free_pages = (*s).free_pages | (Trunc[u64](1) << Trunc[u64](j))
         }
         if (*s).free_pages == AllFree && (*s).idle == 0 {
-            IdleLink(s)
+            IdleLink(hs, s)
         }
     }
+    Requeue(hs, s)
 }
 
 // ListPush and ListRemove keep a class's list of pages with free blocks.
@@ -1027,7 +1164,7 @@ SmallAllocClaim(hs: *HeapState, ci: int, claim: u32): *u8 {
             pg = nxt
         }
         (s, i) := FindRun(hs, 1)
-        if raw.IsNull(s) || !TakePages(s, i, 1) {
+        if raw.IsNull(s) || !TakePages(hs, s, i, 1) {
             return raw.Null[u8]()
         }
         pg = raw.Of(&(*s).pages[i])
@@ -1052,7 +1189,7 @@ SmallAllocClaim(hs: *HeapState, ci: int, claim: u32): *u8 {
 LargeAlloc(hs: *HeapState, n: int): *u8 {
     k := (n + PageBytes - 1) / PageBytes
     (s, i) := FindRun(hs, k)
-    if raw.IsNull(s) || !TakePages(s, i, k) {
+    if raw.IsNull(s) || !TakePages(hs, s, i, k) {
         return raw.Null[u8]()
     }
     unsafe "the span's pages, under the cache lock" {
@@ -1089,7 +1226,7 @@ HugeAlloc(size: int, align: int): *u8 {
     total := (lead + size + PageBytes - 1) / PageBytes * PageBytes
     // The spare part is total * 15 below HugeSpareMax, which the compare
     // keeps from wrapping, else HugeSpareMax; total is under 2^63 - 2^34
-    // (lead is a power of two in int, size at most 2^46), so the sum does
+    // (lead is at most MaxAlign, size at most 2^46), so the sum does
     // not wrap either. Wrapping operators keep their checks out of every
     // program's heap.
     var extra := HugeSpareMax
@@ -1209,15 +1346,26 @@ HeaderOf(p: *u8, align: int): *SegHeader {
     }
 }
 
+// AlignOk reports whether align is a power of two from 1 to MaxAlign: one
+// unsigned compare refuses 0, a negative align and one past MaxAlign, and
+// the mask the rest that are not powers of two.
+AlignOk(align: int): bool {
+    return Trunc[uint](align -% 1) < Trunc[uint](MaxAlign) && (align & (align -% 1)) == 0
+}
+
 /// HeapAlloc returns a block of at least size bytes aligned to align (a power
-/// of two), or null when memory is exhausted; size <= 0 gives the dangling
-/// pointer align when align < 4 MiB.
+/// of two from 1 to MaxAlign, 1 GiB), or null when memory is exhausted or
+/// align is not such a power of two; size <= 0 gives the dangling pointer
+/// align when align < 4 MiB.
 /// O(1) for a small block (8 KiB or less) from the carrier's magazine or the
-/// shared cache; a large block (to 1 MiB) scans the segments' page maps for a
-/// run of free pages, O(segments x pages); a huge block (over 1 MiB, or aligned
-/// past 4 KiB) is its own reservation, a few system calls. A new segment is one
-/// 4 MiB reservation.
+/// shared cache; a large block (to 1 MiB) takes a run of free pages from the
+/// span queues, O(pages of the run); a huge block (over 1 MiB, or aligned
+/// past 4 KiB) is its own reservation, a few system calls. A new segment is
+/// one 4 MiB reservation.
 export HeapAlloc(var size: int, align: int): *u8 {
+    if !AlignOk(align) {
+        return raw.Null[u8]()
+    }
     if size <= 0 {
         if align < SegBytes {
             unsafe "a dangling, aligned, never dereferenced pointer" {
@@ -1269,11 +1417,14 @@ export HeapAlloc(var size: int, align: int): *u8 {
 /// capacity new passes grows in place when its reservation has room: the
 /// pages it needs are committed, and true; false, with nothing changed,
 /// when the reservation is too small or the OS refuses the commit. A
-/// dangling p cannot grow.
+/// dangling p cannot grow. A negative new is false for every p.
 /// O(1) for every kind: it compares with the block's metadata, and only a
 /// huge block's growth makes a system call, one commit; it moves and
 /// allocates nothing.
 export HeapResize(p: *u8, old: int, new: int, align: int): bool {
+    if new < 0 {
+        return false
+    }
     if !Real(p) {
         return new <= 0
     }
@@ -1343,7 +1494,7 @@ export HeapFree(p: *u8, size: int, align: int) {
         // out: reading it here needs no lock.
         if (*m).class == SpanHead {
             Lock(&(*hs).lock)
-            FreePages(h, i, int((*m).span))
+            FreePages(hs, h, i, int((*m).span))
             Unlock(&(*hs).lock)
             return
         }

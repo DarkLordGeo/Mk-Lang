@@ -111,7 +111,7 @@ Some C libraries must always be called from the thread that set them up.
 
 ## Calls from C
 
-C may call an `export extern` function off a task: from a foreign thread, or from a carrier thread outside a task. The function then runs as a new task of its runtime while the calling thread waits. So it may wait, sleep and do I/O, in an executable as in a library; `TaskIo` gives it the task's `Io`. Called on a carrier's system stack, inside a task's own `extern` call, it is a direct call, and a suspension in it is panic 16.
+C may call an `export extern` function off a task: from a foreign thread, or from a carrier thread outside a task. The function then runs as a new task of its runtime while the calling thread waits. So it may wait, sleep and do I/O, in an executable as in a library; `TaskIo` gives it the task's `Io`. Called on a carrier's system stack, inside a task's own `extern` call, it is a direct call, and a suspension in it is panic 16. Before the runtime starts there is no task to run it on: a `"static-crt"` archive's constructors and TLS callbacks must not call it ([linking libraries](../reference.md#linking-libraries)).
 
 A library ([packages](../packages.md#15-libraries)) has its own runtime, and only C ABI values cross its boundary.
 

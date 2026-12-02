@@ -10,7 +10,11 @@
 // trees", 2008) with the first-row heuristic, built abstractly first and
 // emitted second, so the size guard (leaves at most 4 x the pattern nodes)
 // can fall back to sequential testing before any MIR exists. Ranges, struct
-// patterns and nested ok or err patterns also take the sequential path.
+// patterns and nested ok or err patterns also take the sequential path. When
+// a scrutinee is matched through a reference, a failed guard's edge tests
+// the later arms again from the root, since the guard may have written the
+// referent: both paths test each arm against the value as it is when that
+// arm is tried.
 
 package lower
 
@@ -93,6 +97,23 @@ type mcomp struct {
 	leaves    int
 	limit     int
 	abort     bool
+	// live: a scrutinee is matched through a reference, so a guard can
+	// change what it refers to; a failed guard's edge then starts over at
+	// the root rows (rootRows over rootCols) of the arms after its own.
+	live     bool
+	rootRows []mrow
+	rootCols []int
+}
+
+// rootAfter are the root rows of the arms after arm, in source order.
+func (m *mcomp) rootAfter(arm int) []mrow {
+	var out []mrow
+	for _, r := range m.rootRows {
+		if r.arm > arm {
+			out = append(out, r)
+		}
+	}
+	return out
 }
 
 // headKind is how a column's pattern tests.
@@ -235,6 +256,11 @@ func (m *mcomp) build(rows []mrow, cols []int) *dnode {
 			if r.arm != rows[0].arm {
 				after = append(after, r)
 			}
+		}
+		if m.live {
+			// The guard may have written the referent: the later arms test
+			// it again from the root, as the sequential path does.
+			after, cols = m.rootAfter(rows[0].arm), m.rootCols
 		}
 		fail := m.build(after, cols)
 		if m.abort || fail == nil {
@@ -615,6 +641,9 @@ func (bl *builder) decisionTree(arms []*ast.Arm, places []mir.Place, modes []Bin
 		places:    append([]mir.Place(nil), places...),
 		have:      have,
 		limit:     factor * patternNodes(arms, patsFn),
+		live:      referentScrutinee(modes),
+		rootRows:  rows,
+		rootCols:  cols,
 	}
 	tree := m.build(rows, cols)
 	if m.abort || tree == nil {

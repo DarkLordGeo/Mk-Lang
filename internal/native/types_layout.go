@@ -103,6 +103,9 @@ type packEmit struct {
 	funcs   []*FuncSym
 	data    []*DataSym
 	nconst  int
+	// deadStub is the pack's trap stub for dead IoTable entries, once a
+	// const needs it (deadEntrySym).
+	deadStub *FuncSym
 }
 
 type siteKey struct {
@@ -544,19 +547,7 @@ func (pe *packEmit) constSym(id types.ConstID) string {
 
 	raw := make([]byte, max(len(cv.Bytes), 1))
 	copy(raw, pe.nonnullBytes(cv))
-	var rels []Reloc
-	for _, r := range cv.Relocs {
-		switch r.Kind {
-		case types.RelocData:
-			tgt := pe.constSym(r.Data)
-			rels = append(rels, Reloc{Off: r.Offset, Sym: tgt, Kind: RelocAbs64})
-		case types.RelocFn:
-			fi := pe.funcIndex(r.Fn.Item, r.Fn.Args)
-			tgt := pe.unit.Funcs[fi].Symbol
-			pe.markExtern(tgt)
-			rels = append(rels, Reloc{Off: r.Offset, Sym: tgt, Kind: RelocAbs64})
-		}
-	}
+	rels := pe.constRelocs(cv)
 	pe.data = append(pe.data, &DataSym{Name: sym, Bytes: raw, Relocs: rels, Align: max(cv.Align, 1), Hidden: true})
 	return sym
 }
@@ -672,18 +663,7 @@ func (pe *packEmit) defineVarGlobal(sym string, d *types.GlobalDecl) {
 	cv := pe.consts.Get(d.Value)
 	raw := make([]byte, sz)
 	copy(raw, pe.nonnullBytes(cv))
-	var rels []Reloc
-	for _, rl := range cv.Relocs {
-		switch rl.Kind {
-		case types.RelocData:
-			rels = append(rels, Reloc{Off: rl.Offset, Sym: pe.constSym(rl.Data), Kind: RelocAbs64})
-		case types.RelocFn:
-			fi := pe.funcIndex(rl.Fn.Item, rl.Fn.Args)
-			tgt := pe.unit.Funcs[fi].Symbol
-			pe.markExtern(tgt)
-			rels = append(rels, Reloc{Off: rl.Offset, Sym: tgt, Kind: RelocAbs64})
-		}
-	}
+	rels := pe.constRelocs(cv)
 	pe.data = append(pe.data, &DataSym{Name: sym, Bytes: raw, Relocs: rels, Align: r.align, Writable: true, Hidden: true})
 }
 

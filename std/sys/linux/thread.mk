@@ -3,12 +3,16 @@
 // signal stack to report a stack overflow.
 //
 // What: ThreadStart (ThreadMain), ThreadInit, ThreadYield, StackWords (none
-// on Linux), ThreadStackBounds and the stack table (StackTable, StackClaim,
-// StackFree).
+// on Linux), ThreadStackBounds, the stack table (StackTable, StackClaim,
+// StackFree) and the table of ended threads (DeadPut, DeadSweep).
 //
 // How: threads by clone on a mapped stack with a guard page, joined through
 // the cleared TID. Each thread records its bounds in a shared table of
-// 32-byte entries, since Linux has no NT_TIB. In system-libc mode
+// 32-byte entries, since Linux has no NT_TIB. A thread unmaps its own
+// alternate signal stack when its entry returns; a detached thread cannot
+// unmap the stack it runs on, so it lists itself in the dead table, and the
+// next ThreadStart or ending thread unmaps the stacks of the listed threads
+// the kernel has seen exit (their cleared TID). In system-libc mode
 // ThreadStart hands the same mapping to pthread_create instead (pthread.mk).
 
 import std.raw
@@ -22,9 +26,10 @@ const AltStackBytes: int = 65536
 // which the page rounding and the guard page would overflow.
 const MaxThreadStack: int = 1 << 40
 
-// ThreadRec sits at the top of a new thread's stack until the thread reads
-// it (40 bytes of the 64 ThreadStart keeps below the top). lo and hi are the
-// stack ThreadStart mapped, for ThreadStackBounds.
+// ThreadRec sits at the top of a new thread's stack for the thread's life
+// (48 bytes of the 64 ThreadStart keeps above the stack pointer). lo and hi
+// are the stack ThreadStart mapped, for ThreadStackBounds and the unmap;
+// ctid is 1 until the kernel clears it at the thread's exit.
 struct ThreadRec {
     entry: fn(*u8)
     arg: *u8
@@ -32,9 +37,10 @@ struct ThreadRec {
     ctid: u32
     lo: uint
     hi: uint
-    // alt: the address of the thread's alternate signal stack (ThreadMain
-    // records it), which ThreadJoin unmaps; 0 when there is none.
-    alt: uint
+    // detached: 1 for ThreadStart's threads, whose ThreadMain lists the
+    // thread in the dead table; 0 for ThreadStartJoin's, which ThreadJoin
+    // unmaps.
+    detached: uint
 }
 
 // The stack table (ThreadStackBounds; Linux has no TLS and no NT_TIB): one
@@ -56,16 +62,19 @@ const StackTableBytes: int = 16384
 /// page and clones onto it. value is the tid. stack is 1 to MaxThreadStack
 /// bytes; anything else is refused with EINVAL (Other) before anything is
 /// mapped, as on Windows. Used as given, the size would overflow stack +
-/// 4096 (a panic) near int's largest value, 0 would put the ThreadRec in
+/// a page (a panic) near int's largest value, 0 would put the ThreadRec in
 /// the guard page, and a size that is not a multiple of 16 would misalign
 /// the new thread's stack (StackArg).
-/// O(1) system calls; maps the thread's stack and its guard page, kept for
-/// the thread's life; the first call also maps the stack table
+/// O(1) system calls besides one sweep of the dead table (DeadSweep:
+/// unmaps the stacks of ended threads); maps the thread's stack and its
+/// guard page, unmapped after the thread has ended (by a later ThreadStart
+/// or an ending thread); the first call also maps the stack table
 /// (StackSlots entries), kept until exit.
 export ThreadStart(entry: fn(*u8), arg: *u8, stack: int): OsResult {
     if stack <= 0 || stack > MaxThreadStack {
         return Fail(22)
     }
+    DeadSweep()
     if LibcBuild() {
         // System-libc mode: glibc's pthread_create on a mapping
         // of its own (pthread.mk), so the thread has its own control block.
@@ -73,13 +82,14 @@ export ThreadStart(entry: fn(*u8), arg: *u8, stack: int): OsResult {
         // PthreadStart, and a libc-mode bin no clone path.
         return PthreadStart(entry, arg, stack, false)
     }
-    total := (stack + 4095) / 4096 * 4096 + 4096
-    base := Reserve(total, 4096)
+    ps := PageSize()
+    total := ThreadMapBytes(stack, ps)
+    base := Reserve(total, ps)
     if raw.IsNull(base) {
         return FailWith(MapError(12))
     }
     unsafe "the mapping is this thread's stack for its whole life" {
-        if !Commit(raw.Offset(base, 4096), total - 4096) {
+        if !Commit(raw.Offset(base, ps), total - ps) {
             Release(base, total)
             return FailWith(MapError(12))
         }
@@ -88,8 +98,8 @@ export ThreadStart(entry: fn(*u8), arg: *u8, stack: int): OsResult {
         _ = StackTable()
         top := raw.Offset(base, total - 64)
         rec := raw.PtrCast[u8, ThreadRec](top)
-        raw.Write(rec, ThreadRec(entry: entry, arg: arg, tid: 0, ctid: 0, lo: raw.Addr(base) + 4096,
-            hi: raw.Addr(base) + Trunc[uint](total), alt: 0))
+        raw.Write(rec, ThreadRec(entry: entry, arg: arg, tid: 0, ctid: 1, lo: raw.Addr(base) + Trunc[uint](ps),
+            hi: raw.Addr(base) + Trunc[uint](total), detached: 1))
         r := Clone(CloneThread, top, raw.Of(&(*rec).tid), raw.Of(&(*rec).ctid), 0, ThreadMain, top)
         if IsErr(r) {
             Release(base, total)
@@ -99,18 +109,109 @@ export ThreadStart(entry: fn(*u8), arg: *u8, stack: int): OsResult {
     }
 }
 
-// ThreadMain runs on the new thread's stack, below its ThreadRec.
+// ThreadMapBytes is the mapping ThreadStart and ThreadStartJoin make for a
+// stack of stack bytes on pages of page bytes: one guard page, then the
+// stack rounded up to whole pages. ThreadJoin unmaps it from the guard
+// page, one page below the recorded lo.
+ThreadMapBytes(stack: int, page: int): int {
+    return PageRoundTo(stack, page) + page
+}
+
+// ThreadMain runs on the new thread's stack, below its ThreadRec. When the
+// entry returns it unmaps its alternate stack, and a detached thread lists
+// its record in the dead table (after a sweep of its own), whose sweeps
+// unmap its stack once the kernel has cleared ctid. After DeadPut the
+// thread touches nothing but its stack and registers on its way out
+// (mk_clone's exit).
 ThreadMain(p: *u8) {
     unsafe "p is the ThreadRec ThreadStart wrote" {
         rec := raw.PtrCast[u8, ThreadRec](p)
-        // The alternate stack's address goes in the record, read by
-        // ThreadJoin once the kernel cleared ctid at this thread's exit.
-        (*rec).alt = AltStackInit()
+        alt := AltStackInit()
         e := StackClaim((*rec).lo, (*rec).hi)
         f := (*rec).entry
         f((*rec).arg)
         StackFree(e)
+        AltStackFree(alt)
+        if (*rec).detached != 0 {
+            DeadSweep()
+            DeadPut(raw.Addr(p))
+        }
     }
+}
+
+// DeadSlots is how many ended threads the dead table lists at once: an
+// ending thread sweeps before it lists itself, so the table holds only
+// threads still on their way out, at most one per thread ending at once.
+// A thread that finds the table full is not listed: its stack stays mapped.
+const DeadSlots: int = 512
+// DeadBusy marks a dead table word a sweep is examining (no record is at
+// address 1).
+const DeadBusy: u64 = 1
+
+// Dead is the dead table: each word 0 (free), DeadBusy, or the address of
+// an ended detached thread's record (its ThreadRec, or in system-libc mode
+// its join record); only reached atomically (DeadWord).
+var Dead: [512]u64 = [0; 512]
+
+// DeadWord is word i of Dead as an atomic.
+DeadWord(i: int): *raw.Atomic[u64] {
+    unsafe "word i of the table, an aligned u64 only reached atomically" {
+        return raw.PtrCast[u64, raw.Atomic[u64]](raw.Offset(raw.Of(&Dead[0]), i))
+    }
+}
+
+// DeadPut lists rec, an ending detached thread's record, in a free word of
+// the dead table; nothing when the table is full.
+DeadPut(rec: uint) {
+    unsafe "DeadWord's words" {
+        for i in 0..DeadSlots {
+            // Edge: seq_cst; the Cas from 0 hands the record to the sweeps.
+            if (*DeadWord(i)).Load() == 0 && (*DeadWord(i)).Cas(0, u64(rec)) {
+                return
+            }
+        }
+    }
+}
+
+// DeadSweep unmaps what every listed thread the kernel has seen exit left:
+// a sweep takes a word by a Cas to DeadBusy (so one sweep alone reads the
+// record and unmaps it), frees it when DeadReap gave the mapping back,
+// and puts the record back otherwise. O(DeadSlots) loads besides one
+// munmap per ended thread; allocates nothing.
+DeadSweep() {
+    unsafe "DeadWord's words; a taken word's record is this sweep's alone" {
+        for i in 0..DeadSlots {
+            w := DeadWord(i)
+            // Edge: seq_cst; the Cas to DeadBusy takes the record from
+            // DeadPut's Cas, and the Store gives the word back.
+            v := (*w).Load()
+            if v > DeadBusy && (*w).Cas(v, DeadBusy) {
+                (*w).Store(if DeadReap(Trunc[uint](v)) { 0 } else { v })
+            }
+        }
+    }
+}
+
+// DeadReap unmaps the mapping of the listed record v when its thread has
+// ended, and is whether it did: the clone path's ThreadRec once the kernel
+// has cleared ctid (the thread runs no more on the stack), unmapped from its
+// guard page; in system-libc mode PthreadReap.
+DeadReap(v: uint): bool {
+    if LibcBuild() {
+        return PthreadReap(v)
+    }
+    unsafe "v is a listed ThreadRec, at the top of a mapping only this sweep unmaps" {
+        rec := raw.FromAddr[ThreadRec](v)
+        // Edge: the kernel's clear of ctid at the thread's exit comes after
+        // the thread's last write, as in ThreadJoin.
+        if (*raw.PtrCast[u32, raw.Atomic[u32]](raw.Of(&(*rec).ctid))).Load() != 0 {
+            return false
+        }
+        lo := (*rec).lo - Trunc[uint](PageSize())
+        hi := (*rec).hi
+        Release(raw.FromAddr[u8](lo), Trunc[int](hi - lo))
+    }
+    return true
 }
 
 // StackTable is the stack table's first byte, mapped on first use; null
@@ -123,7 +224,7 @@ StackTable(): *u8 {
     // sees the page.
     var v := Stacks.page.Load()
     if v == 0 {
-        p := Reserve(StackTableBytes, 4096)
+        p := Reserve(StackTableBytes, PageSize())
         if raw.IsNull(p) {
             return p
         }
@@ -195,7 +296,8 @@ StackFree(e: int) {
 /// fault handler runs.
 /// false when the stack cannot be mapped or installed; it is then unmapped.
 /// O(1) system calls; maps the 64 KiB alternate signal stack, kept for the
-/// thread's life.
+/// thread's life (a thread ThreadStart made unmaps its own when its entry
+/// returns; ThreadMain).
 export ThreadInit(): bool {
     return AltStackInit() != 0
 }
@@ -203,7 +305,7 @@ export ThreadInit(): bool {
 // AltStackInit is ThreadInit, giving the alternate stack's address, or 0
 // when it could not be mapped or installed (then it is unmapped).
 AltStackInit(): uint {
-    p := Reserve(AltStackBytes, 4096)
+    p := Reserve(AltStackBytes, PageSize())
     if raw.IsNull(p) {
         return 0
     }
@@ -217,6 +319,27 @@ AltStackInit(): uint {
     }
     Release(p, AltStackBytes)
     return 0
+}
+
+// SsDisable is SS_DISABLE, sigaltstack's flag that removes the stack.
+const SsDisable: u64 = 2
+
+// AltStackFree removes the calling thread's alternate stack alt
+// (AltStackInit's address; nothing for 0) and unmaps it. A thread runs
+// this only off that stack (sigaltstack refuses while on it, and the
+// stack then stays mapped).
+AltStackFree(alt: uint) {
+    if alt == 0 {
+        return
+    }
+    var ss: [3]u64 = [0; 3]
+    ss[1] = SsDisable
+    unsafe "system call; ss is a stack_t" {
+        if IsErr(Syscall(Nrs().sigaltstack, raw.Addr(raw.Data(ss[..])), 0, 0, 0, 0, 0)) {
+            return
+        }
+        Release(raw.FromAddr[u8](alt), AltStackBytes)
+    }
 }
 
 /// ThreadYield gives the CPU to another ready thread, if there is one.

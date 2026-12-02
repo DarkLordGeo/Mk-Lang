@@ -2,10 +2,11 @@
 // tree; the build must choose the versions, fetch and verify their trees,
 // and record what it read, with the network touched as little as possible.
 //
-// What: the source half of the dependency walk: sources and bindPending
-// (the build path), vendoredSources and vendoredSource (an indexed
-// vendor/), replace handling (replaced, replacedReqs), readManifest,
-// fetchSource, loadSum, saveSum and the E0202 helpers.
+// What: the source half of the dependency walk: sources (the build path;
+// its rounds are deps_fixpoint.go's), vendoredSources, vendoredSource and
+// bindPending (an indexed vendor/), replace handling (replaced,
+// replacedReqs), readManifest, fetchSource and fieldOf, loadSum, saveSum and
+// the E0202 helpers.
 //
 // How: a Dep with a source is a requirement. The walk (deps_walk.go)
 // collects the requirements of the root and of every path and url package;
@@ -15,7 +16,10 @@
 // filter); then each chosen version's tree is fetched, checked against
 // pkg.sum and walked like any package, and every Dep with a source is bound,
 // in the manifest that wrote it, to the chosen version of its identity (a
-// source and its major). pkg.sum gains the lines it lacks: one per chosen
+// source and its major). A source Dep that walking a chosen tree meets
+// first (through its url, kit or path-replaced packages) joins the
+// requirements, and the choice runs again until it settles
+// (deps_fixpoint.go). pkg.sum gains the lines it lacks: one per chosen
 // version (`<source> v<version> <commit> tree-sha256:<hex>`) and one per
 // version whose manifest was read (`/pkg.mk`, `sha256:<hex of pkg.mk>`),
 // written atomically beside the root manifest. A tag that names another
@@ -45,6 +49,7 @@ import (
 	"slices"
 	"strings"
 
+	"mk/internal/diag"
 	"mk/internal/fetch"
 	"mk/internal/git"
 )
@@ -178,7 +183,9 @@ func sourceID(source string, v semver) (id, cid string) {
 }
 
 // sources runs the version walk from the requirements the walk met, then
-// fetches and walks each chosen version and binds every source Dep.
+// fetches and walks each chosen version the build needs and binds every
+// source Dep, in rounds until the source Deps that walk meets add nothing
+// to the choice (deps_fixpoint.go).
 func (dw *depWalk) sources(root *Manifest) {
 	if dw.vendor && !dw.vindex.empty() {
 		dw.vendoredSources(root)
@@ -187,48 +194,92 @@ func (dw *depWalk) sources(root *Manifest) {
 	if dw.loadSum(root) == nil {
 		return
 	}
-	list, _, err := selectVersionsWith(dw.reqs, dw.readManifest, dw.replacedReqs)
-	if len(dw.diags) > 0 {
-		return // a replacement's manifest failed to load
+	read := dw.memoReader()
+	base, before := slices.Clone(dw.reqs), slices.Clone(dw.order)
+	// at: every source Dep met, in the order met; first those the walk met
+	// before any chosen package, whose requirements are the package's own
+	// (own; the walk's other requirements are other members').
+	at := dw.pending
+	dw.pending = nil
+	var own, extra []requirement
+	met := map[string]bool{}
+	for _, pd := range at {
+		r := pendingReq(pd)
+		own = append(own, r)
+		met[reqKey(r)] = true
 	}
-	if err != nil {
-		man, field := dw.pending[0].man, dw.pending[0].d.Field
-		var me *mvsError
-		if errors.As(err, &me) {
-			// The Dep of the source the failure names, when one is known.
-			for _, pd := range dw.pending {
-				if strings.Contains(me.Msg, pd.d.Source+" ") {
-					man, field = pd.man, pd.d.Field
-					break
-				}
-			}
-		}
-		dw.diags = append(dw.diags, depFail(man, field, reasonOf(err), "%v", err))
-		return
-	}
-	dw.chosen = list
-	byID := map[string]*depPkg{}
-	ids := sortedIdentities(list)
-	for _, key := range ids {
-		sel := list[key]
-		p := dw.fetchSource(root, sel)
-		if p == nil {
+	src := map[string]*depPkg{}    // the fetched version of each identity
+	mans := map[string]*Manifest{} // each fetched tree's manifest, by prefix
+	for round := 1; ; round++ {
+		if round > maxVersionsVisited {
+			dw.diags = append(dw.diags, depFail(root, "deps", "fetch", "%v", roundFault(round-1)))
 			return
 		}
-		byID[key] = p
+		list := dw.chooseFrom(append(slices.Clone(base), extra...), read, at)
+		if list == nil {
+			return
+		}
+		need, err := dw.needed(list, append(slices.Clone(own), extra...), read)
+		if err != nil {
+			dw.walkFault(err, at)
+			return
+		}
+		// Fetch each needed version not fetched yet, in place of an older
+		// version of its identity, then walk it: its source Deps, and
+		// those its url, kit and path packages state, are met here.
+		var fresh []*depPkg
+		for _, id := range sortedIdentities(list) {
+			if !need[id] {
+				continue
+			}
+			if p := src[id]; p != nil {
+				if p.version == list[id].Version.String() {
+					continue
+				}
+				dw.unregister(p)
+			}
+			p := dw.fetchSource(root, list[id], at, mans)
+			if p == nil {
+				return
+			}
+			src[id], fresh = p, append(fresh, p)
+		}
+		for _, p := range fresh {
+			dw.walkChosen(p)
+		}
+		if len(dw.diags) > 0 {
+			return
+		}
+		found := dw.pending
+		dw.pending = nil
+		at = append(at, found...)
+		settled := true
+		for _, pd := range found {
+			r := pendingReq(pd)
+			if !met[reqKey(r)] {
+				met[reqKey(r)] = true
+				extra = append(extra, r)
+			}
+			if src[r.identity()] == nil || !need[r.identity()] {
+				settled = false // an identity this round did not fetch
+			}
+		}
+		if !settled {
+			continue
+		}
+		// Every Dep met has its package; the choice stands when the
+		// requirements the round met change no version.
+		all := dw.chooseFrom(append(slices.Clone(base), extra...), read, at)
+		if all == nil {
+			return
+		}
+		if sameChoice(list, all) {
+			dw.chosen = all
+			dw.settle(at, src, list, before)
+			dw.reorder(root)
+			return
+		}
 	}
-	// Bind every source Dep met so far, then walk each chosen package's
-	// own Deps (its url Deps; its source Deps were read by the version
-	// walk and bind to chosen versions too).
-	dw.bindPending(byID)
-	for _, key := range ids {
-		dw.walkChosen(byID[key])
-	}
-	dw.bindPending(byID)
-	if len(dw.diags) > 0 {
-		return
-	}
-	dw.reorder(root)
 }
 
 // bindPending binds every pending source Dep to the package of its
@@ -483,7 +534,12 @@ func (dw *depWalk) readManifest(source string, v semver) (*Manifest, error) {
 		// The version's whole tree is in the package cache or the seed
 		// (pkg.sum names it): its pkg.mk is that tree's, with no fetch.
 		if h, ok := fetch.ParseTreeHash(tl.Hash); ok {
-			dir, _ := dw.s.cachedTree(h)
+			dir, err := dw.s.cachedTree(h)
+			if err != nil {
+				// MK_CACHE_VERIFY=1 found the cached tree changed: E0202
+				// sum-mismatch, as fetchSource reports it.
+				return nil, &mvsError{reasonOf(err), fmt.Sprintf("%s %s: %v", source, v.Tag(), err)}
+			}
 			if dir == "" {
 				if sd := seedTree(h); sd != "" {
 					if got, err := dirTreeHash(sd); err == nil && got == h {
@@ -540,10 +596,13 @@ func (dw *depWalk) readManifest(source string, v semver) (*Manifest, error) {
 }
 
 // fetchSource fetches sel's tag, checks its tree against pkg.sum (adding
-// the line it lacks), and makes it a package of the build.
-func (dw *depWalk) fetchSource(root *Manifest, sel *selected) *depPkg {
+// the line it lacks), and makes it a package of the build. A fault is a
+// diagnostic at the first Dep in at on sel's source. mans holds the
+// manifest of each tree this walk read, by SourceMap prefix: a version whose
+// tree is an older version's is not read twice.
+func (dw *depWalk) fetchSource(root *Manifest, sel *selected, at []pendingDep, mans map[string]*Manifest) *depPkg {
 	fail := func(reason, format string, args ...any) *depPkg {
-		man, field := dw.fieldOf(root, sel.Source)
+		man, field := fieldOf(at, root, sel.Source)
 		dw.diags = append(dw.diags, depFail(man, field, reason, format, args...))
 		return nil
 	}
@@ -620,10 +679,14 @@ func (dw *depWalk) fetchSource(root *Manifest, sel *selected) *depPkg {
 			p.treeDir, p.osDir = dir, dir
 		}
 	}
-	m, ds := dw.ms.load(p.tree, "pkg.mk", p.name)
-	if len(ds) > 0 {
-		dw.diags = append(dw.diags, ds...)
-		return nil
+	m := mans[p.tree.prefix]
+	if m == nil {
+		var ds []*diag.Diagnostic
+		if m, ds = dw.ms.load(p.tree, "pkg.mk", p.name); len(ds) > 0 {
+			dw.diags = append(dw.diags, ds...)
+			return nil
+		}
+		mans[p.tree.prefix] = m
 	}
 	p.man = m
 	if q := dw.byCID[cid]; q != nil {
@@ -634,10 +697,10 @@ func (dw *depWalk) fetchSource(root *Manifest, sel *selected) *depPkg {
 	return p
 }
 
-// fieldOf is the manifest and field path of the first pending Dep on
-// source, for a diagnostic's place; the root's deps field otherwise.
-func (dw *depWalk) fieldOf(root *Manifest, source string) (*Manifest, string) {
-	for _, pd := range dw.pending {
+// fieldOf is the manifest and field path of the first Dep in at on source,
+// for a diagnostic's place; the root's deps field otherwise.
+func fieldOf(at []pendingDep, root *Manifest, source string) (*Manifest, string) {
+	for _, pd := range at {
 		if pd.d.Source == source && pd.man != nil {
 			return pd.man, pd.d.Field
 		}

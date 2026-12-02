@@ -6,8 +6,9 @@
 // How: the thread is cloned with its ThreadRec's ctid set to 1, which the
 // kernel clears to 0 and wakes on futex when the thread exits
 // (CLONE_CHILD_CLEARTID, in CloneThread); the join waits for 0, then unmaps
-// the thread's stack, guard page and alternate signal stack. System-libc
-// mode uses pthread_create and pthread_join on the same explicit mappings.
+// the thread's stack and guard page (the thread unmapped its alternate
+// signal stack itself, ThreadMain). System-libc mode uses pthread_create
+// and pthread_join on the same explicit mappings.
 
 import std.raw
 
@@ -26,21 +27,22 @@ export ThreadStartJoin(entry: fn(*u8), arg: *u8, stack: int): OsResult {
     if LibcBuild() {
         return PthreadStart(entry, arg, stack, true)
     }
-    total := (stack + 4095) / 4096 * 4096 + 4096
-    base := Reserve(total, 4096)
+    ps := PageSize()
+    total := ThreadMapBytes(stack, ps)
+    base := Reserve(total, ps)
     if raw.IsNull(base) {
         return FailWith(MapError(12))
     }
     unsafe "the mapping is this thread's stack until ThreadJoin unmaps it" {
-        if !Commit(raw.Offset(base, 4096), total - 4096) {
+        if !Commit(raw.Offset(base, ps), total - ps) {
             Release(base, total)
             return FailWith(MapError(12))
         }
         _ = StackTable()
         top := raw.Offset(base, total - 64)
         rec := raw.PtrCast[u8, ThreadRec](top)
-        raw.Write(rec, ThreadRec(entry: entry, arg: arg, tid: 0, ctid: 1, lo: raw.Addr(base) + 4096,
-            hi: raw.Addr(base) + Trunc[uint](total), alt: 0))
+        raw.Write(rec, ThreadRec(entry: entry, arg: arg, tid: 0, ctid: 1, lo: raw.Addr(base) + Trunc[uint](ps),
+            hi: raw.Addr(base) + Trunc[uint](total), detached: 0))
         r := Clone(CloneThread, top, raw.Of(&(*rec).tid), raw.Of(&(*rec).ctid), 0, ThreadMain, top)
         if IsErr(r) {
             Release(base, total)
@@ -51,8 +53,8 @@ export ThreadStartJoin(entry: fn(*u8), arg: *u8, stack: int): OsResult {
 }
 
 /// ThreadJoin waits until the thread h (ThreadStartJoin's value) has ended,
-/// then unmaps its stack and its 64 KiB alternate signal stack (ThreadInit's,
-/// recorded by ThreadMain). Blocks the calling OS thread: a task joins through
+/// then unmaps its stack and guard page (its 64 KiB alternate signal stack
+/// the thread unmapped itself). Blocks the calling OS thread: a task joins through
 /// the blocking pool (runtime.Joined.Join). O(1) system calls besides the
 /// wait. Allocates nothing.
 export ThreadJoin(h: i64) {
@@ -72,11 +74,7 @@ export ThreadJoin(h: i64) {
             }
             _ = Syscall(Nrs().futex, raw.Addr(w), FutexWait, uint(v), 0, 0, 0)
         }
-        alt := (*rec).alt
-        if alt != 0 {
-            Release(raw.FromAddr[u8](alt), AltStackBytes)
-        }
-        lo := (*rec).lo - 4096
+        lo := (*rec).lo - Trunc[uint](PageSize())
         hi := (*rec).hi
         Release(raw.FromAddr[u8](lo), Trunc[int](hi - lo))
     }

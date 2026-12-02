@@ -363,7 +363,7 @@ func targetOS(t types.Target) string {
 }
 
 // stdTargetMissing is nil when std's manifest selects its system modules
-// for t's OS (or selects nothing per target), else one E0202, reason
+// for t (or selects nothing per target), else one E0202, reason
 // no-std-target, naming the targets std is built for. Without it a target
 // std has no std.sys half for fails inside std, with an E0202 for every std
 // file that imports std.sys. A hosted target only: x86_64-freestanding forms
@@ -372,11 +372,10 @@ func stdTargetMissing(t types.Target, man *Manifest) *diag.Diagnostic {
 	if man == nil || len(man.Targets) == 0 || t.OS == types.OSFreestanding {
 		return nil
 	}
-	oses := map[string]bool{}
-	for _, sel := range man.Targets {
-		oses[sel.OS] = true
+	selected := func(x types.Target) bool {
+		return slices.ContainsFunc(man.Targets, func(sel TargetSel) bool { return sel.matches(x) })
 	}
-	if oses[targetOS(t)] {
+	if selected(t) {
 		return nil
 	}
 	// The targets mk build refuses (notBuilt) are named apart: following
@@ -384,7 +383,7 @@ func stdTargetMissing(t types.Target, man *Manifest) *diag.Diagnostic {
 	var built, checked []string
 	for _, x := range types.AllTargets() {
 		switch {
-		case !oses[targetOS(x)] && x.OS != types.OSFreestanding:
+		case !selected(x) && x.OS != types.OSFreestanding:
 		case notBuilt(x) != nil:
 			checked = append(checked, x.Name)
 		default:

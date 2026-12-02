@@ -537,8 +537,8 @@ func (bl *builder) logical(x *ast.BinaryExpr) mir.Rvalue {
 	return use(mir.Copy(bl.b.Place(r)))
 }
 
-// recordLit evaluates fields in written order and builds the record with
-// operands in canonical order.
+// recordLit evaluates fields in written order, &p and mut p fields last
+// (fieldOperands), and builds the record with operands in canonical order.
 func (bl *builder) recordLit(x *ast.RecordLit) mir.Rvalue {
 	t := bl.typeOf(x)
 	rt := bl.tab.Get(t)
@@ -550,7 +550,7 @@ func (bl *builder) recordLit(x *ast.RecordLit) mir.Rvalue {
 			vals[i] = f.Name
 		}
 	}
-	written := bl.operandsInOrder(vals)
+	written := bl.fieldOperands(vals)
 	ops := make([]mir.Operand, len(rt.Fields))
 	for i, f := range x.Fields {
 		for k, rf := range rt.Fields {

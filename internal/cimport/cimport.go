@@ -22,8 +22,9 @@
 //  2. `-fsyntax-only -Xclang -ast-dump=json` over the unit: the
 //     declarations, streamed;
 //  3. the same with `-ast-dump-filter=__mk_m_` over the probe file (the
-//     unit plus one line per object-like macro): the type of each macro;
-//     Clang's errors name the macros that are no constant;
+//     unit plus a probe line per object-like macro and per initialized
+//     variable, a variable a macro hides with the macro set aside around
+//     it): the type of each; Clang's errors name those that are no constant;
 //  4. `-S -emit-llvm -Xclang -fdump-record-layouts-complete` over the probe
 //     without those lines: each macro's value, and every record's layout.
 package cimport
@@ -251,12 +252,14 @@ func Translate(ctx context.Context, cl Clang, resourceDir string, r Request) (*R
 	head := strings.Count(tu, "\n")
 	var probe strings.Builder
 	probe.WriteString(tu)
+	line := head + 1
 	for k, m := range objs {
 		m.k = k
-		if !m.noProbe {
-			probe.WriteString(probeLine(m))
-		}
+		text, at := probeText(m)
+		m.line = line + at
+		probe.WriteString(text)
 		probe.WriteByte('\n')
+		line += strings.Count(text, "\n") + 1
 	}
 	probePath := filepath.Join(r.WorkDir, "probe.c")
 	if err := os.WriteFile(probePath, []byte(probe.String()), 0o644); err != nil {
@@ -283,7 +286,7 @@ func Translate(ctx context.Context, cl Clang, resourceDir string, r Request) (*R
 		}
 	}
 	for _, m := range objs {
-		m.ok = !bad[head+1+m.k] && probes[m.k] != nil
+		m.ok = !bad[m.line] && probes[m.k] != nil
 	}
 	mark("probe", start)
 
@@ -292,7 +295,7 @@ func Translate(ctx context.Context, cl Clang, resourceDir string, r Request) (*R
 	lines := strings.Split(probe.String(), "\n")
 	for _, m := range objs {
 		if !m.ok {
-			lines[head+m.k] = ""
+			lines[m.line-1] = ""
 		}
 	}
 	if err := os.WriteFile(probePath, []byte(strings.Join(lines, "\n")), 0o644); err != nil {

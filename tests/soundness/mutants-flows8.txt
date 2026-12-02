@@ -386,3 +386,205 @@ also-replace \t\t\t_ = id\n
 note E0608 for a read of an exact local stored as a value (an array element): the read is checked as an expression, and the walk at the end of the unit is the second net for it; without both the stored copy is called by its type, which declares no flow
 witness PFC-array-local.mk
 end
+
+# Inferred result rows: every field row covers every return exit.
+
+mutant M-A5-ret-whole-into-fields
+rule R9
+class R
+file internal/borrow/returnrows.go
+anchor \t\tif !c.inferSum.Returns[i].Whole {\n\t\t\tc.inferSum.Returns[i].Union(pair)\n
+replace \t\tif false && !c.inferSum.Returns[i].Whole {\n\t\t\tc.inferSum.Returns[i].Union(pair)\n
+note a whole return exit's origins reach the whole result row only, not the field rows an earlier split exit made; a caller reads a field's row in place of the whole one, so the field loses the loans the whole exit returns (`return *s`). RETW-whole-then-split.mk has its whole exit first, before any field row exists: M-A5-ret-seed-fields flips it
+witness RETW-split-then-whole.mk RETW-caller-block.mk RETW-field-access.mk RETW-match.mk RETW-record.mk RETW-optional.mk RETW-generic.mk RETW-method.mk RETW-error-union.mk
+end
+
+mutant M-A5-ret-seed-fields
+rule R9
+class R
+file internal/borrow/returnrows.go
+anchor \tif !c.fieldReturnRows() {\n
+replace \tif false && !c.fieldReturnRows() {\n
+note the field rows the first split exit makes do not start from what the whole exits before it return; a caller reads a field's row in place of the whole one and loses those loans. Only a whole exit before every split one needs the seed; the other RETW witnesses have their split exit first (M-A5-ret-whole-into-fields)
+witness RETW-whole-then-split.mk
+end
+
+# A shared whole borrow of a type writable by type makes a split local whole,
+# and a field store keeps it whole while that borrow may live.
+
+mutant M-A5-shared-store-reach
+rule R7
+class R
+file internal/borrow/sharedwhole.go
+anchor \treturn m, false\n
+replace \treturn nil, false\n
+note while a shared loan on the whole of a local with a Cell inline is held, a store into one field through a field loan lands in that field alone; a callee given the whole loan moves it into another field unseen
+witness SWB-cell-held.mk SWB-cell-method.mk SWB-cell-fnvalue.mk SWB-cell-fieldref-first.mk SWB-cell-record.mk SWB-cell-nested.mk SWB-cell-returned-self.mk SWB-cell-dead-then-live.mk SWB-cell-compatible-live.mk SWB-cell-many-loans.mk
+end
+
+mutant M-A5-shared-held
+rule R7
+class R
+file internal/borrow/sharedwhole.go
+anchor \t\t\tif c.sets.has(c.held(st, h), uint32(l)) {\n\t\t\t\treturn true\n
+replace \t\t\tif c.sets.has(c.held(st, h), uint32(l)) {\n\t\t\t\treturn false\n
+note a shared loan on the whole of a local that some root holds does not count as held: a store into one field lands in that field alone while the whole loan lives, and a callee given it moves the loan into another field unseen
+witness SWB-cell-held.mk SWB-cell-method.mk SWB-cell-fnvalue.mk SWB-cell-fieldref-first.mk SWB-cell-record.mk SWB-cell-nested.mk SWB-cell-returned-self.mk SWB-cell-dead-then-live.mk SWB-cell-compatible-live.mk SWB-cell-many-loans.mk
+end
+
+# Path origins B(i, path) read at the call site (fieldbehind.go), and reads through a reference that points into its loaned place (subplace.go).
+mutant M-FBP-field-place
+rule R11
+class R
+file internal/borrow/fieldbehind.go
+anchor \tif !c.wholePlaceLoan(l, base) {\n\t\treturn whole\n\t}\n\treturn c.sets.meet(whole, c.sets.add(fs[f], uint32(l)))\n
+replace \t_ = base\n\treturn fs[f]\n
+note a loan of one field of a split local is read as a loan of the whole root, and the field set is taken without meeting behindKeep's: the path indexes the root's own field vector, and Get(&o.inner) returns o.a's set
+witness fieldbehind-split-field.mk fieldbehind-split-generic.mk
+end
+
+mutant M-FBP-depth-index
+rule R11
+class R
+file internal/borrow/fieldbehind.go
+anchor \t\treturn c.tagFields(whole, path, last, true, ri.param)\n
+replace \t\treturn c.tagFields(whole, path[len(path)-1:], last, true, ri.param)\n
+note the last step of a by-value path re-tags the parameter alone: q.w.r becomes q's field 0 (q.a), and Mid's result leaves out the loan q.w holds
+witness fieldbehind-abstract-depth.mk
+end
+
+mutant M-FBP-depth-hop
+rule R11
+class R
+file internal/borrow/fieldbehind.go
+anchor \t\tout = c.sets.unite(out, c.loanBehindPath(st, loanID(l), whole, path, base))\n
+replace \t\tn := c.loanBehindPath(st, loanID(l), whole, path[:1], base)\n\t\tif len(path) > 1 && n != emptySet {\n\t\t\tif d := c.fieldBehindPath(st, n, path[1:], alloc, base); d != emptySet {\n\t\t\t\tn = d\n\t\t\t}\n\t\t}\n\t\tout = c.sets.unite(out, n)\n
+note a path's later steps step behind the loans the first field holds instead of staying in the inline sub-struct: h.w.r reads what y holds, not the loan on y
+witness fieldbehind-split-depth.mk
+end
+
+mutant M-FBP-split-last
+rule R11
+class R
+file internal/borrow/fieldbehind.go
+anchor \t\treturn c.splitBehindPath(st, l, whole, path[0], base)\n
+replace \t\treturn c.splitBehindPath(st, l, whole, path[len(path)-1], base)\n
+also-file internal/borrow/fieldbehind.go
+also-anchor \tif !c.wholePlaceLoan(l, base) {\n\t\treturn whole\n\t}\n\treturn c.sets.meet(whole, c.sets.add(fs[f], uint32(l)))\n
+also-replace \t_ = base\n\treturn fs[f]\n
+note a path's last step indexes the split root, and a loan of one of its fields is read as the root: h.w.Get() and PutW(mut s, &h.w) read h's field 0 (h.a), and Put(mut s, &h)'s B(2, [1, 0]) reads h's field 0 too, so no result or store holds the loan on y that h.w holds
+witness fieldbehind-variants.mk
+end
+
+mutant M-FBP-static-keep
+rule R11
+class R
+file internal/borrow/fieldbehind.go
+anchor \tif ri.allocator {\n
+replace \tif ri.kind == rkStatic {\n\t\treturn c.held(st, t)\n\t}\n\tif ri.allocator {\n
+note behind a global's loan only what the global holds is read, without its keep: a local stored through GetM(b) reaches GB's Mutex
+witness fieldbehind-global-keep.mk
+end
+
+mutant M-FBP-split-base
+rule R11
+class R
+file internal/borrow/subplace.go
+anchor \treturn pi.typ() == base\n
+replace \treturn true\n
+note a loan of the whole split local is read at the path's level although the reference points inside it (&ro.inner, a result held from Sub(&o) or o.SubM()): at the call site Get's B(1, [0]) names o.a, not o.inner.r, and in the body si.r reads o's field 0
+witness fieldbehind-subplace-local.mk fieldbehind-subplace-store.mk fieldbehind-subplace-read.mk
+end
+
+mutant M-FBP-param-base
+rule R11
+class R
+file internal/borrow/fieldbehind.go
+anchor \t\tif c.paramReferent(ri.param) != base {\n
+replace \t\tif false && c.paramReferent(ri.param) != base {\n
+note the loan of a reference parameter's referent is re-tagged with the path although the argument points into a sub-struct (&o.inner, self.inner): Mid's result becomes B(1, [0]), o.a, and leaves out what o.inner holds
+witness fieldbehind-subplace-param.mk fieldbehind-subplace-abstract.mk
+end
+
+mutant M-FBP-tag-base
+rule R11
+class R
+file internal/borrow/subplace.go
+anchor \t\tif pr := c.paramReferent(lo.param); pr != types.NoType && pr != base {\n
+replace \t\tif pr := c.paramReferent(lo.param); false && pr != types.NoType && pr != base {\n
+note a body read through a reference into its parameter's sub-struct (&q.inner, Sub(q), self.inner, a reference kept in a local struct) tags q's inner loan with the path read from Inner, so ri.r becomes q's field 0 (q.a) and the result leaves out what q.inner holds
+witness fieldbehind-subplace-body.mk
+end
+
+mutant M-FBP-whole-exact
+rule R11
+class P
+file internal/borrow/subplace.go
+anchor \treturn pi.typ() == base\n
+replace \treturn false\n
+note a precision row: a reference to the whole split local (&o, a result held from Self(&o) or o.SelfM()) is read whole too, so ro.a holds what o.inner holds and y may not end first; at the call site A(&o) and A(ro) hold what o.inner holds too
+witness fieldbehind-subplace-body-ok.mk fieldbehind-subplace-ok.mk
+end
+
+mutant M-FBP-tag-exact
+rule R11
+class P
+file internal/borrow/subplace.go
+anchor \t\tif pr := c.paramReferent(lo.param); pr != types.NoType && pr != base {\n
+replace \t\tif pr := c.paramReferent(lo.param); pr != types.NoType {\n
+note a precision row: a body read through a reference to its parameter's whole referent (a forwarded q, Self(q), self.SelfM(), a reference kept in a local struct) leaves q's inner loan untagged, so the result is B(1, *) and holds what o.inner holds
+witness fieldbehind-subplace-body-ok.mk
+end
+
+mutant M-FBP-alloc-keep
+rule R11
+class R
+file internal/borrow/fieldbehind.go
+anchor \t\treturn whole\n\t}\n\tif ri.nfields > 0 {\n
+replace \t\treturn c.held(st, t)\n\t}\n\tif ri.nfields > 0 {\n
+note behind an argument's loan of an arena only what the arena holds by its making is read, without the loan itself: ReadR(&*p) of a value in ar's memory returns h.w.r, which points into the arena, and holds no loan of ar, so ar.Free() is accepted under it
+witness fieldbehind-arena-keep.mk
+end
+
+mutant M-FBP-alloc-depth
+rule R11
+class R
+file internal/borrow/fieldbehind.go
+anchor \t\tout = c.sets.unite(out, c.loanBehindPath(st, loanID(l), whole, path, base))\n
+replace \t\tn := c.loanBehindPath(st, loanID(l), whole, path[:1], base)\n\t\tif len(path) > 1 && n != emptySet {\n\t\t\tif d := c.fieldBehindPath(st, n, path[1:], alloc, base); d != emptySet {\n\t\t\t\tn = d\n\t\t\t}\n\t\t}\n\t\tout = c.sets.unite(out, n)\n
+also-file internal/borrow/fieldbehind.go
+also-anchor \t\treturn whole\n\t}\n\tif ri.nfields > 0 {\n
+also-replace \t\treturn c.held(st, t)\n\t}\n\tif ri.nfields > 0 {\n
+note a path's later steps step behind the loans of the first field, and behind an arena's loan only what the arena holds by its making is read: h.w.r steps behind h.w's loan of ar and reads sys.heap's loan, so ar.Free() is accepted while r points into the arena
+witness fieldbehind-arena-depth.mk
+end
+
+mutant M-FBP-param-exact
+rule R11
+class P
+file internal/borrow/fieldbehind.go
+anchor \t\tif c.paramReferent(ri.param) != base {\n
+replace \t\tif base != types.NoType {\n
+note a precision row: the loan of a reference parameter's referent is never re-tagged with the path, even when the argument points at the whole referent (a forwarded o, self.A()), so Fwd's result is B(1, *) and holds what o.inner holds
+witness fieldbehind-subplace-ok.mk
+end
+
+mutant M-FBP-narrow-off
+rule R11
+class P
+file internal/borrow/fieldbehind.go
+anchor \tif narrowed := c.fieldBehindPath(st, src, path, alloc, base); narrowed != emptySet {\n
+replace \tif narrowed := c.fieldBehindPath(st, src, path, alloc, base); false && narrowed != emptySet {\n
+note a precision row: B(i, path) is read as behindKeep's whole set, never at the path's level, so Mid(&h)'s result and Put(mut s, &h)'s store hold what h.a holds too, the loan on y, and y may not end first
+witness fieldbehind-abstract-depth-ok.mk fieldbehind-variants-ok.mk
+end
+
+mutant M-FBP-field-wide
+rule R11
+class P
+file internal/borrow/fieldbehind.go
+anchor \tif !c.wholePlaceLoan(l, base) {\n\t\treturn whole\n\t}\n\treturn c.sets.meet(whole, c.sets.add(fs[f], uint32(l)))\n
+replace \t_ = base\n\treturn c.sets.unite(whole, fs[f])\n
+note a precision row: every loan of a split local, of the whole or of one field, also reads the root's field path[0], so Get(&o.inner) and PutW(mut s, &h.w) hold what o.a or h.a holds, the loan on y, and y may not end first
+witness fieldbehind-split-field-ok.mk fieldbehind-variants-ok.mk
+end

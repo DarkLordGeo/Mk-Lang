@@ -206,10 +206,9 @@ CarrierWant(env: int): int {
 /// is made inside a measured window is timing, not a leak. The pool's
 /// threads stay counted, so a pool thread per waiting call still shows. A
 /// carrier is counted just before its thread starts, so a start in flight
-/// reads one high. A runtime.Dedicated carrier's thread handle (Windows),
-/// also kept until exit, is not counted: the program makes it by its own
-/// call, so a leak test that calls Dedicated inside its window counts it
-/// (a Thread's handle is closed by its Join). For leak tests.
+/// reads one high. A runtime.Dedicated carrier's thread holds one handle
+/// (its own, Windows) while it runs, not counted (a Thread's handle is
+/// closed by its Join). For leak tests.
 /// O(1); allocates nothing.
 export KeptHandles(): int {
     var n := sys.TimerHandles()

@@ -1,0 +1,7 @@
+# Guards that write the value a match reads through a reference (a mut local, &v, a mut parameter):
+# the later arms test the value as the guard left it, so a literal arm (switched on) and the equal
+# range arm (compared in order) pick the same arm; a payload is never read from a variant the guard
+# replaced. By value, the match tests its copy. Each run value is printed beside the evaluator's.
+# Both profiles, both targets.
+case ok
+stdout matchguardref.out

@@ -7,7 +7,9 @@
 // into one Copy per field), the scratch tables window, scratch, scratchAt
 // and reset, local, and fieldsNodeCap (the unroll cap, E0708).
 //
-// How: a concrete loop is checked once per field into scratch tables for
+// How: a concrete loop over a C import's struct with a function pointer
+// field reads that field outside unsafe (E1101, cFnFields). A concrete
+// loop is checked once per field into scratch tables for
 // its nesting depth, and only the loop's own node range is copied out, so a
 // copy costs the loop's size, not the unit's. Diagnostics of different
 // copies at one node and code are reported once, with fact field.
@@ -71,6 +73,7 @@ func (u *unit) fieldsLoop(s *ast.ForStmt, h *ast.InHead, src *ast.FieldsSource) 
 			u.err(diag.E0301, inner.Span(), "a fields loop is over a struct or a record, found `"+u.str(xt)+"`").Text("reason", "fields-of").Text("found", u.str(xt))
 			return
 		}
+		u.cFnFields(inner.Span(), xt, ftypes) // E1101
 		u.fieldsConcrete(s, h, names, ftypes, muts)
 	default:
 		u.err(diag.E0301, inner.Span(), "a fields loop is over a struct or a record, found `"+u.str(xt)+"`").Text("reason", "fields-of").Text("found", u.str(xt))

@@ -2,7 +2,8 @@
 // build's roots and a codegen.Unit made from mono's output; the driver is
 // where both packages meet, since codegen does not import mono.
 //
-// What: runtimeRoots and buildRoots (what mono starts from), noBody (the
+// What: runtimeRoots, buildRoots and valueRoots (what mono starts from),
+// emitsUnread (the consts and vars emitted unread), noBody (the
 // E0001 of a reachable function with no body), unitOf and globalsOf (the
 // codegen.Unit), definesVar, forGlobals and cgEnv (the codegen.Env).
 //
@@ -52,7 +53,8 @@ var runtimeRoots = []types.Key{
 // buildRoots are the roots of one bin's collection: its Main (or Main's
 // report wrapper, mainEntry), every export extern of the package's own
 // modules (with allFuncs, every non-generic function of them: a corpus unit
-// with no Main), and the runtime entries std declares for the target
+// with no Main), a RootValue for each const and var of them emitted though
+// no body reads it (valueRoots), and the runtime entries std declares for the target
 // (rootsFor; gro marks a general-regs-only bin). Sorted by kind then key, so
 // the list depends on the source tree only.
 func (w *world) buildRoots(mainMod string, pkg []*modNode, allFuncs, gro bool) []mono.Root {
@@ -87,6 +89,7 @@ func (w *world) buildRootsWith(mainMod string, pkg []*modNode, allFuncs, gro, no
 	for _, id := range exports {
 		roots = append(roots, mono.Root{Kind: mono.RootExport, Item: id})
 	}
+	roots = append(roots, w.valueRoots(pkg)...)
 	for _, k := range rootsForRuntime(w.cfg.Target, gro, noRuntime) {
 		if id, ok := w.items.ByKey(k); ok {
 			roots = append(roots, mono.Root{Kind: mono.RootRuntime, Item: id})
@@ -98,6 +101,43 @@ func (w *world) buildRootsWith(mainMod string, pkg []*modNode, allFuncs, gro, no
 		}
 	}
 	return roots
+}
+
+// valueRoots are the RootValue roots of the package's own modules: every
+// const and var globalsOf lists whether or not a body reads it
+// (emitsUnread), sorted by key, so mono collects each function its value
+// names.
+func (w *world) valueRoots(pkg []*modNode) []mono.Root {
+	var ids []types.ItemID
+	for _, m := range pkg {
+		if m.mod == nil {
+			continue
+		}
+		for _, id := range m.mod.Items {
+			if w.emitsUnread(id) {
+				ids = append(ids, id)
+			}
+		}
+	}
+	slices.SortFunc(ids, func(a, b types.ItemID) int { return cmpKey(w.items.Get(a).Key, w.items.Get(b).Key) })
+	roots := make([]mono.Root, len(ids))
+	for i, id := range ids {
+		roots[i] = mono.Root{Kind: mono.RootValue, Item: id}
+	}
+	return roots
+}
+
+// emitsUnread reports a const or var of a package module that the build
+// emits whether or not a body reads it: one with a section clause, or an
+// export extern var the build defines (definesVar).
+func (w *world) emitsUnread(id types.ItemID) bool {
+	switch d := w.items.Get(id).Decl.(type) {
+	case *types.ConstDecl:
+		return d.Section != ""
+	case *types.GlobalDecl:
+		return d.Section != "" || w.definesVar(id)
+	}
+	return false
 }
 
 func cmpKey(a, b types.Key) int {
@@ -250,14 +290,7 @@ func (w *world) globalsOf(in *mono.Instances, packs []mono.Pack, pkg []*modNode)
 				continue
 			}
 			for _, id := range m.mod.Items {
-				section := ""
-				switch d := w.items.Get(id).Decl.(type) {
-				case *types.ConstDecl:
-					section = d.Section
-				case *types.GlobalDecl:
-					section = d.Section
-				}
-				if _, ok := refBy[id]; (section != "" || w.definesVar(id)) && !ok {
+				if _, ok := refBy[id]; !ok && w.emitsUnread(id) {
 					refBy[id] = 0
 					ids = append(ids, id)
 				}

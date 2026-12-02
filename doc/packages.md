@@ -147,8 +147,28 @@ const Package = pkg.Package(
 - A `source` is `host/path`. The host holds a dot. It has no scheme, no query and no trailing `.git`.
 - `hash` is allowed only with `url`. Leave it out, and mk records the archive's tree hash in `pkg.sum` ([section 7](#7-pkgsum-and-hashes)). A `hash: "sha256:<64 hex digits>"`, the SHA-256 of the archive, is accepted, and `mk fix` replaces it with a `pkg.sum` line.
 - A fetched (`source` or `url`) package names no `path` dependency, and no `collection` dependency: a collection is a directory of the consumer's machine.
+- `os` and `arch`, when set, are the parts of a target's name, as in a `pkg.Select` ([per-target modules](reference.md#per-target-modules)): `os` is `windows`, `linux`, `macos`, `freestanding` or `nutshell`, and `arch` is `x86_64` or `aarch64`. Both must name at least one target together. A `replace` entry sets neither.
 
 Each violation is E0202 `invalid`, reported at the field.
+
+### Dependencies for some targets
+
+A `Dep` with an `os` or an `arch` is part of the build only for the targets it covers; left out, each covers every target.
+
+```mk
+// verdict: parse
+const Package = pkg.Package(
+    name: "player",
+    deps: [
+        pkg.Dep(name: "wasapi", path: "../wasapi", os: "windows"),
+        pkg.Dep(name: "neon", path: "../neon", arch: "aarch64"),
+    ],
+)
+```
+
+- On a target the `Dep` does not cover, its name is not importable (E0202), and its package takes no part in the build: its modules are not checked, and its C code and libraries are not built or linked, unless another `Dep` that covers the target reaches it.
+- The resolution does not depend on the target: every `Dep` is resolved, recorded in `pkg.sum` and copied by `mk vendor`, so one lock file and one `vendor/` serve every target.
+- A name bound by several `Dep`s (in `deps` and `test_deps`) is importable on a target any of them covers.
 
 ### Kits and named collections
 

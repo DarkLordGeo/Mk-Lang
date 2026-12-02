@@ -7,10 +7,12 @@
 // digest and stdClosure.
 //
 // How: the digest of the compiler (its Go sources when mk is built from
-// the tree, compilerID; else -mk's build ID), of a dogfood's files and of the std
+// the tree, compilerID; else -mk's build ID), of the known-mismatch list's
+// entries for the dogfood (so adding, removing or editing one runs it
+// again), of a dogfood's files and of the std
 // modules it reaches (its imports, renamed or not, closed over std's own
 // imports, plus the runtime modules every program links) is kept for each
-// (dogfood, target, profile) that last passed in a run of the whole folder
+// (dogfood, target, mode) that last passed in a run of the whole folder
 // (the gate's; an -only run records nothing), one file per dogfood
 // under <work>/dogfood-state/, as tools/gate keeps fuzz-state.json; run
 // -changed selects the dogfoods with a run whose digest differs. mk is in
@@ -43,7 +45,7 @@ type State struct {
 	Bench   map[string]*BenchBase `json:"bench,omitempty"` // stateKey -> baseline
 }
 
-// BenchBase is the bench baseline of one (dogfood, target, profile): the
+// BenchBase is the bench baseline of one (dogfood, target, mode): the
 // best time seen since the bench case's files (Files, their digest) last
 // changed, with the mk that took it and whether the machine lock was held.
 type BenchBase struct {
@@ -67,7 +69,8 @@ func benchFiles(d *Dogfood) string {
 	return hex.EncodeToString(sum.Sum(nil))
 }
 
-func stateKey(name, target, profile string) string { return name + " " + target + " " + profile }
+// stateKey names one (dogfood, target, mode) in the state files.
+func stateKey(name, target, mode string) string { return name + " " + target + " " + mode }
 
 // statePath is one dogfood's state file, so harnesses that run different
 // dogfoods at once never write the same file.
@@ -125,7 +128,7 @@ func (h *harness) writeState() error {
 	return nil
 }
 
-// selectChanged keeps the dogfoods with a selected (target, profile) run
+// selectChanged keeps the dogfoods with a selected (target, mode) run
 // whose digest differs from the state file's, and records why.
 func (h *harness) selectChanged(dogs []*Dogfood) []*Dogfood {
 	var out []*Dogfood
@@ -137,9 +140,9 @@ func (h *harness) selectChanged(dogs []*Dogfood) []*Dogfood {
 			if !contains(h.targets, t) {
 				continue
 			}
-			for _, p := range h.profiles {
-				if st.Passed[stateKey(d.Name, t, p)] != dg {
-					stale = append(stale, t+" "+p)
+			for _, m := range h.modesFor(t) {
+				if st.Passed[stateKey(d.Name, t, m.Name)] != dg {
+					stale = append(stale, t+" "+m.Name)
 				}
 			}
 		}
@@ -153,9 +156,10 @@ func (h *harness) selectChanged(dogs []*Dogfood) []*Dogfood {
 	return out
 }
 
-// digest is the SHA-256 of the compiler's identity (h.mkID), then of d's files and of the
-// files of every std module it reaches, each as "path\x00sha256\n" in path
-// order.
+// digest is the SHA-256 of the compiler's identity (h.mkID), then of the
+// known-mismatch list's entries for d (linesFor), then of d's files and of
+// the files of every std module it reaches, each as "path\x00sha256\n" in
+// path order.
 func (h *harness) digest(d *Dogfood) string {
 	h.mu.Lock()
 	if v, ok := h.digests[d.Name]; ok {
@@ -193,6 +197,9 @@ func (h *harness) digest(d *Dogfood) string {
 	sort.Strings(files)
 	sum := sha256.New()
 	fmt.Fprintf(sum, "mk\x00%s\n", h.mkID)
+	for _, l := range h.known.linesFor(d.Name) {
+		fmt.Fprintf(sum, "known\x00%s\n", l)
+	}
 	for _, f := range files {
 		b, err := os.ReadFile(f)
 		s := "unreadable"

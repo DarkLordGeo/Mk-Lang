@@ -50,14 +50,15 @@ export Reserve(size: int, align: int): *u8 {
     if size <= 0 || align <= 0 || (align & (align - 1)) != 0 {
         return raw.Null[u8]()
     }
+    ps := PageSize()
     var al := align
-    if al < 4096 {
-        al = 4096
+    if al < ps {
+        al = ps
     }
     if size > MaxReserve - al {
         return raw.Null[u8]()
     }
-    sz := (size + 4095) / 4096 * 4096
+    sz := PageRoundTo(size, ps)
     p := Map(raw.Null[u8](), sz + al, ProtNone, MapPrivate | MapAnonymous | MapNoReserve)
     if raw.IsNull(p) {
         return p
@@ -165,11 +166,11 @@ export Release(p: *u8, size: int) {
     Unmap(p, size)
 }
 
-/// GuardPage makes one page inaccessible.
+/// GuardPage makes the page at p (PageSize bytes) inaccessible.
 /// O(1): one system call; allocates nothing.
 export GuardPage(p: *u8): bool {
     unsafe "system call; p is a page of a reservation the caller owns, holding nothing live" {
-        return !IsErr(Syscall(Nrs().mprotect, raw.Addr(p), 4096, ProtNone, 0, 0, 0))
+        return !IsErr(Syscall(Nrs().mprotect, raw.Addr(p), Trunc[uint](PageSize()), ProtNone, 0, 0, 0))
     }
 }
 
@@ -198,7 +199,7 @@ const MadvGuardInstall: uint = 102
 export GuardStack(p: *u8): bool {
     unsafe "system call; p is the unused lowest page of a stack slot the caller owns" {
         for {
-            r := Syscall(Nrs().madvise, raw.Addr(p), 4096, MadvGuardInstall, 0, 0, 0)
+            r := Syscall(Nrs().madvise, raw.Addr(p), Trunc[uint](PageSize()), MadvGuardInstall, 0, 0, 0)
             if r != -4 {
                 return !IsErr(r)
             }

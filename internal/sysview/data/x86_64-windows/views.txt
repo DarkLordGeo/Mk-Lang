@@ -3,9 +3,9 @@
 view windows
   headers   windows.h windowsx.h
   defines   INITGUID
-  inputs    clang=21.1.8 importer=mk.cimport.v4 toolset-headers=1c6e66bf190885ce windows-sdk=10.0.28000.0
+  inputs    clang=21.1.8 importer=mk.cimport.v9 toolset-headers=1c6e66bf190885ce windows-sdk=10.0.28000.0
   counts    ambiguous=0 bound=45811 declarations=47298 dropped=102 items=46731 linked=4984
-  identity  c99a5dbf0699e4a114a606c13839e6d4d2097ebac0e70de75e99dfba15f04e51
+  identity  0809d675fb43e62615b5d122c7c2c14d34894d6f98df8cf8bf0257b288fe6b1e
   dropped   memcpy_s (errno_t memcpy_s(void *, rsize_t, void *, rsize_t)): a static inline function, defined only by a shim compiled from the headers
   dropped   memmove_s (errno_t memmove_s(void *, rsize_t, void *, rsize_t)): a static inline function, defined only by a shim compiled from the headers
   dropped   wcsnlen_s (size_t wcsnlen_s(wchar_t *, size_t)): a static inline function, defined only by a shim compiled from the headers
@@ -113,30 +113,30 @@ view dxgi
   headers   dxgi1_6.h dxgidebug.h
   defines   INITGUID
   requires  windows
-  inputs    clang=21.1.8 importer=mk.cimport.v4 toolset-headers=1c6e66bf190885ce windows-sdk=10.0.28000.0
+  inputs    clang=21.1.8 importer=mk.cimport.v9 toolset-headers=1c6e66bf190885ce windows-sdk=10.0.28000.0
   counts    ambiguous=0 bound=996 declarations=997 dropped=0 items=1925 linked=18
-  identity  0c9ac97926e6d7a483313fbff38160b5e321aae72c968461e3a92782a55ffdf1
+  identity  51f9703b0237c39767757ab2efc0946b41a798e83df5f909d1eb2ae8c2d8de9d
 
 view d3d12
   headers   d3d12.h d3d12sdklayers.h
   defines   INITGUID
   requires  windows dxgi
-  inputs    clang=21.1.8 importer=mk.cimport.v4 toolset-headers=1c6e66bf190885ce windows-sdk=10.0.28000.0
+  inputs    clang=21.1.8 importer=mk.cimport.v9 toolset-headers=1c6e66bf190885ce windows-sdk=10.0.28000.0
   counts    ambiguous=0 bound=4239 declarations=4240 dropped=0 items=4104 linked=8
-  identity  ce6f8ae81287f6c7e75214c7d244007fa1683bc1140242264322bf50ab76feff
+  identity  9a74d42cc2ab07e0b1c47922eb34ae65e0d12da4ef4cd391ed241cbc9965b069
 
 view d3dcompiler
   headers   d3dcompiler.h
   defines   INITGUID
   requires  windows d3d12
-  inputs    clang=21.1.8 importer=mk.cimport.v4 toolset-headers=1c6e66bf190885ce windows-sdk=10.0.28000.0
+  inputs    clang=21.1.8 importer=mk.cimport.v9 toolset-headers=1c6e66bf190885ce windows-sdk=10.0.28000.0
   counts    ambiguous=0 bound=264 declarations=264 dropped=0 items=360 linked=25
-  identity  9d507a97792e6218aaa9fef66cff6f57f8d75cd39bb10c54e8d2e9e08cd839b7
+  identity  7e06ef274750cddf7fc254387803e7359742f0b31626c410444f7f1eeaa3d511
 
 view vulkan
   headers   vulkan/vulkan.h
   defines   VK_USE_PLATFORM_WIN32_KHR
   requires  windows
-  inputs    clang=21.1.8 importer=mk.cimport.v4 toolset-headers=1c6e66bf190885ce vulkan-headers=unversioned
+  inputs    clang=21.1.8 importer=mk.cimport.v9 toolset-headers=1c6e66bf190885ce vulkan-headers=unversioned
   counts    ambiguous=0 bound=10969 declarations=10971 dropped=0 items=6541 linked=0
-  identity  72786d1970c3bbe6d5ea8fb0ae8413e0edc75f710a9e4ab8be410f973c0cd95d
+  identity  34c1debdc851735534a3f8d368321ffcd537dae98871771d2c1924694f317d5e

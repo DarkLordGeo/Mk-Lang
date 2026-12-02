@@ -115,8 +115,8 @@ struct TaskState {
     // clock of the last interrupt round. Each pool thread has a slot (bit
     // i % 64 of pslots[i / 64] taken, under plock; PoolSlots of them);
     // pthr[i] is its thread identity (the
-    // HANDLE or tid ThreadStart returned), stored under plock by its starter
-    // after the start, 0 until then.
+    // id (Windows) or tid (Linux) ThreadStart returned), stored under plock
+    // by its starter after the start, 0 until then.
     pcancel: *PoolJob
     pcancel_n: raw.Atomic[u32]
     pint_at: raw.Atomic[u64]

@@ -523,8 +523,10 @@ func (b *build) anchorIdents(m *modNode, a iface.Anchor) []string {
 
 // filled returns rs with every zero hash of a positive read filled from
 // world, every impl read's hash set to its impl set (implreads.go; the
-// negative ReadNoImpl too), and the target reads dropped (the target is in
-// every prefix); false names the first read the session cannot answer.
+// negative ReadNoImpl too), every ReadNoItem's hash set to its folded-name
+// neighbourhood (noitemreads.go), and the target reads dropped (the target
+// is in every prefix); false names the first read the session cannot
+// answer.
 func filled(world iface.World, rs []types.Read) ([]types.Read, types.Read, bool) {
 	var out types.ReadSet
 	for _, r := range rs {
@@ -543,7 +545,15 @@ func filled(world iface.World, rs []types.Read) ([]types.Read, types.Read, bool)
 			r.Hash = h
 			out.Add(r)
 			continue
-		case r.Kind.IsNegative() || !r.Hash.IsZero() || r.Kind == types.ReadFile || r.Kind == types.ReadData:
+		case r.Kind == types.ReadNoItem:
+			h, ok := fillNoItem(world, r)
+			if !ok {
+				return nil, r, false
+			}
+			r.Hash = h
+			out.Add(r)
+			continue
+		case !r.Hash.IsZero() || r.Kind == types.ReadFile || r.Kind == types.ReadData:
 			out.Add(r)
 			continue
 		}
@@ -558,7 +568,8 @@ func filled(world iface.World, rs []types.Read) ([]types.Read, types.Read, bool)
 }
 
 // encodeFunc is one computed unit's result under its own key: the key,
-// the function prefix, the filled reads (the manifest candidate) and the
+// the function prefix, the filled reads with those of a member miss's
+// interface scan (membermiss.go; the manifest candidate) and the
 // payload; false when the unit is not stored on its own (not reusable, no
 // prefix, or a read the session cannot answer). store puts the payload
 // and adds the candidate (after MK_CACHE_VERIFY's comparison).
@@ -571,7 +582,8 @@ func (b *build) encodeFunc(m *modNode, it *types.Item, e *bodyEntry, rec *unitRe
 	if !ok {
 		return source.Hash{}, source.Hash{}, nil, nil, false
 	}
-	reads, _, ok := filled(world, rec.reads.Sorted())
+	rs := rec.reads.Sorted()
+	reads, _, ok := filled(world, append(rs, b.memberScanReads(m, rs, false)...))
 	if !ok {
 		return source.Hash{}, source.Hash{}, nil, nil, false
 	}

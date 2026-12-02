@@ -427,9 +427,11 @@ export Main(sys: &System): OutOfMemory|WriteError!void {
 				t.Fatalf("%s build failed: err=%v\n%s", target.Name, err, res.Report.Text(res.Sources))
 			}
 			ir := allIR.String()
-			// 2 slices (4 GP) + 7 scalars (pc + acc + r0..r4) = 11 GP -> BOTH Win64 & Linux emit $pnone!
-			if !strings.Contains(ir, "Handlers$pnone") || !strings.Contains(ir, "preserve_nonecc") {
-				t.Errorf("%s expected $pnone companion table and preserve_nonecc in emitted IR", target.Name)
+			// 2 slices (4 GP) + 7 scalars (pc + acc + r0..r4) = 11 GP: Win64 emits $pnone;
+			// System V caps preserve_nonecc bodies at 10 GP slots.
+			hasPnone := strings.Contains(ir, "Handlers$pnone") && strings.Contains(ir, "preserve_nonecc")
+			if want := target.OS == types.OSWindows; hasPnone != want {
+				t.Errorf("%s $pnone companion table and preserve_nonecc in emitted IR: %t, want %t", target.Name, hasPnone, want)
 			}
 			if target.OS == types.OSLinux && !linuxRun() {
 				return

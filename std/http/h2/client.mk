@@ -111,9 +111,10 @@ export Conn.Send(&self, io: Io, s: StreamRef, data: []u8, end: bool): Error!void
     try self.SendDataStream(io, s, data, end)
 }
 
-/// Waits for the final response head of s (skipping 1xx interim responses) and
-/// copies its FieldViews into a. Errors: TooLarge, BadField, net.StreamReset,
-/// net.MuxClosed, net.Error, time.TimedOut, Canceled.
+/// Waits for the final response head of s (skipping up to MaxInterim 1xx
+/// interim responses; one more fails with BadField) and copies its FieldViews
+/// into a. Errors: TooLarge, BadField, net.StreamReset, net.MuxClosed,
+/// net.Error, time.TimedOut, Canceled.
 export Conn.Head(&self, a: &Arena, io: Io, s: StreamRef): Error!(status: int, list: []fields.FieldView, content_length: ?i64) from a {
     nc := io.NoCancel()
     h_alloc := self.heap.Alloc()

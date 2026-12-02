@@ -159,8 +159,9 @@ export DecodeJobExtLimits(buf: []u8): Error!WinJobLimits {
     )
 }
 
-/// WinJob owns an open Windows Job Object handle that closes cleanly on Close.
-export struct WinJob {
+/// WinJob owns an open Windows Job Object handle. It is linear: Close consumes it,
+/// so the handle is closed exactly once and never after its slot is reused.
+export linear struct WinJob {
     export handle: uint
 }
 
@@ -222,16 +223,19 @@ export WinJob.Terminate(&self, io: Io, exit_code: u32): Error!void {
     }
 }
 
-/// Close closes the underlying Win32 Job Object handle.
-export WinJob.Close(&self, io: Io): bool {
-    if Target.os != Os.Windows || self.handle == 0 {
+/// Close consumes the WinJob and closes its Job Object handle; false when
+/// CloseHandle fails or the target is not Windows.
+export WinJob.Close(self, io: Io): bool {
+    WinJob(handle) := self
+    if Target.os != Os.Windows || handle == 0 {
         return false
     }
-    return plat.WinCloseHandle(io, self.handle)
+    return plat.WinCloseHandle(io, handle)
 }
 
-/// WinRestrictedToken holds a created Windows restricted token handle and queried attributes.
-export struct WinRestrictedToken {
+/// WinRestrictedToken owns a created Windows restricted token handle and its queried
+/// attributes. It is linear: Close consumes it, so the handle is closed exactly once.
+export linear struct WinRestrictedToken {
     export handle: uint
     export is_restricted: bool
     export integrity_rid: u32
@@ -255,12 +259,16 @@ export CreateRestrictedToken(io: Io, flags: u32, integrity_rid: u32, add_restric
     )
 }
 
-/// Close closes the Win32 token handle.
-export WinRestrictedToken.Close(&self, io: Io): bool {
-    if Target.os != Os.Windows || self.handle == 0 {
+/// Close consumes the WinRestrictedToken and closes its token handle; false when
+/// CloseHandle fails or the target is not Windows.
+export WinRestrictedToken.Close(self, io: Io): bool {
+    WinRestrictedToken(handle, is_restricted, integrity_rid) := self
+    _ = is_restricted
+    _ = integrity_rid
+    if Target.os != Os.Windows || handle == 0 {
         return false
     }
-    return plat.WinCloseHandle(io, self.handle)
+    return plat.WinCloseHandle(io, handle)
 }
 
 MitigationStructSize(policy: i32): int {

@@ -11,7 +11,6 @@
 package check
 
 import (
-	"math"
 	"strconv"
 	"strings"
 
@@ -123,10 +122,11 @@ func intFits(v uint64, neg bool, bits uint, signed bool) bool {
 	return v < 1<<(bits-1)
 }
 
-// floatLitFitsF32 reports whether a float literal's f64 value is exactly an
-// f32, so that `f32(x)` changes no value; a literal that rounds or
-// overflows in f32 does not fit (E0303).
+// floatLitFitsF32 reports whether a float literal's f64 value, the text
+// rounded once exactly (parseDecimalFloat), is exactly an f32, so that
+// `f32(x)` changes no value; a literal that rounds or overflows in f32
+// does not fit (E0303).
 func floatLitFitsF32(raw string) bool {
-	f, err := strconv.ParseFloat(strings.ReplaceAll(raw, "_", ""), 64)
-	return err == nil && !math.IsInf(f, 0) && float64(float32(f)) == f
+	f, ok := parseDecimalFloat(strings.ReplaceAll(raw, "_", ""), 64)
+	return ok && float64(float32(f)) == f
 }

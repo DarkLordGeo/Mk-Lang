@@ -12,7 +12,8 @@
 // write the whole value makes it whole (collapse). A by-value parameter
 // starts split. A store that reaches a split root through a loan whose
 // place names field f lands in f; through a loan on the whole root, or one
-// with no place, in every field.
+// with no place, in every field; while a shared loan on the whole of a root
+// writable by type is held, also in every field that can receive from it.
 
 package borrow
 
@@ -126,16 +127,21 @@ func (c *checker) writeSplit(st *state, r rootID, fs []setID, deep setID) {
 
 // storeLocal is H(r) ∪= S for a store into frame root r: on a split root into
 // field f (f >= 0), or into every loan-holding field (f < 0: a whole loan, or
-// a store that knows no field); a whole root takes it whole.
+// a store that knows no field); a whole root takes it whole. While some root
+// holds a shared loan on the whole of r, of a type writable by type, a callee
+// given that loan may move S from f into another field, so the store into f
+// also lands in every field that can receive from f (fieldStoreReach), and
+// r stays whole when its type has no such matrix.
 func (c *checker) storeLocal(st *state, r rootID, S setID, f int) {
 	if S == emptySet {
 		return
 	}
 	old, oldSh, oldStored := st.get(r).held, st.get(r).sh, st.get(r).stored
+	reach, whole := c.fieldStoreReach(st, r, f)
 	fs := c.sets.fieldSets(st.get(r).fv)
-	if fs == nil || len(fs) != c.roots[r].nfields {
+	if whole || fs == nil || len(fs) != c.roots[r].nfields {
 		ri := &c.roots[r]
-		if !ri.carrier || ri.nfields == 0 || ri.rest || f < 0 || f >= len(ri.fcar) || !ri.fcar[f] {
+		if !ri.carrier || ri.nfields == 0 || ri.rest || whole || f < 0 || f >= len(ri.fcar) || !ri.fcar[f] {
 			c.addHeld(st, r, S)
 			c.noteStored(st, r, old, oldStored, S)
 			return
@@ -155,6 +161,11 @@ func (c *checker) storeLocal(st *state, r rootID, S setID, f int) {
 	out := slices.Clone(fs)
 	for i := range out {
 		if f < 0 && c.roots[r].fcar[i] || i == f {
+			out[i] = c.sets.unite(out[i], S)
+		}
+	}
+	for i := range out {
+		if reach != nil && i != f && c.roots[r].fcar[i] && reach[i][f] {
 			out[i] = c.sets.unite(out[i], S)
 		}
 	}
@@ -218,10 +229,11 @@ func (c *checker) collapse(st *state, r rootID) {
 // collapseFor is the collapse at an RvRef or RvSlice of place pl: a borrow
 // of x.f… keeps x split; a borrow of the whole of x keeps it only as a
 // shared borrow of a type not writable by type that mentions no type
-// parameter; on a concrete non-view struct/record, a whole exclusive borrow (or
-// shared borrow of a writable struct) merges only the fields that are
-// store-compatible at depth 1 (splitMergeMatrix) instead of collapsing whole;
-// every other borrow makes x whole.
+// parameter; on a concrete non-view struct/record, a whole exclusive borrow
+// (or shared borrow of a writable struct) merges only the fields that are
+// store-compatible at depth 1 (splitMergeMatrix) instead of collapsing whole,
+// and while a shared one is held storeLocal spreads each later field store
+// the same way; every other borrow makes x whole.
 func (c *checker) collapseFor(st *state, pl mir.Place, excl bool) {
 	p := c.paths.ofPlace(c.body, c.tab, pl)
 	pi := c.paths.get(p)
