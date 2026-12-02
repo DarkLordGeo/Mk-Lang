@@ -55,8 +55,8 @@ import std.x509
 // nst[0..nst_n]), and whether it is a server's, which never takes a
 // NewSessionTicket. A client that keeps tickets (keep) holds the
 // resumption master secret, the host the server was verified for and the
-// end of the session's life (Resumption's), and the last session a ticket
-// made (has_session).
+// end of the session's life (Resumption's), and the newest session a
+// ticket made (has_session).
 struct ReadHalf {
     aead: Aead
     secret: Secret
@@ -833,7 +833,7 @@ export Conn.Writer(&self, io: Io, buf: mut []u8): Writer from self, buf {
     return (&ConnWrites).Writer(io, self, buf)
 }
 
-/// The last session the server sent a ticket for (RFC 8446 4.6.1), to
+/// The newest session the server sent a ticket for (RFC 8446 4.6.1), to
 /// resume with Config.session in a later Client of the same host; none
 /// until a ticket arrived, and always none unless Config.resume was set.
 /// Tickets come after the handshake and Read takes them, so a session is
