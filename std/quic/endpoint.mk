@@ -807,10 +807,18 @@ Endpoint.Listen(h: &Heap, io: Io, cfg: &Config, addr: str, alpn: str): net.Error
     udp.SetBuffers(2 * 1024 * 1024, 0) else {}
     SetDontFragmentUdp(&udp)
     nc := io.NoCancel()
+    // A failed draw leaves its buffer all zeros: a zero static key would make
+    // every stateless-reset token forgeable, so Listen fails instead.
     var static_key: [32]u8 = [0; 32]
-    crypto.Random(nc, mut static_key[..]) else {}
+    crypto.Random(nc, mut static_key[..]) else {
+        udp.Close()
+        fail Canceled
+    }
     var rng_b: [8]u8 = [0; 8]
-    crypto.Random(nc, mut rng_b[..]) else {}
+    crypto.Random(nc, mut rng_b[..]) else {
+        udp.Close()
+        fail Canceled
+    }
     seed := (Cast[u64](ReadBe32(rng_b[..], 0)) << 32) | Cast[u64](ReadBe32(rng_b[..], 4))
     var rk := RetryTokenKey.New(nc) else {
         udp.Close()
