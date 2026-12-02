@@ -1,0 +1,4 @@
+# A for loop over a parameter bounded by It[T] in a fn literal inside
+# `if T is int`, in every instance; both profiles, both targets.
+case ok
+stdout narrowbound_literal.out
