@@ -122,8 +122,8 @@ ChanTabIo[T](st: *ChanState[T]): Io {
 // is the address of a global table (TabOf), and the Cas decides.
 //
 // Off a task (ChanOffTask: a thread that is no carrier, or a carrier's own
-// stack) the stored native Io cannot park the caller, whose wait and yield
-// are panic 16 there, so the lock is taken by ChanLockSpin instead.
+// stack) no Io can park the caller (the native one's wait and yield are
+// panic 16 there), so the lock is taken by ChanLockSpin instead.
 ChanLockNoIo[T](st: *ChanState[T]) {
     lock := ChanLockAt(st)
     for {
@@ -131,13 +131,12 @@ ChanLockNoIo[T](st: *ChanState[T]) {
             return
         }
         if ChanTabAt(st).Load() != 0 {
-            io := ChanTabIo(st)
-            if ChanOffTask(io) {
+            if ChanOffTask() {
                 ChanLockSpin(lock)
                 return
             }
             var ok := true
-            MutexLockSlow(lock, io, false) else {
+            MutexLockSlow(lock, ChanTabIo(st), false) else {
                 ok = false
             }
             if ok {
@@ -151,19 +150,25 @@ ChanLockNoIo[T](st: *ChanState[T]) {
     }
 }
 
-// ChanOffTask reports whether io is the native Io and the caller runs on
-// no task stack, where that Io's wait and yield panic (code 16). IsNative
-// is tested first: no Io is native before std.task starts, nor at compile
-// time, so the stack address is read only on a running native runtime. A
-// task running on an external stack (std.runtime's ExternalStack) is
-// counted as off a task: it then spins for the lock instead of parking,
-// which waits longer but never suspends.
-ChanOffTask(io: Io): bool {
-    if !IsNative(io) {
+// ChanOffTask reports whether the caller is no task of the running native
+// runtime: a thread that is no carrier, or a carrier on its own stack, where
+// the native Io's wait and yield panic (code 16). It reads the caller only,
+// never the stored Io, so the answer does not depend on which Io a
+// contender left. false before std.task starts (no Io is native then, and
+// the stack address is not read at compile time). A frame on a task stack
+// slot is a task (CoopTaskAddr, two range compares). Off the slots, a task
+// on an external stack (std.runtime's ExternalStack) is still a task and
+// must park, as std.task resolves it (rt.CurrentSlot): TaskDepth goes
+// through that resolution and answers 0 off a task. It also answers 0 for
+// Main in no scope; that caller spins, which is safe: with Main in no scope
+// no other task lives, so no task is queued on the lock or owed it, and the
+// holder is a thread that runs on its own.
+ChanOffTask(): bool {
+    if Native.tab.Load() == 0 {
         return false
     }
     var here: u64 = 0
-    return CoopTaskAddr(u64(raw.Addr(raw.Of(&here)))) == 0
+    return CoopTaskAddr(u64(raw.Addr(raw.Of(&here)))) == 0 && TaskDepth() == 0
 }
 
 // ChanLockSpin takes the lock word w without parking, for a caller off a
@@ -234,8 +239,11 @@ ChanUnlock[T](st: *ChanState[T], io: Io) {
 ChanUnlockNoIo[T](st: *ChanState[T]) {
     lock := ChanLockAt(st)
     if !lock.Cas(MutexL, 0) {
-        io := ChanTabIo(st)
-        MutexUnlockSlow(lock, if ChanOffTask(io) { ChanOffIo() } else { io })
+        if ChanOffTask() {
+            MutexUnlockSlow(lock, ChanOffIo())
+            return
+        }
+        MutexUnlockSlow(lock, ChanTabIo(st))
     }
 }
 
