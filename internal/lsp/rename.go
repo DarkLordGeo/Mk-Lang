@@ -119,15 +119,9 @@ func (s *Server) noLocalSpells(r *root, name string) error {
 		if !ok {
 			continue
 		}
-		ct := code(f.toks)
-		for _, ir := range items(f.text.s, ct) {
-			for k := ir[0]; k <= ir[1]; k++ {
-				if word(f.text.s, ct, k) != name {
-					continue
-				}
-				if at, ok := localDecl(f.text.s, ct, ir[0], ir[1], ct[k].End, name); ok && at == ct[k].Start {
-					return errors.New("cannot rename " + name + ": a local in " + filepath.Base(path) + " spells the same name")
-				}
+		for _, item := range f.fileInfo().items {
+			if _, ok := item.locals[name]; ok {
+				return errors.New("cannot rename " + name + ": a local in " + filepath.Base(path) + " spells the same name")
 			}
 		}
 	}

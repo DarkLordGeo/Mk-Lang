@@ -94,6 +94,7 @@ func pathKey(p string) string {
 
 func (s *store) open(uri, path string, version int, text string) *document {
 	d := &document{uri: uri, path: path, version: version, raw: text, text: newLines(source.Normalize([]byte(text)))}
+	d.text.doc = d
 	s.mu.Lock()
 	s.docs[pathKey(path)] = d
 	s.mu.Unlock()
@@ -160,6 +161,7 @@ func pathURI(p string) string {
 type lines struct {
 	s      string
 	starts []int
+	doc    *document // the open snapshot, if any, carried with the text
 }
 
 func newLines(s string) lines {

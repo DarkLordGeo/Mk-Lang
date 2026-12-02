@@ -12,6 +12,7 @@ type fileInfo struct {
 	ct     []token
 	items  []fileItem
 	depth  []int // depth before each token, plus the depth at EOF
+	close  []int // closing token for each opener, or len(ct)
 	braces []int // opening brace offsets
 	unsafe [][2]int
 }
@@ -35,10 +36,19 @@ type fileStructure struct {
 	patternHead []int // line head of a pattern ending at this token, or -1
 }
 
+// fileInfo uses the index of the same snapshot that supplied the text and
+// tokens. For a disk snapshot the caller keeps the index for its request.
+func (f srcFile) fileInfo() *fileInfo {
+	if d := f.text.doc; d != nil {
+		return d.fileInfo()
+	}
+	return newFileInfo(f.text.s, f.toks)
+}
+
 func newFileInfo(text string, toks []token) *fileInfo {
 	ct := code(toks)
 	p := readFileStructure(text, ct)
-	f := &fileInfo{ct: ct, depth: p.depth}
+	f := &fileInfo{ct: ct, depth: p.depth, close: p.close}
 	if len(ct) == 0 {
 		return f
 	}
@@ -205,8 +215,9 @@ func (f *fileInfo) inUnsafe(off int) bool {
 }
 
 type fileLocalName struct {
-	sites []fileLocal
-	steps []localStep // visibility changes, needed only for names declared more than once
+	sites      []fileLocal
+	steps      []localStep // visibility changes, needed only for names declared more than once
+	firstParam bool        // whether the first declaration colors this spelling as a parameter
 }
 
 type fileLocal struct {
@@ -246,6 +257,9 @@ func (p *fileStructure) readLocals(a, b int) map[string]fileLocalName {
 		}
 		name := p.word(k)
 		entry := out[name]
+		if len(entry.sites) == 0 {
+			entry.firstParam = p.word(k+1) == ":" && p.word(k+2) != "=" && p.parameter(a, k)
+		}
 		entry.sites = append(entry.sites, site)
 		out[name] = entry
 	}
@@ -256,6 +270,12 @@ func (p *fileStructure) readLocals(a, b int) map[string]fileLocalName {
 		}
 	}
 	return out
+}
+
+// hasSite reports whether this spelling is a declaration at off.
+func (n fileLocalName) hasSite(off int) bool {
+	i := sort.Search(len(n.sites), func(i int) bool { return n.sites[i].start >= off })
+	return i < len(n.sites) && n.sites[i].start == off
 }
 
 func (p *fileStructure) localKind(a, b, k int) int {
