@@ -93,7 +93,7 @@ file internal/borrow/typewalk.go
 anchor \tr := w.sharedMovesNonPlain(t)\n
 replace \tr := w.isKnown(t, func(k *types.KnownItems) types.ItemID { return k.Mutex }) && w.sharedMovesNonPlain(t)\n
 note only a Mutex counts as a cell a shared borrow can move a non-plain value through: a by-value atomic.Spin or sync.Once borrowed before a failure is no change, so a failing callee consumes a value the caller still owns and consumes again
-witness WT-e0411-spin-take.mk WT-e0411-cell-field
+witness WT-e0411-spin-take.mk WT-e0411-cell-field WT-e0411-cell-wrapped
 end
 
 mutant M-e0411-own-raw
@@ -103,5 +103,15 @@ file internal/borrow/sharedcell.go
 anchor \t\tif w.rawLeaf(d) {\n\t\t\treturn true\n\t\t}\n
 replace \t\t_ = d\n
 note only Mutex and SpinCore are cells: a struct whose own atomic word guards a non-plain field beside it (TokCell, sync.Once) is no cell, so a by-value one borrowed shared before a failure is no change, and a failing callee consumes a value the caller still owns and consumes again
-witness WT-e0411-cell-field
+witness WT-e0411-cell-field WT-e0411-cell-wrapped
+end
+
+mutant M-e0411-wrapped-word
+rule R2
+class R
+file internal/borrow/sharedcell.go
+anchor \t\treturn w.atomicWord(d, map[types.TypeID]memoBit{})\n
+replace \t\treturn w.isKnown(d, func(k *types.KnownItems) types.ItemID { return k.Atomic })\n
+note only a raw.Atomic written in the declaration is a lock word: a cell whose word is a struct of one raw.Atomic, an atomic.AtomicBool or an atomic.Atomic[u32] beside a non-plain field is no cell, so a by-value one borrowed shared before a failure is no change, and a failing callee consumes a value the caller still owns and consumes again
+witness WT-e0411-cell-wrapped
 end

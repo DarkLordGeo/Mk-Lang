@@ -6,7 +6,7 @@
 // a cell is a change.
 //
 // What: sharedMovesNonPlain, the cell test of holdsMutexNonPlain, with
-// ownCell, rawLeaf and declFieldTypes.
+// ownCell, rawLeaf, atomicWord and declFieldTypes.
 //
 // How: a cell is judged from its declaration alone (fields as written, before
 // substitution) and the facts of its substituted fields, all of which the
@@ -49,7 +49,7 @@ func (w *walker) sharedMovesNonPlain(t types.TypeID) bool {
 
 // ownCell reports whether named type t changes its own bytes through a
 // shared borrow: Mutex and SpinCore, and any struct or enum whose own fields
-// as declared (decl) hold a raw.Atomic or a raw pointer inline, which makes
+// as declared (decl) hold inline a raw pointer or an atomic word, which makes
 // its bytes not Freeze by its own declaration, not by an argument's.
 func (w *walker) ownCell(t types.TypeID, decl []types.TypeID) bool {
 	if w.isKnown(t, func(k *types.KnownItems) types.ItemID { return k.Mutex }) ||
@@ -64,15 +64,16 @@ func (w *walker) ownCell(t types.TypeID, decl []types.TypeID) bool {
 	return false
 }
 
-// rawLeaf reports whether declared field type d holds inline, not through
-// another named type, a raw.Atomic or a raw pointer.
+// rawLeaf reports whether declared field type d holds inline a raw pointer
+// or an atomic word (atomicWord); a raw pointer counts only where the
+// declaration writes it, never inside another named type.
 func (w *walker) rawLeaf(d types.TypeID) bool {
 	ty := w.tab.Get(d)
 	switch ty.Kind {
 	case types.KRawPtr:
 		return true
 	case types.KNamed:
-		return w.isKnown(d, func(k *types.KnownItems) types.ItemID { return k.Atomic })
+		return w.atomicWord(d, map[types.TypeID]memoBit{})
 	case types.KArray, types.KOptional, types.KErrorUnion:
 		return ty.Elem != types.Void && ty.Elem != types.NoType && w.rawLeaf(ty.Elem)
 	case types.KRecord:
@@ -83,6 +84,54 @@ func (w *walker) rawLeaf(d types.TypeID) bool {
 		}
 	}
 	return false
+}
+
+// atomicWord reports whether every byte of t is an atomic word: t is a
+// raw.Atomic, or an array of atomic words, or a struct or record whose
+// fields, substituted, are all atomic words or void, at least one an atomic
+// word (atomic.AtomicBool, atomic.Atomic[u32], Mutex[void], a struct of one
+// raw.Atomic). A raw pointer is none, so a List, which holds one, is none;
+// so is an enum, whose tag is no atomic word, and a type with any other
+// field beside its word (Mutex[i32], an atomic word beside a plain count).
+// memo holds this walk's answers; a type met again while its walk is in
+// progress is none.
+func (w *walker) atomicWord(t types.TypeID, memo map[types.TypeID]memoBit) bool {
+	if w.isKnown(t, func(k *types.KnownItems) types.ItemID { return k.Atomic }) {
+		return true
+	}
+	switch memo[t] {
+	case memoTrue:
+		return true
+	case memoFalse, memoBusy:
+		return false
+	}
+	memo[t] = memoBusy
+	r := false
+	ty := w.tab.Get(t)
+	switch ty.Kind {
+	case types.KArray:
+		r = w.atomicWord(ty.Elem, memo)
+	case types.KNamed, types.KRecord:
+		if ty.Kind == types.KNamed {
+			if _, isStruct := w.items.Get(ty.Item).Decl.(*types.StructDecl); !isStruct {
+				break
+			}
+		}
+		words, other := 0, false
+		for _, f := range w.inlineFields(t) {
+			if f == types.Void {
+				continue
+			}
+			if !w.atomicWord(f, memo) {
+				other = true
+				break
+			}
+			words++
+		}
+		r = words > 0 && !other
+	}
+	memo[t] = bitOf(r)
+	return r
 }
 
 // declFieldTypes is item id's fields as declared, in namedFields' order: a

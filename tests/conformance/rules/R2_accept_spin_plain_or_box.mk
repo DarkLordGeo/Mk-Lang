@@ -1,6 +1,6 @@
 // verdict: ok
 // rule: R2
-// note: the twin of R2_reject_spin_borrow_then_fail: a Spin of a plain value cannot move a non-plain one, and a Box keeps its value behind a pointer that the caller's copy shares, and a generic struct of this module holding its argument beside a Mutex[i32] has no unsafe code to move that argument through a shared borrow
+// note: the twin of R2_reject_spin_borrow_then_fail: a Spin of a plain value cannot move a non-plain one, and a Box keeps its value behind a pointer that the caller's copy shares, and a generic struct holding its argument beside a Mutex[i32] is no cell: none of its own fields is a raw pointer or all atomic words, and the Mutex holds only a plain value
 import std.atomic
 
 error Full
