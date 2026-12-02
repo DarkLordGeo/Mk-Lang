@@ -12,8 +12,9 @@
 // pkg.sum, identities are relative to it, and its manifest gives the build's
 // replace entries and grants. The version choice runs over every member's
 // source requirements, so each member builds against the same versions; a
-// package only another member needs is chosen and recorded in pkg.sum, and
-// not built. A member keeps its manifest name as its canonical id (members
+// package only another member needs is chosen and its manifest recorded in
+// pkg.sum, and its tree is neither fetched nor built (deps_fixpoint.go,
+// needed). A member keeps its manifest name as its canonical id (members
 // are the user's own packages; the names must be unique in the workspace,
 // else id-clash). A member that is itself a workspace root is E0202
 // nested-workspace.
