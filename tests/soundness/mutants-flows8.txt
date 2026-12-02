@@ -396,7 +396,7 @@ file internal/borrow/returnrows.go
 anchor \t\tif !c.inferSum.Returns[i].Whole {\n\t\t\tc.inferSum.Returns[i].Union(pair)\n
 replace \t\tif false && !c.inferSum.Returns[i].Whole {\n\t\t\tc.inferSum.Returns[i].Union(pair)\n
 note a whole return exit's origins reach the whole result row only, not the field rows an earlier split exit made; a caller reads a field's row in place of the whole one, so the field loses the loans the whole exit returns (`return *s`). RETW-whole-then-split.mk has its whole exit first, before any field row exists: M-A5-ret-seed-fields flips it
-witness RETW-split-then-whole.mk RETW-caller-block.mk RETW-field-access.mk RETW-match.mk RETW-record.mk RETW-optional.mk RETW-generic.mk RETW-method.mk
+witness RETW-split-then-whole.mk RETW-caller-block.mk RETW-field-access.mk RETW-match.mk RETW-record.mk RETW-optional.mk RETW-generic.mk RETW-method.mk RETW-error-union.mk
 end
 
 mutant M-A5-ret-seed-fields
