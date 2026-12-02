@@ -59,7 +59,7 @@ Start(entry: fn(*u8), arg: *u8, stack: int, keep: bool): OsResult {
         if raw.IsNull(rec) {
             return LastError()
         }
-        raw.Write(rec, ThreadRec(entry: entry, arg: arg))
+        raw.Write(rec, ThreadRec(entry: entry, arg: arg, own: if keep { 0 } else { 1 }))
         var tid: u32 = 0
         h := CreateThread(raw.Null[u8](), Trunc[uint](stack), MkThreadStart, raw.PtrCast[ThreadRec, u8](rec), StackReservation,
             raw.OfMut(mut tid))
@@ -80,11 +80,15 @@ Start(entry: fn(*u8), arg: *u8, stack: int, keep: bool): OsResult {
 struct ThreadRec {
     entry: fn(*u8)
     arg: *u8
+    // own: 1 when the thread holds a handle to itself (ThreadStart's, whose
+    // HANDLE is closed); 0 for ThreadStartJoin's, whose HANDLE its joiner
+    // holds, so such a thread adds no handle and ThreadInterrupt finds none.
+    own: u64
 }
 
 // MkThreadStart is the LPTHREAD_START_ROUTINE of every thread std starts.
-// The thread's id and a handle to itself are in the table (MadeEnter)
-// while its entry runs; MadeLeave closes the handle.
+// The thread's id, and for ThreadStart's a handle to itself, are in the
+// table (MadeEnter) while its entry runs; MadeLeave closes the handle.
 MkThreadStart(p: *u8): u32 {
     unsafe "p is the ThreadRec ThreadStart wrote" {
         rec := raw.Read(raw.PtrCast[u8, ThreadRec](p))
@@ -92,7 +96,7 @@ MkThreadStart(p: *u8): u32 {
         _ = ThreadInit()
         var self: uint = 0
         me := GetCurrentProcess()
-        if DuplicateHandle(me, CurrentThread, me, raw.OfMut(mut self), 0, 0, DuplicateSameAccess) == 0 {
+        if rec.own != 0 && DuplicateHandle(me, CurrentThread, me, raw.OfMut(mut self), 0, 0, DuplicateSameAccess) == 0 {
             self = 0
         }
         k := MadeEnter(self)
@@ -319,7 +323,8 @@ Millis(ns: i64): u32 {
 /// A thread with no such call in progress (ERROR_NOT_FOUND: the call has
 /// not started to block, or has returned), and a thread whose entry is not
 /// running (not yet started, or ended), is interrupted by nothing and
-/// answers true; the caller re-sends (the early window). false only when
+/// answers true; the caller re-sends (the early window), and so does a
+/// ThreadStartJoin thread (it holds no handle of its own). false only when
 /// the thread's handle cannot be cancelled. The handle is read from the
 /// thread's entry (MadeEnter), counted in its users while in use, so the
 /// thread does not close it meanwhile.
@@ -340,8 +345,10 @@ export ThreadInterrupt(thread: uint): bool {
             var ok := true
             if MadeWord(k).Load() == id {
                 h := Trunc[uint](MadeHandle(k).Load())
-                unsafe "a kernel32 call that passes no memory, only values and handles" {
-                    ok = CancelSynchronousIo(h) != 0 || GetLastError() == 1168
+                if h != 0 {
+                    unsafe "a kernel32 call that passes no memory, only values and handles" {
+                        ok = CancelSynchronousIo(h) != 0 || GetLastError() == 1168
+                    }
                 }
             }
             _ = MadeUsers(k).Add(0xFFFF_FFFF)

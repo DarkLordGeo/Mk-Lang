@@ -143,3 +143,31 @@ test "ThreadExit a started thread's value is its id, and a joined thread's an op
     Assert(Te.id.Load() != Cast[u64](r.value) && Te.id.Load() != 0)
     Assert(Te.done.Load() - base == 2)
 }
+
+test "ThreadExit interrupts sent while threads end and slots are reused all answer true, and no handle stays" {
+    base := Te.done.Load()
+    _ = TeSettle(0)
+    before := HandleCount()
+    var ids: [32]i64 = [0; 32]
+    var started: u64 = 0
+    for _ in 0..64 {
+        for i in 0..32 {
+            r := ThreadStart(TeBump, raw.Null[u8](), 65536)
+            Assert(r.err == core.SysErr.None)
+            ids[i] = r.value
+        }
+        started += 32
+        // Interrupt every thread of the round, again and again, while they
+        // run, end and give their table entries to the next round's.
+        for Te.done.Load() - base < started {
+            for i in 0..32 {
+                Assert(ThreadInterrupt(Trunc[uint](ids[i])))
+            }
+        }
+        for i in 0..32 {
+            Assert(ThreadInterrupt(Trunc[uint](ids[i])))
+        }
+    }
+    after := TeSettle(before + 16)
+    Assert(after <= before + 16)
+}

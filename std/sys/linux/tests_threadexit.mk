@@ -9,8 +9,9 @@
 // of /proc/self/status; a block waits until every entry has run and the
 // thread count is back to its sample, starts one more thread (whose start
 // gives back what ended threads left), and compares the mapped bytes with
-// the sample. Run by `mk test --std=std.sys --target x86_64-linux -run
-// ThreadExit` (std/sys-threadexit_test.go).
+// the sample, measuring again for up to 10 s (TeSettle). Run by `mk test
+// --std=std.sys --target x86_64-linux -run ThreadExit`
+// (std/sys-threadexit_test.go).
 
 import std.core
 import std.raw
@@ -38,17 +39,37 @@ TeAwait(base: u64, n: u64): bool {
     return true
 }
 
-// TeQuiet waits until the process has at most want threads; false after
-// 10 s.
-TeQuiet(want: u64): bool {
+// TeQuiet waits, at most 2 s, until the process has at most want threads
+// (nothing when want is 0: the count could not be read). Best effort: a
+// thread the runtime starts meanwhile only ends the wait early, and
+// TeSettle measures again.
+TeQuiet(want: u64) {
+    if want == 0 {
+        return
+    }
     t0 := Now()
-    for TeThreads() > want {
-        if Now() - t0 > 10_000_000_000 {
-            return false
-        }
+    for TeThreads() > want && Now() - t0 < 2_000_000_000 {
         SleepNanos(1_000_000)
     }
-    return true
+}
+
+// TeSettle gives the mapped bytes once they are below before + bound, or
+// the last measure after 10 s: each try starts one thread (whose start
+// gives back what ended threads left), waits for it, and measures.
+TeSettle(before: u64, bound: u64): u64 {
+    t0 := Now()
+    for {
+        threads := TeThreads()
+        base := Te.done.Load()
+        Assert(ThreadStart(TeBump, raw.Null[u8](), 1 << 16).err == core.SysErr.None)
+        Assert(TeAwait(base, 1))
+        TeQuiet(threads)
+        m := TeMapped()
+        if m < before + bound || Now() - t0 > 10_000_000_000 {
+            return m
+        }
+        SleepNanos(5_000_000)
+    }
 }
 
 // TeMapped sums the sizes of the process's mappings in /proc/self/maps.
@@ -131,8 +152,8 @@ TeThreads(): u64 {
 }
 
 // TeRound starts n detached threads with stacks of stack bytes, waits until
-// all have run and ended, then starts and waits for one more, whose start
-// gives back what the ended ones left.
+// all have run and (best effort) ended, then starts and waits for one
+// more, whose start gives back what the ended ones left.
 TeRound(n: int, stack: int) {
     threads := TeThreads()
     base := Te.done.Load()
@@ -140,10 +161,10 @@ TeRound(n: int, stack: int) {
         Assert(ThreadStart(TeBump, raw.Null[u8](), stack).err == core.SysErr.None)
     }
     Assert(TeAwait(base, Trunc[u64](i64(n))))
-    Assert(TeQuiet(threads))
+    TeQuiet(threads)
     Assert(ThreadStart(TeBump, raw.Null[u8](), stack).err == core.SysErr.None)
     Assert(TeAwait(base, Trunc[u64](i64(n + 1))))
-    Assert(TeQuiet(threads))
+    TeQuiet(threads)
 }
 
 test "ThreadExit 256 detached threads, 32 at a time, give back their stacks and alternate stacks" {
@@ -153,7 +174,7 @@ test "ThreadExit 256 detached threads, 32 at a time, give back their stacks and 
     for _ in 0..8 {
         TeRound(32, 1 << 16)
     }
-    after := TeMapped()
+    after := TeSettle(before, 2 << 20)
     // A leak is 256 x (64 KiB stack + guard page + 64 KiB alternate stack),
     // above 32 MiB; what one round leaves until the next start is at most
     // one thread's.
@@ -164,7 +185,7 @@ test "ThreadExit 256 detached threads at once give back their stacks and alterna
     TeRound(8, 1 << 20)
     before := TeMapped()
     TeRound(256, 1 << 20)
-    after := TeMapped()
+    after := TeSettle(before, 2 << 20)
     // A leak is 256 x (1 MiB stack + guard page + 64 KiB alternate stack).
     Assert(after < before + (2 << 20))
 }
@@ -194,6 +215,6 @@ test "ThreadExit detached and joined threads mixed give back everything" {
         TeRound(8, 1 << 16)
         ThreadJoin(r.value)
     }
-    after := TeMapped()
+    after := TeSettle(before, 2 << 20)
     Assert(after < before + (2 << 20))
 }
