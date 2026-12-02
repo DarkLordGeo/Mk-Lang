@@ -4,7 +4,8 @@
 // input, and the inputs kept because they once failed are never checked.
 // What: TestFuzzSeeds_WindowEvents, TestFuzzSeeds_TextCaseBytes and
 // TestFuzzSeeds_EcmaregexNode, which run each fuzz test over its committed
-// inputs, and the other blocks of its file by name; and
+// inputs, and the blocks that share its checks by name (for
+// fuzz_textcase_bytes, std.text's, since the target is std.testing's); and
 // TestFuzzSeeds_WindowEventsPlanted, which plants a Dropped marker stamped
 // with the pending event's time into ring.mk and requires a committed input
 // to fail.
@@ -161,18 +162,28 @@ func TestFuzzSeeds_WindowEventsPlanted(t *testing.T) {
 	}
 }
 
-// TestFuzzSeeds_TextCaseBytes runs fuzz_textcase_bytes over its committed
-// inputs and the other std.text blocks of its file by name.
+// TestFuzzSeeds_TextCaseBytes runs fuzz_textcase_bytes, std.testing's (its
+// file says why), over its committed inputs, and the std.text blocks that
+// run the same check on chosen texts by name.
 func TestFuzzSeeds_TextCaseBytes(t *testing.T) {
 	t.Parallel()
 	const fuzz = "fuzz_textcase_bytes"
 	seeds := fsrSeeds(t, filepath.Join("testdata", "fuzz", fuzz), "80f9940f904110b4", "994e8ecbccc2ad71", "be48ba820830cdd7")
 	stdDir := fsrStd(t, fuzz, nil)
-	out, status := mkCmdEnv(t, stdDir, stdDir, fsrCache(stdDir), "test", "--std=std.text", "--show-output")
-	fsrCheck(t, out, status, "std.text", fuzz, []string{
+	out, status := mkCmdEnv(t, stdDir, stdDir, fsrCache(stdDir), "test", "--std=std.testing", "--run", fuzz, "--show-output")
+	fsrCheck(t, out, status, "std.testing", fuzz, nil, seeds)
+	out, status = mkCmdEnv(t, stdDir, stdDir, fsrCache(stdDir), "test", "--std=std.text", "--run", "a cased scalar", "--show-output")
+	if status != 0 {
+		t.Fatalf("mk test --std=std.text: exit %d\n%s", status, out)
+	}
+	for _, b := range []string{
 		"a cased scalar at every offset of ASCII text up to 200 bytes long",
 		"a cased scalar between ASCII runs maps into an arena holding stale bytes",
-	}, seeds)
+	} {
+		if !strings.Contains(out, "PASS std.text \""+b+"\"\n") {
+			t.Errorf("no PASS line for %q\n%s", b, out)
+		}
+	}
 }
 
 // TestFuzzSeeds_EcmaregexNode runs kits/ecmaregex's tests over a copy of the

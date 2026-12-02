@@ -2,20 +2,21 @@
 // time and map other scalars by table, growing their output when a mapping
 // lengthens a scalar; each scalar must map the same whatever path and
 // position meet it, for any bytes str.From accepts.
-// What: TcFzScalar, TcFzMap, TcFzValid, TcFzSame, TcFzCheckIn and
-// TcFzCheck (the fuzz target over byte strings, valid UTF-8 or not) and
-// TcFzStale; the test block fuzz_textcase_bytes, which runs it over
-// std/testdata/fuzz/fuzz_textcase_bytes, one that runs it on a cased scalar
-// at every offset of ASCII text up to 200 bytes long, and one that maps a
-// cased scalar between ASCII runs into arena memory filled with 0xFF, so
-// every output byte the mapping leaves unwritten shows.
+// What: TcFzScalar, TcFzMap, TcFzValid, TcFzSame, TcFzCheckIn (the check
+// over byte strings, valid UTF-8 or not) and TcFzStale; a test block that
+// runs the check on a cased scalar at every offset of ASCII text up to 200
+// bytes long, and one that maps a cased scalar between ASCII runs into arena
+// memory filled with 0xFF, so every output byte the mapping leaves unwritten
+// shows.
 // How: str.From's verdict must equal a scalar-at-a-time decoder's of its
 // own; for accepted text each mapping must be well-formed UTF-8 and the
 // concatenation of each scalar mapped alone, and ToLower and ToUpper must
-// keep the scalar count and map their result to itself. The exhaustive check
-// against the UCD is std/textcase_oracle_test.go.
-
-import std.testing
+// keep the scalar count and map their result to itself. std.text is formed
+// on x86_64-freestanding, where std.testing is not, so the fuzz target
+// fuzz_textcase_bytes, the same check over the inputs in
+// std/testdata/fuzz/fuzz_textcase_bytes, is std.testing's
+// (std/testing/tests_fuzz_textcase.mk). The exhaustive check against the
+// UCD is std/textcase_oracle_test.go.
 
 // TcFzScalar decodes the UTF-8 scalar at b[i..]: its value and length, or
 // length 0 when the bytes there are no well-formed scalar (a stray
@@ -113,7 +114,8 @@ TcFzSame(a: &Arena, s: str, mode: int) {
     }
 }
 
-// TcFzCheckIn is TcFzCheck with its arena given.
+// TcFzCheckIn checks data's verdict from str.From and, when accepted, its
+// mappings in each mode, in a.
 TcFzCheckIn(a: &Arena, data: []u8) {
     valid := TcFzValid(data).ok
     s := str.From(data) else {
@@ -124,15 +126,6 @@ TcFzCheckIn(a: &Arena, data: []u8) {
     for mode in 0..3 {
         TcFzSame(a, s, mode)
     }
-}
-
-// TcFzCheck is the fuzz target: data is any bytes.
-TcFzCheck(sys: &System, data: []u8) {
-    TcFzCheckIn(sys.arena, data)
-}
-
-test "fuzz_textcase_bytes" (sys: &System) {
-    testing.FuzzSys(sys, TcFzCheck)
 }
 
 // TcFzScalars are a scalar of each encoded length whose mapping changes:
