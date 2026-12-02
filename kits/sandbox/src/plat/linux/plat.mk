@@ -2,7 +2,7 @@
 // x86_64 and aarch64 architectures without external C headers or std.linux
 // x86_64-only restrictions, while matching sandbox.plat's cross-OS signatures.
 //
-// What: Linux syscall implementations for seccomp and Landlock plus Windows stubs.
+// What: Linux syscall implementations for seccomp, Landlock and reading\n// /proc/self/stat, plus Windows stubs.
 //
 // How: target-folded inline asm (`syscall` on x86_64, `svc #0` on aarch64) with
 // packed kernel attribute serialization inside scoped unsafe blocks.
@@ -70,6 +70,10 @@ NrOpenAt(): i64 {
     return if Target.arch == Arch.Arm64 { 56 } else { 257 }
 }
 
+NrRead(): i64 {
+    return if Target.arch == Arch.Arm64 { 63 } else { 0 }
+}
+
 NrPrctl(): i64 {
     return if Target.arch == Arch.Arm64 { 167 } else { 157 }
 }
@@ -83,8 +87,10 @@ export LinuxSetNoNewPrivs(): i64 {
     return Syscall6(NrPrctl(), 38, 1, 0, 0, 0, 0)
 }
 
-/// LinuxInstallSeccomp invokes seccomp(SECCOMP_SET_MODE_FILTER, 0, &sock_fprog).
-export LinuxInstallSeccomp(prog_bytes: []u8): i64 {
+/// LinuxInstallSeccomp invokes seccomp(SECCOMP_SET_MODE_FILTER, flags, &sock_fprog).
+/// With SECCOMP_FILTER_FLAG_TSYNC a positive result is the id of a thread that
+/// could not take the filter.
+export LinuxInstallSeccomp(prog_bytes: []u8, flags: u32): i64 {
     if prog_bytes.Len() == 0 || (prog_bytes.Len() & 7) != 0 {
         return -22 // -EINVAL
     }
@@ -96,7 +102,7 @@ export LinuxInstallSeccomp(prog_bytes: []u8): i64 {
     WriteU16LE(mut fprog[..], 0, Trunc[u16](count))
     unsafe "prog_bytes remains live across the synchronous seccomp syscall" {
         WriteU64LE(mut fprog[..], 8, Trunc[u64](raw.Addr(raw.Data(prog_bytes))))
-        return Syscall6(NrSeccomp(), 1, 0, Cast[i64](raw.Addr(raw.Data(fprog[..]))), 0, 0, 0)
+        return Syscall6(NrSeccomp(), 1, i64(flags), Cast[i64](raw.Addr(raw.Data(fprog[..]))), 0, 0, 0)
     }
 }
 
@@ -153,6 +159,39 @@ export LinuxLandlockAddNetRule(ruleset_fd: i32, access_net: u64, port: u64): i64
 /// LinuxLandlockRestrictSelf enforces ruleset_fd on the calling thread.
 export LinuxLandlockRestrictSelf(ruleset_fd: i32): i64 {
     return Syscall6(446, i64(ruleset_fd), 0, 0, 0, 0, 0)
+}
+
+/// LinuxReadProcSelfStat reads /proc/self/stat into buf and returns the byte
+/// count, or a negated errno.
+export LinuxReadProcSelfStat(buf: mut []u8): i64 {
+    path := "/proc/self/stat\u{0}"
+    var fd: i64 = -1
+    unsafe "path is a NUL-terminated static string" {
+        // AT_FDCWD (-100), O_RDONLY | O_CLOEXEC (0x80000 on both x86_64 and aarch64).
+        fd = Syscall6(NrOpenAt(), -100, Cast[i64](raw.Addr(raw.StrData(path))), 0x80000, 0, 0, 0)
+    }
+    if fd < 0 {
+        return fd
+    }
+    defer { _ = Syscall6(NrClose(), fd, 0, 0, 0, 0, 0) }
+    var got := 0
+    for got < buf.Len() {
+        var n: i64 = 0
+        unsafe "buf[got..] is writable for the synchronous read" {
+            n = Syscall6(NrRead(), fd, Cast[i64](raw.Addr(raw.DataMut(mut buf[got..]))), Cast[i64](buf.Len() - got), 0, 0, 0)
+        }
+        if n == -4 {
+            continue // EINTR
+        }
+        if n < 0 {
+            return n
+        }
+        if n == 0 {
+            break
+        }
+        got += Cast[int](n)
+    }
+    return Cast[i64](got)
 }
 
 /// LinuxCloseFd closes a Linux file descriptor.

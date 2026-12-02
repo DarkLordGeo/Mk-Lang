@@ -1,9 +1,10 @@
 // Why: a seccomp filter must hold for x32 system call numbers on x86_64, the
 // compute preset must let the Mk runtime itself keep running, and a Windows
-// handle owned by a WinJob or WinRestrictedToken must be closed exactly once.
+// handle owned by a WinJob or WinRestrictedToken must be closed exactly once;
+// Landlock must count the process's threads before it restricts one.
 //
-// What: tests of the x32 guard, the runtime base allowlist, handle ownership
-// and the Win32 error codes the plat layer reports.
+// What: tests of the x32 guard, the runtime base allowlist, handle ownership,
+// the Win32 error codes the plat layer reports, and ParseStatThreads.
 //
 // How: runs compiled programs through EvalSeccompBpf (tests_sandbox.mk) for
 // both architectures, and live Job Object and token calls on Windows.
@@ -79,79 +80,121 @@ test "aarch64 filters carry no x32 guard" (sys: &System) {
 
 // HostNr picks the x86_64 or the aarch64 number of a system call.
 HostNr(x64: u32, a64: u32): u32 {
-    return if HostAuditArch() == AuditArchAarch64 { a64 } else { x64 }
+    return ArchNr(HostAuditArch(), x64, a64)
+}
+
+ArchNr(arch: u32, x64: u32, a64: u32): u32 {
+    return if arch == AuditArchAarch64 { a64 } else { x64 }
 }
 
 test "the compute preset allows what the Mk runtime calls and nothing that escapes" (sys: &System) {
     a := sys.arena
     f := MinimalComputeSeccomp(a, 1).Must()
     insns := f.Build(a).Must()
-    arch := HostAuditArch()
+    CheckRuntimeBase(insns, HostAuditArch(), RetErrno(1))
+}
+
+test "the runtime base is exact on x86_64 and aarch64 under any default" (sys: &System) {
+    a := sys.arena
+    archs: [2]u32 = [AuditArchX8664, AuditArchAarch64]
+    for arch in archs {
+        defaults: [3]u32 = [RetErrno(38), SeccompRetKillProcess, SeccompRetTrap]
+        for d in defaults {
+            var f := NewSeccompFilter(a, arch, d)
+            f.AllowRuntimeBase().Must()
+            insns := f.Build(a).Must()
+            CheckRuntimeBase(insns, arch, d)
+            // A rule added after the base still applies.
+            var g := NewSeccompFilter(a, arch, d)
+            g.AllowRuntimeBase().Must()
+            g.Allow(ArchNr(arch, 59, 221)).Must()
+            g_insns := g.Build(a).Must()
+            Assert(EvalSeccompBpf(g_insns, arch, ArchNr(arch, 59, 221), NoArgs()) == SeccompRetAllow)
+            Assert(EvalSeccompBpf(g_insns, arch, ArchNr(arch, 257, 56), NoArgs()) == d)
+        }
+    }
+    // The other architecture's numbers are killed by the arch check.
+    var x := NewSeccompFilter(a, AuditArchX8664, RetErrno(1))
+    x.AllowRuntimeBase().Must()
+    x_insns := x.Build(a).Must()
+    Assert(EvalSeccompBpf(x_insns, AuditArchAarch64, 63, NoArgs()) == SeccompRetKillProcess)
+    // An architecture the kit does not know is refused.
+    var bad := NewSeccompFilter(a, 0xC00000F3, RetErrno(1))
+    var refused := false
+    _ = bad.AllowRuntimeBase() else err {
+        refused = IsInvalidRuleErr(err)
+    }
+    Assert(refused)
+}
+
+// CheckRuntimeBase checks a program built from AllowRuntimeBase on arch whose
+// default action is deny.
+CheckRuntimeBase(insns: []SockFilter, arch: u32, deny: u32) {
     args := NoArgs()
     // The runtime's own calls: memory, threads, scheduling, time, signals, the epoll poller.
     allowed: [30]u32 = [
-        HostNr(0, 63),    // read
-        HostNr(1, 64),    // write
-        HostNr(3, 57),    // close
-        HostNr(9, 222),   // mmap
-        HostNr(10, 226),  // mprotect
-        HostNr(11, 215),  // munmap
-        HostNr(12, 214),  // brk
-        HostNr(28, 233),  // madvise
-        HostNr(13, 134),  // rt_sigaction
-        HostNr(14, 135),  // rt_sigprocmask
-        HostNr(15, 139),  // rt_sigreturn
-        HostNr(131, 132), // sigaltstack
-        HostNr(24, 124),  // sched_yield
-        HostNr(204, 123), // sched_getaffinity
-        HostNr(35, 101),  // nanosleep
-        HostNr(230, 115), // clock_nanosleep
-        HostNr(228, 113), // clock_gettime
-        HostNr(39, 172),  // getpid
-        HostNr(186, 178), // gettid
-        HostNr(234, 131), // tgkill
-        HostNr(202, 98),  // futex
-        HostNr(60, 93),   // exit
-        HostNr(231, 94),  // exit_group
-        HostNr(219, 128), // restart_syscall
-        HostNr(233, 21),  // epoll_ctl
-        HostNr(281, 22),  // epoll_pwait
-        441,              // epoll_pwait2
-        HostNr(271, 73),  // ppoll
-        HostNr(318, 278), // getrandom
-        HostNr(290, 19),  // eventfd2
+        ArchNr(arch, 0, 63),    // read
+        ArchNr(arch, 1, 64),    // write
+        ArchNr(arch, 3, 57),    // close
+        ArchNr(arch, 9, 222),   // mmap
+        ArchNr(arch, 10, 226),  // mprotect
+        ArchNr(arch, 11, 215),  // munmap
+        ArchNr(arch, 12, 214),  // brk
+        ArchNr(arch, 28, 233),  // madvise
+        ArchNr(arch, 13, 134),  // rt_sigaction
+        ArchNr(arch, 14, 135),  // rt_sigprocmask
+        ArchNr(arch, 15, 139),  // rt_sigreturn
+        ArchNr(arch, 131, 132), // sigaltstack
+        ArchNr(arch, 24, 124),  // sched_yield
+        ArchNr(arch, 204, 123), // sched_getaffinity
+        ArchNr(arch, 35, 101),  // nanosleep
+        ArchNr(arch, 230, 115), // clock_nanosleep
+        ArchNr(arch, 228, 113), // clock_gettime
+        ArchNr(arch, 39, 172),  // getpid
+        ArchNr(arch, 186, 178), // gettid
+        ArchNr(arch, 234, 131), // tgkill
+        ArchNr(arch, 202, 98),  // futex
+        ArchNr(arch, 60, 93),   // exit
+        ArchNr(arch, 231, 94),  // exit_group
+        ArchNr(arch, 219, 128), // restart_syscall
+        ArchNr(arch, 233, 21),  // epoll_ctl
+        ArchNr(arch, 281, 22),  // epoll_pwait
+        441,                    // epoll_pwait2
+        ArchNr(arch, 271, 73),  // ppoll
+        ArchNr(arch, 318, 278), // getrandom
+        ArchNr(arch, 290, 19),  // eventfd2
     ]
     for nr in allowed {
         Assert(EvalSeccompBpf(insns, arch, nr, args) == SeccompRetAllow)
     }
     // A new thread (CLONE_THREAD, the runtime's carrier flags) is allowed; a new process is not.
-    clone := HostNr(56, 220)
+    clone := ArchNr(arch, 56, 220)
     var thread_args := NoArgs()
     thread_args[0] = 0x100 | 0x200 | 0x400 | 0x800 | 0x10000 | 0x40000 | 0x100000 | 0x200000
     Assert(EvalSeccompBpf(insns, arch, clone, thread_args) == SeccompRetAllow)
     var fork_args := NoArgs()
     fork_args[0] = 17 // SIGCHLD
-    Assert(EvalSeccompBpf(insns, arch, clone, fork_args) == RetErrno(1))
+    Assert(EvalSeccompBpf(insns, arch, clone, fork_args) == deny)
     var vfork_args := NoArgs()
     vfork_args[0] = 0x100 | 0x4000 | 0x1000 | 17 // CLONE_VM | CLONE_VFORK | CLONE_PIDFD | SIGCHLD
-    Assert(EvalSeccompBpf(insns, arch, clone, vfork_args) == RetErrno(1))
+    Assert(EvalSeccompBpf(insns, arch, clone, vfork_args) == deny)
 
     denied: [12]u32 = [
-        HostNr(59, 221),  // execve
-        HostNr(257, 56),  // openat
-        437,              // openat2
-        HostNr(41, 198),  // socket
-        HostNr(42, 203),  // connect
-        HostNr(101, 117), // ptrace
-        425,              // io_uring_setup
-        426,              // io_uring_enter
-        427,              // io_uring_register
-        435,              // clone3
-        HostNr(62, 129),  // kill
-        HostNr(157, 167), // prctl
+        ArchNr(arch, 59, 221),  // execve
+        ArchNr(arch, 257, 56),  // openat
+        437,                    // openat2
+        ArchNr(arch, 41, 198),  // socket
+        ArchNr(arch, 42, 203),  // connect
+        ArchNr(arch, 101, 117), // ptrace
+        425,                    // io_uring_setup
+        426,                    // io_uring_enter
+        427,                    // io_uring_register
+        435,                    // clone3
+        ArchNr(arch, 62, 129),  // kill
+        ArchNr(arch, 157, 167), // prctl
     ]
     for nr in denied {
-        Assert(EvalSeccompBpf(insns, arch, nr, args) == RetErrno(1))
+        Assert(EvalSeccompBpf(insns, arch, nr, args) == deny)
     }
 }
 
@@ -162,39 +205,45 @@ IsOsFailedCode(err: Error, want: i64): bool {
     }
 }
 
-test "a Job Object handle closed once is never closed again" (sys: &System) {
+test "a Job Object handle closed once leaves the handle that reuses its slot alone" (sys: &System) {
     a := sys.arena
     io := sys.io
     if Target.os != Os.Windows {
         return
     }
     lim := DefaultWorkerJobLimits()
-    var j1 := CreateJob(a, io, "", lim).Must()
-    Assert(j1.Close(io))
-    // The handle table hands the freed slot to the next handle.
-    var j2 := CreateJob(a, io, "", lim).Must()
-    // A second Close of j1 must not reach j2's handle.
-    Assert(!j1.Close(io))
+    j1 := CreateJob(a, io, "", lim).Must()
+    Assert(j1.Close(io)) // consumes j1: a second Close is E0401, a missing one E0402
+    j2 := CreateJob(a, io, "", lim).Must()
     q := j2.QueryLimits(a, io).Must()
     Assert(q.active_process_limit == 1 && q.kill_on_job_close)
     Assert(j2.Close(io))
 }
 
-test "a restricted token handle closed once is never closed again" (sys: &System) {
+test "a restricted token closed once leaves the handle that reuses its slot alone" (sys: &System) {
     a := sys.arena
     io := sys.io
     if Target.os != Os.Windows {
         return
     }
-    var t1 := CreateRestrictedToken(io, TokenDisableMaxPrivilege | TokenLua, IntegrityLow, false).Must()
+    t1 := CreateRestrictedToken(io, TokenDisableMaxPrivilege | TokenLua, IntegrityLow, false).Must()
+    Assert(t1.integrity_rid == IntegrityLow && !t1.is_restricted)
     Assert(t1.Close(io))
     lim := DefaultWorkerJobLimits()
-    var j := CreateJob(a, io, "", lim).Must()
-    Assert(!t1.Close(io))
+    j := CreateJob(a, io, "", lim).Must()
     _ = j.QueryLimits(a, io).Must()
+    t2 := CreateRestrictedToken(io, TokenDisableMaxPrivilege | TokenLua, IntegrityUntrusted, true).Must()
+    Assert(t2.is_restricted && t2.integrity_rid == IntegrityUntrusted)
+    _ = j.QueryLimits(a, io).Must()
+    Assert(t2.Close(io))
     Assert(j.Close(io))
 }
 
+test "Close of a handle-less WinJob or WinRestrictedToken consumes it and reports false" (sys: &System) {
+    io := sys.io
+    Assert(!WinJob(handle: 0).Close(io))
+    Assert(!WinRestrictedToken(handle: 0, is_restricted: true, integrity_rid: IntegrityLow).Close(io))
+}
 test "Win32 failures report the failing call's own error code" (sys: &System) {
     a := sys.arena
     io := sys.io
@@ -218,10 +267,48 @@ test "Win32 failures report the failing call's own error code" (sys: &System) {
         term_code = IsOsFailedCode(err, 6)
     }
     Assert(term_code)
+    Assert(!bogus.Close(io))
     // An unknown mitigation policy is ERROR_INVALID_PARAMETER (87).
     var pol_code := false
     _ = QueryMitigationPolicy(io, 999) else err {
         pol_code = IsOsFailedCode(err, 87)
     }
     Assert(pol_code)
+}
+
+test "ParseStatThreads reads field 20 after the last parenthesis" (sys: &System) {
+    _ = sys
+    Assert(ParseStatThreads("1234 (mk) S 1 1234 1234 0 -1 4194560 100 0 0 0 1 2 0 0 20 0 1 0 5 1000 50 18446744073709551615\n".AsBytes()) == 1)
+    Assert(ParseStatThreads("1234 (mk) R 1 1234 1234 0 -1 4194560 100 0 0 0 1 2 0 0 20 0 17 0 5 1000 50".AsBytes()) == 17)
+    // A command name with spaces and parentheses does not shift the fields.
+    Assert(ParseStatThreads("77 (a) b ) (c) S 1 77 77 0 -1 0 0 0 0 0 0 0 0 0 20 0 3 0 9 1 1\n".AsBytes()) == 3)
+    Assert(ParseStatThreads("77 (x) S 1 77 77 0 -1 0 0 0 0 0 0 0 0 0 20 0 256 0".AsBytes()) == 256)
+    // Malformed lines.
+    Assert(ParseStatThreads("".AsBytes()) == -1)
+    Assert(ParseStatThreads("77 no parenthesis S 1 2 3".AsBytes()) == -1)
+    Assert(ParseStatThreads("77 (x) S 1 77 77 0 -1 0 0 0 0 0 0 0 0 0 20 0\n".AsBytes()) == -1)
+    Assert(ParseStatThreads("77 (x) S 1 77 77 0 -1 0 0 0 0 0 0 0 0 0 20 0 1x 0".AsBytes()) == -1)
+    Assert(ParseStatThreads("77 (x) S 1 77 77 0 -1 0 0 0 0 0 0 0 0 0 20 0 -1 0".AsBytes()) == -1)
+    Assert(ParseStatThreads("77 (x) S 1 77 77 0 -1 0 0 0 0 0 0 0 0 0 20 0 9999999999 0".AsBytes()) == -1)
+}
+
+test "the thread count and Landlock are Linux only" (sys: &System) {
+    a := sys.arena
+    if Target.os == Os.Linux {
+        // The test runner itself runs several carriers.
+        Assert(ProcessThreadCount().Must() >= 1)
+        return
+    }
+    var count_unsup := false
+    _ = ProcessThreadCount() else err {
+        count_unsup = IsUnsupportedTargetErr(err)
+    }
+    Assert(count_unsup)
+    var rs := NewLandlockRuleset(a, LandlockFsReadOnly, 0)
+    rs.AllowPath("/", LandlockFsReadOnly).Must()
+    var apply_unsup := false
+    _ = ApplyLandlock(a, &rs) else err {
+        apply_unsup = IsUnsupportedTargetErr(err)
+    }
+    Assert(apply_unsup)
 }

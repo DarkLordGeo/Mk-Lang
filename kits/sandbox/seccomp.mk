@@ -5,8 +5,9 @@
 // What: SockFilter, BpfArch, ArgCmpOp, SeccompFilter builder, BPF encoding helpers,
 // SerializeBpf, and InstallSeccomp.
 //
-// How: pure-Mk classic BPF assembler emitting architecture verification, syscall
-// number dispatch, 64-bit seccomp_data argument predicates, and LE bytecode output.
+// How: pure-Mk classic BPF assembler emitting architecture verification, the x86_64
+// x32 guard, syscall number dispatch, 64-bit seccomp_data argument predicates, and
+// LE bytecode output; InstallSeccomp installs on every thread (TSYNC).
 
 import plat
 
@@ -33,6 +34,13 @@ export const SeccompDataArgsOff: u32 = 16
 
 export const AuditArchX8664: u32 = 0xC000003E
 export const AuditArchAarch64: u32 = 0xC00000B7
+
+// X32SyscallBit is __X32_SYSCALL_BIT: an x32 system call reports AUDIT_ARCH_X86_64
+// and differs from the x86_64 call only by this bit in its number.
+export const X32SyscallBit: u32 = 0x40000000
+
+// SeccompFilterFlagTsync is SECCOMP_FILTER_FLAG_TSYNC: install on every thread.
+export const SeccompFilterFlagTsync: u32 = 1
 
 export const SeccompRetKillProcess: u32 = 0x80000000
 export const SeccompRetKillThread: u32 = 0x00000000
@@ -183,6 +191,9 @@ export SeccompFilter.AddArgRule(
 }
 
 /// Build compiles the SeccompFilter into classic BPF SockFilter instructions.
+/// A call of another architecture kills the process, and so does, on x86_64,
+/// a call whose number has X32SyscallBit set: x32 calls share the x86_64 audit
+/// architecture, so without that check their numbers would pass every rule.
 export SeccompFilter.Build(&self, a: &Arena): Error![]SockFilter from a {
     if self.audit_arch != AuditArchX8664 && self.audit_arch != AuditArchAarch64 {
         fail InvalidRule(reason: "unsupported seccomp audit architecture")
@@ -193,8 +204,13 @@ export SeccompFilter.Build(&self, a: &Arena): Error![]SockFilter from a {
     try out.Push(BpfJump(BpfJmp | BpfJeq | BpfK, self.audit_arch, 1, 0))
     try out.Push(BpfStmt(BpfRet | BpfK, SeccompRetKillProcess))
 
-    if self.rules.Len() > 0 {
+    x32_guard := self.audit_arch == AuditArchX8664
+    if x32_guard || self.rules.Len() > 0 {
         try out.Push(BpfStmt(BpfLd | BpfW | BpfAbs, SeccompDataNrOff))
+    }
+    if x32_guard {
+        try out.Push(BpfJump(BpfJmp | BpfJge | BpfK, X32SyscallBit, 0, 1))
+        try out.Push(BpfStmt(BpfRet | BpfK, SeccompRetKillProcess))
     }
 
     for i in 0..self.rules.Len() {
@@ -333,7 +349,11 @@ export SerializeBpf(a: &Arena, insns: []SockFilter): Error![]u8 from a {
     return buf[..]
 }
 
-/// InstallSeccomp enables NO_NEW_PRIVS and installs the compiled seccomp-bpf filter on Linux.
+/// InstallSeccomp enables NO_NEW_PRIVS and installs the compiled seccomp-bpf filter
+/// on every thread of the process (SECCOMP_FILTER_FLAG_TSYNC), so tasks moving
+/// between carrier threads stay filtered. When a thread cannot take the filter
+/// (it runs a filter of another tree), nothing is installed and the error is
+/// OsFailed with that thread's id as code.
 export InstallSeccomp(a: &Arena, filter: &SeccompFilter): Error!void {
     if Target.os != Os.Linux {
         fail UnsupportedTarget
@@ -344,8 +364,11 @@ export InstallSeccomp(a: &Arena, filter: &SeccompFilter): Error!void {
     if nnp < 0 {
         fail OsFailed(code: -nnp, op: "prctl(PR_SET_NO_NEW_PRIVS)")
     }
-    rc := plat.LinuxInstallSeccomp(bytes)
+    rc := plat.LinuxInstallSeccomp(bytes, SeccompFilterFlagTsync)
     if rc < 0 {
-        fail OsFailed(code: -rc, op: "seccomp(SECCOMP_SET_MODE_FILTER)")
+        fail OsFailed(code: -rc, op: "seccomp(SECCOMP_SET_MODE_FILTER, TSYNC)")
+    }
+    if rc > 0 {
+        fail OsFailed(code: rc, op: "seccomp(SECCOMP_SET_MODE_FILTER, TSYNC): a thread could not take the filter")
     }
 }
