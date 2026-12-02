@@ -220,14 +220,13 @@ func (u *unit) structPat(path *ast.Path, p *ast.RecordPat, t types.TypeID) ([]ty
 		return nil, false
 	}
 	u.x.rec.fields(it.Key, true)
-	if it.Module != u.m.ID {
-		for _, f := range d.Fields {
-			if !f.Exported {
-				fn := u.c.cfg.Interner.Str(f.Name)
-				u.err(diag.E0204, p.Span(), "`"+u.str(t)+"` has private fields and is destructured only in its module").In(diag.PhaseTypes).
-					Text("field", fn).Text("type", u.str(t))
-				return nil, false
-			}
+	from := u.accessFrom()
+	for _, f := range d.Fields {
+		if u.c.canSeeField(from, it, f) != accessAllowed {
+			fn := u.c.cfg.Interner.Str(f.Name)
+			u.err(diag.E0204, p.Span(), "`"+u.str(t)+"` has private fields and is destructured only in its module").In(diag.PhaseTypes).
+				Text("field", fn).Text("type", u.str(t))
+			return nil, false
 		}
 	}
 	out := make([]types.FieldDecl, len(d.Fields))

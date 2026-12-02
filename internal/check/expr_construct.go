@@ -124,9 +124,10 @@ func (u *unit) construct(e *ast.CallExpr, h head, variant int, name ast.Node, wa
 			d.Text("reason", "repeated").Fact("repeated", diag.TextList(repeated...))
 		}
 	}
-	if it.Kind == types.KindStruct && it.Module != u.m.ID {
+	if it.Kind == types.KindStruct {
+		from := u.accessFrom()
 		for _, f := range fields {
-			if !f.Exported {
+			if c.canSeeField(from, it, f) != accessAllowed {
 				fn := u.c.cfg.Interner.Str(f.Name)
 				u.err(diag.E0204, e.Span(), "`"+tname+"` has private fields and cannot be constructed outside its module").In(diag.PhaseTypes).
 					Text("field", fn).Text("type", tname)

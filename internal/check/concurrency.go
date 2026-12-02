@@ -510,7 +510,8 @@ func (u *unit) unsafeOnly(it types.ItemID) string {
 // audited there.
 func (u *unit) unsafeDoors(it types.ItemID) string {
 	item := u.c.cfg.Items.Get(it)
-	if item.Kind != types.KindFunc || !item.Exported || (u.m != nil && item.Module == u.m.ID) {
+	from := u.accessFrom()
+	if item.Kind != types.KindFunc || item.Module == from.module || u.c.canSee(from, item) != accessAllowed {
 		return ""
 	}
 	mod := u.c.cfg.Items.Module(item.Module)
