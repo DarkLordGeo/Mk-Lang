@@ -1,5 +1,6 @@
-// Why: TLS needs a certificate chain checked; std does not call macOS's
-// Security framework, so std.x509 checks chains itself, as on Linux.
+// Why: TLS needs a certificate chain checked; std does not ask macOS's
+// Security framework to check one (it reads only its trusted roots,
+// keychain.mk), so std.x509 checks chains itself, as on Linux.
 //
 // What: CertChainMax and CertVerify.
 //
