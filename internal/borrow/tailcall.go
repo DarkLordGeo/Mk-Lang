@@ -39,17 +39,18 @@ func (c *checker) tailCall(st *state, ctx *stmtCtx, t *mir.Terminator) {
 		st = outs[0].st
 	}
 	if c.report {
-		for r := range c.roots {
+		// Only a local's root has one of these kinds.
+		for _, r := range c.linearLocals() {
 			ri := &c.roots[r]
-			if !ri.linear || ri.kind != rkUser && ri.kind != rkTemp && ri.kind != rkScope && ri.kind != rkHolder {
+			if ri.kind != rkUser && ri.kind != rkTemp && ri.kind != rkScope && ri.kind != rkHolder {
 				continue
 			}
-			if initOf(st.get(rootID(r)))&initI == 0 {
+			if initOf(st.get(r))&initI == 0 {
 				continue
 			}
-			d := c.errAt(diag.E0402, ctx.span, "%s is not consumed before this `become`, and nothing runs after its callee", c.rootName(rootID(r))).
-				Text("place", c.rootName(rootID(r)))
-			c.releaseFacts(d, rootID(r), ri.typ)
+			d := c.errAt(diag.E0402, ctx.span, "%s is not consumed before this `become`, and nothing runs after its callee", c.rootName(r)).
+				Text("place", c.rootName(r))
+			c.releaseFacts(d, r, ri.typ)
 		}
 	}
 	exit := mir.ExitNormal

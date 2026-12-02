@@ -539,11 +539,15 @@ func (m *mb) validate(t testing.TB) {
 	}
 }
 
-// check validates the body, runs Check and returns its result.
+// check validates the body, runs Check and returns its result, after
+// checking that solve settles where running every block again settles
+// (sameSolve).
 func (m *mb) check(t testing.TB) *Result {
 	t.Helper()
 	m.validate(t)
-	return Check(m.b, m.k.env(m.sig))
+	r := Check(m.b, m.k.env(m.sig))
+	m.sameSolve(t, r)
+	return r
 }
 
 // got renders a result's diagnostics as "E0401@12" (code at span ID), sorted.
