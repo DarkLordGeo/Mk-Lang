@@ -130,6 +130,7 @@ type FuncSym struct {
 	RowKind   uint32
 	RowSym    string     // symbol name for the private FuncRow descriptor
 	Lines     *FuncLines // line table (lines.go), nil for code with no source
+	Epilogues []Epilogue // each exit after its `leave` (epilogue.go)
 }
 
 // ObjModule collects all functions, static data, and external symbols of one pack.
@@ -781,11 +782,15 @@ func (a *x64Asm) callReg(r Reg) {
 	a.modRM(2, uint8(r))
 }
 
-// jmpReg is jmp r (FF /4).
+// jmpReg is jmp r with REX.W (REX.W FF /4). REX.W changes nothing in 64-bit
+// mode, but the Win64 unwinder takes a jump through a register after an
+// epilogue for a tail call out of the function only when it carries REX.W.
 func (a *x64Asm) jmpReg(r Reg) {
+	rex := uint8(0x48)
 	if r >= 8 {
-		a.u8(0x41)
+		rex |= 0x01
 	}
+	a.u8(rex)
 	a.u8(0xFF)
 	a.modRM(4, uint8(r))
 }

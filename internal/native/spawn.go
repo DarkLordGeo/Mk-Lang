@@ -338,6 +338,7 @@ func (fe *fnEmit) emitThunk(name string, key thunkKey, slots []types.TypeID, off
 		RowKind:   rowOther,
 		RowSym:    "mk.fr." + name,
 		Lines:     te.linesAt(fe.spanOf(fe.span), shift),
+		Epilogues: te.finishEpilogues(shift),
 	}
 }
 
@@ -349,12 +350,7 @@ func (fe *fnEmit) retBool(b bool) {
 		v = 1
 	}
 	a.movImm64(RAX, v)
-	if fe.win {
-		a.movLoad(8, RDI, RBP, -8)
-		a.movLoad(8, RSI, RBP, -16)
-	}
-	a.leave()
-	a.ret()
+	fe.epilogue(a.ret)
 }
 
 // widenErrSide writes the error of the E1!T at rbp - srcOff (srcT, its tag

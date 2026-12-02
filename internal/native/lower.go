@@ -55,8 +55,9 @@ type fnEmit struct {
 	span    mir.SpanID
 	nsite   int
 	win     bool
-	rc      regCache  // locals still held in registers
-	rows    []LineRow // line rows at body offsets (lines.go)
+	rc      regCache   // locals still held in registers
+	rows    []LineRow  // line rows at body offsets (lines.go)
+	epis    []Epilogue // exits at body offsets (epilogue.go)
 	// inPtr is, per parameter passed as a pointer in a register, the frame
 	// slot that keeps that incoming pointer for a tail call (0: none).
 	inPtr []int32
@@ -201,6 +202,7 @@ func (pe *packEmit) emitFunc(fi int, f *Func) (*FuncSym, error) {
 		RowKind:   rowMk,
 		RowSym:    "mk.fr." + f.Symbol,
 		Lines:     fe.finishLines(shift),
+		Epilogues: fe.finishEpilogues(shift),
 	}, nil
 }
 
@@ -442,12 +444,7 @@ func (fe *fnEmit) emitReturn() {
 			}
 		}
 	}
-	if fe.win {
-		a.movLoad(8, RDI, RBP, -8)
-		a.movLoad(8, RSI, RBP, -16)
-	}
-	a.leave()
-	a.ret()
+	fe.epilogue(a.ret)
 }
 
 func (fe *fnEmit) emitSwitch(t *mir.Terminator) {

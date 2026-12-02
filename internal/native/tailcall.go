@@ -17,7 +17,9 @@
 // may have changed through a shared reference, is copied back through that
 // pointer, a hidden result pointer passes on the
 // caller's own, register arguments are loaded last, and the epilogue ends in
-// a jump to the callee (through R11 for a fn value).
+// a jump to the callee (through R11 for a fn value, a REX.W jmp, the form
+// the Win64 unwinder takes for a tail call), recorded for .eh_frame
+// (epilogue.go).
 
 package native
 
@@ -145,16 +147,13 @@ func (fe *fnEmit) emitTailCall(t *mir.Terminator) {
 	if t.Callee.Kind == mir.CallValue {
 		a.movLoad(8, R11, RBP, -fnOff)
 	}
-	if fe.win {
-		a.movLoad(8, RDI, RBP, -8)
-		a.movLoad(8, RSI, RBP, -16)
-	}
-	a.leave()
-	if t.Callee.Kind == mir.CallValue {
-		a.jmpReg(R11)
-		return
-	}
-	a.jmpSym(sym)
+	fe.epilogue(func() {
+		if t.Callee.Kind == mir.CallValue {
+			a.jmpReg(R11)
+		} else {
+			a.jmpSym(sym)
+		}
+	})
 }
 
 // checkTailSig asserts what check guarantees of a tail call: the callee's

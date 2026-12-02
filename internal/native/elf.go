@@ -3,7 +3,8 @@
 //
 // What: buildELF turns an ObjModule into valid ELF64-x86-64 bytes with per-fn
 // .text.<sym> sections, mk_funcs SHF_LINK_ORDER FuncRow descriptors, .eh_frame
-// CIE/FDE unwind info, DWARF line tables (dwarf.go),
+// CIE/FDE unwind info (each FDE's prologue and epilogue rows: epilogue.go),
+// DWARF line tables (dwarf.go),
 // .rodata/.data.rel.ro/.data/.bss, .note.GNU-stack, and
 // .symtab/.strtab/.shstrtab/.rela.* sections.
 //
@@ -260,15 +261,7 @@ func buildELF(mod *ObjModule) ([]byte, error) {
 		ehSec.data = append(ehSec.data, cie...)
 		for i, fn := range mod.Funcs {
 			fdeStart := len(ehSec.data)
-			// 32-byte FDE: length=28, CIE_pointer=fdeStart+4, PC_begin(4)+PC_range(4)+augLen(1)+CFI(8)+pad(7)
-			fde := make([]byte, 32)
-			binary.LittleEndian.PutUint32(fde[0:], 28)
-			binary.LittleEndian.PutUint32(fde[4:], uint32(fdeStart+4))
-			binary.LittleEndian.PutUint32(fde[12:], uint32(len(fn.Code)))
-			fde[16] = 0 // augLen
-			// advance_loc 1 (push rbp), def_cfa_offset 16, offset rbp(6) at -16(2*8), advance_loc 3 (mov rbp,rsp), def_cfa_register rbp(6)
-			copy(fde[17:], []byte{0x41, 0x0E, 0x10, 0x86, 0x02, 0x43, 0x0D, 0x06})
-			ehSec.data = append(ehSec.data, fde...)
+			ehSec.data = append(ehSec.data, ehFrameFDE(fdeStart, fn)...) // epilogue.go
 			ehSec.relas = append(ehSec.relas, elfRela{off: uint64(fdeStart + 8), secSym: textSecs[i], typ: rX86_64_PC32})
 		}
 		addSec(ehSec)
