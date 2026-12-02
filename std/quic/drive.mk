@@ -3,8 +3,8 @@
 // (including the T5 PTO/2 deadline cap), and flushes outgoing packets without
 // a background reader task.
 //
-// What: impl lead.Driven for QConn, RunTimers, DrainIncomingNonBlocking, and
-// HandClosingToEndpoint.
+// What: impl lead.Driven for QConn, RunTimers, DrainIncomingNonBlocking,
+// HandClosingToEndpoint, and FailOnRangeOom.
 //
 // How: Begin checks PartyReady and enters Token; Lead receives or waits on the
 // inbox with deadline capped at PTO/2 while ack-eliciting packets are in
@@ -51,6 +51,16 @@ RunTimersLocked(qc: &QConn, e: mut Engine, now: time.Instant) {
     qc.WakeSatisfied(e)
 }
 
+// Fails the connection with INTERNAL_ERROR when an acked or lost CRYPTO or
+// STREAM range could not be recorded for want of memory. O(1).
+FailOnRangeOom(e: mut Engine, now: time.Instant) {
+    crypto_hit := e.crypto.TakeRangeOom()
+    streams_hit := e.streams.TakeRangeOom()
+    if crypto_hit || streams_hit {
+        e.FailTransport(ErrInternal, 0, now)
+    }
+}
+
 ApplyRecoveryEvent(e: mut Engine, now: time.Instant, unblocked: bool): OutOfMemory!void {
     a := e.h.Alloc()
     space := e.rec.GetLossTimeAndSpace().space
@@ -61,6 +71,7 @@ ApplyRecoveryEvent(e: mut Engine, now: time.Instant, unblocked: bool): OutOfMemo
     res := if unblocked { e.rec.OnDatagramReceived(now, lost.ItemsMut()) } else { e.rec.OnTimeout(now, lost.ItemsMut()) }
     if res.lost > 0 {
         HandleLostFrames(e, lost.Items()[0..res.lost])
+        FailOnRangeOom(e, now)
     }
     if res.probes > 0 {
         e.probe_owed_space = some(e.rec.PtoSpace())
@@ -87,6 +98,7 @@ QConn.DrainIncomingNonBlocking(&self, nc: Io) {
             var g := self.eng.Lock(nc).Must()
             e := mut *g.Mut()
             ProcessDatagram(e, nc, mut rx_buf[0..item.n], item.peer, now)
+            FailOnRangeOom(e, now)
             self.WakeSatisfied(e)
             g.Unlock()
         }
@@ -99,6 +111,7 @@ QConn.DrainIncomingNonBlocking(&self, nc: Io) {
             var g := self.eng.Lock(nc).Must()
             e := mut *g.Mut()
             ProcessDatagram(e, nc, mut rx_buf[0..info.len], info.from, now)
+            FailOnRangeOom(e, now)
             self.WakeSatisfied(e)
             g.Unlock()
         }
@@ -298,6 +311,7 @@ impl lead.Driven for QConn {
             var g := self.eng.Lock(nc).Must()
             e := mut *g.Mut()
             ProcessDatagram(e, nc, mut rx_buf[0..got_len], got_from, now)
+            FailOnRangeOom(e, now)
             self.WakeSatisfied(e)
             g.Unlock()
             self.DrainIncomingNonBlocking(nc)
