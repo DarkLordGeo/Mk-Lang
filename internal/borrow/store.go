@@ -751,7 +751,10 @@ func (c *checker) declaredIntoTarget(p types.ParamIndex, w []uint32, l loanID, a
 // alone: a local Arena, a parameter's p#A), unless the write stays in the
 // parameter's own value beside the view (ownInline); a target reached
 // directly stays, allocator or not. The store cases apply at every final
-// root.
+// root. A parameter's node is written at the field path of the place the
+// loan names followed by the write's fields, and at no known path (all of
+// the parameter) when the loan borrows all of its struct but the deref
+// lands inside it (derefInsideParam: `ri := mut q.inner; ri.r = v`).
 //
 // The walk on extends to every root through which the write reaches
 // writable memory, the memory the writable walk reaches at a call: (1) a
@@ -825,8 +828,9 @@ func (c *checker) directWrite(st *state, ctx *stmtCtx, p pathID, S setID) {
 			}
 			for _, l := range c.sets.get(h) {
 				if t := c.loans[l].target; t != noRoot {
+					inside := c.derefInsideParam(loanID(l), t, pi.types[si])
 					var pth []uint32
-					if c.roots[t].kind == rkAbstract {
+					if c.roots[t].kind == rkAbstract && !inside {
 						pth = concatPaths(c.fieldPathOfLoan(loanID(l), t), after)
 					}
 					add(t, c.fieldOfLoan(loanID(l), t), pth)
@@ -836,7 +840,10 @@ func (c *checker) directWrite(st *state, ctx *stmtCtx, p pathID, S setID) {
 					// A deref onto p#2 also lands on p#A, reached
 					// directly, as on one merged node.
 					if a := c.allocOf(t); a != noRoot && !c.loans[l].noAlloc {
-						ap := concatPaths(c.fieldPathOfLoan(loanID(l), t), after)
+						var ap []uint32
+						if !inside {
+							ap = concatPaths(c.fieldPathOfLoan(loanID(l), t), after)
+						}
 						add(a, -1, ap)
 						if directCap < 0 {
 							c.noteCapField(a, loanID(l))

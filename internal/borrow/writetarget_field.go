@@ -11,8 +11,10 @@
 // and abstractWritePrefix, the parameter-relative field path of the place a
 // loan reaches in a parameter's node; paramStructStep, whether a step
 // indexes the parameter's own struct (its isolated field nodes and
-// allocator fields apply); writeArgType and writeStepTypes, the type each
-// step indexes; inlinePlaceOf, the one place of a type inside another.
+// allocator fields apply); derefInsideParam, whether a body's write through
+// a loan of all of a parameter's struct lands inside it, at no known path;
+// writeArgType and writeStepTypes, the type each step indexes;
+// inlinePlaceOf, the one place of a type inside another.
 // How: they read the loan's place (keyOf for a split local, fieldPathOfLoan
 // for a parameter's node, the place of a borrow through a deref, which has
 // no target root) instead of assuming the loan borrows its whole target, and
@@ -258,6 +260,20 @@ func (c *checker) paramStructLoan(l loanID, t rootID, si int) bool {
 	}
 	steps := c.paths.get(lo.place).steps
 	return len(steps) > 0 && steps[len(steps)-1].kind == stDeref
+}
+
+// derefInsideParam reports whether a deref through loan l, a loan of all of
+// the struct t's parameter points at (paramStructLoan), lands on a value of
+// another type than that struct, ref (the type after the deref): the
+// reference points inside the struct, at a place the loan does not name
+// (`ri := mut q.inner`, a result of InnerOf(q), `mut self.inner`), so a
+// write through it lands at no known path in the parameter.
+func (c *checker) derefInsideParam(l loanID, t rootID, ref types.TypeID) bool {
+	if !c.paramStructLoan(l, t, 0) {
+		return false
+	}
+	b, ok := c.paramPathType(t, nil)
+	return !ok || b != c.unwrapStepContainer(ref)
 }
 
 // writeArgType is the type of argument p of the call whose steps 3 and 4 run
