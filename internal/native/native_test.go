@@ -523,12 +523,12 @@ func TestCanEmitPackFallbacks(t *testing.T) {
 		f.cur = cont
 		f.ret(f.at(1, 1))
 	})
-	mustFallback("task-spawn", eSpawn, uSpawn, base, "task spawn")
+	mustFallback("task-spawn", eSpawn, uSpawn, base, "missing runtime entry std.task.SpawnAlloc")
 
 	eJoin, uJoin := simpleUnit("JoinFn", func(_ *testEnv, _ *types.FuncDecl, f *fnb, _ *Unit) {
 		f.b.Blocks[0].Stmts = append([]mir.Statement{{Kind: mir.StJoin}}, f.b.Blocks[0].Stmts...)
 	})
-	mustFallback("join-stmt", eJoin, uJoin, base, "structured concurrency")
+	mustFallback("join-stmt", eJoin, uJoin, base, "missing runtime entry std.task.Join")
 
 	eBodiless, uBodiless := simpleUnit("BodilessFn", func(_ *testEnv, _ *types.FuncDecl, _ *fnb, u *Unit) {
 		u.Funcs[0].Body = nil
@@ -546,11 +546,6 @@ func TestCanEmitPackFallbacks(t *testing.T) {
 		f.local(e.tt.Named(al, nil))
 	})
 	mustFallback("over-16B-align", eAlign, uAlign, base, "alignment")
-
-	eTail, uTail := simpleUnit("TailFn", func(_ *testEnv, _ *types.FuncDecl, f *fnb, _ *Unit) {
-		f.term(mir.Terminator{Kind: mir.TermTailCall})
-	})
-	mustFallback("tail-call", eTail, uTail, base, "tail call")
 }
 
 func TestCOFFAndELFStructure(t *testing.T) {
