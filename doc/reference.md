@@ -7673,6 +7673,7 @@ Start(): int {
 | Code | Name | Reported for |
 |---|---|---|
 | E0101 | syntax | A method body inside an `interface`, a `where` clause ([interfaces](#interfaces)), a bound in a method's type prefix ([generic types](#generic-types)) |
+| E0206 | duplicate-name | A method two bounds of a type parameter declare, called on a value of it, or `Next` reached by `for v in x` over one ([interfaces](#interfaces)) |
 | E0301 | type-mismatch | An interface used as a type, `T.New()` on a type parameter ([interfaces](#interfaces)) |
 | E0402 | not-consumed | A value of an unbounded `T` dropped ([built-in bounds](#built-in-bounds)) |
 | E0608 | flow-mismatch | An `impl` method that borrows or stores more than its interface says ([ownership](#ownership-in-interface-methods)) |
