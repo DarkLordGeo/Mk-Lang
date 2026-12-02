@@ -3,10 +3,12 @@
 // lengthens a scalar; each scalar must map the same whatever path and
 // position meet it, for any bytes str.From accepts.
 // What: TcFzScalar, TcFzMap, TcFzValid, TcFzSame, TcFzCheckIn and
-// TcFzCheck (the fuzz target over byte strings, valid UTF-8 or not); the
-// test block fuzz_textcase_bytes, which runs it over
-// std/testdata/fuzz/fuzz_textcase_bytes, and one that runs it on a cased
-// scalar at every offset of ASCII text up to 200 bytes long.
+// TcFzCheck (the fuzz target over byte strings, valid UTF-8 or not) and
+// TcFzStale; the test block fuzz_textcase_bytes, which runs it over
+// std/testdata/fuzz/fuzz_textcase_bytes, one that runs it on a cased scalar
+// at every offset of ASCII text up to 200 bytes long, and one that maps a
+// cased scalar between ASCII runs into arena memory filled with 0xFF, so
+// every output byte the mapping leaves unwritten shows.
 // How: str.From's verdict must equal a scalar-at-a-time decoder's of its
 // own; for accepted text each mapping must be well-formed UTF-8 and the
 // concatenation of each scalar mapped alone, and ToLower and ToUpper must
@@ -158,6 +160,67 @@ test "a cased scalar at every offset of ASCII text up to 200 bytes long" (sys: &
                 }
                 TcFzCheckIn(&a, buf[0..n + sb.Len()])
                 a.Reset()
+            }
+        }
+    }
+}
+
+// TcFzStale fills the next 512 bytes a hands out with 0xFF, never a UTF-8
+// byte, and resets a, so a mapping's output lands on stale bytes.
+TcFzStale(a: mut Arena) {
+    junk := a.Slice[u8](512) else { Panic("out of memory") }
+    for k in 0..junk.Len() {
+        junk[k] = 0xFF
+    }
+    a.Reset()
+}
+
+test "a cased scalar between ASCII runs maps into an arena holding stale bytes" (sys: &System) {
+    var a := try Arena.New(sys.heap)
+    defer a.Free()
+    var buf: [168]u8 = [0; 168]
+    // 32 ASCII, U+00E9, 60 ASCII: the last vector block is ASCII, the one
+    // before it holds the scalar.
+    for k in 0..32 {
+        buf[k] = 0x61
+    }
+    buf[32] = 0xC3
+    buf[33] = 0xA9
+    for k in 34..94 {
+        buf[k] = 0x62
+    }
+    s := str.From(buf[0..94]) else { Panic("encode") }
+    TcFzStale(mut a)
+    up := s.ToUpper(&a) else { Panic("out of memory") }
+    ub := up.AsBytes()
+    Assert(ub.Len() == 94 && TcFzValid(ub).ok)
+    for k in 0..94 {
+        want: u8 = if k < 32 { 0x41 } else if k == 32 { 0xC3 } else if k == 33 { 0x89 } else { 0x42 }
+        Assert(ub[k] == want)
+    }
+    a.Reset()
+    // Every split of up to 80 ASCII bytes before and after each cased
+    // scalar, in each mode.
+    text := "The Quick Brown Fox Jumps Over The Lazy Dog, 0123456789 @[`{~ "
+    for p in 0..81 {
+        for q in 0..81 {
+            for sc in TcFzScalars {
+                sb := sc.AsBytes()
+                for k in 0..p {
+                    buf[k] = text.Byte(k % text.Len())
+                }
+                for k in 0..sb.Len() {
+                    buf[p + k] = sb[k]
+                }
+                for k in 0..q {
+                    buf[p + sb.Len() + k] = text.Byte((p + k) % text.Len())
+                }
+                t := str.From(buf[0..p + sb.Len() + q]) else { Panic("encode") }
+                for mode in 0..3 {
+                    TcFzStale(mut a)
+                    TcFzSame(&a, t, mode)
+                    a.Reset()
+                }
             }
         }
     }
