@@ -9,7 +9,7 @@
 //
 // How: a const SharedRef erases a flat fn; the program prints Is for the flat
 // and the per-field type, then calls Get with the per-field type, which must
-// panic with code 8 before the fn is called. At compile time, consts compare
+// panic (code 8; the process exits 101) before the fn is called. At compile time, consts compare
 // erased.Key of the two spellings (and of a per-field clause against the
 // same clause with the fields swapped) and must check clean and be false.
 
@@ -97,10 +97,12 @@ func TestSTDDYN_FnKeyKeepsFlowClause(t *testing.T) {
 		{"both-release", fnKeyMain, "true false 6 5\n", []string{"--release"}},
 		{"per-field-dev", fnKeyPerOnly, "false\n", nil},
 		{"per-field-release", fnKeyPerOnly, "false\n", []string{"--release"}},
+		{"both-native", fnKeyMain, "true false 6 5\n", []string{"--backend", "native"}},
+		{"per-field-native", fnKeyPerOnly, "false\n", []string{"--backend", "native"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
-			dynRun(t, c.src, 8, c.want, "", c.flags...)
+			dynRun(t, c.src, 101, c.want, "dyn: an erased object recovered as a type it was not made from", c.flags...)
 		})
 	}
 }

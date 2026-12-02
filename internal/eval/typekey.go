@@ -96,11 +96,11 @@ func (e *typeKeyEnc) fn(f *types.FnType) {
 	}
 	e.typ(f.Result)
 	e.errors(f.Errors)
-	e.h.Uvarint(uint64(len(f.Sources)))
-	for _, s := range f.Sources {
-		e.h.Uvarint(uint64(s.Param))
-		e.h.Bool(s.Behind)
-		e.fieldSteps(s.Path)
+	e.sources(f.Sources)
+	e.h.Uvarint(uint64(len(f.Fields)))
+	for _, fs := range f.Fields {
+		e.h.Uvarint(uint64(fs.Field))
+		e.sources(fs.Sources)
 	}
 	e.h.Uvarint(uint64(len(f.Stores)))
 	for _, s := range f.Stores {
@@ -111,6 +111,15 @@ func (e *typeKeyEnc) fn(f *types.FnType) {
 	e.h.Uvarint(uint64(len(f.Ends)))
 	for _, p := range f.Ends {
 		e.h.Uvarint(uint64(p))
+	}
+}
+
+func (e *typeKeyEnc) sources(ss []types.Source) {
+	e.h.Uvarint(uint64(len(ss)))
+	for _, s := range ss {
+		e.h.Uvarint(uint64(s.Param))
+		e.h.Bool(s.Behind)
+		e.fieldSteps(s.Path)
 	}
 }
 

@@ -99,7 +99,13 @@ func TestTypeKeyFnFlowClauses(t *testing.T) {
 }
 
 // fnFlowKeys are the pinned keys of fnFlowCases, in order.
-var fnFlowKeys = []uint64{}
+var fnFlowKeys = []uint64{
+	0x538226ff137876f5, 0xbdec498f5696b65e, 0x4973c658a3caccbd, 0x72bd13d9889c94ea,
+	0x4226738651d6b6c2, 0x0dc4dce526b2356d, 0x4a8a745b5703be0e, 0x327c14de5427620e,
+	0x52850c4232e82bd1, 0xdb9cb25dbc701724, 0xe47bbe1be5e619a3, 0x87fc6b89d9c88a57,
+	0x390425d53a1801a8, 0x4801e81a9c259a70, 0x5f357dac9a7b25df, 0x918856f1131965ce,
+	0xc5cdf02592046198,
+}
 
 // TestTypeKeyFnEncodesEveryPart pins the number of fields of FnType and of
 // every struct it is made of, each of which typeKeyEnc.fn writes; a new
