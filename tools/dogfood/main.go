@@ -35,12 +35,16 @@
 // Each case's stdout, stderr and exit, with the paths written back as for
 // its expected files, are compared across the modes that read the same
 // case files, against the first of them; a mode that differs fails the
-// case there with a diff naming both modes, unless the known-mismatch
-// list (-known; tools/dogfood/crossmode-known.txt for the repository's
-// Dogfoods) names that difference, and a listed difference that no longer
-// reproduces fails too.
-// -changed runs only the dogfoods whose files, std modules or mk changed
-// since their last pass in a whole-folder run (<work>/dogfood-state/).
+// case there with a diff naming both modes and the line that would list
+// it, unless the known-mismatch list (-known;
+// tools/dogfood/crossmode-known.txt for the repository's Dogfoods) names
+// that difference exactly: what differed, both sides' exits and a digest of
+// the differing streams. A listed difference that no longer reproduces, or
+// reproduces otherwise, fails too, and so does an entry for two modes the
+// run ran the case in but never compared.
+// -changed runs only the dogfoods whose files, std modules, entries in the
+// known-mismatch list or mk changed since their last pass in a whole-folder
+// run (<work>/dogfood-state/).
 // Each run keeps its executables, case directories, profiles and job
 // files in a scratch directory of its own. cover builds with --release
 // --pgo-gen, runs the cases on Windows (and Linux with -target), merges

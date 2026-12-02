@@ -18,12 +18,13 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 )
 
-// suggestion is the text before the line a mismatch's diff suggests.
-const suggestion = "list it as a known mismatch: "
+// listAs is the text before the line a mismatch's diff suggests.
+const listAs = "list it as a known mismatch: "
 
 // suggestedEntry runs the harness over x with cases, DFH_DIVERGE set to
 // diverge and no list, and returns the line (newline included) suggested
@@ -37,7 +38,7 @@ func suggestedEntry(t *testing.T, cases map[string]string, diverge, cas, pair st
 		for _, r := range d.Runs {
 			for _, c := range r.Cases {
 				for _, df := range c.Diffs {
-					if _, l, ok := strings.Cut(df, suggestion); ok && strings.HasPrefix(l, prefix) {
+					if _, l, ok := strings.Cut(df, listAs); ok && strings.HasPrefix(l, prefix) {
 						return l + "\n"
 					}
 				}
@@ -104,8 +105,8 @@ func TestCrossModeKnownObservation(t *testing.T) {
 		{"same exit", cases, "m", "native-dev=code", "native-dev=code", 0, "known", "known", nil},
 		{"same crash", cases, "m", "native-dev=crash", "native-dev=crash", 0, "known", "known", nil},
 		{"same output", cases, "m", "native-dev=stdout", "native-dev=stdout", 0, "known", "known", nil},
-		{"another exit code", cases, "m", "native-dev=code", "native-dev=code4", 1, "fail", "stale", []string{"lists exit 0/3,", "now differ in exit 0/4", suggestion + "x/m " + hostTarget() + " llvm-dev,native-dev exit 0/4"}},
-		{"other output", cases, "m", "native-dev=stdout", "native-dev=stdout2", 1, "fail", "stale", []string{"now differ in stdout 0/0 ", "\"another\\n\"", suggestion}},
+		{"another exit code", cases, "m", "native-dev=code", "native-dev=code4", 1, "fail", "stale", []string{"lists exit 0/3,", "now differ in exit 0/4", listAs + "x/m " + hostTarget() + " llvm-dev,native-dev exit 0/4"}},
+		{"other output", cases, "m", "native-dev=stdout", "native-dev=stdout2", 1, "fail", "stale", []string{"now differ in stdout 0/0 ", "\"another\\n\"", listAs}},
 		{"another seed", seeded, "s", "native-dev=stdout@2", "native-dev=stdout@3", 1, "fail", "stale", []string{"now differ in stdout 0/0 ", "seed 3: differs from llvm-dev"}},
 		{"another seed too", seeded, "s", "native-dev=stdout@2", "native-dev=stdout@2,native-dev=stdout@3", 1, "fail", "stale", nil},
 	} {
@@ -130,10 +131,32 @@ func TestCrossModeKnownObservation(t *testing.T) {
 					t.Errorf("diffs %q, want %q", c.Diffs, w)
 				}
 			}
-			if tc.cross == "stale" && strings.Contains(all, suggestion+strings.TrimSuffix(entry, "\n")) {
+			if tc.cross == "stale" && strings.Contains(all, listAs+strings.TrimSuffix(entry, "\n")) {
 				t.Errorf("a stale entry is suggested again: %q", c.Diffs)
 			}
 		})
+	}
+}
+
+// TestCrossModeUnreachedSeeds: a mode that stops before seeds the other
+// ran (after six failures here) differs from it in those seeds' exits, so
+// an entry for its output alone does not tolerate the seeds it skipped.
+func TestCrossModeUnreachedSeeds(t *testing.T) {
+	cases := map[string]string{"cases/s.args": "mode\n", "cases/s.sim": "seeds 1..8\n", "cases/s.out": "same\n"}
+	line := suggestedEntry(t, cases, "native-dev=stdout", "s", "llvm-dev,native-dev", "-modes", "llvm-dev,native-dev")
+	if !regexp.MustCompile(`^x/s \S+ llvm-dev,native-dev exit,stdout 0/0,0/unreached [0-9a-f]{16}\n$`).MatchString(line) {
+		t.Errorf("suggested %q, want exit,stdout 0/0,0/unreached", line)
+	}
+	fakeEnv(t, "DFH_DIVERGE", "native-dev=stdout")
+	_, rep, _ := runCross(t, cases, "", "-modes", "llvm-dev,native-dev")
+	c := rep.Dogfoods[0].run(t, "native-dev").caseOf(t, "s")
+	if want := "seed 7: differs from llvm-dev: exit: llvm-dev exit code 0, native-dev not reached"; !strings.Contains(strings.Join(c.Diffs, "\n"), want) {
+		t.Errorf("diffs %q, want %q", c.Diffs, want)
+	}
+	// Listed as seen, it is tolerated.
+	code, rep, out := runCross(t, cases, line, "-modes", "llvm-dev,native-dev")
+	if code != 0 || rep.Dogfoods[0].CrossModes[0].Status != "known" {
+		t.Errorf("listed: exit %d\n%s", code, out)
 	}
 }
 
@@ -209,7 +232,8 @@ func TestCrossModeKnownChanged(t *testing.T) {
 	}
 	write(t, filepath.Join(dogs, "x"), files)
 	write(t, filepath.Join(dogs, "y"), dogfoodFiles("y"))
-	write(t, filepath.Join(dogs, "y"), map[string]string{"cases/m.args": "mode\n", "cases/m.out": "same\n"})
+	// y's case prints the same in every mode, whatever DFH_DIVERGE says.
+	write(t, filepath.Join(dogs, "y"), map[string]string{"cases/m.args": "echo\nhi\n", "cases/m.out": "hi\n"})
 	known := filepath.Join(tmp, "known.txt")
 	common := []string{"run", "-dir", dogs, "-work", filepath.Join(tmp, "work"), "-mk", selfExe(t), "-target", hostTarget(), "-known", known}
 	step := func(name, list, diverge string, changed bool, want int, ran bool) {
@@ -239,4 +263,22 @@ func TestCrossModeKnownChanged(t *testing.T) {
 	// is stale.
 	step("agreeing, whole folder", "", "", false, 0, true)
 	step("an entry added", entry, "", true, 1, true)
+}
+
+// TestCrossModeKnownRepoList: the repository's list parses, and every
+// entry names a case its dogfood has.
+func TestCrossModeKnownRepoList(t *testing.T) {
+	k, err := readKnown(knownFile, filepath.Join("..", "..", "Dogfoods"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range k.entries {
+		cases, err := loadCases(filepath.Join("..", "..", "Dogfoods", e.dogfood, "cases"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.ContainsFunc(cases, func(c *Case) bool { return c.Name == e.cas }) {
+			t.Errorf("line %d: %s has no case %s", e.line, e.dogfood, e.cas)
+		}
+	}
 }

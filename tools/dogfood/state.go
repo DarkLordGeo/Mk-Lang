@@ -7,7 +7,9 @@
 // digest and stdClosure.
 //
 // How: the digest of the compiler (its Go sources when mk is built from
-// the tree, compilerID; else -mk's build ID), of a dogfood's files and of the std
+// the tree, compilerID; else -mk's build ID), of the known-mismatch list's
+// entries for the dogfood (so adding, removing or editing one runs it
+// again), of a dogfood's files and of the std
 // modules it reaches (its imports, renamed or not, closed over std's own
 // imports, plus the runtime modules every program links) is kept for each
 // (dogfood, target, mode) that last passed in a run of the whole folder
@@ -154,9 +156,10 @@ func (h *harness) selectChanged(dogs []*Dogfood) []*Dogfood {
 	return out
 }
 
-// digest is the SHA-256 of the compiler's identity (h.mkID), then of d's files and of the
-// files of every std module it reaches, each as "path\x00sha256\n" in path
-// order.
+// digest is the SHA-256 of the compiler's identity (h.mkID), then of the
+// known-mismatch list's entries for d (linesFor), then of d's files and of
+// the files of every std module it reaches, each as "path\x00sha256\n" in
+// path order.
 func (h *harness) digest(d *Dogfood) string {
 	h.mu.Lock()
 	if v, ok := h.digests[d.Name]; ok {
@@ -194,6 +197,9 @@ func (h *harness) digest(d *Dogfood) string {
 	sort.Strings(files)
 	sum := sha256.New()
 	fmt.Fprintf(sum, "mk\x00%s\n", h.mkID)
+	for _, l := range h.known.linesFor(d.Name) {
+		fmt.Fprintf(sum, "known\x00%s\n", l)
+	}
 	for _, f := range files {
 		b, err := os.ReadFile(f)
 		s := "unreadable"

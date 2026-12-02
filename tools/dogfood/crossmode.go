@@ -3,32 +3,32 @@
 // differing from the others, which the expected files alone do not name.
 //
 // What: observation and observe (what one run of a case did), judged,
-// CrossReport, crossModes and compareRuns (each case's modes compared with
-// its first), and the known-mismatch list: knownList, knownEntry and
-// readKnown (tools/dogfood/crossmode-known.txt).
+// CrossReport, crossDiff, crossModes, settle and compareRuns (each case's
+// modes compared with its first); the known-mismatch list they settle
+// against is crossmode_known.go's.
 //
 // How: judge keeps every run's exit and, for the streams the case judges,
 // its stdout and stderr with the run's paths written back as $WORK,
 // $CASES and {tmp}; after every run of a dogfood, crossModes compares on
 // each target the modes that resolved the case to the same files with the
 // first such mode, seed by seed. A mode that differs fails the case there,
-// with a diff naming both modes; a difference the known-mismatch list names
-// exactly is tolerated (the mode's own failures of the case included), and
-// a listed difference that reproduces otherwise, or not at all, fails.
+// with a diff naming both modes and the line that would list it; a
+// difference the known-mismatch list names exactly (what differed, both
+// sides' exits and a digest of the differing streams) is tolerated, the
+// mode's own failures of the case included, and a listed difference that
+// reproduces otherwise, or not at all, fails.
 
 package main
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
-	"os"
-	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 )
-
-// knownFile is the repository's known-mismatch list, in tools/dogfood.
-const knownFile = "crossmode-known.txt"
 
 // diffKinds are what a cross-mode comparison looks at, in report order.
 var diffKinds = []string{"exit", "stdout", "stderr"}
@@ -42,6 +42,9 @@ type observation struct {
 	code           int
 	timedOut       bool
 	err            string // the program did not start, or the runner failed
+	// unreached is a seed the other mode ran and this one did not get
+	// to: the case's budget, or its failures, stopped it first.
+	unreached bool
 }
 
 // judged reports whether a run of the case judges its stdout and its
@@ -67,6 +70,8 @@ func observe(c *Case, s *Spec, rr *RunReport, x Subst, res result) observation {
 // out or did not run.
 func (o observation) exited() string {
 	switch {
+	case o.unreached:
+		return "not reached"
 	case o.err != "":
 		return "did not run"
 	case o.timedOut:
@@ -79,6 +84,8 @@ func (o observation) exited() string {
 // exception is also given in hex.
 func (o observation) exitText() string {
 	switch {
+	case o.unreached:
+		return "not reached (the case's time limit or its failures stopped it first)"
 	case o.err != "":
 		return "did not run (" + o.err + ")"
 	case int64(o.code) >= 0x80000000:
@@ -118,6 +125,7 @@ func (h *harness) crossModes(d *Dogfood, dr *DogReport, cases []*Case) {
 		}
 		byTarget[rr.Target] = append(byTarget[rr.Target], rr)
 	}
+	compared := map[string]bool{} // pairKey of each comparison made
 	for _, t := range targets {
 		for _, c := range cases {
 			var ref *RunReport
@@ -135,57 +143,60 @@ func (h *harness) crossModes(d *Dogfood, dr *DogReport, cases []*Case) {
 					continue // the case's files differ between the profiles
 				}
 				dr.Compared++
-				kinds, diffs := compareRuns(rc, cr, ref.mode().Name, rr.mode().Name)
-				h.settle(d, dr, t, c.Name, ref.mode().Name, rr.mode().Name, cr, kinds, diffs)
+				compared[pairKey(c.Name, t, ref.mode().Name, rr.mode().Name)] = true
+				x := compareRuns(rc, cr, ref.mode().Name, rr.mode().Name)
+				h.settle(d, dr, t, c.Name, ref.mode().Name, rr.mode().Name, cr, x)
 			}
 		}
 	}
-	if h.known == nil {
-		return
-	}
-	for _, e := range h.known.entries {
-		if e.dogfood == d.Name && !slices.ContainsFunc(cases, func(c *Case) bool { return c.Name == e.cas }) {
-			dr.Problems = append(dr.Problems, fmt.Sprintf("%s line %d names case %s, which %s does not have", h.known.path, e.line, e.cas, d.Name))
-		}
-	}
+	h.uncompared(d, dr, cases, byTarget, compared)
 }
 
 // settle records the comparison of case cas in mode with refMode: a
-// difference fails cr unless the known-mismatch list names it exactly, and
+// difference fails cr unless the known-mismatch list names it exactly (its
+// kinds, both sides' exits and the digest of the differing streams), and
 // an entry for the pair whose difference did not reproduce as listed fails
-// cr too.
-func (h *harness) settle(d *Dogfood, dr *DogReport, target, cas, refMode, mode string, cr *CaseReport, kinds, diffs []string) {
+// cr too. A difference no entry tolerates suggests the line that lists it.
+func (h *harness) settle(d *Dogfood, dr *DogReport, target, cas, refMode, mode string, cr *CaseReport, x crossDiff) {
 	var e *knownEntry
 	if h.known != nil {
 		e = h.known.find(d.Name, cas, target, refMode, mode)
 	}
-	x := &CrossReport{Target: target, Case: cas, Modes: []string{refMode, mode}, Kinds: kinds, Diffs: diffs}
+	rep := &CrossReport{Target: target, Case: cas, Modes: []string{refMode, mode}, Kinds: x.kinds, Diffs: x.diffs}
+	listed := knownEntry{dogfood: d.Name, cas: cas, target: target, ref: refMode, mode: mode, kinds: x.kinds, exits: x.exits, streams: x.streams}
+	suggest := func() {
+		if len(x.kinds) > 0 {
+			cr.Diffs = append(cr.Diffs, suggestion+listed.written())
+		}
+	}
 	switch {
-	case e != nil && slices.Equal(e.kinds, kinds):
-		x.Status = "known"
-		cr.Diffs = append(cr.Diffs, diffs...)
+	case e != nil && e.observed() == listed.observed():
+		rep.Status = "known"
+		cr.Diffs = append(cr.Diffs, x.diffs...)
 		if cr.Status == "fail" {
 			cr.Status = "known"
 			cr.Reason = fmt.Sprintf("a known mismatch, tolerated: %s line %d", h.known.path, e.line)
 		}
 	case e != nil:
-		x.Status = "stale"
+		rep.Status = "stale"
 		now := "nothing"
-		if len(kinds) > 0 {
-			now = strings.Join(kinds, ",")
+		if len(x.kinds) > 0 {
+			now = listed.observed()
 		}
 		cr.Status = "fail"
-		cr.Diffs = append(cr.Diffs, fmt.Sprintf("the known mismatch %s lists %s, and the modes now differ in %s: update or remove %s line %d", e.text(), strings.Join(e.kinds, ","), now, h.known.path, e.line))
-		cr.Diffs = append(cr.Diffs, diffs...)
-	case len(kinds) > 0:
-		x.Status = "fail"
+		cr.Diffs = append(cr.Diffs, fmt.Sprintf("the known mismatch %s lists %s, and the modes now differ in %s: update or remove %s line %d", e.text(), e.observed(), now, h.known.path, e.line))
+		cr.Diffs = append(cr.Diffs, x.diffs...)
+		suggest()
+	case len(x.kinds) > 0:
+		rep.Status = "fail"
 		cr.Status = "fail"
-		cr.Diffs = append(cr.Diffs, diffs...)
+		cr.Diffs = append(cr.Diffs, x.diffs...)
+		suggest()
 	default:
 		return
 	}
-	dr.CrossModes = append(dr.CrossModes, x)
-	h.say("  %s %s %s: %s against %s: %s (%s)", d.Name, target, cas, mode, refMode, x.Status, firstOf(cr.Diffs, strings.Join(kinds, ",")))
+	dr.CrossModes = append(dr.CrossModes, rep)
+	h.say("  %s %s %s: %s against %s: %s (%s)", d.Name, target, cas, mode, refMode, rep.Status, firstOf(cr.Diffs, strings.Join(x.kinds, ",")))
 }
 
 // caseNamed is rr's case named n, or nil.
@@ -206,51 +217,86 @@ func sameSpec(a, b *Spec) bool {
 		a.SimTest == b.SimTest && a.Pty == b.Pty && a.UsesTmp == b.UsesTmp
 }
 
-// compareRuns compares the runs of other (in mode) with those of ref (in
-// refMode), seed by seed: what differed, in diffKinds' order, and a diff
-// for each difference, naming both modes.
-func compareRuns(ref, other *CaseReport, refMode, mode string) ([]string, []string) {
-	bySeed := map[string]observation{}
-	for _, o := range other.obs {
-		bySeed[o.seed] = o
+// crossDiff is how the runs of a case in one mode differed from its runs
+// in the mode it was compared with.
+type crossDiff struct {
+	kinds []string // what differed, in diffKinds' order
+	diffs []string // one for each difference, naming both modes
+	// exits are the ends of the runs that differed, as the two modes'
+	// endTokens, "<ref>/<mode>", each pair once in seed order and joined by
+	// commas; streams is the streamDigest of the streams that differed, ""
+	// when none did.
+	exits, streams string
+}
+
+// endToken is how a run ended, in a known-mismatch entry: its exit code,
+// timeout, norun for a program that did not start, or unreached for a seed
+// the mode did not get to.
+func (o observation) endToken() string {
+	switch {
+	case o.unreached:
+		return "unreached"
+	case o.err != "":
+		return "norun"
+	case o.timedOut:
+		return "timeout"
 	}
+	return strconv.Itoa(o.code)
+}
+
+// streamDigestLen is the length of a known-mismatch entry's stream digest:
+// the first hex digits of the SHA-256 of the differing streams.
+const streamDigestLen = 16
+
+// compareRuns compares the runs of other (in mode) with those of ref (in
+// refMode), seed by seed: what differed, in diffKinds' order, a diff for
+// each difference, naming both modes, and what the differing runs did,
+// as a known-mismatch entry records it. A seed one mode ran and the other
+// did not get to differs in its exit.
+func compareRuns(ref, other *CaseReport, refMode, mode string) crossDiff {
 	seen := map[string]bool{}
-	var diffs []string
-	for _, a := range ref.obs {
-		b, ok := bySeed[a.seed]
-		if !ok {
-			continue // a seed one mode did not reach within its budget
-		}
+	var x crossDiff
+	var exits []string
+	sum := sha256.New()
+	for _, p := range pairSeeds(ref.obs, other.obs) {
+		a, b := p[0], p[1]
 		tag := ""
 		if a.seed != "" {
 			tag = "seed " + a.seed + ": "
 		}
 		tag += "differs from " + refMode + ": "
+		differs := false
 		if a.exited() != b.exited() {
-			seen["exit"] = true
-			diffs = append(diffs, fmt.Sprintf("%sexit: %s %s, %s %s", tag, refMode, a.exitText(), mode, b.exitText()))
+			seen["exit"], differs = true, true
+			x.diffs = append(x.diffs, fmt.Sprintf("%sexit: %s %s, %s %s", tag, refMode, a.exitText(), mode, b.exitText()))
 		}
-		if a.err != "" || a.timedOut || b.err != "" || b.timedOut {
-			continue // the output of a run that did not end is not compared
-		}
+		ended := a.err == "" && !a.timedOut && !a.unreached && b.err == "" && !b.timedOut && !b.unreached
 		for _, s := range []struct {
 			kind string
 			a, b []byte
 		}{{"stdout", a.stdout, b.stdout}, {"stderr", a.stderr, b.stderr}} {
-			if bytes.Equal(s.a, s.b) {
-				continue
+			if !ended || bytes.Equal(s.a, s.b) {
+				continue // the output of a run that did not end is not compared
 			}
-			seen[s.kind] = true
-			diffs = append(diffs, tag+modeDiff(s.kind, refMode, s.a, mode, s.b))
+			seen[s.kind], differs = true, true
+			x.diffs = append(x.diffs, tag+modeDiff(s.kind, refMode, s.a, mode, s.b))
+			x.streams = "differ"
+			fmt.Fprintf(sum, "seed %q %s %d:%s %d:%s\n", a.seed, s.kind, len(s.a), s.a, len(s.b), s.b)
+		}
+		if e := a.endToken() + "/" + b.endToken(); differs && !slices.Contains(exits, e) {
+			exits = append(exits, e)
 		}
 	}
-	var kinds []string
 	for _, k := range diffKinds {
 		if seen[k] {
-			kinds = append(kinds, k)
+			x.kinds = append(x.kinds, k)
 		}
 	}
-	return kinds, diffs
+	x.exits = strings.Join(exits, ",")
+	if x.streams != "" {
+		x.streams = hex.EncodeToString(sum.Sum(nil))[:streamDigestLen]
+	}
+	return x
 }
 
 // modeDiff describes the first difference of b (mode mb) from a (mode ma).
@@ -263,98 +309,30 @@ func modeDiff(what, ma string, a []byte, mb string, b []byte) string {
 	return fmt.Sprintf("%s differs at byte %d (line %d): %s %s, %s %s", what, i, line, ma, excerpt(a, i), mb, excerpt(b, i))
 }
 
-// knownList is the known-mismatch list: the cross-mode differences a
-// run tolerates while they reproduce exactly.
-type knownList struct {
-	path    string
-	entries []*knownEntry
-}
-
-// knownEntry is one line of the list:
-//
-//	<dogfood>/<case> <target> <mode compared with>,<mode that differs> <kind>[,<kind>...]
-//
-// kinds are exit, stdout and stderr; # starts a comment.
-type knownEntry struct {
-	dogfood, cas, target, ref, mode string
-	kinds                           []string
-	line                            int
-}
-
-func (e *knownEntry) text() string {
-	return fmt.Sprintf("%s/%s %s %s,%s", e.dogfood, e.cas, e.target, e.ref, e.mode)
-}
-
-func (k *knownList) find(dogfood, cas, target, ref, mode string) *knownEntry {
-	for _, e := range k.entries {
-		if e.dogfood == dogfood && e.cas == cas && e.target == target && e.ref == ref && e.mode == mode {
-			return e
+// pairSeeds pairs the runs of two modes seed by seed: ref's seeds in its
+// order, then the seeds only other ran; a seed one mode did not get to is
+// an unreached observation on its side.
+func pairSeeds(ref, other []observation) [][2]observation {
+	inRef := map[string]bool{}
+	bySeed := map[string]observation{}
+	for _, o := range ref {
+		inRef[o.seed] = true
+	}
+	for _, o := range other {
+		bySeed[o.seed] = o
+	}
+	var out [][2]observation
+	for _, a := range ref {
+		b, ok := bySeed[a.seed]
+		if !ok {
+			b = observation{seed: a.seed, unreached: true}
+		}
+		out = append(out, [2]observation{a, b})
+	}
+	for _, b := range other {
+		if !inRef[b.seed] {
+			out = append(out, [2]observation{{seed: b.seed, unreached: true}, b})
 		}
 	}
-	return nil
-}
-
-// readKnown reads the known-mismatch list at path ("" for none); every
-// dogfood it names must be one under dir.
-func readKnown(path, dir string) (*knownList, error) {
-	k := &knownList{path: path}
-	if path == "" {
-		return k, nil
-	}
-	b, err := os.ReadFile(path)
-	if err != nil {
-		return nil, fmt.Errorf("-known: %v", err)
-	}
-	for i, l := range lines(b) {
-		n := i + 1
-		bad := func(format string, args ...any) error {
-			return fmt.Errorf("-known %s line %d: %s", path, n, fmt.Sprintf(format, args...))
-		}
-		l, _, _ = strings.Cut(l, "#")
-		f := strings.Fields(l)
-		if len(f) == 0 {
-			continue
-		}
-		if len(f) != 4 {
-			return nil, bad("want <dogfood>/<case> <target> <mode>,<mode> <kind>[,<kind>...], got %q", l)
-		}
-		e := &knownEntry{target: f[1], line: n}
-		var ok bool
-		if e.dogfood, e.cas, ok = strings.Cut(f[0], "/"); !ok || e.dogfood == "" || !caseName.MatchString(e.dogfood) || !caseName.MatchString(e.cas) {
-			return nil, bad("%q is not <dogfood>/<case>", f[0])
-		}
-		if _, err := os.Stat(filepath.Join(dir, e.dogfood, "pkg.mk")); err != nil {
-			return nil, bad("no dogfood %s under %s", e.dogfood, dir)
-		}
-		if !contains(allTargets, e.target) {
-			return nil, bad("target %q: want one of %s", e.target, strings.Join(allTargets, ", "))
-		}
-		ms := strings.Split(f[2], ",")
-		if len(ms) != 2 {
-			return nil, bad("modes %q: want the mode compared with and the mode that differs, as llvm-dev,native-dev", f[2])
-		}
-		e.ref, e.mode = ms[0], ms[1]
-		ri := slices.IndexFunc(allModes, func(m Mode) bool { return m.Name == e.ref })
-		mi := slices.IndexFunc(allModes, func(m Mode) bool { return m.Name == e.mode })
-		switch {
-		case ri < 0 || mi < 0:
-			return nil, bad("modes %q: want two of %s", f[2], strings.Join(modeNames(allModes), ","))
-		case ri >= mi:
-			return nil, bad("modes %q: a case is compared with its first mode, in the order %s", f[2], strings.Join(modeNames(allModes), ","))
-		case (allModes[ri].Native || allModes[mi].Native) && !contains(nativeTargets, e.target):
-			return nil, bad("native-dev does not run on %s", e.target)
-		}
-		for _, kind := range strings.Split(f[3], ",") {
-			if !contains(diffKinds, kind) || contains(e.kinds, kind) {
-				return nil, bad("kinds %q: want some of %s, each once", f[3], strings.Join(diffKinds, ","))
-			}
-			e.kinds = append(e.kinds, kind)
-		}
-		slices.SortFunc(e.kinds, func(a, b string) int { return slices.Index(diffKinds, a) - slices.Index(diffKinds, b) })
-		if old := k.find(e.dogfood, e.cas, e.target, e.ref, e.mode); old != nil {
-			return nil, bad("%s is listed twice (line %d)", e.text(), old.line)
-		}
-		k.entries = append(k.entries, e)
-	}
-	return k, nil
+	return out
 }
