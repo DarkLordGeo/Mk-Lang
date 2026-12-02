@@ -4,12 +4,17 @@
 // What: cObjectsOf, which compiles one package's C objects (cObjects).
 // How: three passes over the jobs in link order. The first, serial,
 // builds each job's command line and key base and takes a cache hit; the
-// second compiles the misses on the world's workers (world.parallel),
-// each Clang run in the package root, so a relative -I, -include or
-// -imacros names a path of the package; the third, serial again and in
-// link order, keys and stores each compiled object (the dependency hasher
-// is one goroutine's) and reports the first failure. The objects, their
-// order and their keys do not depend on the worker count.
+// second compiles the misses, each Clang run in the package root, so a
+// relative -I, -include or -imacros names a path of the package. A miss
+// whose flags are all plain or search-path flags (cobjSearchDirs) writes
+// only its object and the side files named after it, so those run at once
+// on the world's workers (world.parallel); any other flag may write in the
+// working directory under the source's base name (-save-temps writes x.i,
+// x.bc and x.s), so such a miss runs by itself, after them, in link order.
+// The third pass, serial again and in link order, keys and stores each
+// compiled object (the dependency hasher is one goroutine's) and reports
+// the first failure. The objects, their order and their keys do not
+// depend on the worker count.
 
 package driver
 
@@ -42,6 +47,7 @@ type cobjJob struct {
 	args     []string
 	base     source.Hash
 	dirs     []string // the header search path (cobjSearchDirs)
+	plain    bool     // every flag is plain or a search path (cobjSearchDirs)
 	modelled bool     // the key models every way the compile reads
 	hit      bool
 	key      source.Hash
@@ -103,7 +109,10 @@ func (w *world) cObjectsOf(ctx context.Context, ci *cImports, dir string, tools 
 	include := cIncludeDirs(ci.man, ci.root)
 	dh := cimport.NewDepHasher(st)
 	defer dh.Save()
-	var misses []*cobjJob
+	// The misses: batch compiles on the workers, alone one at a time after
+	// it, since its flags may write files in the package root that another
+	// compile there would read or overwrite.
+	var batch, alone []*cobjJob
 	for _, j := range jobs {
 		system := ci.sysdir
 		if libcDir != "" && !j.shim && !j.asm {
@@ -121,21 +130,27 @@ func (w *world) cObjectsOf(ctx context.Context, ci *cImports, dir string, tools 
 		if j.src, err = os.ReadFile(j.in); err != nil {
 			return nil, nil, []*diag.Diagnostic{diag.Toolchain("fs", "read "+filepath.Base(j.in), pathErrText(err), "cannot read "+filepath.Base(j.in))}
 		}
-		if cobjLookup(j, dh, st, tools) {
-			continue
+		switch {
+		case cobjLookup(j, dh, st, tools):
+		case j.plain:
+			batch = append(batch, j)
+		default:
+			alone = append(alone, j)
 		}
-		misses = append(misses, j)
 	}
-	faults := w.parallel(len(misses), func(k int) string { return "compile " + filepath.Base(misses[k].in) }, func(k int) {
-		j := misses[k]
+	compile := func(j *cobjJob) {
 		if j.asm {
 			j.err = tools.CompileAsm(ctx, j.cj)
 		} else {
 			j.err = tools.CompileC(ctx, j.cj)
 		}
-	})
+	}
+	faults := w.parallel(len(batch), func(k int) string { return "compile " + filepath.Base(batch[k].in) }, func(k int) { compile(batch[k]) })
 	if len(faults) > 0 {
 		return nil, nil, faults
+	}
+	for _, j := range alone {
+		compile(j)
 	}
 	var objs []string
 	var keys []source.Hash
@@ -174,8 +189,8 @@ func cobjLookup(j *cobjJob, dh *cimport.DepHasher, st *cache.Store, tools *toolc
 	// miss, never a stale hit. So does an assembly source, or a unit whose
 	// text spells an assembler file directive: the files .include and
 	// .incbin read are in no dependency file.
-	j.dirs, j.modelled = cobjSearchDirs(j.cj)
-	j.modelled = j.modelled && !j.asm && cobjAsmFree(j.src, j.args)
+	j.dirs, j.plain = cobjSearchDirs(j.cj)
+	j.modelled = j.plain && !j.asm && cobjAsmFree(j.src, j.args)
 	if st == nil || !j.modelled {
 		return false
 	}
