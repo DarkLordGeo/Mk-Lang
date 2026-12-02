@@ -282,10 +282,10 @@ func buildDeepTryUnit(e *testEnv) *Unit {
 
 func TestPnone3Module32OpcodeAndMixedUseAudit(t *testing.T) {
 	t.Parallel()
-	// 3-module 32-opcode threaded VM passing []u8 + mut []u64 + 8 scalar regs (and 7 scalar regs)
+	// 3-module 32-opcode threaded VM passing []u8 + mut []u64 + 6, 7 or 8 scalar regs
 	// across `become` on Win64 & Linux, PLUS mixed use where module `vm` ALSO calls an element
 	// of the handler table via normal non-become CallValue!
-	for _, nScalars := range []int{7, 8} {
+	for _, nScalars := range []int{6, 7, 8} {
 		t.Run(fmt.Sprintf("scalars=%d", nScalars), func(t *testing.T) {
 			e := newTestEnv()
 			codeSl := e.tt.Slice(types.U8)
@@ -442,14 +442,17 @@ func TestPnone3Module32OpcodeAndMixedUseAudit(t *testing.T) {
 						t.Fatal(err)
 					}
 					ll0, ll1, ll2 := p0.String(), p1.String(), p2.String()
-					if nScalars == 7 {
-						// 11 GP slots: BOTH Win64 and Linux must use preserve_nonecc + $pnone table while RunMixed stays C-ABI!
-						if !strings.Contains(ll0, "Handlers$pnone") || !strings.Contains(ll1, "Handlers$pnone") {
-							t.Errorf("%s 11-slot expected $pnone companion table in packs 0 & 1", target.Name)
-						}
-						if strings.Contains(fnDefText(ll2, "mk.vm.RunMixed"), "$pnone") {
-							t.Errorf("%s RunMixed must use original C-ABI table, not $pnone:\n%s", target.Name, fnDefText(ll2, "mk.vm.RunMixed"))
-						}
+					// 10 GP slots (scalars=6): both targets use preserve_nonecc + a $pnone
+					// table. 11 (scalars=7): only Win64 does; System V caps at 10 slots
+					// (r11 stays free for the stack probe). 12 (scalars=8) exceed both
+					// caps. RunMixed stays C-ABI.
+					hasTab := strings.Contains(ll0, "Handlers$pnone") && strings.Contains(ll1, "Handlers$pnone")
+					anyTab := strings.Contains(ll0, "Handlers$pnone") || strings.Contains(ll1, "Handlers$pnone")
+					if want := nScalars == 6 || nScalars == 7 && target.OS == types.OSWindows; hasTab != want || anyTab != want {
+						t.Errorf("%s %d-slot $pnone companion table in packs 0 & 1: %t (any %t), want %t", target.Name, nScalars+4, hasTab, anyTab, want)
+					}
+					if strings.Contains(fnDefText(ll2, "mk.vm.RunMixed"), "$pnone") {
+						t.Errorf("%s RunMixed must use original C-ABI table, not $pnone:\n%s", target.Name, fnDefText(ll2, "mk.vm.RunMixed"))
 					}
 					dir := t.TempDir()
 					osIR, kernel := harnessOS(target)
