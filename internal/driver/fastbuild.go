@@ -683,6 +683,7 @@ func (s *Session) startFastSnapshot(bins []binTarget) func() {
 							}
 							var h source.Hash
 							var got bool
+							var raw []byte
 							if fi.Mode().IsRegular() {
 								h, got = hints.Lookup(p, fi)
 							}
@@ -692,15 +693,17 @@ func (s *Session) startFastSnapshot(bins []binTarget) func() {
 									failed.Store(true)
 									return
 								}
+								raw = b
 								h = source.HashBytes(fastBuildFileDom, b)
 								if fi.Mode().IsRegular() {
 									hints.Record(p, fi, statAt, h)
 									hintsDirty.Store(true)
 								}
 							}
-							// Reject TOCTOU mid-build edits: disk bytes must match compiled bytes.
+							// Reject TOCTOU mid-build edits: the disk bytes must
+							// normalize to the text compiled.
 							if srcText, hasSrc := compiledText[p]; hasSrc {
-								if h != source.HashBytes(fastBuildFileDom, []byte(srcText)) {
+								if !fastDiskMatchesCompiled(p, h, raw, !got, srcText) {
 									failed.Store(true)
 									return
 								}
