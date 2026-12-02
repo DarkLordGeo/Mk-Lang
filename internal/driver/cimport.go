@@ -25,7 +25,8 @@
 // and the link's key takes its bytes. The translation, the shim and the C sources search
 // the same -I directories: the package root, then every C import's
 // include_dirs (the package's C imports are one translation unit, so they
-// share one path).
+// share one path). Under MK_CACHE_VERIFY a translation or object hit is
+// recomputed and compared (cobj_verify.go).
 
 package driver
 
