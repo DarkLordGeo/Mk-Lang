@@ -8,8 +8,9 @@
 //
 // How: bodies come from the body store, layouts and impls from check, guard
 // decisions from borrow. Instance bodies for eval are made once per
-// instance name with mono.Instantiate and kept with the impl lookups their
-// instantiation made, so an impl change invalidates a cached evaluation.
+// instance name with mono.InstantiateChecked and kept, or mono's refusal of
+// the instance, with the impl lookups their instantiation made, so an impl
+// change invalidates a cached evaluation.
 
 package driver
 
@@ -126,6 +127,22 @@ type monoEnv struct {
 type served struct {
 	b     *mir.Body
 	reads []types.Read
+	// miss is mono's refusal of the instance (mono.SetMiss), b nil: its
+	// generic's body writes a parameter as an error that the arguments
+	// give a type that is no set.
+	miss *mono.SetMiss
+}
+
+// evalBody is sv as eval's body: ready, refused (BodySetMiss, which the
+// evaluation reports as E0701) or, with no body at all, poisoned.
+func (sv served) evalBody() eval.Body {
+	switch {
+	case sv.b != nil:
+		return eval.Body{MIR: sv.b, State: eval.BodyReady, Reads: sv.reads}
+	case sv.miss != nil:
+		return eval.Body{State: eval.BodySetMiss, Reads: sv.reads, Instance: sv.miss.Instance, SetArg: sv.miss.Arg}
+	}
+	return eval.Body{State: eval.BodyPoisoned}
 }
 
 // readingEnv is monoEnv for one instantiation: ImplMethod also keeps the
@@ -291,14 +308,15 @@ func (e *monoEnv) implMethod(ifc types.ItemID, m uint32, self types.TypeID, rs *
 
 // instance is the instance body of a generic fn with args, as eval asks for
 // it (Program.Body), or mono's body of a non-generic caller of a Slice[T]
-// function (args nil): mono.Instantiate, once per instance name. nil when the
-// generic body is not available (failed, bodiless): eval then gets poison.
+// function (args nil): mono.InstantiateChecked, once per instance name. nil
+// when the generic body is not available (failed, bodiless) or mono
+// refuses the instance.
 func (e *monoEnv) instance(fn types.ItemID, args []types.GenericArg) *mir.Body {
 	return e.instanceReads(fn, args).b
 }
 
 // instanceReads is instance with the impl lookups the instantiation
-// made, for eval.Body.Reads.
+// made, for eval.Body.Reads, and mono's refusal (served.miss).
 func (e *monoEnv) instanceReads(fn types.ItemID, args []types.GenericArg) served {
 	w := e.w
 	if e.Body(fn) == nil {
@@ -312,7 +330,7 @@ func (e *monoEnv) instanceReads(fn types.ItemID, args []types.GenericArg) served
 		return sv
 	}
 	re := &readingEnv{monoEnv: e}
-	sv = served{b: mono.Instantiate(re, fn, args, w.monoOptions())}
+	sv.b, sv.miss = mono.InstantiateChecked(re, fn, args, w.monoOptions())
 	sv.reads = re.reads.Sorted()
 	e.mu.Lock()
 	if prev, ok := e.insts[key]; ok {

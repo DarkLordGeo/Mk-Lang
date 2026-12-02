@@ -5,15 +5,18 @@
 // with an internal error.
 //
 // What: setMiss (the substitution of an error-set parameter by a type that
-// is no set, raised by the substituter), namedArgs and setFields (the same
-// for an argument of a struct or enum whose fields name the parameter in a
-// set: `W[T]` in a body, T given int) and the collector's setProblem, the
-// E0701 that reports it.
+// is no set, raised by the substituter), SetMiss (the same for
+// InstantiateChecked's caller), namedArgs and setFields (the same for an
+// argument of a struct or enum whose fields name the parameter in a set:
+// `W[T]` in a body, T given int) and the collector's setProblem, the E0701
+// that reports it.
 //
 // How: the substituter panics with a *setMiss; instantiate recovers only
 // that value and returns it, so Collect reports E0701 at the outermost
 // concrete call of the instance's chain, as an E0708 is anchored, and
-// builds nothing more under it. Every other caller of the substituter lets
+// builds nothing more under it. InstantiateChecked returns it as a SetMiss
+// to the evaluator's Program, and the evaluation that needed the instance
+// reports E0701 at its site. Every other caller of the substituter lets
 // the panic through, where source.Guard reports it as the internal error
 // it is there: a checked caller never gives such an argument.
 
@@ -36,6 +39,15 @@ type setMiss struct {
 
 func (e *setMiss) Error() string {
 	return fmt.Sprintf("internal compiler error: mono: Subst: error-set parameter %d given a %v", e.param, e.kind)
+}
+
+// SetMiss is an instance InstantiateChecked refuses: its generic's body
+// writes a type parameter as an error, and the instance gives it Arg, a
+// type that is no set. Instance is the instance's name, as setProblem's
+// E0701 spells it.
+type SetMiss struct {
+	Instance string
+	Arg      types.TypeID
 }
 
 // namedArgs panics with a setMiss when substitution turned argument k of

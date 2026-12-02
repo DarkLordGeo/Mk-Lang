@@ -8,7 +8,8 @@
 // helper, a const value parameter, a struct field written W[T] in the
 // body, an array length and const generic arguments, a requires predicate,
 // gen lines), TestSetParamArgumentEvalFacts (the message, facts and trace
-// of one) and TestSetParamArgumentEvalWarm (a cache-backed edit cycle).
+// of one, and check's rendering against eval's at a gen line) and
+// TestSetParamArgumentEvalWarm (a cache-backed edit cycle).
 // How: one package per case on disk, checked by Session.Check; each case
 // pins every diagnostic as path:line:col:code.
 
@@ -18,6 +19,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"mk/internal/diag"
 )
 
 // setEvalLib is module src.lib: V's body alone writes E as an error, and
@@ -54,6 +57,9 @@ export OuterW[T: Plain](x: T): int {
 }
 `
 
+// setEvalHelper is an exported non-generic function that reaches V[int].
+const setEvalHelper = "\nexport Helper(): int {\n    return Outer(1)\n}\n"
+
 const setEvalMain = `
 export Main(sys: &System): WriteError!void {
     try sys.Print("x\n", ())
@@ -84,18 +90,24 @@ func TestSetParamArgumentEval(t *testing.T) {
 			[]string{"src/main.mk:3:5:E0701"}},
 		{"reader const", "", "import src.lib\n\nconst N: int = lib.Outer(1)\nconst M: int = N + 1\n",
 			[]string{"src/main.mk:3:7:E0701"}},
+		// The instance walk also reaches Helper's call; N's evaluation is
+		// refused at N.
 		{"non-generic helper", "", "import src.lib\n\nHelper(): int {\n    return lib.Outer(1)\n}\n\nconst N: int = Helper()\n",
-			[]string{"src/main.mk:7:7:E0701"}},
+			[]string{"src/main.mk:4:12:E0701", "src/main.mk:7:7:E0701"}},
 		{"const value parameter", "", "import src.lib\n\nconst N: int = lib.Add(3, 1)\n",
 			[]string{"src/main.mk:3:7:E0701"}},
 		{"field in the body", "", "import src.lib\n\nconst N: int = lib.UseW(1)\n",
 			[]string{"src/main.mk:3:7:E0701"}},
 		{"field in a nested body", "", "import src.lib\n\nconst N: int = lib.OuterW(1)\n",
 			[]string{"src/main.mk:3:7:E0701"}},
-		{"array length", "", "import src.lib\n\nconst N: int = lib.Outer(1)\n\nstruct S {\n    a: [N]u8\n}\n",
-			[]string{"src/main.mk:3:7:E0701", "src/main.mk:3:16:E0701"}},
-		{"const generic argument", "", "import src.lib\n\nconst N: int = lib.Outer(1)\n\nstruct Buf[const K: int] {\n    a: [K]u8\n}\n\nstruct S {\n    b: Buf[N]\n}\n",
-			[]string{"src/main.mk:3:7:E0701", "src/main.mk:3:16:E0701"}},
+		// A declaration's type folds N's initializer in stage 5, a call
+		// of a non-generic function (a generic one is E0705 there), and
+		// that call's evaluation is refused at it. The library's own call
+		// is the instance walk's.
+		{"array length", setEvalHelper, "import src.lib\n\nconst N: int = lib.Helper()\n\nstruct S {\n    a: [N]u8\n}\n",
+			[]string{"src/lib/lib.mk:33:12:E0701", "src/main.mk:3:7:E0701", "src/main.mk:3:16:E0701"}},
+		{"const generic argument", setEvalHelper, "import src.lib\n\nconst N: int = lib.Helper()\n\nstruct Buf[const K: int] {\n    a: [K]u8\n}\n\nstruct S {\n    b: Buf[N]\n}\n",
+			[]string{"src/lib/lib.mk:33:12:E0701", "src/main.mk:3:16:E0701"}},
 		{"const argument", "", "import src.lib\n\nconst N: int = lib.Outer(1)\n\nWidth(const w: int): int {\n    return w\n}\n\nexport F(): int {\n    return Width(N)\n}\n",
 			[]string{"src/main.mk:3:7:E0701"}},
 		{"requires predicate", "\nPred(k: int): bool {\n    return Outer(k) > 0\n}\n\nexport Lane(const k: int): int\n    requires Pred(k)\n{\n    return k\n}\n",
@@ -161,6 +173,31 @@ export Main(sys: &System): WriteError!void {
 	}
 	if len(d.Alternatives) != 1 || d.Alternatives[0] != "give the parameter an error set" {
 		t.Errorf("alternatives %q", d.Alternatives)
+	}
+	// A gen line's refusal is rendered by eval.Render, a const's by check:
+	// the two give the same message, facts and alternative.
+	g := setEvalCheck(t, "\nexport Gen1(g: mut Gen, t: Type) {\n    n := Outer(1)\n    _ = n\n}\n",
+		"import src.lib\n\nstruct P {\n    x: int\n}\n\ngen lib.Gen1(P)\n")
+	var gd *diag.Diagnostic
+	for _, e := range g.Report.Diags {
+		if e.Diag.Code == diag.E0701 && strings.HasPrefix(diag.Location(g.Sources, e.Diag.At), "src/main.mk:") {
+			gd = e.Diag
+		}
+	}
+	if gd == nil {
+		t.Fatalf("no E0701 at the gen line:\n%s", g.Report.Text(g.Sources))
+	}
+	keys := func(d *diag.Diagnostic) []string {
+		var ks []string
+		for _, f := range d.Facts {
+			ks = append(ks, f.Key)
+		}
+		return ks
+	}
+	if gd.Message != "src.lib.V[int] puts `int` where its body has an error set" || !slices.Equal(keys(gd), keys(d)) ||
+		!slices.Equal(gd.Alternatives, d.Alternatives) {
+		t.Errorf("gen line: %q facts %q alternatives %q; const: facts %q alternatives %q",
+			gd.Message, keys(gd), gd.Alternatives, keys(d), d.Alternatives)
 	}
 }
 

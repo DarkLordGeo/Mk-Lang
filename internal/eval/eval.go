@@ -117,6 +117,11 @@ const (
 	// BodyNotLowered: not lowered yet. eval never asks for such a body
 	// so seeing it is an ICE naming the item.
 	BodyNotLowered
+	// BodySetMiss: a generic instance with no body, because the generic's
+	// body writes a type parameter as an error and the instance gives it a
+	// type that is no set (Body.Instance and SetArg); the evaluation stops
+	// with EvalSetParam.
+	BodySetMiss
 )
 
 // Body is one runnable body: its MIR, the hash recorded in ReadBody, the
@@ -137,6 +142,10 @@ type Body struct {
 	// Nil when the body has no TermOnerrGuard. A TermOnerrGuard reached with
 	// OnerrRuns nil is an ICE.
 	OnerrRuns []bool
+	// Instance and SetArg describe a BodySetMiss: the instance's name and
+	// the type, no error set, that it gives the parameter.
+	Instance string
+	SetArg   types.TypeID
 }
 
 // Const is a lower module's const: its value, or poisoned.

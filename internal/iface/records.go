@@ -123,14 +123,18 @@ func EncodeEvalRecord(env *Env, h *Hasher, r *EvalRecord) []byte {
 			w.span(x.Trace[i])
 			w.item(x.Items[i])
 		}
-		// The fuel that ran out, or the failed read's reason and path,
-		// after the trace, so records of every other kind keep their bytes.
+		// The fuel that ran out, the failed read's reason and path, or the
+		// refused instance and its argument, after the trace, so records of
+		// every other kind keep their bytes.
 		switch x.Kind {
 		case types.EvalFuel:
 			e.Uvarint(x.Fuel)
 		case types.EvalDataFile:
 			e.Uvarint(uint64(x.File))
 			e.String(x.Path)
+		case types.EvalSetParam:
+			e.String(x.Instance)
+			e.String(x.Arg)
 		}
 	}
 	writeReads(&e, r.Reads.Sorted())
@@ -148,7 +152,7 @@ func DecodeEvalRecord(env *Env, b []byte) (*EvalRecord, error) {
 		if d.Bool() {
 			x := &types.EvalError{Kind: types.EvalErrorKind(d.U8()), Steps: d.Uvarint(), Panic: types.PanicCode(d.U32()),
 				Message: d.String(), Refusal: types.Refusal(d.U8())}
-			if d.Err == nil && (x.Kind < types.EvalFuel || x.Kind > types.EvalDataFile) {
+			if d.Err == nil && (x.Kind < types.EvalFuel || x.Kind > types.EvalSetParam) {
 				d.Failf("eval error kind %d", x.Kind)
 			}
 			x.At = r.span(d)
@@ -166,6 +170,9 @@ func DecodeEvalRecord(env *Env, b []byte) (*EvalRecord, error) {
 				if d.Err == nil && (x.File == types.DataFileOK || x.File > types.DataFileTooLarge) {
 					d.Failf("data file error %d", x.File)
 				}
+			case types.EvalSetParam:
+				x.Instance = d.String()
+				x.Arg = d.String()
 			}
 			out.Err = x
 		}

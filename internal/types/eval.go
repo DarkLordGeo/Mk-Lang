@@ -183,7 +183,8 @@ func (r Refusal) String() string {
 
 // EvalErrorKind tags an EvalError. The checker emits, at the request's site:
 // EvalFuel as E0902, EvalPanic and EvalRefused as E0901, EvalStage as E0908,
-// EvalCycle as E0909, EvalDataFile as E0910, with the trace as facts.
+// EvalCycle as E0909, EvalDataFile as E0910, EvalSetParam as E0701, with the
+// trace as facts.
 type EvalErrorKind uint8
 
 const (
@@ -195,6 +196,11 @@ const (
 	// EvalDataFile: a build.File or Gen.Input read failed; File and Path say
 	// why and what.
 	EvalDataFile
+	// EvalSetParam: the evaluation needs a generic instance that has no
+	// body, because the generic's body writes a type parameter as an error
+	// and the instance gives that parameter a type that is no error set;
+	// Instance and Arg say which.
+	EvalSetParam
 )
 
 // EvalError is why an evaluation produced no value.
@@ -222,6 +228,11 @@ type EvalError struct {
 	// written.
 	File DataFileError
 	Path string
+	// Instance and Arg describe an EvalSetParam: the instance's name, as
+	// the instance walk spells it (`main.V[int]`), and the type, no error
+	// set, that it gives the parameter.
+	Instance string
+	Arg      string
 }
 
 // EvalResult is an evaluation's outcome: a value or an error, and in both
