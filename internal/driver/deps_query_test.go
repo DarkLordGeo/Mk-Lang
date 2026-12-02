@@ -129,9 +129,9 @@ func TestQuery_NoAnswerHoldsCanonicalID(t *testing.T) {
 	t.Parallel()
 	ws := workspace(t, []string{pathDep("u", "../util")}, map[string]string{
 		"util/src/t.mk": "export error Bad\n\nexport struct Box {\n    export n: int\n}\n\nexport Box.Get(&self): int {\n    return self.n\n}\n\nexport type Num = int\n\nexport F(n: int): Bad!int {\n    if n < 0 {\n        fail Bad\n    }\n    return n\n}\n\nexport P(xs: []int, i: int): int {\n    return xs[i]\n}\n\n" +
-			"export interface Shape {\n    Area(&self): int\n}\n\nimpl Shape for Box {\n    Area(&self): int {\n        return Deep(self.n)\n    }\n}\n\nDeep(n: int): int {\n    return n + 1\n}\n",
+			"export struct Tag[T, const N: int] {}\n\nexport struct Label {}\n\nexport interface Shape[T] {\n    Area(&self): int\n}\n\nimpl Shape[Tag[Label, 16]] for Box {\n    Area(&self): int {\n        return Deep(self.n)\n    }\n}\n\nDeep(n: int): int {\n    return n + 1\n}\n",
 		// The module at util's root, whose path is the canonical id alone.
-		"util/r.mk": "export interface Sized {\n    Size(&self): int\n}\n\nexport struct Cell {\n    export n: int\n}\n\nimpl Sized for Cell {\n    Size(&self): int {\n        return Deep2(self.n)\n    }\n}\n\nDeep2(n: int): int {\n    return n\n}\n",
+		"util/r.mk": "export struct Unit {}\n\nexport interface Sized[T] {\n    Size(&self): int\n}\n\nexport struct Cell {\n    export n: int\n}\n\nimpl Sized[Unit] for Cell {\n    Size(&self): int {\n        return Deep2(self.n)\n    }\n}\n\nDeep2(n: int): int {\n    return n\n}\n",
 		"app/src/a.mk": "import u\nimport u.src\n\nexport A(): src.Bad!int {\n    x := try src.F(1)\n    return x\n}\n\nexport B(xs: []int, b: src.Box): int {\n    return src.P(xs, 0) + b.Get()\n}\n\nexport C(b: src.Box): src.Num {\n    return b.n\n}\n\n" +
 			"export D(b: src.Box): int {\n    return b.Area()\n}\n\nexport E(c: u.Cell): int {\n    return c.Size()\n}\n",
 	})
@@ -172,8 +172,8 @@ func TestQuery_NoAnswerHoldsCanonicalID(t *testing.T) {
 				if strings.Contains(l, "u.src") {
 					found++
 				}
-				implKey = implKey || strings.Contains(l, "D -> u.src#impl(u.src.Shape for u.src.Box):Area -> Deep")
-				rootKey = rootKey || strings.Contains(l, "E -> u#impl(u.Sized for u.Cell):Size -> Deep2")
+				implKey = implKey || strings.Contains(l, "D -> u.src#impl(u.src.Shape[u.src.Tag[u.src.Label, 16]] for u.src.Box):Area -> Deep")
+				rootKey = rootKey || strings.Contains(l, "E -> u#impl(u.Sized[u.Unit] for u.Cell):Size -> Deep2")
 			}
 		}
 	}

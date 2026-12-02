@@ -311,6 +311,75 @@ func TestDuplicateImplGoesToCheck(t *testing.T) {
 	}
 }
 
+func TestImplKey_InterfaceArguments(t *testing.T) {
+	t.Parallel()
+	const src = `struct A {}
+struct B {}
+struct X {}
+interface Visit[T] {
+    Mark(&self)
+}
+
+impl Visit[A] for X {
+    Mark(&self) {}
+}
+`
+	for _, tc := range []struct {
+		name, arg string
+		want      int
+	}{
+		{"distinct", "B", 0},
+		{"duplicate", "A", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newWorld(t, false)
+			b := w.add("main", opt{}, src+"\nimpl Visit["+tc.arg+"] for X {\n    Mark(&self) {}\n}\n")
+			b.want(t)
+			dups := b.info.DuplicateImpls
+			if len(dups) != tc.want {
+				t.Errorf("DuplicateImpls count = %d, want %d", len(dups), tc.want)
+			}
+			for _, arg := range []string{"A", tc.arg} {
+				key := "main#impl(main.Visit[main." + arg + "] for main.X)"
+				impl, method := w.item(key), w.item(key+":Mark")
+				if impl.Kind != types.KindImpl || method.Owner != impl.ID {
+					t.Errorf("impl %s has method owner %d, want %d", key, method.Owner, impl.ID)
+				}
+				if tc.want == 1 && len(dups) == 1 && dups[0].First != impl.ID {
+					t.Errorf("duplicate points to item %d, want %d", dups[0].First, impl.ID)
+				}
+			}
+		})
+	}
+}
+
+func TestImplKey_RecursiveArguments(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, head, want string
+	}{
+		{"type parameter", "[T] Src[T] for Holder[T]", "main.Src[$0]"},
+		{"renamed and shadowing", "[Other] Src[Other] for Holder[Other]", "main.Src[$0]"},
+		{"qualified nesting", "q.Visit[q.Wrap[&Local]] for Holder[int]", "lib.Visit[lib.Wrap[&main.Local]]"},
+		{"structural nesting", "[T, const N: int] Src[?[N]&q.Wrap[T]] for Holder[T]", "main.Src[?[$1]&lib.Wrap[$0]]"},
+		{"type and const parameters", "[T, const N: int] Count[q.Wrap[T], N] for Holder[T]", "main.Count[lib.Wrap[$0], $1]"},
+		{"signed literal", "Count[int, -0x10] for Holder[int]", "main.Count[int, -0x10]"},
+		{"parenthesized interface", "(Src[int]) for Holder[int]", "main.Src[int]"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newWorld(t, false)
+			w.add("lib", opt{}, "export interface Visit[T] {}\nexport struct Wrap[T] {}\n")
+			src := "struct Other {}\nstruct Local {}\nstruct Holder[T] {}\ninterface Src[T] {}\ninterface Count[T, const N: int] {}\n"
+			if strings.Contains(tc.head, "q.") {
+				src = "import q = lib\n\n" + src
+			}
+			src += "impl " + tc.head + " {}\n"
+			w.add("main", opt{}, src).want(t)
+			w.item("main#impl(" + tc.want + " for main.Holder)")
+		})
+	}
+}
+
 func TestOwnerArgsDeclareParams(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t, false)

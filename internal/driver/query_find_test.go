@@ -10,8 +10,16 @@
 package driver
 
 import (
+	"bytes"
+	"debug/elf"
+	"debug/pe"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+
+	"mk/internal/diag"
+	"mk/internal/types"
 )
 
 // TestFindNamesModuleItems: `mk query find csv` lists
@@ -58,9 +66,119 @@ func TestStackThroughSliceFunction(t *testing.T) {
 	dir := testPkg(t, map[string]string{"q.mk": sliceStackSource})
 	answerHas(t, queryOne(t, dir, "stack", "Main"), "bounded: no recursion",
 		"deepest direct chain: 4 frame(s): Main -> Copy -> Slice.CopyFrom -> Fail")
-	answerHas(t, queryOne(t, dir, "stack", "CopyList"), "bounded: no recursion", "CopyList -> std.core#impl(std.core.Slice for std.core.List):ItemsMut")
-	answerHas(t, queryOne(t, dir, "stack", "CopyGen"), "bounded: no recursion", "CopyGen -> std.core#impl(std.core.Slice for std.core.List):ItemsMut")
+	answerHas(t, queryOne(t, dir, "stack", "CopyList"), "bounded: no recursion", "CopyList -> std.core#impl(std.core.Slice[$0] for std.core.List):ItemsMut")
+	answerHas(t, queryOne(t, dir, "stack", "CopyGen"), "bounded: no recursion", "CopyGen -> std.core#impl(std.core.Slice[$0] for std.core.List):ItemsMut")
 	answerHas(t, queryOne(t, dir, "stack", "Items"), "no static bound: 1 indirect call(s), first q.mk:14")
+}
+
+func TestImplCoherence_EquivalentArgumentSpellings(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, decls, first, second string
+	}{
+		{"literal", "interface Visit[const N: int] {}\n", "16", "0x10"},
+		{"type alias", "interface Visit[T] {}\n\nstruct A {}\n\ntype B = A\n", "A", "B"},
+		{"import alias", "interface Visit[T] {}\n", "dep.A", "q.A"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			files := map[string]string{
+				"pkg.mk":   "const Package = pkg.Package(name: \"witness\")\n",
+				"first.mk": tc.decls + "\nstruct X {}\n\nimpl Visit[" + tc.first + "] for X {}\n",
+				"other.mk": "impl Visit[" + tc.second + "] for X {}\n",
+			}
+			if tc.name == "import alias" {
+				files["dep/types.mk"] = "export struct A {}\n"
+				files["first.mk"] = "import dep\n\n" + files["first.mk"]
+				files["other.mk"] = "import q = dep\n\ntype Used = q.A\n\n" + files["other.mk"]
+			}
+			r := check(t, Config{Root: testPkg(t, files), StdDir: fakeStd(t)})
+			if ds := r.Report.Diags; len(ds) != 1 || ds[0].Diag.Code != diag.E0704 ||
+				!strings.Contains(ds[0].Diag.Message, "a second impl") {
+				t.Fatalf("want one duplicate impl E0704, got:\n%s", r.Report.Text(r.Sources))
+			}
+		})
+	}
+}
+
+func TestImplKey_Symbols(t *testing.T) {
+	const src = `interface Visit[T] {
+    Score(&self): int
+}
+
+struct Tag[T, const N: int] {}
+
+struct Box[T] {
+    value: T
+}
+
+impl[T] Visit[Tag[T, 0x10]] for Box[T] {
+    Score(&self): int {
+        return 42
+    }
+}
+
+export Main(sys: &System): int {
+    b := Box[int](value: 7)
+    return b.Score() - 42
+}
+`
+	const symbol = "mk.main#impl(main.Visit[main.Tag[$0, 0x10]] for main.Box):Score."
+	root := testPkg(t, map[string]string{"main.mk": src})
+	file := filepath.Join(root, "main.mk")
+	for _, tc := range []struct {
+		name    string
+		target  types.Target
+		profile types.Profile
+		backend BackendMode
+	}{
+		{"windows/llvm-dev", types.X86_64Windows, types.Dev, BackendLLVM},
+		{"windows/llvm-release", types.X86_64Windows, types.Release, BackendLLVM},
+		{"windows/native-dev", types.X86_64Windows, types.Dev, BackendNative},
+		{"linux/llvm-object", types.X86_64Linux, types.Dev, BackendLLVM},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.target.OS == types.OSWindows && runtime.GOOS != "windows" {
+				t.Skip("Windows executable requires a Windows host")
+			}
+			cfg := Config{Root: file, Target: tc.target, Profile: tc.profile, Backend: tc.backend, Tools: needTools(t), NoCache: true}
+			out := filepath.Join(t.TempDir(), "score"+exeSuffix(tc.target))
+			_, _, objs := incBuild(t, cfg, out)
+			if tc.profile == types.Dev {
+				found := false
+				for _, obj := range objs {
+					if tc.target.OS == types.OSWindows {
+						f, err := pe.NewFile(bytes.NewReader(obj))
+						if err != nil {
+							t.Fatal(err)
+						}
+						for _, s := range f.Symbols {
+							found = found || s.SectionNumber > 0 && strings.HasPrefix(s.Name, symbol)
+						}
+						continue
+					}
+					f, err := elf.NewFile(bytes.NewReader(obj))
+					if err != nil {
+						t.Fatal(err)
+					}
+					syms, err := f.Symbols()
+					if err != nil {
+						t.Fatal(err)
+					}
+					for _, s := range syms {
+						found = found || s.Section != elf.SHN_UNDEF && strings.HasPrefix(s.Name, symbol)
+					}
+				}
+				if !found {
+					t.Errorf("link objects do not define %s<instance hash>", symbol)
+				}
+			}
+			if tc.target.OS == types.OSWindows {
+				if stdout, stderr, code := runExe(t, tc.target, out, ""); code != 0 {
+					t.Errorf("exit %d, stdout %q, stderr %q", code, stdout, stderr)
+				}
+			}
+		})
+	}
 }
 
 const twoPoolsSource = `import std.mem
