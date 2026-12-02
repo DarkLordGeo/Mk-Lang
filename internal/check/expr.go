@@ -279,6 +279,7 @@ func (u *unit) expr(e ast.Expr, want types.TypeID) types.TypeID {
 	if want != types.NoType && !u.assignable(want, t) && u.fnConvert(e, want, t) {
 		return t
 	}
+	u.pendingFnValue(e, want, t)
 	if want != types.NoType && !u.assignable(want, t) {
 		if ty := u.tab.Get(t); ty.Kind == types.KErrorUnion && u.assignable(want, ty.Elem) {
 			u.unhandled(e, t)

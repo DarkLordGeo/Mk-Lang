@@ -320,3 +320,56 @@ also-replace ) || false && c.w.fnResultSupplied(c.body.OperandType(t.Callee.Valu
 note (with M-D756-gen-sfn's rule cut too: Run's `return p` holds mk(&n)'s T, E0602) the writable-by-type condition judged on a type that still mentions a parameter (Two2[T]) keeps a generic local split across a whole shared borrow; the instance T = Slot holds a Cell inline, and the clause-free Rot moves field a's loan into field b's Cell under R11's first-level exemption
 witness SK2-G09-generic-rot-k.mk
 end
+
+mutant M-PFC-value-hook
+rule R9
+class R
+file internal/check/expr.go
+anchor \tu.pendingFnValue(e, want, t)\n
+replace \t_ = want\n
+note E0608 for a flow-pending module-private function that becomes a fn value of its own type or of an equal one: without the conversion the value's type, which declares no flow, judges every call through it, so the function's inferred returns and stores are lost
+witness PFC-array.mk PFC-some.mk PFC-if.mk PFC-match.mk PFC-field.mk PFC-field-assign.mk PFC-var.mk PFC-arg.mk PFC-typed.mk PFC-identity.mk PFC-generic-local.mk
+end
+
+mutant M-PFC-capture
+rule R9
+class R
+file internal/check/pendingfnvalues.go
+anchor \t\t\tif src.Kind == UseLocal {\n\t\t\t\tu.convertExactLocal(src.Local, nil)\n
+replace \t\t\tif false && src.Kind == UseLocal {\n\t\t\t\tu.convertExactLocal(src.Local, nil)\n
+note E0608 for an exact local read through a capturing literal's environment: inside the literal a call through the capture is judged by its type, which declares no flow
+witness PFC-capture.mk
+end
+
+mutant M-PFC-exact-reads
+rule R9
+class R
+file internal/check/pendingfnvalues.go
+anchor \t\t\tu.convertExactLocal(use.Local, id)\n
+replace \t\t\t_ = id\n
+note E0608 for a read of an exact local that no checked expression records (the operand of `&`): a copy made through the reference is called by its type, which declares no flow
+witness PFC-ref-local.mk
+end
+
+mutant M-PFC-exact-generic
+rule R9
+class R
+file internal/check/privateflows.go
+anchor \t\tif len(ref.args) > 0 {\n\t\t\treturn\n\t\t}\n
+replace \t\t_ = ref\n
+note a binding of a generic instance taken as exact: borrow resolves no call through a local bound to an instance, so the call is judged by the instance's type, which declares no flow, while the binding was judged only as representable
+witness PFC-generic-local.mk
+end
+
+mutant M-PFC-local-reads
+rule R9
+class R
+file internal/check/expr.go
+anchor \tu.pendingFnValue(e, want, t)\n
+replace \t_ = want\n
+also-file internal/check/pendingfnvalues.go
+also-anchor \t\t\tu.convertExactLocal(use.Local, id)\n
+also-replace \t\t\t_ = id\n
+note E0608 for a read of an exact local stored as a value (an array element): the read is checked as an expression, and the walk at the end of the unit is the second net for it; without both the stored copy is called by its type, which declares no flow
+witness PFC-array-local.mk
+end
