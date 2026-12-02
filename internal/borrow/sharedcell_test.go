@@ -5,8 +5,9 @@
 //
 // What: TestSharedMovesNonPlain, a table over holdsMutexNonPlain: Mutex and
 // SpinCore of plain and non-plain values, nested in structs, arrays and
-// optionals, behind a reference, and Box and Chan, whose values live behind
-// a pointer.
+// optionals, behind a reference, Box and Chan, whose values live behind a
+// pointer, and a generic type with a non-plain argument beside a plain
+// Mutex, a cell only when declared in an unsafe-permitted module.
 //
 // How: types built with the test kit; each row is the answer the walk must
 // give, with a fresh walker per row so no memo carries over.
@@ -25,6 +26,9 @@ func TestSharedMovesNonPlain(t *testing.T) {
 	spinRes := k.named("SpinCore", k.tab.Optional(k.Res))
 	k.structItem(k.main, "HeldSpin", 0, false, false, field("n", types.I32), field("s", spinRes))
 	k.structItem(k.main, "HeldPlain", 0, false, false, field("s", k.named("SpinCore", types.I32)))
+	stats := field("stats", k.named("Mutex", types.I32))
+	k.structItem(k.main, "Srv", 1, false, false, field("h", k.tab.Param(0)), stats)
+	k.structItem(k.std, "StdSrv", 1, false, false, field("h", k.tab.Param(0)), stats)
 	rows := []struct {
 		name string
 		ty   types.TypeID
@@ -42,6 +46,8 @@ func TestSharedMovesNonPlain(t *testing.T) {
 		{"Box[Res]", k.named("Box", k.Res), false},
 		{"Chan[Res]", k.named("Chan", k.Res), false},
 		{"Res", k.Res, false},
+		{"safe Srv[Res]: Res beside an unrelated Mutex[i32]", k.named("Srv", k.Res), false},
+		{"unsafe-permitted StdSrv[Res]", k.named("StdSrv", k.Res), true},
 	}
 	for _, r := range rows {
 		w := walkerOf(k, nil)

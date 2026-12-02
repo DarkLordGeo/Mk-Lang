@@ -6,8 +6,8 @@
 // What: walker (the memoized walks of one body), refStep and refSteps,
 // factsOf, inlineFields and subst, holdsView, writableByType, the global
 // memory tests (storesFirst, storesFirstGen, storesFirstBare, firstTakes,
-// fnResultSupplied), walkExtra, holdsRaw, holdsMutexNonPlain and
-// byValueParam.
+// fnResultSupplied), walkExtra, holdsRaw, holdsMutexNonPlain (with
+// sharedMovesNonPlain and holdsInline) and byValueParam.
 //
 // How: each walk is memoized by TypeID; a type met again while its walk is
 // in progress adds nothing, so recursive types terminate, and recur bounds
@@ -736,8 +736,10 @@ func (w *walker) walkFrom(t types.TypeID, seen map[types.TypeID]bool, r *recur) 
 	return res, exact
 }
 
-// holdsMutexNonPlain reports whether some type in inline(t) is Mutex[T] with
-// T not plain (a shared borrow of it is an E0411 site).
+// holdsMutexNonPlain reports whether some type in inline(t) is a cell that a
+// shared borrow may move a value that is not plain into or out of (a shared
+// borrow of a by-value parameter holding one is an E0411 site):
+// sharedMovesNonPlain.
 func (w *walker) holdsMutexNonPlain(t types.TypeID) bool {
 	switch w.mutexNP[t] {
 	case memoTrue:
@@ -746,13 +748,7 @@ func (w *walker) holdsMutexNonPlain(t types.TypeID) bool {
 		return false
 	}
 	w.mutexNP[t] = memoBusy
-	r := false
-	if w.isKnown(t, func(k *types.KnownItems) types.ItemID { return k.Mutex }) {
-		ty := w.tab.Get(t)
-		if len(ty.Args) == 1 && !ty.Args[0].IsConst && !w.plain(ty.Args[0].Type) {
-			r = true
-		}
-	}
+	r := w.sharedMovesNonPlain(t)
 	if !r {
 		for _, f := range w.inlineFields(t) {
 			if w.holdsMutexNonPlain(f) {
@@ -763,6 +759,46 @@ func (w *walker) holdsMutexNonPlain(t types.TypeID) bool {
 	}
 	w.mutexNP[t] = bitOf(r)
 	return r
+}
+
+// sharedMovesNonPlain reports whether t itself, not a field of it, is a
+// generic cell through whose shared borrow a value that is not plain may be
+// moved in or out: a named type declared in an unsafe-permitted module (only
+// unsafe code moves a field through `&self`), that is not Freeze, with a
+// type argument that is not plain held inline in it (Mutex[Res],
+// core.SpinCore[Res] under atomic.Spin, Once[Res]). A type argument held
+// behind a pointer, as in Box[Res], is not in t's bytes, which are all a
+// by-value copy holds; a cell inside a safe module's type is found among
+// its fields.
+func (w *walker) sharedMovesNonPlain(t types.TypeID) bool {
+	ty := w.tab.Get(t)
+	if ty.Kind != types.KNamed || len(ty.Args) == 0 || w.items == nil || w.factsOf(t).Freeze {
+		return false
+	}
+	if mid := w.items.Get(ty.Item).Module; mid == types.NoModule || !w.items.Module(mid).UnsafePermitted {
+		return false
+	}
+	for _, a := range ty.Args {
+		if !a.IsConst && !w.plain(a.Type) && w.holdsInline(t, a.Type, map[types.TypeID]bool{}) {
+			return true
+		}
+	}
+	return false
+}
+
+// holdsInline reports whether type a is in t's bytes: t's inline fields,
+// theirs, and so on.
+func (w *walker) holdsInline(t, a types.TypeID, seen map[types.TypeID]bool) bool {
+	if seen[t] {
+		return false
+	}
+	seen[t] = true
+	for _, f := range w.inlineFields(t) {
+		if f == a || w.holdsInline(f, a, seen) {
+			return true
+		}
+	}
+	return false
 }
 
 func bitOf(b bool) memoBit {

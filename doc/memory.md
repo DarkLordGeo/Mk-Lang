@@ -320,7 +320,7 @@ So the callee must leave such a parameter unchanged on every path that can still
 - not moved, assigned, or written through a field;
 - not borrowed `mut`, and not given to a `mut self` method;
 - not consumed by a `defer` or `onerr`;
-- for an inline `Mutex` of a non-plain type in it, not borrowed at all.
+- for an inline cell in it that is not `Freeze` and holds a non-plain type argument in its own bytes (`Mutex[Res]`, `atomic.Spin[?Res]`, `sync.Once[Res]`, but not `Box[Res]`, whose value is behind a pointer), not borrowed at all.
 
 Changing it and then failing is E0411 at the change:
 
@@ -2137,7 +2137,7 @@ Arena.Reset(mut self) ends self
 
 - At the call, a loan on `self` whose every live holder is `self` itself does not conflict.
 - Afterwards `self` holds only what the call itself stored into it, through `x into self` or `*q into self`. On an error edge nothing is ended.
-- A primitive that uses `ends` must be in a module permitted `unsafe`. Any other function may declare `ends p` if it calls an `ends` function on `p` on every path, so a reset can be wrapped.
+- A primitive that uses `ends` must be in a module permitted `unsafe`. Any other function may declare `ends p` if it calls an `ends` function on `p` on every path, so a reset can be wrapped, and `p` is not a `var` parameter, which an assignment could point at another value before that call (E1102). The same holds where the compiler infers that a call ends `p` from a body without the clause.
 
 ```mk
 // verdict: ok
