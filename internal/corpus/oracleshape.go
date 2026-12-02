@@ -21,9 +21,9 @@
 // for the evaluator alone is left out of its kind's programs and written in
 // a program of its own beside each, which the sets compare on the compiled
 // sides alone. The list's test reproduces every listed form alone and fails
-// once the defect is gone. A kind internal/native leaves to LLVM (become, a
-// SIMD type) is batched apart from the rest, since the native side may build
-// a batch's modules as one pack, and such a pack falls back whole.
+// once the defect is gone. A kind internal/native leaves to LLVM (a SIMD
+// type) is batched apart from the rest, since the native side may build a
+// batch's modules as one pack, and such a pack falls back whole.
 
 package corpus
 
