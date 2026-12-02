@@ -664,7 +664,7 @@ func (s *Server) document(m *message) {
 				continue
 			}
 			l := newLines(text)
-			a, b := l.off(c.Range.Start, u8), l.off(c.Range.End, u8)
+			a, b := l.rawOff(c.Range.Start, u8), l.rawOff(c.Range.End, u8)
 			if a > b {
 				a, b = b, a
 			}
