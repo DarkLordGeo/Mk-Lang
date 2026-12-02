@@ -125,7 +125,8 @@ func ecmaNodeCorpus() []ecmaNodeCase {
 	// \k without u or v in a pattern naming no group is a plain k, the
 	// rest of the escape plain text; naming one, it is a backreference.
 	cs = ecmaCross(cs,
-		[]string{`\k<n>`, `\k<n>\1`, `a\k`, `\k<1>`, `\k<`, `\k<n`, `\k<n>+`, `[\k]<`, `\k<n>(?<n>k)`, `(?<n>a)\k<m>`},
+		[]string{`\k<n>`, `\k<n>\1`, `a\k`, `\k<1>`, `\k<`, `\k<n`, `\k<n>+`, `[\k]<`, `\k<n>(?<n>k)`, `(?<n>a)\k<m>`,
+			`[\k](?<n>k)`, `(?<n>k)\k`, `(?<=\k<n>)(?<n>k)`},
 		[]string{"", "i", "u"},
 		[]string{`k<n>`, `xk<n>k<n>>`, `K<N>`, `ak<1>`, `k<k`, `k<nk`},
 		false, ecmaFrom0)
