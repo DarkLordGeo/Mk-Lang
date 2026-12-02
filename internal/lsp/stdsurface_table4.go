@@ -4,6 +4,16 @@
 package lsp
 
 var surfaceDocs4 = map[string]surfaceDoc{
+	"term.Term.Close":                {Module: "std.term", Lines: []string{"Term.Close(self, io: Io)"}},
+	"term.Term.Raw":                  {Module: "std.term", Lines: []string{"Term.Raw(mut self, io: Io): term.Error!void"}},
+	"term.Term.Read":                 {Module: "std.term", Lines: []string{"Term.Read(mut self, a: &Arena, io: Io): term.Error!Event from a"}},
+	"term.Term.ReadSecret":           {Module: "std.term", Lines: []string{"Term.ReadSecret(mut self, a: &Arena, io: Io): term.Error!str from a"}},
+	"term.Term.Restore":              {Module: "std.term", Lines: []string{"Term.Restore(mut self, io: Io): term.Error!void"}},
+	"term.Term.Size":                 {Module: "std.term", Lines: []string{"Term.Size(&self, io: Io): term.Error!(cols: int, rows: int)"}},
+	"term.Term.Writer":               {Module: "std.term", Lines: []string{"Term.Writer(mut self, io: Io, buf: mut []u8): Writer from self, buf"}},
+	"term.Unsupported":               {Module: "std.term", Lines: []string{"error Unsupported"}},
+	"term.UseColor":                  {Module: "std.term", Lines: []string{"term.UseColor(io: Io, s: Std): bool"}},
+	"testing.Bench":                  {Module: "std.testing", Lines: []string{"testing.Bench(f: fn(n: int))"}},
 	"testing.BenchSys":               {Module: "std.testing", Lines: []string{"testing.BenchSys(sys: &System, f: fn(sys: &System, n: int))"}},
 	"testing.ExpectPanic":            {Module: "std.testing", Lines: []string{"testing.ExpectPanic(want: str)"}},
 	"testing.Fuzz":                   {Module: "std.testing", Lines: []string{"testing.Fuzz(f: fn([]u8))"}},

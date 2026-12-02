@@ -4,6 +4,10 @@
 package lsp
 
 var surfaceDocs2 = map[string]surfaceDoc{
+	"RenderPass.PushDebugGroup":         {Module: "std.gpu", Lines: []string{"RenderPass.PushDebugGroup(mut self, label: str)"}},
+	"RenderPass.SetBindGroup":           {Module: "std.gpu", Lines: []string{"RenderPass.SetBindGroup(mut self, index: int, g: &BindGroup, dynamic: []u32)"}},
+	"RenderPass.SetImmediates":          {Module: "std.gpu", Lines: []string{"RenderPass.SetImmediates(mut self, offset: int, data: []u8)"}},
+	"RenderPass.SetIndexBuffer":         {Module: "std.gpu", Lines: []string{"RenderPass.SetIndexBuffer(mut self, b: &Buffer, format: IndexFormat, offset: int)"}},
 	"RenderPass.SetPipeline":            {Module: "std.gpu", Lines: []string{"RenderPass.SetPipeline(mut self, p: &RenderPipeline)"}},
 	"RenderPass.SetVertexBuffer":        {Module: "std.gpu", Lines: []string{"RenderPass.SetVertexBuffer(mut self, slot: int, b: &Buffer, offset: int)"}},
 	"RenderPipeline.Close":              {Module: "std.gpu", Lines: []string{"RenderPipeline.Close(self, dev: mut Device)"}},
@@ -149,6 +153,8 @@ var surfaceDocs2 = map[string]surfaceDoc{
 	"Slice.CopyFrom":                    {Module: "", Lines: []string{"Slice[T].CopyFrom(mut self, src: []T) *src into self"}},
 	"Slice.Fill":                        {Module: "", Lines: []string{"Slice[T].Fill(mut self, x: T into self)"}},
 	"Slice.Get":                         {Module: "", Lines: []string{"Slice[T].Get(&self, i: int): ?&T"}},
+	"Slice.GetManyMut":                  {Module: "", Lines: []string{"Slice[T].GetManyMut[const N: int](mut self, idx: [N]int): ?[N]mut T from self"}},
+	"Slice.GetManyMut3":                 {Module: "", Lines: []string{"Slice[T].GetManyMut3(mut self, i: int, j: int, k: int): ?(a: mut T, b: mut T, c: mut T) from self"}},
 	"Slice.GetMut":                      {Module: "", Lines: []string{"Slice[T].GetMut(mut self, i: int): ?mut T"}},
 	"Slice.GetPair":                     {Module: "", Lines: []string{"Slice[T].GetPair(mut self, i: int, j: int): ?(a: mut T, b: mut T) from self"}},
 	"Slice.Has":                         {Module: "", Lines: []string{"Slice[T].Has(&self, x: &T): bool"}},
@@ -898,10 +904,4 @@ var surfaceDocs2 = map[string]surfaceDoc{
 	"encoding.Unsupported":              {Module: "std.encoding", Lines: []string{"error Unsupported"}},
 	"erased.Key":                        {Module: "std.dyn.erased", Lines: []string{"Key[T](): u64"}},
 	"f32.Bits":                          {Module: "", Lines: []string{"f32.Bits(self): u32"}},
-	"f32.FromBits":                      {Module: "", Lines: []string{"f32.FromBits(b: u32): f32"}},
-	"f64.Bits":                          {Module: "", Lines: []string{"f64.Bits(self): u64"}},
-	"f64.FromBits":                      {Module: "", Lines: []string{"f64.FromBits(b: u64): f64"}},
-	"free.Heap":                         {Module: "std.free", Lines: []string{"free.Heap(): &Heap"}},
-	"free.PanicInfo":                    {Module: "std.free", Lines: []string{"struct PanicInfo"}},
-	"fs.Absolute":                       {Module: "std.fs", Lines: []string{"fs.Absolute(a: &Arena, io: Io, p: str): fs.Error|OutOfMemory!str from a"}},
 }
