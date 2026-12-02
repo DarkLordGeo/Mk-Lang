@@ -13,6 +13,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -93,6 +94,121 @@ func TestWorkspace_MemberSelection(t *testing.T) {
 	}
 }
 
+func TestWorkspace_ExactMemberNameBeforeAlias(t *testing.T) {
+	ws := writeFiles(t, map[string]string{
+		"pkg.mk":    "const Package = pkg.Package(\n    name: \"workspace\",\n    members: [\"a\", \"b\"],\n)\n",
+		"a/pkg.mk":  "const Package = pkg.Package(\n    name: \"renamed\",\n)\n",
+		"b/pkg.mk":  "const Package = pkg.Package(\n    name: \"a\",\n)\n",
+		"a/code.mk": "import missing.fromdir\n",
+		"b/code.mk": "import missing.fromname\n",
+	})
+	for _, command := range []string{"check", "build", "test"} {
+		t.Run(command, func(t *testing.T) {
+			for _, tc := range []struct{ root, name string }{
+				{ws + "/...", "a"},
+				{filepath.Join(ws, "a"), "a"},
+				{ws, "b"}, // an unshadowed alias still works
+			} {
+				st, out, errOut := mk(command, tc.root, "--member", tc.name, "-j", "8")
+				if st != 1 || out != "" || !strings.Contains(errOut, "missing.fromname") || strings.Contains(errOut, "missing.fromdir") {
+					t.Errorf("from %s, --member %s: %d, stdout %q, stderr %q", tc.root, tc.name, st, out, errOut)
+				}
+			}
+		})
+	}
+}
+
+func TestWorkspace_TargetManifestDiagnostics(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("the Windows GUI manifest must be valid on the discovery host")
+	}
+	ws := writeFiles(t, map[string]string{
+		"pkg.mk":    "const Package = pkg.Package(\n    name: \"workspace\",\n    members: [\"a\", \"b\"],\n)\n",
+		"a/pkg.mk":  "const Package = pkg.Package(\n    name: \"a\",\n    bins: [pkg.Bin(name: \"gui\", root: \".\", subsystem: \"windows\")],\n)\n",
+		"a/main.mk": "export Main(sys: &System): int {\n    return 0\n}\n",
+		"b/pkg.mk":  "const Package = pkg.Package(\n    name: \"b\",\n)\n",
+	})
+	for _, tc := range []struct {
+		cmd   string
+		flags []string
+		count int
+	}{
+		{"check", nil, 2},
+		{"build", nil, 2},
+		{"test", nil, 2},
+		{"check", []string{"--member", "b"}, 1},
+	} {
+		t.Run(tc.cmd+strings.Join(tc.flags, " "), func(t *testing.T) {
+			st, out, errOut := mk(append([]string{tc.cmd, "--json", "--target=x86_64-linux", "-j", "8", ws + "/..."}, tc.flags...)...)
+			docs, other := out, errOut
+			if tc.cmd == "test" {
+				docs, other = errOut, out
+			}
+			if st != 1 || other != "" {
+				t.Fatalf("want compile diagnostics: %d, stdout %q, stderr %q", st, out, errOut)
+			}
+			d := json.NewDecoder(strings.NewReader(docs))
+			for range tc.count {
+				var doc json.RawMessage
+				if err := d.Decode(&doc); err != nil || !strings.Contains(string(doc), `"code":"E0202"`) || !strings.Contains(string(doc), "subsystem") {
+					t.Fatalf("want E0202 for the subsystem: %s (%v)", doc, err)
+				}
+			}
+			if err := d.Decode(new(json.RawMessage)); err != io.EOF {
+				t.Fatalf("after the member documents: %v, want EOF", err)
+			}
+		})
+	}
+}
+
+func TestWorkspace_BlockedLibraryOutput(t *testing.T) {
+	ws := writeFiles(t, map[string]string{
+		"pkg.mk": "const Package = pkg.Package(\n    name: \"workspace\",\n    members: [\"a\", \"b\"],\n)\n",
+		"a/pkg.mk": `const Package = pkg.Package(
+    name: "a",
+    bins: [
+        pkg.Bin(name: "api", root: "lib", kind: "dynamic", runtime: "none"),
+        pkg.Bin(name: "next", root: "bin"),
+    ],
+)
+`,
+		"a/lib/api.mk":  "export extern Api(): i32 {\n    return 0\n}\n",
+		"a/bin/main.mk": "export Main(sys: &System): int {\n    return 0\n}\n",
+		"b/pkg.mk":      "const Package = pkg.Package(\n    name: \"b\",\n    bins: [pkg.Bin(name: \"last\", root: \".\")],\n)\n",
+		"b/main.mk":     "export Main(sys: &System): int {\n    return 0\n}\n",
+	})
+	outputs := []string{"api.dll", "api.h", "api.lib", "api.pdb"}
+	for i, blocked := range outputs {
+		t.Run(blocked, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			if err := os.Mkdir(blocked, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			st, out, errOut := mk("build", "--target=x86_64-windows", "--release", "--symbols", "-j", "8", ws+"/...")
+			if st != 2 || out != "" || strings.Count(errOut, ": E0001 ") != 1 || !strings.Contains(errOut, "cannot write the executable ") ||
+				!strings.Contains(errOut, blocked+"\n") {
+				t.Fatalf("want one placement failure for %s: %d, stdout %q, stderr %q", blocked, st, out, errOut)
+			}
+			for j, name := range outputs {
+				fi, err := os.Stat(name)
+				switch {
+				case j < i && (err != nil || !fi.Mode().IsRegular()):
+					t.Errorf("earlier %s was not published: %v", name, err)
+				case j == i && (err != nil || !fi.IsDir()):
+					t.Errorf("blocking directory %s was replaced: %v", name, err)
+				case j > i && !os.IsNotExist(err):
+					t.Errorf("later %s was published after %s failed: %v", name, blocked, err)
+				}
+			}
+			for _, name := range []string{"next.exe", "next.pdb", "last.exe", "last.pdb"} {
+				if fi, err := os.Stat(name); err != nil || !fi.Mode().IsRegular() {
+					t.Errorf("independent %s was not published: %v", name, err)
+				}
+			}
+		})
+	}
+}
+
 func TestWorkspace_OrderedOutput(t *testing.T) {
 	broken := brokenMemberFixture(t) + "/..."
 	testable := memberFixture(t, map[string]string{
@@ -158,6 +274,49 @@ func TestWorkspace_OrderedOutput(t *testing.T) {
 		t.Fatalf("status %d, want 2: %s", st, errOut)
 	}
 	memberSentinels(t, errOut, "missing.three", "no bin named unknown", "missing.two")
+}
+
+func TestWorkspace_CLIOverlapsMembers(t *testing.T) {
+	dir := filepath.ToSlash(t.TempDir())
+	started, release := dir+"/started", dir+"/release"
+	const wait = `import std.fs
+import std.time
+
+Wait(io: Io, path: str): Canceled!void {
+    for true {
+        _ = fs.Stat(io, path) else {
+            try io.Sleep(time.Millis(10))
+            continue
+        }
+        return
+    }
+}
+
+`
+	ws := memberFixture(t, map[string]string{
+		"third/code.mk": wait + fmt.Sprintf(`test "held member" (sys: &System) {
+    try fs.WriteAll(sys.io, %q, "started".AsBytes())
+    try Wait(sys.io, %q)
+}
+`, started, release),
+		"first/code.mk": wait + fmt.Sprintf(`test "overlapping member" (sys: &System) {
+    try Wait(sys.io, %q)
+}
+`, started),
+		"second/code.mk": fmt.Sprintf(`import std.fs
+
+test "releasing member" (sys: &System) {
+    try fs.WriteAll(sys.io, %q, "done".AsBytes())
+}
+`, release),
+	})
+	// With two worker slots, the releaser cannot start until the second
+	// member finishes, and the first cannot finish until it is released.
+	st, out, errOut := mk("test", ws+"/...", "-j", "4", "--timeout", "30s")
+	if st != 0 || errOut != "" {
+		t.Fatalf("workspace members did not complete the barrier: %d, stdout %q, stderr %q", st, out, errOut)
+	}
+	memberSentinels(t, out, `PASS main "held member"`, `PASS main "overlapping member"`, `PASS main "releasing member"`)
 }
 
 func TestWorkspace_BuildOutputs(t *testing.T) {
