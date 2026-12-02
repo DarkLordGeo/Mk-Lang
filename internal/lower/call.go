@@ -806,8 +806,9 @@ func (bl *builder) promote(op mir.Operand, at source.Span) mir.Operand {
 	return mir.Copy(bl.b.Place(l))
 }
 
-// construct is struct, variant and error construction: written order,
-// declaration-order operands.
+// construct is struct, variant and error construction: fields in written
+// order, &p and mut p fields last (fieldOperands), declaration-order
+// operands.
 func (bl *builder) construct(x *ast.CallExpr, c Call) mir.Rvalue {
 	t := bl.typeOf(x)
 	var n int
@@ -828,7 +829,7 @@ func (bl *builder) construct(x *ast.CallExpr, c Call) mir.Rvalue {
 	for i, a := range x.Args {
 		vals[i] = a.Value
 	}
-	written := bl.operandsInOrder(vals)
+	written := bl.fieldOperands(vals)
 	ops := make([]mir.Operand, n)
 	for i := range written {
 		k := uint32(i)
