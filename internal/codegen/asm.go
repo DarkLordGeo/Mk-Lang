@@ -3,8 +3,8 @@
 // LLVM's constraint strings and template syntax differ from Mk's.
 //
 // What: asmStmt (one call of an inline-asm value per StAsm), asmTemplate,
-// the register class and modifier tables, clobberABI and xmmHigh, emitNaked and
-// nakedAttrs, and sectionOf.
+// the register class and modifier tables, clobberABI and xmmHigh, asmPins,
+// emitNaked and nakedAttrs, and sectionOf.
 //
 // How: constraints go in the order outputs, inputs, clobbers, with an
 // inout's input tied to its output. A naked function is the asm call and
@@ -264,12 +264,86 @@ func (g *packGen) asmSymbol(item types.ItemID, at source.Span) string {
 	return ""
 }
 
+// asmPins gives, per operand of a (an asm with clobber_abi), the register
+// an output of class xmm_reg, ymm_reg, zmm_reg or kreg (vreg on aarch64)
+// takes, or "". clobber_abi makes every such register the function can
+// allocate a discarded lateout, so a class output would find none; it
+// takes the lowest one its class holds that no explicit operand and no
+// earlier output names (kreg never k0, xmm_reg and ymm_reg only xmm0 to
+// xmm15), in the width of its type, and drops that lateout. With no such
+// register left it keeps its class.
+func (fg *fnGen) asmPins(a *mir.Asm, evex, sse bool) []string {
+	g := fg.g
+	arm := g.cfg.Target.Arch == types.ArchArm64
+	family := regFamily
+	if arm {
+		family = arm64Family
+	}
+	taken := map[string]bool{}
+	for i := range a.Operands {
+		if op := &a.Operands[i]; op.Explicit {
+			taken[family(op.Reg)] = true
+		}
+	}
+	pins := make([]string, len(a.Operands))
+	for i := range a.Operands {
+		op := &a.Operands[i]
+		if op.Explicit || !asmWrites(op.Kind) {
+			continue
+		}
+		size, _ := g.sizeAlign(op.Type)
+		fam, hi := "xmm", 15
+		var name string
+		switch {
+		case arm && op.Reg == "vreg":
+			fam, hi = "q", 31
+			name = map[uint64]string{1: "b", 2: "h", 4: "s", 8: "d"}[size]
+			if name == "" {
+				name = "q"
+			}
+		case arm:
+			continue
+		case op.Reg == "kreg" && evex:
+			fam, hi, name = "k", 7, "k"
+		case op.Reg == "zmm_reg" && evex:
+			hi = 31
+		case (op.Reg == "xmm_reg" || op.Reg == "ymm_reg" || op.Reg == "zmm_reg") && sse:
+		default:
+			continue
+		}
+		if name == "" {
+			switch {
+			case size > 32:
+				name = "zmm"
+			case size > 16:
+				name = "ymm"
+			default:
+				name = "xmm"
+			}
+		}
+		lo := 0
+		if fam == "k" {
+			lo = 1 // kreg is k1 to k7: k0 cannot predicate
+		}
+		for n := lo; n <= hi; n++ {
+			if r := fam + strconv.Itoa(n); !taken[r] {
+				taken[r] = true
+				pins[i] = name + strconv.Itoa(n)
+				break
+			}
+		}
+	}
+	return pins
+}
+
 // asmStmt emits a. Outputs come first in the constraint list, then
 // inputs (an inout's input tied to its output), then clobbers: clobber_abi's
 // set less the registers written, the flags unless preserves_flags, memory
 // unless nomem or readonly. A discarded output in an explicit register is a
-// clobber of it. The template's {i} and {i:m} become ${n} and ${n:m'} for
-// the operand's LLVM number n; a sym operand's hole is its symbol's name.
+// clobber of it. Next to clobber_abi a vector or mask class output takes a
+// register of the set (asmPins). The template's {i} and {i:m} become ${n}
+// and ${n:m'} for the operand's LLVM number n; a sym operand's hole is its
+// symbol's name.
 // A noreturn asm's block ends in the unreachable of its MIR terminator.
 func (fg *fnGen) asmStmt(a *mir.Asm) {
 	g, m := fg.g, fg.g.m
@@ -286,11 +360,26 @@ func (fg *fnGen) asmStmt(a *mir.Asm) {
 	num := make([]int, len(a.Operands))
 	syms := make([]string, len(a.Operands))
 	written := map[string]bool{}
+	// evex, gro and sse say which of clobber_abi's registers the function
+	// can allocate; see the clobber loop below.
+	evex := a.ClobberABI != "" && fg.fi >= 0 && g.hasFeature(fg.fi, "avx512f")
+	gro := g.cfg.GeneralRegsOnly
+	sse := !gro || fg.fi >= 0 && slices.Contains(g.cpuOf(fg.fi), "sse2")
+	var pins []string
+	if a.ClobberABI != "" {
+		pins = fg.asmPins(a, evex, sse)
+	}
 	for i := range a.Operands {
 		op := &a.Operands[i]
 		num[i] = -1
 		if !asmWrites(op.Kind) {
 			continue
+		}
+		cons := asmConstraint(op)
+		if pins != nil && pins[i] != "" {
+			cons = "{" + pins[i] + "}"
+			written[regFamily(pins[i])] = true
+			written[arm64Family(pins[i])] = true
 		}
 		if op.Explicit {
 			written[regFamily(op.Reg)] = true
@@ -305,7 +394,7 @@ func (fg *fnGen) asmStmt(a *mir.Asm) {
 			c += "&" // early clobber: it may not share an input's register
 		}
 		num[i] = len(outCons)
-		outCons = append(outCons, c+asmConstraint(op))
+		outCons = append(outCons, c+cons)
 		outTys = append(outTys, g.asmType(op.Type))
 		outs = append(outs, outSlot{place: op.Out, t: op.Type, keep: op.Out.Local != mir.NoLocal})
 	}
@@ -321,10 +410,9 @@ func (fg *fnGen) asmStmt(a *mir.Asm) {
 		// A general-regs-only function names only what it can allocate: no
 		// x87 or MMX register, xmm0 to xmm15 only when its set holds sse2,
 		// the rest only with avx512f; with no register of a kind, no value
-		// lives in one across the asm.
-		evex := fg.fi >= 0 && g.hasFeature(fg.fi, "avx512f")
-		gro := g.cfg.GeneralRegsOnly
-		sse := !gro || fg.fi >= 0 && slices.Contains(g.cpuOf(fg.fi), "sse2")
+		// lives in one across the asm. An output of a vector or mask class
+		// was given one of these registers by asmPins, which it then holds
+		// in place of the discarded lateout.
 		arm := g.cfg.Target.Arch == types.ArchArm64
 		set := clobberABI(g.cfg.Target.OS == types.OSWindows)
 		if arm {
