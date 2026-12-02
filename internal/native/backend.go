@@ -70,6 +70,10 @@ type Func struct {
 	AddrTaken bool
 	Local     bool
 	Pack      int
+	// Alias, when > 0, is the 1-based Funcs index of the canonical body this
+	// instance shares; the instance itself has no body and Pack == -1, and a
+	// call to it calls the canonical body's symbol.
+	Alias int
 }
 
 // Global is one unit-wide variable global assigned to an owning pack.

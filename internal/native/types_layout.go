@@ -143,11 +143,19 @@ func newPackEmit(u *Unit, p int, env Env, cfg Config) *packEmit {
 	return pe
 }
 
+// findFunc is the Funcs index of item's instance with args, following an
+// instance that shares another's body to that body.
 func (pe *packEmit) findFunc(item types.ItemID, args []types.GenericArg) (int, bool) {
+	var i int
+	var ok bool
 	if pe.unit.Lookup != nil {
-		return pe.unit.Lookup(item, args)
+		i, ok = pe.unit.Lookup(item, args)
+	} else {
+		i, ok = pe.symIdx[argsKey(item, args)]
 	}
-	i, ok := pe.symIdx[argsKey(item, args)]
+	if ok && pe.unit.Funcs[i].Alias > 0 {
+		i = pe.unit.Funcs[i].Alias - 1
+	}
 	return i, ok
 }
 

@@ -36,6 +36,7 @@ func toNativeUnit(u *codegen.Unit) *native.Unit {
 			AddrTaken: f.AddrTaken,
 			Local:     f.Local,
 			Pack:      f.Pack,
+			Alias:     f.Alias,
 		}
 	}
 	globals := make([]native.Global, len(u.Globals))
