@@ -13,12 +13,14 @@ import (
 	"bytes"
 	"debug/elf"
 	"debug/pe"
+	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
 
 	"mk/internal/diag"
+	"mk/internal/pgo"
 	"mk/internal/types"
 )
 
@@ -177,6 +179,130 @@ export Main(sys: &System): int {
 					t.Errorf("exit %d, stdout %q, stderr %q", code, stdout, stderr)
 				}
 			}
+		})
+	}
+}
+
+func TestImplKey_LongArgumentsPGO(t *testing.T) {
+	const src = `interface Visit[const N: int] {
+    Score(&self): int
+}
+
+struct Box[T] {
+    value: T
+}
+
+impl[T] Visit[FIRST] for Box[T] {
+    Score(&self): int {
+        return 42
+    }
+}
+
+export Main(sys: &System): int {
+    b := Box[int](value: 7)
+    return b.Score() - 42
+}
+`
+	const moreImpls = `struct OtherBox[T] {
+    value: T
+}
+
+impl[T] Visit[SECOND] for OtherBox[T] {
+    Score(&self): int {
+        return 17
+    }
+}
+
+struct ShortBox {}
+
+impl Visit[0xc] for ShortBox {
+    Score(&self): int {
+        return 3
+    }
+}
+
+`
+	const shortSymbol = "mk.main#impl(main.Visit[0xc] for main.ShortBox):Score"
+	padding := "0x" + strings.Repeat("0", 65536)
+	first := strings.Replace(src, "FIRST", padding+"a", 1)
+	both := strings.Replace(first, "export Main", strings.Replace(moreImpls, "SECOND", padding+"b", 1)+"export Main", 1)
+	both = strings.Replace(both, "    return b.Score() - 42", `    c := OtherBox[int](value: 8)
+    return b.Score() + 2 * c.Score() + 4 * ShortBox().Score() - 88`, 1)
+	for _, tc := range []struct {
+		name, source string
+		long         int
+		short        bool
+	}{
+		{"long_literal", first, 1, false},
+		{"shared_prefix", both, 2, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			target := HostTarget()
+			root := filepath.Join(writeTree(t, map[string]string{"main.mk": tc.source}), "main.mk")
+			exe := filepath.Join(t.TempDir(), "gen"+exeSuffix(target))
+			pgoBuildExe(t, target, root, PGOGen, "", exe, false)
+			profDir := t.TempDir()
+			runWithProfileDir(t, nil, exe, profDir)
+			files, err := filepath.Glob(filepath.Join(profDir, "*.mkprof"))
+			if err != nil || len(files) != 1 {
+				t.Fatalf("want one generated profile, got %d (%v)", len(files), err)
+			}
+			merged := filepath.Join(t.TempDir(), "merged.mkprof")
+			if _, err := MergeProfiles(merged, files); err != nil {
+				t.Fatalf("profile merge: %v", err)
+			}
+			f, err := os.Open(merged)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer f.Close()
+			prof, err := pgo.Read(f)
+			if err != nil {
+				t.Fatal(err)
+			}
+			long := 0
+			short := false
+			var symbols []string
+			for _, record := range prof.Records {
+				key := record.Key
+				if !strings.HasPrefix(key, "mk.main#impl(") {
+					continue
+				}
+				if key == shortSymbol {
+					short = true
+				} else {
+					long++
+					if len(key) > 256 {
+						t.Errorf("long impl symbol has %d bytes, want at most 256", len(key))
+					}
+				}
+				if len(record.Counts) == 0 || record.Counts[0] != 1 {
+					t.Errorf("impl symbol %q has counters %v, want one entry", key, record.Counts)
+				}
+				symbols = append(symbols, key)
+			}
+			if long != tc.long || short != tc.short {
+				t.Fatalf("profile has %d long impl symbols and exact short symbol %t, want %d and %t", long, short, tc.long, tc.short)
+			}
+			out := filepath.Join(t.TempDir(), "use"+exeSuffix(target))
+			r, use := pgoBuildExe(t, target, root, PGOUse, merged, out, false)
+			if len(r.PGOStale) != 0 {
+				t.Errorf("fresh merged profile has %d stale records", len(r.PGOStale))
+			}
+			for _, symbol := range symbols {
+				profiled := false
+				for _, ll := range use {
+					for line := range strings.SplitSeq(ll, "\n") {
+						if strings.HasPrefix(line, "define ") && strings.Contains(line, `@"`+symbol+`"(`) && strings.Contains(line, "!prof") {
+							profiled = true
+						}
+					}
+				}
+				if !profiled {
+					t.Errorf("profile-use build did not attach counts to %q", symbol)
+				}
+			}
+			runWithProfileDir(t, nil, out, t.TempDir())
 		})
 	}
 }
