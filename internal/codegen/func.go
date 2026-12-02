@@ -7,9 +7,9 @@
 // parameter part helpers and finish.
 //
 // How: every function is declared first (defineHeaders), then each body is
-// emitted: a prologue that allocates every local in the entry block and
-// stores the Direct parameters, one LLVM block per MIR block, then the
-// statements. Places live in memory, and LLVM promotes them to registers.
+// emitted: the prologue allocates stack locals in the entry block and
+// stores the Direct parameters. Each MIR block emits its statements, with
+// eligible scalar temporaries passed directly from definition to use.
 
 package codegen
 
@@ -315,6 +315,9 @@ type fnGen struct {
 	sig      *lsig
 	locals   []addr
 	slotSize []uint64
+	// SSA locals have no address or slot size. Both slices are nil when none qualify.
+	ssaLocal []bool
+	ssaVal   []llvm.Value
 	lt       *fnLifetimes
 	blocks   []*llvm.Block
 	cur      *llvm.Block
@@ -449,7 +452,7 @@ func (fg *fnGen) newBlock() *llvm.Block {
 	return b
 }
 
-// prologue allocates every non-zero-sized local in the entry block and
+// prologue allocates the non-zero-sized locals that need stack storage and
 // stores the Direct parameters into theirs. An Indirect
 // parameter's pointer is its local's address (a fresh caller copy); sret
 // is local 0's address.
@@ -465,8 +468,15 @@ func (fg *fnGen) prologue() {
 	fg.slotSize = make([]uint64, len(b.Locals))
 	fg.ptrAlignCap = g.sharedPtrAlignCap(fg.fi)
 	fg.promoted = fg.constLocals()
+	fg.ssaLocal = fg.ssaTemps()
+	if fg.ssaLocal != nil {
+		fg.ssaVal = make([]llvm.Value, len(b.Locals))
+	}
 	sig := fg.sig
 	for li := range b.Locals {
+		if fg.isSSATemp(mir.LocalID(li)) {
+			continue
+		}
 		t := b.Locals[li].Type
 		r := g.reprOf(t)
 		if r.kind == rZero {
@@ -506,7 +516,7 @@ func (fg *fnGen) prologue() {
 		if sl.Kind != abi.Direct {
 			continue
 		}
-		fg.storeParts(fg.locals[pi+1], b.Locals[pi+1].Type, sl, sig.array[pi], fg.paramValues(pi))
+		fg.storeParts(fg.localAddr(mir.LocalID(pi+1)), b.Locals[pi+1].Type, sl, sig.array[pi], fg.paramValues(pi))
 	}
 	fg.aliasScopes() // aliasscope.go
 }

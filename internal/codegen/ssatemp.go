@@ -23,6 +23,10 @@ type ssaTempScan struct {
 	block  int // one-based
 }
 
+func (fg *fnGen) isSSATemp(l mir.LocalID) bool {
+	return fg.ssaLocal != nil && fg.ssaLocal[l]
+}
+
 // ssaTemps marks scalar temps with one whole-local assignment from a use,
 // unary or binary operation, or scalar cast and one later operand read in
 // the same block. No CFG analysis or phi nodes are needed. A nil result
