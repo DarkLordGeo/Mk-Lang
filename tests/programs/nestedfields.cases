@@ -1,0 +1,6 @@
+# Generic fields loops nested in generic fields loops: over one struct twice, over two type
+# parameters and records, three deep, with continue and break at both depths, around a slice
+# loop, under a mut lockstep loop, beside concrete fields loops, and over types with no visible
+# field. The nested loop was an internal compiler error in mono. Both profiles, both targets.
+case ok
+stdout nestedfields.out
