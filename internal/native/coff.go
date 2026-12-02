@@ -3,12 +3,15 @@
 //
 // What: buildCOFF turns an ObjModule into valid COFF-x86-64 bytes with COMDAT
 // per-function .text sections, associative .mkfn$M FuncRow descriptors, Win64
-// .pdata/.xdata unwind metadata, .rdata/.data/.bss sections, relocations, and
-// COFF symbol/string tables.
+// .pdata/.xdata unwind metadata, CodeView line tables in .debug$S
+// (codeview.go), .rdata/.data/.bss sections, relocations, and COFF
+// symbol/string tables; a pack over 32,767 sections is an error (the caller
+// falls back).
 //
 // How: assigns each function its own COMDAT .text section plus associative
-// .mkfn$M and .pdata sections (so /OPT:REF keeps rows and unwind data tied to
-// live functions), shares one 8-byte RBP-frame UNWIND_INFO in .xdata, packs
+// .mkfn$M, .pdata and .debug$S sections (so /OPT:REF keeps rows, unwind data
+// and line tables tied to live functions), shares one UNWIND_INFO in .xdata (win64UnwindInfo: the
+// fixed prologue's RBP, RDI and RSI pushes and RBP frame), packs
 // data sections and relocations deterministically, and serializes little-endian
 // COFF headers.
 
@@ -43,6 +46,8 @@ const (
 
 	coffComdatNoDup uint8 = 1
 	coffComdatAssoc uint8 = 5
+
+	coffMaxSections = 0x7FFF
 )
 
 type coffReloc struct {
@@ -170,6 +175,12 @@ func buildCOFF(mod *ObjModule) ([]byte, error) {
 			continue
 		}
 		al := max(ds.Align, 1)
+		if al > pageBytes {
+			// lld-link places a section at a multiple of the image's section
+			// alignment only, a page here; LLVM codegen gives such a datum a
+			// section of its own (bigStatic).
+			return nil, fmt.Errorf("over-page Windows static alignment: %s aligned %d", ds.Name, al)
+		}
 		if ds.Writable && ds.BSS {
 			if al > bssAlign {
 				bssAlign = al
@@ -244,25 +255,24 @@ func buildCOFF(mod *ObjModule) ([]byte, error) {
 		case 2:
 			secNum = bssSecNum
 		}
-		class := coffSymClassStatic
-		if pl.ds.Export || !pl.ds.Hidden {
-			class = coffSymClassExternal
-		}
-		if pl.ds.Writable && !pl.ds.Hidden {
-			class = coffSymClassExternal
+		// COFF has no symbol visibility: Hidden (not exported from a DLL)
+		// is still linker-global. Only pack-private read-only data (string
+		// bytes, constants, site rows, whose names repeat across packs) is
+		// file-local; a writable datum is a var global, which other packs
+		// reference by name.
+		class := coffSymClassExternal
+		if pl.ds.Hidden && !pl.ds.Export && !pl.ds.Writable {
+			class = coffSymClassStatic
 		}
 		idx := c.addSym(coffSymEntry{name: pl.ds.Name, val: pl.off, secNum: secNum, class: class})
 		c.symIdx[pl.ds.Name] = idx
 	}
 
-	// Emit shared .xdata UNWIND_INFO if any functions exist (Version=1, PrologSize=4, Codes=2, FrameReg=RBP(5)).
+	// Emit the shared .xdata UNWIND_INFO of the fixed Win64 prologue if any
+	// functions exist.
 	var xdataSym uint32
 	if len(mod.Funcs) > 0 {
-		xdata := []byte{
-			0x01, 0x04, 0x02, 0x05, // Ver 1, Flags 0, Prolog 4, Count 2, FrameReg RBP (5), FrameOff 0
-			0x04, 0x03, // offset 4: UWOP_SET_FPREG
-			0x01, 0x50, // offset 1: UWOP_PUSH_NONVOL RBP
-		}
+		xdata := win64UnwindInfo()
 		c.secs = append(c.secs, &coffSection{
 			name:  ".xdata",
 			data:  xdata,
@@ -356,6 +366,15 @@ func buildCOFF(mod *ObjModule) ([]byte, error) {
 			})
 		}
 		fnSecs = append(fnSecs, fnSecInfo{fn: fn, sec: sec, secNum: textSecNum, symIdx: fnSymIdx, rowSec: rowSec, pdata: pdataSec})
+	}
+	cvFns := make([]cvFunc, len(fnSecs))
+	for i, info := range fnSecs {
+		cvFns[i] = cvFunc{fn: info.fn, textSec: info.secNum, sym: info.symIdx}
+	}
+	c.addCodeView(cvFns) // codeview.go
+	if len(c.secs) > coffMaxSections {
+		// A symbol's section number is a signed 16-bit field.
+		return nil, fmt.Errorf("pack needs %d COFF sections, over %d", len(c.secs), coffMaxSections)
 	}
 
 	// Resolve relocations across data, code, rows, and pdata.
