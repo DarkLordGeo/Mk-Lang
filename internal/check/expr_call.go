@@ -533,7 +533,7 @@ func (u *unit) applyCall(e *ast.CallExpr, cs *callee, want types.TypeID) types.T
 	}
 	u.cpuNameArg(e, cs.item) // CpuFeatures.Of and Has
 	u.genUse(e, sig, "call")
-	if u.inContract && u.takesIo(sig) {
+	if u.inContract && (u.takesIo(sig) || ok && inst != 0 && int(inst) < len(u.b.Generic) && u.takesIoArgs(sig, u.b.Generic[inst])) {
 		u.contractForm(e.Span(), "a call taking `Io`")
 	}
 	use := Use{Kind: cs.kind, Item: cs.item, Index: cs.index, Inst: inst}
@@ -1038,34 +1038,27 @@ func (u *unit) receiver(x ast.Expr, mode types.Receiver, v types.TypeID, n int) 
 }
 
 // callIfaceMethod is `x.M(..)` with x's type a type parameter: M must be a
-// method of an interface among its bounds, else E0703.
+// method of an interface among its bounds, else E0703; of more than one
+// bound, E0206 (boundMethods, boundAmbiguous).
 func (u *unit) callIfaceMethod(e *ast.CallExpr, fe *ast.FieldExpr, v types.TypeID, n int, idx *ast.IndexExpr, want types.TypeID) types.TypeID {
 	pi := u.tab.Get(v).Index
 	if int(pi) < len(u.env.gen) {
 		// The bound's arguments read under the narrowing in force: inside
 		// `if T is int` a U: Get[T] gives a Value of int.
-		for _, b := range u.c.narrowedBounds(u.env, u.env.gen[pi].Bounds) {
-			if b.Kind != types.BoundInterface || b.Item == types.NoItem {
-				continue
+		ms := u.boundMethods(u.c.narrowedBounds(u.env, u.env.gen[pi].Bounds), fe.Name.Name)
+		if len(ms) > 1 {
+			u.boundAmbiguous(v, fe.Name.Span(), fe.Name.Name, ms)
+			u.walkArgs(e)
+			return types.Poison
+		}
+		if len(ms) == 1 {
+			m := ms[0]
+			cs := &callee{kind: UseIfaceMethod, item: m.bound.Item, index: uint32(m.index), sig: m.sig, self: v, pre: m.bound.Args, explicit: idx, name: fe.Name, fe: fe}
+			if m.sig.Receiver != types.NoReceiver {
+				cs.recv = fe.X
+				cs.recvPassed = u.receiver(fe.X, m.sig.Receiver, v, n)
 			}
-			it := u.c.cfg.Items.Get(b.Item)
-			d, ok := u.c.declOfItem(it).(*types.InterfaceDecl)
-			if !ok {
-				continue
-			}
-			for k := range d.Methods {
-				s := &d.Methods[k]
-				if s.Name != fe.Name.Name {
-					continue
-				}
-				u.x.rec.signature(it.Key)
-				cs := &callee{kind: UseIfaceMethod, item: b.Item, index: uint32(k), sig: s, self: v, pre: b.Args, explicit: idx, name: fe.Name, fe: fe}
-				if s.Receiver != types.NoReceiver {
-					cs.recv = fe.X
-					cs.recvPassed = u.receiver(fe.X, s.Receiver, v, n)
-				}
-				return u.applyCall(e, cs, want)
-			}
+			return u.applyCall(e, cs, want)
 		}
 	}
 	u.walkArgs(e)
