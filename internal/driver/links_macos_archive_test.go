@@ -42,7 +42,8 @@ func machoHeader(cpu macho.Cpu) []byte {
 }
 
 // TestMachoArchiveFor: a thin archive is its own archive; a universal
-// file gives the slice of the architecture asked for; and each fault names
+// file gives the slice of the architecture asked for, by CPU and subtype
+// (arm64e and x86_64h are other architectures, capability bits aside); and each fault names
 // what is wrong.
 func TestMachoArchiveFor(t *testing.T) {
 	t.Parallel()
@@ -59,6 +60,9 @@ func TestMachoArchiveFor(t *testing.T) {
 		{"empty", []byte("!<arch>\n"), "arm64", []byte("!<arch>\n")},
 		{"universal arm64", fat, "arm64", arm},
 		{"universal x86_64", fat, "x86_64", x86},
+		{"arm64e before arm64", universalFile(false, fatSlice{uint32(macho.CpuArm64), 2, x86}, fatSlice{uint32(macho.CpuArm64), 0, arm}), "arm64", arm},
+		{"arm64 with a capability bit", universalFile(false, fatSlice{uint32(macho.CpuArm64), 0x80000000, arm}), "arm64", arm},
+		{"x86_64h before x86_64", universalFile(false, fatSlice{uint32(macho.CpuAmd64), 8, arm}, fatSlice{uint32(macho.CpuAmd64), 3, x86}), "x86_64", x86},
 	} {
 		got, err := machoArchiveFor(tc.raw, tc.arch)
 		if err != nil || !bytes.Equal(got, tc.want) {
@@ -77,6 +81,8 @@ func TestMachoArchiveFor(t *testing.T) {
 	}{
 		{"no slice", universalFile(false, fatSlice{uint32(macho.CpuAmd64), 3, x86}), "arm64", "holds x86_64, not arm64"},
 		{"no slices at all", universalFile(false), "arm64", "holds no slice, not arm64"},
+		{"arm64e only", universalFile(false, fatSlice{uint32(macho.CpuArm64), 2, arm}), "arm64", "holds arm64e, not arm64"},
+		{"x86_64h only", universalFile(false, fatSlice{uint32(macho.CpuAmd64), 8, x86}), "x86_64", "holds x86_64h, not x86_64"},
 		{"64-bit header", universalFile(true, fatSlice{uint32(macho.CpuArm64), 0, arm}), "arm64", "64-bit header"},
 		{"slice not ar", universalFile(false, fatSlice{uint32(macho.CpuArm64), 0, []byte("text")}), "arm64", "its arm64 slice: not an ar archive"},
 		{"arch count past the end", huge, "arm64", "cut short"},
