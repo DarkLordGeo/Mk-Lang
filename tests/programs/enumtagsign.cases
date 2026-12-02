@@ -1,0 +1,5 @@
+# A run test of widening an enum with a signed tag type: each const
+# evaluated at compile time prints the value the same conversion has at run
+# time. Both profiles, both targets.
+case ok
+stdout enumtagsign.out
