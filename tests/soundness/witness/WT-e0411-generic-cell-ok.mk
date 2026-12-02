@@ -1,5 +1,5 @@
 // verdict: ok
-// note: the precision twins of WT-e0411-generic-cell: a Spin of a plain value passed by value into a fallible generic, a cell passed into a generic that cannot fail (it consumes the argument on every path), a cell passed by reference, a fallible generic that forwards its own by-value T (its callers are judged at their calls), the plain-cell instance as a fn value, through a generic body that takes the value back on the error edge, through a recursive pair, as the self of a generic struct's or impl's method and through a fallible interface call, and a generic body that hands a Plain T to a fallible generic and takes it back on the error edge
+// note: the precision twins of WT-e0411-generic-cell: a Spin of a plain value passed by value into a fallible generic, a cell passed into a generic that cannot fail (it consumes the argument on every path), a cell passed by reference, a fallible generic that forwards its own by-value T (its callers are judged at their calls), the plain-cell instance as a fn value, through a generic body that takes the value back on the error edge, through a recursive pair, as the self of a generic struct's or impl's method and through a fallible interface call, a generic body that hands a Plain T to a fallible generic and takes it back on the error edge, the plain-cell calls of WT-e0411-generic-cell-iface-param and -own (an interface's T, a Wrap of it and a method's own T, each a Spin of a plain value), a cell passed by reference to a method's own T, and a cell passed by value to an interface method that declares the cell's own type, which its impls judge in their bodies
 import std.atomic
 
 error Full
@@ -225,4 +225,109 @@ Again[T: Plain](x: T): T {
     return Keep(x, false) else {
         return x
     }
+}
+
+struct Wrap[T] {
+    v: T
+}
+
+interface Sink[T] {
+    Put(&self, x: T, room: bool): Full!void
+    PutWrap(&self, x: Wrap[T], room: bool): Full!void
+}
+
+struct Bag[U] {
+    n: int
+}
+
+impl[U: Drainer] Sink[U] for Bag[U] {
+    Put(&self, x: U, room: bool): Full!void {
+        x.Drain()
+        if !room {
+            fail Full
+        }
+        x.Close()
+    }
+
+    PutWrap(&self, x: Wrap[U], room: bool): Full!void {
+        x.v.Drain()
+        if !room {
+            fail Full
+        }
+        Wrap(v) := x
+        v.Close()
+    }
+}
+
+SinkPlain[Q: Sink[N]](q: &Q, room: bool): Full!void {
+    n := N(s: atomic.Spin[i32].New(1))
+    onerr n.Close()
+    try q.Put(n, room)
+}
+
+SinkWrapPlain[Q: Sink[N]](q: &Q, room: bool): Full!void {
+    p := Wrap[N](v: N(s: atomic.Spin[i32].New(1)))
+    onerr {
+        Wrap(v) := p
+        v.Close()
+    }
+    try q.PutWrap(p, room)
+}
+
+interface Putter {
+    Put[T: Drainer](&self, x: T, room: bool): Full!void
+    Peek[T: Drainer](&self, x: &T, room: bool): Full!void
+}
+
+struct P {
+    n: int
+}
+
+impl Putter for P {
+    Put[T: Drainer](&self, x: T, room: bool): Full!void {
+        x.Drain()
+        if !room {
+            fail Full
+        }
+        x.Close()
+    }
+
+    Peek[T: Drainer](&self, x: &T, room: bool): Full!void {
+        x.Drain()
+        if !room {
+            fail Full
+        }
+    }
+}
+
+PutterPlain[Q: Putter](q: &Q, room: bool): Full!void {
+    n := N(s: atomic.Spin[i32].New(1))
+    onerr n.Close()
+    try q.Put(n, room)
+}
+
+PeekCell[Q: Putter](q: &Q, room: bool): Full!void {
+    w := MakeW()
+    onerr w.Close()
+    try q.Peek(&w, room)
+    w.Close()
+}
+
+interface Keeper {
+    Take(&self, x: W, room: bool): Full!void
+}
+
+impl Keeper for P {
+    Take(&self, x: W, room: bool): Full!void {
+        if !room {
+            fail Full
+        }
+        x.Close()
+    }
+}
+
+KeepCell[Q: Keeper](q: &Q, room: bool): Full!void {
+    w := MakeW()
+    onerr w.Close()
+    try q.Take(w, room)
 }

@@ -9,8 +9,9 @@
 // What: openCells (the type parameters a type holds inline that may stand
 // for a cell), openSite (a shared borrow of a by-value parameter of such a
 // type), calleeShared, instanceCells (the judgement at a call or fn value
-// of a generic instance), ifaceCells (a fallible interface call that takes
-// a by-value value back on its error edge), fnName and unionU32.
+// of a generic instance) and instanceArg (one argument's), ifaceCells and
+// ifaceArgCells (a fallible interface call that takes a by-value value back
+// on its error edge), bindInline, genName, fnName and unionU32.
 //
 // How: an open site goes into the parameter's changed set, flagged, so the
 // path-sensitive E0411 machinery decides whether an error exit follows it;
@@ -20,11 +21,15 @@
 // non-empty set, an argument for one of its parameters that holds a cell of
 // a value that is not plain (holdsMutexNonPlain) is E0411 at the instance,
 // and one that holds a type parameter of this body that may stand for one
-// puts that parameter in this body's own set.
+// puts that parameter in this body's own set. An interface call reaches an
+// impl chosen per instance, whose set is unknown here, so it judges every
+// type parameter of the method that a by-value parameter holds inline.
 
 package borrow
 
 import (
+	"slices"
+
 	"mk/internal/diag"
 	"mk/internal/mir"
 	"mk/internal/source"
@@ -122,21 +127,33 @@ func (c *checker) instanceCells(ctx *stmtCtx, fn mir.FnRef) {
 		case int(k) < len(args) && !args[k].IsConst:
 			a = args[k].Type
 		}
-		if a == types.NoType {
-			continue
+		if a != types.NoType {
+			c.instanceArg(ctx, c.fnName(fn.Item), c.genName(sig, k), a)
 		}
-		if c.w.holdsMutexNonPlain(a) {
-			name, param := c.fnName(fn.Item), "a type parameter"
-			if sig != nil && int(k) < len(sig.Generics) {
-				param = c.symbol(sig.Generics[k].Name)
-			}
-			c.errAt(diag.E0411, ctx.span, "%s is used with %s = %s, which holds a cell of a value that is not plain, and the instance may change that cell through a shared borrow before an error edge returns the value", name, param, c.tab.TypeString(a, c.sigGenerics())).
-				Text("callee", name).Text("type", c.tab.TypeString(a, c.sigGenerics())).
-				Alt("pass the value by reference, or keep the cell's value plain (a Box of it, or an index)")
-			continue
-		}
-		c.shared = unionU32(c.shared, c.w.openCells(a))
 	}
+}
+
+// instanceArg judges a, the argument of an instance of callee for its type
+// parameter param, which the instance may borrow shared before it fails: a
+// that holds a cell of a value that is not plain is E0411 at the call, and
+// otherwise every type parameter of this body that a holds inline and that
+// may stand for such a cell joins this body's SharedBeforeFail.
+func (c *checker) instanceArg(ctx *stmtCtx, callee, param string, a types.TypeID) {
+	if c.w.holdsMutexNonPlain(a) {
+		c.errAt(diag.E0411, ctx.span, "%s is used with %s = %s, which holds a cell of a value that is not plain, and the instance may change that cell through a shared borrow before an error edge returns the value", callee, param, c.tab.TypeString(a, c.sigGenerics())).
+			Text("callee", callee).Text("type", c.tab.TypeString(a, c.sigGenerics())).
+			Alt("pass the value by reference, or keep the cell's value plain (a Box of it, or an index)")
+		return
+	}
+	c.shared = unionU32(c.shared, c.w.openCells(a))
+}
+
+// genName is the name of sig's type parameter k as its source writes it.
+func (c *checker) genName(sig *types.Signature, k uint32) string {
+	if sig != nil && int(k) < len(sig.Generics) {
+		return c.symbol(sig.Generics[k].Name)
+	}
+	return "a type parameter"
 }
 
 // ifaceCells is a fallible interface call that takes back, on its error
@@ -147,6 +164,65 @@ func (c *checker) instanceCells(ctx *stmtCtx, fn mir.FnRef) {
 func (c *checker) ifaceCells(t types.TypeID) {
 	if c.report {
 		c.shared = unionU32(c.shared, c.w.openCells(t))
+	}
+}
+
+// ifaceArgCells is a fallible interface call that takes back, on its error
+// edge, a by-value argument of type a for a parameter the interface method
+// declares as d. The impl the call reaches is chosen per instance, so its
+// SharedBeforeFail is not known here: every type parameter of the method
+// that d holds inline is judged as one the impl names (instanceArg). For a
+// parameter of the method's own, the argument is the call's type argument
+// for it; for one of the interface's, it is the part of a that stands for it
+// (bindInline). Only the report pass judges.
+func (c *checker) ifaceArgCells(ctx *stmtCtx, t *mir.Terminator, d, a types.TypeID) {
+	if !c.report || c.env.Method == nil {
+		return
+	}
+	sig := c.env.Method(t.Callee.Iface, t.Callee.Method)
+	if sig == nil {
+		return
+	}
+	iface := len(sig.Generics) - int(sig.OwnGenerics) // the interface's parameters, then the method's own
+	own := c.body.GenericArgs[t.Callee.Fn.Args.Start:t.Callee.Fn.Args.End()]
+	callee := c.fnName(t.Callee.Iface) + "." + c.symbol(sig.Name)
+	c.bindInline(d, a, nil, func(k uint32, b types.TypeID) {
+		switch j := int(k) - iface; {
+		case j < 0:
+			// The interface's: b, from the argument.
+		case j < len(own) && !own[j].IsConst:
+			b = own[j].Type // the method's own: the call's type argument
+		default:
+			return
+		}
+		c.instanceArg(ctx, callee, c.genName(sig, k), b)
+	})
+}
+
+// bindInline walks d, a declared parameter type of a callee, and a, the
+// argument's type in this body, in step through the bytes d holds inline
+// (inlineFields), and calls f with each type parameter d holds there and the
+// part of a at its place. Where a's shape differs from d's, the whole of a
+// stands for every parameter below. seen is the types of d's walk so far.
+func (c *checker) bindInline(d, a types.TypeID, seen []types.TypeID, f func(k uint32, b types.TypeID)) {
+	dt := c.tab.Get(d)
+	if dt.Kind == types.KParam {
+		f(dt.Index, a)
+		return
+	}
+	if slices.Contains(seen, d) {
+		return
+	}
+	seen = append(seen, d)
+	at := c.tab.Get(a)
+	ds, as := c.w.inlineFields(d), c.w.inlineFields(a)
+	same := dt.Kind == at.Kind && (dt.Kind != types.KNamed || dt.Item == at.Item) && len(ds) == len(as)
+	for i, x := range ds {
+		if same {
+			c.bindInline(x, as[i], seen, f)
+		} else {
+			c.bindInline(x, a, seen, f)
+		}
 	}
 }
 

@@ -401,6 +401,7 @@ func (c *checker) call(st *state, ctx *stmtCtx, t *mir.Terminator) []out {
 			}
 			if t.Callee.Kind == mir.CallInterface {
 				c.ifaceCells(s.ty)
+				c.ifaceArgCells(ctx, t, fv.paramTypes[s.i], s.ty)
 			}
 			if sl, ok := c.argSlots[mir.LocalID(s.r)]; ok {
 				c.restoreSlot(es, sl, s.e) // the slot's source, not the slot

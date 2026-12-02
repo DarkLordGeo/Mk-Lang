@@ -1,9 +1,10 @@
 // Why: Signature.SharedBeforeFail names the type parameters a generic body
 // may change a cell through, and the walk that finds them and the set union
 // that grows them decide E0411 at every instance.
-// What: TestOpenCells and TestUnionU32.
+// What: TestOpenCells, TestBindInline and TestUnionU32.
 // How: openCells over the kit's types, with a Plain-bounded parameter
-// beside open ones; unionU32 over a table, with the aliasing it promises.
+// beside open ones; bindInline over declared and argument types of one
+// shape and of two; unionU32 over a table, with the aliasing it promises.
 
 package borrow
 
@@ -39,6 +40,40 @@ func TestOpenCells(t *testing.T) {
 	} {
 		if got := w.openCells(c.ty); !slices.Equal(got, c.want) {
 			t.Errorf("openCells(%s) = %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
+// bindInline pairs each type parameter a declared type holds inline with the
+// argument's part at its place: through ?T, [N]T and a struct's fields, not
+// behind a reference or a Box's pointer; where the shapes differ, the whole
+// argument stands for the parameter.
+func TestBindInline(t *testing.T) {
+	t.Parallel()
+	k := newKit(t)
+	c := &checker{tab: k.tab, w: walkerOf(k, nil)}
+	p0, p1 := k.tab.Param(0), k.tab.Param(1)
+	k.structItem(k.main, "Pair", 2, false, false, field("a", p0), field("b", p1))
+	type bind struct {
+		k uint32
+		b types.TypeID
+	}
+	for _, tc := range []struct {
+		name string
+		d, a types.TypeID
+		want []bind
+	}{
+		{"T against Res", p0, k.Res, []bind{{0, k.Res}}},
+		{"?[2]U against ?[2]Point", k.tab.Optional(k.tab.Array(k.lenArg(2), p1)), k.tab.Optional(k.tab.Array(k.lenArg(2), k.Point)), []bind{{1, k.Point}}},
+		{"Pair[T, &U] against Pair[Res, &Point]", k.named("Pair", p0, k.tab.Ref(p1)), k.named("Pair", k.Res, k.tab.Ref(k.Point)), []bind{{0, k.Res}}},
+		{"Box[T] against Box[Res]", k.named("Box", p0), k.named("Box", k.Res), nil},
+		{"?T against i32", k.tab.Optional(p0), types.I32, []bind{{0, types.I32}}},
+		{"i32 against i32", types.I32, types.I32, nil},
+	} {
+		var got []bind
+		c.bindInline(tc.d, tc.a, nil, func(k uint32, b types.TypeID) { got = append(got, bind{k, b}) })
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("bindInline(%s) = %v, want %v", tc.name, got, tc.want)
 		}
 	}
 }
