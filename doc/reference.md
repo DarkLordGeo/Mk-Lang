@@ -8346,7 +8346,7 @@ See also: [`std.derive`](std/derive.md), [`std.build`](std/build.md) for embedde
 | E0301 | type-mismatch | An array literal passed as a `[]T` outside a const; `fields(x)` without `&` or `mut`, or lockstep `fields` arguments of differing types; a splice of a type that cannot splice; a same-module `SizeOf` passed to a non-`int` integer const parameter in a signature or type ([the stage rule](#the-stage-rule)) |
 | E0306 | non-exhaustive | A `match` on `Target.os` or `Target.arch` without `_` ([the target](#branching-on-the-target)) |
 | E0609 | literal-captures | A `fn` literal in a `fields` loop that captures the loop's names ([`fields`](#fields)) |
-| E0701 | bound-unmet | A `Fields[B]` argument with a field that lacks `B` |
+| E0701 | bound-unmet | A `Fields[B]` argument with a field that lacks `B`, or a C import's struct with a function-pointer field |
 | E0704 | impl-conflict | A `gen` line whose `impl` is a duplicate or an orphan ([errors in generated code](#errors-in-generated-code)) |
 | E0705 | not-const | `EvalArena()` outside a compile-time evaluation ([arenas](#compile-time-arenas-and-static-slices)) |
 | E0711 | cannot-infer | `[]` with no expected array type |
