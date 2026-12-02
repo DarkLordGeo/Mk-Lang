@@ -331,10 +331,13 @@ func splice(cfg *Config, nb *mir.Body, bi mir.BlockID, cb *mir.Body) {
 	for _, s := range cb.Blocks[0].Stmts {
 		s.Span += soff
 		switch s.Kind {
-		case mir.StScopeEnd, mir.StNop, mir.StConsume:
+		case mir.StScopeEnd, mir.StNop:
 			if s.Local != mir.NoLocal {
 				s.Local = loc[s.Local]
 			}
+		case mir.StConsume:
+			// A consume names its value by place, projections and all.
+			s.Place = place(s.Place)
 		case mir.StAssign:
 			s.Place = place(s.Place)
 			r := &s.Rvalue

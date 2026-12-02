@@ -685,9 +685,14 @@ func dceTempsClean(tab *types.Table, b *mir.Body, clone func() *mir.Body) bool {
 					for _, o := range cur.Operands[rv.Ops.Start:rv.Ops.End()] {
 						markOp(o)
 					}
-				case mir.StJoin, mir.StConsume:
+				case mir.StJoin:
 					reads[s.Local]++
 					writes[s.Local]++
+				case mir.StConsume:
+					// A consume moves its place out: a read of its local
+					// and of each index local in it.
+					reads[s.Place.Local]++
+					markPlaceReads(s.Place)
 				case mir.StAsm:
 					for _, op := range cur.Asms[s.Asm].Operands {
 						if op.Kind == mir.AsmIn || op.Kind == mir.AsmInOut || op.Kind == mir.AsmInLateOut {
@@ -827,8 +832,10 @@ func markUsedStmt(b *mir.Body, s *mir.Statement, used []bool) {
 		for _, o := range b.Operands[rv.Ops.Start:rv.Ops.End()] {
 			markOp(o)
 		}
-	case mir.StJoin, mir.StConsume:
+	case mir.StJoin:
 		used[s.Local] = true
+	case mir.StConsume:
+		markPlace(s.Place)
 	case mir.StAsm:
 		for _, op := range b.Asms[s.Asm].Operands {
 			markOp(op.In)
