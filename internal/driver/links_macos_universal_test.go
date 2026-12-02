@@ -132,7 +132,9 @@ func archiveFiles(ar []byte, extra ...string) map[string]string {
 // constructor, with thread-local storage, or calling a name nothing
 // supplies is E0001 naming the archive and the member, on either target; a
 // constructor in the arm64 slice alone is aarch64-macos's fault and not
-// x86_64-macos's; a member calling MkInner, which only libmkumb.dylib's
+// x86_64-macos's; of two slices for one CPU, the one whose subtype is the
+// target's (arm64's, x86_64's) is read, not arm64e's or x86_64h's; a member
+// calling MkInner, which only libmkumb.dylib's
 // stub supplies, puts that stub on the link line and libmkumb.dylib among
 // the executable's load commands, though the Mk code calls only MkTwice.
 func TestMacOSUniversalArchive(t *testing.T) {
@@ -166,6 +168,49 @@ func TestMacOSUniversalArchive(t *testing.T) {
 			t.Fatalf("x86_64-macos, whose slice has no constructor:\n%s", r.Report.Text(r.Sources))
 		}
 	})
+	for _, tc := range []struct {
+		name  string
+		tg    types.Target
+		parts func(ctor, plain []byte) []fatSlice
+		fault bool
+	}{
+		// ld64.lld takes the slice whose subtype is the -arch's (arm64's 0,
+		// x86_64's 3, its capability bits aside), not the first of the CPU.
+		{"arm64e slice first", types.Aarch64Macos, func(c, p []byte) []fatSlice {
+			return []fatSlice{{uint32(macho.CpuArm64), 2, c}, {uint32(macho.CpuArm64), 0, p}}
+		}, false},
+		{"arm64e slice second", types.Aarch64Macos, func(c, p []byte) []fatSlice {
+			return []fatSlice{{uint32(macho.CpuArm64), 2, p}, {uint32(macho.CpuArm64), 0x80000000, c}}
+		}, true},
+		{"x86_64h slice first", types.X86_64Macos, func(c, p []byte) []fatSlice {
+			return []fatSlice{{uint32(macho.CpuAmd64), 8, c}, {uint32(macho.CpuAmd64), 3, p}}
+		}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var ctor, plain []byte
+			for src, out := range map[string]*[]byte{ctorSrc: &ctor, plainSrc: &plain} {
+				p := filepath.Join(t.TempDir(), "lib.a")
+				machoArchive(t, tools, p, tc.tg, src)
+				b, err := os.ReadFile(p)
+				if err != nil {
+					t.Fatal(err)
+				}
+				*out = b
+			}
+			files := map[string]string{
+				"pkg.mk":           ffiManifest([]string{linkLit("mktwice", "static", "lib/libmktwice.a", tc.tg.Name)}),
+				"lib/libmktwice.a": string(universalFile(false, tc.parts(ctor, plain)...)),
+				"app/main.mk":      ffiMain("extern MkTwice(a: i32): i32", "MkTwice(3)"),
+			}
+			exe, _, r := macosBuild(t, writeTree(t, files), tc.tg, types.Dev, filepath.Join(t.TempDir(), "c"))
+			if got := codes(r); tc.fault && (len(got) != 1 || got[0] != "E0001" || !strings.Contains(r.Report.Diags[0].Diag.Message, "constructors")) {
+				t.Fatalf("codes %q, want one E0001 for the constructor of the slice ld64.lld reads\n%s", got, r.Report.Text(r.Sources))
+			}
+			if !tc.fault && exe == "" {
+				t.Fatalf("the slice ld64.lld reads has no constructor:\n%s", r.Report.Text(r.Sources))
+			}
+		})
+	}
 	inner := universalArchive(t, tools, both(innerSrc))
 	for _, tg := range macosTargets {
 		t.Run("member needs a library/"+tg.Name, func(t *testing.T) {
@@ -243,7 +288,7 @@ func TestMacOSUniversalArchiveLipo(t *testing.T) {
 // TestMacOSArchiveUnreadable: a static link for a macOS target whose file
 // mk cannot read for that target is one E0202 reason link at its path, in
 // mk check and in mk build: a universal file with no slice for the target
-// or with the 64-bit header, which ld64.lld does not read,
+// (an arm64e slice is not arm64's) or with the 64-bit header, which ld64.lld does not read,
 // one whose slice is not an ar archive, one whose header is cut short or
 // whose slice lies past the end, a file that is no archive, and a thin
 // archive whose members are built for the other architecture or for Linux.
@@ -277,6 +322,7 @@ func TestMacOSArchiveUnreadable(t *testing.T) {
 		data []byte
 	}{
 		{"no slice for the target", universalFile(false, fatSlice{x86CPU, x86Sub, thin[types.X86_64Macos.Name]})},
+		{"only an arm64e slice", universalFile(false, fatSlice{armCPU, 2, thin[types.Aarch64Macos.Name]}, fatSlice{x86CPU, x86Sub, thin[types.X86_64Macos.Name]})},
 		{"64-bit fat header", universalFile(true, fatSlice{armCPU, armSub, thin[types.Aarch64Macos.Name]}, fatSlice{x86CPU, x86Sub, thin[types.X86_64Macos.Name]})},
 		{"slice not an archive", universalFile(false, fatSlice{armCPU, armSub, []byte("not an archive at all")})},
 		{"header cut short", []byte("\xca\xfe\xba\xbe\x00\x00\x00\x02\x01\x00\x00\x0c")},
