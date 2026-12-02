@@ -103,6 +103,19 @@ func tsvRootTestDep(c tsvCall, viaView bool) map[string]string {
 	return files
 }
 
+// tsvRootOtherViewUse is tsvRootTestDep(tsvEager, false) whose Main also
+// calls another function of c.windows, GetCurrentProcessId: the linked
+// builds want the view, but not DestroyWindow.
+func tsvRootOtherViewUse() map[string]string {
+	files := tsvRootTestDep(tsvEager, false)
+	main := files["app/app/main.mk"]
+	main = strings.Replace(main, "import h.src\n", "import c.windows\nimport h.src\n", 1)
+	main = strings.Replace(main, "    var r: i32 = 0\n", "    var r: i32 = 0\n    var pid: windows.Dword = 0\n", 1)
+	main = strings.Replace(main, "        r = DestroyWindow(0)\n", "        r = DestroyWindow(0)\n        pid = windows.GetCurrentProcessId()\n        if pid == 0 {\n            r = r + 1\n        }\n", 1)
+	files["app/app/main.mk"] = main
+	return files
+}
+
 // tsvDepTestDep is app with the dependency p, whose own test_deps hold h.
 func tsvDepTestDep(c tsvCall) map[string]string {
 	files := tsvH("h", c)
@@ -149,6 +162,7 @@ func TestTestOnlySysView_BuildBindsNothing(t *testing.T) {
 	}{
 		{"root test_deps, eager", tsvRootTestDep(tsvEager, false), tsvEager.fn, BackendLLVM},
 		{"root test_deps, eager, native", tsvRootTestDep(tsvEager, false), tsvEager.fn, BackendNative},
+		{"root test_deps, eager, the root calls the view too", tsvRootOtherViewUse(), tsvEager.fn, BackendLLVM},
 		{"root test_deps, lazy", tsvRootTestDep(tsvLazy, false), tsvLazy.fn, BackendLLVM},
 		{"dependency's test_deps, eager", tsvDepTestDep(tsvEager), tsvEager.fn, BackendLLVM},
 		{"dependency's test_deps, lazy", tsvDepTestDep(tsvLazy), tsvLazy.fn, BackendLLVM},
