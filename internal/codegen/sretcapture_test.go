@@ -28,11 +28,20 @@ import (
 	"mk/internal/types"
 )
 
-// sretCaptured matches an sret parameter or argument that says captures(none).
-var sretCaptured = regexp.MustCompile(`sret\(\[\d+ x i8\]\)[^,)]*captures\(none\)`)
+// sretAttr is one attribute of an sret slot's list: a word, or a
+// parenthesised one such as align(8) or dereferenceable(32). The list ends
+// at the slot's operand (% or @), the next parameter's comma, the closing
+// parenthesis of the parameter list or the line's end.
+const sretAttr = `(?:[^,()%@\n]|\([^()\n]*\))`
 
-// sretFacts matches an sret that keeps its writable and dereferenceable facts.
-var sretFacts = regexp.MustCompile(`sret\(\[(\d+) x i8\]\)[^,)]*writable dereferenceable\((\d+)\)`)
+// sretCaptured matches an sret parameter or argument that says
+// captures(none), wherever in its attribute list.
+var sretCaptured = regexp.MustCompile(`sret\([^()\n]*\)` + sretAttr + `*?\bcaptures\(none\)`)
+
+// sretFacts matches an sret that keeps its writable and dereferenceable
+// facts: the slot's size and its dereferenceable bytes.
+var sretFacts = regexp.MustCompile(`sret\(\[(\d+) x i8\]\)` + sretAttr + `*?\bwritable\b` + sretAttr +
+	`*?\bdereferenceable\((\d+)\)`)
 
 // sretUnit is, over Big (four ints) and externs SretKeep(): Big,
 // SretKeepV(n: int, ...): Big and SretPoke():
