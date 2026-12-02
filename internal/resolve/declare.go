@@ -814,7 +814,7 @@ func (m *Module) declareContracts(fs *fileState, r *itemRec, sig *ast.Signature)
 
 // declareImpl declares an impl and its methods.
 func (m *Module) declareImpl(fs *fileState, d *ast.ImplDecl) {
-	key := types.ImplKey(m.mod.Path, m.headText(fs, d.Interface, d.TypeParams), m.headText(fs, d.For, d.TypeParams))
+	key := types.ImplKey(m.mod.Path, m.implIfaceText(fs, d.Interface, d.TypeParams), m.headText(fs, d.For, d.TypeParams))
 	at := keywordSpan(fs.fi.File, fs.fi.FileID, d.Span().Start, ast.TokImpl)
 	if id, ok := m.s.cfg.Items.ByKey(key); ok {
 		m.info.DuplicateImpls = append(m.info.DuplicateImpls, DuplicateImpl{File: fs.idx, Node: d.ID(), First: id})

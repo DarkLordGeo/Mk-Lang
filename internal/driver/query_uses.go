@@ -29,7 +29,7 @@ import (
 // UseEntry is one std item of mk query uses: its key as the profile spells
 // a symbol without "mk." and without an instance hash (std.fs.Rename,
 // std.fs.File:Close, std.core.str:Trim,
-// std.core#impl(std.core.Slice for std.core.List):ItemsMut), and its sites,
+// std.core#impl(std.core.Slice[$0] for std.core.List):ItemsMut), and its sites,
 // path:line:col, sorted.
 type UseEntry struct {
 	Item  string   `json:"item"`

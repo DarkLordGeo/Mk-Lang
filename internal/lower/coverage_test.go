@@ -260,7 +260,7 @@ Sum(b: &Buf[4]): int {
 	return s
 }
 `)
-	wantIn(t, l.print("Sum"), "_3 = &holder(loop0) (*_1)", "Slice for m.Buf):Items[4](copy _3)", "_8 = copy _4[_6]")
+	wantIn(t, l.print("Sum"), "_3 = &holder(loop0) (*_1)", "Slice[int] for m.Buf):Items[4](copy _3)", "_8 = copy _4[_6]")
 }
 
 // TestCheckGap_ScopeValueNotACall_Closed: `scope a := io.Scope { }` names a

@@ -58,7 +58,7 @@ func TestR20_ImplementerItemsMut(t *testing.T) {
 	f := l.print("Bump")
 	// The holder borrows list's Self place, ItemsMut reborrows the holder,
 	// and its result lives to the loop's exit.
-	wantIn(t, f, "_2 = mut holder(loop0) (*_1)", "_3 = call std.core#impl(std.core.Slice for std.core.HeapList):ItemsMut[int](reborrow copy _2)",
+	wantIn(t, f, "_2 = mut holder(loop0) (*_1)", "_3 = call std.core#impl(std.core.Slice[$0] for std.core.HeapList):ItemsMut[int](reborrow copy _2)",
 		"= mut elem(loop0) _3[_", "scope_end _3", "scope_end _2")
 	if b.Loops[0].Holder != 2 {
 		t.Fatalf("the holder is _2: %+v", b.Loops[0])
