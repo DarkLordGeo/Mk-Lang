@@ -46,7 +46,7 @@ func TestCObj_PlainIsNotModelled(t *testing.T) {
 		if !tc.asm {
 			j.cj.DepFile = filepath.Join(dir, "o", "c0.d")
 		}
-		if cobjLookup(j, nil, nil, tools) {
+		if cobjLookup(j, nil, nil, tools, false) {
 			t.Fatalf("%s: a hit without a store", tc.name)
 		}
 		if j.plain != tc.plain || j.modelled != tc.cached {

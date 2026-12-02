@@ -117,7 +117,7 @@ func TestCObj_CwdWritingFlagsSameBaseName(t *testing.T) {
 	dir := writeTree(t, files)
 	before := treeFiles(t, dir)
 	for round := 0; round < 4; round++ {
-		if out := buildRunCfg(t, Config{Root: dir, CacheDir: t.TempDir(), Jobs: 8}); out != want {
+		if out := buildRunCfgVerified(t, Config{Root: dir, CacheDir: t.TempDir(), Jobs: 8}); out != want {
 			t.Errorf("round %d printed %q, want %q", round, out, want)
 		}
 		checkAdded(t, "round "+strconv.Itoa(round), dir, before, saveTemps...)
@@ -152,7 +152,7 @@ func TestCObj_CwdWritingFlagsDep(t *testing.T) {
 	appBefore, hBefore := treeFiles(t, app), treeFiles(t, h)
 	want := strconv.Itoa(0x654321) + "\n"
 	for round := 0; round < 4; round++ {
-		if out := buildRunCfg(t, Config{Root: app, CacheDir: t.TempDir(), Jobs: 8}); out != want {
+		if out := buildRunCfgVerified(t, Config{Root: app, CacheDir: t.TempDir(), Jobs: 8}); out != want {
 			t.Errorf("round %d printed %q, want %q", round, out, want)
 		}
 		checkAdded(t, "round "+strconv.Itoa(round)+" (app)", app, appBefore)
@@ -212,7 +212,7 @@ func TestCObj_CwdWritingFlagsInterleaved(t *testing.T) {
 		}
 	}
 	cfg.Jobs, cfg.CacheDir = 8, t.TempDir()
-	if out := buildRunCfg(t, cfg); out != want {
+	if out := buildRunCfgVerified(t, cfg); out != want {
 		t.Errorf("build at 8 jobs printed %q, want %q", out, want)
 	}
 }
@@ -274,12 +274,12 @@ func TestCObj_PlainSideFilesStayOut(t *testing.T) {
 	// The same package without flags, for the number of objects cached.
 	plain, _ := sameBasePkg("sf", bare)
 	base := t.TempDir()
-	if out := buildRunCfg(t, Config{Root: writeTree(t, plain), CacheDir: base}); out != want {
+	if out := buildRunCfgVerified(t, Config{Root: writeTree(t, plain), CacheDir: base}); out != want {
 		t.Fatalf("the package without flags printed %q, want %q", out, want)
 	}
 	cacheDir := t.TempDir()
 	for round := 0; round < 3; round++ {
-		if out := buildRunCfg(t, Config{Root: dir, CacheDir: cacheDir, Jobs: 8}); out != want {
+		if out := buildRunCfgVerified(t, Config{Root: dir, CacheDir: cacheDir, Jobs: 8}); out != want {
 			t.Errorf("round %d printed %q, want %q", round, out, want)
 		}
 		checkAdded(t, "round "+strconv.Itoa(round), dir, before)

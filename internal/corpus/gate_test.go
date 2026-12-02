@@ -220,12 +220,13 @@ func TestNoCSource(t *testing.T) {
 // Mk bindings. No C of the compiler, the runtime or std is among them. A listed
 // file that stops matching cToolArg is an error, so the list cannot go stale.
 var cToolFiles = map[string]string{
-	"internal/cimport/cimport.go": "c_imports: Clang reads the translation unit of a package's C imports",
-	"internal/cimport/msvch.go":   "synthesizes Microsoft CRT header shims in memory for Windows SDK C imports",
-	"internal/cimport/sysroot.go": "stats _mingw.h, windows.h and winnt.h to classify a C import sysroot",
-	"internal/driver/cimport.go":  "c_sources and c_imports of a user package",
-	"internal/driver/libch.go":    "std.libc's C headers generated from its export extern signatures for c_sources",
-	"internal/driver/libout.go":   "a library's generated C header for its C host; no C is compiled",
+	"internal/cimport/cimport.go":   "c_imports: Clang reads the translation unit of a package's C imports",
+	"internal/cimport/msvch.go":     "synthesizes Microsoft CRT header shims in memory for Windows SDK C imports",
+	"internal/cimport/sysroot.go":   "stats _mingw.h, windows.h and winnt.h to classify a C import sysroot",
+	"internal/driver/cimport.go":    "c_sources and c_imports of a user package",
+	"internal/driver/cobj_build.go": "the C objects of a user package: its c_sources and its c_imports' shim",
+	"internal/driver/libch.go":      "std.libc's C headers generated from its export extern signatures for c_sources",
+	"internal/driver/libout.go":     "a library's generated C header for its C host; no C is compiled",
 	// The system-libc mode: the link hint names the C
 	// header (math.h) a libc symbol is declared in, to say which glibc
 	// library supplies it; no C is compiled.
