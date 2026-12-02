@@ -9,7 +9,8 @@
 // body, an array length and const generic arguments, a requires predicate,
 // gen lines), TestSetParamArgumentEvalFacts (the message, facts and trace
 // of one, and check's rendering against eval's at a gen line) and
-// TestSetParamArgumentEvalWarm (a cache-backed edit cycle).
+// TestSetParamArgumentEvalWarm (cache-backed edit cycles of the generic's
+// body and of the struct fields that name the parameter in a set).
 // How: one package per case on disk, checked by Session.Check; each case
 // pins every diagnostic as path:line:col:code.
 
@@ -201,29 +202,62 @@ export Main(sys: &System): WriteError!void {
 	}
 }
 
+// setEvalNested is In, whose field writes E as an error, reached by UseIn
+// only through W2's field.
+const setEvalNested = `
+export struct In[E] {
+    h: fn(): E!int
+}
+
+export struct W2[E] {
+    i: In[E]
+}
+
+export UseIn[T: Plain](x: T): int {
+    w: ?W2[T] = none
+    _ = w
+    return 0
+}
+`
+
 // TestSetParamArgumentEvalWarm: with one cache, the refused evaluation is
-// E0701, an edit of the generic that drops the set makes it clean, and
-// the edit undone gives E0701 again.
+// E0701, an edit that drops the set makes it clean, and the edit undone
+// gives E0701 again: an edit of the generic's body, of the field of the
+// struct its body names, and of the field of a struct that struct's field
+// names. Each step is also checked with no cache, and the two agree.
 func TestSetParamArgumentEvalWarm(t *testing.T) {
 	t.Parallel()
-	cache := t.TempDir()
-	dir := writeTree(t, pkgFiles(map[string]string{
-		"src/lib/lib.mk": setEvalLib,
-		"src/main.mk":    "import src.lib\n\nconst N: int = lib.Outer(1)\n" + setEvalMain,
-	}))
 	noSet := strings.Replace(setEvalLib, "    if E is E | A {\n        return 1\n    }\n", "", 1)
-	for i, step := range []struct {
-		lib  string
-		want []string
+	noSetField := strings.Replace(setEvalLib, "    f: fn(): E!int\n", "    f: fn(): ?E\n", 1)
+	noSetNested := setEvalLib + strings.Replace(setEvalNested, "    h: fn(): E!int\n", "    h: fn(): ?E\n", 1)
+	for _, c := range []struct {
+		name, main string
+		libs       []string // the steps' src/lib/lib.mk, E0701 at N then clean in turn
 	}{
-		{setEvalLib, []string{"src/main.mk:3:7:E0701"}},
-		{noSet, nil},
-		{setEvalLib, []string{"src/main.mk:3:7:E0701"}},
+		{"generic body", "const N: int = lib.Outer(1)\n", []string{setEvalLib, noSet, setEvalLib}},
+		{"field", "const N: int = lib.UseW(1)\n", []string{setEvalLib, noSetField, setEvalLib, noSetField}},
+		{"nested field", "const N: int = lib.UseIn(1)\n", []string{setEvalLib + setEvalNested, noSetNested, setEvalLib + setEvalNested, noSetNested}},
 	} {
-		writeFileAt(t, dir, "src/lib/lib.mk", step.lib)
-		r := check(t, Config{Root: dir, CacheDir: cache})
-		if got := lines(r); !slices.Equal(got, step.want) {
-			t.Fatalf("step %d: got %q, want %q:\n%s", i, got, step.want, r.Report.Text(r.Sources))
-		}
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			cache := t.TempDir()
+			dir := writeTree(t, pkgFiles(map[string]string{
+				"src/lib/lib.mk": c.libs[0],
+				"src/main.mk":    "import src.lib\n\n" + c.main + setEvalMain,
+			}))
+			for i, lib := range c.libs {
+				var want []string
+				if i%2 == 0 {
+					want = []string{"src/main.mk:3:7:E0701"}
+				}
+				writeFileAt(t, dir, "src/lib/lib.mk", lib)
+				for _, cfg := range []Config{{Root: dir, CacheDir: cache}, {Root: dir, NoCache: true}} {
+					r := check(t, cfg)
+					if got := lines(r); !slices.Equal(got, want) {
+						t.Fatalf("step %d (no cache %v): got %q, want %q:\n%s", i, cfg.NoCache, got, want, r.Report.Text(r.Sources))
+					}
+				}
+			}
+		})
 	}
 }
