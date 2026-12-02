@@ -1,8 +1,10 @@
 // Why: the version walk reads only what source manifests state, but a
 // fetched source package can reach a source requirement through a url
 // package, a kit or a path replacement, which only walking its tree finds;
-// and in a workspace the choice spans every member, while a build fetches
-// only what its own package reaches.
+// and in a workspace the choice spans every member's requirements and the
+// manifests they reach, while a build fetches and walks only what its own
+// package reaches (deps_workspace.go says what that leaves to the other
+// members' builds).
 //
 // What: the rounds of sources (deps_source.go): memoReader (each version's
 // manifest read once per walk), pendingReq and reqKey, chooseFrom and
