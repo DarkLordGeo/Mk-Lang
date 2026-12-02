@@ -29,6 +29,8 @@ const FromI16: i64 = i64(Cast[S8](Cast[i16](-1)))
 const FromWide: i64 = i64(Cast[S32](-100000))
 const FromSparse: i64 = i64(Cast[Sparse](40000))
 const IsNeg: bool = Cast[S8](-1) == S8.Neg
+const FromF64: i64 = i64(Cast[S8](-1.5))
+const FromF32: i64 = i64(Cast[Sparse](Cast[f32](3.0)))
 
 ToS8(n: int): i64 {
     return i64(Cast[S8](n))
@@ -46,6 +48,14 @@ ToSparse(n: int): i64 {
     return i64(Cast[Sparse](n))
 }
 
+F64ToS8(x: f64): i64 {
+    return i64(Cast[S8](x))
+}
+
+F32ToSparse(x: f32): i64 {
+    return i64(Cast[Sparse](x))
+}
+
 IsNegOf(n: int): bool {
     return Cast[S8](n) == S8.Neg
 }
@@ -57,4 +67,6 @@ export Main(sys: &System): WriteError!void {
     try sys.Print("i32 {c} {r}\n", (c: FromWide, r: ToS32(-100000)))
     try sys.Print("u16 sparse {c} {r}\n", (c: FromSparse, r: ToSparse(40000)))
     try sys.Print("equal {c} {r}\n", (c: IsNeg, r: IsNegOf(-1)))
+    try sys.Print("f64 -1.5 to i8 {c} {r}\n", (c: FromF64, r: F64ToS8(-1.5)))
+    try sys.Print("f32 3 to u16 sparse {c} {r}\n", (c: FromF32, r: F32ToSparse(Cast[f32](3.0))))
 }
