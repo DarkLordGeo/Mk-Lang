@@ -61,7 +61,7 @@ Members can run in parallel. Each member's output is printed on its usual stream
 
 `mk build` compiles the package's bins into executables or libraries. They go to the current directory, or to `-o`. A successful build prints nothing.
 
-Workspace members can compile and link in parallel, but mk places their outputs and sidecars in the current directory in manifest order. If two members write the same filename, the later member wins. Use `-o` only when building one member. The tooling flag `--emit-ll` writes to a shared directory, so members build serially when it is given.
+Workspace members can compile and link in parallel, but mk places their outputs and sidecars in the current directory in manifest order. If two members write the same filename, the later member wins. When a member may read an earlier member's output, such as a library named in `pkg.Link`, it waits for that member before starting its build or checking the cache. Mk builds in order when it cannot rule out such a dependency. Use `-o` only when building one member. The tooling flag `--emit-ll` writes to a shared directory, so members build serially when it is given.
 
 ```sh
 mk build                      # dev profile: fast to build, contracts checked

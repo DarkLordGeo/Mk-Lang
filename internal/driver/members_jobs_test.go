@@ -186,9 +186,9 @@ func TestWorkspaceMemberJobs_Clang(t *testing.T) {
 		{"native fallback", types.Dev, BackendNative},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			outs := t.TempDir()
+			t.Chdir(t.TempDir())
 			cfg := Config{Tools: tools, Target: types.X86_64Windows, Jobs: 8, Profile: tc.profile, Backend: tc.backend, NoCache: true}
-			RunWorkspaceMembers(cfg, roots, false, func(i int, cfg Config, _ WorkspacePlacement) {
+			RunWorkspaceBuildMembers(cfg, roots, false, func(i int, cfg Config, turn WorkspacePlacement) {
 				var compiles, thin atomic.Int64
 				cfg.TestHooks.OnProcess = func(tool, class string) {
 					if tool != toolchain.NameClang {
@@ -206,7 +206,7 @@ func TestWorkspaceMemberJobs_Clang(t *testing.T) {
 					t.Error(err)
 					return
 				}
-				r, paths, err := s.Build(filepath.Join(outs, filepath.Base(cfg.Root)+".exe"))
+				r, paths, err := turn.Build(s, "")
 				if err != nil || len(r.Report.Diags) != 0 || len(paths) != 1 {
 					t.Errorf("member %s: build outputs %v, error %v\n%s", cfg.Root, paths, err, r.Report.Text(r.Sources))
 					return

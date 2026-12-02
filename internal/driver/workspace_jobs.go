@@ -19,6 +19,16 @@ import (
 // finish is called in root order and receives the member's internal error
 // text, if any. With serial, a member finishes before the next one starts.
 func RunWorkspaceMembers(cfg Config, roots []string, serial bool, run func(int, Config, WorkspacePlacement), finish func(int, string)) {
+	runWorkspaceMembers(cfg, roots, serial, false, run, finish)
+}
+
+// RunWorkspaceBuildMembers runs builds with default destinations. Before
+// starting a member it waits for earlier builds that can change its inputs.
+func RunWorkspaceBuildMembers(cfg Config, roots []string, serial bool, run func(int, Config, WorkspacePlacement), finish func(int, string)) {
+	runWorkspaceMembers(cfg, roots, serial, true, run, finish)
+}
+
+func runWorkspaceMembers(cfg Config, roots []string, serial, build bool, run func(int, Config, WorkspacePlacement), finish func(int, string)) {
 	if len(roots) == 0 {
 		return
 	}
@@ -58,29 +68,75 @@ func RunWorkspaceMembers(cfg Config, roots []string, serial bool, run func(int, 
 		return
 	}
 
-	queue := make(chan int, len(roots))
-	done := make([]chan string, len(roots))
-	for i := range roots {
-		done[i] = make(chan string, 1)
-		queue <- i
+	var after [][]int
+	if build {
+		after = workspaceBuildOrder(cfg, roots)
 	}
-	close(queue)
+	type completion struct {
+		index int
+		fault string
+	}
+	queue := make(chan int)
+	results := make(chan completion, workers)
 	var wg sync.WaitGroup
 	defer wg.Wait()
+	defer close(queue)
 	for range workers {
 		wg.Add(1)
 		go func() {
-			defer wg.Done()
 			source.Guard("workspace worker", source.Span{}, func() {
+				defer wg.Done()
 				for i := range queue {
-					done[i] <- runOne(i)
+					results <- completion{i, runOne(i)}
 				}
 			})
 		}()
 	}
-	for i := range roots {
-		finish(i, <-done[i])
+	started, finished := make([]bool, len(roots)), make([]bool, len(roots))
+	faults := make([]string, len(roots))
+	for first, next := 0, 0; next < len(roots); {
+		ready := workspaceReady(first, started, finished, after)
+		send := queue
+		if ready == len(roots) {
+			send = nil // no unstarted member is ready
+		}
+		select {
+		case send <- ready:
+			started[ready] = true
+			for first < len(roots) && started[first] {
+				first++
+			}
+		case r := <-results:
+			finished[r.index], faults[r.index] = true, r.fault
+			for next < len(roots) && finished[next] {
+				finish(next, faults[next])
+				next++
+			}
+		}
 	}
+}
+
+// Take the first ready member. A blocked member does not use a worker
+// slot, and later members cannot starve an earlier ready placement turn.
+func workspaceReady(next int, started, finished []bool, after [][]int) int {
+	for i := next; i < len(started); i++ {
+		if started[i] {
+			continue
+		}
+		ready := true
+		if after != nil {
+			for _, prev := range after[i] {
+				if !finished[prev] {
+					ready = false
+					break
+				}
+			}
+		}
+		if ready {
+			return i
+		}
+	}
+	return len(started)
 }
 
 // WorkspacePlacement is the turn assigned to a member for its build outputs.

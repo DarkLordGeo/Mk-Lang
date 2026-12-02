@@ -1,0 +1,86 @@
+// Why: ordering dependent builds must leave independent builds runnable.
+// What: TestWorkspaceMemberJobs_BuildInputOrder exercises build scheduling.
+// How: hold a producer while an independent member reaches placement, and
+// check that only a consumer of the producer's output waits to start.
+
+package driver
+
+import (
+	"fmt"
+	"path/filepath"
+	"slices"
+	"testing"
+	"testing/synctest"
+
+	"mk/internal/source"
+	"mk/internal/types"
+)
+
+func TestWorkspaceMemberJobs_BuildInputOrder(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		want [3]bool
+	}{
+		{"independent", [3]bool{true, true, false}},
+		{"possible embedded input", [3]bool{true, false, true}},
+		{"library search directory", [3]bool{true, false, false}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			files := map[string]string{
+				"pkg.mk": "const Package = pkg.Package(\n    name: \"workspace\",\n    members: [\"producer\", \"next\", \"last\"],\n)\n",
+			}
+			members := []string{"producer", "next", "last"}
+			for _, name := range members {
+				files[name+"/pkg.mk"] = fmt.Sprintf("const Package = pkg.Package(\n    name: %q,\n    bins: [pkg.Bin(name: %q, root: \".\")],\n)\n", name, name)
+				files[name+"/main.mk"] = "export Main(sys: &System): int {\n    return 0\n}\n"
+			}
+			ws := writeTree(t, files)
+			roots := make([]string, len(members))
+			for i, m := range members {
+				roots[i] = filepath.Join(ws, m)
+			}
+			t.Setenv("LIB", "")
+			cwd := t.TempDir()
+			switch tc.name {
+			case "possible embedded input":
+				// build.File in next can read producer.exe in its package root.
+				cwd = roots[1]
+			case "library search directory":
+				t.Setenv("LIB", filepath.ToSlash(cwd)+"/./")
+			}
+			t.Chdir(cwd)
+			synctest.Test(t, func(t *testing.T) {
+				release, done := make(chan struct{}), make(chan struct{})
+				var started [3]bool
+				var finish []int
+				go func() {
+					source.Guard("schedule workspace builds", source.Span{}, func() {
+						defer close(done)
+						cfg := Config{Target: types.X86_64Windows, Jobs: 4, GenView: true}
+						RunWorkspaceBuildMembers(cfg, roots, false, func(i int, _ Config, turn WorkspacePlacement) {
+							started[i] = true
+							if i == 0 {
+								<-release
+							}
+							turn.wait()
+						}, func(i int, fault string) {
+							if fault != "" {
+								t.Errorf("member %d: %s", i, fault)
+							}
+							finish = append(finish, i)
+						})
+					})
+				}()
+				synctest.Wait()
+				if started != tc.want || len(finish) != 0 {
+					t.Errorf("started %v, want %v, published %v", started, tc.want, finish)
+				}
+				close(release)
+				<-done
+				if !slices.Equal(finish, []int{0, 1, 2}) {
+					t.Errorf("publication order = %v", finish)
+				}
+			})
+		})
+	}
+}
