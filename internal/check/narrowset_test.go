@@ -39,10 +39,10 @@ func TestIfTypeIsSelfInErrorSet(t *testing.T) {
 
 func TestIfTypeIsSetParam(t *testing.T) {
 	t.Parallel()
-	const errA = "error A\n\n"                                            // lines 1-2
-	const get = "interface Get[T] {\n\tValue(&self): T\n}\n\n"            // lines 1-4
-	const box = "struct S[E] {\n\tf: fn(): E!int\n}\n\n"                  // lines 1-4
-	const setGen = "Run[E](f: fn(): E!int): E!int {\n\treturn f()\n}\n\n" // lines 1-4
+	const errA = "error A\n\n"                                 // lines 1-2
+	const get = "interface Get[T] {\n\tValue(&self): T\n}\n\n" // lines 1-4
+	const box = "struct S[E] {\n\tf: fn(): E!int\n}\n\n"       // lines 1-4
+	const wrap = "struct W[E] {\n\tf: fn(): E!int\n}\n\n"      // lines 1-4
 	runBodyCases(t, []bodyCase{
 		// E stands as an error set: no type but a set or a parameter is E.
 		{"fn parameter's set", "F[E](f: fn(): E!int): int {\n\tif E is int {\n\t\tg := f\n\t\th := g\n\t\treturn 1\n\t}\n\treturn 0\n}\n", "E0701@2:7"},
@@ -56,7 +56,12 @@ func TestIfTypeIsSetParam(t *testing.T) {
 		{"body only", "F[E](x: int): int {\n\tif E is int {\n\t\ty: ?(E!int) = none\n\t\treturn 1\n\t}\n\treturn 0\n}\n", "E0701@2:7"},
 		{"body after the branch", "F[E](x: int): int {\n\tif E is int {\n\t\treturn 1\n\t}\n\ty: ?(E!int) = none\n\treturn 0\n}\n", "E0701@2:7"},
 		{"body union", errA + "F[E](x: int): int {\n\tif E is int {\n\t\treturn 1\n\t}\n\ty: ?((E | A)!int) = none\n\treturn 0\n}\n", "E0701@4:7"},
-		{"generic argument", setGen + "F[E](f: fn(): E!int): int {\n\tif E is int {\n\t\tg := f\n\t\treturn 1\n\t}\n\treturn 0\n}\n", "E0701@6:7"},
+		{"struct argument", wrap + "F[E](w: &W[E]): int {\n\tif E is int {\n\t\tg := w.f\n\t\treturn 1\n\t}\n\treturn 0\n}\n", "E0701@6:7"},
+		{"struct argument nested", wrap + "struct Two[E] {\n\tw: W[E]\n}\n\nF[E](t: &Two[E]): int {\n\tif E is int {\n\t\treturn 1\n\t}\n\treturn 0\n}\n", "E0701@10:7"},
+		{"enum argument", "enum V[E] {\n\tOne(f: fn(): E!int)\n\tTwo\n}\n\nF[E](v: &V[E]): int {\n\tif E is int {\n\t\treturn 1\n\t}\n\treturn 0\n}\n", "E0701@7:7"},
+		{"recursive struct argument", "struct L[E] {\n\tnext: ?Box[L[E]]\n\tf: fn(): E!int\n}\n\nF[E](l: &L[E]): int {\n\tif E is int {\n\t\treturn 1\n\t}\n\treturn 0\n}\n", "E0701@7:7"},
+		{"struct argument, no set field", "struct P[E] {\n\tv: E\n}\n\nF[E: Plain](p: &P[E]): E {\n\tif E is int {\n\t\treturn p.v + 1\n\t}\n\treturn p.v\n}\n", ""},
+		{"recursive struct, no set field", "struct L[E] {\n\tnext: ?Box[L[E]]\n\tv: E\n}\n\nF[E](l: &L[E]): int {\n\tif E is int {\n\t\treturn l.v + 1\n\t}\n\treturn 0\n}\n", ""},
 		// Through an enclosing narrowing: E is U there, so U stands as a set.
 		{"chain to int", "F[E, U](f: fn(): E!int): int {\n\tif E is U {\n\t\tif U is int {\n\t\t\tg := f\n\t\t\treturn 1\n\t\t}\n\t}\n\treturn 0\n}\n", "E0701@3:8"},
 		{"chain through a set", errA + "F[E, U](f: fn(): E!int): int {\n\tif E is U | A {\n\t\tif U is int {\n\t\t\treturn 1\n\t\t}\n\t}\n\treturn 0\n}\n", "E0701@5:8"},

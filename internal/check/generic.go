@@ -6,10 +6,11 @@
 // narrowOrIdentity (the narrowing), constArgs, constParamFnValue, notConst
 // and callNotConst (the `const` parameter rules).
 //
-// How: `if T is X` is E0701 at the `is` when X cannot meet T's bounds or
-// holds T inside a constructor (narrowcycle.go); `if T is T` narrows
-// nothing. The then-branch is checked with T narrowed to X, the
-// else-branch with T opaque.
+// How: `if T is X` is E0701 at the `is` when X cannot meet T's bounds,
+// holds T inside a constructor or an error set (narrowcycle.go), or is no
+// set while T is written as an error (narrowset.go); `if T is T` narrows
+// nothing. The then-branch is checked with T narrowed to X, its generics'
+// bounds read under the narrowing, the else-branch with T opaque.
 // Every argument of a `const` parameter must be a compile-time constant, else
 // E0705 at the argument.
 
@@ -57,6 +58,9 @@ func (u *unit) isBranch(s *ast.IfStmt, c *ast.IsCond, v *valueCtx) bool {
 	same, bad := false, false
 	if idx >= 0 && x != types.Poison {
 		same, bad = u.selfNarrowing(c, idx, x)
+		if !same && !bad {
+			bad = u.setClash(c, idx, x)
+		}
 	}
 	if same {
 		then = u.armBlock(s.Then, v) // T is T: holds, narrows nothing
@@ -89,7 +93,8 @@ func (u *unit) isBranch(s *ast.IfStmt, c *ast.IsCond, v *valueCtx) bool {
 // enclosing branch narrowed to a type naming idx (`if T is U { if U is
 // u32 {`) is narrowed through x as well, in the values' substitution
 // (u.narrow) and the type expressions' Env alike, so a T is u32 in both
-// and the two never disagree.
+// and the two never disagree; the Env's generics carry their bounds read
+// under the narrowing (narrowedGens).
 func (u *unit) narrowTo(idx int, x types.TypeID) {
 	u.narrow = u.narrowOrIdentity()
 	u.narrow[idx] = types.TypeArg(x)
@@ -101,6 +106,7 @@ func (u *unit) narrowTo(idx int, x types.TypeID) {
 		t := u.c.subst(env.narrow[j], u.narrow, types.NoType)
 		env.narrow[j], u.narrow[j] = t, types.TypeArg(t)
 	}
+	env.gen = u.c.narrowedGens(env)
 	u.env = env
 }
 
