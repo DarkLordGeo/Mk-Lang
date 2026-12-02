@@ -10,8 +10,9 @@
 //
 // How: the form descriptions are regular expressions over the program text
 // written here, apart from the generator. The planted test plants each
-// program of a set's batches on a compiled side in turn and expects that
-// side alone out of line on every seed. The known-defect test runs each
+// program of a set's batches on every side it runs on in turn, the
+// evaluator included, and expects that side alone out of line on every
+// seed. The known-defect test runs each
 // listed form's program alone on the four sides and fails for a listed
 // failure that no longer happens and for any failure the list does not
 // name.
