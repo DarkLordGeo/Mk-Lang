@@ -576,10 +576,16 @@ type rootField struct {
 	storePath []uint32
 }
 
+// writePlan is what resolveWriteTargets found: the roots a pathed store
+// writes directly, the loans whose writable walk takes it, and the path of
+// that store in the abstract roots the walk reaches (walkPath, nil when
+// walkUnknown: some loan's place in its parameter is not known, so the
+// walk stores into all of each parameter it reaches).
 type writePlan struct {
-	direct   []rootField
-	walkSet  setID
-	walkPath []uint32
+	direct      []rootField
+	walkSet     setID
+	walkPath    []uint32
+	walkUnknown bool
 }
 
 func fieldStepNums(steps []types.FieldStep) []uint32 {
@@ -668,7 +674,7 @@ func (c *checker) resolveWriteTargets(st *state, base, argOwn setID, argTy types
 			}
 			ri := &c.roots[t]
 			if ri.nfields > 0 {
-				f, typ := c.splitStepField(loanID(l), t, step, want[si])
+				f, typ, exact := c.splitStepField(loanID(l), t, step, want[si])
 				if si == 0 && sub.has {
 					// The argument points inside what l borrows, at a type
 					// the step's index does not name in t: every field.
@@ -676,9 +682,13 @@ func (c *checker) resolveWriteTargets(st *state, base, argOwn setID, argTy types
 				}
 				fs := c.sets.fieldSets(st.get(t).fv)
 				fldSet := emptySet
-				if f >= 0 && fs != nil && f < len(fs) {
+				if f >= 0 && fs != nil && f < len(fs) && exact {
 					fldSet = fs[f]
-				} else if fs == nil || f < 0 {
+				} else if fs == nil || f < 0 || !exact {
+					// A loan of another type than the step indexes may
+					// stand for memory behind any of t's references (a
+					// call's result reborrowed through t): the walk and the
+					// next step read all of t.
 					fldSet = c.held(st, t)
 				}
 				if !last && (si == 0 && sub.has || c.fieldIsRefLike(typ, step)) {
@@ -697,14 +707,21 @@ func (c *checker) resolveWriteTargets(st *state, base, argOwn setID, argTy types
 			}
 			if ri.kind == rkAbstract && ri.param != types.NoParam && int(ri.param) < len(c.params) {
 				pi := &c.params[ri.param]
-				own, known := c.abstractWritePrefix(loanID(l), t, si, pre, sub, want[si])
+				own, known, exact := c.abstractWritePrefix(loanID(l), t, si, pre, sub, want[si])
 				var sp []uint32
 				if known {
 					sp = concatPaths(append([]uint32(nil), own...), path[si:])
 				}
+				if !exact {
+					// l borrows another type than the step indexes: it may
+					// stand for memory behind any of t's references (a
+					// call's result reborrowed through the parameter), so
+					// what t's loans reach is written at no known path.
+					plan.walkUnknown = true
+				}
 				follow := func(m uint32) {
 					next = c.sets.add(next, m)
-					if known {
+					if known && exact {
 						nextPre.add(m, concatPaths(append([]uint32(nil), own...), []uint32{step}))
 					}
 				}
@@ -768,6 +785,9 @@ func (c *checker) resolveWriteTargets(st *state, base, argOwn setID, argTy types
 		if cur == emptySet {
 			break
 		}
+	}
+	if plan.walkUnknown {
+		plan.walkPath = nil
 	}
 	return plan
 }

@@ -17,8 +17,10 @@
 // for a parameter's node, the place of a borrow through a deref, which has
 // no target root) instead of assuming the loan borrows its whole target, and
 // check the type that place holds against the type the step indexes: when
-// they differ, the write lands in the one place of that type inside it, or
-// in all of it when that place is not known.
+// they differ, the write lands in the one place of that type inside it (in
+// all of it when that place is not known), and in what the root's
+// references reach, at no known path: such a loan may stand for a result
+// reborrowed through one of them.
 
 package borrow
 
@@ -39,8 +41,9 @@ import (
 // another type than want (a field reference a call returned carries the
 // loan of all of t), the write lands in the one place of type want inside
 // what l borrows (inlinePlaceOf), and in every field when there is not
-// exactly one.
-func (c *checker) splitStepField(l loanID, t rootID, step uint32, want types.TypeID) (fld int, base types.TypeID) {
+// exactly one; exact is false then, since such a loan may also stand for
+// memory behind t's references (a result reborrowed through t).
+func (c *checker) splitStepField(l loanID, t rootID, step uint32, want types.TypeID) (fld int, base types.TypeID, exact bool) {
 	ri := &c.roots[t]
 	lo := &c.loans[l]
 	fld, base = -1, ri.typ
@@ -61,14 +64,14 @@ func (c *checker) splitStepField(l loanID, t rootID, step uint32, want types.Typ
 		if whole {
 			fld = int(step)
 		}
-		return fld, base
+		return fld, base, true
 	}
 	if whole {
 		if p, ok := c.inlinePlaceOf(base, want); ok && len(p) > 0 {
 			fld = int(p[0])
 		}
 	}
-	return fld, want
+	return fld, want, false
 }
 
 // writePrefixes holds, for the loans of one step of resolveWriteTargets, the
@@ -145,20 +148,21 @@ func (c *checker) argSubPlaceOf(base setID) argSubPlace {
 // followed to the loan (pre). When the place there is not of want, the type
 // step si indexes (types.NoType: not known), the argument points inside it:
 // the path goes on to the one place of type want there (fitWritePrefix). ok
-// is false when it is not known.
-func (c *checker) abstractWritePrefix(l loanID, t rootID, si int, pre writePrefixes, sub argSubPlace, want types.TypeID) (out []uint32, ok bool) {
+// is false when it is not known; exact is false when the place is not of
+// want (fitWritePrefix).
+func (c *checker) abstractWritePrefix(l loanID, t rootID, si int, pre writePrefixes, sub argSubPlace, want types.TypeID) (out []uint32, ok, exact bool) {
 	lp := c.fieldPathOfLoan(l, t)
 	switch {
 	case si == 0 && sub.has:
 		switch {
 		case !sub.known:
-			return nil, false
+			return nil, false, true
 		case len(lp) > 0:
 			out = concatPaths(append([]uint32(nil), lp...), sub.steps)
 		case c.paramStructLoan(l, t, si):
 			out = append([]uint32(nil), sub.steps...)
 		default:
-			return nil, false
+			return nil, false, true
 		}
 	case len(lp) > 0:
 		out = lp
@@ -166,7 +170,7 @@ func (c *checker) abstractWritePrefix(l loanID, t rootID, si int, pre writePrefi
 		out = []uint32{}
 	default:
 		if out, ok = pre[uint32(l)]; !ok {
-			return nil, false
+			return nil, false, true
 		}
 	}
 	return c.fitWritePrefix(t, out, want)
@@ -174,24 +178,27 @@ func (c *checker) abstractWritePrefix(l loanID, t rootID, si int, pre writePrefi
 
 // fitWritePrefix checks prefix, a parameter-relative path in t's parameter,
 // against want, the type the write's next step indexes: the place of that
-// type is the prefix itself, or the one place of type want inside it. ok is
-// false when neither is known.
-func (c *checker) fitWritePrefix(t rootID, prefix []uint32, want types.TypeID) ([]uint32, bool) {
+// type is the prefix itself (exact), or else the one place of type want
+// inside it. ok is false when neither is known. When the place is not of
+// want (exact false), the loan may also stand for memory behind the
+// parameter's references (a result reborrowed through it), which the
+// caller then writes at no known path.
+func (c *checker) fitWritePrefix(t rootID, prefix []uint32, want types.TypeID) (out []uint32, ok, exact bool) {
 	if want == types.NoType {
-		return prefix, true
+		return prefix, true, true
 	}
 	b, ok := c.paramPathType(t, prefix)
 	if !ok {
-		return nil, false
+		return nil, false, false
 	}
 	if b == want {
-		return prefix, true
+		return prefix, true, true
 	}
 	p, ok := c.inlinePlaceOf(b, want)
 	if !ok {
-		return nil, false
+		return nil, false, false
 	}
-	return concatPaths(append([]uint32(nil), prefix...), p), true
+	return concatPaths(append([]uint32(nil), prefix...), p), true, false
 }
 
 // paramPathType is the type at field path p of what t's parameter points
