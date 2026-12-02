@@ -13,6 +13,7 @@ F(q: &H, d: &i32): &i32 {
     r := Next(q)
     return r.a
 }
+
 export struct H {
     export a: &i32
     export nx: ?&H

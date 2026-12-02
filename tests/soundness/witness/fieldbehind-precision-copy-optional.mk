@@ -10,6 +10,7 @@ F(q: &H, d: &i32): &i32 {
         none { d }
     }
 }
+
 struct H {
     a: &i32
     nx: ?&H

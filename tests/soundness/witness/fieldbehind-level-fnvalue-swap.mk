@@ -16,6 +16,7 @@ Via(q: &H, f: fn(&H): ?&H, d: &i32): &i32 {
 F(q: &H, d: &i32): &i32 {
     return Via(q, Next, d)
 }
+
 struct H {
     a: &i32
     nx: ?&H

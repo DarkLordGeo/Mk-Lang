@@ -10,6 +10,7 @@ F(q: &H, d: &i32): &i32 {
     rb := &best
     return rb.a
 }
+
 struct H {
     a: &i32
     nx: ?&H

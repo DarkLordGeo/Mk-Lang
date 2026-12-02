@@ -7,6 +7,7 @@ F(q: &H, d: &i32): &i32 {
     rc := &c
     return rc.a
 }
+
 struct H {
     a: &i32
     nx: ?&H

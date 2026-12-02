@@ -19,6 +19,7 @@ F(q: &H, d: &i32): &i32 {
     r := q.Next()
     return r.a
 }
+
 struct H {
     a: &i32
     nx: ?&H
