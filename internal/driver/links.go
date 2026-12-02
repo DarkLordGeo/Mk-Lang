@@ -7,14 +7,16 @@
 // of pkg.Link), collectLinks, linkPlan and linkPlanFor, the Windows DLL
 // name lists (dllNames, peFuncExports) and their import libraries
 // (namedImportLibs), copyDLLs, and the undefined-symbol errors of a failed
-// link (linkErrWith, archiveLabel, archiveHint).
+// link (linkErrWith, archiveLabel; archiveHint is links_undefined.go's).
+// A "static-crt" link's C runtime startup is links_crt.go's.
 //
 // How: an extern resolves in a fixed order: std's .def lists, then the
 // named DLLs, then the implicit system set (syslibs.go). Each used DLL gets
 // one import library holding only the used names, a named .dll is copied
 // beside every executable that uses it, and static archives go on the link
-// line after the objects. With no link that applies to the target, the link
-// line, the import libraries and every key are the same as without links.
+// line after the objects. A macOS bin's libraries are links_macos.go's. With
+// no link that applies to the target, the link line, the import libraries
+// and every key are the same as without links.
 
 package driver
 
@@ -52,8 +54,10 @@ const (
 )
 
 // linkTargets are the targets a pkg.Link may name: one per link, never
-// ""; a freestanding, Nutshell or macOS link is refused.
-var linkTargets = []string{types.X86_64Windows.Name, types.X86_64Linux.Name, types.Aarch64Linux.Name}
+// ""; a freestanding or Nutshell link is refused. The macOS links are
+// links_macos.go's.
+var linkTargets = []string{types.X86_64Windows.Name, types.X86_64Linux.Name, types.Aarch64Linux.Name,
+	types.Aarch64Macos.Name, types.X86_64Macos.Name}
 
 // validateLinks checks the manifest's links against pkg.Link's table of
 // kinds and targets: each fault is E0202 at the field with reason link. A
@@ -68,16 +72,23 @@ func validateLinks(m *Manifest, t *srcTree) []*diag.Diagnostic {
 	}
 	for _, l := range m.Links {
 		f := l.Field
+		if l.Kind == linkStaticCRT { // an archive with the C runtime's startup (links_crt.go)
+			if msg := crtKindFault(l); msg != "" {
+				fail(f+".kind", "%s", msg)
+				continue
+			}
+			l.Kind = linkStatic
+		}
 		switch {
 		case l.Name == "":
 			fail(f+".name", "link name is empty")
-		case (l.Kind == linkDynamic || l.Kind == linkLazy) && strings.ContainsAny(l.Name, `/\`):
+		case (l.Kind == linkDynamic || l.Kind == linkLazy || l.Kind == linkFramework) && strings.ContainsAny(l.Name, `/\`):
 			fail(f+".name", "%s link name %q holds a path separator; name the file the loader looks up, and put its location in path", l.Kind, l.Name)
 		case (l.Kind == linkDynamic || l.Kind == linkLazy) && l.Target == types.X86_64Windows.Name && !validDLLName(l.Name):
 			fail(f+".name", "%s link name %q is not a DLL file name an import table can hold (letters, digits, _, - and .)", l.Kind, l.Name)
 		}
-		if l.Kind != linkDynamic && l.Kind != linkStatic && l.Kind != linkLazy {
-			fail(f+".kind", "link %s: kind %q is not \"dynamic\", \"lazy\" or \"static\"", l.Name, l.Kind)
+		if l.Kind != linkDynamic && l.Kind != linkStatic && l.Kind != linkLazy && l.Kind != linkFramework {
+			fail(f+".kind", "link %s: kind %q is not \"dynamic\", \"lazy\", \"static\", \"static-crt\" or \"framework\"", l.Name, l.Kind)
 			continue
 		}
 		if l.Kind == linkLazy && l.Target != types.X86_64Windows.Name {
@@ -85,7 +96,11 @@ func validateLinks(m *Manifest, t *srcTree) []*diag.Diagnostic {
 			continue
 		}
 		if !slices.Contains(linkTargets, l.Target) {
-			fail(f+".target", "link %s: target %q is not \"x86_64-windows\", \"x86_64-linux\" or \"aarch64-linux\" (one target per link, never \"\")", l.Name, l.Target)
+			fail(f+".target", "link %s: target %q is not \"x86_64-windows\", \"x86_64-linux\", \"aarch64-linux\", \"aarch64-macos\" or \"x86_64-macos\" (one target per link, never \"\")", l.Name, l.Target)
+			continue
+		}
+		if l.Kind == linkFramework || macosLinkTarget(l.Target) {
+			validateMacosLink(l, t, fail)
 			continue
 		}
 		ext := strings.ToLower(path.Ext(l.Path))
@@ -222,6 +237,7 @@ type pkgLink struct {
 	pkg string // "" for the root package, else the dependency's name
 	dir string
 	man *Manifest
+	crt bool // kind "static-crt": linked "static", with the C runtime's startup (links_crt.go)
 }
 
 // label names the link in a message: its name and field, and the
@@ -245,7 +261,7 @@ func (s *Session) collectLinks(pkgMan *Manifest, rootDir string) ([]pkgLink, []*
 	var out []pkgLink
 	if pkgMan != nil {
 		for _, l := range pkgMan.Links {
-			out = append(out, pkgLink{Link: l, dir: rootDir, man: pkgMan})
+			out = append(out, newPkgLink(l, "", rootDir, pkgMan))
 		}
 	}
 	for _, dp := range s.deps {
@@ -261,7 +277,7 @@ func (s *Session) collectLinks(pkgMan *Manifest, rootDir string) ([]pkgLink, []*
 				}
 				dir = d
 			}
-			out = append(out, pkgLink{Link: l, pkg: dp.name, dir: dir, man: dp.man})
+			out = append(out, newPkgLink(l, dp.name, dir, dp.man))
 		}
 	}
 	return out, nil
@@ -287,7 +303,7 @@ func (s *Session) hasStaticLink() bool {
 			return false
 		}
 		for _, l := range m.Links {
-			if l.Kind == linkStatic && l.Target == target {
+			if (l.Kind == linkStatic || l.Kind == linkStaticCRT) && l.Target == target {
 				return true
 			}
 		}
@@ -328,6 +344,7 @@ type dynLib struct {
 type linkPlan struct {
 	archives    []string
 	archiveKeys []source.Hash
+	archiveData [][]byte          // the archives' bytes, a macOS link's the target's slice
 	labels      map[string]string // archive path to its link's label
 	dlls        []*dynLib
 	// cand are the names the named DLLs may supply: the Mk externs, the
@@ -358,11 +375,17 @@ type linkPlan struct {
 	triple string
 	libc   libcSpec
 	arch   types.Arch
+	// machos are the libraries of a macOS bin's dynamic and framework
+	// links, in the graph's order (links_macos.go); macos is the target.
+	machos  []*machoLib
+	macos   bool
+	crt     map[string]bool // the "static-crt" links' archives by path (links_crt.go)
+	crtLink *pkgLink        // the first "static-crt" link
 }
 
 // empty reports whether the plan changes nothing in the link.
 func (p *linkPlan) empty() bool {
-	return p == nil || len(p.archives) == 0 && len(p.dlls) == 0 && len(p.sos) == 0
+	return p == nil || len(p.archives) == 0 && len(p.dlls) == 0 && len(p.sos) == 0 && len(p.machos) == 0
 }
 
 // otherKind is the Windows DLL kind that is not k.
@@ -384,7 +407,8 @@ func (w *world) linkPlanFor(insts *mono.Instances, globals []codegen.Global, cob
 	if len(links) == 0 && len(posix) == 0 && mode != posixSelected {
 		return nil, nil
 	}
-	p := &linkPlan{labels: map[string]string{}, windows: w.cfg.Target.OS == types.OSWindows, triple: w.cfg.Target.LLVMTriple}
+	p := &linkPlan{labels: map[string]string{}, windows: w.cfg.Target.OS == types.OSWindows, triple: w.cfg.Target.LLVMTriple,
+		macos: w.cfg.Target.OS == types.OSMacos}
 	var ds []*diag.Diagnostic
 	byFile := map[string]*dynLib{}
 	for _, l := range links {
@@ -396,10 +420,26 @@ func (w *world) linkPlanFor(insts *mono.Instances, globals []codegen.Global, cob
 			}
 			h := source.NewHasher("mk.driver.archive.v1")
 			h.Bytes(b)
+			if p.macos {
+				var d *diag.Diagnostic
+				if b, d = machoArchiveLink(l, b); d != nil {
+					ds = append(ds, d)
+					continue
+				}
+			}
 			abs, _ := filepath.Abs(l.file())
-			p.archives, p.archiveKeys = append(p.archives, abs), append(p.archiveKeys, h.Sum())
+			p.archives, p.archiveKeys, p.archiveData = append(p.archives, abs), append(p.archiveKeys, h.Sum()), append(p.archiveData, b)
 			p.labels[abs] = l.label()
+			if l.crt {
+				p.addCRT(abs, l)
+			}
 			p.searched = append(p.searched, "archive "+l.label())
+			continue
+		}
+		if p.macos {
+			if d := p.addMacho(l); d != nil {
+				ds = append(ds, d)
+			}
 			continue
 		}
 		if w.cfg.Target.OS != types.OSWindows {
@@ -486,7 +526,7 @@ func (w *world) linkPlanFor(insts *mono.Instances, globals []codegen.Global, cob
 			}
 		}
 	}
-	pulled := archivePull(p.archives, refs, defs)
+	pulled := archivePull(p.archives, p.archiveData, refs, defs)
 	for n := range refs {
 		if !defs[n] && !isVar[n] {
 			p.cand = append(p.cand, n)
@@ -507,6 +547,7 @@ func (w *world) linkPlanFor(insts *mono.Instances, globals []codegen.Global, cob
 	if mode == posixDiscover {
 		return p, nil
 	}
+	ds = append(ds, p.finishMacho(w, w.externVars(globals))...)
 	if len(p.sos) > 0 {
 		ds = append(ds, p.soVarFaults(w, w.externVars(globals))...)
 		ds = append(ds, p.soDefFaults(w, insts, cobjs)...)
@@ -515,7 +556,7 @@ func (w *world) linkPlanFor(insts *mono.Instances, globals []codegen.Global, cob
 	// A pulled member whose constructors or thread-local storage the
 	// runtime would never set up.
 	for _, m := range pulled {
-		if what, hint := memberFault(m.data); what != "" {
+		if what, hint := p.pulledFault(m); what != "" {
 			label := p.labels[m.archive]
 			ds = append(ds, diag.New(diag.E0001, source.Span{}, fmt.Sprintf("archive %s, member %s, has %s; %s", label, m.name, what, hint)).
 				Text("tool", "mk").Text("archive", label).Text("member", m.name))
@@ -727,6 +768,9 @@ func (p *linkPlan) linkErrWith(err error, work string) []*diag.Diagnostic {
 	other := ""
 	for _, raw := range undefinedSymbols(te.Stderr) {
 		sym, imported := strings.CutPrefix(raw, dllimportPrefix)
+		if c := cName(sym); p.macos && c != "" {
+			sym = c // ld64.lld names the Mach-O symbol
+		}
 		arch, member := archiveReferrer(te.Stderr, raw)
 		if arch == "" {
 			if other == "" {
@@ -738,6 +782,8 @@ func (p *linkPlan) linkErrWith(err error, work string) []*diag.Diagnostic {
 		lib := "std.libc"
 		if len(p.sos) > 0 {
 			lib = "std's " + libcSoname + " list" // system-libc mode links no std.libc
+		} else if p.macos {
+			lib = "std.libc, std's libSystem list"
 		}
 		msg := fmt.Sprintf("the link failed: archive %s, member %s, calls %s, which %s and this bin's libraries do not provide",
 			label, member, sym, lib)
@@ -755,6 +801,9 @@ func (p *linkPlan) linkErrWith(err error, work string) []*diag.Diagnostic {
 		return out
 	}
 	msg := "the link failed: undefined symbol " + other + "; searched " + strings.Join(p.searched, ", ")
+	if p.macos {
+		msg = "the link failed: undefined symbol " + other + "; searched std's libSystem list, " + strings.Join(p.searched, ", ")
+	}
 	if h := p.libcModeHint(other); h != "" {
 		msg += "; " + h
 	}
@@ -787,77 +836,6 @@ func (p *linkPlan) archiveLabel(arch string) string {
 		}
 	}
 	return filepath.Base(arch)
-}
-
-// archiveHint is the hint for an undefined symbol of an archive
-// member: the usual reasons an archive asks for what std.libc lacks.
-// imported is a dllimport reference (lld-link's "__declspec(dllimport)
-// X", ld.lld's "__imp_X").
-func archiveHint(sym string, imported bool) string {
-	if s, ok := strings.CutPrefix(sym, "__imp_"); ok {
-		sym, imported = s, true
-	}
-	switch {
-	case sym == "__security_cookie" || sym == "__security_check_cookie" || sym == "__GSHandlerCheck":
-		return "the object was built with a stack protector: rebuild it with /GS- (clang: -fno-stack-protector)"
-	case strings.HasPrefix(sym, "_RTC_"):
-		return "the object was built with run-time checks: rebuild it without /RTC"
-	case sym == "__acrt_iob_func":
-		return "the archive needs a C runtime, which an Mk program does not link"
-	case imported:
-		return "the member imports it from a DLL (__declspec(dllimport)) that no link supplies: if it is the C runtime's, the archive needs a C runtime, which an Mk program does not link; otherwise name its DLL in links"
-	case sym == "___chkstk_ms" || sym == "__main":
-		return "this is a MinGW object, which mk does not link: rebuild it with clang or MSVC for the target"
-	}
-	return ""
-}
-
-// archiveReferrer finds, in lld's report of the undefined symbol sym, the
-// archive and member that reference it: lld-link writes
-// ">>> referenced by <archive>(<member>):(<function>)" and ld.lld
-// ">>>               <member>:(<function>) in archive <archive>". "" when
-// no archive member references it.
-func archiveReferrer(stderr, sym string) (archive, member string) {
-	i := strings.Index(stderr, "undefined symbol: "+sym)
-	if i < 0 {
-		return "", ""
-	}
-	rest := stderr[i:]
-	lines := strings.Split(strings.ReplaceAll(rest, "\r", ""), "\n")
-	for _, line := range lines[1:] {
-		t := strings.TrimSpace(line)
-		if !strings.HasPrefix(t, ">>>") {
-			break
-		}
-		t = strings.TrimSpace(strings.TrimPrefix(t, ">>>"))
-		t = strings.TrimPrefix(t, "referenced by ")
-		if a := after(t, " in archive "); a != "" {
-			m, _, _ := strings.Cut(t, ":(")
-			return strings.TrimSpace(a), filepath.Base(strings.TrimSpace(m))
-		}
-		// lld-link: <archive>(<member>):(<function>)
-		if j := strings.Index(t, ".lib("); j >= 0 {
-			k := strings.Index(t[j:], ")")
-			if k > 0 {
-				return t[:j+4], t[j+5 : j+k]
-			}
-		}
-		if j := strings.Index(t, ".a("); j >= 0 {
-			k := strings.Index(t[j:], ")")
-			if k > 0 {
-				return t[:j+2], t[j+3 : j+k]
-			}
-		}
-	}
-	return "", ""
-}
-
-// after is the text of s after sep, or "" when s holds no sep.
-func after(s, sep string) string {
-	if i := strings.Index(s, sep); i >= 0 {
-		return s[i+len(sep):]
-	}
-	return ""
 }
 
 // peFuncExports lists the functions in a PE file's export directory: an
@@ -947,8 +925,9 @@ func peFuncExports(file string) (funcs, data []string, err error) {
 }
 
 // objectSymbols lists an object file's defined and undefined external
-// symbols, COFF or ELF; a file mk cannot read gives none (the linker
-// reports what matters). COFF's dllimport prefix __imp_ is removed.
+// symbols, COFF, ELF or Mach-O; a file mk cannot read gives none (the
+// linker reports what matters). COFF's dllimport prefix __imp_ and Mach-O's
+// leading '_' are removed.
 func objectSymbols(file string) (defined, undefined []string) {
 	b, err := os.ReadFile(file)
 	if err != nil {
@@ -959,6 +938,9 @@ func objectSymbols(file string) (defined, undefined []string) {
 
 // memberSymbols is objectSymbols over an object's bytes.
 func memberSymbols(b []byte) (defined, undefined []string) {
+	if isMachO(b) {
+		return machoMemberSymbols(b)
+	}
 	if bytes.HasPrefix(b, []byte("\x7fELF")) {
 		f, err := elf.NewFile(bytes.NewReader(b))
 		if err != nil {
@@ -1008,18 +990,9 @@ type arMember struct {
 	data []byte
 }
 
-// readArchive lists the object members of a Unix ar archive (GNU, BSD or
-// the COFF .lib form): the symbol tables and the long-name table are
+// arMembers lists the object members of a Unix ar archive's bytes (GNU,
+// BSD or the COFF .lib form): the symbol tables and the long-name table are
 // skipped.
-func readArchive(file string) ([]arMember, error) {
-	b, err := os.ReadFile(file)
-	if err != nil {
-		return nil, err
-	}
-	return arMembers(b)
-}
-
-// arMembers is readArchive over the archive's bytes.
 func arMembers(b []byte) ([]arMember, error) {
 	const magic = "!<arch>\n"
 	if !bytes.HasPrefix(b, []byte(magic)) {
@@ -1083,15 +1056,16 @@ func arMembers(b []byte) ([]arMember, error) {
 // gains what pulled members define. The members of every archive are
 // visited together until nothing more is pulled, so a member of one
 // archive that only a later archive's member references is pulled too, as
-// lld pulls it. An archive mk cannot read pulls nothing here; the linker
-// reports what it lacks. It returns the pulled members, in archive and
-// member order.
-func archivePull(archives []string, refs, defs map[string]bool) []pulledMember {
+// lld pulls it. data holds each archive's bytes (a macOS link's, the
+// target's slice). An archive mk cannot read pulls nothing here, and the
+// linker reports what it lacks (a macOS link's is E0202 before). It
+// returns the pulled members, in archive and member order.
+func archivePull(archives []string, data [][]byte, refs, defs map[string]bool) []pulledMember {
 	type syms struct{ d, u []string }
 	var tab []syms
 	var members []pulledMember
-	for _, a := range archives {
-		ms, err := readArchive(a)
+	for i, a := range archives {
+		ms, err := arMembers(data[i])
 		if err != nil {
 			continue
 		}

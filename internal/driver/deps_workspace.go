@@ -11,16 +11,23 @@
 // own manifest has members). The workspace root's directory holds the one
 // pkg.sum, identities are relative to it, and its manifest gives the build's
 // replace entries and grants. The version choice runs over every member's
-// source requirements, so each member builds against the same versions; a
-// package only another member needs is chosen and recorded in pkg.sum, and
-// not built. A member keeps its manifest name as its canonical id (members
-// are the user's own packages; the names must be unique in the workspace,
-// else id-clash). A member that is itself a workspace root is E0202
+// source requirements and the manifests of the versions they reach, so the
+// members build against the same versions of what those state; a package
+// only another member needs is chosen and its manifest recorded in pkg.sum,
+// and its tree is neither fetched nor built (deps_fixpoint.go, needed). A
+// member keeps its manifest name as its canonical id (members are the
+// user's own packages; the names must be unique in the workspace, else
+// id-clash). A member that is itself a workspace root is E0202
 // nested-workspace.
 //
 // Members' requirements are their manifests' own source Deps (deps and
-// test_deps); a requirement reached only through a member's path
-// dependency outside the workspace is met when that member is built.
+// test_deps). A requirement reached only through packages another member's
+// build fetches or walks (a member's path dependency outside the workspace,
+// or the url, kit and path packages of a source dependency it reaches) is
+// met when that member is built, not in this one's choice: the two members
+// may then build against different versions of its identity, each at least
+// what its own build states. A build fetches no tree only another member
+// needs.
 
 package driver
 
@@ -232,8 +239,9 @@ func (dw *depWalk) prefixAt(dir string) string {
 }
 
 // memberRequirements adds every other member's source requirements to the
-// version choice (after the root's replace), so every member chooses the
-// same versions.
+// version choice (after the root's replace), so the members choose the same
+// versions of what their manifests and the manifests of the versions they
+// reach state (the header says what this leaves out).
 func (dw *depWalk) memberRequirements() {
 	for i, m := range dw.ws.mans {
 		if m == nil || pathKey(dw.ws.members[i]) == pathKey(dw.rootDir) {
