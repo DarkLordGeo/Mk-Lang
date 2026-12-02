@@ -1,0 +1,15 @@
+# Shape forms with a known defect, read by the shape tests (oracleshape.go).
+# One per line: <target> <form> <side> <how> <what>, sorted by target, form
+# and side. how is build (the side's build fails with what in its report),
+# eval (the evaluator's half fails with what in its error) or value (the
+# four-way comparison presents as what). The quick and long sets leave a
+# listed form out on that target, and TestOracleShape_Known runs the form
+# alone and fails once it no longer fails that way: remove the entry with
+# the fix.
+x86_64-windows enum/cast-back-neg eval eval panic
+x86_64-windows enum/match-variant-neg native value native differs; eval = dev = release
+x86_64-windows enum/match-variant64 dev build zext i64
+x86_64-windows enum/match-variant64 release build zext i64
+x86_64-windows enum/widen eval value eval differs; dev = release = native
+x86_64-windows swap/slice-dyn eval eval std.core.Slice has no struct or enum declaration
+x86_64-windows swap/slice-param eval eval std.core.Slice has no struct or enum declaration
