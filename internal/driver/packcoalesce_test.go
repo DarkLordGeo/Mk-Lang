@@ -618,3 +618,73 @@ func TestCoalescePacks_COFFThinLTOBudget(t *testing.T) {
 		})
 	}
 }
+
+func TestCoalescePacks_COFFThinLTOCapSpill(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		shared         bool
+		fourthOps      uint32
+		wantWide, want int
+	}{
+		{"leaf-spill", false, 3600, 9, 9},
+		{"shared-spill", true, 3600, 6, 6},
+		{"exact-cap-tie", false, 2800, 9, 9},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			modules := coffCapSpillLeaves()
+			modules[3].ops = tc.fourthOps
+			if tc.shared {
+				// With two equally sized tiers the wide shared tier has eight
+				// buckets. Interleave buckets 4 and 0 so they collide at four.
+				const libs = "lib0000 lib0004 lib0017 lib0022 lib0026 lib0031 lib0039 lib0043 lib0050 " +
+					"lib0055 lib0060 lib0067 lib0070 lib0072 lib0077 lib0078 lib0087"
+				for i, lib := range strings.Fields(libs) {
+					modules[i].path = lib
+				}
+				// Leaves share the same first import and hash to the same
+				// path bucket at either budget, so only the shared tier spills.
+				for i := 0; len(modules) < 34; i++ {
+					path := fmt.Sprintf("z%03d", i)
+					if modBucket(path, 8) == 0 {
+						modules = append(modules, coffSpillModule{path, 8})
+					}
+				}
+			}
+			paths := make([]string, len(modules))
+			specs := make([]struct {
+				mod   string
+				count int
+				ops   uint32
+			}, len(modules))
+			for i, m := range modules {
+				paths[i] = m.path
+				specs[i].mod, specs[i].count, specs[i].ops = m.path, 1, m.ops
+			}
+			w, mods := makeTestWorldWithProfile(paths, types.Release)
+			w.cfg.Target = types.X86_64Windows
+			if tc.shared {
+				var imports []types.ModuleID
+				for _, p := range paths[:17] {
+					imports = append(imports, mods[p])
+				}
+				for _, p := range paths[17:] {
+					w.items.Module(mods[p]).Imports = imports
+				}
+			}
+			in, raw := makeSynthInstances(mods, specs)
+			w.cfg.LTOOff = true
+			wide := w.coalescePacks(in, raw)
+			if len(wide) != tc.wantWide {
+				t.Fatalf("16-bucket layout has %d packs, want %d", len(wide), tc.wantWide)
+			}
+			w.cfg.LTOOff = false
+			got := w.coalescePacks(in, raw)
+			checkCoalescedMembers(t, w, in, got)
+			if len(got) != tc.want {
+				t.Errorf("ThinLTO layout has %d packs, want %d", len(got), tc.want)
+			} else if tc.want == tc.wantWide && !slices.Equal(coalescedKeys(got), coalescedKeys(wide)) {
+				t.Error("ThinLTO did not keep the 16-bucket layout")
+			}
+		})
+	}
+}
