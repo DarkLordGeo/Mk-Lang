@@ -3,7 +3,8 @@
 //
 // What: buildELF turns an ObjModule into valid ELF64-x86-64 bytes with per-fn
 // .text.<sym> sections, mk_funcs SHF_LINK_ORDER FuncRow descriptors, .eh_frame
-// CIE/FDE unwind info, .rodata/.data.rel.ro/.data/.bss, .note.GNU-stack, and
+// CIE/FDE unwind info, DWARF line tables (dwarf.go),
+// .rodata/.data.rel.ro/.data/.bss, .note.GNU-stack, and
 // .symtab/.strtab/.shstrtab/.rela.* sections.
 //
 // How: separates local symbols before global symbols in .symtab (setting
@@ -50,6 +51,7 @@ const (
 
 	rX86_64_64           uint32 = 1
 	rX86_64_PC32         uint32 = 2
+	rX86_64_32           uint32 = 10
 	rX86_64_PLT32        uint32 = 4
 	rX86_64_REXGOTPCRELX uint32 = 42
 )
@@ -271,6 +273,8 @@ func buildELF(mod *ObjModule) ([]byte, error) {
 		}
 		addSec(ehSec)
 	}
+
+	addDWARF(mod, textSecs, addSec) // dwarf.go
 
 	addSec(&elfSection{name: ".note.GNU-stack", typ: shtProgbits, flags: 0, align: 1})
 

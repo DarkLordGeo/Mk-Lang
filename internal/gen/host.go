@@ -113,6 +113,14 @@ type run struct {
 	// an error union held as a value (valueResult): the entry point that
 	// spelled it fails the run with it.
 	unspelled *types.EvalError
+	// spellReads are the structs whose field names a spelled fn type's
+	// flows named since the last spellFailed, which records their reads
+	// (fntoks.go).
+	spellReads []spellRead
+	// instAuto are the fn types a substitution made from a declaration's fn
+	// type with automatic sources, which the rule found for the type
+	// parameters (subst.go).
+	instAuto map[types.TypeID]bool
 }
 
 func newRun(c *Context, l *Line) *run {
@@ -523,7 +531,7 @@ func (r *run) splice(m *eval.Machine, v eval.Value, at source.Span) ([]tok, *typ
 			}
 			r.identity(m, r.types[h])
 			ts := r.nameToks(r.types[h])
-			if err := r.spellFailed(); err != nil {
+			if err := r.spellFailed(m); err != nil {
 				return nil, err
 			}
 			return ts, r.chargeToks(m, len(ts))

@@ -5,7 +5,8 @@
 // What: packEmit.emit, fnEmit, local stack allocation, Win64/SysV parameter
 // homing, terminator emission (Goto, Switch, Call, Return, Panic, Unreachable;
 // a spawned call, a tail call and a join go to spawn.go and tailcall.go),
-// and call argument marshalling + Fallible return unpacking.
+// call argument marshalling + Fallible return unpacking, and the line rows of
+// each statement and terminator (lines.go).
 //
 // How: homes every MIR local in [rbp - off], maintains fixed scratch and
 // outgoing-arg stack regions so RSP stays constant throughout the body (exact
@@ -54,7 +55,8 @@ type fnEmit struct {
 	span    mir.SpanID
 	nsite   int
 	win     bool
-	rc      regCache // locals still held in registers
+	rc      regCache  // locals still held in registers
+	rows    []LineRow // line rows at body offsets (lines.go)
 	// inPtr is, per parameter passed as a pointer in a register, the frame
 	// slot that keeps that incoming pointer for a tail call (0: none).
 	inPtr []int32
@@ -84,6 +86,7 @@ func (pe *packEmit) emit() (*ObjModule, error) {
 	}
 	pe.funcs = append(pe.funcs, pe.thunkSyms...)
 	return &ObjModule{
+		Unit:    packLabel(pe.unit, pe.p),
 		Funcs:   pe.funcs,
 		Data:    pe.data,
 		Externs: pe.extSyms,
@@ -171,18 +174,20 @@ func (pe *packEmit) emitFunc(fi int, f *Func) (*FuncSym, error) {
 			fe.curTemp = fe.localsEnd
 			st := &blk.Stmts[si]
 			fe.span = st.Span
+			fe.lineAt(st.Span)
 			if err := fe.emitStmt(st); err != nil {
 				return nil, err
 			}
 		}
 		fe.curTemp = fe.localsEnd
 		fe.span = blk.Term.Span
+		fe.lineAt(blk.Term.Span)
 		if err := fe.emitTerm(&blk.Term); err != nil {
 			return nil, err
 		}
 	}
 
-	full, allRelocs, prologLen := fe.assemble()
+	full, allRelocs, prologLen, shift := fe.assemble()
 	return &FuncSym{
 		Name:      f.Symbol,
 		Code:      full,
@@ -195,15 +200,17 @@ func (pe *packEmit) emitFunc(fi int, f *Func) (*FuncSym, error) {
 		SiteSym:   pe.funcRowSiteSym(f),
 		RowKind:   rowMk,
 		RowSym:    "mk.fr." + f.Symbol,
+		Lines:     fe.finishLines(shift),
 	}, nil
 }
 
 // assemble prepends the final prologue to the emitted body: on Win64 the
 // fixed prologue that saves RDI and RSI (win64UnwindInfo describes it),
 // elsewhere push rbp; mov rbp, rsp (ELF .eh_frame describes it); then the
-// frame reservation. It returns the code, its relocations and the length of
-// the register-save part of the prologue.
-func (fe *fnEmit) assemble() ([]byte, []Reloc, uint8) {
+// frame reservation. It returns the code, its relocations, the length of
+// the register-save part of the prologue and the whole prologue's length,
+// by which every body offset (a line row's, an epilogue's) moves.
+func (fe *fnEmit) assemble() (code []byte, relocs []Reloc, prologLen uint8, shift uint32) {
 	frameSize := alignUp32Signed(fe.maxTemp+fe.maxOut, 16)
 	pro := newX64Asm()
 	if fe.win {
@@ -213,14 +220,14 @@ func (fe *fnEmit) assemble() ([]byte, []Reloc, uint8) {
 		pro.push(RBP)
 		pro.movRR(RBP, RSP)
 	}
-	prologLen := uint8(pro.off())
+	prologLen = uint8(pro.off())
 	if frameSize > 0 {
 		pro.allocStack(fe.win, frameSize)
 	}
 	proBytes, proRelocs := pro.bytes()
 	bodyBytes, bodyRelocs := fe.a.bytes()
 
-	shift := uint32(len(proBytes))
+	shift = uint32(len(proBytes))
 	full := make([]byte, len(proBytes)+len(bodyBytes))
 	copy(full, proBytes)
 	copy(full[shift:], bodyBytes)
@@ -230,7 +237,7 @@ func (fe *fnEmit) assemble() ([]byte, []Reloc, uint8) {
 		r.Off += shift
 		allRelocs = append(allRelocs, r)
 	}
-	return full, allRelocs, prologLen
+	return full, allRelocs, prologLen, shift
 }
 
 func (fe *fnEmit) allocTemp(size uint64, align uint32) int32 {

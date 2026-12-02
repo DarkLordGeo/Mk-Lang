@@ -1,0 +1,6 @@
+# Values whose register parts are not contiguous in memory (a 4-byte field alone in its
+# eightbyte, a high eightbyte of two f32s) returned, passed and failed with across direct calls:
+# plain, as E!T on the ok and the error edge, cross-module, local and generic. Both profiles,
+# both targets: x86_64-windows passes them under abi.LowerInternal, x86_64-linux under System V.
+case ok
+stdout abiparts.out

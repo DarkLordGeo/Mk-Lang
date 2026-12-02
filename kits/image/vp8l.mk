@@ -138,6 +138,17 @@ BuildVp8lTree(a: &Arena, code_lens: []int): image.Error!Vp8lTree from a {
         e := try a.Slice[i32](0)
         return Vp8lTree(is_single: true, single_sym: only_sym, lut: [-1; 256], left: e[..], right: e[..])
     }
+    // Two or more lengths must form a complete prefix code: the Kraft sum of
+    // 2^-len is exactly 1. Over-subscribed codes would alias, incomplete ones
+    // would leave dead branches. A complete code with n leaves is a full
+    // binary trie of n - 1 interior nodes, so the node arrays are exact.
+    var kraft := 0
+    for len in 1..16 {
+        kraft += counts[len] << (15 - len)
+    }
+    if kraft != 1 << 15 {
+        fail image.Invalid(why: image.Why.BadImage)
+    }
 
     var next_code: [16]int = [0; 16]
     var code := 0
@@ -146,10 +157,14 @@ BuildVp8lTree(a: &Arena, code_lens: []int): image.Error!Vp8lTree from a {
         next_code[bits] = code
     }
 
-    var left := List[i32].New(a)
-    var right := List[i32].New(a)
-    try left.Push(-1)
-    try right.Push(-1)
+    interior := nonzero_cnt - 1
+    left := try a.Slice[i32](interior)
+    right := try a.Slice[i32](interior)
+    for k in 0..interior {
+        left[k] = -1
+        right[k] = -1
+    }
+    var nodes := 1
     var lut: [256]i32 = [-1; 256]
 
     for sym, cl in code_lens {
@@ -180,9 +195,11 @@ BuildVp8lTree(a: &Arena, code_lens: []int): image.Error!Vp8lTree from a {
                 if nxt <= -2 {
                     fail image.Invalid(why: image.Why.BadImage)
                 }
-                nid := left.Len()
-                try left.Push(-1)
-                try right.Push(-1)
+                if nodes >= interior {
+                    fail image.Invalid(why: image.Why.BadImage)
+                }
+                nid := nodes
+                nodes += 1
                 if bit == 0 {
                     left[cur] = Trunc[i32](nid)
                 } else {
@@ -206,10 +223,14 @@ BuildVp8lTree(a: &Arena, code_lens: []int): image.Error!Vp8lTree from a {
         is_single: false,
         single_sym: 0,
         lut: lut,
-        left: left.Done()[..],
-        right: right.Done()[..],
+        left: left[..],
+        right: right[..],
     )
 }
+
+// Vp8lMaxAlphabet is the largest alphabet a prefix code reads: the green
+// alphabet of 256 literals, 24 length codes and a 2,048-entry colour cache.
+const Vp8lMaxAlphabet: int = 256 + 24 + 2048
 
 ReadPrefixCode(a: &Arena, bits: mut Vp8lBits, alphabet_size: int): image.Error!Vp8lTree from a {
     is_simple := try bits.ReadBits(1)
@@ -261,7 +282,11 @@ ReadPrefixCode(a: &Arena, bits: mut Vp8lBits, alphabet_size: int): image.Error!V
         }
     }
 
-    var lens := try a.Slice[int](alphabet_size)
+    if alphabet_size > Vp8lMaxAlphabet {
+        fail image.Invalid(why: image.Why.BadImage)
+    }
+    var lens_buf: [Vp8lMaxAlphabet]int = [0; Vp8lMaxAlphabet]
+    lens := mut lens_buf[0..alphabet_size]
     var sym := 0
     var rem := max_symbol
     var prev_nonzero := 8
@@ -449,15 +474,34 @@ DecodeVp8lPixels(
     if num_groups > 65536 {
         fail image.TooLarge
     }
+    // A small meta image can name 65,536 groups. Every group after the first,
+    // with its trie nodes, is counted against limits.max_bytes; the first is
+    // fixed working memory every image has.
+    group_bytes := SizeOf[Vp8lHtreeGroup]()
+    if limits.max_bytes > 0 && num_groups - 1 > limits.max_bytes / group_bytes {
+        fail image.TooLarge
+    }
+    var huff_bytes := (num_groups - 1) * group_bytes
     green_alpha_sz := 256 + 24 + cc_size
+    // One allocation of num_groups groups, filled in place below.
+    e := try a.Slice[i32](0)
+    blank := Vp8lTree(is_single: true, single_sym: 0, lut: [-1; 256], left: e[..], right: e[..])
     var groups := List[Vp8lHtreeGroup].New(a)
-    for _ in 0..num_groups {
+    try groups.Resize(num_groups, Vp8lHtreeGroup(green: blank, red: blank, blue: blank, alpha: blank, dist: blank))
+    for gi in 0..num_groups {
         g := try ReadPrefixCode(a, bits, green_alpha_sz)
         r := try ReadPrefixCode(a, bits, 256)
         b := try ReadPrefixCode(a, bits, 256)
         al := try ReadPrefixCode(a, bits, 256)
         d := try ReadPrefixCode(a, bits, 40)
-        try groups.Push(Vp8lHtreeGroup(green: g, red: r, blue: b, alpha: al, dist: d))
+        nodes := g.left.Len() + r.left.Len() + b.left.Len() + al.left.Len() + d.left.Len()
+        if gi > 0 {
+            huff_bytes += nodes * 2 * SizeOf[i32]()
+        }
+        if limits.max_bytes > 0 && huff_bytes > limits.max_bytes {
+            fail image.TooLarge
+        }
+        groups[gi] = Vp8lHtreeGroup(green: g, red: r, blue: b, alpha: al, dist: d)
     }
 
     total_px := width * height

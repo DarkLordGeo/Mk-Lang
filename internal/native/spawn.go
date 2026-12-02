@@ -18,6 +18,8 @@
 // (callee, scope error set); it copies the block's slots into temporaries,
 // calls the callee and returns false, or, when the callee failed, widens
 // the error into the scope's E!void at its third argument and returns true.
+// As codegen's thunk subprogram, its line table is declared at the spawn
+// that created it, and all its code is on that line (lines.go).
 
 package native
 
@@ -323,7 +325,7 @@ func (fe *fnEmit) emitThunk(name string, key thunkKey, slots []types.TypeID, off
 		a.bind(okLbl)
 		te.retBool(false)
 	}
-	code, relocs, prologLen := te.assemble()
+	code, relocs, prologLen, shift := te.assemble()
 	return &FuncSym{
 		Name:      name,
 		Code:      code,
@@ -335,6 +337,7 @@ func (fe *fnEmit) emitThunk(name string, key thunkKey, slots []types.TypeID, off
 		HasFrame:  true,
 		RowKind:   rowOther,
 		RowSym:    "mk.fr." + name,
+		Lines:     te.linesAt(fe.spanOf(fe.span), shift),
 	}
 }
 
