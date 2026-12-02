@@ -1,11 +1,10 @@
-// Why: every Mk local lives in memory, so reading or writing any place
-// (a field, a variant, an element, a deref) is an address computation over
-// the type's layout, and the loads and stores must carry the facts LLVM
-// needs to optimize them.
+// Why: reading or writing an addressable place (a field, a variant, an
+// element, a deref) uses the type's layout, and loads and stores must carry
+// the facts LLVM needs to optimize them.
 //
-// What: readAddr and placeAddr, downcast and the variant and error helpers,
-// indexAddr, the slice length helpers (lenMax, loadLen, storeSlice), scalar
-// loads and stores, operand, the memory helpers, entry allocas and
+// What: readAddr, localAddr and placeAddr, downcast and the variant and error
+// helpers, indexAddr, the slice length helpers (lenMax, loadLen, storeSlice),
+// scalar loads and stores, operand, the memory helpers, entry allocas and
 // frameProbe.
 //
 // How: a place is an address at types.Layout offsets; a downcast selects a
@@ -39,10 +38,19 @@ func (fg *fnGen) readAddr(p mir.Place) (addr, types.TypeID) {
 	return fg.placeAddr(p)
 }
 
+// localAddr checks that this local has an addressable representation.
+func (fg *fnGen) localAddr(l mir.LocalID) addr {
+	a := fg.locals[l]
+	if a.v.IsZero() {
+		source.ICEf(fg.spanOf(fg.span), "codegen: local _%d has no stack slot or address", l)
+	}
+	return a
+}
+
 // placeAddr is the address of a place and its type.
 func (fg *fnGen) placeAddr(p mir.Place) (addr, types.TypeID) {
 	g := fg.g
-	cur := fg.locals[p.Local]
+	cur := fg.localAddr(p.Local)
 	curT := fg.b.Locals[p.Local].Type
 	var node *aliasNode
 	if fg.alias != nil {
@@ -223,7 +231,7 @@ func (g *packGen) errViewOK(u, set types.TypeID) bool {
 func (fg *fnGen) indexAddr(base addr, t types.TypeID, idx mir.LocalID, elem types.TypeID) addr {
 	g, m := fg.g, fg.g.m
 	ir := g.reprOf(fg.b.Locals[idx].Type)
-	iv := fg.loadScalar(fg.locals[idx], ir, false)
+	iv := fg.loadScalar(fg.localAddr(idx), ir, false)
 	iv = fg.intTo(iv, ir.signed, m.I(64))
 	data := base
 	if g.tt.Get(t).IsSliceLike() {
@@ -349,9 +357,9 @@ func (fg *fnGen) storeScalar(a addr, r *repr, v llvm.Value) {
 	fg.cur.Store(v, a.v, max(a.align, 1), fg.aliasMD(a)...) // aliasscope.go
 }
 
-// operand evaluates an operand: a scalar place loads, an
-// aggregate place stays an address, a const is its bits or its global, an
-// immediate is a constant.
+// operand evaluates an operand: a promoted temporary supplies its SSA value,
+// another scalar place loads, an aggregate stays an address, and constants
+// supply their bits or their globals.
 func (fg *fnGen) operand(o mir.Operand) value {
 	g := fg.g
 	t := fg.b.OperandType(o)
@@ -359,6 +367,13 @@ func (fg *fnGen) operand(o mir.Operand) value {
 	val := value{t: t, kind: r.kind}
 	switch o.Kind {
 	case mir.OpCopy, mir.OpMove:
+		if o.Place.Proj.Len == 0 && fg.isSSATemp(o.Place.Local) {
+			val.v = fg.ssaVal[o.Place.Local]
+			if val.v.IsZero() {
+				source.ICEf(fg.spanOf(fg.span), "codegen: SSA temporary _%d read before definition", o.Place.Local)
+			}
+			return val
+		}
 		a, _ := fg.readAddr(o.Place)
 		switch r.kind {
 		case rScalar:
