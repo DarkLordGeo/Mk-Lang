@@ -75,8 +75,13 @@ func TestSourceFixpoint_HiddenRequirements(t *testing.T) {
 	srv, _ := archiveServer(t, map[string][]byte{"/u2.tar.gz": u2, "/u.tar.gz": uArch})
 	gs.tag("someone/w", "1.0.0", map[string]string{"pkg.mk": depManifest("w"),
 		"src/w.mk": "export W(): int {\n    return 3\n}\n"})
-	gs.tag("someone/t", "1.0.0", map[string]string{"pkg.mk": depManifest("t"),
-		"src/t.mk": "export V(): int {\n    return 1\n}\n"})
+	// t 1.0.0 names a url package only it reaches: once 1.1.0 replaces it,
+	// that package leaves the build too.
+	old := tarGzOf(t, "", map[string]string{"pkg.mk": depManifest("old"),
+		"src/o.mk": "export O(): int {\n    return 0\n}\n"})
+	srvOld, _ := archiveServer(t, map[string][]byte{"/old.tar.gz": old})
+	gs.tag("someone/t", "1.0.0", map[string]string{"pkg.mk": depManifest("t", urlDep("old", srvOld.URL+"/old.tar.gz", sha(old))),
+		"src/t.mk": "import old.src\n\nexport V(): int {\n    return src.O() + 1\n}\n"})
 	gs.tag("someone/t", "1.1.0", map[string]string{"pkg.mk": depManifest("t", urlDep("u2", srv.URL+"/u2.tar.gz", sha(u2))),
 		"src/t.mk": "import u2.src\n\nexport V(): int {\n    return 1\n}\n\nexport New(): int {\n    return src.U2()\n}\n"})
 
@@ -88,17 +93,25 @@ func TestSourceFixpoint_HiddenRequirements(t *testing.T) {
 	gs.tag("someone/s", "2.0.0", sFiles(`pkg.Dep(name: "u", kit: "u")`))
 	gs.tag("someone/s", "3.0.0", sFiles(srcDep("x", xsrc, "1.0.0")))
 
-	for _, tc := range []struct {
+	type variant struct {
 		name, sVersion string
 		raise          bool // the root requires t 1.0.0 itself
-	}{
-		{"url new identity", "1.0.0", false},
-		{"url raised version", "1.0.0", true},
-		{"kit new identity", "2.0.0", false},
-		{"kit raised version", "2.0.0", true},
-		{"replaced path new identity", "3.0.0", false},
-		{"replaced path raised version", "3.0.0", true},
+		noCache        bool
+	}
+	var table []variant
+	for _, v := range []variant{
+		{name: "url new identity", sVersion: "1.0.0"},
+		{name: "url raised version", sVersion: "1.0.0", raise: true},
+		{name: "kit new identity", sVersion: "2.0.0"},
+		{name: "kit raised version", sVersion: "2.0.0", raise: true},
+		{name: "replaced path new identity", sVersion: "3.0.0"},
+		{name: "replaced path raised version", sVersion: "3.0.0", raise: true},
 	} {
+		table = append(table, v)
+		v.name, v.noCache = v.name+" no cache", true
+		table = append(table, v)
+	}
+	for _, tc := range table {
 		t.Run(tc.name, func(t *testing.T) {
 			deps := []string{srcDep("s", ssrc, tc.sVersion)}
 			use := "import s.src\n\nexport A(): int {\n    return src.S()\n}\n"
@@ -123,7 +136,7 @@ func TestSourceFixpoint_HiddenRequirements(t *testing.T) {
 			app := filepath.Join(ws, "app")
 			cache := t.TempDir()
 			std := fakeStd(t)
-			cfg := Config{Root: app, StdDir: std, CacheDir: cache, KitsDir: filepath.Join(ws, "kits"),
+			cfg := Config{Root: app, StdDir: std, CacheDir: cache, KitsDir: filepath.Join(ws, "kits"), NoCache: tc.noCache,
 				TestHooks: TestHooks{HTTPClient: mixedClient(gs)}}
 			want := []string{ssrc + "@" + tc.sVersion, tsrc + "@1.1.0", wsrc + "@1.0.0"}
 			s, err := NewSession(cfg)
@@ -134,6 +147,11 @@ func TestSourceFixpoint_HiddenRequirements(t *testing.T) {
 			if got := sourceVersions(s); !slices.Equal(got, want) {
 				t.Errorf("build list %q, want %q", got, want)
 			}
+			for _, dp := range s.deps {
+				if dp.name == "old" {
+					t.Errorf("the build keeps %s, which only t 1.0.0 reached", dp.from)
+				}
+			}
 			sum, err := os.ReadFile(filepath.Join(app, sumFile))
 			if err != nil {
 				t.Fatal(err)
@@ -142,6 +160,9 @@ func TestSourceFixpoint_HiddenRequirements(t *testing.T) {
 				if !strings.Contains(string(sum), l) {
 					t.Errorf("pkg.sum has no tree line %q:\n%s", l, sum)
 				}
+			}
+			if tc.noCache {
+				return
 			}
 			// Offline, from the cache and pkg.sum alone: the same build list,
 			// and pkg.sum as it was.
@@ -159,4 +180,48 @@ func TestSourceFixpoint_HiddenRequirements(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A version that a hidden requirement raises to, whose tree is the older
+// version's own, replaces it (one tree, read once), and a hidden requirement
+// on a version with no tag is E0202 no-version at the manifest stating it.
+func TestSourceFixpoint_SameTreeAndMissingVersion(t *testing.T) {
+	emptyNetrc(t)
+	gs := newGitServer(t)
+	tsrc, ssrc := gs.source("someone/t"), gs.source("someone/s")
+	tFiles := map[string]string{"pkg.mk": depManifest("t"), "src/t.mk": "export V(): int {\n    return 1\n}\n"}
+	gs.tag("someone/t", "1.0.0", tFiles)
+	gs.tag("someone/t", "1.0.1", tFiles)
+	u := func(version string) []byte {
+		return tarGzOf(t, "", map[string]string{"pkg.mk": depManifest("u", srcDep("t", tsrc, version)),
+			"src/u.mk": "import t.src\n\nexport U(): int {\n    return src.V()\n}\n"})
+	}
+	same, missing := u("1.0.1"), u("9.0.0")
+	srv, _ := archiveServer(t, map[string][]byte{"/same.tar.gz": same, "/missing.tar.gz": missing})
+	sFiles := func(dep string) map[string]string {
+		return map[string]string{"pkg.mk": depManifest("s", dep), "src/s.mk": "export S(): int {\n    return 1\n}\n"}
+	}
+	gs.tag("someone/s", "1.0.0", sFiles(urlDep("u", srv.URL+"/same.tar.gz", sha(same))))
+	gs.tag("someone/s", "2.0.0", sFiles(urlDep("u", srv.URL+"/missing.tar.gz", sha(missing))))
+	app := func(sVersion string) string {
+		ws := writeTree(t, map[string]string{
+			"app/pkg.mk": depManifest("app", srcDep("s", ssrc, sVersion), srcDep("t", tsrc, "1.0.0")),
+			"app/a.mk":   "import s.src\nimport ts = t.src\n\nexport A(): int {\n    return src.S() + ts.V()\n}\n",
+		})
+		return filepath.Join(ws, "app")
+	}
+	for _, noCache := range []bool{false, true} {
+		cfg := Config{Root: app("1.0.0"), StdDir: fakeStd(t), CacheDir: t.TempDir(), NoCache: noCache,
+			TestHooks: TestHooks{HTTPClient: mixedClient(gs)}}
+		s, err := NewSession(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		clean(t, s.Check())
+		if got, want := sourceVersions(s), []string{ssrc + "@1.0.0", tsrc + "@1.0.1"}; !slices.Equal(got, want) {
+			t.Errorf("no cache %v: build list %q, want %q", noCache, got, want)
+		}
+	}
+	r := depCheck(t, app("2.0.0"), Config{TestHooks: TestHooks{HTTPClient: mixedClient(gs)}})
+	e0202(t, r, "no-version", urlCID(srv.URL+"/missing.tar.gz")+"@")
 }
