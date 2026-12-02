@@ -437,11 +437,15 @@ func (fg *fnGen) fieldHeld() []bool {
 			if t.HasErr {
 				markWrite(mir.LocalPlace(t.Err.Error))
 			}
+			// A reborrowed struct reference, a `mut Struct` parameter passed
+			// on whole included, lets the callee rewrite the struct's slice
+			// and pointer fields (Swap(mut p.a, mut p.b)), so the same memory
+			// is reached under another field's scope after the call. Only a
+			// reborrowed slice leaves the headers alone.
 			for _, a := range b.Args[t.Args.Start:t.Args.End()] {
 				if a.Mode == mir.ArgReborrow && (a.Operand.Kind == mir.OpCopy || a.Operand.Kind == mir.OpMove) {
 					p := a.Operand.Place
-					pt := b.PlaceType(p)
-					if !g.tt.Get(pt).IsSliceLike() && g.tt.Kind(pt) != types.KMut {
+					if !g.tt.Get(b.PlaceType(p)).IsSliceLike() {
 						markRef(p)
 					}
 				}
