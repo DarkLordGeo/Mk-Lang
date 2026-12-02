@@ -4,10 +4,13 @@
 //
 // What: Hash, ParseHash and Sum (an archive's SHA-256), CheckURL, Error and
 // its reasons, and Fetcher with Archive, which serves from the content cache
-// or by one GET.
+// or by one GET, and Get, one GET with no hash to check.
 //
 // How: an archive's SHA-256 is checked against the manifest's hash before it
-// is cached or read, then it is unpacked in memory (unpack.go). A git tag
+// is cached or read, then it is unpacked in memory (unpack.go). A GET's
+// redirects stay on https once there (plain http only from plain http on
+// this machine), and a netrc entry's credentials go as basic
+// authentication over https to the URL's host and port only. A git tag
 // comes through internal/git (git.go); both become a Tree whose tree hash
 // (treehash.go) is checked before any file is written. The package uses
 // internal/git, cache and source, and Go's net/http, archive/tar,
@@ -132,8 +135,8 @@ type Fetcher struct {
 	MaxArchive int64
 	// Agent is the git client's agent, "mk/<version>"; "" means "mk".
 	Agent string
-	// Netrc gives git credentials; nil reads the netrc file NETRC, ~/.netrc
-	// or %USERPROFILE%\_netrc names.
+	// Netrc gives credentials, to git and to an https archive's host; nil
+	// reads the netrc file NETRC, ~/.netrc or %USERPROFILE%\_netrc names.
 	Netrc *git.Netrc
 }
 
@@ -171,17 +174,48 @@ func (f *Fetcher) Archive(rawURL string, want Hash) (data []byte, fetched bool, 
 	return b, true, nil
 }
 
-// get is one GET of rawURL, capped at MaxArchive bytes.
-func (f *Fetcher) get(rawURL string) ([]byte, error) {
-	client := f.Client
-	if client == nil {
-		client = &http.Client{Timeout: 10 * time.Minute}
+// Get returns the bytes of the archive at rawURL by one GET, with no hash to
+// check them against (the caller checks the tree), capped at MaxArchive
+// bytes. An offline Fetcher fails with ReasonOffline.
+func (f *Fetcher) Get(rawURL string) ([]byte, error) {
+	if err := CheckURL(rawURL); err != nil {
+		return nil, err
 	}
+	if f.Offline {
+		return nil, errorf(ReasonOffline, "archive %s is not in the cache, and the build is offline", rawURL)
+	}
+	return f.get(rawURL)
+}
+
+// get is one GET of rawURL, capped at MaxArchive bytes, following
+// redirects by checkRedirect and sending the netrc entry for an https
+// URL's host.
+func (f *Fetcher) get(rawURL string) ([]byte, error) {
+	var client http.Client
+	if f.Client != nil {
+		client = *f.Client
+	} else {
+		client.Timeout = 10 * time.Minute
+	}
+	client.CheckRedirect = checkRedirect
 	limit := f.MaxArchive
 	if limit <= 0 {
 		limit = DefaultMaxArchive
 	}
-	resp, err := client.Get(rawURL)
+	req, err := http.NewRequest(http.MethodGet, rawURL, nil)
+	if err != nil {
+		return nil, errorf(ReasonInvalid, "url %q: %v", rawURL, err)
+	}
+	if req.URL.Scheme == "https" {
+		n, err := f.netrc()
+		if err != nil {
+			return nil, fromGit(err, "")
+		}
+		if login, pass, ok := n.Lookup(req.URL.Host); ok {
+			req.SetBasicAuth(login, pass)
+		}
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, errorf(ReasonFetch, "fetch %s: %v", rawURL, unwrapURLError(err))
 	}
@@ -198,6 +232,46 @@ func (f *Fetcher) get(rawURL string) ([]byte, error) {
 		return nil, errorf(ReasonUnsafeArchive, "fetch %s: the archive is larger than %d bytes", rawURL, limit)
 	}
 	return buf.Bytes(), nil
+}
+
+// checkRedirect follows at most 10 redirects, each to a URL CheckURL
+// accepts, and to plain http only from plain http (so on this machine
+// only): a GET that has been on https stays on https. Authorization is
+// dropped unless the hop keeps https and the first request's host and
+// port; Go's own rule keeps it for another port or a subdomain.
+func checkRedirect(req *http.Request, via []*http.Request) error {
+	first, prev := via[0].URL, via[len(via)-1].URL
+	if len(via) >= 10 {
+		return errorf(ReasonFetch, "%s: more than 10 redirects", bare(first))
+	}
+	if err := CheckURL(req.URL.String()); err != nil {
+		return errorf(ReasonFetch, "a redirect from %s is refused: %s", bare(prev), err.(*Error).Msg)
+	}
+	if req.URL.Scheme == "http" && prev.Scheme != "http" {
+		return errorf(ReasonFetch, "a redirect from %s to plain http (%s) is refused", bare(prev), bare(req.URL))
+	}
+	if req.URL.Scheme != "https" || first.Scheme != "https" || canonHost(req.URL) != canonHost(first) {
+		req.Header.Del("Authorization")
+	}
+	return nil
+}
+
+// bare is u without user info, query or fragment, for a message.
+func bare(u *url.URL) string {
+	c := *u
+	c.User = nil
+	c.RawQuery = ""
+	c.Fragment = ""
+	return c.String()
+}
+
+// canonHost is u's lowercase host and port, the port made explicit.
+func canonHost(u *url.URL) string {
+	port := u.Port()
+	if port == "" {
+		port = map[string]string{"https": "443", "http": "80"}[u.Scheme]
+	}
+	return strings.ToLower(u.Hostname()) + ":" + port
 }
 
 // unwrapURLError drops net/http's "Get <url>:" prefix, which the message
