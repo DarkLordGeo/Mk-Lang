@@ -80,7 +80,7 @@ func (c *collector) polymorphize(out *Instances) {
 		}
 		// Hash structural body with eligible &T normalized and callees masked;
 		// Hopcroft refinement below then splits on distinct canonical callees.
-		bh := c.structBodyHash(inst.Body, rmap, nil, classOf)
+		bh := c.structBodyHash(inst.Body, inst.CPU, rmap, nil, classOf)
 		h := source.NewHasher("mk.mono.poly.base.v1")
 		h.String(k)
 		h.Hash(bh)
@@ -121,7 +121,7 @@ func (c *collector) polymorphize(out *Instances) {
 			if !eligible[i] {
 				continue
 			}
-			bh := c.structBodyHash(out.List[i].Body, refMaps[i], out, curClass)
+			bh := c.structBodyHash(out.List[i].Body, out.List[i].CPU, refMaps[i], out, curClass)
 			h := source.NewHasher("mk.mono.poly.step.v1")
 			h.String(baseKey[i])
 			h.Hash(bh)
@@ -519,10 +519,19 @@ func (c *collector) polyInstanceKey(inst *Instance, plan *itemPolyPlan) (string,
 	return string(sum[:]), refMap, true
 }
 
-// structBodyHash hashes the MIR body structure, canonicalizing eligible &T local
-// types via refMap and resolving direct call/fn-ref targets through classOf
-// when out != nil.
-func (c *collector) structBodyHash(b *mir.Body, refMap map[types.TypeID]string, out *Instances, classOf []int) source.Hash {
+// calleeKey is the key merge gives the instance r names from the body of an
+// instance with feature set cpu: keyOf over its generic and const value
+// arguments, with the features a direct call makes it inherit, which it
+// also returns.
+func (c *collector) calleeKey(cpu []string, r request) (Key, []string) {
+	_, extra := c.instanceCPU(cpu, r)
+	return c.keyCPU(keyOf(c.env, r.item, r.args), r.item, r.args, extra), extra
+}
+
+// structBodyHash hashes the MIR body structure of an instance with feature
+// set cpu, canonicalizing eligible &T local types via refMap and resolving
+// direct call/fn-ref targets through classOf when out != nil.
+func (c *collector) structBodyHash(b *mir.Body, cpu []string, refMap map[types.TypeID]string, out *Instances, classOf []int) source.Hash {
 	h := source.NewHasher("mk.mono.poly.body.v1")
 	hashType := func(t types.TypeID) {
 		if tag, ok := refMap[t]; ok {
@@ -533,29 +542,40 @@ func (c *collector) structBodyHash(b *mir.Body, refMap map[types.TypeID]string, 
 		h.Bool(false)
 		h.Uvarint(uint64(t))
 	}
-	hashFn := func(item types.ItemID, args []types.GenericArg) {
-		if out != nil && item != types.NoItem {
-			if idx, ok := out.index[keyOf(c.env, item, args).Text]; ok {
-				h.Bool(true)
-				h.Uvarint(uint64(classOf[idx]))
-				return
-			}
+	// hashFn hashes the callee a request names: before refinement (out ==
+	// nil) its item only; after, the class of the instance collect keyed it
+	// by (calleeKey), else its item, inherited features and exact arguments.
+	hashFn := func(item types.ItemID, req func() request) {
+		if out == nil || item == types.NoItem {
+			h.Bool(false)
+			h.Uvarint(uint64(item))
+			return
+		}
+		r := req()
+		k, extra := c.calleeKey(cpu, r)
+		if idx, ok := out.index[k.Text]; ok {
+			h.Bool(true)
+			h.Uvarint(uint64(classOf[idx]))
+			return
 		}
 		h.Bool(false)
 		h.Uvarint(uint64(item))
-		if out != nil {
-			// Unindexed (bodiless extern/intrinsic): include concrete args.
-			h.Uvarint(uint64(len(args)))
-			for _, a := range args {
-				if a.IsConst {
-					h.Bool(true)
-					h.Uvarint(uint64(a.Const.Kind))
-					h.Uvarint(uint64(a.Const.Value))
-					h.Uvarint(uint64(a.Const.Type))
-				} else {
-					h.Bool(false)
-					hashType(a.Type)
-				}
+		h.Uvarint(uint64(len(extra)))
+		for _, f := range extra {
+			h.String(f)
+		}
+		// No instance: the exact arguments, never refMap's placeholder, which
+		// would make callees at different pointee types one.
+		h.Uvarint(uint64(len(r.args)))
+		for _, a := range r.args {
+			if a.IsConst {
+				h.Bool(true)
+				h.Uvarint(uint64(a.Const.Kind))
+				h.Uvarint(uint64(a.Const.Value))
+				h.Uvarint(uint64(a.Const.Type))
+			} else {
+				h.Bool(false)
+				h.Uvarint(uint64(a.Type))
 			}
 		}
 	}
@@ -629,7 +649,7 @@ func (c *collector) structBodyHash(b *mir.Body, refMap map[types.TypeID]string, 
 				h.Uvarint(uint64(rv.Variant))
 				h.Uvarint(uint64(rv.Item))
 				if rv.Kind == mir.RvFnRef {
-					hashFn(rv.Fn.Item, b.GenericArgs[rv.Fn.Args.Start:rv.Fn.Args.End()])
+					hashFn(rv.Fn.Item, func() request { return c.fnRefReq(b, rv.Fn, st.Span) })
 				} else if rv.Kind == mir.RvRepeat || rv.Kind == mir.RvConstArg {
 					h.Uvarint(uint64(rv.Len.Kind))
 					h.Uvarint(uint64(rv.Len.Param))
@@ -670,7 +690,7 @@ func (c *collector) structBodyHash(b *mir.Body, refMap map[types.TypeID]string, 
 		h.Uvarint(uint64(t.Callee.Builtin))
 		hashOperand(t.Callee.Value)
 		if isCall(t) && t.Callee.Kind == mir.CallDirect {
-			hashFn(t.Callee.Fn.Item, b.GenericArgs[t.Callee.Fn.Args.Start:t.Callee.Fn.Args.End()])
+			hashFn(t.Callee.Fn.Item, func() request { return c.callReq(b, t) })
 		}
 		h.Uvarint(uint64(t.Args.Start))
 		h.Uvarint(uint64(t.Args.Len))
