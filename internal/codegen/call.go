@@ -399,7 +399,7 @@ func (fg *fnGen) finishCall(t *mir.Terminator, callee llvm.Value, fnTy llvm.Type
 	}
 	fg.cur = errB
 	fg.bumpEdge(1)
-	ea := fg.locals[t.Err.Error]
+	ea := fg.localAddr(t.Err.Error)
 	et := fg.b.Locals[t.Err.Error].Type
 	if directRet {
 		fg.copyErrFromParts(ea, et, ls.result, ls.s.Ret, ls.retArray, rawRes, parts)

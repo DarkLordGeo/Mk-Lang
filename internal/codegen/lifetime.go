@@ -187,7 +187,7 @@ func (fg *fnGen) ensureLocalLive(l mir.LocalID) {
 		return
 	}
 	fg.lt.setLive(l)
-	fg.lifetimeStart(fg.slotSize[l], fg.locals[l].v)
+	fg.lifetimeStart(fg.slotSize[l], fg.localAddr(l).v)
 }
 
 func (fg *fnGen) endLocalLifetime(l mir.LocalID) {
@@ -195,7 +195,7 @@ func (fg *fnGen) endLocalLifetime(l mir.LocalID) {
 		return
 	}
 	fg.lt.clearLive(l)
-	fg.lifetimeEnd(fg.slotSize[l], fg.locals[l].v)
+	fg.lifetimeEnd(fg.slotSize[l], fg.localAddr(l).v)
 }
 
 func (fg *fnGen) stmtLifetimeStarts(s *mir.Statement) {
@@ -269,7 +269,7 @@ func (fg *fnGen) emitMissingEdgeStarts(succ mir.BlockID) {
 			bit := bits.TrailingZeros64(diff)
 			diff &^= 1 << bit
 			l := lt.locals[w*64+bit]
-			fg.lifetimeStart(fg.slotSize[l], fg.locals[l].v)
+			fg.lifetimeStart(fg.slotSize[l], fg.localAddr(l).v)
 		}
 	}
 }

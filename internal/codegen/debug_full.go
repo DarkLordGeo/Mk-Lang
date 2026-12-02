@@ -227,7 +227,7 @@ func (fg *fnGen) declareLocals() {
 		if g.reprOf(l.Type).kind == rZero || (fg.promoted != nil && fg.promoted[li] != 0) {
 			continue
 		}
-		a := fg.locals[li].v
+		a := fg.localAddr(mir.LocalID(li)).v
 		if a.IsZero() || !a.Ty.IsPtr() {
 			continue
 		}
