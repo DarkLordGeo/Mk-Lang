@@ -3,11 +3,12 @@
 // homogeneous float aggregate of three or four doubles travels as one
 // [3 x double] or [4 x double] value, wider than two eightbytes.
 // What: TestThunkFrameLayout (llTypeSize and frameLayout over a table of
-// LLVM types) and TestExportThunkFrame: on every target, for exports taking and
-// returning float aggregates of every width up to four doubles, each frame
-// cell the thunk stores and @sym.fromc loads holds its whole value, no two
-// cells overlap, and every cell lies inside the frame's alloca.
-// How: hand-built bodies emitted in dev; the thunk's frame alloca, its GEPs
+// LLVM types) and TestExportThunkFrame: on every target and profile, for
+// exports taking and returning float aggregates of every width up to four
+// doubles and integer aggregates of two and five words, each frame cell
+// the thunk stores and @sym.fromc loads holds its whole value, no two cells
+// overlap, and every cell lies inside the frame's alloca.
+// How: hand-built bodies; the thunk's frame alloca, its GEPs
 // and the stores and loads through them are read from the IR, and each
 // value's size is its LLVM type's.
 
@@ -34,7 +35,8 @@ type frameExport struct {
 
 // thunkFrameBodies: std.task's FromCNeeded and RunFromC, the float
 // aggregates F2 {f32 x2}, F4 {f32 x4}, D2 {f64 x2}, D3 {f64 x3} and
-// D4 {f64 x4}, and one export extern with a body per frameExport, each
+// D4 {f64 x4}, the integer aggregates P2 {int x2} and I5 {int x5}, and
+// one export extern with a body per frameExport, each
 // returning its first parameter of the result type, 7 for an int.
 func thunkFrameBodies(e *testEnv) ([]*mir.Body, []types.ItemID, []frameExport) {
 	u8p := e.tt.RawPtr(types.U8)
@@ -46,6 +48,8 @@ func thunkFrameBodies(e *testEnv) ([]*mir.Body, []types.ItemID, []frameExport) {
 	d2 := e.structT("D2", types.F64, types.F64)
 	d3 := e.structT("D3", types.F64, types.F64, types.F64)
 	d4 := e.structT("D4", types.F64, types.F64, types.F64, types.F64)
+	p2 := e.structT("P2", types.Int, types.Int)
+	i5 := e.structT("I5", types.Int, types.Int, types.Int, types.Int, types.Int)
 	exps := []frameExport{
 		{"Ret4", []types.TypeID{d4}, d4},
 		{"Ret3", []types.TypeID{d3}, d3},
@@ -53,6 +57,8 @@ func thunkFrameBodies(e *testEnv) ([]*mir.Body, []types.ItemID, []frameExport) {
 		{"Args", []types.TypeID{d4, d4, d3, d3}, types.Int},
 		{"Void4", []types.TypeID{d4, types.Int, d4}, types.Void},
 		{"Small", []types.TypeID{d2, f4, types.Int}, d2},
+		{"Ints", []types.TypeID{p2, i5, types.Int, d4, p2}, p2},
+		{"Wide", []types.TypeID{i5, d3}, i5},
 	}
 	var bodies []*mir.Body
 	for _, x := range exps {
@@ -176,56 +182,62 @@ func frameCells(t *testing.T, fnName, txt, frame string, frameSize uint64) map[u
 func TestExportThunkFrame(t *testing.T) {
 	t.Parallel()
 	for _, target := range types.Targets() {
-		t.Run(target.Name, func(t *testing.T) {
-			e := newTestEnv()
-			bodies, bodiless, exps := thunkFrameBodies(e)
-			ll := emit(t, e, unitOf(e, bodies, bodiless...), target, types.Dev)
-			var widest uint64
-			for _, x := range exps {
-				sym := "mk.main." + x.name
-				th := fnText(ll, sym)
-				if !strings.Contains(th, "@mk.std.task.RunFromC(") {
-					t.Fatalf("%s has no thunk:\n%s", sym, th)
-				}
-				am := frameAlloca.FindStringSubmatch(th)
-				if am == nil {
-					t.Fatalf("%s: no frame alloca:\n%s", sym, th)
-				}
-				size, _ := strconv.ParseUint(am[2], 10, 64)
-				cells := frameCells(t, sym, th, am[1], size)
-				head := th[:strings.Index(th, "\n")]
-				want := map[string]bool{}
-				for _, p := range thunkParam.FindAllString(head, -1) {
-					want[p] = true
-				}
-				n := len(want)
-				if !strings.Contains(head, " void @"+sym+"(") {
-					n++
-				}
-				if len(cells) != n {
-					t.Errorf("%s: the thunk fills %d frame cells, want %d (each lowered parameter and the result):\n%s", sym, len(cells), n, th)
-				}
-				for _, c := range cells {
-					widest = max(widest, c)
-				}
-				fc := fnText(ll, sym+".fromc")
-				fcells := frameCells(t, sym+".fromc", fc, "%p0", 0)
-				if len(fcells) != len(cells) {
-					t.Errorf("%s.fromc touches %d frame cells, the thunk %d:\n%s", sym, len(fcells), len(cells), fc)
-				}
-				for off, n := range fcells {
-					if cells[off] != n {
-						t.Errorf("%s.fromc reads or writes %d bytes at %d, the thunk %d", sym, n, off, cells[off])
-					}
-				}
-			}
-			// AArch64 passes and returns D4 as one [4 x double].
-			if target.Arch == types.ArchArm64 && widest != 32 {
-				t.Errorf("the widest frame cell is %d bytes, want 32 ([4 x double])", widest)
-			}
-			clangC(t, target, t.TempDir(), "pack", ll, "-O2")
-		})
+		for _, prof := range []types.Profile{types.Dev, types.Release} {
+			testThunkFrame(t, target, prof)
+		}
 	}
+}
+
+func testThunkFrame(t *testing.T, target types.Target, prof types.Profile) {
+	t.Run(target.Name+"/"+prof.String(), func(t *testing.T) {
+		e := newTestEnv()
+		bodies, bodiless, exps := thunkFrameBodies(e)
+		ll := emit(t, e, unitOf(e, bodies, bodiless...), target, prof)
+		var widest uint64
+		for _, x := range exps {
+			sym := "mk.main." + x.name
+			th := fnText(ll, sym)
+			if !strings.Contains(th, "@mk.std.task.RunFromC(") {
+				t.Fatalf("%s has no thunk:\n%s", sym, th)
+			}
+			am := frameAlloca.FindStringSubmatch(th)
+			if am == nil {
+				t.Fatalf("%s: no frame alloca:\n%s", sym, th)
+			}
+			size, _ := strconv.ParseUint(am[2], 10, 64)
+			cells := frameCells(t, sym, th, am[1], size)
+			head := th[:strings.Index(th, "\n")]
+			want := map[string]bool{}
+			for _, p := range thunkParam.FindAllString(head, -1) {
+				want[p] = true
+			}
+			n := len(want)
+			if !strings.Contains(head, " void @"+sym+"(") {
+				n++
+			}
+			if len(cells) != n {
+				t.Errorf("%s: the thunk fills %d frame cells, want %d (each lowered parameter and the result):\n%s", sym, len(cells), n, th)
+			}
+			for _, c := range cells {
+				widest = max(widest, c)
+			}
+			fc := fnText(ll, sym+".fromc")
+			fcells := frameCells(t, sym+".fromc", fc, "%p0", 0)
+			if len(fcells) != len(cells) {
+				t.Errorf("%s.fromc touches %d frame cells, the thunk %d:\n%s", sym, len(fcells), len(cells), fc)
+			}
+			for off, n := range fcells {
+				if cells[off] != n {
+					t.Errorf("%s.fromc reads or writes %d bytes at %d, the thunk %d", sym, n, off, cells[off])
+				}
+			}
+		}
+		// AArch64 passes and returns D4 as one [4 x double].
+		if target.Arch == types.ArchArm64 && widest != 32 {
+			t.Errorf("the widest frame cell is %d bytes, want 32 ([4 x double])", widest)
+		}
+		clangC(t, target, t.TempDir(), "pack", ll, "-O2")
+	})
 }
 
 func TestThunkFrameLayout(t *testing.T) {
