@@ -773,10 +773,19 @@ Conn.HandleWindowUpdate(&self, nc: Io, stream: u32, increment: u32, now: time.In
     }
     idx := st.streams.Find(stream)
     if idx < 0 || st.reset_set.Has(stream) {
-        // A finished or reset stream takes no credit.
-        ChargeControl(st, now) else ce {
-            sg.Unlock()
-            fail ce
+        // A finished or reset stream takes no credit; an update is free
+        // only while it credits DATA the stream was sent.
+        var charged := true
+        if idx >= 0 {
+            charged = st.streams.slots.ItemsMut()[idx].send_gate.Charge(int(increment))
+        } else {
+            charged = st.streams.late.Charge(stream, int(increment))
+        }
+        if charged {
+            ChargeControl(st, now) else ce {
+                sg.Unlock()
+                fail ce
+            }
         }
         sg.Unlock()
         return

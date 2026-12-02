@@ -901,7 +901,9 @@ Session.PollStreams(&self, io: Io, accept_bidi: bool): Error!void {
         if res.done {
             PendingUni(stream: strm, ..) := pu
             if res.stype == u64(0xFFFF) {
+                // Ended or reset before its type: dropped, so charged.
                 self.m.Release(strm)
+                try self.ChargeFrame(io)
             } else {
                 if err := self.DispatchUniStream(io, ps, strm, res.stype) {
                     fail err
@@ -925,6 +927,7 @@ Session.PollStreams(&self, io: Io, accept_bidi: bool): Error!void {
             PendingUni(stream: strm, ..) := pu
             if res.stype == u64(0xFFFF) {
                 self.m.Release(strm)
+                try self.ChargeFrame(io)
             } else {
                 if err := self.DispatchUniStream(io, ps, strm, res.stype) {
                     fail err

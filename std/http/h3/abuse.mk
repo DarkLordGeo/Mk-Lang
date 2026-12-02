@@ -1,7 +1,8 @@
 // Why: an HTTP/3 peer can keep a connection busy for free with frames and
 // streams the session reads and drops: frames on the control stream after
-// SETTINGS, unknown frames and empty DATA on request streams, unknown
-// unidirectional stream types, and interim heads (RFC 9114 10.5).
+// SETTINGS, unknown frames and empty DATA on request streams,
+// unidirectional streams of an unknown type or ended before their type, and
+// interim heads (RFC 9114 10.5).
 //
 // What: FrameBudget, FrameRefill, MaxInterim, and Session.ChargeFrame.
 //

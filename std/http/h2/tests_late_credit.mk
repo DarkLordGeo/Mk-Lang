@@ -5,7 +5,7 @@
 //
 // What: tests that a server keeps a client crediting finished streams late,
 // at once or in batches, and cuts off one that credits them beyond the DATA
-// it received.
+// it received; unit tests for LateCredit.
 //
 // How: the test task plays the client over a pipe.ConnPair against an echo
 // server, sends 16 KiB POSTs one after another, reads each echo to its end,
@@ -200,4 +200,56 @@ test "RFC 9113 10.5: an H2 server cuts off a client that credits finished stream
     Assert(r.calm)
     r2 := LcRun(sys, 600, 4, 4, 200)
     Assert(r2.calm)
+}
+
+// A gate that sent n octets.
+LcGate(n: int): UpdateGate {
+    var g := UpdateGate.New()
+    g.SentBytes(n)
+    return g
+}
+
+test "LateCredit frees updates up to the DATA a released stream sent and charges the rest" {
+    var lc := LateCredit.New()
+    g := LcGate(16384)
+    lc.Record(5, &g)
+    for _ in 0..4 {
+        Assert(!lc.Charge(5, 4096))
+    }
+    Assert(lc.Charge(5, 4096))
+    // A stream never recorded, and stream 0, are always charged.
+    Assert(lc.Charge(7, 4096))
+    Assert(lc.Charge(0, 4096))
+}
+
+test "LateCredit charges updates under MinWindowGrant and forgets the stream's credit after one" {
+    var lc := LateCredit.New()
+    g := LcGate(16384)
+    lc.Record(9, &g)
+    Assert(lc.Charge(9, MinWindowGrant - 1))
+    Assert(lc.Charge(9, MinWindowGrant))
+    var lc2 := LateCredit.New()
+    lc2.Record(9, &g)
+    Assert(!lc2.Charge(9, MinWindowGrant))
+}
+
+test "LateCredit keeps no entry for a stream released with all its DATA credited" {
+    var lc := LateCredit.New()
+    g := UpdateGate.New()
+    lc.Record(3, &g)
+    Assert(lc.len == 0)
+    Assert(lc.Charge(3, 4096))
+}
+
+test "LateCredit keeps the last 256 streams and drops the oldest first" {
+    var lc := LateCredit.New()
+    g := LcGate(8192)
+    for i in 0..257 {
+        lc.Record(Trunc[u32](1 + i * 2), &g)
+    }
+    Assert(lc.len == 256)
+    // Stream 1 was dropped; streams 3 and 513 are kept.
+    Assert(lc.Charge(1, 4096))
+    Assert(!lc.Charge(3, 4096))
+    Assert(!lc.Charge(513, 8192))
 }

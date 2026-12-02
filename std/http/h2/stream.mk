@@ -3,13 +3,16 @@
 // connection with zero per-request allocation, and isolate stale StreamRefs via
 // generation numbers.
 //
-// What: StreamRef, ResetSet, Page, PagePool, PageQueue, Stream, and StreamTable.
+// What: StreamRef, ResetSet, LateCredit, Page, PagePool, PageQueue, Stream,
+// and StreamTable.
 //
 // How: StreamTable starts at min(limit, 8) slots and doubles up to limit,
 // indexing active stream ids in a power-of-two open-addressing table for O(1)
 // frame lookup; closed streams stay in a 256-id FIFO ResetSet (1 KiB) when
-// reset by this side so late frames are minimally processed and ignored;
-// client DATA uses 16 KiB Pages from a per-connection PagePool capped at 8
+// reset by this side so late frames are minimally processed and ignored; a
+// released stream's DATA the peer has not credited stays in a 256-entry FIFO
+// LateCredit (3 KiB), so the peer's WINDOW_UPDATEs for it stay free; client
+// DATA uses 16 KiB Pages from a per-connection PagePool capped at 8
 // idle pages.
 
 import std.coll
@@ -78,6 +81,57 @@ ResetSet.Add(mut self, id: u32) {
     }
     self.ids[self.head] = id
     self.head = (self.head + 1) % 256
+}
+
+// LateCredit remembers, for the last 256 streams released with DATA the peer
+// has not credited yet, how many octets that is, so WINDOW_UPDATEs the peer
+// sends for them after the release are classified as UpdateGate would.
+struct LateCredit {
+    ids: [256]u32
+    unacked: [256]int
+    head: int
+    len: int
+}
+
+LateCredit.New(): LateCredit {
+    return LateCredit(ids: [0; 256], unacked: [0; 256], head: 0, len: 0)
+}
+
+// Record keeps gate's uncredited octets for the released stream id,
+// dropping the oldest entry when full.
+LateCredit.Record(mut self, id: u32, gate: &UpdateGate) {
+    if id == 0 || gate.unacked == 0 {
+        return
+    }
+    if self.len < 256 {
+        slot := (self.head + self.len) % 256
+        self.ids[slot] = id
+        self.unacked[slot] = gate.unacked
+        self.len += 1
+        return
+    }
+    self.ids[self.head] = id
+    self.unacked[self.head] = gate.unacked
+    self.head = (self.head + 1) % 256
+}
+
+// Charge classifies a WINDOW_UPDATE of increment octets on the released
+// stream id as UpdateGate.Charge does: true when it is to be charged, which
+// is always for a stream not recorded.
+LateCredit.Charge(mut self, id: u32, increment: int): bool {
+    if id == 0 {
+        return true
+    }
+    for i in 0..self.len {
+        idx := (self.head + i) % 256
+        if self.ids[idx] == id {
+            var g := UpdateGate(unacked: self.unacked[idx])
+            charged := g.Charge(increment)
+            self.unacked[idx] = g.unacked
+            return charged
+        }
+    }
+    return true
 }
 
 // Page holds up to PageSize bytes of received client DATA.
@@ -237,6 +291,7 @@ linear view struct StreamTable {
     free_head: int
     active: int
     open: int
+    late: LateCredit
 }
 
 HashId(id: u32, mask: int): int {
@@ -266,7 +321,7 @@ StreamTable.New(a: &Alloc, limit: int): OutOfMemory!StreamTable {
     for _ in 0..map_cap {
         try map.Push(a, IdEntry(id: IdEmpty, idx: -1))
     }
-    return StreamTable(slots: slots, free_pages: HeapList[Page].New(a), map: map, map_used: 0, cap_limit: lim, free_head: 0, active: 0, open: 0)
+    return StreamTable(slots: slots, free_pages: HeapList[Page].New(a), map: map, map_used: 0, cap_limit: lim, free_head: 0, active: 0, open: 0, late: LateCredit.New())
 }
 
 impl Free for StreamTable {
@@ -554,6 +609,7 @@ StreamTable.ReleaseSlot(mut self, idx: int, a: &Alloc) {
         return
     }
     old_id := s.id
+    self.late.Record(old_id, &s.send_gate)
     for s.cli_pages.pages.Len() > 0 {
         RecyclePage(a, pool, s.cli_pages.pages.Pop().Must())
     }
