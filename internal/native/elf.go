@@ -312,9 +312,21 @@ func buildELF(mod *ObjModule) ([]byte, error) {
 		}
 	}
 
+	// File-local functions (spawn thunks).
+	for i, fn := range mod.Funcs {
+		if !fn.Local {
+			continue
+		}
+		symMap[fn.Name] = uint32(len(syms))
+		syms = append(syms, elfSym{name: fn.Name, info: (stbLocal << 4) | sttFunc, shndx: uint16(textSecs[i]), size: uint64(len(fn.Code))})
+	}
+
 	firstGlobal := uint32(len(syms))
 	// Global defined functions and globals.
 	for i, fn := range mod.Funcs {
+		if fn.Local {
+			continue
+		}
 		other := stvDefault
 		if fn.Hidden && !fn.Export {
 			other = stvHidden

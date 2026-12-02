@@ -43,6 +43,7 @@ const (
 	coffSymTypeFunc      uint16 = 0x20
 
 	coffComdatNoDup uint8 = 1
+	coffComdatAny   uint8 = 2
 	coffComdatAssoc uint8 = 5
 )
 
@@ -298,17 +299,24 @@ func buildCOFF(mod *ObjModule) ([]byte, error) {
 		c.secs = append(c.secs, sec)
 		textSecNum := int16(len(c.secs))
 		nrel := uint16(min(len(fn.Relocs), 0xFFFF))
+		// A file-local function is a static COMDAT leader with selection
+		// any, as clang emits an internal function in a comdat: the linker
+		// never matches it with another object's symbol of the same name.
+		sel, fnClass := coffComdatNoDup, coffSymClassExternal
+		if fn.Local {
+			sel, fnClass = coffComdatAny, coffSymClassStatic
+		}
 		c.addSym(coffSymEntry{
 			name:   ".text",
 			secNum: textSecNum,
 			class:  coffSymClassStatic,
-			aux:    [][]byte{makeSecAux(uint32(len(fn.Code)), nrel, 0, coffComdatNoDup)},
+			aux:    [][]byte{makeSecAux(uint32(len(fn.Code)), nrel, 0, sel)},
 		})
 		fnSymIdx := c.addSym(coffSymEntry{
 			name:   fn.Name,
 			secNum: textSecNum,
 			typ:    coffSymTypeFunc,
-			class:  coffSymClassExternal,
+			class:  fnClass,
 		})
 		c.symIdx[fn.Name] = fnSymIdx
 

@@ -123,6 +123,7 @@ type FuncSym struct {
 	Align     uint32
 	Hidden    bool
 	Export    bool
+	Local     bool // a file-local symbol (a spawn thunk): STB_LOCAL, COFF static
 	PrologLen uint8
 	HasFrame  bool
 	SiteSym   string // optional FuncTable site symbol name ("" => null site)
@@ -776,6 +777,15 @@ func (a *x64Asm) callReg(r Reg) {
 	}
 	a.u8(0xFF)
 	a.modRM(2, uint8(r))
+}
+
+// jmpReg is jmp r (FF /4).
+func (a *x64Asm) jmpReg(r Reg) {
+	if r >= 8 {
+		a.u8(0x41)
+	}
+	a.u8(0xFF)
+	a.modRM(4, uint8(r))
 }
 
 // Atomics: lock xchg / lock cmpxchg / lock xadd / lock and / atomic load & store.

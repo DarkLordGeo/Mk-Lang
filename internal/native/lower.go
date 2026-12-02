@@ -3,7 +3,8 @@
 // building LLVM IR.
 //
 // What: packEmit.emit, fnEmit, local stack allocation, Win64/SysV parameter
-// homing, terminator emission (Goto, Switch, Call, Return, Panic, Unreachable),
+// homing, terminator emission (Goto, Switch, Call, Return, Panic, Unreachable;
+// a spawned call, a tail call and a join go to spawn.go and tailcall.go),
 // and call argument marshalling + Fallible return unpacking.
 //
 // How: homes every MIR local in [rbp - off], maintains fixed scratch and
@@ -54,6 +55,9 @@ type fnEmit struct {
 	nsite   int
 	win     bool
 	rc      regCache // locals still held in registers
+	// inPtr is, per parameter passed as a pointer in a register, the frame
+	// slot that keeps that incoming pointer for a tail call (0: none).
+	inPtr []int32
 }
 
 func (pe *packEmit) emit() (*ObjModule, error) {
@@ -78,6 +82,7 @@ func (pe *packEmit) emit() (*ObjModule, error) {
 	if pe.deadStub != nil {
 		pe.funcs = append(pe.funcs, pe.deadStub)
 	}
+	pe.funcs = append(pe.funcs, pe.thunkSyms...)
 	return &ObjModule{
 		Funcs:   pe.funcs,
 		Data:    pe.data,
@@ -150,6 +155,7 @@ func (pe *packEmit) emitFunc(fi int, f *Func) (*FuncSym, error) {
 		cur = alignUp32Signed(cur+allocSz, allocAl)
 		fe.locals[i] = localSlot{off: cur, size: sz, align: al, t: t}
 	}
+	cur = fe.reserveIncomingPtrs(cur)
 	fe.localsEnd = alignUp32Signed(cur, 16)
 	fe.curTemp = fe.localsEnd
 	fe.maxTemp = fe.localsEnd
@@ -176,9 +182,28 @@ func (pe *packEmit) emitFunc(fi int, f *Func) (*FuncSym, error) {
 		}
 	}
 
-	// Build the final prologue + body: on Win64 the fixed prologue that
-	// saves RDI and RSI (win64UnwindInfo describes it), elsewhere push rbp;
-	// mov rbp, rsp (ELF .eh_frame describes it); then reserve the frame.
+	full, allRelocs, prologLen := fe.assemble()
+	return &FuncSym{
+		Name:      f.Symbol,
+		Code:      full,
+		Relocs:    allRelocs,
+		Align:     16,
+		Hidden:    true,
+		Export:    pe.isExtern(f),
+		PrologLen: prologLen,
+		HasFrame:  true,
+		SiteSym:   pe.funcRowSiteSym(f),
+		RowKind:   rowMk,
+		RowSym:    "mk.fr." + f.Symbol,
+	}, nil
+}
+
+// assemble prepends the final prologue to the emitted body: on Win64 the
+// fixed prologue that saves RDI and RSI (win64UnwindInfo describes it),
+// elsewhere push rbp; mov rbp, rsp (ELF .eh_frame describes it); then the
+// frame reservation. It returns the code, its relocations and the length of
+// the register-save part of the prologue.
+func (fe *fnEmit) assemble() ([]byte, []Reloc, uint8) {
 	frameSize := alignUp32Signed(fe.maxTemp+fe.maxOut, 16)
 	pro := newX64Asm()
 	if fe.win {
@@ -205,20 +230,7 @@ func (pe *packEmit) emitFunc(fi int, f *Func) (*FuncSym, error) {
 		r.Off += shift
 		allRelocs = append(allRelocs, r)
 	}
-
-	return &FuncSym{
-		Name:      f.Symbol,
-		Code:      full,
-		Relocs:    allRelocs,
-		Align:     16,
-		Hidden:    true,
-		Export:    pe.isExtern(f),
-		PrologLen: prologLen,
-		HasFrame:  true,
-		SiteSym:   pe.funcRowSiteSym(f),
-		RowKind:   rowMk,
-		RowSym:    "mk.fr." + f.Symbol,
-	}, nil
+	return full, allRelocs, prologLen
 }
 
 func (fe *fnEmit) allocTemp(size uint64, align uint32) int32 {
@@ -259,6 +271,9 @@ func (fe *fnEmit) homeParams() {
 		}
 		ptrTmp[i] = fe.allocTemp(8, 8)
 		a.movStore(8, RBP, -ptrTmp[i], loc.gpRegs[0])
+		if fe.inPtr != nil && fe.inPtr[i] != 0 {
+			a.movStore(8, RBP, -fe.inPtr[i], loc.gpRegs[0])
+		}
 	}
 	fe.homeDirectParams(callerStackBase)
 	for i := 0; i < int(fe.b.ParamCount); i++ {
@@ -333,6 +348,9 @@ func (fe *fnEmit) emitStmt(st *mir.Statement) error {
 		return nil
 	case mir.StAssign:
 		return fe.emitAssign(st.Place, &st.Rvalue)
+	case mir.StJoin:
+		fe.emitJoin(st)
+		return nil
 	default:
 		source.ICEf(fe.spanOf(st.Span), "native: unexpected statement kind %d", st.Kind)
 		return nil
@@ -368,7 +386,14 @@ func (fe *fnEmit) emitTerm(t *mir.Terminator) error {
 		fe.emitPanicCall(types.PanicUnreachable, RegNone, 0, false, false)
 		return nil
 	case mir.TermCall:
+		if t.Spawn != mir.NoLocal {
+			fe.emitSpawn(t)
+			return nil
+		}
 		return fe.emitCallTerm(t)
+	case mir.TermTailCall:
+		fe.emitTailCall(t)
+		return nil
 	default:
 		source.ICEf(fe.spanOf(t.Span), "native: unexpected terminator kind %d", t.Kind)
 		return nil
@@ -518,74 +543,7 @@ func (fe *fnEmit) invokeCall(ns *nativeSig, sym string, indirect bool, fnSlotBas
 		}
 	}
 
-	// Copy stack/byval arguments into [rsp + stkOff] first.
-	for i, loc := range ns.pLocs {
-		switch loc.slot.Kind {
-		case abi.Ignore:
-		case abi.Indirect:
-			if loc.byval {
-				a.lea(RDI, RSP, loc.bvOff)
-				a.lea(RSI, RBP, -argTmp[i])
-				fe.copyBytes(RDI, 0, RSI, 0, loc.slot.Size)
-			} else if !loc.partInReg[0] {
-				a.lea(RAX, RBP, -argTmp[i])
-				a.movStore(8, RSP, loc.stkOff[0], RAX)
-			}
-		case abi.Direct:
-			for pi := range loc.slot.Parts {
-				if !loc.partInReg[pi] {
-					a.movLoad(8, RAX, RBP, -argTmp[i]+int32(pi*8))
-					a.movStore(8, RSP, loc.stkOff[pi], RAX)
-				}
-			}
-		}
-	}
-
-	// Load register arguments last before the call.
-	var sseUsed uint64
-	if ns.sret {
-		a.lea(ns.sretReg, RBP, -sretTargetOff)
-	}
-	for i, loc := range ns.pLocs {
-		if loc.slot.Kind == abi.Ignore {
-			continue
-		}
-		if loc.slot.Kind == abi.Indirect {
-			if loc.partInReg[0] {
-				a.lea(loc.gpRegs[0], RBP, -argTmp[i])
-			}
-			continue
-		}
-		for pi, part := range loc.slot.Parts {
-			if !loc.partInReg[pi] {
-				continue
-			}
-			pOff := int32(pi * 8)
-			if loc.isXMM[pi] {
-				sseUsed++
-				a.movXMMLoad(part.Bytes == 8, loc.xmmReg[pi], RBP, -argTmp[i]+pOff)
-				if fe.win && ns.s.Variadic {
-					// Win64 variadic floats travel in both XMM and GP shadow reg.
-					a.movLoad(8, winGPRegs[int(loc.xmmReg[pi])], RBP, -argTmp[i]+pOff)
-				}
-			} else {
-				w := int(part.Bytes)
-				if w != 1 && w != 2 && w != 4 {
-					w = 8
-				}
-				switch loc.slot.Ext {
-				case abi.SignExt:
-					a.movsxLoad(w, loc.gpRegs[pi], RBP, -argTmp[i]+pOff)
-				default:
-					a.movLoad(w, loc.gpRegs[pi], RBP, -argTmp[i]+pOff)
-				}
-			}
-		}
-	}
-	if !fe.win && ns.s.Variadic {
-		a.movImm64(RAX, min(sseUsed, 8))
-	}
-
+	fe.passStaged(ns, argTmp, sretTargetOff)
 	if indirect {
 		a.movLoad(8, R11, fnSlotBase, fnSlotDisp[0])
 		a.callReg(R11)
