@@ -4,17 +4,18 @@
 // that returned a _Bool read raw would make a bool other than 0 or 1, which
 // a bool load assumes never happens.
 //
-// What: getterKind, getterOf (the getter's type for a member), bitsSpelling
-// and recordHoldsBool.
+// What: getterKind, getterOf (the getter's type for a member), bitsSpelling,
+// recordHoldsBool and isCBool.
 //
 // How: decided from the member's C type. A function pointer reads as its
 // address, a uint (raw.FnFromAddr, which needs unsafe, makes it a fn again),
-// also inside arrays; a _Bool reads its byte compared with 0; a _Bool in an
-// array reads as a u8; a struct that holds a _Bool, or an array of them,
-// gets no getter (its setter stays). A struct holding a function pointer is
-// returned whole: reading that field is E1101 in the checker. A union is
-// opaque, so it holds no bool; a struct is assumed to have its fields, the
-// safe side when it too was emitted opaque.
+// also inside arrays; a _Bool, or an enum whose fixed type is _Bool, reads
+// its byte compared with 0; one in an array reads as a u8; a struct that
+// holds one, or an array of them, gets no getter (its setter stays). A
+// struct holding a function pointer is returned whole: reading that field
+// is E1101 in the checker. A union is opaque, so it holds no bool; a struct
+// is assumed to have its fields, the safe side when it too was emitted
+// opaque.
 
 package cimport
 
@@ -41,10 +42,8 @@ func (e *emitter) getterOf(f *field, typ string, imp int) (string, getterKind) {
 		}
 		return typ, getPlain
 	}
-	if r := e.resolve(f.t); r != nil && r.kind == tBuiltin {
-		if m, _, _ := e.builtin(r.name); m == "bool" {
-			return "bool", getBool
-		}
+	if e.isCBool(f.t, 0) {
+		return "bool", getBool
 	}
 	s, changed, boolRecord := e.bitsSpelling(f.t, imp, 0)
 	switch {
@@ -68,16 +67,15 @@ func (e *emitter) bitsSpelling(t *ctype, imp, depth int) (s string, changed, boo
 	if r == nil || depth > 64 {
 		return mk(), false, false
 	}
+	if e.isCBool(r, depth) {
+		return "u8", true, false
+	}
 	switch r.kind {
 	case tPointer:
 		if el := e.resolve(r.elem); el != nil && el.kind == tFunc {
 			if _, why := e.fnType(el, imp); why == "" {
 				return "uint", true, false
 			}
-		}
-	case tBuiltin:
-		if m, _, _ := e.builtin(r.name); m == "bool" {
-			return "u8", true, false
 		}
 	case tArray:
 		if r.n >= 0 {
@@ -126,14 +124,33 @@ func (e *emitter) typeHoldsBool(t *ctype, depth int) bool {
 	if r == nil || depth > 64 {
 		return false
 	}
+	if e.isCBool(r, depth) {
+		return true
+	}
 	switch r.kind {
-	case tBuiltin:
-		m, _, _ := e.builtin(r.name)
-		return m == "bool"
 	case tArray:
 		return e.typeHoldsBool(r.elem, depth+1)
 	case tRecord:
 		return e.recordHoldsBool(e.tagDecl(r), depth+1)
+	}
+	return false
+}
+
+// isCBool reports whether C type t binds as a Mk bool: _Bool, or an enum
+// whose fixed type is one, through typedefs.
+func (e *emitter) isCBool(t *ctype, depth int) bool {
+	r := e.resolve(t)
+	if r == nil || depth > 64 {
+		return false
+	}
+	switch r.kind {
+	case tBuiltin:
+		m, _, _ := e.builtin(r.name)
+		return m == "bool"
+	case tEnum:
+		if d := e.tagDecl(r); d != nil && d.fixed != nil {
+			return e.isCBool(d.fixed, depth+1)
+		}
 	}
 	return false
 }
