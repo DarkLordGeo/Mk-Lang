@@ -6,8 +6,8 @@
 // What: a test that maps a scalar of one to four bytes at every offset of
 // texts one byte either side of 1, 2, 3 and 4 blocks of each width long, in
 // each mode; and one that maps 32 ASCII bytes, U+00C9 and 60 more, whose
-// last block at each width is ASCII while one before it is not, and checks
-// every output byte in each mode.
+// last block at 16 and 32 lanes is ASCII while one before it is not, and
+// checks every output byte in each mode.
 // How: each mapping lands on arena bytes TcFzStale filled with 0xFF, which
 // no mapping writes, and TcFzSame (tests_fuzz_textcase.mk) requires
 // well-formed UTF-8 equal to the scalars mapped one at a time. Helper names

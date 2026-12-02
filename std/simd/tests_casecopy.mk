@@ -6,8 +6,8 @@
 // against AsciiCasePrefixScalar, with a scalar of one to four bytes at every
 // offset of every length 0 to 194 (three 64-lane blocks and two bytes past),
 // mapping both ways, into destinations holding 0xFF; and one on 32 ASCII
-// bytes, U+00E9 and 60 more, whose last block at each width is ASCII while
-// one before it is not.
+// bytes, U+00E9 and 60 more, whose last block at 16 and 32 lanes is ASCII
+// while one before it is not.
 // How: the wide forms are called directly, as tests_scan.mk's are, so each
 // width runs on any machine. 0xFF is no byte a mapping writes, so a byte a
 // form leaves unwritten differs from the scalar form's. The count must also
