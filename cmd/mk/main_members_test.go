@@ -209,6 +209,39 @@ func TestWorkspace_BlockedLibraryOutput(t *testing.T) {
 	}
 }
 
+func TestWorkspace_BuildContinuesWithoutPlacement(t *testing.T) {
+	for _, tc := range []struct {
+		name, source string
+		status       int
+	}{
+		{"compile error", "import missing.first\n", 1},
+		{"zero bins", "export Value(): int {\n    return 1\n}\n", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ws := writeFiles(t, map[string]string{
+				"pkg.mk":        "const Package = pkg.Package(\n    name: \"workspace\",\n    members: [\"first\", \"next\"],\n)\n",
+				"first/pkg.mk":  "const Package = pkg.Package(\n    name: \"first\",\n)\n",
+				"first/code.mk": tc.source,
+				"next/pkg.mk":   "const Package = pkg.Package(\n    name: \"next\",\n    bins: [pkg.Bin(name: \"next\", root: \".\")],\n)\n",
+				"next/main.mk":  "export Main(sys: &System): int {\n    return 0\n}\n",
+			})
+			for _, jobs := range []string{"1", "8"} {
+				t.Run("j"+jobs, func(t *testing.T) {
+					t.Chdir(t.TempDir())
+					st, out, errOut := mk("build", "--target=x86_64-windows", "-j", jobs, "--no-cache", ws+"/...")
+					if st != tc.status || out != "" || (st == 0 && errOut != "") ||
+						(st == 1 && !strings.Contains(errOut, "missing.first")) {
+						t.Fatalf("build: %d, stdout %q, stderr %q", st, out, errOut)
+					}
+					if fi, err := os.Stat("next.exe"); err != nil || !fi.Mode().IsRegular() {
+						t.Fatalf("second member's executable was not placed: %v", err)
+					}
+				})
+			}
+		})
+	}
+}
+
 func TestWorkspace_OrderedOutput(t *testing.T) {
 	broken := brokenMemberFixture(t) + "/..."
 	testable := memberFixture(t, map[string]string{
