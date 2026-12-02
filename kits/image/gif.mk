@@ -290,12 +290,21 @@ GifRows.Flush(mut self) {
     }
 }
 
-// Finish draws the pixels the data left out as index 0.
+// Finish draws the pixels the data left out as index 0. It zeroes the row
+// once: Flush leaves it as it was.
 GifRows.Finish(mut self) {
+    if self.Full() {
+        return
+    }
+    x0 := self.x
+    for i in x0..self.r.iw {
+        self.row[i] = 0
+    }
+    self.Flush()
+    for i in 0..x0 {
+        self.row[i] = 0
+    }
     for !self.Full() {
-        for i in self.x..self.r.iw {
-            self.row[i] = 0
-        }
         self.Flush()
     }
 }
