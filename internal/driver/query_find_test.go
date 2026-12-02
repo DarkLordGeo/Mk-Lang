@@ -11,8 +11,10 @@ package driver
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"debug/elf"
 	"debug/pe"
+	"encoding/hex"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -190,26 +192,34 @@ func TestImplKey_LongArgumentsPGO(t *testing.T) {
 
 struct Box[T] {
     value: T
+    ok: bool
 }
 
 impl[T] Visit[FIRST] for Box[T] {
     Score(&self): int {
-        return 42
+        if self.ok {
+            return 42
+        }
+        return 0
     }
 }
 
 export Main(sys: &System): int {
-    b := Box[int](value: 7)
+    b := Box[int](value: 7, ok: true)
     return b.Score() - 42
 }
 `
 	const moreImpls = `struct OtherBox[T] {
     value: T
+    ok: bool
 }
 
 impl[T] Visit[SECOND] for OtherBox[T] {
     Score(&self): int {
-        return 17
+        if self.ok {
+            return 17
+        }
+        return 0
     }
 }
 
@@ -224,17 +234,21 @@ impl Visit[0xc] for ShortBox {
 `
 	const shortSymbol = "mk.main#impl(main.Visit[0xc] for main.ShortBox):Score"
 	padding := "0x" + strings.Repeat("0", 65536)
+	firstSum := sha256.Sum256([]byte("main#impl(main.Visit[" + padding + "a] for main.Box)"))
+	secondSum := sha256.Sum256([]byte("main#impl(main.Visit[" + padding + "b] for main.OtherBox)"))
+	firstDigest := hex.EncodeToString(firstSum[:])
+	secondDigest := hex.EncodeToString(secondSum[:])
 	first := strings.Replace(src, "FIRST", padding+"a", 1)
 	both := strings.Replace(first, "export Main", strings.Replace(moreImpls, "SECOND", padding+"b", 1)+"export Main", 1)
-	both = strings.Replace(both, "    return b.Score() - 42", `    c := OtherBox[int](value: 8)
+	both = strings.Replace(both, "    return b.Score() - 42", `    c := OtherBox[int](value: 8, ok: true)
     return b.Score() + 2 * c.Score() + 4 * ShortBox().Score() - 88`, 1)
 	for _, tc := range []struct {
 		name, source string
-		long         int
+		digests      []string
 		short        bool
 	}{
-		{"long_literal", first, 1, false},
-		{"shared_prefix", both, 2, true},
+		{"long_literal", first, []string{firstDigest}, false},
+		{"shared_prefix", both, []string{firstDigest, secondDigest}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			target := HostTarget()
@@ -281,8 +295,17 @@ impl Visit[0xc] for ShortBox {
 				}
 				symbols = append(symbols, key)
 			}
-			if long != tc.long || short != tc.short {
-				t.Fatalf("profile has %d long impl symbols and exact short symbol %t, want %d and %t", long, short, tc.long, tc.short)
+			if long != len(tc.digests) || short != tc.short {
+				t.Fatalf("profile has %d long impl symbols and exact short symbol %t, want %d and %t", long, short, len(tc.digests), tc.short)
+			}
+			for _, digest := range tc.digests {
+				found := false
+				for _, symbol := range symbols {
+					found = found || strings.Contains(symbol, digest)
+				}
+				if !found {
+					t.Errorf("no impl symbol contains the full-key digest %s", digest)
+				}
 			}
 			out := filepath.Join(t.TempDir(), "use"+exeSuffix(target))
 			r, use := pgoBuildExe(t, target, root, PGOUse, merged, out, false)
