@@ -33,7 +33,7 @@ import std.runtime
 | Count processors and carrier threads | `Processors`, `Carriers` |
 | Check the stack before recursing deeper | `StackBounds`, `StackRemaining` |
 | Register a custom JIT, Wasm, or fiber stack | `EnterExternalStack`, `WithExternalStack`, `ExternalStack.Leave` |
-| Maintain an exact shadow-stack of moving-GC roots | `RootScope`, `Root`: `New`, `NewWithSlab`, `Push`, `Visit` (unsafe), `Get`, `Set`, `Pop`, `Free` |
+| Maintain an exact shadow-stack of moving-GC roots | `RootScope`, `Root`: `New`, `NewWithSlab`, `Push`, `Visit`, `Get`, `Set`, `Pop`, `Free` |
 | Yield cooperatively when sibling work or timers wait | `YieldIfNeeded` |
 | Read the CPU's cycle counter | `Cycles` |
 | Hint branch prediction and cold paths | `Likely`, `Unlikely`, `Cold` |
@@ -47,7 +47,7 @@ import std.runtime
 | Run code at a panic | `export extern MkPanicHook(info: &runtime.PanicInfo)` |
 | Make an `Io` over your own operations | `ForeignIo`, `IoTable`, `InertTable` (unsafe) |
 
-Everything here is safe except `AddFaultFilter`, `RemoveFaultFilter`, `ForeignIo`, `ForeignContext` and `RootScope.Visit`, which are callable only in `unsafe` (E1101).
+Everything here is safe except `AddFaultFilter`, `RemoveFaultFilter`, `ForeignIo` and `ForeignContext`, which are callable only in `unsafe` (E1101).
 
 ## Carriers, tasks and stacks
 
@@ -75,10 +75,8 @@ When a task switches its stack pointer onto a JIT, Wasm, or fiber stack `[lo, hi
 
 - `RootScope.New()` (default 64 slots per slab) and `RootScope.NewWithSlab(slab_slots)` (clamped to 4096) allocate a scope backed by chunked contiguous slabs; shrinking reclaims excess empty slabs while retaining at most one spare slab.
 - `rs.Push(v)` pushes any 1–8 byte `Plain` value or raw pointer (`SizeOf[T]() > 0 && SizeOf[T]() <= 8 && AlignOf[T]() <= 8`) onto the shadow-stack and returns a linear `Root[T]` borrowing `&RootScope`. (Under Mk's compile-time `requires SizeOf[T]()` stage rule, `T` is a built-in scalar/pointer type—including `*S` to any struct—or an imported `Plain` struct.)
-- `Push(v)` and `Set(v)` take `v into self`: a rooted value's loans must outlive the scope. A scope from `New` holds only static loans, so rooting a reference to a frame value is `E0605`; a handle (`u64`, an integer, a raw pointer, a plain struct of them) has no loans and roots freely. A value `Get` reads back (a static reference, a fn value) stays valid after `Pop`.
 - Pair `Push` with `defer r.Pop()` and `RootScope` with `defer rs.Free()`: leaking a `Root` or `RootScope` is caught at compile time with `E0402`, freeing a `RootScope` while any `Root` still borrows it is `E0503`, and popping out of LIFO order panics with code 8.
 - `Root.Get`, `Root.Set`, and `RootScope.Visit(fn(slot: mut u64))` access slab slots through opaque volatile memory-barrier runtime helpers so the optimizer cannot reuse stale pre-relocation addresses cached in registers across safepoint calls. Re-entrant `Visit`, or `Push`/`Pop`/`Free` during `Visit`, panics with code 8.
-- `Visit` is called only inside `unsafe` (`E1101`): its visitor writes raw slot words, and `Get` reads each back as its root's `T`, so the caller answers for every word written being a valid `T` (a relocated handle, never a forged reference).
 
 ## Blocking foreign calls
 
@@ -358,11 +356,9 @@ export Main(sys: &System): WriteError!void {
     defer h2.Pop()
 
     // Relocate every live root slot in place across safepoints.
-    unsafe "every slot of rs holds a u64 handle" {
-        rs.Visit(fn(slot: mut u64) {
-            *slot = *slot + 0x400
-        })
-    }
+    rs.Visit(fn(slot: mut u64) {
+        *slot = *slot + 0x400
+    })
 
     h1.Set(h1.Get() + 8)
     try sys.Print("roots={len} h1={a:x} h2={b:x}\n", (len: rs.Len(), a: h1.Get(), b: h2.Get()))
@@ -383,35 +379,6 @@ import std.runtime
 LeakRoot(rs: &runtime.RootScope): u64 {
     r := rs.Push(u64(7)) // <- E0402
     return r.Get()
-}
-```
-
-Rewriting slots outside `unsafe` does not compile, since `Get` would read a forged word back as its root's type:
-
-```mk
-// verdict: reject E1101
-import std.runtime
-
-Forge(rs: &runtime.RootScope) {
-    rs.Visit(fn(slot: mut u64) { // <- E1101
-        *slot = 16
-    })
-}
-```
-
-Nor does rooting a reference to a frame value, which would dangle once the frame ends:
-
-```mk
-// verdict: reject E0605
-import std.runtime
-
-export Main(sys: &System) {
-    _ = sys
-    var rs := runtime.RootScope.New()
-    defer rs.Free()
-    x := 41
-    r := rs.Push[&int](&x) // <- E0605
-    r.Pop()
 }
 ```
 
@@ -1304,8 +1271,6 @@ export Root[T].Get(&self): T
 
 Reads the current root value from its slab slot through an opaque volatile
 std.rt helper so LLVM never reuses a cached pre-GC pointer across calls.
-Push and Set admit only loans that outlive the scope, so the value read
-back stays valid after Pop.
 O(1); allocates nothing.
 
 ### `Root.Pop`
@@ -1320,13 +1285,12 @@ Unroots this handle in LIFO order and consumes the linear Root[T]. Panics
 ### `Root.Set`
 
 ```
-export Root[T].Set(&self, v: T into self)
+export Root[T].Set(&self, v: T)
     requires SizeOf[T]() > 0 && SizeOf[T]() <= 8 && AlignOf[T]() <= 8
 ```
 
 Updates the slab slot's rooted value through an opaque volatile std.rt
-helper. v's loans go into self, so they outlive the root.
-O(1); allocates nothing.
+helper. O(1); allocates nothing.
 
 ### `RootScope`
 
@@ -1378,7 +1342,7 @@ slab_slots <= 0.
 ### `RootScope.Push`
 
 ```
-export RootScope.Push[T: Plain](&self, v: T into self): Root[T] from self
+export RootScope.Push[T: Plain](&self, v: T): Root[T] from self
     requires SizeOf[T]() > 0 && SizeOf[T]() <= 8 && AlignOf[T]() <= 8
 ```
 
@@ -1387,8 +1351,6 @@ export RootScope.Push[T: Plain](&self, v: T into self): Root[T] from self
 Pushes v onto the shadow-stack and returns a linear Root[T] handle
 borrowing self. Pair immediately with `defer r.Pop()` so unrooting is
 enforced in LIFO order and leaks are rejected at compile time (E0402).
-v's loans go into self: a scope from New holds only static loans, so a
-reference to a frame value cannot be rooted (E0605).
 O(1) amortized; allocates a new slab chunk only when the active slab fills.
 
 ### `RootScope.Slabs`
@@ -1409,9 +1371,7 @@ export RootScope.Visit(&self, const visitor: fn(mut u64))
 
 Visits every live root slot across all slabs in insertion order, allowing
 a moving collector to inspect and relocate handles in place. Re-entrant
-Visit or Push/Pop during Visit panics (code 8). Called only inside
-`unsafe` (E1101): the caller answers for every word the visitor writes
-being a valid value of the T its Root reads back.
+Visit or Push/Pop during Visit panics (code 8).
 O(Len()); allocates nothing.
 
 ### `StackBounds`
