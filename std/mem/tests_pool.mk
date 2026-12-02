@@ -90,6 +90,62 @@ test "GetPair gives two values mut, and none for equal, stale or out-of-range ha
     _ = far
 }
 
+test "Pool.GetManyMut3 lends live handles in order and rejects repeats" (sys: &System) {
+    var p := Pool[int].New(sys.arena)
+    var hs := List[Handle[int]].New(sys.arena)
+    for i in 0..5 {
+        try hs.Push(try p.Add(i))
+    }
+    for i in 0..5 {
+        for j in 0..5 {
+            for k in 0..5 {
+                if i == j || j == k || i == k {
+                    Assert(p.GetManyMut3(hs[i], hs[j], hs[k]).IsNone())
+                    continue
+                }
+                // These are three distinct live handles.
+                r := p.GetManyMut3(hs[i], hs[j], hs[k]).Must()
+                *r.a += 10
+                *r.b += 20
+                *r.c += 30
+                for n in 0..5 {
+                    delta := if n == i { 10 } else if n == j { 20 } else if n == k { 30 } else { 0 }
+                    value := p.GetMut(hs[n]).Must()
+                    Assert(*value == n + delta)
+                    *value = n
+                }
+            }
+        }
+    }
+}
+
+test "Pool.GetManyMut3 refuses stale, vacant, foreign and out-of-range handles" (sys: &System) {
+    var p := Pool[int].New(sys.arena)
+    a := try p.Add(1)
+    b := try p.Add(2)
+    stale := try p.Add(3)
+    var other := Pool[int].New(sys.arena)
+    _ = try other.Add(4)
+    _ = try other.Add(5)
+    foreign := try other.Add(6)
+    Assert(p.Free(stale))
+    vacant := Handle[int](idx: stale.idx, ver: stale.ver +% 1)
+    past_end := Handle[int](idx: 3, ver: a.ver)
+    far := Handle[int](idx: 0xFFFFFFFF, ver: a.ver)
+    Assert(PoolMatch(&p, vacant))
+    for bad in [stale, vacant, foreign, past_end, far] {
+        Assert(p.GetManyMut3(bad, a, b).IsNone())
+        Assert(p.GetManyMut3(a, bad, b).IsNone())
+        Assert(p.GetManyMut3(a, b, bad).IsNone())
+    }
+    reused := try p.Add(7)
+    Assert(reused.Eq(&vacant))
+    Assert(p.GetManyMut3(stale, a, b).IsNone())
+    Assert(p.GetManyMut3(a, stale, b).IsNone())
+    Assert(p.GetManyMut3(a, b, stale).IsNone())
+    Assert(p.GetManyMut3(a, b, reused).IsSome())
+}
+
 test "another pool's handle at the same slot is refused" (sys: &System) {
     var p := Pool[int].New(sys.arena)
     var q := Pool[int].New(sys.arena)

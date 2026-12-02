@@ -117,6 +117,75 @@ test "GetPair on a List gives both elements mut" (sys: &System) {
     Assert(xs[9] == 109 && xs[0] == 200)
 }
 
+test "GetManyMut3 lends the requested array elements in order" {
+    for i in 0..5 {
+        for j in 0..5 {
+            for k in 0..5 {
+                var xs := [0, 1, 2, 3, 4]
+                if i == j || j == k || i == k {
+                    Assert(xs.GetManyMut3(i, j, k).IsNone())
+                    continue
+                }
+                // The three indices are distinct and within the array.
+                p := xs.GetManyMut3(i, j, k).Must()
+                *p.a += 10
+                *p.b += 20
+                *p.c += 30
+                for n in 0..5 {
+                    delta := if n == i { 10 } else if n == j { 20 } else if n == k { 30 } else { 0 }
+                    Assert(xs[n] == n + delta)
+                }
+            }
+        }
+    }
+}
+
+test "GetManyMut3 rejects any out-of-range index without panicking" {
+    var xs := [0, 1, 2, 3, 4]
+    for bad in [-1, 5, -0x7FFFFFFFFFFFFFFF - 1, 0x7FFFFFFFFFFFFFFF] {
+        Assert(xs.GetManyMut3(bad, 0, 1).IsNone())
+        Assert(xs.GetManyMut3(0, bad, 1).IsNone())
+        Assert(xs.GetManyMut3(0, 1, bad).IsNone())
+    }
+    var empty: [0]int = []
+    var short := [0, 1]
+    Assert(empty.GetManyMut3(0, 1, 2).IsNone())
+    Assert(short.GetManyMut3(0, 1, 2).IsNone())
+}
+
+TvTripleSlice(): int {
+    var xs := [1, 2, 3, 4]
+    s := mut xs[1..]
+    // All three indices are in the subslice.
+    (a, b, c) := s.GetManyMut3(2, 0, 1).Must()
+    *a = 7
+    *b = 8
+    *c = 9
+    return xs[0] * 1000 + xs[1] * 100 + xs[2] * 10 + xs[3]
+}
+
+const TvTripleAtCompileTime = TvTripleSlice()
+
+test "GetManyMut3 borrows a mutable subslice at compile time and at run time" {
+    Assert(TvTripleAtCompileTime == 1897)
+    Assert(TvTripleSlice() == TvTripleAtCompileTime)
+}
+
+test "GetManyMut3 on a List lends its nested elements" (sys: &System) {
+    var xs := List[[2]int].New(sys.arena)
+    try xs.Push([1, 2])
+    try xs.Push([3, 4])
+    try xs.Push([5, 6])
+    // The list holds exactly these three elements.
+    p := xs.GetManyMut3(1, 2, 0).Must()
+    (*p.a)[0] = 7
+    (*p.b)[1] = 8
+    (*p.c)[0] = 9
+    Assert(xs[0][0] == 9 && xs[0][1] == 2)
+    Assert(xs[1][0] == 7 && xs[1][1] == 4)
+    Assert(xs[2][0] == 5 && xs[2][1] == 8)
+}
+
 test "Chunks covers every element once, the last piece shorter" (sys: &System) {
     var xs := List[int].New(sys.arena)
     for len in 0..20 {
