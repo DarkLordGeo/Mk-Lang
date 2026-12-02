@@ -12,11 +12,17 @@
 // its native twin), checks its packs against the OnPack events of a real
 // --backend=native build, which must mix the backends, and requires
 // codegen.ValueFnSet to equal native.ValueFnSet and
-// codegen.InternalABISet to equal native.InternalABISet, by symbol.
+// codegen.InternalABISet to equal native.InternalABISet, by symbol. For
+// named functions it also requires an instance with a body in the value
+// set and on the C ABI: marked address taken where only section consts
+// use it as a value (sectionconstabi), unmarked where only an IoTable entry
+// no body reads uses it as a value (ioentryabi); both programs also call
+// these functions directly.
 
 package driver
 
 import (
+	"fmt"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -34,18 +40,23 @@ import (
 func TestBackendsAgreeOnFunctionABI(t *testing.T) {
 	t.Parallel()
 	tools := needTools(t)
-	// fnvalueabi and sectionconstabi pass functions as values between
-	// packs of both backends; children and httploop reach much of std.
-	// unmarked are functions mono leaves unmarked that a program uses as
-	// values, so only the value set keeps them on the C ABI.
+	// fnvalueabi, sectionconstabi and ioentryabi pass functions as values
+	// between packs of both backends; children and httploop reach much of
+	// std. marked are functions that only section consts use as values,
+	// which mono marks address taken (a RootValue); unmarked are functions
+	// that only an IoTable entry no body reads uses as a value, which mono
+	// leaves unmarked once a direct call brings them in, so only the value
+	// set keeps them on the C ABI. Each must have an instance with a body in
+	// the value set and outside the internal set.
 	cases := []struct {
-		prog     string
-		unmarked []string
+		prog             string
+		marked, unmarked []string
 	}{
-		{"fnvalueabi", nil},
-		{"sectionconstabi", []string{"lib.F", "lib.Rec"}},
-		{"children.mk", nil},
-		{"httploop", nil},
+		{"fnvalueabi", nil, nil},
+		{"sectionconstabi", []string{"lib.F", "lib.Rec"}, nil},
+		{"ioentryabi", nil, []string{"lib.Kill"}},
+		{"children.mk", nil, nil},
+		{"httploop", nil, nil},
 	}
 	for _, c := range cases {
 		for _, target := range []types.Target{types.X86_64Windows, types.X86_64Linux} {
@@ -62,19 +73,33 @@ func TestBackendsAgreeOnFunctionABI(t *testing.T) {
 				if len(cv) == 0 || len(ci) == 0 {
 					t.Fatalf("%d functions used as values, %d under the internal ABI: both sets must be non-empty", len(cv), len(ci))
 				}
-				for _, key := range c.unmarked {
-					found := false
-					for fi := range cv {
-						f := &u.Funcs[fi]
-						if f.Body != nil && !f.AddrTaken && (f.Key == key || strings.HasPrefix(f.Key, key+"@")) {
-							found = true
-						}
-					}
-					if !found {
-						t.Errorf("%s: no instance used as a value with a body that mono leaves unmarked", key)
-					}
-				}
+				valueInstance(t, u, cv, ci, c.marked, true)
+				valueInstance(t, u, cv, ci, c.unmarked, false)
 			})
+		}
+	}
+}
+
+// valueInstance fails t unless each of keys has an instance in u with a
+// body that is in the value set cv, outside the internal set ci, and
+// marked address taken by mono exactly when marked is true.
+func valueInstance(t *testing.T, u *codegen.Unit, cv, ci map[int]bool, keys []string, marked bool) {
+	t.Helper()
+	for _, key := range keys {
+		var seen []string
+		found := false
+		for fi := range cv {
+			f := &u.Funcs[fi]
+			if f.Body == nil || f.Key != key && !strings.HasPrefix(f.Key, key+"@") {
+				continue
+			}
+			seen = append(seen, fmt.Sprintf("%s (address taken %v, internal ABI %v)", f.Key, f.AddrTaken, ci[fi]))
+			if f.AddrTaken == marked && !ci[fi] {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("%s: no instance used as a value with a body, address taken %v and the C ABI; value instances: %v", key, marked, seen)
 		}
 	}
 }

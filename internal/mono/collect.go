@@ -108,6 +108,10 @@ func (c *collector) run(roots []Root) (*Instances, []*diag.Diagnostic) {
 func (c *collector) addRoots(roots []Root) []int {
 	var level []int
 	for _, r := range roots {
+		if r.Kind == RootValue {
+			level = c.addValueRoots(level, r.Item)
+			continue
+		}
 		if c.lazyRoot(r) {
 			c.tg.lazy = append(c.tg.lazy, r)
 			continue

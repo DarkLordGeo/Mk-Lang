@@ -10707,7 +10707,7 @@ These are for kernels, boot code and firmware, which lay out memory for a linker
 
 | Form | Meaning |
 |---|---|
-| `section "name"` | After a `const` or `var` initializer, or after a function's signature: places the item in that linker section, and keeps it linked whether it is used or not |
+| `section "name"` | After a `const` or `var` initializer, or after a function's signature: places the item in that linker section, and keeps it linked whether it is used or not. A `const` or `var` keeps the functions its value names linked too, even when no body calls them |
 | `extern var X: T` | A symbol that a linker script or a `.s` file defines, of a plain type `T` |
 | `export extern var X: T` | A symbol this program defines, zeroed, under its own name |
 | `&X` in `unsafe` | The address of an `extern var` as a raw pointer `*T`: the one place where `&` gives a raw pointer |

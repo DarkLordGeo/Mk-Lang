@@ -1,0 +1,6 @@
+# A run test of a function only an IoTable entry no body reads uses as a
+# value, called directly from a pack the LLVM backend emits: every pack
+# must give it the C ABI. Both profiles, both targets: the same line
+# everywhere.
+case ok
+stdout ioentryabi.out
