@@ -10954,24 +10954,6 @@ After(io: Io, n: int): int
 
 ```mk
 // verdict: reject E0101
-struct Clock {
-    io: Io
-    ticks: int
-}
-
-Now(c: &Clock): int {
-    return c.ticks
-}
-
-After(c: &Clock, n: int): int
-    requires Now(c) > 0 // <- E0101: c holds an Io
-{
-    return n
-}
-```
-
-```mk
-// verdict: reject E0101
 interface Shape {
     Area(&self): int
         ensures result >= 0 // <- E0101
