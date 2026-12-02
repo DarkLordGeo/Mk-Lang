@@ -27,7 +27,9 @@ import (
 	"unicode/utf8"
 )
 
-// jsonWtf8Driver reads records "<length>\n<bytes>" and prints, per record,
+// jsonWtf8Driver reads records as lines of lower-case hex, each record
+// ended by a line "." (stdin read by lines, which the native backend
+// builds), and prints, per record,
 // "S <strict>\tW <wtf8>": each outcome is "syntax <offset>", "depth
 // <offset>" or "other"; a strict success is "ok <Format>", a WTF-8 success
 // "ok <Format>\t<strings>\t<rt>", where <strings> is " s:<hex>" per string
@@ -37,22 +39,24 @@ import (
 // A record that is not UTF-8 prints "utf8".
 const jsonWtf8Driver = `import std.json
 
-export Main(sys: &System): json.Error|Utf8Error|ReadError|WriteError|ParseError!void {
+export Main(sys: &System): json.Error|ReadError|WriteError!void {
     var inp := sys.Stdin()
-    buf := try sys.arena.Slice[u8](1 << 26)
-    n := try inp.ReadAll(buf)
-    data := buf[0..n]
     var out := sys.Stdout()
-    var i := 0
-    for i < n {
-        var j := i
-        for data[j] != 0x0A {
-            j += 1
+    var cur := List[u8].New(sys.arena)
+    for {
+        l := try inp.Line(sys.arena)
+        h := l else {
+            break
         }
-        head := try str.From(data[i..j])
-        len := Cast[int](try head.ParseInt())
-        rec := data[j + 1..j + 1 + len]
-        i = j + 1 + len
+        hb := h.AsBytes()
+        if hb.Len() > 0 && hb[0] != 0x2E {
+            for k in 0..hb.Len() / 2 {
+                try cur.Push((Nibble(hb[2 * k]) << 4) | Nibble(hb[2 * k + 1]))
+            }
+            continue
+        }
+        rec := cur.Done()[..]
+        cur = List[u8].New(sys.arena)
         match str.From(rec) {
             ok(text) {
                 try out.Str("S ")
@@ -165,6 +169,10 @@ Hex(out: mut Writer, b: []u8): WriteError!void {
 
 HexD(d: u8): u8 {
     return if d < 10 { 0x30 +% d } else { 0x57 +% d }
+}
+
+Nibble(c: u8): u8 {
+    return if c <= 0x39 { c - 0x30 } else { c - 0x57 }
 }
 `
 
@@ -356,7 +364,17 @@ func jwStrsOf(units []string) string {
 func jwRun(t *testing.T, inputs []string, flags ...string) []string {
 	t.Helper()
 	exe := jsonBuild(t, map[string]string{"main.mk": jsonWtf8Driver}, nil, flags...)
-	r := runNative(t, exe, jsonRecords(inputs))
+	var sb strings.Builder
+	for _, in := range inputs {
+		h := hex.EncodeToString([]byte(in))
+		for len(h) > 0 {
+			n := min(len(h), 4096)
+			sb.WriteString(h[:n] + "\n")
+			h = h[n:]
+		}
+		sb.WriteString(".\n")
+	}
+	r := runNative(t, exe, sb.String())
 	if r.code != 0 {
 		t.Fatalf("exit %d\n%s", r.code, r.stderr)
 	}
