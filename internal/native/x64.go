@@ -5,7 +5,7 @@
 // What: x86-64 general-purpose and XMM register constants, relocation types,
 // code buffer x64Asm (prologue/epilogue, ALU, shifts, branches, calls, atomics,
 // SSE2 scalar float ops, labels and stack probes), and COFF/ELF object builders'
-// shared DataSym/FuncSym IR types.
+// shared DataSym/FuncSym/ObjModule IR types (a FuncSym carries its line table).
 //
 // How: x64Asm appends Little-Endian x86-64 encodings to a byte slice, tracks
 // internal label offsets for backpatching rel32 branches/jumps/RIP loads, and
@@ -127,11 +127,13 @@ type FuncSym struct {
 	HasFrame  bool
 	SiteSym   string // optional FuncTable site symbol name ("" => null site)
 	RowKind   uint32
-	RowSym    string // symbol name for the private FuncRow descriptor
+	RowSym    string     // symbol name for the private FuncRow descriptor
+	Lines     *FuncLines // line table (lines.go), nil for code with no source
 }
 
 // ObjModule collects all functions, static data, and external symbols of one pack.
 type ObjModule struct {
+	Unit    string // the pack's name: its first function's symbol
 	Funcs   []*FuncSym
 	Data    []*DataSym // emitted to rodata, data.rel.ro, data, or bss
 	Externs map[string]bool

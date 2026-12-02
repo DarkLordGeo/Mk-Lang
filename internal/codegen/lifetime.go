@@ -356,6 +356,9 @@ func eachTermRuntimeLocal(b *mir.Body, t *mir.Terminator, fn func(mir.LocalID)) 
 // excludeEscapedBorrows drops any tracked local from hasEnd if its address is
 // taken (RvRef/RvSlice) and can escape past StScopeEnd through derived locals,
 // raw/task/mut calls, returns, dereferenced stores, or any post-StScopeEnd path.
+// A local derived from a holder through a projection (a field, payload or
+// element read, a borrow or reslice of part of it, a projected call argument)
+// is a holder too.
 func excludeEscapedBorrows(g *packGen, b *mir.Body, rpo []int, hasEnd []bool) {
 	inRPO := make([]bool, len(b.Blocks))
 	for _, bi := range rpo {
@@ -473,6 +476,28 @@ func excludeEscapedBorrows(g *packGen, b *mir.Body, rpo []int, hasEnd []bool) {
 	opReadsAny := func(o mir.Operand, hs holderSet) bool {
 		return (o.Kind == mir.OpCopy || o.Kind == mir.OpMove) && placeReadsAny(o.Place, hs)
 	}
+	// carriesHolder reports whether operand o yields a value that may point
+	// into target: a holder itself, or a pointer-holding part of one read
+	// through any projection (a field, payload, element or deref).
+	carriesHolder := func(o mir.Operand, hs holderSet) bool {
+		if (o.Kind != mir.OpCopy && o.Kind != mir.OpMove) || !hs[o.Place.Local] {
+			return false
+		}
+		return o.Place.Proj.Len == 0 || isPtrLikeType(b.PlaceType(o.Place))
+	}
+	// derive makes dst a holder of target, or drops target when dst is a
+	// place the analysis cannot follow (a projection, the result, a parameter).
+	derive := func(target mir.LocalID, dst mir.Place, hs holderSet) (changed bool) {
+		if dst.Proj.Len > 0 || dst.Local == mir.ReturnLocal || int(dst.Local) <= int(b.ParamCount) {
+			hasEnd[target] = false
+			return false
+		}
+		if hs[dst.Local] {
+			return false
+		}
+		hs[dst.Local] = true
+		return true
+	}
 
 	// Propagate derived pointer locals and immediate escapes per borrowed local.
 	for target, hs := range holdersOf {
@@ -504,23 +529,14 @@ func excludeEscapedBorrows(g *packGen, b *mir.Body, rpo []int, hasEnd []bool) {
 						rv := &s.Rvalue
 						switch rv.Kind {
 						case mir.RvUse:
-							if (rv.A.Kind == mir.OpCopy || rv.A.Kind == mir.OpMove) && rv.A.Place.Proj.Len == 0 && hs[rv.A.Place.Local] {
-								if s.Place.Proj.Len > 0 || s.Place.Local == mir.ReturnLocal || int(s.Place.Local) <= int(b.ParamCount) {
-									hasEnd[target] = false
-								} else if !hs[s.Place.Local] {
-									hs[s.Place.Local] = true
-									changed = true
-								}
+							if carriesHolder(rv.A, hs) && derive(target, s.Place, hs) {
+								changed = true
 							}
 						case mir.RvRef, mir.RvSlice:
-							if hs[rv.Place.Local] && (rv.Place.Proj.Len == 0 || !takesSlotAddr(rv.Place)) {
-								// Taking &*h or reslicing h propagates pointer into target.
-								if s.Place.Proj.Len > 0 || s.Place.Local == mir.ReturnLocal || int(s.Place.Local) <= int(b.ParamCount) {
-									hasEnd[target] = false
-								} else if !hs[s.Place.Local] {
-									hs[s.Place.Local] = true
-									changed = true
-								}
+							// &*h, &h.f, h[i..j] and h.s[i..j] all point into target or at
+							// a holder's own slot.
+							if hs[rv.Place.Local] && derive(target, s.Place, hs) {
+								changed = true
 							}
 						case mir.RvCast:
 							if opReadsAny(rv.A, hs) {
@@ -555,7 +571,7 @@ func excludeEscapedBorrows(g *packGen, b *mir.Body, rpo []int, hasEnd []bool) {
 				if isCall(t) {
 					passed := false
 					for _, a := range b.Args[t.Args.Start:t.Args.End()] {
-						if (a.Operand.Kind == mir.OpCopy || a.Operand.Kind == mir.OpMove) && a.Operand.Place.Proj.Len == 0 && hs[a.Operand.Place.Local] {
+						if carriesHolder(a.Operand, hs) {
 							passed = true
 							break
 						}
@@ -564,13 +580,8 @@ func excludeEscapedBorrows(g *packGen, b *mir.Body, rpo []int, hasEnd []bool) {
 						esc, retPtr := callEscapesArg(t)
 						if esc {
 							hasEnd[target] = false
-						} else if retPtr {
-							if t.Dest.Proj.Len > 0 || t.Dest.Local == mir.ReturnLocal || int(t.Dest.Local) <= int(b.ParamCount) {
-								hasEnd[target] = false
-							} else if !hs[t.Dest.Local] {
-								hs[t.Dest.Local] = true
-								changed = true
-							}
+						} else if retPtr && derive(target, t.Dest, hs) {
+							changed = true
 						}
 					}
 				} else if t.Kind == mir.TermReturn && hs[mir.ReturnLocal] {

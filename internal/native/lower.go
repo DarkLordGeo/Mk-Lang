@@ -4,7 +4,8 @@
 //
 // What: packEmit.emit, fnEmit, local stack allocation, Win64/SysV parameter
 // homing, terminator emission (Goto, Switch, Call, Return, Panic, Unreachable),
-// and call argument marshalling + Fallible return unpacking.
+// call argument marshalling + Fallible return unpacking, and the line rows of
+// each statement and terminator (lines.go).
 //
 // How: homes every MIR local in [rbp - off], maintains fixed scratch and
 // outgoing-arg stack regions so RSP stays constant throughout the body (exact
@@ -53,6 +54,7 @@ type fnEmit struct {
 	span    mir.SpanID
 	nsite   int
 	win     bool
+	rows    []LineRow // line rows at body offsets (lines.go)
 }
 
 func (pe *packEmit) emit() (*ObjModule, error) {
@@ -78,6 +80,7 @@ func (pe *packEmit) emit() (*ObjModule, error) {
 		pe.funcs = append(pe.funcs, pe.deadStub)
 	}
 	return &ObjModule{
+		Unit:    packLabel(pe.unit, pe.p),
 		Funcs:   pe.funcs,
 		Data:    pe.data,
 		Externs: pe.extSyms,
@@ -164,12 +167,14 @@ func (pe *packEmit) emitFunc(fi int, f *Func) (*FuncSym, error) {
 			fe.curTemp = fe.localsEnd
 			st := &blk.Stmts[si]
 			fe.span = st.Span
+			fe.lineAt(st.Span)
 			if err := fe.emitStmt(st); err != nil {
 				return nil, err
 			}
 		}
 		fe.curTemp = fe.localsEnd
 		fe.span = blk.Term.Span
+		fe.lineAt(blk.Term.Span)
 		if err := fe.emitTerm(&blk.Term); err != nil {
 			return nil, err
 		}
@@ -217,6 +222,7 @@ func (pe *packEmit) emitFunc(fi int, f *Func) (*FuncSym, error) {
 		SiteSym:   pe.funcRowSiteSym(f),
 		RowKind:   rowMk,
 		RowSym:    "mk.fr." + f.Symbol,
+		Lines:     fe.finishLines(shift),
 	}, nil
 }
 

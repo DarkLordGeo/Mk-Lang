@@ -1,0 +1,5 @@
+# Instances of one generic share a compiled body only when they call the same callees: a callee
+# keyed by a const value argument, or by the cpu features of its caller, keeps them apart. Each
+# printed number is the one the instance's own callee returns. Both profiles, both targets.
+case ok
+stdout polycallee.out

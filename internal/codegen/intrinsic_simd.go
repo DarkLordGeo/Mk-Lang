@@ -438,7 +438,7 @@ func (s *simdCall) emit() {
 		out := b.Bin(llvm.And, b.ICmp(llvm.IUGE, idx, s.splat(length, n)), on, 0)
 		bad := b.Bin(llvm.Or, s.anyLane(out), b.ICmp(llvm.ISLT, i, s.i64(0)), 0)
 		s.fg.trap(bad, types.PanicBounds)
-		s.call("masked.store", []llvm.Type{v.Ty, s.m.Ptr()}, v, s.elemAddr(p, i, lane), s.i32(int(s.laneAlign(lane))), on)
+		s.call("masked.store", []llvm.Type{v.Ty, s.m.Ptr()}, v, s.maskedElemAddr(p, i, lane), s.i32(int(s.laneAlign(lane))), on)
 		s.done()
 	case "Vec:Gather":
 		it := s.typeArg(2)
@@ -985,29 +985,27 @@ func (s *simdCall) splatFloat(lane types.TypeID, n int, f float64) llvm.Value {
 }
 
 // lookup16 is simd.Lookup16: lane j is table[idx[j]] when idx[j] < 16,
-// else 0. On hosted x86_64, whose baseline holds ssse3, it is pshufb per 16
-// lanes after mapping every index of 16 or more to 0x80 (pshufb's zero);
-// elsewhere lane by lane.
+// else 0. On x86_64, in a function compiled with ssse3 (simdHas: hosted
+// x86_64's baseline holds it), it is pshufb per 16, 32 (avx2) or 64
+// (avx512bw) lanes after mapping every index of 16 or more to 0x80
+// (pshufb's zero), the width pshufbForm picks; on AArch64 tbl per 16
+// lanes; elsewhere, and below 16 lanes, lane by lane.
 func (s *simdCall) lookup16() {
 	u8 := s.m.I(8)
 	idx, table := s.vec(0, types.U8), s.vec(1, types.U8)
 	n := int(idx.Ty.Len())
 	tg := s.g.cfg.Target
-	if tg.Arch == types.ArchX64 && tg.OS != types.OSFreestanding {
+	if form := s.pshufbForm(n); form != 0 {
 		b := s.fg.cur
 		in := b.ICmp(llvm.IULT, idx, s.constSplat(u8, n, 16))
 		sel := b.Select(in, idx, s.constSplat(u8, n, 0x80))
-		feats := "," + s.g.featuresOf(s.fg.fi) + ","
-		cpu := s.g.cfg.CPU
-		hasAVX512BW := strings.Contains(feats, ",+avx512bw,") || cpu == "x86-64-v4"
-		hasAVX2 := hasAVX512BW || strings.Contains(feats, ",+avx2,") || cpu == "x86-64-v3"
-		if n == 64 && hasAVX512BW {
+		if form == 64 {
 			t32 := s.shuffle(table, table, 32, func(j int) int { return j })
 			t64 := s.shuffle(t32, t32, 64, func(j int) int { return j })
 			s.storeVec(s.call("x86.avx512.pshuf.b.512", nil, t64, sel), types.U8)
 			return
 		}
-		if n >= 32 && hasAVX2 {
+		if form == 32 {
 			t32 := s.shuffle(table, table, 32, func(j int) int { return j })
 			var parts []llvm.Value
 			for lo := 0; lo < n; lo += 32 {
@@ -1047,7 +1045,7 @@ func (s *simdCall) lookup16() {
 		s.storeVec(parts[0], types.U8)
 		return
 	}
-	if tg.Arch == types.ArchArm64 && n >= 16 {
+	if tg.Arch == types.ArchArm64 && n >= 16 && n%16 == 0 {
 		v16 := s.m.Vector(16, u8)
 		var parts []llvm.Value
 		for lo := 0; lo < n; lo += 16 {
