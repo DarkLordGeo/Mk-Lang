@@ -4,7 +4,7 @@
 //
 // What: VmProtect, VmCode with VmCodeNew, VmCodeCommit, VmCodeDecommit,
 // VmCodePerPage, VmCodeBeginWrite, VmCodeEndWrite, VmCodeProtect and
-// VmCodeFree, VmFlush and RawSyscall.
+// VmCodeFree, VmFlush, RawSyscall, and VmCodeTestGrowFault for tests.
 //
 // How: VmProtect is mprotect with Darwin's protections. Code regions use one
 // mapping (w == x): on arm64 macOS an anonymous MAP_JIT mapping whose
@@ -57,6 +57,20 @@ struct JitChunk {
 }
 
 var JitWrites: JitChunk = JitChunk(next: 0, tid: [0; 64], depth: [0; 64])
+
+// JitGrowFault, while 1, refuses each page the JitWrites table would grow
+// by, as an mmap that finds no memory does (VmCodeTestGrowFault).
+var JitGrowFault: raw.Atomic[u32] = raw.Atomic[u32].New(0)
+
+// JitChunkReserve reserves the page a new JitChunk goes in: null when the
+// OS refuses or JitGrowFault is on.
+JitChunkReserve(): *u8 {
+    // Edge: none; a test switch read once per growth.
+    if JitGrowFault.Load() != 0 {
+        return raw.Null[u8]()
+    }
+    return Reserve(JitChunkPage, JitChunkPage)
+}
 
 JitHeadAddr(): uint {
     unsafe "JitWrites is static for the lifetime of the process" {
@@ -133,7 +147,7 @@ JitWriteEnter() {
                 cur = nxt
                 continue
             }
-            p := Reserve(JitChunkPage, JitChunkPage)
+            p := JitChunkReserve()
             if !raw.IsNull(p) && Commit(p, JitChunkPage) {
                 na := raw.Addr(p)
                 JitDepthWord(na, 0).StoreOrd(1, 0)
@@ -340,6 +354,17 @@ export VmCodeEndWrite(c: &VmCode) {
     if Target.arch == Arch.Arm64 && c.jit {
         JitWriteExit()
     }
+}
+
+/// VmCodeTestGrowFault turns on (on) or off a fault that refuses every page
+/// the arm64 table of threads holding a MAP_JIT write window would grow by,
+/// as an mmap that finds no memory does, so a test can fill the table; true
+/// where the table is used (arm64), else false. For tests only.
+/// O(1); allocates nothing.
+export VmCodeTestGrowFault(on: bool): bool {
+    // Edge: seq_cst; a growth that starts after this store sees it.
+    JitGrowFault.Store(if on { 1 } else { 0 })
+    return Target.arch == Arch.Arm64
 }
 
 /// VmCodeProtect switches the committed pages [offset, offset + size) of c

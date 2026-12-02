@@ -3,8 +3,8 @@
 // the Nutshell backend replaces this directory.
 //
 // What: VmProtect, VmCodeNew, VmCodeCommit, VmCodeDecommit, VmCodePerPage,
-// VmCodeBeginWrite, VmCodeEndWrite, VmCodeProtect, VmCodeFree, VmFlush and
-// RawSyscall, what std.vm and std.linux need.
+// VmCodeBeginWrite, VmCodeEndWrite, VmCodeTestGrowFault, VmCodeProtect,
+// VmCodeFree, VmFlush and RawSyscall, what std.vm and std.linux need.
 //
 // How: no protection change and no code region can be made, so each fails
 // with ENOSYS (38).
@@ -57,6 +57,13 @@ export VmCodeBeginWrite(c: &VmCode): i64 {
 /// VmCodeEndWrite has std/sys/linux's contract; this placeholder does nothing.
 /// O(1); allocates nothing.
 export VmCodeEndWrite(c: &VmCode) {
+}
+
+/// VmCodeTestGrowFault has std/sys/macos's contract; this placeholder returns
+/// false. For tests only.
+/// O(1); allocates nothing.
+export VmCodeTestGrowFault(on: bool): bool {
+    return false
 }
 
 /// VmCodeProtect has std/sys/linux's contract; this placeholder returns 38.

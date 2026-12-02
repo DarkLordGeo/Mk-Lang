@@ -3,8 +3,8 @@
 // writable and executable at once.
 //
 // What: VmProtect, VmCode with VmCodeNew, VmCodeCommit, VmCodeDecommit,
-// VmCodePerPage, VmCodeBeginWrite, VmCodeEndWrite, VmCodeProtect and
-// VmCodeFree, and VmFlush.
+// VmCodePerPage, VmCodeBeginWrite, VmCodeEndWrite, VmCodeProtect,
+// VmCodeTestGrowFault, VmCodeFree and VmFlush.
 //
 // How: protection changes on committed pages (VirtualProtect), a code
 // region's two views of one pagefile-backed section (the writable view kept
@@ -207,6 +207,13 @@ export VmCodeBeginWrite(c: &VmCode): i64 {
 /// VmCodeEndWrite is a no-op on Windows (VmCodeProtect seals committed pages
 /// of the writable view). O(1); allocates nothing.
 export VmCodeEndWrite(c: &VmCode) {
+}
+
+/// VmCodeTestGrowFault has std/sys/macos's contract; Windows keeps no table of
+/// threads holding a JIT write window, so it returns false. For tests only.
+/// O(1); allocates nothing.
+export VmCodeTestGrowFault(on: bool): bool {
+    return false
 }
 
 /// VmCodeProtect sets the writable view's committed pages [offset, offset +

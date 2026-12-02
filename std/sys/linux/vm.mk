@@ -3,8 +3,8 @@
 // and a raw system call.
 //
 // What: VmProtect, VmCode with VmCodeNew, VmCodeCommit, VmCodeDecommit,
-// VmCodePerPage, VmCodeBeginWrite, VmCodeEndWrite, VmCodeProtect and
-// VmCodeFree, VmFlush and RawSyscall.
+// VmCodePerPage, VmCodeBeginWrite, VmCodeEndWrite, VmCodeProtect,
+// VmCodeTestGrowFault, VmCodeFree, VmFlush and RawSyscall.
 //
 // How: a code region is two views of one memfd (W^X: the writable mapping
 // PROT_READ|PROT_WRITE and the executable mapping PROT_READ|PROT_EXEC on
@@ -202,6 +202,13 @@ export VmCodeBeginWrite(c: &VmCode): i64 {
 /// VmCodeEndWrite is a no-op on Linux (VmCodeProtect seals committed pages of
 /// the writable view). O(1); allocates nothing.
 export VmCodeEndWrite(c: &VmCode) {
+}
+
+/// VmCodeTestGrowFault has std/sys/macos's contract; Linux keeps no table of
+/// threads holding a JIT write window, so it returns false. For tests only.
+/// O(1); allocates nothing.
+export VmCodeTestGrowFault(on: bool): bool {
+    return false
 }
 
 /// VmCodeProtect sets the writable view's committed pages [offset, offset +
