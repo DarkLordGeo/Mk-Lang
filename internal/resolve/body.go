@@ -145,19 +145,28 @@ func (w *walker) cond(c ast.Node, kind LocalKind) {
 	}
 }
 
-// isSubject binds the T of `if T is X` to a type parameter.
+// isSubject binds the T of `if T is X` to a type parameter. A const
+// parameter is a value, never tested with `is`: E0201, as a name that is no
+// parameter.
 func (w *walker) isSubject(id *ast.Ident) {
 	if id == nil {
 		return
 	}
+	spell := w.m.str(id.Name)
+	msg := "`" + spell + "` is not a type parameter"
 	for i := len(w.tparams) - 1; i >= 0; i-- {
-		if g := w.tparams[i]; g.sym == id.Name {
+		g := w.tparams[i]
+		if g.sym != id.Name {
+			continue
+		}
+		if !g.konst {
 			w.fs.setRef(id.ID(), Ref{Kind: RefTypeParam, Segs: 1, A: uint32(g.idx), B: uint32(g.item)})
 			return
 		}
+		msg = "`" + spell + "` is a const parameter, not a type parameter; `is` tests a type"
+		break
 	}
-	spell := w.m.str(id.Name)
-	d := diag.New(diag.E0201, id.Span(), "`"+spell+"` is not a type parameter").Text("name", spell).Text("expected", "type parameter")
+	d := diag.New(diag.E0201, id.Span(), msg).Text("name", spell).Text("expected", "type parameter")
 	w.report(d, id.Name)
 	w.fs.setRef(id.ID(), poisonRef)
 }

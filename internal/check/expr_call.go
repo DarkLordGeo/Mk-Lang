@@ -1042,7 +1042,9 @@ func (u *unit) receiver(x ast.Expr, mode types.Receiver, v types.TypeID, n int) 
 func (u *unit) callIfaceMethod(e *ast.CallExpr, fe *ast.FieldExpr, v types.TypeID, n int, idx *ast.IndexExpr, want types.TypeID) types.TypeID {
 	pi := u.tab.Get(v).Index
 	if int(pi) < len(u.env.gen) {
-		for _, b := range u.env.gen[pi].Bounds {
+		// The bound's arguments read under the narrowing in force: inside
+		// `if T is int` a U: Get[T] gives a Value of int.
+		for _, b := range u.c.narrowedBounds(u.env, u.env.gen[pi].Bounds) {
 			if b.Kind != types.BoundInterface || b.Item == types.NoItem {
 				continue
 			}
