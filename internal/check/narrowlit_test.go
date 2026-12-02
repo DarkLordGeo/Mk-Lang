@@ -42,6 +42,8 @@ func TestLiteralNarrowing(t *testing.T) {
 		{"E is E!int literal", "F[E](x: &E) {\n\tif E is E!int {\n\t\tf := fn(y: &E) {\n\t\t\tz: &E = y\n\t\t\t_ = z\n\t\t}\n\t\tf(x)\n\t}\n}\n", "E0701@2:7"},
 		{"set parameter literal", "F[E](f: fn(): E!int): int {\n\tif E is int {\n\t\th := fn(): int {\n\t\t\tg := f\n\t\t\t_ = g\n\t\t\treturn 1\n\t\t}\n\t\treturn h()\n\t}\n\treturn 0\n}\n", "E0701@2:7 E0701@2:7"},
 		{"set parameter literal, chain", "F[E, U](f: fn(): E!int): int {\n\tif E is U {\n\t\tif U is int {\n\t\t\th := fn(): int {\n\t\t\t\tg := f\n\t\t\t\t_ = g\n\t\t\t\treturn 1\n\t\t\t}\n\t\t\treturn h()\n\t\t}\n\t}\n\treturn 0\n}\n", "E0701@3:8 E0701@3:8"},
+		{"set parameter in the literal's signature", "F[E](f: fn(): E!int): int {\n\tif E is int {\n\t\th := fn(g: fn(): E!int): int {\n\t\t\tk := g\n\t\t\t_ = k\n\t\t\treturn 1\n\t\t}\n\t\treturn h(f)\n\t}\n\treturn 0\n}\n", "E0701@2:7"},
+		{"set parameter in the literal's body", "F[E](x: &E): int {\n\tif E is int {\n\t\th := fn(y: &E): int {\n\t\t\tz: ?(E!int) = none\n\t\t\t_ = z\n\t\t\t_ = y\n\t\t\treturn 1\n\t\t}\n\t\treturn h(x)\n\t}\n\treturn 0\n}\n", "E0701@2:7"},
 		// A branch that holds still narrows its literals.
 		{"int narrows the literal", "F[T: Plain](x: T): T {\n\tif T is int {\n\t\tf := fn(y: T): T {\n\t\t\treturn y + 1\n\t\t}\n\t\treturn f(x)\n\t}\n\treturn x\n}\n", ""},
 		{"set narrows the literal", "error A\n\nF[E](f: fn(): E!int): int {\n\tif E is A {\n\t\th := fn(g: fn(): E!int): int {\n\t\t\tk: fn(): A!int = g\n\t\t\t_ = k\n\t\t\treturn 1\n\t\t}\n\t\treturn h(f)\n\t}\n\treturn 0\n}\n", ""},
