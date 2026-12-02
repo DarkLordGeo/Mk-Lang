@@ -6,6 +6,7 @@ package lsp
 
 import (
 	"io/fs"
+	"math/bits"
 	"os"
 	"path/filepath"
 	"slices"
@@ -58,7 +59,7 @@ func TestFileInfo_CorpusParity(t *testing.T) {
 				for _, off := range [2]int{ct[k].Start, ct[k].End} {
 					lookups++
 					at, ok := localDecl(text, ct, a, b, off, n)
-					if got, found := f.localDecl(item, off, n); got != at || found != ok {
+					if got, found := f.localDecl(item, off, n, nil); got != at || found != ok {
 						t.Fatalf("%s:%d: local %q = (%d, %v), want (%d, %v), item [%d,%d]", path, off, n, got, found, at, ok, a, b)
 					}
 					if ok {
@@ -159,7 +160,7 @@ func TestFileInfo_LocalScopeBoundaries(t *testing.T) {
 				t.Errorf("legacy local at %d = (%d, %v), want (%d, %v)", off, got, ok, want, tt.want)
 			}
 			f := newFileInfo(text, scan(text))
-			if got, ok := f.localDecl(f.itemOf(k), off, word(text, ct, k)); got != want || ok != tt.want {
+			if got, ok := f.localDecl(f.itemOf(k), off, word(text, ct, k), nil); got != want || ok != tt.want {
 				t.Errorf("indexed local at %d = (%d, %v), want (%d, %v)", off, got, ok, want, tt.want)
 			}
 		})
@@ -169,25 +170,70 @@ func TestFileInfo_LocalScopeBoundaries(t *testing.T) {
 func TestFileInfo_LargeItem(t *testing.T) {
 	const uses = 2048
 	text := "F(p: int) {\n" + strings.Repeat("    _ = p\n", uses) + "}\n"
-	ct := code(scan(text))
 	f := newFileInfo(text, scan(text))
+	ct := f.ct
 	item := f.itemOf(0)
-	queries := 0
+	queries, probes := 0, 0
 	for k, tok := range ct {
 		if k > 6 && word(text, ct, k) == "p" {
 			queries++
-			if at, ok := localDecl(text, ct, 0, len(ct)-1, tok.End, "p"); !ok || at != 2 {
-				t.Fatalf("legacy local at %d = (%d, %v), want (2, true)", tok.End, at, ok)
-			}
-			if at, ok := f.localDecl(item, tok.End, "p"); !ok || at != 2 {
-				t.Fatalf("indexed local at %d = (%d, %v), want (2, true)", tok.End, at, ok)
-			}
+			probes += checkLocalLookupProbes(t, f, item, tok.End, "p", 2, 1)
+			probes += checkLocalLookupProbes(t, f, item, tok.End, "absent", -1, 1)
 		}
 	}
 	if queries != uses {
 		t.Fatalf("%d queries, want %d", queries, uses)
 	}
-	t.Logf("%d queries over %d item tokens (%d legacy loop visits)", queries, len(ct), queries*len(ct))
+	t.Logf("%d hits and %d misses over %d item tokens used %d probes", queries, queries, len(ct), probes)
+}
+
+func TestFileInfo_LocalLookupProbeBound(t *testing.T) {
+	const half = 1024
+	const sites = 2*half + 1
+	bindings := strings.Repeat("    p := 1\n", half)
+	literals := strings.Repeat("    _ = fn(p: int) {}\n", half)
+	for _, tt := range []struct {
+		name, body, use string
+		maxProbes       int
+	}{
+		{
+			"repeated bindings", bindings + "    p := 2\n    _ = p // use\n" + bindings, "p // use",
+			1 + bits.Len(uint(sites)),
+		},
+		{
+			"forward parameter", literals + "    _ = fn(x: mut Arena into p, p: mut Out) {}\n" + literals, "p, p: mut Out",
+			// At most two visibility steps per site, and one brace per literal plus the enclosing function.
+			1 + bits.Len(uint(2*sites)) + bits.Len(uint(sites)) + bits.Len(uint(sites+1)),
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			text := "F() {\n" + tt.body + "}\n"
+			off := strings.Index(text, tt.use)
+			f := newFileInfo(text, scan(text))
+			item := f.itemOf(tokenIndex(f.ct, off))
+			if item == nil {
+				t.Fatal("use is not in an item")
+			}
+			want, ok := localDecl(text, f.ct, item.first, item.last, off, "p")
+			if !ok {
+				t.Fatal("oracle did not find a declaration")
+			}
+			probes := checkLocalLookupProbes(t, f, item, off, "p", want, tt.maxProbes)
+			t.Logf("lookup used %d probes, budget %d", probes, tt.maxProbes)
+		})
+	}
+}
+
+func checkLocalLookupProbes(t *testing.T, f *fileInfo, item *fileItem, off int, name string, want, maxProbes int) int {
+	t.Helper()
+	probes := 0
+	if got, ok := f.localDecl(item, off, name, &probes); got != want || ok != (want >= 0) {
+		t.Fatalf("local %q at %d = (%d, %v), want (%d, %v)", name, off, got, ok, want, want >= 0)
+	}
+	if probes < 1 || probes > maxProbes {
+		t.Fatalf("local %q at %d used %d probes, want 1..%d", name, off, probes, maxProbes)
+	}
+	return probes
 }
 
 func TestFileInfo_VisibilityTransitions(t *testing.T) {
@@ -209,7 +255,7 @@ func TestFileInfo_VisibilityTransitions(t *testing.T) {
 	item := f.itemOf(0)
 	for off := 0; off <= len(text)+1; off++ {
 		want, found := localDecl(text, ct, 0, len(ct)-1, off, "p")
-		if got, ok := f.localDecl(item, off, "p"); got != want || ok != found {
+		if got, ok := f.localDecl(item, off, "p", nil); got != want || ok != found {
 			t.Fatalf("local at %d = (%d, %v), want (%d, %v)", off, got, ok, want, found)
 		}
 	}
@@ -218,7 +264,7 @@ func TestFileInfo_VisibilityTransitions(t *testing.T) {
 		off  int
 		decl string
 	}{{end, "p := 3"}, {end + 1, "p := 0"}} {
-		if at, ok := f.localDecl(item, tt.off, "p"); !ok || at != strings.Index(text, tt.decl) {
+		if at, ok := f.localDecl(item, tt.off, "p", nil); !ok || at != strings.Index(text, tt.decl) {
 			t.Errorf("local at %d = (%d, %v), want %s", tt.off, at, ok, tt.decl)
 		}
 	}
@@ -307,7 +353,7 @@ func TestFileInfo_DocumentVersion(t *testing.T) {
 		if k < 0 {
 			t.Fatalf("version %d has no token at %d", snap.doc.version, off)
 		}
-		at, ok := snap.index.localDecl(snap.index.itemOf(k), off, snap.name)
+		at, ok := snap.index.localDecl(snap.index.itemOf(k), off, snap.name, nil)
 		if want := strings.Index(text, snap.name); !ok || at != want {
 			t.Fatalf("version %d: %q = (%d, %v), want (%d, true)", snap.doc.version, snap.name, at, ok, want)
 		}
