@@ -1,19 +1,21 @@
 // Why: Win64 C ABI passes 9-16 byte slices, str, ?int, and 2-word structs
 // through stack memory indirection and sret, triggering tail-call E0313 checks
-// on modified slices/pairs and inhibiting register dispatch; meanwhile non-Windows
-// x86_64 preserve_nonecc clones reserved r11 (limiting them to 10 GP slots) solely
-// because inline-asm stack probing clobbers r11 on large frames.
+// on modified slices/pairs and inhibiting register dispatch. On System V
+// x86_64 the inline stack probe uses r11 as scratch, and LLVM's inliner gives a
+// body the probe of every callee it inlines, so r11 never carries an argument
+// of a preserve_nonecc body there (pnoneX64SysVMaxGPRegs).
 //
-// What: lowerSigTail / pnoneSigOf (abi.LowerTail signatures), pnoneEmitEntry
-// (Win64 C-ABI wrapper <-> Direct pair marshalling), pnoneSmallStaticFrame /
-// pnoneBodyAttrs / pnoneX64SysVMaxGPRegs (probe-stack stripping and 11-GP-slot
-// unlocking), and pnoneVerifyTailABI.
+// What: lowerSigTail / pnoneSigOf (abi.LowerTail signatures with the shared
+// pointee bounds of alias siblings), pnoneEmitEntry (Win64 C-ABI wrapper <->
+// Direct pair marshalling), pnoneStripProbeStack / pnoneBodyAttrs (probe-stack
+// dropped only on small leaf clones), pnoneX64SysVMaxGPRegs, and
+// pnoneVerifyTailABI.
 //
 // How: emits preserve_nonecc bodies and declarations under abi.LowerTail so
 // 9-16 byte GP pairs travel in two GP registers on Win64 while C-ABI entry
-// wrappers load Indirect inputs and store Direct pair returns into sret; strips
-// probe-stack and stack-probe-size when static frame size < 4096 and align <=
-// 4096 without dynamic stack operations, unlocking r11 on SysV x86_64.
+// wrappers load Indirect inputs and store Direct pair returns into sret; keeps
+// probe-stack on every clone except a leaf (no non-tail call, no inline asm)
+// whose locals, with a spill slot each, stay under half a page.
 
 package codegen
 
@@ -45,13 +47,15 @@ func (g *packGen) fnSignatureTypes(f *Func) ([]types.TypeID, types.TypeID) {
 // pnoneSigOf is the preserve_nonecc lowered signature of Funcs[fi], lowered
 // under abi.LowerTail so Win64 9-16 byte 2-scalar GP aggregates travel in two
 // GP registers while >16-byte aggregates keep C-ABI indirect/sret handling.
+// Like the C ABI signature (funcSigOf), its pointer facts are those every
+// alias sibling sharing the body satisfies.
 func (g *packGen) pnoneSigOf(fi int) *lsig {
 	if s, ok := g.pnonesigs[fi]; ok {
 		return s
 	}
 	f := &g.u.Funcs[fi]
 	params, result := g.fnSignatureTypes(f)
-	s := g.withImmutParams(fi, g.lowerSigTail(params, result))
+	s := g.withSharedPtrBounds(fi, g.withImmutParams(fi, g.lowerSigTail(params, result)))
 	if g.pnonesigs == nil {
 		g.pnonesigs = map[int]*lsig{}
 	}
@@ -142,91 +146,59 @@ func (g *packGen) pnoneEmitEntry(fi int) {
 	}
 }
 
-// pnoneStripProbeStack reports whether Funcs[fi]'s preserve_nonecc clone has a
-// static stack frame strictly under 4096 bytes with alignment at most 4096 and
-// no stack-modifying inline asm, making probe-stack unnecessary.
+// pnoneLeafFrameBytes bounds the estimated frame of a clone that drops its
+// stack probe: half a page, so spill slots and temporaries beyond the
+// estimate stay under the probe interval.
+const pnoneLeafFrameBytes = pageBytes / 2
+
+// pnoneStripProbeStack reports whether Funcs[fi]'s preserve_nonecc clone may
+// drop its stack probe: a leaf (no non-tail call, so nothing inlined brings a
+// frame, and no inline asm) whose locals and >16-byte tail-call arguments,
+// each with an 8-byte spill slot and at alignment at most pnoneLeafFrameBytes,
+// total under pnoneLeafFrameBytes.
 func (g *packGen) pnoneStripProbeStack(fi int) bool {
 	if fi < 0 || fi >= len(g.u.Funcs) {
 		return false
 	}
-	f := &g.u.Funcs[fi]
-	b := f.Body
-	if b == nil {
+	b := g.u.Funcs[fi].Body
+	if b == nil || len(b.Asms) != 0 {
 		return false
 	}
-	for i := range b.Asms {
-		if b.Asms[i].Options&mir.AsmNostack == 0 {
-			return false
-		}
-	}
-	params, result := g.fnSignatureTypes(f)
-	as := abi.LowerTail(g.tt, g.env.Layout, g.cfg.Target, params, result)
 	var total uint64
-	maxAlign := uint32(1)
-	addSlot := func(sz uint64, al uint32) bool {
-		if sz == 0 {
-			return true
-		}
+	add := func(sz uint64, al uint32) bool {
 		al = max(al, 1)
-		if al > maxAlign {
-			maxAlign = al
-		}
-		if al > pageBytes {
+		if al > pnoneLeafFrameBytes {
 			return false
 		}
-		rem := total % uint64(al)
-		if rem != 0 {
+		if rem := total % uint64(al); rem != 0 {
 			total += uint64(al) - rem
 		}
-		total += sz
-		return total < pageBytes
+		total += sz + 8
+		return total < pnoneLeafFrameBytes
 	}
-	for li, l := range b.Locals {
-		sz, al := g.pnoneTypeSizeAlign(l.Type)
-		if sz == 0 {
-			continue
-		}
-		if li == int(mir.ReturnLocal) {
-			if as.Ret.Kind == abi.Indirect {
-				continue
-			}
-			if as.Ret.Kind == abi.Direct {
-				sz = max(sz, partBytes(as.Ret))
-			}
-		} else if li >= 1 && li <= int(b.ParamCount) {
-			sl := as.Params[li-1]
-			if sl.Kind == abi.Indirect {
-				continue
-			}
-			if sl.Kind == abi.Direct {
-				sz = max(sz, partBytes(sl))
-			}
-		}
-		if !addSlot(sz, al) {
-			return false
-		}
-	}
-	// Account conservatively for call-site Indirect copies and aggregate temps.
 	for bi := range b.Blocks {
 		t := &b.Blocks[bi].Term
-		if t.Kind != mir.TermCall {
-			continue
-		}
-		if t.Spawn != mir.NoLocal {
+		switch t.Kind {
+		case mir.TermCall:
 			return false
-		}
-		for _, a := range b.Args[t.Args.Start:t.Args.End()] {
-			at := g.pnoneOperandType(b, a.Operand)
-			if at == types.NoType {
-				continue
-			}
-			sz, al := g.pnoneTypeSizeAlign(at)
-			if sz > 16 && !addSlot(sz, al) {
-				return false
+		case mir.TermTailCall:
+			for _, a := range b.Args[t.Args.Start:t.Args.End()] {
+				at := g.pnoneOperandType(b, a.Operand)
+				if at == types.NoType {
+					continue
+				}
+				if sz, al := g.pnoneTypeSizeAlign(at); sz > 16 && !add(sz, al) {
+					return false
+				}
 			}
 		}
 	}
-	return maxAlign <= pageBytes && total < pageBytes
+	for _, l := range b.Locals {
+		if sz, al := g.pnoneTypeSizeAlign(l.Type); !add(sz, al) {
+			return false
+		}
+	}
+	return true
 }
 
 func (g *packGen) pnoneTypeSizeAlign(t types.TypeID) (uint64, uint32) {
@@ -273,8 +245,9 @@ func (g *packGen) pnoneOperandType(b *mir.Body, o mir.Operand) types.TypeID {
 	return types.NoType
 }
 
-// pnoneBodyAttrs strips stack-probe attributes on preserve_nonecc clones with
-// small static frames so SysV x86_64 does not clobber r11 in an inline probe.
+// pnoneBodyAttrs drops the stack-probe attributes of a preserve_nonecc clone
+// that pnoneStripProbeStack allows; every other clone keeps the C ABI
+// function's probe.
 func (g *packGen) pnoneBodyAttrs(fi int, attrs llvm.Attrs) llvm.Attrs {
 	if g.pnoneStripProbeStack(fi) {
 		return attrs.Without("probe-stack", "stack-probe-size")
@@ -282,15 +255,12 @@ func (g *packGen) pnoneBodyAttrs(fi int, attrs llvm.Attrs) llvm.Attrs {
 	return attrs
 }
 
-// pnoneX64SysVMaxGPRegs returns the maximum number of GP argument slots usable
-// by Funcs[fi]'s preserve_nonecc clone on non-Windows x86_64: 11 when
-// probe-stack is stripped (unlocking r11), else 10.
-func (g *packGen) pnoneX64SysVMaxGPRegs(fi int) int {
-	if g.pnoneStripProbeStack(fi) {
-		return 11
-	}
-	return 10
-}
+// pnoneX64SysVMaxGPRegs is the number of GP argument slots a preserve_nonecc
+// body may use on System V x86_64 (Linux, macOS), of the convention's 12
+// (r12-r15, rdi, rsi, rdx, rcx, r8, r9, r11, rax): r11 stays free for the
+// inline stack probe, which any inlined callee may bring and which uses r11
+// as scratch, and rax for the target of an indirect musttail call.
+const pnoneX64SysVMaxGPRegs = 10
 
 // pnoneTailParamClassifier adapts abi.LowerTail into a mir.TailParamClassifier.
 func (g *packGen) pnoneTailParamClassifier() mir.TailParamClassifier {

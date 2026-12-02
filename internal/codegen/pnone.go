@@ -21,7 +21,7 @@
 // set and functions whose every TermTailCall stays inside the set (either
 // direct to another member or a pure-tail load from an eligible table). Each
 // member gets a preserve_nonecc body <sym>$pnone lowered under abi.LowerTail
-// (with probe-stack stripped on small static frames) while its original symbol
+// (with probe-stack dropped only on small leaf frames) while its original symbol
 // <sym> stays a C ABI wrapper that calls <sym>$pnone once, so ordinary calls
 // and entry dispatches through the C ABI table work unchanged while every inner
 // `become` dispatches through a private companion table <table_sym>$pnone via
@@ -237,8 +237,8 @@ func pnonePackFacts(ag *packGen, p int, h *source.Hasher) {
 // body: a concrete, non-extern, non-naked, non-variadic, non-section,
 // non-runtime-hook, non-constant-time Mk function whose lowered tail signature
 // (abi.LowerTail) on this target has no byval parameter (byval functions belong
-// to tailbody.go) and, on non-Windows x86_64, uses at most 11 GP argument
-// register slots when stack probes are stripped (else 10).
+// to tailbody.go) and, on non-Windows x86_64, uses at most
+// pnoneX64SysVMaxGPRegs (10) GP argument register slots.
 func (g *packGen) pnoneFuncEligible(fi int) bool {
 	if fi < 0 || fi >= len(g.u.Funcs) {
 		return false
@@ -267,13 +267,10 @@ func (g *packGen) pnoneFuncEligible(fi int) bool {
 			return false
 		}
 	}
-	// On non-Windows x86_64, preserve_nonecc assigns up to 12 GP argument
-	// registers (r12..r15, rdi, rsi, rdx, rcx, r8, r9, r11, rax). Inline-asm
-	// stack probing hardcodes r11 without saving it, so clones keeping
-	// probe-stack cap at 10 GP slots; small static-frame clones (< 4096 bytes)
-	// strip probe-stack and unlock r11 (11 GP slots), while keeping rax free
-	// (< 12 GP slots) avoids LLVM 21 GR64_TC register-allocator exhaustion.
-	if g.cfg.Target.Arch == types.ArchX64 && g.cfg.Target.OS != types.OSWindows && pnoneX64SysVGPRegs(as) > g.pnoneX64SysVMaxGPRegs(fi) {
+	// On non-Windows x86_64 the inline stack probe overwrites r11 without
+	// saving it, and an inlined callee brings its probe into any clone, so
+	// r11 (and rax, an indirect musttail's target) never carry an argument.
+	if g.cfg.Target.Arch == types.ArchX64 && g.cfg.Target.OS != types.OSWindows && pnoneX64SysVGPRegs(as) > pnoneX64SysVMaxGPRegs {
 		return false
 	}
 	return true
