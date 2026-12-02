@@ -9,7 +9,11 @@
 // How: integer, bool, float, enum and transparent-struct initializers are
 // evaluated recursively over the decoded AST nodes (literals, casts, unary and
 // binary operators, InitListExpr with array_filler, and DeclRefExpr to earlier
-// enumerators or const variables) using target integer widths and signedness.
+// enumerators or const variables) by C's rules for the target (constnum.go).
+// A constant binds only when Clang's probe of the variable folds it
+// (constprobe.go): a scalar binds the probe's value, and only when the
+// evaluation shows its initializer is defined C; a record binds the
+// evaluation of its fields.
 
 package cimport
 
@@ -58,8 +62,32 @@ func (e *emitter) emitConstVar(d *decl) bool {
 	if !ok {
 		return false
 	}
+	// Clang folds the probe's copy of the variable only when the variable
+	// is a constant: not weak (another definition may replace it at link
+	// time) and not volatile.
+	p := e.constProbe(d.name)
+	if p == nil || !p.ok {
+		return false
+	}
+	if hasScalar {
+		// The value is Clang's, from the variable's probe; the evaluation
+		// above only vouches that the initializer is defined C.
+		if p.value == "" {
+			return false
+		}
+		if sc, ok = scalarOfLit(p.value, e.scalarPrimMk(rt)); !ok {
+			return false
+		}
+		lit = p.value
+	}
 	e.stats[d.imp].Decls++
 	e.stats[d.imp].Direct++
+	// C code that names the variable after its macro reads the macro, so a
+	// macro of its name that binds in its import keeps the name it would
+	// have alone, and the variable takes the next.
+	if h := p.hider; h != nil && h.imp == d.imp && h.ok && h.value != "" && h.mkName == "" {
+		h.mkName = e.scopes[d.imp].fresh(pascal(h.name), "Const")
+	}
 	mkName := e.scopes[d.imp].fresh(pascal(d.name), "Const")
 	w := &e.mods[d.imp].items
 	w.WriteString("\n// C: const " + d.name + "\n")
@@ -208,31 +236,33 @@ func (e *emitter) evalRecordInit(n *jnode, rd *decl, imp int) (string, bool) {
 	return recQual + "(" + strings.Join(parts, ", ") + ")", true
 }
 
-// evalScalar evaluates a scalar constant AST expression.
+// evalScalar evaluates a scalar constant AST expression by C's rules for
+// the target (constnum.go): integers wrap to their type's width, a value
+// of type float is rounded to float, a comparison is unsigned when its
+// operands are and a conversion to _Bool tests for non-zero. It refuses
+// what C leaves undefined, what depends on plain char's signedness, and an
+// operator whose operand or result is of a type it does not model
+// (pointer arithmetic, __int128, _BitInt, floating types other than float
+// and double); a cast passes a pointer's address through.
 func (e *emitter) evalScalar(n *jnode, depth int) (constScalar, bool) {
 	if n == nil || depth > 64 {
 		return constScalar{}, false
 	}
-	bits, signed, hasType := e.jtypeWidthSign(n.Type)
+	nt := e.numOf(n.Type)
+	bits, signed, hasType := nt.bits, nt.signed, nt.kind == numInt
 	switch n.Kind {
 	case "ConstantExpr":
-		if vs := n.valueStr(); vs != "" {
-			if u, ok := parseIntValue(vs, signed); ok {
-				return fitScalar(u, bits, signed, hasType), true
+		if vs := n.valueStr(); vs != "" && hasType {
+			if u, ok := parseIntValue(vs); ok {
+				return fitScalar(u, bits, signed, true), true
 			}
 		}
 		if kids := n.children(); len(kids) == 1 {
 			return e.evalScalar(&kids[0], depth+1)
 		}
-	case "IntegerLiteral":
-		vs := n.valueStr()
-		if u, ok := parseIntValue(vs, signed); ok {
-			return fitScalar(u, bits, signed, hasType), true
-		}
-	case "CharacterLiteral":
-		vs := n.valueStr()
-		if u, ok := parseIntValue(vs, true); ok {
-			return fitScalar(u, bits, signed, hasType), true
+	case "IntegerLiteral", "CharacterLiteral":
+		if u, ok := parseIntValue(n.valueStr()); ok && hasType {
+			return fitScalar(u, bits, signed, true), true
 		}
 	case "CXXBoolLiteralExpr", "BoolLiteral":
 		if n.valueStr() == "true" {
@@ -240,11 +270,18 @@ func (e *emitter) evalScalar(n *jnode, depth int) (constScalar, bool) {
 		}
 		return constScalar{u: 0, signed: false}, true
 	case "FloatingLiteral":
-		f, err := strconv.ParseFloat(n.valueStr(), 64)
-		if err == nil && !math.IsInf(f, 0) && !math.IsNaN(f) {
-			return constScalar{isFloat: true, f: f}, true
+		if nt.kind == numFloat {
+			// Clang writes the literal's value with enough digits to read
+			// back exactly at its own type's precision.
+			f, err := strconv.ParseFloat(n.valueStr(), nt.bits)
+			if err == nil && finite(f) {
+				return constScalar{isFloat: true, f: f}, true
+			}
 		}
 	case "ImplicitValueInitExpr":
+		if nt.kind == numFloat {
+			return constScalar{isFloat: true}, true
+		}
 		return constScalar{signed: signed}, true
 	case "ParenExpr":
 		if kids := n.children(); len(kids) == 1 {
@@ -262,37 +299,10 @@ func (e *emitter) evalScalar(n *jnode, depth int) (constScalar, bool) {
 		if !ok {
 			return constScalar{}, false
 		}
-		if v.isFloat {
-			if hasType && !isFloatJType(n.Type, e) {
-				if math.IsNaN(v.f) || math.IsInf(v.f, 0) {
-					return constScalar{}, false
-				}
-				if signed {
-					if v.f < -9223372036854775808.0 || v.f >= 9223372036854775808.0 {
-						return constScalar{}, false
-					}
-					return fitScalar(uint64(int64(v.f)), bits, signed, true), true
-				}
-				if v.f < 0 || v.f >= 18446744073709551616.0 {
-					return constScalar{}, false
-				}
-				return fitScalar(uint64(v.f), bits, signed, true), true
-			}
-			return v, true
-		}
-		if hasType && isFloatJType(n.Type, e) {
-			if v.signed {
-				return constScalar{isFloat: true, f: float64(int64(v.u))}, true
-			}
-			return constScalar{isFloat: true, f: float64(v.u)}, true
-		}
-		if hasType {
-			return fitScalar(v.u, bits, signed, true), true
-		}
-		return v, true
+		return convertScalar(v, e.numOf(kids[0].Type), nt)
 	case "UnaryOperator":
 		kids := n.children()
-		if len(kids) != 1 {
+		if len(kids) != 1 || !nt.modeled() || !e.numOf(kids[0].Type).modeled() {
 			return constScalar{}, false
 		}
 		v, ok := e.evalScalar(&kids[0], depth+1)
@@ -315,11 +325,11 @@ func (e *emitter) evalScalar(n *jnode, depth int) (constScalar, bool) {
 		}
 		switch n.Opcode {
 		case "+":
-			return fitScalar(v.u, bits, signed, hasType), true
+			return fitScalar(v.u, bits, signed, true), true
 		case "-":
-			return fitScalar(uint64(-int64(v.u)), bits, signed, hasType), true
+			return fitScalar(uint64(-int64(v.u)), bits, signed, true), true
 		case "~":
-			return fitScalar(^v.u, bits, signed, hasType), true
+			return fitScalar(^v.u, bits, signed, true), true
 		case "!":
 			if v.u == 0 {
 				return constScalar{u: 1, signed: true}, true
@@ -331,100 +341,19 @@ func (e *emitter) evalScalar(n *jnode, depth int) (constScalar, bool) {
 		if len(kids) != 2 {
 			return constScalar{}, false
 		}
+		lt := e.numOf(kids[0].Type)
+		if !nt.modeled() || !lt.modeled() || !e.numOf(kids[1].Type).modeled() {
+			return constScalar{}, false
+		}
 		a, okA := e.evalScalar(&kids[0], depth+1)
 		b, okB := e.evalScalar(&kids[1], depth+1)
-		if !okA || !okB || a.isFloat || b.isFloat {
+		if !okA || !okB {
 			return constScalar{}, false
 		}
-		opSigned := signed
-		if !hasType {
-			opSigned = a.signed && b.signed
-		}
-		var out uint64
-		switch n.Opcode {
-		case "+":
-			out = a.u + b.u
-		case "-":
-			out = a.u - b.u
-		case "*":
-			out = a.u * b.u
-		case "/":
-			if b.u == 0 {
-				return constScalar{}, false
-			}
-			if opSigned {
-				out = uint64(int64(a.u) / int64(b.u))
-			} else {
-				out = a.u / b.u
-			}
-		case "%":
-			if b.u == 0 {
-				return constScalar{}, false
-			}
-			if opSigned {
-				out = uint64(int64(a.u) % int64(b.u))
-			} else {
-				out = a.u % b.u
-			}
-		case "<<":
-			if b.u >= 64 {
-				return constScalar{}, false
-			}
-			out = a.u << b.u
-		case ">>":
-			if b.u >= 64 {
-				return constScalar{}, false
-			}
-			if a.signed {
-				out = uint64(int64(a.u) >> b.u)
-			} else {
-				out = a.u >> b.u
-			}
-		case "&":
-			out = a.u & b.u
-		case "|":
-			out = a.u | b.u
-		case "^":
-			out = a.u ^ b.u
-		case "==":
-			if a.u == b.u {
-				out = 1
-			}
-		case "!=":
-			if a.u != b.u {
-				out = 1
-			}
-		case "<":
-			if opSigned && int64(a.u) < int64(b.u) || !opSigned && a.u < b.u {
-				out = 1
-			}
-		case "<=":
-			if opSigned && int64(a.u) <= int64(b.u) || !opSigned && a.u <= b.u {
-				out = 1
-			}
-		case ">":
-			if opSigned && int64(a.u) > int64(b.u) || !opSigned && a.u > b.u {
-				out = 1
-			}
-		case ">=":
-			if opSigned && int64(a.u) >= int64(b.u) || !opSigned && a.u >= b.u {
-				out = 1
-			}
-		case "&&":
-			if a.u != 0 && b.u != 0 {
-				out = 1
-			}
-		case "||":
-			if a.u != 0 || b.u != 0 {
-				out = 1
-			}
-		default:
-			return constScalar{}, false
-		}
-		return fitScalar(out, bits, opSigned, hasType), true
+		return binaryScalar(n.Opcode, a, b, lt, nt)
 	case "ConditionalOperator":
 		kids := n.children()
-		if len(kids) != 3 {
+		if len(kids) != 3 || !nt.modeled() || !e.numOf(kids[0].Type).modeled() {
 			return constScalar{}, false
 		}
 		cond, ok := e.evalScalar(&kids[0], depth+1)
@@ -441,10 +370,7 @@ func (e *emitter) evalScalar(n *jnode, depth int) (constScalar, bool) {
 		}
 		switch n.ReferencedDecl.Kind {
 		case "EnumConstantDecl":
-			if v, ok := e.u.enumVals[n.ReferencedDecl.ID]; ok {
-				if !hasType {
-					return constScalar{u: uint64(v), signed: true}, true
-				}
+			if v, ok := e.u.enumVals[n.ReferencedDecl.ID]; ok && hasType {
 				return fitScalar(uint64(v), bits, signed, true), true
 			}
 		case "VarDecl":
@@ -459,7 +385,7 @@ func (e *emitter) evalScalar(n *jnode, depth int) (constScalar, bool) {
 	return constScalar{}, false
 }
 
-func parseIntValue(s string, signed bool) (uint64, bool) {
+func parseIntValue(s string) (uint64, bool) {
 	if s == "" {
 		return 0, false
 	}
@@ -468,9 +394,6 @@ func parseIntValue(s string, signed bool) (uint64, bool) {
 	}
 	if n, err := strconv.ParseInt(s, 10, 64); err == nil {
 		return uint64(n), true
-	}
-	if !signed {
-		return 0, false
 	}
 	return 0, false
 }
@@ -493,51 +416,6 @@ func fitScalar(u uint64, bits int, signed, hasType bool) constScalar {
 		}
 	}
 	return constScalar{u: u, signed: signed}
-}
-
-func (e *emitter) jtypeWidthSign(jt *jtype) (bits int, signed, ok bool) {
-	if jt == nil {
-		return 0, false, false
-	}
-	qt := jt.Desugared
-	if qt == "" {
-		qt = jt.QualType
-	}
-	t := e.resolve(parseType(qt))
-	if t == nil {
-		return 0, false, false
-	}
-	switch t.kind {
-	case tBuiltin:
-		m, sz, ok := e.builtin(t.name)
-		if !ok || sz == 0 {
-			return 0, false, false
-		}
-		if m == "bool" {
-			return 1, false, true
-		}
-		return int(sz * 8), m[0] == 'i', true
-	case tEnum:
-		ed := e.tagDecl(t)
-		if ed == nil {
-			return 32, true, true
-		}
-		it := e.enumInt(ed)
-		return typeWidthSignMk(it)
-	}
-	return 0, false, false
-}
-
-func isFloatJType(jt *jtype, e *emitter) bool {
-	if jt == nil {
-		return false
-	}
-	qt := jt.Desugared
-	if qt == "" {
-		qt = jt.QualType
-	}
-	t := e.resolve(parseType(qt))
-	return t != nil && t.kind == tBuiltin && (t.name == "float" || t.name == "double")
 }
 
 func (e *emitter) scalarPrimMk(rt *ctype) string {
@@ -584,30 +462,28 @@ func typeWidthSignMk(mk string) (bits int, signed, ok bool) {
 }
 
 func formatScalarMk(v constScalar, mk string) (string, bool) {
-	if v.isFloat {
+	if v.isFloat || mk == "f32" || mk == "f64" {
 		if mk != "f32" && mk != "f64" {
 			return "", false
 		}
-		if math.IsInf(v.f, 0) || math.IsNaN(v.f) {
+		bits := 64
+		if mk == "f32" {
+			bits = 32
+		}
+		f := v.f
+		if !v.isFloat {
+			f = intToFloat(v, bits)
+		}
+		f = roundFloat(f, bits)
+		if !finite(f) {
 			return "", false
 		}
-		s := strconv.FormatFloat(v.f, 'f', -1, 64)
+		// The shortest decimal that reads back as the same float64; for an
+		// f32 that float64 is the float's value, so it reads back exactly.
+		s := strconv.FormatFloat(f, 'f', -1, 64)
 		if len(s) > 64 {
 			return "", false
 		}
-		if !strings.Contains(s, ".") {
-			s += ".0"
-		}
-		return s, true
-	}
-	if mk == "f32" || mk == "f64" {
-		var f float64
-		if v.signed {
-			f = float64(int64(v.u))
-		} else {
-			f = float64(v.u)
-		}
-		s := strconv.FormatFloat(f, 'f', -1, 64)
 		if !strings.Contains(s, ".") {
 			s += ".0"
 		}
