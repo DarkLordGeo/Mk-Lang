@@ -6,8 +6,9 @@
 // What: TestRt_RootScopeLinearAndBorrowEdges, TestRt_RootScopeRuntimePanics,
 // TestRt_RootAndExternalStackCallbacks, and TestRt_RootsCrossTargetCheck.
 //
-// How: runs mk check on linear/borrow edge programs and across every hosted
-// target, builds and runs runtime panic cases, and builds an external package
+// How: runs mk check on linear/borrow edge programs and, for a package whose
+// app module may hold unsafe (Visit needs it), across every hosted target;
+// builds such a package and runs its runtime panic cases; and builds a package
 // with an export extern callback, bodiless extern memcmp, and fault filter
 // invoked from a switched heap stack under MK_CARRIERS=1 in dev and release.
 
@@ -195,12 +196,16 @@ export Main(sys: &System) {
         defer rs.Free()
         var r := rs.Push(u64(1))
         defer r.Pop()
-        rs.Visit(fn(slot: mut u64) {
-            _ = slot
-            rs.Visit(fn(inner: mut u64) {
-                _ = inner
+        unsafe "the visitor writes no slot" {
+            rs.Visit(fn(slot: mut u64) {
+                _ = slot
+                unsafe "the inner visitor writes no slot" {
+                    rs.Visit(fn(inner: mut u64) {
+                        _ = inner
+                    })
+                }
             })
-        })
+        }
         return
     }
     if mode == "visitpush" {
@@ -208,11 +213,13 @@ export Main(sys: &System) {
         defer rs.Free()
         var r := rs.Push(u64(1))
         defer r.Pop()
-        rs.Visit(fn(slot: mut u64) {
-            _ = slot
-            var r2 := rs.Push(u64(2))
-            r2.Pop()
-        })
+        unsafe "the visitor writes no slot" {
+            rs.Visit(fn(slot: mut u64) {
+                _ = slot
+                var r2 := rs.Push(u64(2))
+                r2.Pop()
+            })
+        }
         return
     }
     if mode == "badbounds1" {
@@ -227,7 +234,22 @@ export Main(sys: &System) {
     }
 }
 `
-	exe := buildNative(t, nil, src)
+	root := t.TempDir()
+	stdDir := ""
+	if !mkIsInternal(t) {
+		stdDir = copyStd(t, root, nil)
+	}
+	dir := rootsWritePkg(t, root, `"src/app"`, map[string]string{"app": src})
+	exe := filepath.Join(dir, "rootpanics")
+	if runtime.GOOS == "windows" {
+		exe += ".exe"
+	}
+	if out, status := mkCmd(t, dir, stdDir, "build", "-o", exe, "."); status != 0 {
+		if strings.Contains(out, "no usable LLVM") {
+			t.Skipf("needs the LLVM toolchain: %s", out)
+		}
+		t.Fatalf("mk build: status %d\n%s", status, out)
+	}
 	cases := []struct {
 		mode string
 		want string
@@ -507,9 +529,11 @@ export Main(sys: &System) {
     defer rs.Free()
     var r := rs.Push(u64(42))
     defer r.Pop()
-    rs.Visit(fn(slot: mut u64) {
-        *slot = *slot + 1
-    })
+    unsafe "every slot of rs holds a u64 handle, not an address" {
+        rs.Visit(fn(slot: mut u64) {
+            *slot = *slot + 1
+        })
+    }
     r.Set(r.Get() + 1)
     var ext := runtime.EnterExternalStack(0x1000, 0x2000)
     defer ext.Leave()
@@ -519,9 +543,7 @@ export Main(sys: &System) {
     })
 }
 `
-	if err := os.WriteFile(filepath.Join(root, "cross.mk"), []byte(src), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	dir := rootsWritePkg(t, root, `"src/app"`, map[string]string{"app": src})
 	for _, target := range []string{
 		"x86_64-windows",
 		"x86_64-linux",
@@ -532,7 +554,7 @@ export Main(sys: &System) {
 		"aarch64-nutshell",
 	} {
 		t.Run(target, func(t *testing.T) {
-			if out, status := mkCmd(t, root, stdDir, "check", "--target", target, "cross.mk"); status != 0 {
+			if out, status := mkCmd(t, dir, stdDir, "check", "--target", target, "."); status != 0 {
 				t.Errorf("mk check --target %s failed (%d):\n%s", target, status, out)
 			}
 		})
