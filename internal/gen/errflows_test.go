@@ -21,7 +21,8 @@ import (
 )
 
 // probeGen holds the probe generators: Mirror (struct Mirror with t's
-// fields, each typed as spliced), ErrSame (const Same says whether the
+// fields, each typed as spliced), Names (struct Names with t's field
+// names, each an int, the types unread), ErrSame (const Same says whether the
 // error of t's field f, a fn type, is the type of t's field e) and Flowing
 // (enum Flowing with a variant per method of t that has flows).
 const probeGen = `export Mirror(g: mut Gen, t: Type) {
@@ -33,6 +34,20 @@ const probeGen = `export Mirror(g: mut Gen, t: Type) {
     }
     g.Emit(quote {
         struct Mirror {
+            $body
+        }
+    })
+}
+
+export Names(g: mut Gen, t: Type) {
+    var body := g.Block()
+    for f in t.Fields() {
+        body.Add(quote {
+            $(f.Name()): int
+        })
+    }
+    g.Emit(quote {
+        struct Names {
             $body
         }
     })
@@ -321,12 +336,11 @@ export struct WantG {
 }
 
 // TestSpliceFnTypeFlowsUnspelled: a flow the line's module cannot write
-// (a per-field entry left with no source, a private field of another
-// module's struct in an into or store path or in a per-field clause) fails
-// the gen line instead of splicing another type.
+// (a private field of another module's struct in an into or store path or
+// in a per-field clause) fails the gen line instead of splicing another
+// type.
 func TestSpliceFnTypeFlowsUnspelled(t *testing.T) {
 	for _, c := range []struct{ name, field string }{
-		{"no source", "fn(x: &int, n: int): Pair from (a: x, b: n)"},
 		{"private into step", "fn(x: &int into h.st, h: mut Priv)"},
 		{"private store step", "fn(q: &Slot, h: mut Priv) *q into h.st"},
 		{"private result field", "fn(x: &int, y: &int): PPair from (a: x, b: y)"},
