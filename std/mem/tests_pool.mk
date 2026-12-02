@@ -146,6 +146,64 @@ test "Pool.GetManyMut3 refuses stale, vacant, foreign and out-of-range handles" 
     Assert(p.GetManyMut3(a, b, reused).IsSome())
 }
 
+test "Pool GetManyMut lends nested values in handle order and accepts an empty request" (sys: &System) {
+    var p := Pool[[2]int].New(sys.arena)
+    empty: [0]Handle[[2]int] = []
+    Assert(p.GetManyMut(empty).IsSome())
+    h0 := try p.Add([10, 11])
+    h1 := try p.Add([20, 21])
+    h2 := try p.Add([30, 31])
+    h3 := try p.Add([40, 41])
+    Assert(p.GetManyMut[0]([]).IsSome())
+    // These four handles name distinct live values.
+    refs := p.GetManyMut([h3, h1, h0, h2]).Must()
+    for i in 0..4 {
+        (*refs[i])[1] = i
+    }
+    Assert((*p.Get(h0).Must())[1] == 2 && (*p.Get(h1).Must())[1] == 1)
+    Assert((*p.Get(h2).Must())[1] == 3 && (*p.Get(h3).Must())[1] == 0)
+    // h2 is still live after those writes.
+    one := p.GetManyMut[1]([h2]).Must()
+    (*one[0])[0] = 99
+    Assert((*p.Get(h2).Must())[0] == 99)
+}
+
+test "Pool GetManyMut rejects duplicate, stale, vacant, foreign and out-of-range handles" (sys: &System) {
+    var p := Pool[int].New(sys.arena)
+    a := try p.Add(1)
+    b := try p.Add(2)
+    c := try p.Add(3)
+    stale := try p.Add(4)
+    var other := Pool[int].New(sys.arena)
+    foreign := try other.Add(5)
+    Assert(p.Free(stale))
+    vacant := Handle[int](idx: stale.idx, ver: stale.ver +% 1)
+    past_end := Handle[int](idx: 4, ver: a.ver)
+    far := Handle[int](idx: 0xFFFFFFFF, ver: a.ver)
+    Assert(PoolMatch(&p, vacant))
+    Assert(p.GetManyMut([foreign, b, c]).IsNone())
+    for bad in [stale, vacant, past_end, far] {
+        for i in 0..4 {
+            var hs := [a, b, c, bad]
+            hs.Swap(i, 3)
+            Assert(p.GetManyMut(hs).IsNone())
+        }
+    }
+    reused := try p.Add(5)
+    Assert(reused.Eq(&vacant))
+    live := [a, b, c, reused]
+    for i in 0..4 {
+        for j in i + 1..4 {
+            var hs := live
+            hs[j] = hs[i]
+            Assert(p.GetManyMut(hs).IsNone())
+        }
+    }
+    Assert(p.GetManyMut([a, b, c, stale]).IsNone())
+    Assert(p.GetManyMut([a, b, stale, reused]).IsNone())
+    Assert(p.GetManyMut(live).IsSome())
+}
+
 test "another pool's handle at the same slot is refused" (sys: &System) {
     var p := Pool[int].New(sys.arena)
     var q := Pool[int].New(sys.arena)
