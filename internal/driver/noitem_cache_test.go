@@ -6,13 +6,16 @@
 // changed.
 //
 // What: TestNoItemCache_PrivateNameEdits (each edit and its reverse, warm
-// plainly and with CacheVerify) and TestNoItemCache_FoldedNeighbourReused
-// (a unit whose negative read has a folded neighbour is reused).
+// plainly, with CacheVerify and with the release front end),
+// TestNoItemCache_FoldedNeighbourReused (a unit whose negative read has a
+// folded neighbour is reused) and TestNoItemCache_ForeignMissHits (a module
+// that keeps such a read still hits when nothing it read changed).
 //
 // How: checks a two-module tree cold, edits the imported module, checks warm
 // and compares the --json with a cold check of the edited tree into a fresh
 // cache; the reuse test edits a sibling body and asserts the unit with the
-// negative read is loaded, not rechecked.
+// negative read is loaded, not rechecked; the hit test asserts which
+// modules miss after no edit and after an unrelated private edit.
 
 package driver
 
@@ -186,6 +189,76 @@ func TestNoItemCache_FoldedNeighbourReused(t *testing.T) {
 			}
 			if len(warm.Report.Diags) > 0 {
 				t.Errorf("warm check:\n%s", warm.Report.Text(warm.Sources))
+			}
+		})
+	}
+}
+
+// TestNoItemCache_ForeignMissHits: a module whose stored reads keep a miss
+// in another module's namespace hits while nothing it read changed. Method:
+// a.A misses b.T's member Z (E0203). Restated: a.K's restatement records
+// that b has no `Arch`, beside b's private `ARCH`. A check with no edit
+// resolves no module and replays a's diagnostics; adding an unrelated
+// private function to b misses b alone; in the Method tree, adding the
+// private T.Z then gives E0204, and a check after it resolves nothing.
+func TestNoItemCache_ForeignMissHits(t *testing.T) {
+	t.Parallel()
+	const bT = "export struct T {\n    export n: int\n}\n\nexport NewT(): T {\n    return T(n: 1)\n}\n"
+	const restated = "export F[const N: int](): int\n    requires N < 4 && Arch.X64 == Arch.X64\n{\n    return N\n}\n" +
+		"\nexport G(): int {\n    return ARCH()\n}\n\nARCH(): int {\n    return 1\n}\n"
+	const restating = "import b\n\nK[const M: int](): int\n    requires M < 4 && Arch.X64 == Arch.X64\n{\n    return b.F[M]()\n}\n\n" +
+		"export Pick(): int {\n    return K[1]()\n}\n"
+	const unrelated = "\nOther(): int {\n    return 5\n}\n"
+	base := Config{Target: types.X86_64Windows, BuildID: source.HashString("test", "mk"), LazyStd: true}
+	seed := stdSeedCheck(t, base)
+	for _, tc := range []struct {
+		name, a, b, added string
+		want              []string
+	}{
+		{"Method", "import b\n\nexport A(): int {\n    t := b.NewT()\n    return t.Z()\n}\n", bT,
+			"\nT.Z(&self): int {\n    return self.n\n}\n", []string{"E0203"}},
+		{"Restated", restating, restated, "", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := writeTree(t, map[string]string{"pkg.mk": manifest(nil), "a/a.mk": tc.a, "b/b.mk": tc.b})
+			cfg := base
+			cfg.Root = dir
+			cfg.CacheDir = seededCache(t, seed)
+			cold := frontCheck(t, cfg)
+			if !slices.Equal(codes(cold), tc.want) || len(cold.Trace.NotStored) > 0 {
+				t.Fatalf("cold codes %q, want %q; not stored %q", codes(cold), tc.want, cold.Trace.NotStored)
+			}
+			warm := frontCheck(t, cfg)
+			if got := pkgOnly(warm.Trace.ModulesResolved); len(got) > 0 || !slices.Contains(warm.Trace.ModulesFromCache, "a") {
+				t.Errorf("no edit: resolved %q, from cache %q", got, warm.Trace.ModulesFromCache)
+			}
+			if !bytes.Equal(jsonOf(t, warm), jsonOf(t, cold)) {
+				t.Errorf("no edit: warm %s, cold %s", jsonOf(t, warm), jsonOf(t, cold))
+			}
+			b := tc.b + unrelated
+			if err := os.WriteFile(filepath.Join(dir, "b", "b.mk"), []byte(b), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			other := frontCheck(t, cfg)
+			if got := pkgOnly(other.Trace.ModulesResolved); !slices.Equal(got, []string{"b"}) {
+				t.Errorf("unrelated private edit: resolved %q, want [b]", got)
+			}
+			if !bytes.Equal(jsonOf(t, other), jsonOf(t, cold)) {
+				t.Errorf("unrelated private edit: warm %s, cold %s", jsonOf(t, other), jsonOf(t, cold))
+			}
+			if tc.added == "" {
+				return
+			}
+			if err := os.WriteFile(filepath.Join(dir, "b", "b.mk"), []byte(b+tc.added), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if got := codes(frontCheck(t, cfg)); !slices.Equal(got, []string{"E0204"}) {
+				t.Errorf("name added: codes %q, want [E0204]", got)
+			}
+			again := frontCheck(t, cfg)
+			if got := pkgOnly(again.Trace.ModulesResolved); len(got) > 0 || !slices.Equal(codes(again), []string{"E0204"}) {
+				t.Errorf("after the name was added, no edit: resolved %q, codes %q", got, codes(again))
 			}
 		})
 	}
