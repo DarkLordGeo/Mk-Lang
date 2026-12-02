@@ -12052,6 +12052,8 @@ Slice[T].Has(&self, x: &T): bool
 Slice[T].Index(&self, x: &T): ?int
 Slice[T].SplitAt(mut self, i: int): (left: mut []T, right: mut []T) from self
 Slice[T].GetPair(mut self, i: int, j: int): ?(a: mut T, b: mut T) from self
+Slice[T].GetManyMut3(mut self, i: int, j: int, k: int): ?(a: mut T, b: mut T, c: mut T) from self
+Slice[T].GetManyMut[const N: int](mut self, idx: [N]int): ?[N]mut T from self
 Slice[T].Chunks(&self, n: int): Chunks[T] from self
 Slice[T].ChunksMut(mut self, n: int): ChunksMut[T] from self
 Slice[T].IterMut(mut self): SliceIterMut[T] from self
@@ -13144,11 +13146,15 @@ PoolIter[T].Next(mut self): ?(handle: Handle[T], value: &T) from self.pool
 PoolIterMut[T].Next(mut self): ?(handle: Handle[T], value: mut T) from self.pool
 Pool[T].Sweep(mut self, const keep: fn(Handle[T], &T): bool): int
 Pool[T].GetPair(mut self, h: Handle[T], k: Handle[T]): ?(a: mut T, b: mut T) from self
+Pool[T].GetManyMut3(mut self, h: Handle[T], k: Handle[T], m: Handle[T]): ?(a: mut T, b: mut T, c: mut T) from self
+Pool[T].GetManyMut[const N: int](mut self, handles: [N]Handle[T]): ?[N]mut T from self
 HeapPool[T].New(a: &Alloc): HeapPool[T]
 HeapPool[T].Add(mut self, a: &Alloc, x: T into self): OutOfMemory!Handle[T]
 HeapPool[T].Get(&self, h: Handle[T]): ?&T
 HeapPool[T].GetMut(mut self, h: Handle[T]): ?mut T
 HeapPool[T].GetPair(mut self, h: Handle[T], k: Handle[T]): ?(a: mut T, b: mut T) from self
+HeapPool[T].GetManyMut3(mut self, h: Handle[T], k: Handle[T], m: Handle[T]): ?(a: mut T, b: mut T, c: mut T) from self
+HeapPool[T].GetManyMut[const N: int](mut self, handles: [N]Handle[T]): ?[N]mut T from self
 HeapPool[T].Take(mut self, h: Handle[T]): ?T
 HeapPool[T].Replace(mut self, h: Handle[T], x: T into self): (ok: bool, value: T)
 HeapPool[T].FreeWith(mut self, h: Handle[T], const release: fn(T)): bool

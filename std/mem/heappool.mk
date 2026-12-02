@@ -4,8 +4,8 @@
 // linear values explicitly.
 //
 // What: HeapPool[T], HeapPoolIter[T] and HeapPoolIterMut[T]: New, Add, Get,
-// GetMut, GetPair, Take, Replace, FreeWith, Remove, Len, Iter, IterMut,
-// Sweep, SweepWith, Free, FreeEmpty and FreeEach.
+// GetMut, GetPair, GetManyMut3, GetManyMut, Take, Replace, FreeWith, Remove,
+// Len, Iter, IterMut, Sweep, SweepWith, Free, FreeEmpty and FreeEach.
 //
 // How: shares Handle[T] and PoolBase / PoolIds with Pool[T], uses an
 // intrusive free list of vacant slots (head + HeapSlot.next) so slot
@@ -262,6 +262,56 @@ export HeapPool[T].GetPair(mut self, h: Handle[T], k: Handle[T]): ?(a: mut T, b:
         }
     }
     return none
+}
+
+/// The values of h, k and m, writable in argument order. Returns none if
+/// two handles name the same slot or any names no live value of this pool.
+/// O(1); allocates nothing.
+export HeapPool[T].GetManyMut3(mut self, h: Handle[T], k: Handle[T], m: Handle[T]): ?(a: mut T, b: mut T, c: mut T) from self {
+    if h.idx == k.idx || h.idx == m.idx || k.idx == m.idx || !HeapPoolMatch(&*self, h) || !HeapPoolMatch(&*self, k) || !HeapPoolMatch(&*self, m) {
+        return none
+    }
+    unsafe "the handles match three distinct initialized slots of self; only present payloads are lent, and their disjoint references carry self's mut loan" {
+        a := mut *raw.Offset(self.slots, int(h.idx))
+        b := mut *raw.Offset(self.slots, int(k.idx))
+        c := mut *raw.Offset(self.slots, int(m.idx))
+        if x := mut a.val {
+            if y := mut b.val {
+                if z := mut c.val {
+                    return some((a: x, b: y, c: z))
+                }
+            }
+        }
+    }
+    return none
+}
+
+/// Lends the values in handle order. Returns none on repeated slots or
+/// handles that name no live value, and some of an empty array for N = 0.
+/// O(N^2) duplicate scan, O(N) stack space, no heap or arena allocation.
+export HeapPool[T].GetManyMut[const N: int](mut self, handles: [N]Handle[T]): ?[N]mut T from self {
+    var ptrs: [N]*T = [raw.Null[T](); N]
+    for i in 0..N {
+        h := handles[i]
+        if !HeapPoolMatch(&*self, h) {
+            return none
+        }
+        for j in 0..i {
+            if handles[j].idx == h.idx {
+                return none
+            }
+        }
+        s := HeapPoolSlot(self.slots, int(h.idx))
+        if v := mut s.val {
+            ptrs[i] = raw.OfMut(v)
+            continue
+        }
+        return none
+    }
+    // *T and mut T have the same representation.
+    unsafe "every entry points to the live payload of a distinct slot under self's exclusive loan" {
+        return some(raw.Read(raw.PtrCast[[N]*T, [N]mut T](raw.Of(&ptrs))))
+    }
 }
 
 /// Removes h's value from the pool, makes its handles stale and returns it;

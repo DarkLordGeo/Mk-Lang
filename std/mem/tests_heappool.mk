@@ -161,6 +161,156 @@ test "HeapPool supports linear T via Take, Replace, FreeWith, SweepWith, FreeEac
     Assert(closed.Load() == 6)
 }
 
+test "HeapPool.GetManyMut3 lends live handles in order and rejects repeats" (sys: &System) {
+    a := sys.heap.Alloc()
+    var p := HeapPool[int].New(a)
+    onerr p.Free(a)
+    var hs := List[Handle[int]].New(sys.arena)
+    for i in 0..5 {
+        try hs.Push(try p.Add(a, i))
+    }
+    for i in 0..5 {
+        for j in 0..5 {
+            for k in 0..5 {
+                if i == j || j == k || i == k {
+                    Assert(p.GetManyMut3(hs[i], hs[j], hs[k]).IsNone())
+                    continue
+                }
+                // These are three distinct live handles.
+                r := p.GetManyMut3(hs[i], hs[j], hs[k]).Must()
+                *r.a += 10
+                *r.b += 20
+                *r.c += 30
+                for n in 0..5 {
+                    delta := if n == i { 10 } else if n == j { 20 } else if n == k { 30 } else { 0 }
+                    value := p.GetMut(hs[n]).Must()
+                    Assert(*value == n + delta)
+                    *value = n
+                }
+            }
+        }
+    }
+    p.Free(a)
+}
+
+test "HeapPool.GetManyMut3 refuses stale, vacant, foreign and out-of-range handles" (sys: &System) {
+    a := sys.heap.Alloc()
+    var p := HeapPool[int].New(a)
+    onerr p.Free(a)
+    h1 := try p.Add(a, 1)
+    h2 := try p.Add(a, 2)
+    stale := try p.Add(a, 3)
+    var other := HeapPool[int].New(a)
+    onerr other.Free(a)
+    _ = try other.Add(a, 4)
+    _ = try other.Add(a, 5)
+    foreign := try other.Add(a, 6)
+    Assert(p.Remove(stale))
+    vacant := Handle[int](idx: stale.idx, ver: stale.ver +% 1)
+    past_end := Handle[int](idx: 3, ver: h1.ver)
+    far := Handle[int](idx: 0xFFFFFFFF, ver: h1.ver)
+    Assert(HeapPoolMatch(&p, vacant))
+    for bad in [stale, vacant, foreign, past_end, far] {
+        Assert(p.GetManyMut3(bad, h1, h2).IsNone())
+        Assert(p.GetManyMut3(h1, bad, h2).IsNone())
+        Assert(p.GetManyMut3(h1, h2, bad).IsNone())
+    }
+    reused := try p.Add(a, 7)
+    Assert(reused.Eq(&vacant))
+    Assert(p.GetManyMut3(stale, h1, h2).IsNone())
+    Assert(p.GetManyMut3(h1, stale, h2).IsNone())
+    Assert(p.GetManyMut3(h1, h2, stale).IsNone())
+    Assert(p.GetManyMut3(h1, h2, reused).IsSome())
+    other.Free(a)
+    p.Free(a)
+}
+
+test "HeapPool.GetManyMut3 writes fields of three linear values without consuming them" (sys: &System) {
+    closed := Cell[int].New(0)
+    a := sys.heap.Alloc()
+    var p := HeapPool[HpToken].New(a)
+    onerr p.FreeEach(a, fn(t: HpToken) { HpClose(t) })
+    h1 := try HpAddMust(mut p, a, 1, &closed)
+    h2 := try HpAddMust(mut p, a, 2, &closed)
+    h3 := try HpAddMust(mut p, a, 3, &closed)
+    // The three token handles are distinct and live.
+    r := p.GetManyMut3(h2, h3, h1).Must()
+    r.a.id += 10
+    r.b.id += 20
+    r.c.id += 30
+    Assert(p.Get(h1).Must().id == 31)
+    Assert(p.Get(h2).Must().id == 12)
+    Assert(p.Get(h3).Must().id == 23)
+    p.FreeEach(a, fn(t: HpToken) { HpClose(t) })
+    Assert(closed.Load() == 3)
+}
+
+test "HeapPool GetManyMut writes linear values without consuming them" (sys: &System) {
+    closed := Cell[int].New(0)
+    a := sys.heap.Alloc()
+    var p := HeapPool[HpToken].New(a)
+    onerr p.FreeEach(a, fn(t: HpToken) { HpClose(t) })
+    empty: [0]Handle[HpToken] = []
+    Assert(p.GetManyMut(empty).IsSome())
+    h0 := try HpAddMust(mut p, a, 1, &closed)
+    h1 := try HpAddMust(mut p, a, 2, &closed)
+    h2 := try HpAddMust(mut p, a, 3, &closed)
+    h3 := try HpAddMust(mut p, a, 4, &closed)
+    // These four handles name distinct live tokens.
+    refs := p.GetManyMut([h3, h1, h0, h2]).Must()
+    for i in 0..4 {
+        (*refs[i]).id += (i + 1) * 10
+    }
+    Assert(p.Get(h0).Must().id == 31 && p.Get(h1).Must().id == 22)
+    Assert(p.Get(h2).Must().id == 43 && p.Get(h3).Must().id == 14)
+    // h3 is still live after those writes.
+    one := p.GetManyMut[1]([h3]).Must()
+    (*one[0]).id = 99
+    Assert(p.Get(h3).Must().id == 99 && closed.Load() == 0)
+    p.FreeEach(a, fn(t: HpToken) { HpClose(t) })
+    Assert(closed.Load() == 4)
+}
+
+test "HeapPool GetManyMut rejects duplicate, stale, vacant, foreign and out-of-range handles" (sys: &System) {
+    a := sys.heap.Alloc()
+    var p := HeapPool[int].New(a)
+    onerr p.Free(a)
+    h0 := try p.Add(a, 1)
+    h1 := try p.Add(a, 2)
+    h2 := try p.Add(a, 3)
+    stale := try p.Add(a, 4)
+    var other := HeapPool[int].New(a)
+    defer other.Free(a)
+    foreign := try other.Add(a, 5)
+    Assert(p.Remove(stale))
+    vacant := Handle[int](idx: stale.idx, ver: stale.ver +% 1)
+    past_end := Handle[int](idx: 4, ver: h0.ver)
+    far := Handle[int](idx: 0xFFFFFFFF, ver: h0.ver)
+    Assert(HeapPoolMatch(&p, vacant))
+    Assert(p.GetManyMut([foreign, h1, h2]).IsNone())
+    for bad in [stale, vacant, past_end, far] {
+        for i in 0..4 {
+            var hs := [h0, h1, h2, bad]
+            hs.Swap(i, 3)
+            Assert(p.GetManyMut(hs).IsNone())
+        }
+    }
+    reused := try p.Add(a, 5)
+    Assert(reused.Eq(&vacant))
+    live := [h0, h1, h2, reused]
+    for i in 0..4 {
+        for j in i + 1..4 {
+            var hs := live
+            hs[j] = hs[i]
+            Assert(p.GetManyMut(hs).IsNone())
+        }
+    }
+    Assert(p.GetManyMut([h0, h1, h2, stale]).IsNone())
+    Assert(p.GetManyMut([h0, h1, stale, reused]).IsNone())
+    Assert(p.GetManyMut(live).IsSome())
+    p.Free(a)
+}
+
 test "HeapPool deep Free and OOM preserve resources" (sys: &System) {
     var c := Counting.New(sys.heap.Alloc())
     a := c.Alloc()

@@ -117,6 +117,152 @@ test "GetPair on a List gives both elements mut" (sys: &System) {
     Assert(xs[9] == 109 && xs[0] == 200)
 }
 
+test "GetManyMut3 lends the requested array elements in order" {
+    for i in 0..5 {
+        for j in 0..5 {
+            for k in 0..5 {
+                var xs := [0, 1, 2, 3, 4]
+                if i == j || j == k || i == k {
+                    Assert(xs.GetManyMut3(i, j, k).IsNone())
+                    continue
+                }
+                // The three indices are distinct and within the array.
+                p := xs.GetManyMut3(i, j, k).Must()
+                *p.a += 10
+                *p.b += 20
+                *p.c += 30
+                for n in 0..5 {
+                    delta := if n == i { 10 } else if n == j { 20 } else if n == k { 30 } else { 0 }
+                    Assert(xs[n] == n + delta)
+                }
+            }
+        }
+    }
+}
+
+test "GetManyMut3 rejects any out-of-range index without panicking" {
+    var xs := [0, 1, 2, 3, 4]
+    for bad in [-1, 5, -0x7FFFFFFFFFFFFFFF - 1, 0x7FFFFFFFFFFFFFFF] {
+        Assert(xs.GetManyMut3(bad, 0, 1).IsNone())
+        Assert(xs.GetManyMut3(0, bad, 1).IsNone())
+        Assert(xs.GetManyMut3(0, 1, bad).IsNone())
+    }
+    var empty: [0]int = []
+    var short := [0, 1]
+    Assert(empty.GetManyMut3(0, 1, 2).IsNone())
+    Assert(short.GetManyMut3(0, 1, 2).IsNone())
+}
+
+TvTripleSlice(): int {
+    var xs := [1, 2, 3, 4]
+    s := mut xs[1..]
+    // All three indices are in the subslice.
+    (a, b, c) := s.GetManyMut3(2, 0, 1).Must()
+    *a = 7
+    *b = 8
+    *c = 9
+    return xs[0] * 1000 + xs[1] * 100 + xs[2] * 10 + xs[3]
+}
+
+const TvTripleAtCompileTime = TvTripleSlice()
+
+test "GetManyMut3 borrows a mutable subslice at compile time and at run time" {
+    Assert(TvTripleAtCompileTime == 1897)
+    Assert(TvTripleSlice() == TvTripleAtCompileTime)
+}
+
+test "GetManyMut3 on a List lends its nested elements" (sys: &System) {
+    var xs := List[[2]int].New(sys.arena)
+    try xs.Push([1, 2])
+    try xs.Push([3, 4])
+    try xs.Push([5, 6])
+    // The list holds exactly these three elements.
+    p := xs.GetManyMut3(1, 2, 0).Must()
+    (*p.a)[0] = 7
+    (*p.b)[1] = 8
+    (*p.c)[0] = 9
+    Assert(xs[0][0] == 9 && xs[0][1] == 2)
+    Assert(xs[1][0] == 7 && xs[1][1] == 4)
+    Assert(xs[2][0] == 5 && xs[2][1] == 8)
+}
+
+test "GetManyMut pointer and mutable reference representations agree" {
+    Assert(SizeOf[*u8]() == SizeOf[mut u8]())
+    Assert(AlignOf[*u8]() == AlignOf[mut u8]())
+    Assert(SizeOf[*[8]u64]() == SizeOf[mut [8]u64]())
+    Assert(AlignOf[*[8]u64]() == AlignOf[mut [8]u64]())
+}
+
+TvManySlice(): [5]int {
+    var xs := [1, 2, 3, 4, 5]
+    s := mut xs[1..]
+    // The indices cover the subslice in a different order.
+    refs := s.GetManyMut([3, 0, 2, 1]).Must()
+    for i in 0..4 {
+        *refs[i] += (i + 1) * 10
+    }
+    // Index 0 is valid in xs after the subslice loan ends.
+    single := xs.GetManyMut[1]([0]).Must()
+    *single[0] = 6
+    return xs
+}
+
+const TvManyAtCompileTime = TvManySlice()
+
+test "GetManyMut writes a mutable subslice in input order at compile time and at run time" {
+    xs := TvManySlice()
+    for i in 0..5 {
+        want := [6, 22, 43, 34, 15]
+        Assert(xs[i] == want[i] && TvManyAtCompileTime[i] == want[i])
+    }
+}
+
+test "GetManyMut rejects duplicates and out-of-range indices and accepts an empty request" {
+    var xs := [0, 1, 2, 3]
+    for i in 0..4 {
+        for j in i + 1..4 {
+            var idx := [0, 1, 2, 3]
+            idx[j] = idx[i]
+            Assert(xs.GetManyMut(idx).IsNone())
+        }
+    }
+    for bad in [-1, 4, -0x7FFFFFFFFFFFFFFF - 1, 0x7FFFFFFFFFFFFFFF] {
+        for i in 0..4 {
+            var idx := [0, 1, 2, 3]
+            idx[i] = bad
+            Assert(xs.GetManyMut(idx).IsNone())
+        }
+    }
+    var empty: [0]int = []
+    idx: [0]int = []
+    Assert(xs.GetManyMut(idx).IsSome())
+    Assert(empty.GetManyMut[0]([]).IsSome())
+    Assert(empty.GetManyMut([0]).IsNone())
+    var short := [0, 1]
+    Assert(short.GetManyMut([0, 2, 1]).IsNone())
+}
+
+test "GetManyMut lends nested elements from List and HeapList" (sys: &System) {
+    var xs := List[[2]int].New(sys.arena)
+    try xs.Push([1, 2])
+    try xs.Push([3, 4])
+    // Both lists have two initialized elements.
+    [x1, x0] := xs.GetManyMut([1, 0]).Must()
+    (*x1)[0] = 7
+    (*x0)[1] = 8
+    Assert(xs[0][1] == 8 && xs[1][0] == 7)
+
+    a := sys.heap.Alloc()
+    var ys := HeapList[[2]int].New(a)
+    defer ys.Free(a)
+    try ys.Push(a, [5, 6])
+    try ys.Push(a, [7, 8])
+    refs := ys.GetManyMut([1, 0]).Must()
+    (*refs[0])[1] = 9
+    (*refs[1])[0] = 10
+    Assert(ys[0][0] == 10 && ys[1][1] == 9)
+}
+
 test "Chunks covers every element once, the last piece shorter" (sys: &System) {
     var xs := List[int].New(sys.arena)
     for len in 0..20 {
