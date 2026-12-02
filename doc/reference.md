@@ -6868,7 +6868,7 @@ export Main(sys: &System): WriteError!void {
 - An interface may take type parameters, `Source[T]`.
 - A method may have type parameters of its own, `Each[T: Format](&self, x: T)`, and `const` parameters.
 - A member without a receiver, `New(): Self`, is called on a concrete type, `Count.New()`. A type parameter is not a value, so `T.New()` is E0301.
-- An interface has no default method bodies (E0101), no associated types and no inheritance. To require two interfaces, bound by both: `T: Source[int] + Merge`. When two of the bounds declare a method of one name, `x.M()` on a value of `T` is E0206 (`ambiguous-member`) whatever the order of the bounds: rename one of the methods, or keep one of the bounds.
+- An interface has no default method bodies (E0101), no associated types and no inheritance. To require two interfaces, bound by both: `T: Source[int] + Merge`. When two of the bounds declare a method of one name, `x.M()` on a value of `T` is E0206 (`ambiguous-member`) whatever the order of the bounds, and so is `for v in x` when the method is `Next`: rename one of the methods, or keep one of the bounds.
 
 An interface is a bound, never the type of a value. `&Shape` is E0301; take a type parameter `[T: Shape]`, or see [values of an interface](#values-of-an-interface-dynof):
 
