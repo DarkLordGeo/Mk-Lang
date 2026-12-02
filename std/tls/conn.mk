@@ -485,7 +485,10 @@ ReadHalf.Data(mut self, conn: &net.Conn, sh: &Mutex[Shared], io: Io, buf: mut []
         r := try self.aead.Open(head[..], self.buf[at + 5..at + 5 + n], mut self.plain[..], alert)
         self.Consume(5 + n)
         if r.ty == TypeAppData {
-            if self.head_n > 0 || self.skip > 0 {
+            // No record of another type comes inside a handshake message
+            // (RFC 8446 5.1): its header read, or its body being skipped
+            // or kept.
+            if self.head_n > 0 || self.skip > 0 || self.take > 0 {
                 *alert = AlertUnexpectedMessage
                 fail Protocol
             }
