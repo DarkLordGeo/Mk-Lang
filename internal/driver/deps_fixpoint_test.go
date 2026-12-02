@@ -3,8 +3,10 @@
 // that requirement as surely as one its manifest states directly.
 //
 // What: TestSourceFixpoint_HiddenRequirements (a table over url, kit and
-// path replacement, each with a new identity or a raised version, and a
-// chain that needs three rounds of the choice), and mixedClient, an HTTP
+// path replacement, each with a new identity or a raised version, with and
+// without a cache, and a chain that needs three rounds of the choice),
+// TestSourceFixpoint_SameTreeAndMissingVersion,
+// TestSourceFixpoint_SupersededParentRepointed, and mixedClient, an HTTP
 // client that reaches the git server for https and plain HTTP servers
 // directly.
 //
@@ -22,6 +24,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -224,4 +227,62 @@ func TestSourceFixpoint_SameTreeAndMissingVersion(t *testing.T) {
 	}
 	r := depCheck(t, app("2.0.0"), Config{TestHooks: TestHooks{HTTPClient: mixedClient(gs)}})
 	e0202(t, r, "no-version", urlCID(srv.URL+"/missing.tar.gz")+"@")
+}
+
+// A package that a superseded version brought in and its replacement names
+// too stays in the build, with its place (the Dep a missing grant is
+// reported at) the root's Dep on the replacement, never the superseded
+// version's.
+func TestSourceFixpoint_SupersededParentRepointed(t *testing.T) {
+	emptyNetrc(t)
+	gs := newGitServer(t)
+	ssrc, qsrc := gs.source("someone/s"), gs.source("someone/q")
+	u := tarGzOf(t, "", map[string]string{"pkg.mk": manifest(map[string]string{"name": `"u"`, "unsafe_modules": `["src"]`}),
+		"src/u.mk": "export U(): int {\n    return 1\n}\n"})
+	qu := tarGzOf(t, "", map[string]string{"pkg.mk": depManifest("qu", srcDep("s", ssrc, "1.1.0")),
+		"src/qu.mk": "export QU(): int {\n    return 1\n}\n"})
+	srv, _ := archiveServer(t, map[string][]byte{"/u.tar.gz": u, "/qu.tar.gz": qu})
+	uURL := srv.URL + "/u.tar.gz"
+	for _, v := range []string{"1.0.0", "1.1.0"} {
+		gs.tag("someone/s", v, map[string]string{"pkg.mk": depManifest("s", urlDep("u", uURL, sha(u))),
+			"src/s.mk": "import u.src\n\nexport S(): int {\n    return src.U()\n}\n"})
+	}
+	gs.tag("someone/q", "1.0.0", map[string]string{"pkg.mk": depManifest("q", urlDep("qu", srv.URL+"/qu.tar.gz", sha(qu))),
+		"src/q.mk": "export Q(): int {\n    return 1\n}\n"})
+	deps := srcDep("s", ssrc, "1.0.0") + ", " + srcDep("q", qsrc, "1.0.0")
+	for _, grant := range []bool{false, true} {
+		grants := ""
+		if grant {
+			grants = `"` + uURL + `"`
+		}
+		ws := writeTree(t, map[string]string{
+			"app/pkg.mk": grantRoot("app", grants, deps),
+			"app/a.mk":   "import s.src\n\nexport A(): int {\n    return src.S()\n}\n",
+		})
+		cfg := Config{Root: filepath.Join(ws, "app"), StdDir: fakeStd(t), CacheDir: t.TempDir(),
+			TestHooks: TestHooks{HTTPClient: mixedClient(gs)}}
+		s, err := NewSession(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := s.Check()
+		if !grant {
+			// The root's Dep on s, the first of line 3.
+			col := strings.Index(grantRoot("app", "", deps), "pkg.Dep(") - strings.Index(grantRoot("app", "", deps), "    deps:") + 1
+			want := "pkg.mk:3:" + strconv.Itoa(col) + ":E0215"
+			if got := lines(r); len(got) != 1 || got[0] != want {
+				t.Errorf("without the grant: %q, want %s\n%s", got, want, r.Report.Text(r.Sources))
+			}
+			continue
+		}
+		clean(t, r)
+		if got, want := sourceVersions(s), []string{qsrc + "@1.0.0", ssrc + "@1.1.0"}; !slices.Equal(got, want) {
+			t.Errorf("build list %q, want %q", got, want)
+		}
+		for _, dp := range s.deps {
+			if dp.parent != nil && !slices.Contains(s.deps, dp.parent) {
+				t.Errorf("%s's parent %s is not in the build", dp.from, dp.parent.from)
+			}
+		}
+	}
 }
