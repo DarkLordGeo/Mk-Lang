@@ -2,10 +2,11 @@
 // a field whose initializer passes through a type the evaluation does not
 // model (__int128, _BitInt, a pointer) must not bind a value C does not
 // give it; a constant variable must still bind when only a function-like
-// macro shares its name.
+// macro shares its name, and never with an object-like macro's value.
 // What: TestCImport_ConstInitUnmodeledTypes,
-// TestReadDefines_FunctionLikeMacroKeepsVariable and
-// TestCImport_ConstInitBesideFunctionLikeMacro.
+// TestReadDefines_FunctionLikeMacroKeepsVariable,
+// TestCImport_ConstInitBesideFunctionLikeMacro and
+// TestCImport_ConstInitNeverMacroValue.
 // How: each initializer is both a scalar constant and the one field of a
 // record constant, translated for two targets; a binding of either must
 // hold the value Clang compiles it to (read from Clang's IR for these
@@ -135,4 +136,31 @@ static const struct Two FNR = { 1, 2 };
 				"export const Fnr: Two = Two(a: 1, b: 2)")
 		})
 	}
+}
+
+// TestCImport_ConstInitNeverMacroValue: a constant variable that an
+// object-like macro of its name, in its own header or another import's,
+// hides at the end of the unit never binds the macro's value; the macro
+// binds in its own import.
+func TestCImport_ConstInitNeverMacroValue(t *testing.T) {
+	res := translate(t, "x86_64-windows", map[string]string{
+		"a.h": "#pragma once\nstatic const int OKV = 5;\nstatic const int SAME = 6;\n#define SAME 7\n",
+		"b.h": "#include \"a.h\"\n#define OKV 9\n",
+	}, Import{Name: "a", Headers: []string{"a.h"}}, Import{Name: "b", Headers: []string{"b.h"}})
+	want := map[string]string{"OKV": " = 5", "SAME": " = 6"}
+	lines := strings.Split(res.Modules[0], "\n")
+	for i, line := range lines {
+		name, ok := strings.CutPrefix(line, "// C: const ")
+		if !ok || want[name] == "" {
+			continue
+		}
+		if i+1 >= len(lines) || !strings.HasSuffix(lines[i+1], want[name]) {
+			t.Errorf("variable %s binds %q, want its own value%s", name, lines[min(i+1, len(lines)-1)], want[name])
+		}
+	}
+	if strings.Contains(res.Modules[0], "export const Okv: i32 = 9") {
+		t.Errorf("module a binds another import's macro OKV:\n%s", res.Modules[0])
+	}
+	wantLines(t, res.Modules[0], "// C: #define SAME 7\nexport const Same: i32 = 7")
+	wantLines(t, res.Modules[1], "export const Okv: i32 = 9")
 }
