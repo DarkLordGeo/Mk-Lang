@@ -95,16 +95,17 @@ func (e *gcEntry) side() bool {
 }
 
 // sideKind reports whether a file "<x>.sum" under a directory of kind is a
-// sidecar: not under hints, lld's thinlto directory or the driver's bin,
-// whose files are named by their writers.
+// sidecar: not under hints, lld's thinlto directory, the driver's bin or the
+// unpacked dependency trees (CDepsDir), whose files are named by their
+// writers.
 func sideKind(kind Kind) bool {
-	return kind != hintsDir && kind != ltoDir && kind != BinDir
+	return kind != hintsDir && kind != ltoDir && kind != BinDir && kind != CDepsDir
 }
 
 // rawDir reports whether a directory of kind can hold raw-file entries, so
 // GC and Clean remove "<file>.sum" after each file they remove there: not
 // hints, not the mutable manifest kind, not lld's thinlto directory, not
-// bin (PutFile refuses all four).
+// bin, not cdeps (PutFile refuses all five).
 func rawDir(kind Kind) bool {
 	return sideKind(kind) && !Mutable(kind)
 }
@@ -561,7 +562,7 @@ func (s *Store) MaybeGC() error {
 	st, ok := s.readStamp()
 	if ok {
 		now := s.now()
-		if now.Sub(st.last) < GCInterval && (st.total+s.put.Load() <= s.opts.Budget || now.Before(st.blocked)) {
+		if now.Sub(st.last) < GCInterval && (st.total+s.acct().put.Load() <= s.opts.Budget || now.Before(st.blocked)) {
 			s.carryPut(st)
 			return nil
 		}
@@ -571,7 +572,7 @@ func (s *Store) MaybeGC() error {
 		return nil
 	}
 	if err == nil {
-		s.put.Store(0) // counted in the stamp now
+		s.acct().put.Store(0) // counted in the stamp now
 	}
 	return err
 }
@@ -679,7 +680,7 @@ func removeDirs(dir string) bool {
 // last GC's time). A busy lock or a failed write leaves the bytes counted
 // in this Store only.
 func (s *Store) carryPut(st gcStamp) {
-	p := s.put.Load()
+	p := s.acct().put.Load()
 	if p <= 0 {
 		return
 	}
@@ -693,5 +694,5 @@ func (s *Store) carryPut(st gcStamp) {
 		return
 	}
 	s.writeStamp(cur.last, cur.total+p, cur.blocked)
-	s.put.Add(-p)
+	s.acct().put.Add(-p)
 }

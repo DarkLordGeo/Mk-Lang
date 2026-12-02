@@ -93,11 +93,11 @@ func TestCImport_FetchedDependency(t *testing.T) {
 	for i := 0; i < 2; i++ {
 		clean(t, depCheck(t, app, Config{CacheDir: cache, Tools: tools}))
 	}
-	ents, err := os.ReadDir(filepath.Join(cache, "cdeps"))
+	ents, err := os.ReadDir(filepath.Join(cache, "v1", "cdeps"))
 	if err != nil || len(ents) != 1 {
 		t.Fatalf("cdeps: %v, %v; want the archive unpacked once", ents, err)
 	}
-	if _, err := os.Stat(filepath.Join(cache, "cdeps", ents[0].Name(), "csrc", "k.h")); err != nil {
+	if _, err := os.Stat(filepath.Join(cache, "v1", "cdeps", ents[0].Name(), "csrc", "k.h")); err != nil {
 		t.Error(err)
 	}
 	// The dependency's c.k is its own: the package, which declares no C
