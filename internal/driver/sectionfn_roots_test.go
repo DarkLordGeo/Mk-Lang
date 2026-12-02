@@ -52,9 +52,17 @@ func TestSectionItemsRootTheirFunctions(t *testing.T) {
 				t.Errorf("no definition of %s in the dev IR", sym)
 			}
 		}
-		for _, sec := range []string{".mktabp", ".mktabg", ".mktabn", ".mktabv"} {
-			if !strings.Contains(ir, `section "`+sec+`"`) {
-				t.Errorf("no global in section %s in the dev IR", sec)
+		// Each section item's global names its function (Nested through
+		// its slice's data, so only its section is checked).
+		for _, g := range []struct{ item, fn, sec string }{
+			{"mk.tab.Direct", "mk.lib.Hook", ".mktabp"},
+			{"mk.tab.Generic", "mk.lib.Gen", ".mktabg"},
+			{"mk.tab.Cell", "mk.lib.Slot", ".mktabv"},
+			{"mk.tab.Nested", "", ".mktabn"},
+		} {
+			line := regexp.MustCompile(`(?m)^@"?` + regexp.QuoteMeta(g.item) + `"? = [^\n]*`).FindString(ir)
+			if line == "" || !strings.Contains(line, `section "`+g.sec+`"`) || g.fn != "" && !strings.Contains(line, "@"+g.fn) {
+				t.Errorf("%s: want a global in section %s naming @%s, got %q", g.item, g.sec, g.fn, line)
 			}
 		}
 	})
