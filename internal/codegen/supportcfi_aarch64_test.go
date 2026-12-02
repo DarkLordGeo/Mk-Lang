@@ -3,14 +3,17 @@
 // data, so each routine states its own.
 // What: TestSupportCFIArm64Text (each routine of aarch64-linux, a
 // library's aarch64-linux pack and aarch64-macos brackets itself once with
-// .cfi_startproc and .cfi_endproc, every .cfi_ line inside) and
+// .cfi_startproc and .cfi_endproc, every .cfi_ line inside),
 // TestSupportCFIArm64 (assembled by clang for aarch64-linux, bin and
 // library, and aarch64-macos: each routine has an FDE spanning exactly
 // its symbol whose rule at every instruction matches its stack and saves;
-// on Mach-O also a compact unwind entry, DWARF mode naming that FDE).
+// on Mach-O also a compact unwind entry, DWARF mode naming that FDE) and
+// TestSupportCFIArm64Detects (a table of single wrong or missing
+// directives, each of which the check reports).
 // How: a small .eh_frame reader for both pointer encodings, an aarch64
 // row evaluator, and a simulation of each routine's disassembly that
-// tracks sp, the frame register x19 and each callee-saved register's slot.
+// tracks sp, the frame register x19 and each callee-saved register's slot;
+// the table edits the module assembly of a correct pack before clang runs.
 
 package codegen
 
