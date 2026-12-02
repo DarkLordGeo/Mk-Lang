@@ -31,7 +31,6 @@ package driver
 
 import (
 	"context"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -1125,47 +1124,4 @@ func (s *Session) CImportWhy(cname string) []string {
 		}
 	}
 	return out
-}
-
-// depCDir is the directory on disk Clang reads a dependency's headers and
-// C sources from: a path or vendored dependency's own, and for a fetched
-// one its archive unpacked once under the cache directory, named by its
-// identity and its tree hash (a source identity holds every minor
-// version), so the cimport key's search paths stay the same between
-// sessions.
-func (s *Session) depCDir(dp *depPkg) (string, *diag.Diagnostic) {
-	if dp.osDir != "" {
-		return dp.osDir, nil
-	}
-	if dp.archive == nil {
-		return "", diag.Toolchain("fs", "", "no files", "dependency "+dp.name+": its C sources have no directory")
-	}
-	h := source.NewHasher("mk.driver.cdep.v1")
-	h.String(dp.identity)
-	th := dp.archive.Hash() // one identity holds every minor version
-	h.Bytes(th[:])
-	sum := h.Sum()
-	dir := filepath.Join(s.cacheDir(), "cdeps", hex.EncodeToString(sum[:8]))
-	if _, err := os.Stat(filepath.Join(dir, "pkg.mk")); err == nil {
-		return dir, nil
-	}
-	if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
-		return "", diag.Toolchain("fs", "mkdir", err.Error(), "dependency "+dp.name+": cannot unpack it for its C sources")
-	}
-	tmp, err := os.MkdirTemp(filepath.Dir(dir), ".tmp-")
-	if err != nil {
-		return "", diag.Toolchain("fs", "mkdir", err.Error(), "dependency "+dp.name+": cannot unpack it for its C sources")
-	}
-	_ = os.Remove(tmp)
-	if err := dp.archive.Write(tmp); err != nil {
-		_ = os.RemoveAll(tmp)
-		return "", diag.Toolchain("fs", "write", err.Error(), "dependency "+dp.name+": cannot unpack it for its C sources")
-	}
-	if err := os.Rename(tmp, dir); err != nil {
-		_ = os.RemoveAll(tmp)
-		if _, serr := os.Stat(filepath.Join(dir, "pkg.mk")); serr != nil {
-			return "", diag.Toolchain("fs", "rename", err.Error(), "dependency "+dp.name+": cannot unpack it for its C sources")
-		}
-	}
-	return dir, nil
 }

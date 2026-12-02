@@ -72,6 +72,13 @@ const (
 // kind.
 const BinDir = "bin"
 
+// CDepsDir is the Dir of the dependency trees the driver unpacks for their C
+// sources, one directory per tree, holding the dependency's own files. GC
+// evicts its files one by one like any Dir's, so the driver checks a tree
+// against its archive on every use and unpacks it again when it differs; a
+// file there named "<x>.sum" is the dependency's, never a sidecar.
+const CDepsDir = "cdeps"
+
 // Options configures a Store. The zero Options is valid and means the
 // defaults.
 type Options struct {
@@ -241,7 +248,7 @@ func validName(n string) bool {
 // one of the store's own directories: a caller's bug, never user input.
 func checkKind(kind Kind) {
 	k := string(kind)
-	if !validName(k) || k == tmpDir || k == hintsDir || k == ltoDir || k == BinDir {
+	if !validName(k) || k == tmpDir || k == hintsDir || k == ltoDir || k == BinDir || k == CDepsDir {
 		source.ICEf(source.Span{}, "cache: invalid kind %q", k)
 	}
 }

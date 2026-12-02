@@ -95,16 +95,17 @@ func (e *gcEntry) side() bool {
 }
 
 // sideKind reports whether a file "<x>.sum" under a directory of kind is a
-// sidecar: not under hints, lld's thinlto directory or the driver's bin,
-// whose files are named by their writers.
+// sidecar: not under hints, lld's thinlto directory, the driver's bin or the
+// unpacked dependency trees (CDepsDir), whose files are named by their
+// writers.
 func sideKind(kind Kind) bool {
-	return kind != hintsDir && kind != ltoDir && kind != BinDir
+	return kind != hintsDir && kind != ltoDir && kind != BinDir && kind != CDepsDir
 }
 
 // rawDir reports whether a directory of kind can hold raw-file entries, so
 // GC and Clean remove "<file>.sum" after each file they remove there: not
 // hints, not the mutable manifest kind, not lld's thinlto directory, not
-// bin (PutFile refuses all four).
+// bin, not cdeps (PutFile refuses all five).
 func rawDir(kind Kind) bool {
 	return sideKind(kind) && !Mutable(kind)
 }
