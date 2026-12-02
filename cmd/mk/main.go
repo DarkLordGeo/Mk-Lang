@@ -17,13 +17,14 @@
 package main
 
 import (
+	"bytes"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
-	"slices"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -73,10 +74,10 @@ func allCommands() []command {
 
 func init() {
 	commands = []command{
-		{"build", "build   [flags] [path]         build the package's bins (or the file) into executables", eachMember("build", runBuild, func() *flag.FlagSet { return newNativeFlagSet("build", io.Discard, &nativeFlags{}) })},
+		{"build", "build   [flags] [path]         build the package's bins (or the file) into executables", runBuild},
 		{"run", "run     [flags] [path] [-- args...]   build, then run the program", runRun},
-		{"check", "check   [flags] [path]         check the package through stage 7; runs clang only for C imports", eachMember("check", runCheck, func() *flag.FlagSet { return newFlagSet("check", io.Discard, &compileFlags{}) })},
-		{"test", "test    [flags] [path]         build the tests and run each in a child process", eachMember("test", runTest, func() *flag.FlagSet { return newTestFlagSet(io.Discard, &testFlags{}) })},
+		{"check", "check   [flags] [path]         check the package through stage 7; runs clang only for C imports", runCheck},
+		{"test", "test    [flags] [path]         build the tests and run each in a child process", runTest},
 		{"corpus", "corpus  [flags]                judge every mk block of doc/**/*.md", runCorpus},
 		{"cache", "cache   size | clean [path] | prune --packages <dir>...    report, empty or prune the cache", runCache},
 		{"profile", "profile merge -o out.mkprof in.mkprof...", runProfile},
@@ -84,75 +85,96 @@ func init() {
 	}
 }
 
-// eachMember gives a command `./...`: when its path is ./... or ends in /...
-// (\ too), the command runs once per member of the workspace that directory
-// belongs to (driver.WorkspaceMembers), each run's output as its own, and the
-// status is the highest. Outside a workspace dir/... names the package in dir
-// alone. With --json each member's document is printed in member order; mk
-// build's -o is refused when there are several members. A flag value is never
-// taken for the path: only the argument parseArgs would take as the path is
-// rewritten (flags gives the command's flags).
-func eachMember(name string, cmd func([]string, io.Writer, io.Writer) int, flags func() *flag.FlagSet) func([]string, io.Writer, io.Writer) int {
-	return func(args []string, stdout, stderr io.Writer) int {
-		fs := flags()
-		i := memberPattern(args, fs)
-		if i < 0 {
-			return cmd(args, stdout, stderr)
+// memberRoots expands a workspace path or --member selection in manifest
+// order. With neither, leave the original package or file path alone.
+func memberRoots(cfg driver.Config, names []string) ([]string, error) {
+	path := strings.ReplaceAll(cfg.Root, `\`, "/")
+	expand := strings.HasSuffix(path, "/...")
+	if cfg.StdTests != "" {
+		if len(names) > 0 {
+			return nil, errors.New("--std cannot be combined with --member")
 		}
-		dir := strings.TrimSuffix(strings.ReplaceAll(args[i], `\`, "/"), "...")
-		if dir = strings.TrimSuffix(dir, "/"); dir == "" {
-			dir = "/"
+		return []string{cfg.Root}, nil
+	}
+	if !expand && len(names) == 0 {
+		return []string{cfg.Root}, nil
+	}
+	if expand {
+		cfg.Root = filepath.Clean(strings.TrimSuffix(path, "..."))
+	}
+	members, err := driver.WorkspaceMembers(cfg)
+	if err != nil {
+		return nil, err
+	}
+	if len(names) == 0 {
+		if len(members) == 0 {
+			return []string{cfg.Root}, nil
 		}
-		members, err := driver.WorkspaceMembers(driver.Config{Root: dir})
+		return members, nil
+	}
+	selected := make(map[string]bool, len(names))
+	for _, name := range names {
+		dir, _, err := driver.MemberDir(cfg, name)
 		if err != nil {
-			fmt.Fprintf(stderr, "mk %s: %v\n", name, err)
-			return 2
+			return nil, err
 		}
 		if len(members) == 0 {
 			members = []string{dir}
 		}
-		// -o names one executable or one directory, which several members'
-		// bins would overwrite: refused (each member builds to its default).
-		if _, _, err := parseArgs(fs, args, false); err == nil && len(members) > 1 {
-			if o := fs.Lookup("o"); o != nil && o.Value.String() != "" {
-				fmt.Fprintf(stderr, "mk %s: -o names one output, but %s names %d members; build each member with its own -o\n", name, args[i], len(members))
-				return 2
-			}
-		}
-		status := 0
-		for _, m := range members {
-			a := slices.Clone(args)
-			a[i] = m
-			status = max(status, cmd(a, stdout, stderr))
-		}
-		return status
+		selected[dir] = true
 	}
+	var roots []string
+	for _, dir := range members {
+		if selected[dir] {
+			roots = append(roots, dir)
+			delete(selected, dir)
+		}
+	}
+	return roots, nil
 }
 
-// memberPattern is the index of the path argument when it is ./... or
-// ends in /... (or \...), else -1: the first argument before "--" that is
-// no flag and no separate value of one of fs's non-boolean flags.
-func memberPattern(args []string, fs *flag.FlagSet) int {
-	for i := 0; i < len(args); i++ {
-		a := args[i]
-		if a == "--" {
-			return -1
-		}
-		if strings.HasPrefix(a, "-") {
-			name := strings.TrimLeft(a, "-")
-			if f := fs.Lookup(name); f != nil && !strings.Contains(name, "=") {
-				if b, ok := f.Value.(interface{ IsBoolFlag() bool }); !ok || !b.IsBoolFlag() {
-					i++ // the value
-				}
-			}
-			continue
-		}
-		if s := strings.ReplaceAll(a, `\`, "/"); s == "./..." || strings.HasSuffix(s, "/...") {
-			return i
-		}
-		return -1 // the path, and no pattern
+// A member may delay its final report until its artifacts are published.
+type memberCommand func(driver.Config, io.Writer, io.Writer) (int, func() int)
+
+func eachMember(cfg driver.Config, roots []string, serial bool, stdout, stderr io.Writer, run memberCommand) int {
+	if len(roots) == 1 {
+		cfg.Root = roots[0]
+		status, _ := run(cfg, stdout, stderr)
+		return status
 	}
-	return -1
+	results := make([]memberOutput, len(roots))
+	status := 0
+	driver.RunWorkspaceMembers(cfg, roots, serial, func(i int, cfg driver.Config) {
+		r := &results[i]
+		if cfg.Timings != nil {
+			cfg.Timings = &r.stderr
+		}
+		r.status, r.finish = run(cfg, &r.stdout, &r.stderr)
+	}, func(i int, fault string) {
+		r := &results[i]
+		if fault != "" {
+			fmt.Fprintln(&r.stderr, "mk:", fault)
+			r.status = 3
+		}
+		if r.finish != nil {
+			r.status = max(r.status, r.finish())
+		}
+		status = max(status, r.status)
+		_, outErr := r.stdout.WriteTo(stdout)
+		_, errErr := r.stderr.WriteTo(stderr)
+		if err := errors.Join(outErr, errErr); err != nil {
+			fmt.Fprintf(stderr, "mk: writing workspace member output: %v\n", err)
+			status = max(status, 2)
+		}
+		*r = memberOutput{}
+	})
+	return status
+}
+
+type memberOutput struct {
+	stdout, stderr bytes.Buffer
+	status         int
+	finish         func() int
 }
 
 // run dispatches one command line and returns the exit status. The driver
@@ -238,6 +260,7 @@ type compileFlags struct {
 	offline     bool
 	locked      bool
 	collections map[string]string
+	members     []string
 }
 
 func newFlagSet(name string, stderr io.Writer, cf *compileFlags) *flag.FlagSet {
@@ -264,6 +287,15 @@ func newFlagSet(name string, stderr io.Writer, cf *compileFlags) *flag.FlagSet {
 			cf.collections[col] = dir
 			return nil
 		})
+		if name == "check" || name == "build" || name == "test" {
+			fs.Func("member", "select a workspace member by `name`; repeatable", func(v string) error {
+				if v == "" {
+					return errors.New("empty member name")
+				}
+				cf.members = append(cf.members, v)
+				return nil
+			})
+		}
 	}
 	return fs
 }
@@ -313,6 +345,17 @@ func runCheck(args []string, stdout, stderr io.Writer) int {
 	}
 	cfg.AllTargets = *allTargets
 	cfg.LazyStd = true
+	roots, err := memberRoots(cfg, cf.members)
+	if err != nil {
+		fmt.Fprintf(stderr, "mk check: %v\n", err)
+		return 2
+	}
+	return eachMember(cfg, roots, false, stdout, stderr, func(cfg driver.Config, stdout, stderr io.Writer) (int, func() int) {
+		return checkMember(cfg, cf.json, stdout, stderr), nil
+	})
+}
+
+func checkMember(cfg driver.Config, asJSON bool, stdout, stderr io.Writer) int {
 	s, err := driver.NewSession(cfg)
 	if err != nil {
 		fmt.Fprintf(stderr, "mk check: %v\n", err)
@@ -325,10 +368,10 @@ func runCheck(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	out := stderr
-	if cf.json {
+	if asJSON {
 		out = stdout
 	}
-	if err := res.WriteReport(out, cf.json); err != nil {
+	if err := res.WriteReport(out, asJSON); err != nil {
 		fmt.Fprintf(stderr, "mk check: %v\n", err)
 		return 2
 	}
@@ -405,11 +448,6 @@ func runTest(args []string, stdout, stderr io.Writer) int {
 	if !ltoFlag(&cfg, tf.lto, stderr) || !backendFlag(&cfg, tf.backend, stderr) {
 		return 2
 	}
-	s, err := driver.NewSession(cfg)
-	if err != nil {
-		fmt.Fprintf(stderr, "mk test: %v\n", err)
-		return 2
-	}
 	opt := driver.TestOptions{Run: tf.run, Prop: tf.prop, Fuzz: tf.fuzz, Cover: tf.cover || tf.coverOut != ""}
 	if opt.FuzzTime, err = time.ParseDuration(tf.fuzzTime); err != nil || opt.FuzzTime <= 0 {
 		fmt.Fprintf(stderr, "mk test: bad --fuzztime %q\n", tf.fuzzTime)
@@ -422,6 +460,24 @@ func runTest(args []string, stdout, stderr io.Writer) int {
 			return 2
 		}
 		opt.Sim, opt.SimSet = seed, true
+	}
+	roots, err := memberRoots(cfg, tf.members)
+	if err != nil {
+		fmt.Fprintf(stderr, "mk test: %v\n", err)
+		return 2
+	}
+	// Coverage names one shared file. WSL also needs one client at a time.
+	serial := tf.coverOut != "" || runtime.GOOS == "windows" && cfg.Target.Name == "x86_64-linux"
+	return eachMember(cfg, roots, serial, stdout, stderr, func(cfg driver.Config, stdout, stderr io.Writer) (int, func() int) {
+		return testMember(cfg, tf, opt, stdout, stderr), nil
+	})
+}
+
+func testMember(cfg driver.Config, tf testFlags, opt driver.TestOptions, stdout, stderr io.Writer) int {
+	s, err := driver.NewSession(cfg)
+	if err != nil {
+		fmt.Fprintf(stderr, "mk test: %v\n", err)
+		return 2
 	}
 	res, rep, err := s.Test(opt)
 	if err != nil {

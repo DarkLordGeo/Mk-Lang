@@ -1,0 +1,165 @@
+// Why: parallel workspace builds must not multiply the caller's -j budget.
+// What: tests for the workspace scheduler and its clang work.
+// How: hold workers at barriers to count live budget slots, and observe
+// completed real compiler children in independent cold member sessions.
+
+package driver
+
+import (
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"testing/synctest"
+
+	"mk/internal/toolchain"
+	"mk/internal/types"
+)
+
+func TestWorkspaceMemberJobs_Budget(t *testing.T) {
+	for _, tc := range []struct {
+		name              string
+		jobs, members     int
+		workers, jobsEach int
+		serial            bool
+	}{
+		{"one job", 1, 3, 1, 1, false},
+		{"fewer than four jobs", 3, 3, 1, 3, false},
+		{"worker bound", 8, 5, 4, 2, false},
+		{"member bound", 8, 3, 3, 2, false},
+		{"uneven share", 7, 2, 2, 3, false},
+		{"one member", 8, 1, 1, 8, false},
+		{"shared destination", 8, 3, 1, 8, true},
+		{"default", 0, 1, 1, runtime.NumCPU(), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				roots := []string{"third", "first", "second", "fourth", "fifth"}[:tc.members]
+				gates := make([]chan struct{}, len(roots))
+				for i := range gates {
+					gates[i] = make(chan struct{})
+				}
+				started := make([]int, len(roots))
+				var finished []int
+				parent := Config{Jobs: tc.jobs, ExtraObjects: []string{"relative.obj"}}
+				done := make(chan struct{})
+				go func() {
+					defer close(done)
+					RunWorkspaceMembers(parent, roots, tc.serial, func(i int, cfg Config) {
+						started[i] = cfg.Jobs
+						if cfg.Root != roots[i] || cfg.ExtraObjects[0] != "relative.obj" {
+							t.Errorf("member %d got root %q and objects %v", i, cfg.Root, cfg.ExtraObjects)
+						}
+						cfg.ExtraObjects[0] = cfg.Root
+						<-gates[i]
+						if i == 1 {
+							panic("member fault")
+						}
+					}, func(i int, fault string) {
+						finished = append(finished, i)
+						if i == 1 && !strings.Contains(fault, "member fault") || i != 1 && fault != "" {
+							t.Errorf("member %d fault = %q", i, fault)
+						}
+					})
+				}()
+				synctest.Wait()
+				want := make([]int, len(roots))
+				for i := range tc.workers {
+					want[i] = tc.jobsEach
+				}
+				if !slices.Equal(started, want) {
+					t.Errorf("first wave jobs = %v, want %v", started, want)
+				}
+				if tc.workers > 1 {
+					// Let a later member finish first while the first is held.
+					close(gates[1])
+					synctest.Wait()
+				}
+				if len(finished) != 0 {
+					t.Errorf("published before first member finished: %v", finished)
+				}
+				for i, gate := range gates {
+					if i != 1 || tc.workers == 1 {
+						close(gate)
+					}
+				}
+				<-done
+				var order []int
+				for i := range roots {
+					order = append(order, i)
+					if started[i] != tc.jobsEach {
+						t.Errorf("member %d got %d jobs, want %d", i, started[i], tc.jobsEach)
+					}
+				}
+				if !slices.Equal(finished, order) || parent.ExtraObjects[0] != "relative.obj" {
+					t.Errorf("finished %v, want %v, caller objects %v", finished, order, parent.ExtraObjects)
+				}
+			})
+		})
+	}
+}
+
+func TestWorkspaceMemberJobs_Clang(t *testing.T) {
+	tools := needTools(t)
+	ws := writeTree(t, map[string]string{
+		"pkg.mk":    "const Package = pkg.Package(\n    name: \"workspace\",\n    members: [\"c\", \"a\", \"b\"],\n)\n",
+		"a/pkg.mk":  "const Package = pkg.Package(\n    name: \"a\",\n    bins: [pkg.Bin(name: \"a\", root: \".\")],\n)\n",
+		"b/pkg.mk":  "const Package = pkg.Package(\n    name: \"b\",\n    bins: [pkg.Bin(name: \"b\", root: \".\")],\n)\n",
+		"c/pkg.mk":  "const Package = pkg.Package(\n    name: \"c\",\n    bins: [pkg.Bin(name: \"c\", root: \".\")],\n)\n",
+		"a/main.mk": processCountSource,
+		"b/main.mk": processCountSource,
+		"c/main.mk": processCountSource,
+	})
+	roots, err := WorkspaceMembers(Config{Root: ws, Target: types.X86_64Windows})
+	if err != nil || len(roots) != 3 {
+		t.Fatalf("workspace roots %v: %v", roots, err)
+	}
+	for _, tc := range []struct {
+		name    string
+		profile types.Profile
+		backend BackendMode
+	}{
+		{"LLVM dev", types.Dev, BackendLLVM},
+		{"COFF release", types.Release, BackendLLVM},
+		{"native fallback", types.Dev, BackendNative},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			outs := t.TempDir()
+			cfg := Config{Tools: tools, Target: types.X86_64Windows, Jobs: 8, Profile: tc.profile, Backend: tc.backend, NoCache: true}
+			RunWorkspaceMembers(cfg, roots, false, func(i int, cfg Config) {
+				var compiles, thin atomic.Int64
+				cfg.TestHooks.OnProcess = func(tool, class string) {
+					if tool != toolchain.NameClang {
+						return
+					}
+					switch class {
+					case "compile":
+						compiles.Add(1)
+					case "thin-backend":
+						thin.Add(1)
+					}
+				}
+				s, err := NewSession(cfg)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				r, paths, err := s.Build(filepath.Join(outs, filepath.Base(cfg.Root)+".exe"))
+				if err != nil || len(r.Report.Diags) != 0 || len(paths) != 1 {
+					t.Errorf("member %s: build outputs %v, error %v\n%s", cfg.Root, paths, err, r.Report.Text(r.Sources))
+					return
+				}
+				t.Logf("member %s: -j %d, compile=%d thin-backend=%d", filepath.Base(cfg.Root), cfg.Jobs, compiles.Load(), thin.Load())
+				if cfg.Jobs != 2 || compiles.Load() == 0 || tc.profile == types.Release && thin.Load() == 0 {
+					t.Errorf("member %s did not compile with its share of the budget", cfg.Root)
+				}
+			}, func(i int, fault string) {
+				if fault != "" {
+					t.Errorf("member %d: %s", i, fault)
+				}
+			})
+		})
+	}
+}

@@ -58,7 +58,7 @@ func TestWorkspace_MemberSelection(t *testing.T) {
 					t.Fatalf("%s: status %d stdout %q stderr %q, want member diagnostics", root, st, out, errOut)
 				}
 				memberSentinels(t, errOut, "missing.three", "missing.two")
-				if strings.Contains(errOut, "missing.one") || strings.Count(errOut, "E0202 module-not-found:") != 2 {
+				if strings.Contains(errOut, "missing.one") || strings.Count(errOut, ": E0202 ") != 2 {
 					t.Fatalf("unexpected member output %q", errOut)
 				}
 			}
@@ -80,6 +80,16 @@ func TestWorkspace_MemberSelection(t *testing.T) {
 	}
 	if st, _, errOut := mk("check", "--all-targets", "./...", "--member", "third"); st != 1 || !strings.Contains(errOut, "missing.three") {
 		t.Errorf("--all-targets with a member: status %d stderr %q", st, errOut)
+	}
+	standalone := writeFiles(t, map[string]string{
+		"pkg.mk":  "const Package = pkg.Package(\n    name: \"standalone\",\n)\n",
+		"code.mk": "import missing.standalone\n",
+	})
+	if st, _, errOut := mk("check", "--member", "standalone", standalone+"/..."); st != 1 || !strings.Contains(errOut, "missing.standalone") {
+		t.Errorf("standalone selector: status %d stderr %q", st, errOut)
+	}
+	if st, _, errOut := mk("run", "--member", "third"); st != 2 || !strings.Contains(errOut, "flag provided but not defined: -member") {
+		t.Errorf("run should not accept member selection: status %d stderr %q", st, errOut)
 	}
 }
 
@@ -175,6 +185,8 @@ func TestWorkspace_BuildOutputs(t *testing.T) {
 		{"coff-release", "x86_64-windows", []string{"--release", "--symbols"}},
 		{"native", "x86_64-windows", []string{"--backend=native"}},
 		{"elf", "x86_64-linux", nil},
+		{"arm64-elf", "aarch64-linux", nil},
+		{"arm64-macho", "aarch64-macos", []string{"--bin", "same"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			serial, parallel := t.TempDir(), t.TempDir()
@@ -202,8 +214,11 @@ func TestWorkspace_BuildOutputs(t *testing.T) {
 				}
 			}
 			want := read(serial)
-			if !strings.Contains(want["api.h"], "Api2(") || strings.Contains(want["api.h"], "Api0(") {
+			if tc.target != "aarch64-macos" && (!strings.Contains(want["api.h"], "Api2(") || strings.Contains(want["api.h"], "Api0(")) {
 				t.Fatalf("serial header does not come from the last member: %q", want["api.h"])
+			}
+			if tc.name == "coff-release" && want["same.pdb"] == "" {
+				t.Fatal("release reference build did not produce a PDB")
 			}
 			t.Chdir(parallel)
 			if st, out, errOut := mk(append(args, "-j", "8", ws+"/...")...); st != 0 {
@@ -231,5 +246,114 @@ func TestWorkspace_BuildOutputs(t *testing.T) {
 	if st, _, errOut := mk("build", "-o", one, ws+"/...", "--member", "first", "--member", "third"); st != 2 ||
 		!strings.Contains(errOut, "names 2 members") {
 		t.Errorf("two selected members -o: %d %q", st, errOut)
+	}
+}
+
+func TestWorkspace_SharedOutputs(t *testing.T) {
+	files := map[string]string{}
+	for i, name := range []string{"third", "first", "second"} {
+		files[name+"/pkg.mk"] = fmt.Sprintf(`const Package = pkg.Package(
+    name: "pkg%s",
+    bins: [pkg.Bin(name: "shared", root: ".")],
+)
+`, name)
+		files[name+"/"+name+".mk"] = fmt.Sprintf(`Value(): int {
+    return %d
+}
+
+export Main(sys: &System): int {
+    return Value()
+}
+
+test "%s test" {
+    Assert(Value() == %d)
+}
+`, i, name, i)
+	}
+	ws := memberFixture(t, files)
+	dir := t.TempDir()
+	t.Chdir(dir)
+	t.Run("coverage", func(t *testing.T) {
+		lcov := filepath.Join(dir, "all.lcov")
+		st, out, errOut := mk("test", "--cover-out", lcov, "-j", "8", ws+"/...")
+		if st != 0 {
+			t.Fatalf("test coverage: %d %q %q", st, out, errOut)
+		}
+		memberSentinels(t, out, "third test", "first test", "second test")
+		b, err := os.ReadFile(lcov)
+		if err != nil || !strings.Contains(string(b), "/second/second.mk") || strings.Contains(string(b), "/first/first.mk") {
+			t.Fatalf("the shared lcov file should name the last member: %q (%v)", b, err)
+		}
+	})
+	t.Run("emitted IR", func(t *testing.T) {
+		want, got := filepath.Join(dir, "last-ir"), filepath.Join(dir, "all-ir")
+		for _, row := range []struct{ out, root string }{{want, filepath.Join(ws, "second")}, {got, ws + "/..."}} {
+			st, out, errOut := mk("build", "--emit-ll", row.out, "--target=x86_64-windows", "-j", "8", row.root)
+			if st != 0 {
+				t.Fatalf("emit IR: %d %q %q", st, out, errOut)
+			}
+		}
+		lls, err := filepath.Glob(filepath.Join(want, "shared", "*.ll"))
+		if err != nil || len(lls) == 0 {
+			t.Fatalf("no reference IR: %v", err)
+		}
+		for _, file := range lls {
+			expected, err := os.ReadFile(file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			b, err := os.ReadFile(filepath.Join(got, "shared", filepath.Base(file)))
+			if err != nil || string(expected) != string(b) {
+				t.Errorf("shared IR for %s differs from the last member (%v)", filepath.Base(file), err)
+			}
+		}
+	})
+}
+
+func TestWorkspace_CopiedDLL(t *testing.T) {
+	files := map[string]string{}
+	for _, name := range []string{"third", "first", "second"} {
+		files[name+"/pkg.mk"] = fmt.Sprintf(`const Package = pkg.Package(
+    name: "pkg%s",
+    bins: [pkg.Bin(name: "same", root: ".")],
+    links: [pkg.Link(name: "payload.dll", kind: "dynamic", path: "ffi/payload.dll", target: "x86_64-windows")],
+    unsafe_modules: ["."],
+)
+`, name)
+		files[name+"/main.mk"] = `extern Payload(): i32
+
+export Main(sys: &System): int {
+    unsafe "Payload takes no arguments and returns an integer" {
+        return int(Payload())
+    }
+}
+`
+	}
+	ws := memberFixture(t, files)
+	for i, name := range []string{"third", "first", "second"} {
+		dll := writeFiles(t, map[string]string{
+			"pkg.mk": `const Package = pkg.Package(
+    name: "payload",
+    bins: [pkg.Bin(name: "payload", root: ".", kind: "dynamic", runtime: "none")],
+)
+`,
+			"payload.mk": fmt.Sprintf("export extern Payload(): i32 {\n    return %d\n}\n", i),
+		})
+		dest := filepath.Join(ws, name, "ffi", "payload.dll")
+		if st, out, errOut := mk("build", "--target=x86_64-windows", "-o", dest, dll); st != 0 {
+			t.Fatalf("build DLL: %d %q %q", st, out, errOut)
+		}
+	}
+	t.Chdir(t.TempDir())
+	if st, out, errOut := mk("build", "--target=x86_64-windows", "-j", "8", ws+"/..."); st != 0 {
+		t.Fatalf("build workspace: %d %q %q", st, out, errOut)
+	}
+	want, err := os.ReadFile(filepath.Join(ws, "second", "ffi", "payload.dll"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile("payload.dll")
+	if err != nil || string(want) != string(got) {
+		t.Fatalf("copied DLL differs from the last member's DLL (%v)", err)
 	}
 }
