@@ -2,8 +2,10 @@
 // drops it silently would let a batch pass with the evaluator compared on
 // no program at all, so a refusal is accepted only where it is a fact of
 // the run (extern, asm) and only for a hand-written program the test names.
-// What: TestOracle_EvalSeamRefusalKinds, TestOracle_GeneratedSetRefusalFails
-// and oracleFailTB, a testing.TB that records failures instead of failing.
+// What: TestOracle_RunFactSpellings, TestOracle_EvalJudge,
+// TestOracle_EvalSeamRefusalKinds, TestOracle_GeneratedSetRefusalFails,
+// TestOracle_ListedRefusal and oracleFailTB, a testing.TB that records
+// failures instead of failing.
 // How: hand-written programs that refuse extern (runtime.Cycles) and
 // pointer-bytes (runtime.StackRemaining) go through OracleEvalSeam; batches holding a runtime.Cycles program go
 // through runOracleBatch and oracleLongBatch under oracleFailTB, which must
@@ -14,10 +16,12 @@ package corpus
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
 	"mk/internal/driver"
+	"mk/internal/types"
 )
 
 // oracleFailTB is a testing.TB whose Error, Fatal and their kin record the
@@ -155,5 +159,103 @@ func TestOracle_GeneratedSetRefusalFails(t *testing.T) {
 		if !strings.Contains(strings.Join(tb.msgs, "\n"), c.want) {
 			t.Errorf("%s: failed with %q; want it to name %s", c.name, tb.msgs, c.want)
 		}
+	}
+}
+
+// TestOracle_RunFactSpellings: oracleRunFacts are exactly types.Refusal's
+// spellings of a bodiless extern and an asm statement; no other refusal is
+// a fact of the run, so each is an error of the evaluator half.
+func TestOracle_RunFactSpellings(t *testing.T) {
+	if !slices.Equal(oracleRunFacts, []string{types.RefuseExtern.String(), types.RefuseAsm.String()}) {
+		t.Errorf("oracleRunFacts %q, want the spellings of types.RefuseExtern and types.RefuseAsm", oracleRunFacts)
+	}
+	for r := types.RefuseIo; r <= types.RefuseVolatile; r++ {
+		want := r == types.RefuseExtern || r == types.RefuseAsm
+		for _, what := range []string{r.String(), r.String() + ": " + "a message"} {
+			if got := oracleRunFact(what); got != want {
+				t.Errorf("oracleRunFact(%q) = %v, want %v", what, got, want)
+			}
+		}
+	}
+	if oracleRunFact("") || oracleRunFact("externs") || oracleRunFact("refusal(99)") {
+		t.Error("oracleRunFact accepts a spelling that is not a run fact")
+	}
+}
+
+// TestOracle_EvalJudge: oracleEvalJudge passes a refusal only of a listed
+// program; an unlisted refusal, any other error (listed or not) and a
+// listed index outside the batch fail, each naming its program.
+func TestOracle_EvalJudge(t *testing.T) {
+	progs := []SoundProgram{{Seed: 0xa0}, {Seed: 0xa1}, {Seed: 0xa2}}
+	refusal := func(i int) error {
+		return &OracleEvalRefused{Seed: progs[i].Seed, K: 3, What: "extern: runtime.Cycles is a fact of the run"}
+	}
+	plain := errors.New("evaluator half: tagged run refused pointer-bytes")
+	for _, c := range []struct {
+		name      string
+		errs      []error
+		mayRefuse []int
+		refused   []int
+		bad       []string // each in the error, in this order
+	}{
+		{"none", []error{nil, nil, nil}, nil, nil, nil},
+		{"listed", []error{nil, refusal(1), nil}, []int{1}, []int{1}, nil},
+		{"listed, not refused", []error{nil, nil, nil}, []int{1, 2}, nil, nil},
+		{"unlisted", []error{refusal(0), nil, nil}, nil, nil, []string{"program 0 (seed 0xa0)"}},
+		{"another listed", []error{nil, refusal(1), refusal(2)}, []int{2}, []int{2}, []string{"program 1 (seed 0xa1)"}},
+		{"every program", []error{refusal(0), refusal(1), refusal(2)}, nil, nil, []string{"program 0 (seed 0xa0)", "program 1 (seed 0xa1)", "program 2 (seed 0xa2)"}},
+		{"plain error, listed", []error{nil, plain, nil}, []int{1}, nil, []string{"program 1 (seed 0xa1): evaluator half: tagged run refused pointer-bytes"}},
+		{"index outside", []error{nil, nil, nil}, []int{3}, nil, []string{"program 3 may be refused, but the batch has 3 programs"}},
+	} {
+		refused, err := oracleEvalJudge(progs, c.errs, c.mayRefuse)
+		if !slices.Equal(refused, c.refused) {
+			t.Errorf("%s: refused %v, want %v", c.name, refused, c.refused)
+		}
+		if (err != nil) != (len(c.bad) > 0) {
+			t.Errorf("%s: error %v, want one naming %q", c.name, err, c.bad)
+			continue
+		}
+		at := 0
+		for _, b := range c.bad {
+			i := strings.Index(err.Error()[at:], b)
+			if i < 0 {
+				t.Errorf("%s: error %q does not name %q (in order)", c.name, err, b)
+				break
+			}
+			at += i + len(b)
+		}
+	}
+}
+
+// TestOracle_ListedRefusal: the batch whose program 2 reads runtime.Cycles
+// passes through runOracleBatchRefusing when 2 is listed, with the
+// evaluator run on the other two and program 2 compared on its compiled
+// sides; listing another program fails, naming program 2.
+func TestOracle_ListedRefusal(t *testing.T) {
+	t.Parallel()
+	s := soundSess(t)
+	check := sessChecker(s)
+	target := driver.HostTarget().Name
+	progs, seeds, _ := oracleAccepted(t, check, "listed", ProfileOracle, OracleQuickBase^0x4c495354, 0, 2, 1)
+	cyc := oracleCyclesProgram(0xc1c1f8, 13)
+	progs = append(progs, cyc)
+	seeds = append(seeds, RunSeeds(cyc.Seed, 1))
+	var or *oracleRun
+	tb := oracleFailRun(t, func(tb *oracleFailTB) {
+		or = runOracleBatchRefusing(tb, check, "listed", progs, seeds, nil, target, []int{2})
+	})
+	switch {
+	case tb.Failed():
+		t.Errorf("program 2 listed: failed with %q", tb.msgs)
+	case or.noEval != 1 || or.eval[2] != nil || or.eval[0] == nil || or.eval[1] == nil:
+		t.Errorf("the evaluator ran %d of 3 programs (program 2: %v); want programs 0 and 1", 3-or.noEval, or.eval[2])
+	case len(or.diffs) != 0 || or.programs != 3:
+		t.Errorf("compared %d programs with differences %+v; want 3 and none", or.programs, or.diffs)
+	}
+	tb = oracleFailRun(t, func(tb *oracleFailTB) {
+		runOracleBatchRefusing(tb, check, "listed-other", progs, seeds, nil, target, []int{0})
+	})
+	if want := fmt.Sprintf("program 2 (seed %#x)", cyc.Seed); !tb.Failed() || !strings.Contains(strings.Join(tb.msgs, "\n"), want) {
+		t.Errorf("program 0 listed in place of 2: failures %q, want one naming %s", tb.msgs, want)
 	}
 }

@@ -2,8 +2,10 @@
 // plants a difference must be able to plant it on one side only.
 //
 // What: oracleRun, plantNative, runOracleBatch (the evaluator, LLVM dev,
-// LLVM release and --backend=native, one CompareOracle over all four) and
-// the native side's coverage count (oracleNativeCover).
+// LLVM release and --backend=native, one CompareOracle over all four),
+// runOracleBatchRefusing (the same, for a batch with hand-written programs
+// the evaluator may refuse), oracleEvalJudge and the native side's coverage
+// count (oracleNativeCover).
 //
 // How: each compiled side builds the batch with its own Runner
 // (OracleSideRunner) from one directory, or from a directory of its own
@@ -110,8 +112,20 @@ func plantNative(t testing.TB, progs []SoundProgram, i int, to string) []SoundPr
 // release, native), runs it, bisects an execution that exits non-zero
 // (OracleBisect), runs the evaluator half of progs, and compares all four.
 // plants[side], when set, is the texts that side builds in place of progs
-// (a test plants a difference there).
+// (a test plants a difference there). The evaluator must run every program:
+// a refusal fails the batch (the quick set, the long set and the benchmark
+// generate their programs, and none may leave the evaluator out).
 func runOracleBatch(t testing.TB, check UnitChecker, label string, progs []SoundProgram, seeds [][]uint64, plants map[OracleSide][]SoundProgram, target string) *oracleRun {
+	t.Helper()
+	return runOracleBatchRefusing(t, check, label, progs, seeds, plants, target, nil)
+}
+
+// runOracleBatchRefusing is runOracleBatch for a batch holding hand-written
+// programs the evaluator may refuse, a fact of the run such as
+// runtime.Cycles (OracleEvalRefused): mayRefuse lists their indexes, and
+// each such program the evaluator refuses is compared on its compiled sides
+// alone. A refusal of any other program fails the batch.
+func runOracleBatchRefusing(t testing.TB, check UnitChecker, label string, progs []SoundProgram, seeds [][]uint64, plants map[OracleSide][]SoundProgram, target string, mayRefuse []int) *oracleRun {
 	t.Helper()
 	t0 := time.Now()
 	tools := needLLVM(t)
@@ -209,20 +223,46 @@ func runOracleBatch(t testing.TB, check UnitChecker, label string, progs []Sound
 		}()
 	}
 	wg.Wait()
-	for i, err := range errs {
-		var refused *OracleEvalRefused
-		switch {
-		case errors.As(err, &refused):
-			or.eval[i] = nil
-			or.noEval++
-			t.Logf("program %d (seed %#x): %v: its compiled sides are compared alone", i, progs[i].Seed, err)
-		case err != nil:
-			t.Fatalf("program %d (seed %#x): %v", i, progs[i].Seed, err)
-		}
+	refused, err := oracleEvalJudge(progs, errs, mayRefuse)
+	if err != nil {
+		t.Fatal(err)
 	}
+	for _, i := range refused {
+		or.eval[i] = nil
+		t.Logf("program %d (seed %#x): %v: its compiled sides are compared alone", i, progs[i].Seed, errs[i])
+	}
+	or.noEval = len(refused)
 	or.evalTime = time.Since(t1)
 	or.diffs = CompareOracle(progs, seeds, or.eval, or.dev, or.rel, or.nat)
 	or.programs, or.calls = OracleCompared(seeds, or.dev, or.rel, or.nat)
 	or.totalTime = time.Since(t0)
 	return or
+}
+
+// oracleEvalJudge judges the evaluator half's errors, errs[i] program i's:
+// refused is the programs the evaluator refused that mayRefuse lists, each
+// compared on its compiled sides alone. err names every program whose
+// evaluator half failed otherwise: a refusal of a program mayRefuse does not
+// list, or any other error. An index of mayRefuse outside progs is an error
+// too.
+func oracleEvalJudge(progs []SoundProgram, errs []error, mayRefuse []int) (refused []int, err error) {
+	var bad []error
+	for _, i := range mayRefuse {
+		if i < 0 || i >= len(progs) {
+			bad = append(bad, fmt.Errorf("program %d may be refused, but the batch has %d programs", i, len(progs)))
+		}
+	}
+	for i, e := range errs {
+		var r *OracleEvalRefused
+		switch {
+		case e == nil:
+		case errors.As(e, &r) && slices.Contains(mayRefuse, i):
+			refused = append(refused, i)
+		case errors.As(e, &r):
+			bad = append(bad, fmt.Errorf("program %d (seed %#x): %w: the evaluator must run every program the batch does not list as one it may refuse", i, progs[i].Seed, e))
+		default:
+			bad = append(bad, fmt.Errorf("program %d (seed %#x): %w", i, progs[i].Seed, e))
+		}
+	}
+	return refused, errors.Join(bad...)
 }

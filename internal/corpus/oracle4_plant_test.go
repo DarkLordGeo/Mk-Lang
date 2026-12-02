@@ -36,8 +36,9 @@ export Run(k: i64): i64 {
 // the dev side only, b on the release side only and c on the native side
 // only; each shows on every seed as that side alone out of line, with its
 // owner (codegen for an LLVM side, native for the native backend). Two
-// programs reading runtime.Cycles have no evaluator value (OracleEvalRefused)
-// and are compared on their compiled sides: the unplanted one agrees, the
+// programs reading runtime.Cycles have no evaluator value (OracleEvalRefused),
+// are listed as programs it may refuse, and are compared on their compiled
+// sides: the unplanted one agrees, the
 // one planted on the native side shows "native differs; dev = release".
 // Nothing else differs. The Linux leaf runs the same batch for x86_64-linux,
 // only with MK_LINUX=1 under the WSL lock.
@@ -77,7 +78,7 @@ func TestOracle_PlantedSides(t *testing.T) {
 			if target == "x86_64-linux" && driver.HostTarget().Name != target {
 				needWSLRun(t, target, true)
 			}
-			or := runOracleBatch(t, check, "sides", progs, seeds, plants, target)
+			or := runOracleBatchRefusing(t, check, "sides", progs, seeds, plants, target, []int{quiet, loud})
 			if or.noEval != 2 || or.eval[quiet] != nil || or.eval[loud] != nil || or.eval[a] == nil {
 				t.Errorf("the evaluator ran %d of %d programs; want every one but the two reading runtime.Cycles", len(progs)-or.noEval, len(progs))
 			}

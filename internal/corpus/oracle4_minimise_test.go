@@ -57,7 +57,7 @@ func TestOracle_MinimiseRelease(t *testing.T) {
 	progs := []SoundProgram{oracleProfileProgram(0x9e1, false), oracleProfileProgram(0x9e2, true)}
 	seeds := [][]uint64{{3}, {3}}
 	want := []string{"release differs; eval = dev = native", "release differs; dev = native"}
-	or := runOracleBatch(t, check, "minrel", progs, seeds, nil, target)
+	or := runOracleBatchRefusing(t, check, "minrel", progs, seeds, nil, target, []int{1})
 	if len(or.diffs) != 2 {
 		t.Fatalf("differences %+v, want one per program", or.diffs)
 	}
@@ -75,7 +75,7 @@ func TestOracle_MinimiseRelease(t *testing.T) {
 		q.Text = text
 		mins = append(mins, q)
 	}
-	again := runOracleBatch(t, check, "minrel-again", mins, seeds, nil, target)
+	again := runOracleBatchRefusing(t, check, "minrel-again", mins, seeds, nil, target, []int{1})
 	if len(again.diffs) != 2 || again.diffs[0].Presentation != want[0] || !slices.Equal(again.diffs[1].Out, []OracleSide{SideRelease}) {
 		t.Errorf("the minimised texts, run again: differences %+v, want %q and release alone out of line", again.diffs, want[0])
 	}
