@@ -43,6 +43,13 @@ type ugen struct {
 // seed: nUnions user locals, nRefs reference temporaries, about stmts
 // statements, branches and loops nested to depth.
 func genUnionBody(k *kit, seed uint64, nUnions, nRefs, stmts, depth int) *mb {
+	g := newUgen(k, seed, nUnions, nRefs, stmts, depth)
+	g.seq(0)
+	return g.finish()
+}
+
+// newUgen declares the locals of a generated body and initializes them.
+func newUgen(k *kit, seed uint64, nUnions, nRefs, stmts, depth int) *ugen {
 	u := k.tab.ErrorUnion(k.errorItem("Bad"), types.I32)
 	ru := k.tab.Ref(u)
 	m := k.body(k.sig("F", []types.Param{k.param("a", u), k.param("k", types.Bool), k.param("p", ru)}, types.Void, types.EmptyErrors))
@@ -63,7 +70,12 @@ func genUnionBody(k *kit, seed uint64, nUnions, nRefs, stmts, depth int) *mb {
 			m.set(r, ref(m.local(g.unions[i%len(g.unions)])))
 		}
 	}
-	g.seq(0)
+	return g
+}
+
+// finish ends every scope and returns.
+func (g *ugen) finish() *mb {
+	m := g.m
 	m.end(g.refs...)
 	for i := len(g.narrowed) - 1; i >= 0; i-- {
 		m.end(g.narrowed[i][1])

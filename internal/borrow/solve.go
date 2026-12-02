@@ -210,6 +210,9 @@ type checker struct {
 	// call that may reach the remnant; anySplit when some root may keep
 	// field sets at all.
 	whole, remnant, anySplit bool
+	// unionRuns counts the E0802 pass's block runs while it solves (the
+	// report pass not included); tests read it.
+	unionRuns int
 
 	// Report results collected during the replay.
 	guards    []OnerrRun
@@ -267,7 +270,9 @@ func (c *checker) run() *Result {
 	c.solve()
 	c.report = true
 	c.replay()
-	c.unhandledUnions()
+	if !c.env.CollectSummaryOnly {
+		c.unhandledUnions() // it only reports
+	}
 	c.finish()
 	return c.res
 }
