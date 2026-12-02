@@ -8,7 +8,7 @@
 //
 // How: emits the Rc functions of buildRegCacheUnit for x86_64-windows (COFF)
 // and x86_64-linux (ELF), disassembles each object with the llvm-objdump
-// beside the discovered clang, counts every function's instructions and its
+// beside the discovered clang (else the one on PATH), counts every function's instructions and its
 // loads from memory (mov forms whose source is a memory operand), and checks
 // both counts against a ceiling per function and target.
 
@@ -16,6 +16,7 @@ package native
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -34,7 +35,11 @@ func regCacheDisasm(t *testing.T, obj []byte) map[string][]string {
 		objdump += ".exe"
 	}
 	if _, err := os.Stat(objdump); err != nil {
-		t.Fatalf("llvm-objdump not beside clang: %v", err)
+		p, lerr := exec.LookPath("llvm-objdump")
+		if lerr != nil {
+			t.Skipf("llvm-objdump neither beside clang nor on PATH: %v", err)
+		}
+		objdump = p
 	}
 	f := filepath.Join(t.TempDir(), "rc.o")
 	if err := os.WriteFile(f, obj, 0o644); err != nil {

@@ -8,7 +8,7 @@
 // What: buildRegCacheUnit (functions RcLoop, RcSquare, RcAliasMut,
 // RcCallClobber, RcNarrow8, RcNarrowI16, RcNarrow32, RcNarrowIndex, RcFloat64,
 // RcFloat32, RcSwitchBool, RcNotBool, RcDivShift, RcIndexStep, RcFallible,
-// RcRetNarrow, each (a: i64, b: i64): i64, with helpers RcBump, RcDivE,
+// RcIndexStoreU8, RcIndexStoreI8, RcRetNarrow, each (a: i64, b: i64): i64, with helpers RcBump, RcDivE,
 // RcLow32, RcLow16), regCacheCases (the inputs and the Go expectation of each
 // call), TestNativeRegCacheWin64 and TestNativeRegCacheSysV.
 //
@@ -21,6 +21,7 @@ package native
 
 import (
 	"fmt"
+	"math"
 	"runtime"
 	"strconv"
 	"strings"
@@ -76,6 +77,16 @@ var regCacheCases = []regCacheCase{
 			return -1
 		}
 		return a/b + 1
+	}},
+	{"RcIndexStoreU8", [][2]int64{{0x1234_5678_9ABC_DE02, 77}, {0x7F00_0000_0000_FF00, 5}, {3, 9}}, func(a, b int64) int64 {
+		arr := [4]int64{1, 2, 3, 4}
+		arr[uint8(a)] = b
+		return arr[0] + arr[1]*100 + arr[2]*10000 + arr[3]*1000000
+	}},
+	{"RcIndexStoreI8", [][2]int64{{0x1234_5678_9ABC_DE01, 66}, {-0x100 + 3, 8}, {0x7F00_0000_0000_FF00, 5}}, func(a, b int64) int64 {
+		arr := [4]int64{1, 2, 3, 4}
+		arr[int8(a)] = b
+		return arr[0] + arr[1]*100 + arr[2]*10000 + arr[3]*1000000
 	}},
 	{"RcRetNarrow", [][2]int64{{0x1234_5678_9ABC_DEF3, 0}, {0x0000_0001_0000_8001, 0}, {-2, 0}}, func(a, b int64) int64 {
 		return int64(uint32(a))*10 + int64(int16(a))
@@ -385,6 +396,40 @@ func buildRegCacheUnit() (*testEnv, *Unit) {
 		f.cur = bad
 		f.assign(place(0), use(imm(-1)), f.at(19, 5))
 		f.ret(f.at(19, 6))
+	}
+
+	// RcIndexStoreU8 and RcIndexStoreI8: farr = [1.0, 2.0, 3.0, 4.0];
+	// f = Trunc[f64](b); i = Trunc[u8 or i8](a); farr[i] = f; return the
+	// elements combined. The float store leaves the narrow index in RAX
+	// while the element address is built in RDI.
+	f64arr := e.tt.Array(types.ConstArg{Kind: types.CAValue, Value: e.intConst(types.Int, 4)}, types.F64)
+	for _, it := range []struct {
+		name string
+		idx  types.TypeID
+	}{{"RcIndexStoreU8", types.U8}, {"RcIndexStoreI8", types.I8}} {
+		_, f := newFn(it.name, i64x2, types.I64, 0)
+		farr := f.local(f64arr)
+		var ops []mir.Operand
+		for _, v := range []float64{1, 2, 3, 4} {
+			ops = append(ops, mir.Imm(types.F64, math.Float64bits(v)))
+		}
+		f.assign(place(farr), mir.Rvalue{Kind: mir.RvAggregate, Agg: mir.AggArray, Type: f64arr, Ops: f.b.AddOperands(ops...)}, f.at(21, 1))
+		fv, i := f.local(types.F64), f.local(it.idx)
+		f.assign(place(fv), cast(mir.CastTrunc, cp(2), types.F64), f.at(21, 2))
+		f.assign(place(i), cast(mir.CastTrunc, cp(1), it.idx), f.at(21, 3))
+		f.assign(f.b.Place(farr, mir.Projection{Kind: mir.ProjIndex, A: uint32(i), Type: types.F64}), use(cp(fv)), f.at(21, 4))
+		acc := f.local(types.I64)
+		f.assign(place(acc), use(imm(0)), f.at(21, 5))
+		for j, scale := range []int64{1, 100, 10000, 1000000} {
+			ej, tj, mj, sj := f.local(types.Int), f.local(types.I64), f.local(types.I64), f.local(types.I64)
+			f.assign(place(ej), use(mir.Imm(types.Int, uint64(j))), f.at(21, 6))
+			f.assign(place(tj), cast(mir.CastTrunc, mir.Copy(f.b.Place(farr, mir.Projection{Kind: mir.ProjIndex, A: uint32(ej), Type: types.F64})), types.I64), f.at(21, 7))
+			f.assign(place(mj), bin(mir.Mul, cp(tj), imm(scale)), f.at(21, 8))
+			f.assign(place(sj), bin(mir.Add, cp(acc), cp(mj)), f.at(21, 9))
+			f.assign(place(acc), use(cp(sj)), f.at(21, 10))
+		}
+		f.assign(place(0), use(cp(acc)), f.at(21, 11))
+		f.ret(f.at(21, 12))
 	}
 
 	// RcRetNarrow: r = RcLow32(a); s = RcLow16(a); return i64(r)*10 + i64(s)
