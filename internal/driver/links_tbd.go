@@ -560,18 +560,18 @@ func loadName(b []byte, off uint32) string {
 	return string(name)
 }
 
-// dylibExports reads a Mach-O dylib, thin or universal, for arch: its
-// install name (LC_ID_DYLIB) and its defined external symbols, a function
+// dylibExports reads a Mach-O dylib, thin or universal (the slice
+// ld64.lld reads for arch, machoSliceFor), for arch: its install name (LC_ID_DYLIB) and its defined external symbols, a function
 // when its section is in __TEXT, else data.
 func dylibExports(raw []byte, arch string) (*machoExports, error) {
 	var f *macho.File
 	if ff, err := macho.NewFatFile(bytes.NewReader(raw)); err == nil {
 		var have []string
 		for _, a := range ff.Arches {
-			if a.Cpu == machoCPU(arch) {
+			if f == nil && machoSliceFor(a.Cpu, a.SubCpu, arch) {
 				f = a.File
 			}
-			have = append(have, machoCPUName(a.Cpu))
+			have = append(have, machoArchName(a.Cpu, a.SubCpu))
 		}
 		if f == nil {
 			return nil, fmt.Errorf("the universal dylib holds %s, not %s", strings.Join(have, ", "), arch)

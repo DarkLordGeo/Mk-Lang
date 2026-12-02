@@ -7,11 +7,15 @@
 // need.
 //
 // What: machoArchiveFor (the ar archive a macOS static link's file holds
-// for one architecture) and machoArchiveLink (its fault, E0202 at the
-// link's path).
+// for one architecture), machoArchiveLink (its fault, E0202 at the link's
+// path), and machoSliceFor and machoArchName, which pick and name a
+// universal file's slices for this reader and dylibExports.
 //
 // How: a universal file's 32-bit fat header lists each slice's CPU type,
-// offset and size, big-endian; the target's slice is taken. The 64-bit fat
+// offset and size, big-endian; the slice ld64.lld takes for the target is
+// taken: its CPU type and its subtype (arm64's 0, x86_64's 3, the
+// capability bits of the high byte aside), so an arm64e or x86_64h slice
+// is another architecture's. The 64-bit fat
 // header (0xcafebabf) is refused, since ld64.lld does not read it. The
 // archive must then be one arMembers reads, and no member may be a Mach-O
 // object for another CPU or an ELF object.
@@ -46,7 +50,7 @@ func machoArchiveFor(raw []byte, arch string) ([]byte, error) {
 		case fatMagic64:
 			return nil, errors.New("it is a universal file with the 64-bit header (0xcafebabf), which ld64.lld does not read: join the slices with lipo's 32-bit header")
 		case fatMagic:
-			s, err := fatSliceFor(raw, machoCPU(arch))
+			s, err := fatSliceFor(raw, arch)
 			if err != nil {
 				return nil, err
 			}
@@ -76,9 +80,9 @@ func machoArchiveFor(raw []byte, arch string) ([]byte, error) {
 	return b, nil
 }
 
-// fatSliceFor is the slice for cpu of the universal file raw, whose
-// header is the 32-bit one.
-func fatSliceFor(raw []byte, cpu macho.Cpu) ([]byte, error) {
+// fatSliceFor is the slice for the ld64 architecture arch of the universal
+// file raw, whose header is the 32-bit one.
+func fatSliceFor(raw []byte, arch string) ([]byte, error) {
 	const entry = 20 // cputype, cpusubtype, offset, size, align
 	if len(raw) < 8 {
 		return nil, errors.New("its universal header is cut short")
@@ -90,14 +94,14 @@ func fatSliceFor(raw []byte, cpu macho.Cpu) ([]byte, error) {
 	var have []string
 	for i := uint64(0); i < n; i++ {
 		e := raw[8+entry*i:]
-		c := macho.Cpu(binary.BigEndian.Uint32(e))
-		if c != cpu {
-			have = append(have, machoCPUName(c))
+		c, sub := macho.Cpu(binary.BigEndian.Uint32(e)), binary.BigEndian.Uint32(e[4:])
+		if !machoSliceFor(c, sub, arch) {
+			have = append(have, machoArchName(c, sub))
 			continue
 		}
 		off, size := uint64(binary.BigEndian.Uint32(e[8:])), uint64(binary.BigEndian.Uint32(e[12:]))
 		if off+size > uint64(len(raw)) {
-			return nil, fmt.Errorf("its %s slice lies past the end of the file", machoCPUName(c))
+			return nil, fmt.Errorf("its %s slice lies past the end of the file", arch)
 		}
 		return raw[off : off+size], nil
 	}
@@ -105,7 +109,38 @@ func fatSliceFor(raw []byte, cpu macho.Cpu) ([]byte, error) {
 	if len(have) > 0 {
 		held = strings.Join(have, ", ")
 	}
-	return nil, fmt.Errorf("the universal file holds %s, not %s", held, machoCPUName(cpu))
+	return nil, fmt.Errorf("the universal file holds %s, not %s", held, arch)
+}
+
+// cpuSubtypeMask is the low bits of a CPU subtype; the high byte holds
+// capability bits (CPU_SUBTYPE_MASK, 0xff000000).
+const cpuSubtypeMask = 0x00ffffff
+
+// machoSubtypeAll is the subtype of the ld64 architecture arch:
+// CPU_SUBTYPE_ARM64_ALL (0) or CPU_SUBTYPE_X86_64_ALL (3).
+func machoSubtypeAll(arch string) uint32 {
+	if arch == "arm64" {
+		return 0
+	}
+	return 3
+}
+
+// machoSliceFor reports whether a universal file's slice of CPU type cpu
+// and subtype sub is the one ld64.lld reads for arch.
+func machoSliceFor(cpu macho.Cpu, sub uint32, arch string) bool {
+	return cpu == machoCPU(arch) && sub&cpuSubtypeMask == machoSubtypeAll(arch)
+}
+
+// machoArchName is the architecture's name of a slice: arm64e and x86_64h
+// by their subtypes, else the CPU's (machoCPUName).
+func machoArchName(cpu macho.Cpu, sub uint32) string {
+	switch {
+	case cpu == macho.CpuArm64 && sub&cpuSubtypeMask == 2:
+		return "arm64e"
+	case cpu == macho.CpuAmd64 && sub&cpuSubtypeMask == 8:
+		return "x86_64h"
+	}
+	return machoCPUName(cpu)
 }
 
 // machoArchiveLink is machoArchiveFor for the static link l of a macOS bin,
