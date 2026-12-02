@@ -1,0 +1,6 @@
+# A match on an E!T through a reference (a mut local, a mut parameter) whose guard writes the referent:
+# the later arms test the discriminant again, so an ok arm never reads an err as its payload (int and
+# str payloads, err arms, a wildcard tail, a guard on an err arm); by value, the match tests its copy.
+# Each run value is printed beside the evaluator's. Both profiles, both targets.
+case ok
+stdout matchguardunion.out

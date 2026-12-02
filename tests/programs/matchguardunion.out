@@ -1,0 +1,6 @@
+int 4096 1003 | 4096
+wild 500 500 | 500
+str 500 | 500
+errguard 7 4 | 7
+param 500 | 500
+byvalue 1002 | 1002
