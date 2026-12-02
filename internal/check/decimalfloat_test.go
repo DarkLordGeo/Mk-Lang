@@ -54,7 +54,19 @@ func TestDecimalFloatCopiesAgree(t *testing.T) {
 func TestDecimalFloatMatchesFloatValue(t *testing.T) {
 	t.Parallel()
 	r := rand.New(rand.NewPCG(13, 17))
-	texts := []string{"0.0", "1e-400", "1e400", "16777217.0", "3.4028235677973366e38", "9007199254740993." + strings.Repeat("0", 801) + "1"}
+	texts := []string{"0.0", "1e-400", "1e400", "16777217.0", "3.4028235677973366e38", "9007199254740993." + strings.Repeat("0", 801) + "1",
+		"1." + strings.Repeat("0", 799) + "1", "1" + strings.Repeat("0", 799) + "1e-800", "16777217" + strings.Repeat("0", 5000) + "1e-5001",
+		"9007199254740993" + strings.Repeat("0", 5000) + ".0e-5000", "0." + strings.Repeat("0", 5000) + "1" + strings.Repeat("0", 799) + "1e5001"}
+	for i := 0; i < 200; i++ {
+		var b strings.Builder
+		b.WriteByte(byte('1' + r.IntN(9)))
+		for j := 780 + r.IntN(400); j > 0; j-- {
+			b.WriteByte(byte('0' + r.IntN(10)))
+		}
+		d := b.String()
+		p := 1 + r.IntN(len(d)-1)
+		texts = append(texts, d[:p]+"."+d[p:]+"e"+strconv.Itoa(r.IntN(1400)-1000))
+	}
 	for i := 0; i < 5000; i++ {
 		texts = append(texts, strconv.FormatUint(r.Uint64()>>r.IntN(64), 10)+"."+strconv.Itoa(r.IntN(1000))+"e"+strconv.Itoa(r.IntN(800)-400))
 	}
