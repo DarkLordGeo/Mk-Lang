@@ -202,7 +202,7 @@ Engine.New(
     onerr rec.Free(a)
     rec.SetRole(is_server)
     if is_server && !addr_validated {
-        // Server starts with first_rx_bytes already credited.
+        // first_rx_bytes is what peer_addr has already been credited with.
         rec.SetServerAmpBlocked(false, time.Now(io.NoCancel()))
     }
 
@@ -758,8 +758,10 @@ QConn.NewClient(h: &Heap, io: Io, sock: net.SharedDatagram, peer: net.Addr, c: &
     )
 }
 
-// Creates a new server QConn for an accepted Initial datagram.
-// Consumes ep only on success.
+// Creates a new server QConn for an accepted Initial datagram. The first
+// datagram is credited toward the anti-amplification budget when the
+// connection processes it, as every later one is. Consumes ep only on
+// success.
 QConn.NewServer(
     h: &Heap,
     io: Io,
@@ -773,7 +775,6 @@ QConn.NewServer(
     local_scid: &Cid,
     peer: net.Addr,
     addr_validated: bool,
-    first_rx_bytes: i64,
     c: &EngineCfg,
     alpn: str,
 ): net.Error!QConn from h, ep {
@@ -791,7 +792,7 @@ QConn.NewServer(
         retry_scid,
         peer,
         addr_validated,
-        first_rx_bytes,
+        0,
         alpn,
         some(&ep.Ref().static_key),
         conn_idx,
@@ -840,6 +841,15 @@ QConn.MuxAbandon(self) {
             es.Free(h)
         }
     }
+}
+
+// Abandons a server connection the endpoint created but never queued, so
+// never counted in half_open: MuxAbandon then leaves half_open alone.
+QConn.MuxAbandonUncounted(self) {
+    var g := self.eng.Lock(self.nc).Must()
+    g.Mut().ep_half_open_cleared = true
+    g.Unlock()
+    self.MuxAbandon()
 }
 
 QConn.BeginHandshake(&self, nc: Io, params_buf: mut []u8): net.Error!(party: int, is_srv: bool, plen: int) {

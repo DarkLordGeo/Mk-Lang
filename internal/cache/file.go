@@ -121,7 +121,7 @@ func (s *Store) PutFile(kind Kind, key source.Hash, path string) error {
 		return s.drop(dst, err)
 	}
 	if wrote {
-		s.put.Add(size)
+		s.acct().put.Add(size)
 	}
 	hook(s.hooks.afterObj)
 	side := encodeFrame(kind, key, sidecarPayload(size, digest))
@@ -135,7 +135,7 @@ func (s *Store) PutFile(kind Kind, key source.Hash, path string) error {
 	}
 	wrote, perr := s.place(stmp, sum, func() (string, error) { return s.writeTmp(side) }, sideStands)
 	if wrote {
-		s.put.Add(int64(len(side)))
+		s.acct().put.Add(int64(len(side)))
 	}
 	hook(s.hooks.afterSum)
 	// A GC may have removed the file after it was placed and before this

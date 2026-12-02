@@ -849,6 +849,7 @@ ParseHandles(text: []u8, least: u64, out: mut []uint): int {
     return k
 }
 
+// PageRound is n rounded up to whole pages (PageSize).
 PageRound(n: int): int {
-    return (n + 4095) / 4096 * 4096
+    return PageRoundTo(n, PageSize())
 }

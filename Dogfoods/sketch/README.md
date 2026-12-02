@@ -87,10 +87,10 @@ The standard-library lines this program uses, as `doc/reference.md` lists them; 
 
 ```
 // std.window
-window.Open(heap: &Heap, io: Io, o: WindowOptions): Error!Window from heap
+window.Open(io: Io, o: WindowOptions): Error!Window
 Window.Close(self)
-Window.Poll(&self): ?Event from self
-Window.Next(&self, io: Io): Error!Event from self
+Window.Poll(mut self): ?Event from self
+Window.Next(mut self, io: Io): Error!Event from self
 Window.Wait(&self, io: Io): Error!void
 Window.Size(&self): (width: int, height: int)
 Window.Held(&self): InputState

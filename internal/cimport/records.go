@@ -653,9 +653,22 @@ func (e *emitter) opaque(d *decl, name string, l *recLayout) {
 		// at most the record's.
 		aligned := al == 0 || off%al == 0 && al <= l.align
 		get, set := e.memberAccess(f, typ, name, off, sz, aligned)
+		// The bytes are safe code's to write, so the getter returns no
+		// value whose bits Mk trusts (getterOf).
+		gt, kind := e.getterOf(f, typ, d.imp)
+		switch {
+		case kind == getBool:
+			get = fmt.Sprintf("        return raw.Read(raw.PtrCast[u8, u8](raw.Offset(raw.PtrCast[%s, u8](raw.Of(self)), %d))) != 0\n", name, off)
+		case gt != typ:
+			get, _ = e.memberAccess(f, gt, name, off, sz, aligned)
+		}
 		fmt.Fprintf(w, "\n// C: member %s, at byte %d\n", label, off)
-		fmt.Fprintf(w, "export %s.%s(&self): %s {\n    unsafe \"the C member %s is at byte %d of %s\" {\n%s    }\n}\n",
-			name, g, typ, label, off, name, get)
+		if kind == getNone {
+			e.skippedDecl(d.imp, "member getter", cname+"."+label, "member getter: holds bool")
+		} else {
+			fmt.Fprintf(w, "export %s.%s(&self): %s {\n    unsafe \"the C member %s is at byte %d of %s\" {\n%s    }\n}\n",
+				name, g, gt, label, off, name, get)
+		}
 		s := sc.fresh("Set"+pascal(label), "Field")
 		fmt.Fprintf(w, "export %s.%s(mut self, v: %s) {\n    unsafe \"the C member %s is at byte %d of %s\" {\n%s    }\n}\n",
 			name, s, typ, label, off, name, set)

@@ -45,16 +45,19 @@
 // 14 Windows DirFill: while on, a refill's first ask is given 1,024 bytes,
 //   so DirMore asks again into the rest of the block and chains what comes
 //   back, a path NTFS never takes on its own.
+// 15 Windows ThreadInterrupt: after the second Load of an entry's id, before
+//   the Load of its handle, where the entry's thread may be ending
+//   (InterruptSlot).
 
 import std.raw
 
-const TestPoints: int = 15
+const TestPoints: int = 16
 
 struct HookState {
-    on: [15]raw.Atomic[u32]
-    cb: [15]raw.Atomic[u64]
-    arg: [15]raw.Atomic[u64]
-    ran: [15]raw.Atomic[u64]
+    on: [16]raw.Atomic[u32]
+    cb: [16]raw.Atomic[u64]
+    arg: [16]raw.Atomic[u64]
+    ran: [16]raw.Atomic[u64]
     // Point 4's recorded user_data (0: none yet).
     saved: raw.Atomic[u64]
     // Point 5: 1 once its one CQE was turned into EINTR.
@@ -66,22 +69,26 @@ var Hooks: HookState = HookState(
         raw.Atomic[u32].New(0), raw.Atomic[u32].New(0), raw.Atomic[u32].New(0),
         raw.Atomic[u32].New(0), raw.Atomic[u32].New(0), raw.Atomic[u32].New(0),
         raw.Atomic[u32].New(0), raw.Atomic[u32].New(0), raw.Atomic[u32].New(0),
-        raw.Atomic[u32].New(0), raw.Atomic[u32].New(0), raw.Atomic[u32].New(0)],
+        raw.Atomic[u32].New(0), raw.Atomic[u32].New(0), raw.Atomic[u32].New(0),
+        raw.Atomic[u32].New(0)],
     cb: [raw.Atomic[u64].New(0), raw.Atomic[u64].New(0), raw.Atomic[u64].New(0),
         raw.Atomic[u64].New(0), raw.Atomic[u64].New(0), raw.Atomic[u64].New(0),
         raw.Atomic[u64].New(0), raw.Atomic[u64].New(0), raw.Atomic[u64].New(0),
         raw.Atomic[u64].New(0), raw.Atomic[u64].New(0), raw.Atomic[u64].New(0),
-        raw.Atomic[u64].New(0), raw.Atomic[u64].New(0), raw.Atomic[u64].New(0)],
+        raw.Atomic[u64].New(0), raw.Atomic[u64].New(0), raw.Atomic[u64].New(0),
+        raw.Atomic[u64].New(0)],
     arg: [raw.Atomic[u64].New(0), raw.Atomic[u64].New(0), raw.Atomic[u64].New(0),
         raw.Atomic[u64].New(0), raw.Atomic[u64].New(0), raw.Atomic[u64].New(0),
         raw.Atomic[u64].New(0), raw.Atomic[u64].New(0), raw.Atomic[u64].New(0),
         raw.Atomic[u64].New(0), raw.Atomic[u64].New(0), raw.Atomic[u64].New(0),
-        raw.Atomic[u64].New(0), raw.Atomic[u64].New(0), raw.Atomic[u64].New(0)],
+        raw.Atomic[u64].New(0), raw.Atomic[u64].New(0), raw.Atomic[u64].New(0),
+        raw.Atomic[u64].New(0)],
     ran: [raw.Atomic[u64].New(0), raw.Atomic[u64].New(0), raw.Atomic[u64].New(0),
         raw.Atomic[u64].New(0), raw.Atomic[u64].New(0), raw.Atomic[u64].New(0),
         raw.Atomic[u64].New(0), raw.Atomic[u64].New(0), raw.Atomic[u64].New(0),
         raw.Atomic[u64].New(0), raw.Atomic[u64].New(0), raw.Atomic[u64].New(0),
-        raw.Atomic[u64].New(0), raw.Atomic[u64].New(0), raw.Atomic[u64].New(0)],
+        raw.Atomic[u64].New(0), raw.Atomic[u64].New(0), raw.Atomic[u64].New(0),
+        raw.Atomic[u64].New(0)],
     saved: raw.Atomic[u64].New(0), faked: raw.Atomic[u32].New(0))
 
 /// SysTestHook installs (on) or removes cb(arg) at test point `point` and

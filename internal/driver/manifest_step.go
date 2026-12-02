@@ -7,7 +7,8 @@
 //
 // How: a decoded manifest (manifest.go) is checked against the source
 // tree: bin roots are module directories, unsafe module directories exist,
-// target selections are well formed and form no duplicate module. A
+// target selections are well formed and form no duplicate module (the
+// decoder has already rejected two selections covering one target). A
 // missing std/pkg.mk is an empty std manifest.
 
 package driver
@@ -90,14 +91,17 @@ func inNestedPackage(t *srcTree, dir string) bool {
 	return false
 }
 
-// validateTargets checks the target selections: each OS selected once;
-// within one selection, names and directories unique; every selection
+// validateTargets checks the target selections: within one selection,
+// names and directories unique; every selection
 // mapping the same names (a name missing for some OS is reported at the
 // pkg.Module that has it); every selected directory present and
 // not the package root. In a package (rootName != ""), a name must not be
 // reserved or equal the import path of a module the walk forms,
 // and a directory must not be reserved; either would form two
-// modules with one path, or one file under two modules.
+// modules with one path, or one file under two modules. Two selections
+// covering one target never reach here: the decoder rejects them
+// (checkSelections), so two selections may share an OS when their
+// architectures differ.
 func validateTargets(m *Manifest, t *srcTree, rootName string) []*diag.Diagnostic {
 	var out []*diag.Diagnostic
 	fail := func(field, format string, args ...any) {
@@ -113,19 +117,15 @@ func validateTargets(m *Manifest, t *srcTree, rootName string) []*diag.Diagnosti
 		walked = walkedModules(t, m, rootName)
 	}
 	sel := func(i int) string { return "targets[" + strconv.Itoa(i) + "]" }
-	var oses, collided []string
+	var collided []string
 	names := make([][]string, len(m.Targets))
 	for i, ts := range m.Targets {
-		if slices.Contains(oses, ts.OS) {
-			fail(sel(i)+".os", "target os %s is selected twice", ts.OS)
-		}
-		oses = append(oses, ts.OS)
 		var dirs []string
 		for j, ms := range ts.Modules {
 			f := sel(i) + ".modules[" + strconv.Itoa(j) + "]"
 			switch {
 			case slices.Contains(names[i], ms.Name):
-				fail(f+".name", "module name %s is selected twice for %s", ms.Name, ts.OS)
+				fail(f+".name", "module name %s is selected twice for %s", ms.Name, ts.label())
 			case slices.Contains(collided, ms.Name):
 				// A bad name is reported once, at its first selection:
 				// every OS maps it.
@@ -136,14 +136,14 @@ func validateTargets(m *Manifest, t *srcTree, rootName string) []*diag.Diagnosti
 			case walked[ms.Name] != "":
 				collided = append(collided, ms.Name)
 				fail(f+".name", "module name %s is selected for %s, but directory %s already forms module %s",
-					ms.Name, ts.OS, walked[ms.Name], ms.Name)
+					ms.Name, ts.label(), walked[ms.Name], ms.Name)
 			}
 			names[i] = append(names[i], ms.Name)
 			switch {
 			case ms.Dir == "":
 				fail(f+".dir", "the package root cannot be a selected directory")
 			case slices.Contains(dirs, ms.Dir):
-				fail(f+".dir", "directory %s is selected twice for %s", ms.Dir, ts.OS)
+				fail(f+".dir", "directory %s is selected twice for %s", ms.Dir, ts.label())
 			case !t.isDir(ms.Dir):
 				fail(f+".dir", "selected directory %s does not exist (as spelled)", ms.Dir)
 			case pkg && reservedDir(ms.Dir):
@@ -162,14 +162,14 @@ func validateTargets(m *Manifest, t *srcTree, rootName string) []*diag.Diagnosti
 			}
 			var lacking []string
 			for k, other := range m.Targets {
-				if k != i && !slices.Contains(names[k], ms.Name) && !slices.Contains(lacking, other.OS) {
-					lacking = append(lacking, other.OS)
+				if k != i && !slices.Contains(names[k], ms.Name) && !slices.Contains(lacking, other.label()) {
+					lacking = append(lacking, other.label())
 				}
 			}
 			if len(lacking) > 0 {
 				reported = append(reported, ms.Name)
 				fail(sel(i)+".modules["+strconv.Itoa(j)+"]", "module name %s is selected for %s but not for %s; "+
-					"every target must map the same names", ms.Name, ts.OS, strings.Join(lacking, ", "))
+					"every target must map the same names", ms.Name, ts.label(), strings.Join(lacking, ", "))
 			}
 		}
 	}

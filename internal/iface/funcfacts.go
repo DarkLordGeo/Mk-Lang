@@ -52,7 +52,7 @@ type FuncFacts struct {
 	HasAsms      bool
 	HasTailCall  bool
 	TailForwards uint64 // bitmask of parameters forwarded whole in TermTailCall
-	NonVarParams uint64 // bitmask of non-Var parameters
+	NonVarParams uint64 // bitmask of non-Var parameters (nonVarParams)
 }
 
 // ComputeFuncFacts extracts precomputed codegen facts and canonical outgoing
@@ -72,11 +72,7 @@ func ComputeFuncFacts(items *types.Items, consts *types.ConstTable, b *mir.Body,
 		HasAsms:  len(b.Asms) > 0,
 		SmallFn:  !naked && len(b.Asms) == 0 && len(b.Loops) == 0 && ops <= smallFnOps,
 	}
-	for i := 0; i < int(b.ParamCount); i++ {
-		if !b.Locals[i+1].Var {
-			facts.NonVarParams |= 1 << min(i, 63)
-		}
-	}
+	facts.NonVarParams = nonVarParams(b)
 
 	var edges []CallEdge
 	seenConst := map[types.ConstID]bool{}
@@ -335,4 +331,27 @@ func (r *reader) readCallEdges(d *Decoder) []CallEdge {
 		}
 	}
 	return out
+}
+
+// nonVarParams is the set of b's parameters that are not var: bit i for
+// parameter i below 63, and bit 63 for parameter 63 and every one after it,
+// set only when none of them is var, so no bit claims a var parameter.
+func nonVarParams(b *mir.Body) uint64 {
+	var set uint64
+	high := true
+	for i := 0; i < int(b.ParamCount); i++ {
+		nonVar := !b.Locals[i+1].Var
+		switch {
+		case i < 63:
+			if nonVar {
+				set |= 1 << i
+			}
+		default:
+			high = high && nonVar
+		}
+	}
+	if high && int(b.ParamCount) > 63 {
+		set |= 1 << 63
+	}
+	return set
 }

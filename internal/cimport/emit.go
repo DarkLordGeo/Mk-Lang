@@ -56,6 +56,9 @@ type emitter struct {
 	// for later constant expressions referencing them.
 	constVals       map[string]constScalar
 	constValsByName map[string]constScalar
+	// varProbes are the probe entries of initialized variables, by name
+	// (constProbe).
+	varProbes map[string]*macro
 	// merged records C typedefs merged into their tag's Mk name, per import.
 	merged []map[string]string
 }

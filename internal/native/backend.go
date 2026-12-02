@@ -6,8 +6,8 @@
 // What: Unit, Func, Global, Config, Env, EmitResult, EmitPack, and pack-level
 // eligibility and ABI classification helpers.
 //
-// How: checks target, profile, flags, and every MIR statement/terminator in pack
-// p upfront via canEmitPack; unsupported constructs (inline asm, SIMD, atomics
+// How: checks target, profile, flags, every MIR statement/terminator in pack
+// p and every const it can emit (constsReason) upfront via canEmitPack; unsupported constructs (inline asm, SIMD, atomics
 // if needed, custom sections, cover/PGO/debug, or non-x86-64 targets) return a
 // non-empty FallbackReason so the driver falls back cleanly per-pack to clang.
 // Otherwise lowers every function and pack global directly to machine code and
@@ -181,14 +181,18 @@ func (pe *packEmit) canEmitPack() string {
 		if gl.Pack != pe.p {
 			continue
 		}
-		gd, ok := pe.items.Get(gl.Item).Decl.(*types.GlobalDecl)
+		decl := pe.items.Get(gl.Item).Decl
+		if cd, ok := decl.(*types.ConstDecl); ok && cd.Section != "" {
+			return "custom section const"
+		}
+		gd, ok := decl.(*types.GlobalDecl)
 		if !ok {
 			continue
 		}
 		if gd.Section != "" {
 			return "custom section global"
 		}
-		if _, al := pe.sizeAlign(gd.Type); cfg.Target.OS == types.OSWindows && al > 4096 {
+		if _, al := pe.sizeAlign(gd.Type); cfg.Target.OS == types.OSWindows && al > pageBytes {
 			return "over-page Windows static alignment"
 		}
 		if gd.Extern && gl.Define {
@@ -226,7 +230,7 @@ func (pe *packEmit) canEmitPack() string {
 			return reason
 		}
 	}
-	return ""
+	return pe.constsReason()
 }
 
 func (pe *packEmit) canEmitBody(b *mir.Body, tails map[types.ItemID]bool) string {
@@ -255,21 +259,14 @@ func (pe *packEmit) canEmitBody(b *mir.Body, tails map[types.ItemID]bool) string
 				default:
 					return "unsupported rvalue"
 				}
-				if rv.Kind == mir.RvCast && rv.Cast != mir.CastLossless && rv.Cast != mir.CastTrunc &&
-					rv.Cast != mir.CastChecked && rv.Cast != mir.CastWidenErrors && rv.Cast != mir.CastNarrow {
-					return "unsupported cast"
-				}
-				if rv.Kind == mir.RvUse && rv.A.Kind == mir.OpConst {
-					if reason := pe.checkConstSupported(rv.A.Const); reason != "" {
+				if rv.Kind == mir.RvFnRef {
+					if reason := pe.fnRefReason(b, rv); reason != "" {
 						return reason
 					}
 				}
-				if rv.Kind == mir.RvConstRef {
-					if cd, ok := pe.items.Get(rv.Item).Decl.(*types.ConstDecl); ok && cd.HasValue {
-						if reason := pe.checkConstSupported(cd.Value); reason != "" {
-							return reason
-						}
-					}
+				if rv.Kind == mir.RvCast && rv.Cast != mir.CastLossless && rv.Cast != mir.CastTrunc &&
+					rv.Cast != mir.CastChecked && rv.Cast != mir.CastWidenErrors && rv.Cast != mir.CastNarrow {
+					return "unsupported cast"
 				}
 			case mir.StScopeEnd, mir.StNop, mir.StConsume:
 			case mir.StJoin:
@@ -341,25 +338,6 @@ func (pe *packEmit) checkTypeSupported(t types.TypeID) string {
 	case types.KNamed:
 		if strings.HasPrefix(pe.items.Get(ty.Item).Key.String(), "std.simd.") {
 			return "simd type"
-		}
-	}
-	return ""
-}
-
-func (pe *packEmit) checkConstSupported(id types.ConstID) string {
-	if id == types.NoConst {
-		return ""
-	}
-	cv := pe.consts.Get(id)
-	if pe.cfg.Target.OS == types.OSWindows && cv.Align > 4096 {
-		return "over-page Windows const alignment"
-	}
-	for _, r := range cv.Relocs {
-		if r.Kind == types.RelocData {
-			c2 := pe.consts.Get(r.Data)
-			if pe.cfg.Target.OS == types.OSWindows && c2.Align > 4096 {
-				return "over-page Windows const alignment"
-			}
 		}
 	}
 	return ""
@@ -576,10 +554,21 @@ func (pe *packEmit) valueFns() map[int]bool {
 			}
 		}
 	}
+	// The same consts codegen's walkPackConsts walks, so every pack, native
+	// or LLVM, gives a function the same ABI: var global values, section
+	// const values (emitted whether or not a body reads them), and every
+	// const operand of a body, its operand and argument pools included.
 	seenConst := map[types.ConstID]bool{}
 	for _, gl := range pe.unit.Globals {
-		if d, ok := pe.items.Get(gl.Item).Decl.(*types.GlobalDecl); ok && d.HasValue {
-			walkConst(d.Value, seenConst)
+		switch d := pe.items.Get(gl.Item).Decl.(type) {
+		case *types.GlobalDecl:
+			if d.HasValue {
+				walkConst(d.Value, seenConst)
+			}
+		case *types.ConstDecl:
+			if d.Section != "" && d.HasValue {
+				walkConst(d.Value, seenConst)
+			}
 		}
 	}
 	for fi := range pe.unit.Funcs {
@@ -588,6 +577,16 @@ func (pe *packEmit) valueFns() map[int]bool {
 			continue
 		}
 		b := f.Body
+		for _, o := range b.Operands {
+			if o.Kind == mir.OpConst {
+				walkConst(o.Const, seenConst)
+			}
+		}
+		for _, a := range b.Args {
+			if a.Operand.Kind == mir.OpConst {
+				walkConst(a.Operand.Const, seenConst)
+			}
+		}
 		for bi := range b.Blocks {
 			blk := &b.Blocks[bi]
 			for si := range blk.Stmts {
@@ -618,6 +617,9 @@ func (pe *packEmit) valueFns() map[int]bool {
 		for _, a := range b.Asms {
 			for _, op := range a.Operands {
 				walkConst(op.Const, seenConst)
+				if op.In.Kind == mir.OpConst {
+					walkConst(op.In.Const, seenConst)
+				}
 				if op.Kind == mir.AsmSym {
 					if _, isFn := pe.items.Get(op.Sym).Decl.(*types.FuncDecl); isFn {
 						if fi, ok := pe.findFunc(op.Sym, nil); ok {

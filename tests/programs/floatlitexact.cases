@@ -1,0 +1,5 @@
+# Float literals with more than 800 significant digits before the point, a tie past 800
+# digits and long subnormal texts: each f64 literal has str.ParseFloat's bits for its text, and
+# the f32 literals round once, at f32. Both profiles, both targets.
+case ok
+stdout floatlitexact.out

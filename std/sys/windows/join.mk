@@ -3,15 +3,14 @@
 //
 // What: ThreadStartJoin, a thread started to be joined, and ThreadJoin.
 //
-// How: on Windows ThreadStart already keeps the thread's HANDLE open (its
-// value), so ThreadStartJoin is ThreadStart, and the join waits on the
-// handle and closes it.
+// How: ThreadStartJoin keeps the HANDLE CreateThread gives open (thread.mk's
+// Start) as its value, and the join waits on the handle and closes it.
 
 /// ThreadStartJoin is ThreadStart for a thread ThreadJoin will join: value
-/// is the handle ThreadJoin takes. O(1) system calls, as ThreadStart.
-/// Allocates nothing on the heap.
+/// is the thread's HANDLE, open, which ThreadJoin takes and closes. O(1)
+/// system calls, as ThreadStart. Allocates nothing on the heap.
 export ThreadStartJoin(entry: fn(*u8), arg: *u8, stack: int): OsResult {
-    return ThreadStart(entry, arg, stack)
+    return Start(entry, arg, stack, true)
 }
 
 /// ThreadJoin waits until the thread h (ThreadStartJoin's value) has ended,

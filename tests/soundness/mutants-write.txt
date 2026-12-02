@@ -1,0 +1,127 @@
+# Pathed stores' mutants: a call's `x into p.a.b` store resolved by
+# resolveWriteTargets (internal/borrow/call.go, writetarget_field.go). The
+# format is mutants.txt's, read with it by readMutantTable (every
+# tests/soundness/mutants*.txt, IDs unique across the files). Each row's
+# witnesses are the WT-* files of tests/soundness/witness/ it must flip to
+# acceptance, with nothing emitted (TestFlowsMutants, MK_SOUND=1).
+#
+
+mutant M-WT-n2f-field-store
+rule R11
+class R
+file internal/borrow/call.go
+anchor \t\t\t\t\t\t\tif (lo.excl || ri.writable) && ri.carrier {\n\t\t\t\t\t\t\t\tplan.direct = append(plan.direct, rootField{root: t, fld: -1, storePath: sp})\n\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\tplan.walkSet = c.sets.add(plan.walkSet, uint32(fl))\n
+replace \t\t\t\t\t\t\tplan.walkSet = c.sets.add(plan.walkSet, uint32(fl))\n
+note a store into a parameter's field with its own depth-2 node goes only through that node: the field itself, in the struct the parameter points at, is never written, so a slice, str, mut or &Plain field whose referent holds no loans drops the store
+witness WT-n2f-slice.mk WT-n2f-mutslice.mk WT-n2f-mut.mk WT-n2f-refplain.mk WT-n2f-noclause.mk WT-n2f-generic.mk WT-n2f-method.mk
+end
+
+mutant M-WT-split-field-step
+rule R11
+class R
+file internal/borrow/call.go
+anchor \t\t\t\tf, typ, exact := c.splitStepField(loanID(l), t, step, want[si])\n
+replace \t\t\t\tf, typ, exact := c.splitStepField(loanID(l), t, step, want[si])\n\t\t\t\tif f >= 0 && f != int(step) {\n\t\t\t\t\tcontinue\n\t\t\t\t}\n
+note the field a loan borrows in a split local is compared with the path's step, an index into the borrowed field's own type: `PutR(&short, mut o.sub)` with o.sub field 1 and the step r field 0 of Sub drops the store
+witness WT-split-field.mk WT-split-field-nested.mk WT-split-field-method.mk WT-split-field-generic.mk
+end
+
+mutant M-WT-abstract-path
+rule R11
+class R
+file internal/borrow/call.go
+anchor \t\t\t\t\tsp = concatPaths(append([]uint32(nil), own...), path[si:])\n
+replace \t\t\t\t\tsp = path[si:]\n
+note a store into a parameter's node is named by the rest of the store path alone, not by its path from the parameter: PutB's h.r.b reads as h.xs at its second step, and PutY's q.ys through `mut h.sub` as h.xs, so a clause on xs covers it
+witness WT-n2f-depth2-clause.mk WT-n2f-fieldarg-clause.mk
+end
+
+mutant M-WT-call-result-type
+rule R11
+class R
+file internal/borrow/call.go
+anchor \twant := c.writeStepTypes(argTy, path)\n
+replace \twant := c.writeStepTypes(types.NoType, path)\n
+note a pathed store's steps are read against the type the loan met at each step borrows: a field reference a call returned (GetSub(mut o), GetHold(h)) carries the loan of all of o or h, so step r of Sub names o.a and step ys of Holder names h.xs, and the store into o.sub or h.hold is lost
+witness WT-split-field-call.mk WT-split-field-call-slice.mk WT-split-field-call-deep.mk WT-split-field-call-nested.mk WT-split-field-call-twice.mk WT-n2f-call-clause.mk WT-n2f-call-infer.mk WT-n2f-call-nested-clause.mk
+end
+
+mutant M-WT-split-call-type
+rule R11
+class R
+file internal/borrow/writetarget_field.go
+anchor \tif want == types.NoType || c.unwrapStepContainer(base) == want {\n
+replace \tif true {\n
+note a split local's loan of all of the root is read as pointing at the root itself whatever the type the step indexes: PutR(&short, GetSub(mut o)) stores into o.a, the field with r's index, not into o.sub
+witness WT-split-field-call.mk WT-split-field-call-slice.mk WT-split-field-call-deep.mk WT-split-field-call-nested.mk WT-split-field-call-twice.mk
+end
+
+mutant M-WT-call-first-place
+rule R11
+class R
+file internal/borrow/writetarget_field.go
+anchor \tif !walk(c.unwrapStepContainer(b), nil, 0) || len(found) != 1 {\n
+replace \twalk(c.unwrapStepContainer(b), nil, 0)\n\tif len(found) == 0 {\n
+note a field reference a call returned is taken to point at the first place of its type inside what its loan borrows: with two Sub or Holder fields, the store lands in the first (o.s1, h.h1) while GetSub and GetH2 return the second
+witness WT-split-field-call-twice.mk WT-n2f-call-twice.mk
+end
+
+mutant M-WT-call-walk-path
+rule R11
+class R
+file internal/borrow/call.go
+anchor \tif plan.walkUnknown {\n\t\tplan.walkPath = nil\n\t}\n
+replace \tif plan.walkUnknown && false {\n\t\tplan.walkPath = nil\n\t}\n
+note what a parameter's node reaches through its references is written at the path of the one place inside it that a call's result might point at: GetP returns what h.p points at with only the loan of all of h, so the store into it reads as h.hold.ys, which `into h.hold` covers
+witness WT-n2f-call-ref-clause.mk
+end
+
+mutant M-ends-var
+rule R18
+class R
+file internal/borrow/ends.go
+anchor \treturn sig.Params[i-1].Var\n
+replace \treturn false\n
+note a var parameter proves ends as any other does: a wrapper that points it at another value before the call that ends it ends that value, and a declared or inferred ends lets the caller's argument keep its loans unseen, so the caller reads a dead local
+witness WT-ends-var-rebind WT-ends-var-infer WT-ends-var-branch WT-ends-var-generic WT-ends-var-module WT-ends-var-arena
+end
+
+mutant M-e0411-cell
+rule R2
+class R
+file internal/borrow/typewalk.go
+anchor \tr := w.sharedMovesNonPlain(t)\n
+replace \tr := w.isKnown(t, func(k *types.KnownItems) types.ItemID { return k.Mutex }) && w.sharedMovesNonPlain(t)\n
+note only a Mutex counts as a cell a shared borrow can move a non-plain value through: a by-value atomic.Spin or sync.Once borrowed before a failure is no change, so a failing callee consumes a value the caller still owns and consumes again
+witness WT-e0411-spin-take.mk WT-e0411-cell-field WT-e0411-cell-wrapped
+end
+
+mutant M-e0411-own-raw
+rule R2
+class R
+file internal/borrow/sharedcell.go
+anchor \t\tif w.rawLeaf(d) {\n\t\t\treturn true\n\t\t}\n
+replace \t\t_ = d\n
+note only Mutex and SpinCore are cells: a struct whose own atomic word guards a non-plain field beside it (TokCell, sync.Once) is no cell, so a by-value one borrowed shared before a failure is no change, and a failing callee consumes a value the caller still owns and consumes again
+witness WT-e0411-cell-field WT-e0411-cell-wrapped
+end
+
+mutant M-e0411-wrapped-word
+rule R2
+class R
+file internal/borrow/sharedcell.go
+anchor \t\treturn w.atomicWord(d, map[types.TypeID]memoBit{})\n
+replace \t\treturn w.isKnown(d, func(k *types.KnownItems) types.ItemID { return k.Atomic })\n
+note only a raw.Atomic written in the declaration is a lock word: a cell whose word is a struct of one raw.Atomic, an atomic.AtomicBool or an atomic.Atomic[u32] beside a non-plain field is no cell, so a by-value one borrowed shared before a failure is no change, and a failing callee consumes a value the caller still owns and consumes again
+witness WT-e0411-cell-wrapped
+end
+
+mutant M-e0411-unsafe-gate
+rule R2
+class R
+file internal/borrow/sharedcell.go
+anchor \tif !w.ownCell(t, decl) {\n
+replace \tif mid := w.items.Get(ty.Item).Module; mid == types.NoModule || !w.items.Module(mid).UnsafePermitted || !w.ownCell(t, decl) {\n
+note a type is a cell only where pkg.mk lists its declaring module in unsafe_modules: a by-value Locked[Tok] from a safe module, an atomic word beside an inline ?Tok, borrowed shared before a failure is no change, though its own declaration makes it a cell, and the verdict hangs on a permission no read records
+witness WT-e0411-cell-safe-module
+end

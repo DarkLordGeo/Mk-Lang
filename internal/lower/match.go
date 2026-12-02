@@ -11,7 +11,11 @@
 //
 // How: arms are compiled by the decision tree of decision.go or, past its
 // size guard, by sequential testing: the first matching arm in source order,
-// one test chain per arm. A non-place scrutinee is materialized once.
+// one test chain per arm. A non-place scrutinee is materialized once. A match
+// on one E!T splits at its discriminant unless an arm binds the whole value
+// (unionSplits) or a guard may write the referent it is matched through
+// (referentScrutinee, guarded); either then matches the E!T itself, whose
+// discriminant each arm tests again.
 
 package lower
 
@@ -24,7 +28,8 @@ import (
 
 func (bl *builder) matchStmt(s *ast.MatchStmt) {
 	scruts := s.AllScrutinees()
-	if len(scruts) == 1 {
+	split := len(scruts) == 1 && bl.unionSplits(s.Arms)
+	if split {
 		if call, c, ok := bl.fallibleCall(scruts[0]); ok {
 			bl.matchCall(s, call, c)
 			return
@@ -35,7 +40,7 @@ func (bl *builder) matchStmt(s *ast.MatchStmt) {
 	for i, sx := range scruts {
 		places[i], modes[i] = bl.scrutineePlace(sx)
 	}
-	if len(places) == 1 && bl.tab.Kind(bl.b.PlaceType(places[0])) == types.KErrorUnion {
+	if split && bl.tab.Kind(bl.b.PlaceType(places[0])) == types.KErrorUnion && !(referentScrutinee(modes) && guarded(s.Arms)) {
 		bl.matchUnion(s, places[0], modes[0])
 		return
 	}
@@ -415,6 +420,7 @@ func (bl *builder) evalGuard(guard ast.Expr, pats []ast.Pattern, places []mir.Pl
 	condTmp := bl.newTemp(types.Bool, at)
 	bl.pushFrame(at)
 	guardTemps := map[ast.NodeID]mir.LocalID{}
+	var held []mir.LocalID
 	guardPlaces := map[ast.NodeID]mir.Place{}
 	for j, q := range pats {
 		if q == nil || j >= len(modes) {
@@ -458,6 +464,9 @@ func (bl *builder) evalGuard(guard ast.Expr, pats []ast.Pattern, places []mir.Pl
 			}
 			g := bl.newTemp(refT, id.Span())
 			guardTemps[key] = g
+			if mode != ByValue {
+				held = append(held, g)
+			}
 			if mode == ByValue {
 				guardPlaces[key] = bl.deref(bl.b.Place(g), id.Span())
 			} else {
@@ -481,6 +490,7 @@ func (bl *builder) evalGuard(guard ast.Expr, pats []ast.Pattern, places []mir.Pl
 	bl.guardPlaces = savedGuardPlaces
 	if bl.open() {
 		bl.assign(bl.b.Place(condTmp), use(condOp), at)
+		bl.holdGuardLoans(held, at)
 	}
 	bl.popFrame()
 	if bl.open() {

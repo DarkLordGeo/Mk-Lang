@@ -176,16 +176,18 @@ func (ci *cImports) shareViews(w *world, builds []*build) *diag.Diagnostic {
 }
 
 // addSDKImportLibs resolves remaining Windows extern symbols belonging to
-// `sdk: true` C imports against the host SDK's import libraries. An
-// ambiguous symbol is E0001 naming the candidate DLLs and the pkg.Link
-// entry to add, never a silent guess.
+// `sdk: true` C imports against the host SDK's import libraries. Only the
+// C imports of packages the command links count: a test-only package's
+// sdk: true never reaches a link without it. An ambiguous symbol is E0001
+// naming the candidate DLLs and the pkg.Link entry to add, never a silent
+// guess.
 func (w *world) addSDKImportLibs(libs []importLib, in *mono.Instances, cobjs, all []string) ([]importLib, []*diag.Diagnostic) {
 	allC := w.allCImports()
 	var sdkCIs []*cImports
 	ciByIdx := map[string]*cImports{}
 	modToCI := map[types.ModuleID]*cImports{}
 	for i, ci := range allC {
-		if !wantsSDK(ci.man) {
+		if ci.unlinked || !wantsSDK(ci.man) {
 			continue
 		}
 		sdkCIs = append(sdkCIs, ci)

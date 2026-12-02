@@ -11,10 +11,12 @@
 
 import std.core
 import std.http.fields
+import std.http.h2
 import std.net
 import std.raw
 import std.rt
 import std.sync
+import std.time
 
 // PendingUni tracks a newly accepted unidirectional stream whose 1..8-byte
 // stream-type varint has not yet completed.
@@ -135,6 +137,7 @@ linear view struct SessionInner {
     has_qdec_out: bool
     qdec: fields.QDecoder
     qenc: fields.QEncoder
+    frames: h2.Bucket
 }
 
 SessionInner.Free(self, a: &Alloc, m: &net.Mux) {
@@ -303,6 +306,7 @@ NewSession(h: &Heap, io: Io, m: &net.Mux, header_bytes: int, is_server: bool, qp
         has_qdec_out: qc > 0,
         qdec: qdec,
         qenc: fields.QEncoder.New(),
+        frames: NewFrameBucket(time.Now(io)),
     )
     sess := Session(
         m: m,
@@ -463,19 +467,25 @@ Session.FlushQpackDecoder(&self, io: Io): Error!void {
     }
 }
 
-// CancelQpackStream cancels QPACK decoder state for stream id and flushes
-// any resulting Stream Cancellation instruction.
-Session.CancelQpackStream(&self, stream_id: i64) {
-    io := core.IoMasked(rt.NativeIo())
-    var g := self.state_mu.Lock(io).Must()
-    st := mut *g.Mut()
-    st.qdec.Cancel(stream_id)
-    has_qout := st.has_qdec_out
+// FlushOwedQpack sends the decoder-stream instructions owed so far, those of
+// streams cancelled since the last flush among them.
+Session.FlushOwedQpack(&self, io: Io): Error!void {
+    var g := self.state_mu.Lock(io.NoCancel()).Must()
+    has_qout := (&*g.Ref()).has_qdec_out
     g.Unlock()
     if has_qout {
-        self.FlushQpackDecoder(io) else {
-        }
+        try self.FlushQpackDecoder(io)
     }
+}
+
+// CancelQpackStream cancels QPACK decoder state for stream id. It writes
+// nothing: a write that cannot be cancelled would wait as long as the peer
+// leaves the decoder stream full, so the Stream Cancellation it may owe goes
+// out with the next flush from a call that takes an Io.
+Session.CancelQpackStream(&self, stream_id: i64) {
+    var g := self.state_mu.Lock(core.IoMasked(rt.NativeIo())).Must()
+    g.Mut().qdec.Cancel(stream_id)
+    g.Unlock()
 }
 
 // ApplyControlFrame validates and applies one parsed control-stream frame.
@@ -581,6 +591,7 @@ Session.DrainControl(&self, io: Io, cr: mut CtrlReader): Error!void {
                     if hdr.kind == FrameMaxPushId && !self.is_server {
                         fail self.RecordFatal(io, H3FrameUnexpected)
                     }
+                    try self.ChargeFrame(io)
                 }
                 if hdr.length > Cast[u64](MaxControlFrameBytes) {
                     fail self.RecordFatal(io, H3ExcessiveLoad)
@@ -827,6 +838,9 @@ Session.DispatchUniStream(&self, io: Io, ps: mut PollState, s: net.MuxStream, st
     // Unknown or GREASE stream type -> STOP_SENDING(H3_STREAM_CREATION_ERROR) and discard.
     self.m.Stop(&s, H3StreamCreationError)
     self.m.Release(s)
+    self.ChargeFrame(io) else e {
+        return some(e)
+    }
     return none
 }
 
@@ -887,7 +901,9 @@ Session.PollStreams(&self, io: Io, accept_bidi: bool): Error!void {
         if res.done {
             PendingUni(stream: strm, ..) := pu
             if res.stype == u64(0xFFFF) {
+                // Ended or reset before its type: dropped, so charged.
                 self.m.Release(strm)
+                try self.ChargeFrame(io)
             } else {
                 if err := self.DispatchUniStream(io, ps, strm, res.stype) {
                     fail err
@@ -911,6 +927,7 @@ Session.PollStreams(&self, io: Io, accept_bidi: bool): Error!void {
             PendingUni(stream: strm, ..) := pu
             if res.stype == u64(0xFFFF) {
                 self.m.Release(strm)
+                try self.ChargeFrame(io)
             } else {
                 if err := self.DispatchUniStream(io, ps, strm, res.stype) {
                     fail err

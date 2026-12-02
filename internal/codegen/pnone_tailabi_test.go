@@ -1,6 +1,6 @@
 // Why: cross-module exported const handler tables, Win64 16-byte GP pair
 // unpacking (slices, mut slices, str, ?int, 2-word structs) under preserve_nonecc,
-// scoped PackFacts hashing, and probe-stack stripping on small static frames all
+// scoped PackFacts hashing, and probe-stack stripping on small leaf frames all
 // span signature lowering, wrapper generation, and backend tail-call emission.
 //
 // What: TestPnoneExportedCrossModuleTable, TestPnoneCrossModuleScopedPackFacts,
@@ -287,16 +287,14 @@ func TestPnoneWin64TailABI16ByteUnpacking(t *testing.T) {
 	mutSliceI32 := e.tt.MutSlice(types.I32)
 	optInt := e.tt.Optional(types.Int)
 	pairT := e.structT("Pair", types.Int, types.Int)
-	mixed12 := e.structT("Mixed12", types.Int, types.I32)
 
-	params := []types.TypeID{sliceU8, mutSliceI32, types.Str, optInt, pairT, mixed12, types.Int}
+	params := []types.TypeID{sliceU8, mutSliceI32, types.Str, optInt, pairT, types.Int}
 	fnParams := []types.FnParam{
 		{Type: sliceU8, Into: types.NoParam},
 		{Type: mutSliceI32, Into: types.NoParam},
 		{Type: types.Str, Into: types.NoParam},
 		{Type: optInt, Into: types.NoParam},
 		{Type: pairT, Into: types.NoParam},
-		{Type: mixed12, Into: types.NoParam},
 		{Type: types.Int, Into: types.NoParam},
 	}
 	fnT := e.tt.Fn(types.FnType{Params: fnParams, Result: pairT})
@@ -308,7 +306,7 @@ func TestPnoneWin64TailABI16ByteUnpacking(t *testing.T) {
 		f := e.body(item)
 		sp := f.at(10, 3)
 		cond := f.local(types.Bool)
-		f.assign(place(cond), mir.Rvalue{Kind: mir.RvBinary, Bin: mir.Eq, A: mir.Copy(place(7)), B: mir.Imm(types.Int, 0), Type: types.Bool}, sp)
+		f.assign(place(cond), mir.Rvalue{Kind: mir.RvBinary, Bin: mir.Eq, A: mir.Copy(place(6)), B: mir.Imm(types.Int, 0), Type: types.Bool}, sp)
 		doneB, nextB := f.newBlock(), f.newBlock()
 		f.term(mir.Terminator{Kind: mir.TermSwitch, On: mir.Copy(place(cond)),
 			Cases: f.b.AddCases(mir.SwitchCase{Value: 1, Target: doneB}), Default: nextB, Span: sp})
@@ -321,11 +319,11 @@ func TestPnoneWin64TailABI16ByteUnpacking(t *testing.T) {
 		outA := f.local(types.Int)
 		f.assign(place(outA), mir.Rvalue{Kind: mir.RvBinary, Bin: mir.AddWrap, A: mir.Copy(place(sumA)), B: mir.Copy(pA), Type: types.Int}, sp)
 		f.assign(place(0), mir.Rvalue{Kind: mir.RvAggregate, Agg: mir.AggStruct, Item: e.tt.Get(pairT).Item,
-			Ops: f.b.AddOperands(mir.Copy(place(outA)), mir.Copy(place(7))), Type: pairT}, sp)
+			Ops: f.b.AddOperands(mir.Copy(place(outA)), mir.Copy(place(6))), Type: pairT}, sp)
 		f.ret(sp)
 
 		f.cur = nextB
-		// Pass updated/fresh 16-byte slices, str, ?int, Pair, Mixed12 on Win64 without E0313!
+		// Pass updated/fresh 16-byte slices, str, ?int and Pair on Win64 without E0313!
 		nextSlice := f.local(sliceU8)
 		f.assign(place(nextSlice), mir.Rvalue{Kind: mir.RvSlice, Borrow: mir.Shared, Place: place(1), HasLo: true, A: mir.Imm(types.Int, 1), Type: sliceU8}, sp)
 		nextMut := f.local(mutSliceI32)
@@ -333,15 +331,12 @@ func TestPnoneWin64TailABI16ByteUnpacking(t *testing.T) {
 		nextStr := f.local(types.Str)
 		f.assign(place(nextStr), mir.Rvalue{Kind: mir.RvSlice, Borrow: mir.Shared, Place: place(3), HasLo: true, A: mir.Imm(types.Int, 1), Type: types.Str}, sp)
 		nextOpt := f.local(optInt)
-		f.assign(place(nextOpt), mir.Rvalue{Kind: mir.RvAggregate, Agg: mir.AggSome, Ops: f.b.AddOperands(mir.Copy(place(7))), Type: optInt}, sp)
+		f.assign(place(nextOpt), mir.Rvalue{Kind: mir.RvAggregate, Agg: mir.AggSome, Ops: f.b.AddOperands(mir.Copy(place(6))), Type: optInt}, sp)
 		nextPair := f.local(pairT)
 		f.assign(place(nextPair), mir.Rvalue{Kind: mir.RvAggregate, Agg: mir.AggStruct, Item: e.tt.Get(pairT).Item,
-			Ops: f.b.AddOperands(mir.Copy(place(7)), mir.Imm(types.Int, 99)), Type: pairT}, sp)
-		nextMixed := f.local(mixed12)
-		f.assign(place(nextMixed), mir.Rvalue{Kind: mir.RvAggregate, Agg: mir.AggStruct, Item: e.tt.Get(mixed12).Item,
-			Ops: f.b.AddOperands(mir.Copy(place(7)), mir.Imm(types.I32, 7)), Type: mixed12}, sp)
+			Ops: f.b.AddOperands(mir.Copy(place(6)), mir.Imm(types.Int, 99)), Type: pairT}, sp)
 		n1 := f.local(types.Int)
-		f.assign(place(n1), mir.Rvalue{Kind: mir.RvBinary, Bin: mir.SubWrap, A: mir.Copy(place(7)), B: mir.Imm(types.Int, 1), Type: types.Int}, sp)
+		f.assign(place(n1), mir.Rvalue{Kind: mir.RvBinary, Bin: mir.SubWrap, A: mir.Copy(place(6)), B: mir.Imm(types.Int, 1), Type: types.Int}, sp)
 		idx := f.local(types.Int)
 		f.assign(place(idx), mir.Rvalue{Kind: mir.RvBinary, Bin: mir.BitAnd, A: mir.Copy(place(n1)), B: mir.Imm(types.Int, 1), Type: types.Int}, sp)
 		tl := f.local(arrT)
@@ -354,7 +349,6 @@ func TestPnoneWin64TailABI16ByteUnpacking(t *testing.T) {
 				mir.Arg{Operand: mir.Copy(place(nextStr))},
 				mir.Arg{Operand: mir.Copy(place(nextOpt))},
 				mir.Arg{Operand: mir.Copy(place(nextPair))},
-				mir.Arg{Operand: mir.Copy(place(nextMixed))},
 				mir.Arg{Operand: mir.Copy(place(n1))},
 			), Dest: place(0), Spawn: mir.NoLocal, Span: sp})
 		return f
@@ -477,6 +471,9 @@ func TestPnoneWin64TailABI16ByteUnpacking(t *testing.T) {
 				ll := emit(t, ec, uc, target, types.Release)
 				if !strings.Contains(ll, "@mk.main.C0$pnone(") || !strings.Contains(ll, "musttail call preserve_nonecc") {
 					t.Errorf("%s failed to emit preserve_nonecc 16B tail dispatch:\n%s", target.Name, ll)
+				}
+				if c0 := fnDefText(ll, "mk.main.C0$pnone"); tc.pair && target.OS == types.OSWindows && !strings.Contains(c0, "i64 %p4, i32 %p5)") {
+					t.Errorf("Win64 C0$pnone should take the 12-byte CMix in two GP registers (i64, i32):\n%s", c0)
 				}
 				clangC(t, target, t.TempDir(), target.Name, ll, "-O3")
 			}
@@ -606,11 +603,12 @@ func TestPnoneWin64TailABIAndSretMix(t *testing.T) {
 
 func TestPnoneProbeStackStrippingAndSysVR11Asm(t *testing.T) {
 	t.Parallel()
-	// Small static frame (<4096B) must strip probe-stack from $pnone clone while
-	// preserving it on the C-ABI wrapper, unlocking 11 GP register args on SysV.
+	// A small leaf frame (< 2048B) strips probe-stack from the $pnone clone
+	// while the C-ABI wrapper keeps it; SysV clones carry at most 10 GP args,
+	// so r11 stays free for the probe of any clone that keeps one.
 	e := newTestEnv()
-	u := pnoneNIntUnit(e, 11, types.Int)
-	// Add a 1600-byte (<4096B) local array inside Op0 to verify frame size <4096 strips probes.
+	u := pnoneNIntUnit(e, 10, types.Int)
+	// A 1600-byte (< 2048B) local array inside the leaf Op0 still strips probes.
 	smallBuf := e.tt.Array(types.ConstArg{Kind: types.CAValue, Value: e.intConst(types.Int, 200), Type: types.Int}, types.Int)
 	u.Funcs[0].Body.AddLocal(mir.Local{Type: smallBuf, Kind: mir.LocalTemp, Loop: mir.NoLoop, Span: 0})
 
@@ -623,12 +621,26 @@ func TestPnoneProbeStackStrippingAndSysVR11Asm(t *testing.T) {
 	}
 	for _, clone := range []string{op0Clone, op1Clone} {
 		if strings.Contains(clone, "probe-stack") || strings.Contains(clone, "stack-probe-size") {
-			t.Errorf("small static-frame $pnone clone should strip probe-stack attributes:\n%s", clone)
+			t.Errorf("small leaf-frame $pnone clone should strip probe-stack attributes:\n%s", clone)
 		}
 	}
 
-	// Verify 10-GP-arg handler WITH >=4096B static frame DOES retain probe-stack
-	// on its $pnone clone (10 slots leaves r11 free for the inline probe).
+	// The same handlers with 11 GP args exceed the SysV cap and stay C-ABI
+	// functions, whose probe uses r11 as scratch.
+	e11 := newTestEnv()
+	u11 := pnoneNIntUnit(e11, 11, types.Int)
+	u11.Funcs[0].Body.AddLocal(mir.Local{Type: e11.tt.Array(types.ConstArg{Kind: types.CAValue, Value: e11.intConst(types.Int, 200), Type: types.Int}, types.Int),
+		Kind: mir.LocalTemp, Loop: mir.NoLoop, Span: 0})
+	ll11 := emit(t, e11, u11, types.X86_64Linux, types.Release)
+	if strings.Contains(ll11, "$pnone") || strings.Contains(ll11, "preserve_nonecc") {
+		t.Errorf("11-GP-arg SysV handlers exceed the 10-GP-arg cap but got a $pnone body:\n%s", ll11)
+	}
+	if !strings.Contains(fnDefText(ll11, "mk.main.Op0"), `"probe-stack"="inline-asm"`) {
+		t.Errorf("11-GP-arg C-ABI Op0 should keep probe-stack:\n%s", fnDefText(ll11, "mk.main.Op0"))
+	}
+
+	// A 10-GP-arg handler with a 4096B frame keeps probe-stack on its $pnone
+	// clone (10 slots leave r11 free for the inline probe).
 	eBig := newTestEnv()
 	uBig := pnoneNIntUnit(eBig, 10, types.Int)
 	bigBuf := eBig.tt.Array(types.ConstArg{Kind: types.CAValue, Value: eBig.intConst(types.Int, 512), Type: types.Int}, types.Int)
@@ -636,10 +648,11 @@ func TestPnoneProbeStackStrippingAndSysVR11Asm(t *testing.T) {
 	llBig := emit(t, eBig, uBig, types.X86_64Linux, types.Release)
 	bigClone := fnDefText(llBig, "mk.main.Op0$pnone")
 	if !strings.Contains(bigClone, `"probe-stack"="inline-asm"`) {
-		t.Errorf("large (>=4096B) static-frame $pnone clone must retain probe-stack:\n%s", bigClone)
+		t.Errorf("4096B-frame $pnone clone must retain probe-stack:\n%s", bigClone)
 	}
 
-	// Compile the 11-GP-arg SysV module with clang -O3 -S to verify r11 dispatch cleanly.
+	// Compile the 10-GP-arg SysV module with clang -O3 -S to verify it dispatches
+	// from registers alone.
 	dir := needLLVM(t)
 	tmp := t.TempDir()
 	llPath := filepath.Join(tmp, "r11.ll")
@@ -663,12 +676,50 @@ func TestPnoneProbeStackStrippingAndSysVR11Asm(t *testing.T) {
 		end = len(asm) - start
 	}
 	op1Asm := asm[start : start+end]
+	// r11 carries no argument at 10 GP slots: its first use writes it without
+	// reading it (here as the scratch that holds the tail-call target).
+	for _, line := range strings.Split(op1Asm, "\n") {
+		ins, _, _ := strings.Cut(strings.TrimSpace(line), "#")
+		ins = strings.TrimSpace(ins)
+		if !strings.Contains(ins, "%r11") {
+			continue
+		}
+		src, dst, ok := cutLast(ins, ",")
+		if !ok || strings.TrimSpace(dst) != "%r11" || strings.Contains(src, "%r11") {
+			t.Errorf("SysV 10-GP-arg Op1$pnone reads r11 before writing it (%q):\n%s", ins, op1Asm)
+		}
+		break
+	}
 	if !strings.Contains(op1Asm, "jmpq\t*") {
-		t.Errorf("SysV 11-GP-arg Op1$pnone lacks indirect tail jump:\n%s", op1Asm)
+		t.Errorf("SysV 10-GP-arg Op1$pnone lacks indirect tail jump:\n%s", op1Asm)
 	}
 	if strings.Contains(op1Asm, "(%rsp)") {
-		t.Errorf("SysV 11-GP-arg Op1$pnone unexpectedly spilled to stack:\n%s", op1Asm)
+		t.Errorf("SysV 10-GP-arg Op1$pnone unexpectedly spilled to stack:\n%s", op1Asm)
 	}
+
+	// At 11 GP args the module compiles with C-ABI handlers only.
+	ll11Path := filepath.Join(tmp, "r11-11.ll")
+	s11Path := filepath.Join(tmp, "r11-11.s")
+	if err := os.WriteFile(ll11Path, []byte(ll11), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runTool(t, tool(dir, "clang"), "--target=x86_64-unknown-linux-gnu", "-Wno-override-module",
+		"-fverify-intermediate-code", "-Werror", "-O3", "-S", ll11Path, "-o", s11Path)
+	asm11, err := os.ReadFile(s11Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(asm11), "mk.main.Op1:") || strings.Contains(string(asm11), "$pnone") {
+		t.Errorf("SysV 11-GP-arg handlers should compile as C-ABI functions only:\n%s", asm11)
+	}
+}
+
+// cutLast splits s around the last instance of sep.
+func cutLast(s, sep string) (before, after string, found bool) {
+	if i := strings.LastIndex(s, sep); i >= 0 {
+		return s[:i], s[i+len(sep):], true
+	}
+	return s, "", false
 }
 
 func TestPnoneWin64TailABINativeExecution(t *testing.T) {

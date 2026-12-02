@@ -73,6 +73,7 @@ func (u *unit) run() {
 	case *ast.ErrorDecl:
 		u.errorFormatPlan(n) // a provided Format method
 	}
+	u.settlePendingFnConvs()
 }
 
 // testParam types a test's parameter: `sys: &System`, any other
@@ -193,7 +194,7 @@ func (u *unit) stmtInner(s ast.Stmt) bool {
 			t = types.Poison
 		}
 		u.bindName(s.Name, t)
-		u.recordPendingFnBind(s.Name, s.Value, s.Type != nil)
+		u.recordPendingFnBind(s)
 		return u.never(s.Value)
 	case *ast.DestructureStmt:
 		u.destructure(s)

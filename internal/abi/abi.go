@@ -77,6 +77,12 @@ type Slot struct {
 	// value whose parts cover more bytes than Size (aarch64 composites) goes
 	// through a temporary of the coerced size.
 	Parts []types.AbiPart
+	// Stride is the distance in memory between the starts of consecutive
+	// Parts of a Direct slot: part k holds the bytes from k*Stride
+	// (PartOffset). It is 8 for System V eightbytes and integer register
+	// parts, whatever the width of each part, and the member size for an
+	// AAPCS64 homogeneous float aggregate, whose members are contiguous.
+	Stride uint64
 	// Byval is set on an Indirect parameter that the target copies into the
 	// callee's frame (SysV MEMORY): codegen passes the argument's address with
 	// byval, and LLVM makes the copy.
@@ -195,9 +201,25 @@ func toClass(s Slot) types.AbiClass {
 	return c
 }
 
-// direct is a Direct slot of the given parts.
+// PartOffset is the byte offset in memory of part k of a Direct slot.
+func (s Slot) PartOffset(k int) uint64 {
+	return uint64(k) * s.Stride
+}
+
+// PartsEnd is the end of the bytes a Direct slot's parts cover in memory:
+// the offset of the last part plus its width, 0 for no parts.
+func (s Slot) PartsEnd() uint64 {
+	n := len(s.Parts)
+	if n == 0 {
+		return 0
+	}
+	return s.PartOffset(n-1) + uint64(s.Parts[n-1].Bytes)
+}
+
+// direct is a Direct slot of the given parts, each in its own 8-byte
+// register.
 func direct(size uint64, align uint32, parts ...types.AbiPart) Slot {
-	return Slot{Kind: Direct, Parts: parts, Size: size, Align: align}
+	return Slot{Kind: Direct, Parts: parts, Size: size, Align: align, Stride: 8}
 }
 
 func intPart(bytes uint64) types.AbiPart {

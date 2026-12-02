@@ -1,0 +1,6 @@
+# A run test of consumes inlined from generic leaves: a linear struct with no
+# fields taken apart by value, as a field, a nested field and a whole value,
+# in this module and across one. Both profiles, both targets: the same line
+# everywhere.
+case ok
+stdout consumeinline.out

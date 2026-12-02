@@ -1,0 +1,36 @@
+pairs
+a.a=1/1
+a.b=1/x
+a.c=1/true
+b.a=x/1
+b.b=x/x
+b.c=x/true
+c.a=true/1
+c.b=true/x
+c.c=true/true
+cross
+a:1 u:7
+a:1 v:y
+b:x u:7
+b:x v:y
+c:true u:7
+c:true v:y
+record
+y:r q:false
+z:3 q:false
+triple
+uku 757
+ukv 75y
+vku y57
+vkv y5y
+skip
+aa 11
+ba x1
+concrete
+um 94
+vm t4
+mu 49
+mv 4t
+none
+count 99 0 copy 6 7 y
+weigh 247330 247330

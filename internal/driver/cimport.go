@@ -17,17 +17,21 @@
 // and its candidate (cimport.Cand, the translation's shape) the negative
 // lookups: a header added earlier on the search path, the source's own
 // flags' directories included, or beside an includer, or one a
-// __has_include asked for, is a miss. An object whose flags or lookups
-// this does not model is not cached, and the link's key takes its bytes. The translation, the shim and the C sources search
+// __has_include asked for, is a miss; the key names the source's
+// package-relative path too. An object whose flags or lookups this does
+// not model is not cached, nor is an assembly source's, nor one whose
+// source, command line or dependency spells an assembler .include or
+// .incbin (cobjAsmFree: the files they read are in no dependency file),
+// and the link's key takes its bytes. The translation, the shim and the C sources search
 // the same -I directories: the package root, then every C import's
 // include_dirs (the package's C imports are one translation unit, so they
-// share one path).
+// share one path). Under MK_CACHE_VERIFY a translation or object hit is
+// recomputed and compared (cobj_verify.go).
 
 package driver
 
 import (
 	"context"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -163,6 +167,11 @@ type cImports struct {
 	// the package's; treePrefix is its SourceMap prefix.
 	dep        string
 	treePrefix string
+	// unlinked: the package's code is not linked by this command
+	// (depPkg.linkedIn), so its C imports are translated for the check
+	// only, compile no objects (cObjects) and give the link no SDK import
+	// library (addSDKImportLibs).
+	unlinked bool
 	// vendoredShim are the externs (c.<name>.<item>) only a shim defines
 	// in vendored views read in place of a translation.
 	vendoredShim []string
@@ -438,6 +447,11 @@ func (s *Session) translateC(imports []cimport.Import, man *Manifest, osRoot, ta
 	id.Hash(w.buildID())
 	key := cimport.Key(id.Sum(), rd, req)
 	res, hit := cimport.Load(st, key)
+	// MK_CACHE_VERIFY translates a hit again and compares (cimportVerify).
+	var stored *cimport.Result
+	if hit && w.cfg.CacheVerify {
+		stored, hit = res, false
+	}
 	if !hit {
 		work, err := os.MkdirTemp(tempRoot(st), "mk-cimport-")
 		if err != nil {
@@ -460,8 +474,16 @@ func (s *Session) translateC(imports []cimport.Import, man *Manifest, osRoot, ta
 			}
 			return nil, "", []*diag.Diagnostic{toolErrIn(err, "clang", "C import failed: "+err.Error(), work)}
 		}
-		cimport.Save(st, key, res)
+		save := st
+		if stored != nil {
+			if d := cimportVerify(key, stored, res); d != nil {
+				w.packs.verified(d)
+				save = st.Replacing() // the stale entry of the same files is replaced
+			}
+		}
+		cimport.Save(save, key, res)
 	}
+	hit = hit || stored != nil
 	ci.hit, ci.stats, ci.funcLike, ci.merged = hit, res.Stats, res.FuncLike, res.Merged
 	ci.imports, ci.shimFuncs = imports, res.ShimFuncs
 	for i := range imports {
@@ -578,11 +600,16 @@ func (s *Session) resourceDir(ctx context.Context, tools *toolchain.Tools) (stri
 // the package for triple into work, each object kept in the store by its
 // command line and its input's content (kind cobj). It returns the
 // objects in link order (shim, C sources, assembly sources, as the
-// manifest lists them) and their keys.
+// manifest lists them) and their keys. A package whose code the command
+// does not link (cImports.unlinked) adds none; the others keep their
+// directory c<i>, i their index in allCImports.
 func (w *world) cObjects(ctx context.Context, tools *toolchain.Tools, st *cache.Store, triple string, release bool, work string, cflags []string) ([]string, []source.Hash, []*diag.Diagnostic) {
 	var objs []string
 	var keys []source.Hash
 	for i, ci := range w.allCImports() {
+		if ci.unlinked {
+			continue
+		}
 		o, k, ds := w.cObjectsOf(ctx, ci, filepath.Join(work, "c"+strconv.Itoa(i)), tools, st, triple, release, work, cflags)
 		if len(ds) > 0 {
 			return nil, nil, ds
@@ -620,6 +647,7 @@ func (w *world) cObjectsOf(ctx context.Context, ci *cImports, dir string, tools 
 	}
 	type job struct {
 		in    string
+		rel   string // the package-relative path, canonical; "" for the shim
 		asm   bool
 		shim  bool
 		flags []string
@@ -637,10 +665,11 @@ func (w *world) cObjectsOf(ctx context.Context, ci *cImports, dir string, tools 
 		jobs = append(jobs, job{in: p, shim: true, name: "mk_shim"})
 	}
 	for i, cs := range ci.man.CSources {
-		jobs = append(jobs, job{in: filepath.Join(ci.root, filepath.FromSlash(cs.Path)), flags: cs.Flags, name: "c" + strconv.Itoa(i)})
+		jobs = append(jobs, job{in: filepath.Join(ci.root, filepath.FromSlash(cs.Path)), rel: path.Clean(cs.Path), flags: cs.Flags, name: "c" + strconv.Itoa(i)})
 	}
 	for _, i := range asmSourcesFor(ci.man, w.cfg.Target.Name) {
-		jobs = append(jobs, job{in: filepath.Join(ci.root, filepath.FromSlash(ci.man.AsmSources[i].Path)), asm: true, name: "s" + strconv.Itoa(i)})
+		as := ci.man.AsmSources[i].Path
+		jobs = append(jobs, job{in: filepath.Join(ci.root, filepath.FromSlash(as)), rel: path.Clean(as), asm: true, name: "s" + strconv.Itoa(i)})
 	}
 	var sysroot string
 	if len(ci.sysdir) > 0 {
@@ -682,13 +711,17 @@ func (w *world) cObjectsOf(ctx context.Context, ci *cImports, dir string, tools 
 		if err != nil {
 			return nil, nil, []*diag.Diagnostic{diag.Toolchain("fs", "read "+filepath.Base(j.in), pathErrText(err), "cannot read "+filepath.Base(j.in))}
 		}
-		if !j.asm || strings.HasSuffix(j.in, ".S") {
+		if !j.asm {
 			// The object depends on every header the compile reads.
 			cj.DepFile = filepath.Join(dir, j.name+".d")
 		}
 		args, _ := toolchain.CArgs(cj, j.asm)
-		h := source.NewHasher("mk.driver.cobj.v2")
+		h := source.NewHasher("mk.driver.cobj.v3")
 		h.Hash(tools.Identity())
+		// The source's path, which the command line's -I names the root of:
+		// the same bytes elsewhere search other headers beside them and
+		// expand __FILE__ to another path.
+		h.String(j.rel)
 		for _, a := range args {
 			if a == j.in || a == out || a == cj.DepFile {
 				continue
@@ -698,12 +731,19 @@ func (w *world) cObjectsOf(ctx context.Context, ci *cImports, dir string, tools 
 		h.Bytes(src)
 		base := h.Sum()
 		// A flag cobjSearchDirs does not model leaves the object uncached: a
-		// miss, never a stale hit.
+		// miss, never a stale hit. So does an assembly source, or a unit whose
+		// text spells an assembler file directive: the files .include and
+		// .incbin read are in no dependency file.
 		dirs, modelled := cobjSearchDirs(cj)
+		modelled = modelled && !j.asm && cobjAsmFree(src, args)
+		// MK_CACHE_VERIFY compiles a hit again and compares (verifyFile).
+		var found cobjHit
 		if st != nil && modelled {
 			if key, ok := cobjCandidate(dh, cimport.Cands(st, cobjListKey(base)), base); ok {
 				if p, ok, _ := st.FilePath(cache.KindCObj, key); ok {
-					if data, err := os.ReadFile(p); err == nil && os.WriteFile(out, data, 0o644) == nil {
+					if w.cfg.CacheVerify {
+						found = cobjHit{key: key, path: p}
+					} else if data, err := os.ReadFile(p); err == nil && os.WriteFile(out, data, 0o644) == nil {
 						objs, keys = append(objs, out), append(keys, key)
 						continue
 					}
@@ -725,6 +765,9 @@ func (w *world) cObjectsOf(ctx context.Context, ci *cImports, dir string, tools 
 			}
 			return nil, nil, []*diag.Diagnostic{toolErrIn(cerr, "clang", what+" did not compile", work)}
 		}
+		if found.path != "" {
+			w.packs.verified(verifyFile(st, cache.KindCObj, found.key, found.path, out))
+		}
 		// A quoted include may search beside the source, but the shim is in
 		// this build's own work directory, where no header can appear.
 		var roots []string
@@ -738,10 +781,11 @@ func (w *world) cObjectsOf(ctx context.Context, ci *cImports, dir string, tools 
 			texts = append(texts, string(src))
 		}
 		key, cand, ok := cobjKey(dh, base, cj.DepFile, j.in, dirs, roots, texts...)
-		if !ok || !modelled {
+		if !ok || !modelled || !cobjDepsAsmFree(cand.Deps) {
 			// An object not cached may have read what its key does not name
 			// (a file a flag names, a header the -MD list leaves out or names
-			// by a path this cannot read), so the link's key takes its bytes.
+			// by a path this cannot read, a file its assembly reads), so the
+			// link's key takes its bytes.
 			data, err := os.ReadFile(out)
 			if err != nil {
 				return nil, nil, []*diag.Diagnostic{diag.Toolchain("fs", "read "+filepath.Base(out), pathErrText(err), "cannot read the object of "+filepath.Base(j.in))}
@@ -787,8 +831,9 @@ func cobjObjKey(base source.Hash, c cimport.Cand) source.Hash {
 // (cimport.Cand, the translation's shape).
 func cobjListKey(base source.Hash) source.Hash {
 	// The domain names the candidates' format and what their negatives
-	// cover: a list written by another rule is never read.
-	h := source.NewHasher("mk.driver.cobj.cands.v4")
+	// cover and which units are stored: a list written by another rule is
+	// never read.
+	h := source.NewHasher("mk.driver.cobj.cands.v5")
 	h.Hash(base)
 	return h.Sum()
 }
@@ -804,12 +849,11 @@ func cobjCandidate(dh *cimport.DepHasher, cands []cimport.Cand, base source.Hash
 	return source.Hash{}, false
 }
 
-// cobjKey reads the dependency file a compile wrote (none for a plain .s
-// file, whose only input is the source) and returns the object's key and
-// its candidate, with the negative lookups of dirs, the compile's ordered
-// header search path (cobjSearchDirs), and of the directories of roots,
-// with texts the lookups' text no dependency holds (cimport.Negatives);
-// false when a dependency cannot be read or the
+// cobjKey reads the dependency file a compile wrote and returns the
+// object's key and its candidate, with the negative lookups of dirs, the
+// compile's ordered header search path (cobjSearchDirs), and of the
+// directories of roots, with texts the lookups' text no dependency holds
+// (cimport.Negatives); false when a dependency cannot be read or the
 // compile reads in a way Negatives does not model (the object is then not
 // stored).
 func cobjKey(dh *cimport.DepHasher, base source.Hash, depFile, input string, dirs, roots []string, texts ...string) (source.Hash, cimport.Cand, bool) {
@@ -1095,47 +1139,4 @@ func (s *Session) CImportWhy(cname string) []string {
 		}
 	}
 	return out
-}
-
-// depCDir is the directory on disk Clang reads a dependency's headers and
-// C sources from: a path or vendored dependency's own, and for a fetched
-// one its archive unpacked once under the cache directory, named by its
-// identity and its tree hash (a source identity holds every minor
-// version), so the cimport key's search paths stay the same between
-// sessions.
-func (s *Session) depCDir(dp *depPkg) (string, *diag.Diagnostic) {
-	if dp.osDir != "" {
-		return dp.osDir, nil
-	}
-	if dp.archive == nil {
-		return "", diag.Toolchain("fs", "", "no files", "dependency "+dp.name+": its C sources have no directory")
-	}
-	h := source.NewHasher("mk.driver.cdep.v1")
-	h.String(dp.identity)
-	th := dp.archive.Hash() // one identity holds every minor version
-	h.Bytes(th[:])
-	sum := h.Sum()
-	dir := filepath.Join(s.cacheDir(), "cdeps", hex.EncodeToString(sum[:8]))
-	if _, err := os.Stat(filepath.Join(dir, "pkg.mk")); err == nil {
-		return dir, nil
-	}
-	if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
-		return "", diag.Toolchain("fs", "mkdir", err.Error(), "dependency "+dp.name+": cannot unpack it for its C sources")
-	}
-	tmp, err := os.MkdirTemp(filepath.Dir(dir), ".tmp-")
-	if err != nil {
-		return "", diag.Toolchain("fs", "mkdir", err.Error(), "dependency "+dp.name+": cannot unpack it for its C sources")
-	}
-	_ = os.Remove(tmp)
-	if err := dp.archive.Write(tmp); err != nil {
-		_ = os.RemoveAll(tmp)
-		return "", diag.Toolchain("fs", "write", err.Error(), "dependency "+dp.name+": cannot unpack it for its C sources")
-	}
-	if err := os.Rename(tmp, dir); err != nil {
-		_ = os.RemoveAll(tmp)
-		if _, serr := os.Stat(filepath.Join(dir, "pkg.mk")); serr != nil {
-			return "", diag.Toolchain("fs", "rename", err.Error(), "dependency "+dp.name+": cannot unpack it for its C sources")
-		}
-	}
-	return dir, nil
 }

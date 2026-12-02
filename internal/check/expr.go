@@ -15,7 +15,6 @@ package check
 
 import (
 	"math"
-	"strconv"
 	"strings"
 
 	"mk/internal/ast"
@@ -279,6 +278,7 @@ func (u *unit) expr(e ast.Expr, want types.TypeID) types.TypeID {
 	if want != types.NoType && !u.assignable(want, t) && u.fnConvert(e, want, t) {
 		return t
 	}
+	u.pendingFnValue(e, want, t)
 	if want != types.NoType && !u.assignable(want, t) {
 		if ty := u.tab.Get(t); ty.Kind == types.KErrorUnion && u.assignable(want, ty.Elem) {
 			u.unhandled(e, t)
@@ -602,8 +602,8 @@ func (u *unit) literal(e *ast.BasicLit, neg bool, want types.TypeID) types.TypeI
 		if t == types.F32 {
 			// The parser rejects only f64 overflow; only check knows the
 			// literal is an f32 (E0303).
-			f, err := strconv.ParseFloat(raw, 32)
-			if err != nil || math.IsInf(f, 0) {
+			f, ok := parseDecimalFloat(raw, 32)
+			if !ok {
 				lit := e.Raw
 				if neg {
 					lit = "-" + lit
@@ -612,7 +612,9 @@ func (u *unit) literal(e *ast.BasicLit, neg bool, want types.TypeID) types.TypeI
 				return t
 			}
 			u.b.setConst(e.ID(), u.c.scalarConst(t, 4, uint64(math.Float32bits(float32(f)))))
-		} else if f, err := strconv.ParseFloat(raw, 64); err == nil {
+		} else if f, ok := parseDecimalFloat(raw, 64); ok {
+			// The lexer reads the text with this same parser, so an f64
+			// literal it accepted always has its value here.
 			u.b.setConst(e.ID(), u.c.scalarConst(t, 8, math.Float64bits(f)))
 		}
 		return t

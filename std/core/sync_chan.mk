@@ -120,6 +120,10 @@ ChanTabIo[T](st: *ChanState[T]): Io {
 // never returning as if it held the lock. Acquire
 // edge: Cas(0, L) as ChanLock's. The Loads order nothing: any non-zero tab
 // is the address of a global table (TabOf), and the Cas decides.
+//
+// Off a task (ChanOffTask: a thread that is no carrier, or a carrier's own
+// stack) no Io can park the caller (the native one's wait and yield are
+// panic 16 there), so the lock is taken by ChanLockSpin instead.
 ChanLockNoIo[T](st: *ChanState[T]) {
     lock := ChanLockAt(st)
     for {
@@ -127,6 +131,10 @@ ChanLockNoIo[T](st: *ChanState[T]) {
             return
         }
         if ChanTabAt(st).Load() != 0 {
+            if ChanOffTask() {
+                ChanLockSpin(lock)
+                return
+            }
             var ok := true
             MutexLockSlow(lock, ChanTabIo(st), false) else {
                 ok = false
@@ -142,6 +150,83 @@ ChanLockNoIo[T](st: *ChanState[T]) {
     }
 }
 
+// ChanOffTask reports whether the caller is no task of the running native
+// runtime: a thread that is no carrier, or a carrier on its own stack, where
+// the native Io's wait and yield panic (code 16). It reads the caller only,
+// never the stored Io, so the answer does not depend on which Io a
+// contender left. false before std.task starts (no Io is native then, and
+// the stack address is not read at compile time). A frame on a task stack
+// slot is a task (CoopTaskAddr, two range compares). Off the slots, a task
+// on an external stack (std.runtime's ExternalStack) is still a task and
+// must park, as std.task resolves it (rt.CurrentSlot): TaskDepth goes
+// through that resolution and answers 0 off a task. It also answers 0 for
+// Main in no scope; that caller spins, which is safe: with Main in no scope
+// no other task lives, so no task is queued on the lock or owed it, and the
+// holder is a thread that runs on its own. (std.task's RootFor also leaves a
+// task at depth 0 between a root scope's Join and EndRoot, a window that
+// makes no channel call.)
+ChanOffTask(): bool {
+    if Native.tab.Load() == 0 {
+        return false
+    }
+    var here: u64 = 0
+    return CoopTaskAddr(u64(raw.Addr(raw.Of(&here)))) == 0 && TaskDepth() == 0
+}
+
+// ChanLockSpin takes the lock word w without parking, for a caller off a
+// task: it sets L whenever L is clear, as MutexLockSlow's barging Cas
+// does, so queued tasks and a woken waiter keep their places and the
+// queue is untouched (Q1 to Q4 hold: only L changes, and only from clear).
+// It waits on loads with pause hints, and from its SpinYieldTries-th look
+// on it yields the thread before each look, so a holder whose thread was
+// preempted can run. A lock handed to a starving waiter keeps L set until
+// that task has run and unlocked. Acquire edge: the Cas that sets L, as
+// MutexLockSlow's.
+ChanLockSpin(w: &raw.Atomic[u64]) {
+    var tries := 0
+    for {
+        // A load orders nothing: the Cas that acts on it does.
+        s := w.Load()
+        if (s & MutexL) == 0 {
+            if w.Cas(s, s | MutexL) {
+                return
+            }
+            continue
+        }
+        tries += 1
+        if tries >= SpinYieldTries {
+            SpinYield()
+        } else {
+            SpinPauseHint()
+        }
+    }
+}
+
+// ChanOffTab is the table of the Io an unlock off a task runs
+// MutexUnlockSlow with: InertIo's entries but yield, which yields the
+// thread (SpinYield), so MutexSpinK's wait for K gives the CPU to a
+// preempted holder and never suspends. That unlock waits on nothing else:
+// the wakes it makes go through each popped cell's own Io (MutexHand).
+const ChanOffTab = IoTable(open: InertOpen, read: InertRead, write: InertWrite, size: InertHandle,
+    sync: InertHandle, close: InertHandle, rename: InertRename, remove: InertPath, listen: InertPath,
+    accept: InertHandle, dial: InertPath, recv: InertRecv, send: InertSend, now: InertNone,
+    sleep: InertSleep, random: InertRandom, yield: ChanOffYield, signal: InertSignal, wait: InertWait,
+    wake: InertWake, mkdir: InertPath, stat: InertStat, opendir: InertPath, readdir: InertReadDir,
+    udp: InertUdp, sendto: InertSendTo, recvfrom: InertRecvFrom, resolve: InertResolve, spawn: InertSpawn,
+    procwait: InertHandle, prockill: InertHandle, inherited: InertNone,
+    enter: InertHook, leave: InertHook,
+    deadline: InertDeadline, stdio: InertStdio, call: InertCall)
+
+ChanOffYield(io: Io): IoResult {
+    SpinYield()
+    return IoResult(value: 0, err: SysErr.None, os: 0)
+}
+
+// ChanOffIo is a NoCancel Io over ChanOffTab.
+ChanOffIo(): Io {
+    return Io(table: raw.Of(&ChanOffTab), flags: 1)
+}
+
 // Release edge: as Guard.Unlock's (MutexUnlockWord).
 ChanUnlock[T](st: *ChanState[T], io: Io) {
     MutexUnlockWord(ChanLockAt(st), IoMasked(io))
@@ -150,10 +235,16 @@ ChanUnlock[T](st: *ChanState[T], io: Io) {
 // ChanUnlockNoIo: a word other than L alone means a task queued (or was
 // popped and is woken, W), and every such task stored tab before its Cas
 // that queued it (the edge ChanLock names), so tab is set when the fast
-// Cas fails. Release edge: as MutexUnlockWord's.
+// Cas fails. Off a task (ChanOffTask) the slow unlock runs with
+// ChanOffIo, whose yield does not suspend. Release edge: as
+// MutexUnlockWord's.
 ChanUnlockNoIo[T](st: *ChanState[T]) {
     lock := ChanLockAt(st)
     if !lock.Cas(MutexL, 0) {
+        if ChanOffTask() {
+            MutexUnlockSlow(lock, ChanOffIo())
+            return
+        }
         MutexUnlockSlow(lock, ChanTabIo(st))
     }
 }

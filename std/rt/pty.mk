@@ -101,14 +101,8 @@ ConsoleCloser(p: *u8) {
 // thread can be had, and the caller closes it on the pool.
 CloseOnThread(hpc: uint): bool {
     unsafe "hpc is an open HPCON this call hands to the closing thread" {
-        t := sys.ThreadStart(ConsoleCloser, raw.FromAddr[u8](hpc), CloserStack)
-        if t.err != core.SysErr.None {
-            return false
-        }
-        // Closing a thread's handle does not end the thread.
-        _ = sys.Close(Trunc[uint](t.value))
+        return sys.ThreadStart(ConsoleCloser, raw.FromAddr[u8](hpc), CloserStack).err == core.SysErr.None
     }
-    return true
 }
 
 // ConsoleSettle closes c's console when its last child has been waited

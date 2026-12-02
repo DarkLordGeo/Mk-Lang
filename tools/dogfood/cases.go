@@ -149,6 +149,9 @@ type Spec struct {
 	UsesTmp bool
 }
 
+// targetsSkip starts the reason of a case its .targets file skips.
+const targetsSkip = "the case's .targets file names "
+
 // resolve reads the case's files for target and profile.
 func (c *Case) resolve(target, profile string) (*Spec, error) {
 	s := &Spec{}
@@ -175,7 +178,7 @@ func (c *Case) resolve(target, profile string) (*Spec, error) {
 			}
 		}
 		if (len(tg) > 0 && !contains(tg, target)) || (len(pr) > 0 && !contains(pr, profile)) {
-			s.Skip = "the case's .targets file names " + strings.Join(ts, " ")
+			s.Skip = targetsSkip + strings.Join(ts, " ")
 			return s, nil
 		}
 		if needSymlink && target == targetWindows && !probeSymlink() {

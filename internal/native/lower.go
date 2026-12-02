@@ -4,7 +4,8 @@
 //
 // What: packEmit.emit, fnEmit, local stack allocation, Win64/SysV parameter
 // homing, terminator emission (Goto, Switch, Call, Return, Panic, Unreachable),
-// and call argument marshalling + Fallible return unpacking.
+// call argument marshalling + Fallible return unpacking, and the line rows of
+// each statement and terminator (lines.go).
 //
 // How: homes every MIR local in [rbp - off], maintains fixed scratch and
 // outgoing-arg stack regions so RSP stays constant throughout the body (exact
@@ -53,6 +54,7 @@ type fnEmit struct {
 	span    mir.SpanID
 	nsite   int
 	win     bool
+	rows    []LineRow // line rows at body offsets (lines.go)
 }
 
 func (pe *packEmit) emit() (*ObjModule, error) {
@@ -74,7 +76,11 @@ func (pe *packEmit) emit() (*ObjModule, error) {
 		}
 		pe.funcs = append(pe.funcs, fs)
 	}
+	if pe.deadStub != nil {
+		pe.funcs = append(pe.funcs, pe.deadStub)
+	}
 	return &ObjModule{
+		Unit:    packLabel(pe.unit, pe.p),
 		Funcs:   pe.funcs,
 		Data:    pe.data,
 		Externs: pe.extSyms,
@@ -126,8 +132,8 @@ func (pe *packEmit) emitFunc(fi int, f *Func) (*FuncSym, error) {
 	// Allocate stack slots [rbp - off] for every local.
 	cur := int32(0)
 	if fe.win {
-		// Win64 non-volatile RDI/RSI are saved at [rbp - 8] and [rbp - 16].
-		cur = 16
+		// The Win64 prologue saves RDI and RSI at [rbp - 8] and [rbp - 16].
+		cur = win64SavedBytes
 	}
 	if sig.sret {
 		cur += 8
@@ -150,12 +156,6 @@ func (pe *packEmit) emitFunc(fi int, f *Func) (*FuncSym, error) {
 	fe.curTemp = fe.localsEnd
 	fe.maxTemp = fe.localsEnd
 
-	// Preserve Win64 non-volatile scratch registers before parameter homing.
-	if fe.win {
-		fe.a.movStore(8, RBP, -8, RDI)
-		fe.a.movStore(8, RBP, -16, RSI)
-	}
-
 	// Home incoming ABI arguments before block 0.
 	fe.homeParams()
 
@@ -167,23 +167,32 @@ func (pe *packEmit) emitFunc(fi int, f *Func) (*FuncSym, error) {
 			fe.curTemp = fe.localsEnd
 			st := &blk.Stmts[si]
 			fe.span = st.Span
+			fe.lineAt(st.Span)
 			if err := fe.emitStmt(st); err != nil {
 				return nil, err
 			}
 		}
 		fe.curTemp = fe.localsEnd
 		fe.span = blk.Term.Span
+		fe.lineAt(blk.Term.Span)
 		if err := fe.emitTerm(&blk.Term); err != nil {
 			return nil, err
 		}
 	}
 
-	// Build final prologue (push rbp; mov rbp, rsp; allocStack) + body.
+	// Build the final prologue + body: on Win64 the fixed prologue that
+	// saves RDI and RSI (win64UnwindInfo describes it), elsewhere push rbp;
+	// mov rbp, rsp (ELF .eh_frame describes it); then reserve the frame.
 	frameSize := alignUp32Signed(fe.maxTemp+fe.maxOut, 16)
 	pro := newX64Asm()
-	pro.push(RBP)
-	pro.movRR(RBP, RSP)
-	prologLen := uint8(pro.off()) // 4 bytes: matches Win64 UNWIND_INFO and ELF .eh_frame
+	if fe.win {
+		emitWin64Prologue(pro)
+		frameSize -= win64SavedBytes // the pushes reserved the save slots
+	} else {
+		pro.push(RBP)
+		pro.movRR(RBP, RSP)
+	}
+	prologLen := uint8(pro.off())
 	if frameSize > 0 {
 		pro.allocStack(fe.win, frameSize)
 	}
@@ -213,6 +222,7 @@ func (pe *packEmit) emitFunc(fi int, f *Func) (*FuncSym, error) {
 		SiteSym:   pe.funcRowSiteSym(f),
 		RowKind:   rowMk,
 		RowSym:    "mk.fr." + f.Symbol,
+		Lines:     fe.finishLines(shift),
 	}, nil
 }
 
@@ -233,12 +243,52 @@ func (fe *fnEmit) needOut(outSize int32) {
 	}
 }
 
+// homeParams stores every incoming argument in its local's slot, in two
+// passes. The first stores each register argument (GP, XMM, the sret pointer
+// and the pointer of a Win64 indirect aggregate, spilled to a temporary) and
+// each stack-passed scalar part. The second copies the indirect aggregates,
+// a copy that runs through RSI, RDI, RCX and R10: on System V RDI, RSI and RCX
+// carry integer arguments, so no copy may run before every register argument
+// is stored.
 func (fe *fnEmit) homeParams() {
 	a := fe.a
 	if fe.sig.sret {
 		a.movStore(8, RBP, -fe.sretOff, fe.sig.sretReg)
 	}
 	callerStackBase := int32(16) // [rbp+0]=saved rbp, [rbp+8]=retaddr, [rbp+16]=arg stack
+	ptrTmp := make([]int32, fe.b.ParamCount)
+	for i := 0; i < int(fe.b.ParamCount); i++ {
+		loc := fe.sig.pLocs[i]
+		if fe.locals[i+1].size == 0 || loc.slot.Kind != abi.Indirect || loc.byval || !loc.partInReg[0] {
+			continue
+		}
+		ptrTmp[i] = fe.allocTemp(8, 8)
+		a.movStore(8, RBP, -ptrTmp[i], loc.gpRegs[0])
+	}
+	fe.homeDirectParams(callerStackBase)
+	for i := 0; i < int(fe.b.ParamCount); i++ {
+		loc := fe.sig.pLocs[i]
+		dst := fe.locals[i+1]
+		if dst.size == 0 || loc.slot.Kind != abi.Indirect {
+			continue
+		}
+		switch {
+		case loc.byval:
+			a.lea(RSI, RBP, callerStackBase+loc.bvOff)
+		case loc.partInReg[0]:
+			a.movLoad(8, RSI, RBP, -ptrTmp[i])
+		default:
+			a.movLoad(8, RSI, RBP, callerStackBase+loc.stkOff[0])
+		}
+		a.lea(RDI, RBP, -dst.off)
+		fe.copyBytes(RDI, 0, RSI, 0, dst.size)
+	}
+}
+
+// homeDirectParams stores every Direct argument, from its registers or the
+// caller's stack, using only RAX as scratch.
+func (fe *fnEmit) homeDirectParams(callerStackBase int32) {
+	a := fe.a
 	for i := 0; i < int(fe.b.ParamCount); i++ {
 		loc := fe.sig.pLocs[i]
 		dst := fe.locals[i+1]
@@ -246,16 +296,6 @@ func (fe *fnEmit) homeParams() {
 			continue
 		}
 		switch loc.slot.Kind {
-		case abi.Indirect:
-			if loc.byval {
-				a.lea(RSI, RBP, callerStackBase+loc.bvOff)
-			} else if loc.partInReg[0] {
-				a.movRR(RSI, loc.gpRegs[0])
-			} else {
-				a.movLoad(8, RSI, RBP, callerStackBase+loc.stkOff[0])
-			}
-			a.lea(RDI, RBP, -dst.off)
-			fe.copyBytes(RDI, 0, RSI, 0, dst.size)
 		case abi.Direct:
 			r := fe.pe.reprOf(dst.t)
 			if r.kind == rScalar && len(loc.slot.Parts) == 1 {

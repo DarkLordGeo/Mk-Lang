@@ -1,15 +1,15 @@
 // Why: the run command is the dogfoods' test suite: every program built for
-// every target and profile, every case run and judged, one report out.
+// every target and mode, every case run and judged, one report out.
 //
 // What: the report types (Report, DogReport, RunReport, CaseReport, Bench),
 // the run loop with finishRun and benchTime, the build step, and runQemu
 // for freestanding dogfoods.
 //
-// How: each dogfood is built with mk for each target and profile, its
-// cases run one at a time (Windows on the host, Linux through wsl.exe under
-// the WSL lock, a freestanding dogfood in QEMU), and stdout, stderr and
-// the exit code are compared with the case's files; the result is the JSON
-// report (dogfood-last.json).
+// How: each dogfood is built with mk for each target and mode (modes.go),
+// its cases run (Windows on the host, Linux through wsl.exe under the WSL
+// lock, a freestanding dogfood in QEMU), stdout, stderr and the exit code
+// are compared with the case's files and then across the modes
+// (crossmode.go); the result is the JSON report (dogfood-last.json).
 
 package main
 
@@ -40,6 +40,7 @@ type Report struct {
 	Started     time.Time     `json:"started"`
 	WallSeconds float64       `json:"wall_seconds"`
 	OK          bool          `json:"ok"`
+	Modes       []string      `json:"modes,omitempty"`
 	Notes       []string      `json:"notes,omitempty"`
 	Dogfoods    []*DogReport  `json:"dogfoods"`
 	Bench       []*Bench      `json:"bench,omitempty"`
@@ -55,12 +56,20 @@ type DogReport struct {
 	// (the minimum line count); any fails the run.
 	Problems []string     `json:"problems,omitempty"`
 	Runs     []*RunReport `json:"runs"`
+	// Compared counts the (case, mode) pairs compared with the case's
+	// first mode on a target; CrossModes are the pairs that differed, and
+	// the known mismatches that were tolerated or no longer reproduce.
+	Compared   int            `json:"cross_mode_compared"`
+	CrossModes []*CrossReport `json:"cross_modes,omitempty"`
 }
 
-// RunReport is one (target, profile) of a dogfood.
+// RunReport is one (target, mode) of a dogfood.
 type RunReport struct {
-	Target   string            `json:"target"`
-	Profile  string            `json:"profile"`
+	Target  string `json:"target"`
+	Profile string `json:"profile"`
+	// Mode is the backend and profile it was built in (modes.go); "" is
+	// the LLVM mode of Profile.
+	Mode     string            `json:"mode,omitempty"`
 	Status   string            `json:"status"` // pass, fail or skip
 	Reason   string            `json:"reason,omitempty"`
 	Builds   []*BuildReport    `json:"builds,omitempty"`
@@ -68,6 +77,7 @@ type RunReport struct {
 	Pass     int               `json:"pass"`
 	Fail     int               `json:"fail"`
 	Skip     int               `json:"skip"`
+	Known    int               `json:"known,omitempty"` // failures the known-mismatch list tolerates
 	Seconds  float64           `json:"wall_seconds"`
 	exes     map[string]string // bin -> executable
 	digest   string
@@ -86,13 +96,15 @@ type BuildReport struct {
 
 // CaseReport is one case's result.
 type CaseReport struct {
-	Name    string   `json:"name"`
-	Status  string   `json:"status"` // pass, fail, skip, or checked (an ELF checked without QEMU)
-	Reason  string   `json:"reason,omitempty"`
-	Seconds float64  `json:"wall_seconds"`
-	Seeds   int      `json:"seeds,omitempty"`
-	Diffs   []string `json:"diffs,omitempty"`
-	Command string   `json:"command,omitempty"`
+	Name    string        `json:"name"`
+	Status  string        `json:"status"` // pass, fail, skip, checked (an ELF checked without QEMU), or known (a tolerated known mismatch)
+	Reason  string        `json:"reason,omitempty"`
+	Seconds float64       `json:"wall_seconds"`
+	Seeds   int           `json:"seeds,omitempty"`
+	Diffs   []string      `json:"diffs,omitempty"`
+	Command string        `json:"command,omitempty"`
+	spec    *Spec         // the case resolved for the run's target and profile
+	obs     []observation // what each of its runs (one per seed) did, for the cross-mode comparison
 }
 
 // Bench is the timed case of one run, a rough clock for gross
@@ -101,6 +113,7 @@ type Bench struct {
 	Dogfood string  `json:"dogfood"`
 	Target  string  `json:"target"`
 	Profile string  `json:"profile"`
+	Mode    string  `json:"mode"`
 	Seconds float64 `json:"wall_seconds"`
 	Locked  bool    `json:"machine_locked"`
 	// Previous is the baseline: the best time of this (dogfood, target,
@@ -140,14 +153,14 @@ func (h *harness) runAll(dogs []*Dogfood) {
 			if !contains(h.targets, t) {
 				continue
 			}
-			for _, p := range h.profiles {
-				rr := &RunReport{Target: t, Profile: p}
+			for _, m := range h.modesFor(t) {
+				rr := &RunReport{Target: t, Profile: m.Profile, Mode: m.Name}
 				dr.Runs = append(dr.Runs, rr)
 				if t == targetWindows && runtime.GOOS != "windows" {
 					rr.Status, rr.Reason = "skip", "not a Windows host"
 					continue
 				}
-				h.say("%s %s %s", d.Name, t, p)
+				h.say("%s %s %s", d.Name, t, m.Name)
 				if !h.buildRun(d, rr, false) {
 					continue
 				}
@@ -161,13 +174,14 @@ func (h *harness) runAll(dogs []*Dogfood) {
 		if len(linux) > 0 {
 			h.runLinux(d, cases, linux)
 		}
+		h.crossModes(d, dr, cases)
 		for _, rr := range dr.Runs {
 			h.finishRun(d, rr)
 			if rr.Status == "pass" && len(dr.Problems) == 0 && h.partial == "" && rr.digest != "" {
 				// Only a run of the whole folder stands for the gate's,
 				// which -changed selects against; the digest
 				// holds the compiler's identity.
-				h.passed[stateKey(d.Name, rr.Target, rr.Profile)] = rr.digest
+				h.passed[stateKey(d.Name, rr.Target, rr.mode().Name)] = rr.digest
 			}
 		}
 	}
@@ -183,6 +197,8 @@ func (h *harness) finishRun(d *Dogfood, rr *RunReport) {
 			rr.Pass++
 		case "fail":
 			rr.Fail++
+		case "known":
+			rr.Known++
 		default:
 			rr.Skip++
 		}
@@ -204,15 +220,19 @@ func (h *harness) finishRun(d *Dogfood, rr *RunReport) {
 			rr.Status = "fail"
 		case len(rr.Cases) == 0:
 			rr.Status, rr.Reason = "fail", "no case in cases/ (every case runs on both hosted targets in dev and release)"
-		case rr.Pass == 0:
-			rr.Status, rr.Reason = "fail", fmt.Sprintf("no case ran on %s %s: every case is skipped by its .targets file", rr.Target, rr.Profile)
+		case rr.Pass+rr.Known == 0:
+			rr.Status, rr.Reason = "fail", fmt.Sprintf("no case ran on %s %s: every case is skipped by its .targets file", rr.Target, rr.mode().Name)
 		case cases > h.suiteLimit.Seconds():
 			rr.Status, rr.Reason = "fail", fmt.Sprintf("the cases took %.1f s, over the time limit of %v a suite per target and profile", cases, h.suiteLimit)
 		default:
 			rr.Status = "pass"
 		}
 	}
-	h.say("  %s %s %s: %s (pass %d, fail %d, skip %d) %s", d.Name, rr.Target, rr.Profile, rr.Status, rr.Pass, rr.Fail, rr.Skip, rr.Reason)
+	known := ""
+	if rr.Known > 0 {
+		known = fmt.Sprintf(", known %d", rr.Known)
+	}
+	h.say("  %s %s %s: %s (pass %d, fail %d, skip %d%s) %s", d.Name, rr.Target, rr.mode().Name, rr.Status, rr.Pass, rr.Fail, rr.Skip, known, rr.Reason)
 }
 
 // benchTime records the bench case's time and compares it with the baseline
@@ -221,8 +241,8 @@ func (h *harness) finishRun(d *Dogfood, rr *RunReport) {
 // dogfood. A time over twice the baseline is a note, which says whether each
 // time was taken under the machine lock; it never fails a run.
 func (h *harness) benchTime(d *Dogfood, rr *RunReport, c *CaseReport) {
-	b := &Bench{Dogfood: d.Name, Target: rr.Target, Profile: rr.Profile, Seconds: c.Seconds, Locked: h.locked}
-	key := stateKey(d.Name, rr.Target, rr.Profile)
+	b := &Bench{Dogfood: d.Name, Target: rr.Target, Profile: rr.Profile, Mode: rr.mode().Name, Seconds: c.Seconds, Locked: h.locked}
+	key := stateKey(d.Name, rr.Target, rr.mode().Name)
 	files := benchFiles(d)
 	base := h.bench[key]
 	if base == nil {
@@ -238,7 +258,7 @@ func (h *harness) benchTime(d *Dogfood, rr *RunReport, c *CaseReport) {
 	h.bench[key] = base
 	h.rep.Bench = append(h.rep.Bench, b)
 	if b.Regression {
-		h.rep.Notes = append(h.rep.Notes, fmt.Sprintf("bench %s %s %s: %.2f s (%s), baseline %.2f s (%s): over 2x", d.Name, rr.Target, rr.Profile,
+		h.rep.Notes = append(h.rep.Notes, fmt.Sprintf("bench %s %s %s: %.2f s (%s), baseline %.2f s (%s): over 2x", d.Name, rr.Target, rr.mode().Name,
 			b.Seconds, lockWord(b.Locked), b.Previous, lockWord(b.PreviousLocked)))
 	}
 }
@@ -250,12 +270,12 @@ func lockWord(locked bool) string {
 	return "not under the machine lock, so load may explain it"
 }
 
-// buildRun builds every bin of d for rr's target and profile (with
+// buildRun builds every bin of d for rr's target and mode (with
 // --pgo-gen when pgo), recording the builds; false when one failed.
 func (h *harness) buildRun(d *Dogfood, rr *RunReport, pgo bool) bool {
 	rr.exes = map[string]string{}
 	rr.digest = h.digest(d)
-	suffix := rr.Target + "-" + rr.Profile
+	suffix := rr.Target + "-" + rr.mode().Name
 	if pgo {
 		suffix += "-pgo"
 	}
@@ -276,9 +296,7 @@ func (h *harness) buildRun(d *Dogfood, rr *RunReport, pgo bool) bool {
 			exe += ".exe"
 		}
 		args := []string{"build", "--target", rr.Target, "--bin", bin, "-o", exe}
-		if rr.Profile == "release" {
-			args = append(args, "--release")
-		}
+		args = append(args, rr.buildFlags()...)
 		if pgo {
 			args = append(args, "--pgo-gen")
 		}
@@ -361,7 +379,7 @@ func (h *harness) caseWork(d *Dogfood, rr *RunReport, name string) (string, erro
 	if rr.profiles != "" {
 		sfx = "-pgo"
 	}
-	w := filepath.Join(h.scratch, "work", d.Name, rr.Target+"-"+rr.Profile+sfx, name)
+	w := filepath.Join(h.scratch, "work", d.Name, rr.Target+"-"+rr.mode().Name+sfx, name)
 	if err := os.RemoveAll(w); err != nil {
 		return "", err
 	}
@@ -390,6 +408,7 @@ func (h *harness) runCases(d *Dogfood, cases []*Case, rr *RunReport) {
 			cr.Status, cr.Reason = "skip", s.Skip
 			return
 		}
+		cr.spec = s
 		usedMu.Lock()
 		over := rr.used >= h.suiteLimit
 		usedMu.Unlock()
@@ -532,9 +551,7 @@ func (h *harness) command(d *Dogfood, c *Case, s *Spec, rr *RunReport, x Subst, 
 	}
 	if s.SimTest {
 		argv := []string{h.mk, "test", "--sim", x.Seed, "--target", rr.Target}
-		if rr.Profile == "release" {
-			argv = append(argv, "--release")
-		}
+		argv = append(argv, rr.buildFlags()...)
 		return append(argv, d.Dir), append(env, "MK_CACHE="+filepath.Join(h.work, "dogfood", "cache")), true
 	}
 	bin := s.Bin
@@ -563,8 +580,10 @@ func caseProfiles(rr *RunReport, c *Case) (string, error) {
 	return dir, os.MkdirAll(dir, 0o755)
 }
 
-// judge compares one run with the case's files.
+// judge compares one run with the case's files, and keeps what the run
+// did for the cross-mode comparison.
 func (h *harness) judge(c *Case, s *Spec, rr *RunReport, x Subst, res result, cr *CaseReport) {
+	cr.obs = append(cr.obs, observe(c, s, rr, x, res))
 	var ds []string
 	tag := ""
 	if x.Seed != "" {
@@ -579,8 +598,7 @@ func (h *harness) judge(c *Case, s *Spec, rr *RunReport, x Subst, res result, cr
 		if res.code != s.Code {
 			ds = append(ds, fmt.Sprintf("%sexit code %d, want %d", tag, res.code, s.Code))
 		}
-		compareOut := !s.SimTest || c.file("out", rr.Target, rr.Profile) != ""
-		compareErr := !s.SimTest || c.file("err", rr.Target, rr.Profile) != ""
+		compareOut, compareErr := judged(c, s, rr)
 		if compareOut {
 			if d := diff("stdout", x.want(s.Out), x.normalize(res.stdout)); d != "" {
 				ds = append(ds, tag+d)

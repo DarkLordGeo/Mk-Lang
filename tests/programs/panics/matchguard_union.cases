@@ -1,0 +1,3 @@
+case panic
+stderr matchguard_union.err
+exit 101

@@ -240,9 +240,16 @@ func (m *Module) coherence(it *types.Item) {
 	}
 	iface := c.cfg.Items.Get(d.Bound.Item)
 	cm := c.ctorModule(ck)
-	// A builtin constructor belongs to std, so std or the interface's module
-	// may implement for it.
-	if iface.Module != m.ID && cm != m.ID && !(cm == types.NoModule && m.mod.Std) {
+	// A builtin constructor has no module, so only the interface's module
+	// may implement for it: two other modules could each do so without
+	// seeing the other, and which impl a bound met would depend on the
+	// importer.
+	if cm == types.NoModule && iface.Module != m.ID {
+		m.implConflict(it, "orphan", "an impl for a builtin type must be in the module of the interface", types.NoItem).
+			Alt("move the impl to the interface's module")
+		return
+	}
+	if iface.Module != m.ID && cm != m.ID {
 		m.implConflict(it, "orphan", "an impl must be in the module of the interface or of the type", types.NoItem).
 			Alt("move the impl to the interface's module").Alt("move the impl to the type's module")
 		return

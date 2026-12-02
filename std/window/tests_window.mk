@@ -21,7 +21,7 @@ IsNativeWindowAlive(hwnd: uint): bool {
     }
 }
 
-WaitEventBounded(io: Io, w: &Window, ms: i64): Error!Event {
+WaitEventBounded(io: Io, w: mut Window, ms: i64): Error!Event {
     scope s := io.Scope() {
         s.CancelAfter(time.Millis(ms))
         return try w.Next(io)
@@ -60,7 +60,7 @@ test "Hidden window opens, applies setters, resizes and closes cleanly" (sys: &S
         events: 128,
         sealed: 0,
     )
-    w := try Open(sys.heap, sys.io, opts)
+    var w := try Open(sys.io, opts)
     defer WaitWindowsFreed(sys.io)
     defer w.Close()
 
@@ -77,7 +77,7 @@ test "Hidden window opens, applies setters, resizes and closes cleanly" (sys: &S
 
     var got_resize := false
     for _ in 0..8 {
-        ev := WaitEventBounded(sys.io, &w, 2000) else { break }
+        ev := WaitEventBounded(sys.io, mut w, 2000) else { break }
         match ev.kind {
             EventKind.Resized(width, height) {
                 if width == 400 && height == 300 {
@@ -112,7 +112,7 @@ test "Default size scales 1280x720 and Surface keeps HWND alive past Window.Clos
         events: 64,
         sealed: 0,
     )
-    w := try Open(sys.heap, sys.io, opts)
+    w := try Open(sys.io, opts)
     sz := w.Size()
     Assert(sz.width > 0 && sz.height > 0)
 
@@ -138,7 +138,7 @@ test "Default size scales 1280x720 and Surface keeps HWND alive past Window.Clos
 
     // Force a round-trip through the window thread (Open + Close another window)
     // so we know Window.Close's ReqBitHide has already executed on the thread.
-    w2 := Open(sys.heap, sys.io, WindowOptions(
+    w2 := Open(sys.io, WindowOptions(
         title: "mk-w2-sync",
         width: 100,
         height: 100,
@@ -171,7 +171,7 @@ test "Default size scales 1280x720 and Surface keeps HWND alive past Window.Clos
     WaitWindowsFreed(sys.io)
 }
 
-TryOpenCanceled(heap: &Heap, io: Io): bool {
+TryOpenCanceled(io: Io): bool {
     opts := WindowOptions(
         title: "mk-w2-cancel",
         width: 120,
@@ -182,7 +182,7 @@ TryOpenCanceled(heap: &Heap, io: Io): bool {
         events: 64,
         sealed: 0,
     )
-    w := Open(heap, io, opts) else e {
+    w := Open(io, opts) else e {
         match e {
             Canceled { return true }
             _ { return false }
@@ -200,14 +200,14 @@ test "Window and Surface are Send across tasks and Open cancellation is safe" (s
     var cancel_ok := false
     scope sc := sys.io.Scope() {
         sc.Cancel()
-        cancel_ok = TryOpenCanceled(sys.heap, sys.io)
+        cancel_ok = TryOpenCanceled(sys.io)
     }
     Assert(cancel_ok)
 
     // Move Window across a Chan to a child task.
     ch := try Chan[Window].New(sys.heap.Alloc(), 1)
     defer ch.FreeEmpty(sys.heap.Alloc())
-    w := try Open(sys.heap, sys.io, WindowOptions(
+    w := try Open(sys.io, WindowOptions(
         title: "mk-w2-send",
         width: 200,
         height: 150,
@@ -239,7 +239,7 @@ test "MonitorInfo reports DPI, scale, refresh Hz and resolution, and clipboard r
     if Target.os != core.Os.Windows {
         return
     }
-    w := try Open(sys.heap, sys.io, WindowOptions(
+    w := try Open(sys.io, WindowOptions(
         title: "mk-w2-clip-mon",
         width: 240,
         height: 180,
