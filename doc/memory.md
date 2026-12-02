@@ -320,7 +320,7 @@ So the callee must leave such a parameter unchanged on every path that can still
 - not moved, assigned, or written through a field;
 - not borrowed `mut`, and not given to a `mut self` method;
 - not consumed by a `defer` or `onerr`;
-- for an inline `Mutex` of a non-plain type in it, not borrowed at all.
+- for an inline cell in it that holds a non-plain value in its own bytes, not borrowed at all. A cell is a `Mutex`, the `SpinCore` inside an `atomic.Spin`, or a struct or enum whose own declared fields hold inline a raw pointer or an atomic word: a `raw.Atomic`, or a type whose bytes are all atomic words, such as `atomic.AtomicBool` or a struct of one `raw.Atomic`; the value is any other field of it (`Mutex[Res]`, `atomic.Spin[?Res]`, `sync.Once[Res]`, a lock word beside a `?Res`). A `Mutex[i32]` or an atomic word beside a plain count is no atomic word, so a struct holding one beside a `Res` is no cell. `Box[Res]` is no such cell, since its value is behind a pointer, and neither is a generic struct with no such field of its own, such as `Pair[X]`, whatever `X` holds: the cells inside `X` are judged as its fields. The rule reads only the declarations, not which modules `pkg.mk` permits `unsafe`.
 
 Changing it and then failing is E0411 at the change:
 
@@ -2137,7 +2137,7 @@ Arena.Reset(mut self) ends self
 
 - At the call, a loan on `self` whose every live holder is `self` itself does not conflict.
 - Afterwards `self` holds only what the call itself stored into it, through `x into self` or `*q into self`. On an error edge nothing is ended.
-- A primitive that uses `ends` must be in a module permitted `unsafe`. Any other function may declare `ends p` if it calls an `ends` function on `p` on every path, so a reset can be wrapped.
+- A primitive that uses `ends` must be in a module permitted `unsafe`. Any other function may declare `ends p` if it calls an `ends` function on `p` on every path, so a reset can be wrapped, and `p` is not a `var` parameter, which an assignment could point at another value before that call (E1102). The same holds where the compiler infers that a call ends `p` from a body without the clause.
 
 ```mk
 // verdict: ok

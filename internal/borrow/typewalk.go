@@ -6,8 +6,8 @@
 // What: walker (the memoized walks of one body), refStep and refSteps,
 // factsOf, inlineFields and subst, holdsView, writableByType, the global
 // memory tests (storesFirst, storesFirstGen, storesFirstBare, firstTakes,
-// fnResultSupplied), walkExtra, holdsRaw, holdsMutexNonPlain and
-// byValueParam.
+// fnResultSupplied), walkExtra, holdsRaw, holdsMutexNonPlain (its cell test,
+// sharedMovesNonPlain, is in sharedcell.go) and byValueParam.
 //
 // How: each walk is memoized by TypeID; a type met again while its walk is
 // in progress adds nothing, so recursive types terminate, and recur bounds
@@ -736,8 +736,10 @@ func (w *walker) walkFrom(t types.TypeID, seen map[types.TypeID]bool, r *recur) 
 	return res, exact
 }
 
-// holdsMutexNonPlain reports whether some type in inline(t) is Mutex[T] with
-// T not plain (a shared borrow of it is an E0411 site).
+// holdsMutexNonPlain reports whether some type in inline(t) is a cell that a
+// shared borrow may move a value that is not plain into or out of (a shared
+// borrow of a by-value parameter holding one is an E0411 site):
+// sharedMovesNonPlain.
 func (w *walker) holdsMutexNonPlain(t types.TypeID) bool {
 	switch w.mutexNP[t] {
 	case memoTrue:
@@ -746,13 +748,7 @@ func (w *walker) holdsMutexNonPlain(t types.TypeID) bool {
 		return false
 	}
 	w.mutexNP[t] = memoBusy
-	r := false
-	if w.isKnown(t, func(k *types.KnownItems) types.ItemID { return k.Mutex }) {
-		ty := w.tab.Get(t)
-		if len(ty.Args) == 1 && !ty.Args[0].IsConst && !w.plain(ty.Args[0].Type) {
-			r = true
-		}
-	}
+	r := w.sharedMovesNonPlain(t)
 	if !r {
 		for _, f := range w.inlineFields(t) {
 			if w.holdsMutexNonPlain(f) {

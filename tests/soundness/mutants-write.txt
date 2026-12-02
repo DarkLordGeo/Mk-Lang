@@ -75,3 +75,53 @@ replace \tif plan.walkUnknown && false {\n\t\tplan.walkPath = nil\n\t}\n
 note what a parameter's node reaches through its references is written at the path of the one place inside it that a call's result might point at: GetP returns what h.p points at with only the loan of all of h, so the store into it reads as h.hold.ys, which `into h.hold` covers
 witness WT-n2f-call-ref-clause.mk
 end
+
+mutant M-ends-var
+rule R18
+class R
+file internal/borrow/ends.go
+anchor \treturn sig.Params[i-1].Var\n
+replace \treturn false\n
+note a var parameter proves ends as any other does: a wrapper that points it at another value before the call that ends it ends that value, and a declared or inferred ends lets the caller's argument keep its loans unseen, so the caller reads a dead local
+witness WT-ends-var-rebind WT-ends-var-infer WT-ends-var-branch WT-ends-var-generic WT-ends-var-module WT-ends-var-arena
+end
+
+mutant M-e0411-cell
+rule R2
+class R
+file internal/borrow/typewalk.go
+anchor \tr := w.sharedMovesNonPlain(t)\n
+replace \tr := w.isKnown(t, func(k *types.KnownItems) types.ItemID { return k.Mutex }) && w.sharedMovesNonPlain(t)\n
+note only a Mutex counts as a cell a shared borrow can move a non-plain value through: a by-value atomic.Spin or sync.Once borrowed before a failure is no change, so a failing callee consumes a value the caller still owns and consumes again
+witness WT-e0411-spin-take.mk WT-e0411-cell-field WT-e0411-cell-wrapped
+end
+
+mutant M-e0411-own-raw
+rule R2
+class R
+file internal/borrow/sharedcell.go
+anchor \t\tif w.rawLeaf(d) {\n\t\t\treturn true\n\t\t}\n
+replace \t\t_ = d\n
+note only Mutex and SpinCore are cells: a struct whose own atomic word guards a non-plain field beside it (TokCell, sync.Once) is no cell, so a by-value one borrowed shared before a failure is no change, and a failing callee consumes a value the caller still owns and consumes again
+witness WT-e0411-cell-field WT-e0411-cell-wrapped
+end
+
+mutant M-e0411-wrapped-word
+rule R2
+class R
+file internal/borrow/sharedcell.go
+anchor \t\treturn w.atomicWord(d, map[types.TypeID]memoBit{})\n
+replace \t\treturn w.isKnown(d, func(k *types.KnownItems) types.ItemID { return k.Atomic })\n
+note only a raw.Atomic written in the declaration is a lock word: a cell whose word is a struct of one raw.Atomic, an atomic.AtomicBool or an atomic.Atomic[u32] beside a non-plain field is no cell, so a by-value one borrowed shared before a failure is no change, and a failing callee consumes a value the caller still owns and consumes again
+witness WT-e0411-cell-wrapped
+end
+
+mutant M-e0411-unsafe-gate
+rule R2
+class R
+file internal/borrow/sharedcell.go
+anchor \tif !w.ownCell(t, decl) {\n
+replace \tif mid := w.items.Get(ty.Item).Module; mid == types.NoModule || !w.items.Module(mid).UnsafePermitted || !w.ownCell(t, decl) {\n
+note a type is a cell only where pkg.mk lists its declaring module in unsafe_modules: a by-value Locked[Tok] from a safe module, an atomic word beside an inline ?Tok, borrowed shared before a failure is no change, though its own declaration makes it a cell, and the verdict hangs on a permission no read records
+witness WT-e0411-cell-safe-module
+end
