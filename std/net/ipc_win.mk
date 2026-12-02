@@ -173,11 +173,13 @@ export ListenWinPipeWith(io: Io, name: str, sddl: str): Error!WinPipeListener {
 // PinPeer holds the process at the other end of the connected pipe end h
 // open: at, a WinFileTimeNow reading taken once this side saw the
 // connection, bounds the process's creation time, so a process created
-// after at, or one that has exited, is refused with Reset. A PID reused
-// between the connect and at (the connecting process exited while another
-// process kept its pipe end) is not caught: Accept's doc says so. A peer
-// this process may not open at all gives peer 0: the pipe works and handle
-// transfer fails with Os(code: 5).
+// after at, or one that has exited, is refused with Reset. The pipe tells
+// only the peer's PID, never when that PID's process opened its end, so a
+// PID reused before at is not caught when its first process exited while
+// another process kept its pipe end (a client that connected before Accept
+// saw it, a server whose instance outlived it): Accept's and DialWinPipe's
+// docs say so. A peer this process may not open at all gives peer 0: the
+// pipe works and handle transfer fails with Os(code: 5).
 PinPeer(h: uint, server: bool, at: u64): Error!WinPipe {
     pid := sys.WinPipePeerPid(h, server)
     if pid.err != core.SysErr.None {
@@ -204,10 +206,11 @@ PinPeer(h: uint, server: bool, at: u64): Error!WinPipe {
 /// Waits for and accepts one client connection on `self`, returning a connected
 /// `WinPipe` with its kernel-verified `PeerPid`, whose process it holds open:
 /// the process holding that PID when `Accept` saw the connection, created no
-/// later. A client may connect before `Accept` runs; if it then exits while
-/// another process keeps its pipe end, and its PID is reused before `Accept`,
-/// the held process is the PID's new owner, so a broker that hands handles to
-/// clients accepts promptly and guards the pipe with `ListenWinPipeWith`.
+/// later. A client connects before `Accept` sees it, long before when it
+/// connects before `Accept` runs; if in between it exits while another
+/// process keeps its pipe end, and its PID is reused, the held process is
+/// the PID's new owner, so a broker that hands handles to clients accepts
+/// promptly and guards the pipe with `ListenWinPipeWith`.
 /// Fails with `Canceled`, `Unsupported`, `Reset` when the client exited
 /// before it could be held, or `Os`.
 export WinPipeListener.Accept(mut self, io: Io): Error!WinPipe {
@@ -272,10 +275,11 @@ export WinPipeListener.Close(self) {
 /// retrying `ERROR_PIPE_BUSY` until connected or canceled, and holds the
 /// server process open: the process holding the server's PID once connected,
 /// created no later (a server that exited while another process kept its
-/// pipe instance, its PID since reused, is not told apart). Fails with `Unsupported` off Windows or under a
-/// simulated `Io`, `Refused` if nothing is listening, `Os(code: 5)` when the
-/// pipe's security descriptor does not admit this process, `Reset` when the
-/// server exited before it could be held, or `Canceled`.
+/// pipe instance, its PID since reused, is not told apart). Fails with
+/// `Unsupported` off Windows or under a simulated `Io`, `Refused` if nothing
+/// is listening, `Os(code: 5)` when the pipe's security descriptor does not
+/// admit this process, `Reset` when the server exited before it could be
+/// held, or `Canceled`.
 export DialWinPipe(io: Io, name: str): Error!WinPipe {
     try CancelPoint(io)
     if !core.IsNative(io) {

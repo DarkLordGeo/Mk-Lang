@@ -125,7 +125,7 @@ A received handle is a `Passed`, typed by what the OS says it is:
 
 A socket passed on is shared: closing either process's copy releases only that copy, with no shutdown, so the peer sees the end when the last copy closes. A child process inherits handles through [`proc.Command`](proc.md)'s `handles` field and reads them with [`proc.Inherited`](proc.md).
 
-On Windows, `ListenWinPipe(io, name)` and `DialWinPipe(io, name)` open IOCP-backed named pipes at `\\.\pipe\<name>`; `ListenWinPipeWith(io, name, sddl)` guards every instance with a security descriptor in SDDL form, so a broker decides who may connect. `WinPipeListener.Accept` and `DialWinPipe` return a `WinPipe` carrying the kernel-authenticated `PeerPid()` and holding the peer process open, checked to be the process that held that PID when the connection was seen and created no later, so a PID reused after that never redirects a transfer (a client that connected before `Accept` ran and then exited, its pipe end kept by another process, is the one case not told apart: accept promptly and guard the pipe with `ListenWinPipeWith`). A handle number in a frame is whatever the peer wrote, so it is resolved only in the peer's own table, through that held process:
+On Windows, `ListenWinPipe(io, name)` and `DialWinPipe(io, name)` open IOCP-backed named pipes at `\\.\pipe\<name>`; `ListenWinPipeWith(io, name, sddl)` guards every instance with a security descriptor in SDDL form, so a broker decides who may connect. `WinPipeListener.Accept` and `DialWinPipe` return a `WinPipe` carrying the kernel-authenticated `PeerPid()` and holding the peer process open, checked to be the process that held that PID when the connection was seen and created no later, so a PID reused after that never redirects a transfer. The pipe tells only the peer's PID, not when that PID's process opened its end, so one case is not told apart: the peer exited before it was held while another process kept its pipe end, and its PID was reused meanwhile. For `Accept` that gap runs from the client's connect, which may come before `Accept` runs, so a broker accepts promptly and guards the pipe with `ListenWinPipeWith`; for `DialWinPipe` it runs from the server creating its pipe instance. A handle number in a frame is whatever the peer wrote, so it is resolved only in the peer's own table, through that held process:
 
 - `WinPipe.SendHandles(io, data, handles)` stages copies of `1..64` raw OS handles and a claim token in the sender's own table and frames their numbers ahead of `data`; `WinPipe.RecvHandles(a, io, buf, into)` claims the token, takes each copy from the sender with `DuplicateHandle` (closing the staged copy), pushes the new local handles onto `into` and reads `data` into `buf` (followed by `Read` if any payload bytes remain). Only the side that wins the token closes the staged copies, so a failed send never closes a copy the peer took, and `WinPipe.Close` closes the copies of frames the peer never claimed once the peer has hung up or exited. The receiver must be able to open the sender for `PROCESS_DUP_HANDLE`.
 - A broker whose peer cannot open it (a sandboxed child) uses `WinPipe.PushHandles`, which duplicates into the peer; the peer's `RecvHandles` accepts such a frame only after `WinPipe.TrustPushedHandles()`, called on a pipe whose `PeerPid()` it checked. Without it the frame fails with `Reset` and nothing it names is touched.
@@ -811,10 +811,11 @@ Connects to an existing Windows named pipe at `name` (`\\.\pipe\<name>`),
 retrying `ERROR_PIPE_BUSY` until connected or canceled, and holds the
 server process open: the process holding the server's PID once connected,
 created no later (a server that exited while another process kept its
-pipe instance, its PID since reused, is not told apart). Fails with `Unsupported` off Windows or under a
-simulated `Io`, `Refused` if nothing is listening, `Os(code: 5)` when the
-pipe's security descriptor does not admit this process, `Reset` when the
-server exited before it could be held, or `Canceled`.
+pipe instance, its PID since reused, is not told apart). Fails with
+`Unsupported` off Windows or under a simulated `Io`, `Refused` if nothing
+is listening, `Os(code: 5)` when the pipe's security descriptor does not
+admit this process, `Reset` when the server exited before it could be
+held, or `Canceled`.
 
 ### `DuplicateHandle`
 
@@ -2149,10 +2150,11 @@ export WinPipeListener.Accept(mut self, io: Io): Error!WinPipe
 Waits for and accepts one client connection on `self`, returning a connected
 `WinPipe` with its kernel-verified `PeerPid`, whose process it holds open:
 the process holding that PID when `Accept` saw the connection, created no
-later. A client may connect before `Accept` runs; if it then exits while
-another process keeps its pipe end, and its PID is reused before `Accept`,
-the held process is the PID's new owner, so a broker that hands handles to
-clients accepts promptly and guards the pipe with `ListenWinPipeWith`.
+later. A client connects before `Accept` sees it, long before when it
+connects before `Accept` runs; if in between it exits while another
+process keeps its pipe end, and its PID is reused, the held process is
+the PID's new owner, so a broker that hands handles to clients accepts
+promptly and guards the pipe with `ListenWinPipeWith`.
 Fails with `Canceled`, `Unsupported`, `Reset` when the client exited
 before it could be held, or `Os`.
 
