@@ -3,12 +3,14 @@
 //
 // What: buildCOFF turns an ObjModule into valid COFF-x86-64 bytes with COMDAT
 // per-function .text sections, associative .mkfn$M FuncRow descriptors, Win64
-// .pdata/.xdata unwind metadata, .rdata/.data/.bss sections, relocations, and
-// COFF symbol/string tables.
+// .pdata/.xdata unwind metadata, CodeView line tables in .debug$S
+// (codeview.go), .rdata/.data/.bss sections, relocations, and COFF
+// symbol/string tables; a pack over 32,767 sections is an error (the caller
+// falls back).
 //
 // How: assigns each function its own COMDAT .text section plus associative
-// .mkfn$M and .pdata sections (so /OPT:REF keeps rows and unwind data tied to
-// live functions), shares one UNWIND_INFO in .xdata (win64UnwindInfo: the
+// .mkfn$M, .pdata and .debug$S sections (so /OPT:REF keeps rows, unwind data
+// and line tables tied to live functions), shares one UNWIND_INFO in .xdata (win64UnwindInfo: the
 // fixed prologue's RBP, RDI and RSI pushes and RBP frame), packs
 // data sections and relocations deterministically, and serializes little-endian
 // COFF headers.
@@ -44,6 +46,8 @@ const (
 
 	coffComdatNoDup uint8 = 1
 	coffComdatAssoc uint8 = 5
+
+	coffMaxSections = 0x7FFF
 )
 
 type coffReloc struct {
@@ -362,6 +366,15 @@ func buildCOFF(mod *ObjModule) ([]byte, error) {
 			})
 		}
 		fnSecs = append(fnSecs, fnSecInfo{fn: fn, sec: sec, secNum: textSecNum, symIdx: fnSymIdx, rowSec: rowSec, pdata: pdataSec})
+	}
+	cvFns := make([]cvFunc, len(fnSecs))
+	for i, info := range fnSecs {
+		cvFns[i] = cvFunc{fn: info.fn, textSec: info.secNum, sym: info.symIdx}
+	}
+	c.addCodeView(cvFns) // codeview.go
+	if len(c.secs) > coffMaxSections {
+		// A symbol's section number is a signed 16-bit field.
+		return nil, fmt.Errorf("pack needs %d COFF sections, over %d", len(c.secs), coffMaxSections)
 	}
 
 	// Resolve relocations across data, code, rows, and pdata.

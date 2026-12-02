@@ -127,11 +127,13 @@ type FuncSym struct {
 	HasFrame  bool
 	SiteSym   string // optional FuncTable site symbol name ("" => null site)
 	RowKind   uint32
-	RowSym    string // symbol name for the private FuncRow descriptor
+	RowSym    string     // symbol name for the private FuncRow descriptor
+	Lines     *FuncLines // line table (lines.go), nil for code with no source
 }
 
 // ObjModule collects all functions, static data, and external symbols of one pack.
 type ObjModule struct {
+	Unit    string // the pack's name: its first function's symbol
 	Funcs   []*FuncSym
 	Data    []*DataSym // emitted to rodata, data.rel.ro, data, or bss
 	Externs map[string]bool

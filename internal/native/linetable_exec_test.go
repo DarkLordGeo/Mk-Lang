@@ -112,7 +112,7 @@ bad:
 // address, "<function> <file base>:<line>".
 func symbolize(t *testing.T, tool, exe string, addrs []uint64) []string {
 	t.Helper()
-	args := []string{tool, "--obj=" + exe, "--functions=short", "--no-inlines"}
+	args := []string{tool, "--obj=" + exe, "--functions=linkage", "--no-inlines"}
 	for _, a := range addrs {
 		args = append(args, "0x"+strconv.FormatUint(a, 16))
 	}

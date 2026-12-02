@@ -69,8 +69,10 @@ func lineSpan(f source.FileID, ln, col uint32) source.Span {
 // buildLineUnit is one pack: Suite (t.mk:30) calls Big (t.mk:40, a frame
 // over a page) at line 31, Big calls Mid (u.mk:20) at line 42, Mid steps
 // from line 25 back to 22 to call Leaf (t.mk:10), Leaf calls the extern
-// h_trace at line 12. Unused (t.mk:5000) is called by no one and has rows
-// past 65,535. want is every body's line table in pack order.
+// h_trace at line 12. Unused (t.mk:5000) is called by no one and steps
+// past line 65,535 and back. Leaf starts with a statement that emits no
+// code, Suite with one whose span has no file. want is every body's line
+// table in pack order.
 func buildLineUnit() (lineEnv, *Unit, []lineFn) {
 	e := newTestEnv()
 	env := lineEnv{testEnv: e, paths: map[source.FileID]string{lineFileT: "main/t.mk", lineFileU: "main/u.mk"}}
@@ -96,6 +98,9 @@ func buildLineUnit() (lineEnv, *Unit, []lineFn) {
 	leaf := e.body(leafID)
 	decl(leaf, T, 10, 1)
 	y := leaf.local(types.I64)
+	// A statement that emits no code: the next row replaces its row.
+	leaf.b.Blocks[leaf.cur].Stmts = append(leaf.b.Blocks[leaf.cur].Stmts,
+		mir.Statement{Kind: mir.StNop, Span: at(leaf, T, 99, 9)})
 	leaf.assign(place(y), bin(mir.Mul, mir.Copy(place(1)), mir.Imm(types.I64, 3)), at(leaf, T, 11, 5))
 	call(leaf, traceID, nil, place(leaf.local(types.Void)), at(leaf, T, 12, 5))
 	leaf.assign(place(0), bin(mir.Add, mir.Copy(place(y)), mir.Imm(types.I64, 1)), at(leaf, T, 13, 9))
@@ -129,6 +134,8 @@ func buildLineUnit() (lineEnv, *Unit, []lineFn) {
 	suite := e.body(suiteID)
 	decl(suite, T, 30, 1)
 	rs := suite.local(types.I64)
+	// A span with no file adds no row: its code stays on the line before.
+	suite.assign(place(rs), use(mir.Imm(types.I64, 0)), suite.b.AddSpan(source.Span{}))
 	call(suite, bigID, arg(1), place(rs), at(suite, T, 31, 5))
 	suite.assign(place(0), use(mir.Copy(place(rs))), at(suite, T, 32, 5))
 	suite.ret(at(suite, T, 32, 5))
@@ -137,7 +144,7 @@ func buildLineUnit() (lineEnv, *Unit, []lineFn) {
 	unused := e.body(unusedID)
 	decl(unused, T, 5000, 3)
 	unused.assign(place(0), use(mir.Imm(types.I64, 9)), at(unused, T, 70000, 9))
-	unused.ret(at(unused, T, 70001, 1))
+	unused.ret(at(unused, T, 5001, 1))
 
 	u := unitOf(e, []*mir.Body{leaf.b, mid.b, big.b, suite.b, unused.b}, traceID)
 	want := []lineFn{
@@ -145,7 +152,7 @@ func buildLineUnit() (lineEnv, *Unit, []lineFn) {
 		{"mk.main.Mid", "main/u.mk", []lineRow{{20, 1}, {25, 3}, {22, 7}, {26, 3}}},
 		{"mk.main.Big", "main/t.mk", []lineRow{{40, 1}, {41, 5}, {42, 5}, {43, 5}}},
 		{"mk.main.Suite", "main/t.mk", []lineRow{{30, 1}, {31, 5}, {32, 5}}},
-		{"mk.main.Unused", "main/t.mk", []lineRow{{5000, 3}, {70000, 9}, {70001, 1}}},
+		{"mk.main.Unused", "main/t.mk", []lineRow{{5000, 3}, {70000, 9}, {5001, 1}}},
 	}
 	return env, u, want
 }
