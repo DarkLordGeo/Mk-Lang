@@ -9,7 +9,8 @@
 // How: one batched probe of object-like macros: each candidate is one line
 // of the probe file, its type is read from the probe's AST, the lines
 // Clang rejects are dropped, and each value is read from the probe's LLVM
-// IR.
+// IR. The variables file-scope declarations initialize are probed the
+// same way, for the values of constant variables (constprobe.go).
 
 package cimport
 
@@ -35,11 +36,17 @@ type macro struct {
 	// unbalanced parentheses, so it is no expression, and its probe line
 	// would throw Clang's parser off the lines after it.
 	noProbe bool
+	// isVar: the entry probes a variable a file-scope declaration
+	// initializes, not a macro; the emitter reads it for the variable's
+	// constant and binds no macro.
+	isVar bool
 }
 
 // readDefines parses `clang -E -dD` output: the #define lines after
 // import i's marker belong to import i; #undef removes. It returns the
-// object-like macros worth probing and the import index of function-like ones.
+// object-like macros worth probing, then the variables file-scope
+// declarations initialize (isVar entries, initScan), and the import index
+// of function-like macros.
 func readDefines(text string) (objs []*macro, funcs map[string]int) {
 	funcs = map[string]int{}
 	byName := map[string]*macro{}
@@ -48,6 +55,7 @@ func readDefines(text string) (objs []*macro, funcs map[string]int) {
 	sc.Buffer(make([]byte, 1<<20), 64<<20)
 	var order []*macro
 	bodies := map[string]string{} // every macro's body, function-like too
+	var inits initScan
 	for sc.Scan() {
 		ln := sc.Text()
 		if strings.HasPrefix(ln, "typedef int "+markerPrefix) {
@@ -94,6 +102,8 @@ func readDefines(text string) (objs []*macro, funcs map[string]int) {
 			delete(byName, name)
 			delete(funcs, name)
 			delete(bodies, name)
+		case !strings.HasPrefix(ln, "#"):
+			inits.line(ln, imp)
 		}
 	}
 	memo := map[string]bool{}
@@ -101,6 +111,13 @@ func readDefines(text string) (objs []*macro, funcs map[string]int) {
 		if byName[m.name] == m {
 			m.noProbe = !exprShaped(m.name, bodies, memo)
 			objs = append(objs, m)
+		}
+	}
+	// A variable a macro of its name hides at the probe lines (defined
+	// after it) has no probe: the line would read the macro.
+	for i, name := range inits.names {
+		if _, isMacro := bodies[name]; !isMacro {
+			objs = append(objs, &macro{name: name, imp: inits.imps[i], isVar: true})
 		}
 	}
 	return objs, funcs
@@ -452,6 +469,9 @@ func utf8Valid(b []byte) bool { return strings.ToValidUTF8(string(b), "�") == 
 // emitMacros writes each probed macro with a value as a const.
 func (e *emitter) emitMacros() {
 	for _, m := range e.macros {
+		if m.isVar {
+			continue // a variable's probe: emitConstVar reads it
+		}
 		st := &e.stats[m.imp]
 		st.Decls++
 		if !m.ok {
