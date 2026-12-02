@@ -17,8 +17,7 @@
 // referent points into the place, at a part the loan does not name: its split
 // root's loan is read whole (behindKeep), and a reference parameter's inner
 // loan stays untagged, B(i, *), when the parameter's referent is not the type
-// the tagged path starts in. An E!T is compared as it is: its error may hold
-// a T of its own.
+// the tagged path starts in. An E!T is compared as it is.
 
 package borrow
 
