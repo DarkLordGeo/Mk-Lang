@@ -20,7 +20,11 @@
 // view per program: a std module, a dependency and the package see one
 // windows.Hwnd. The texts are cached by the archives' identities and the
 // sorted names wanted. A program that names no view gets nothing: no
-// module, no file, no read.
+// module, no file, no read. The link entries (links, posixLinks) are those
+// of what the builds the command links want, extracted apart when the
+// builds it does not link (sysViews.unlinked: test-only packages outside
+// mk test) want more: a view function only such a package calls binds no
+// name of the program.
 
 package driver
 
@@ -59,8 +63,11 @@ type sysViews struct {
 	missing map[string]string
 	// funcs maps each function a kept item binds to its view's name.
 	funcs map[string]string
-	// links maps each kept function with a link entry to its DLL and
-	// lazy-binding flag.
+	// unlinked are the builds whose code the command does not link
+	// (Session.unlinked): their files load views but keep no link entry.
+	unlinked map[*build]bool
+	// links maps each function with a link entry that the linked builds'
+	// uses keep to its DLL and lazy-binding flag.
 	links      map[string]sysview.Link
 	posixLinks map[string]sysview.Link // native POSIX entries, never Windows imports
 	// key is the extraction's cache key; hit: the texts came from the cache.
@@ -125,7 +132,11 @@ func (p *pipeline) loadSysViews() []*diag.Diagnostic {
 	}
 	stdB := p.builds[0]
 	want := map[string]map[string]bool{}
+	// linkWant is the part of want the linked builds name: only it keeps
+	// link entries.
+	linkWant := map[string]map[string]bool{}
 	for _, b := range p.builds {
+		linked := !sv.unlinked[b]
 		for _, m := range b.mods {
 			for _, f := range m.files {
 				if f.src == nil {
@@ -145,10 +156,10 @@ func (p *pipeline) loadSysViews() []*diag.Diagnostic {
 					if _, ok := sysview.Named(v); !ok || !m.std && !m.sysview && b.ownsCImport(v) {
 						continue
 					}
-					if want[v] == nil {
-						want[v] = map[string]bool{}
+					addSysViewWant(want, v, names)
+					if linked {
+						addSysViewWant(linkWant, v, names)
 					}
-					maps.Copy(want[v], names)
 				}
 			}
 		}
@@ -159,6 +170,9 @@ func (p *pipeline) loadSysViews() []*diag.Diagnostic {
 	if w.cfg.TestHooks.SysViewWhole {
 		for v := range want {
 			want[v] = nil
+		}
+		for v := range linkWant {
+			linkWant[v] = nil
 		}
 	}
 	target := w.cfg.Target.Name
@@ -224,6 +238,10 @@ func (p *pipeline) loadSysViews() []*diag.Diagnostic {
 	if d != nil {
 		return []*diag.Diagnostic{d}
 	}
+	linkMods, d := sv.linkedModules(w, set, names, linkWant, mods, w.cfg.TestHooks.SysViewWhole)
+	if d != nil {
+		return []*diag.Diagnostic{d}
+	}
 	var ds []*diag.Diagnostic
 	if w.cfg.AllTargets {
 		ds = p.sysViewAllTargets(names, mods) // sysviews_targets.go
@@ -249,6 +267,8 @@ func (p *pipeline) loadSysViews() []*diag.Diagnostic {
 		for _, fn := range em.Funcs {
 			sv.funcs[fn] = em.Name
 		}
+	}
+	for _, em := range linkMods {
 		for _, lk := range em.Links {
 			if em.Name == "posix" {
 				if set[em.Name].Meta().Target == target {
@@ -268,6 +288,50 @@ func (p *pipeline) loadSysViews() []*diag.Diagnostic {
 		}
 	}
 	return ds
+}
+
+// addSysViewWant adds names, wanted of view v, to want.
+func addSysViewWant(want map[string]map[string]bool, v string, names map[string]bool) {
+	if want[v] == nil {
+		want[v] = map[string]bool{}
+	}
+	maps.Copy(want[v], names)
+}
+
+// linkedModules is the extraction whose link entries the program keeps:
+// that of linkWant, the names the linked builds want, from the views of set
+// they name and those these require. It is mods, the extraction of names,
+// when linkWant names the same; nil when it names no view.
+func (sv *sysViews) linkedModules(w *world, set sysview.Set, names map[string][]string, linkWant map[string]map[string]bool, mods []extracted, whole bool) ([]extracted, *diag.Diagnostic) {
+	lset := sysview.Set{}
+	var add func(v string)
+	add = func(v string) {
+		a := set[v]
+		if a == nil || lset[v] != nil {
+			return
+		}
+		lset[v] = a
+		for _, r := range a.Meta().Requires {
+			add(r)
+		}
+	}
+	lnames := map[string][]string{}
+	for v, ns := range linkWant {
+		if set[v] != nil {
+			lnames[v] = slices.Sorted(maps.Keys(ns))
+			add(v)
+		}
+	}
+	if len(lset) == len(set) && maps.EqualFunc(lnames, names, slices.Equal) {
+		return mods, nil
+	}
+	if len(lnames) == 0 {
+		return nil, nil
+	}
+	key, hit := sv.key, sv.hit // the program's extraction's
+	out, d := sv.extract(w, lset, lnames, whole)
+	sv.key, sv.hit = key, hit
+	return out, d
 }
 
 // extractedLink is one kept function's link entry as the cache stores it.
