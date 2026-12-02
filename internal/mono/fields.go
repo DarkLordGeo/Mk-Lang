@@ -9,12 +9,14 @@
 // Exit): the header is goto body, every continue and the body's end go to
 // one latch whose terminator is goto Exit, and break goes to Exit.
 // unrollLoop copies that range once per field and chains each copy's latch
-// to the next copy's header.
+// to the next copy's header. Nested generic fields loops unroll outermost
+// first: each copy holds its own copy of the inner loop, unrolled next.
 
 package mono
 
 import (
 	"encoding/binary"
+	"slices"
 
 	"mk/internal/mir"
 	"mk/internal/types"
@@ -61,22 +63,38 @@ func (bl *builder) loopFields(t types.TypeID) []loopField {
 	return out
 }
 
-// unrollFields unrolls every generic fields loop of the substituted body.
-// Nested generic fields loops are not unrolled (an ICE).
+// unrollFields unrolls every generic fields loop of the substituted body,
+// outermost first: a copy of an outer loop's range holds its own copy of
+// each loop nested in it, appended to Body.Loops, which a later round
+// unrolls in turn. An inner loop is unrolled after its outer one because
+// the outer copies are contiguous only before the inner ones are appended.
 func (bl *builder) unrollFields() {
-	b := bl.b
-	for l := range b.Loops {
-		lp := b.Loops[l]
+	for {
+		l, ok := bl.outerFieldsLoop()
+		if !ok {
+			return
+		}
+		bl.unrollLoop(l)
+	}
+}
+
+// outerFieldsLoop is a generic fields loop that no other generic fields
+// loop holds, or false when none is left.
+func (bl *builder) outerFieldsLoop() (mir.LoopID, bool) {
+	loops := bl.b.Loops
+outer:
+	for l, lp := range loops {
 		if lp.FieldsOf == types.NoType {
 			continue
 		}
-		for j, o := range b.Loops {
-			if j != l && o.FieldsOf != types.NoType && o.Header >= lp.Header && o.Header < lp.Exit {
-				ice("nested generic fields loops are not unrolled yet")
+		for j, o := range loops {
+			if j != l && o.FieldsOf != types.NoType && lp.Header >= o.Header && lp.Header < o.Exit {
+				continue outer
 			}
 		}
-		bl.unrollLoop(mir.LoopID(l))
+		return mir.LoopID(l), true
 	}
+	return 0, false
 }
 
 // unrollLoop copies loop l's range once per field. Copies 1..n-1 are
@@ -110,8 +128,9 @@ func (bl *builder) unrollLoop(l mir.LoopID) {
 	if n > 0 {
 		bl.copyRange(l, latch, h, heads[1], fs[0], true, false)
 	} else {
-		// The range is dead: give its hidden types a closed stand-in so
-		// no local keeps a parameter; prune drops the blocks.
+		// The range is dead: give its hidden types, and those of the
+		// generic fields loops nested in it, a closed stand-in so no local
+		// keeps a parameter; prune drops the blocks.
 		bl.copyRange(l, latch, h, e, loopField{typ: types.Void}, true, true)
 		for x := range b.Blocks {
 			if mir.BlockID(x) >= h && mir.BlockID(x) < e {
@@ -140,6 +159,9 @@ type rangeCopy struct {
 	s       substituter
 	locals  map[mir.LocalID]mir.LocalID
 	loops   map[mir.LoopID]mir.LoopID
+	// dead are the generic fields loops nested in a dead range: their
+	// field steps and names are closed like l's.
+	dead map[mir.LoopID]bool
 	// In place, each shared range is rewritten once: projections,
 	// operands and call arguments are separate slices.
 	doneProj, doneOps, doneArgs map[mir.Range]bool
@@ -156,16 +178,37 @@ func (bl *builder) copyRange(l mir.LoopID, latch, dst, next mir.BlockID, f loopF
 		args[i] = types.TypeArg(bl.tab.Param(uint32(i)))
 	}
 	args[lp.FieldsParam] = types.TypeArg(f.typ)
+	// The generic fields loops nested in the range: in a dead range they
+	// are dead too, their hidden generics closed like l's.
+	var nested []mir.LoopID
+	for j, o := range b.Loops {
+		if mir.LoopID(j) != l && o.FieldsOf != types.NoType && o.Header >= lp.Header && o.Header < lp.Exit {
+			nested = append(nested, mir.LoopID(j))
+			if dead {
+				args[o.FieldsParam] = types.TypeArg(types.Void)
+			}
+		}
+	}
 	rc := &rangeCopy{bl: bl, b: b, l: l, h: lp.Header, e: lp.Exit, latch: latch, dst: dst, next: next, f: f,
 		inPlace: inPlace, s: substituter{tab: bl.tab, args: args, fold: bl.sizeOf, memo: map[types.TypeID]types.TypeID{}},
-		locals: map[mir.LocalID]mir.LocalID{}, loops: map[mir.LoopID]mir.LoopID{},
+		locals: map[mir.LocalID]mir.LocalID{}, loops: map[mir.LoopID]mir.LoopID{}, dead: map[mir.LoopID]bool{},
 		doneProj: map[mir.Range]bool{}, doneOps: map[mir.Range]bool{}, doneArgs: map[mir.Range]bool{}}
-	// Other loops inside the range get a LoopInfo per copy.
+	for _, j := range nested {
+		if dead {
+			rc.dead[j] = true
+			b.Loops[j].FieldsOf, b.Loops[j].FieldsParam = types.NoType, 0
+		} else if inPlace {
+			b.Loops[j].FieldsOf = rc.s.typ(b.Loops[j].FieldsOf)
+		}
+	}
+	// Other loops inside the range get a LoopInfo per copy; a nested
+	// generic fields loop's copy is unrolled in a later round.
 	if !inPlace {
 		for j := range b.Loops {
 			o := b.Loops[j]
 			if mir.LoopID(j) != l && o.Header >= rc.h && o.Header < rc.e {
 				o.Header, o.Exit = rc.block(o.Header), rc.block(o.Exit)
+				o.FieldsOf = rc.s.typ(o.FieldsOf)
 				b.Loops = append(b.Loops, o)
 				rc.loops[mir.LoopID(j)] = mir.LoopID(len(b.Loops) - 1)
 			}
@@ -196,8 +239,11 @@ func (bl *builder) copyRange(l mir.LoopID, latch, dst, next mir.BlockID, f loopF
 		} else {
 			b.Blocks = append(b.Blocks, blk)
 		}
+		// A call already queued for the error-set Format rewrite (by the
+		// instance walk or an outer loop's round) stays CallInterface; in
+		// place it is the same block, so it is not queued again.
 		t := &b.Blocks[rc.block(x)].Term
-		if !dead && isCall(t) && t.Callee.Kind == mir.CallInterface && closed(bl.tab, t.Callee.SelfType) {
+		if !dead && isCall(t) && t.Callee.Kind == mir.CallInterface && closed(bl.tab, t.Callee.SelfType) && !slices.Contains(bl.errSets, rc.block(x)) {
 			noTail(t, "a method through a bound")
 			bl.curBlock = rc.block(x)
 			bl.ifaceCall(t)
@@ -222,7 +268,9 @@ func (rc *rangeCopy) loop(id mir.LoopID) mir.LoopID {
 
 // local maps a local whose type mentions the hidden generic to its copy's
 // own local (retyped in place for copy 0); a loop holder of a loop inside
-// the range gets its own local per copy too.
+// the range gets its own local per copy too, and so does a local whose type
+// still mentions the hidden generic of a fields loop nested in the range
+// (each copy's nested loop is unrolled over its own locals).
 func (rc *rangeCopy) local(x mir.LocalID) mir.LocalID {
 	if x == mir.NoLocal {
 		return x
@@ -234,7 +282,7 @@ func (rc *rangeCopy) local(x mir.LocalID) mir.LocalID {
 	lo := b.Locals[x]
 	nt := rc.s.typ(lo.Type)
 	_, inner := rc.loops[lo.Loop]
-	if nt == lo.Type && !(lo.Kind == mir.LocalLoopHolder && inner) {
+	if nt == lo.Type && !(lo.Kind == mir.LocalLoopHolder && inner) && (rc.inPlace || closed(rc.bl.tab, nt)) {
 		rc.locals[x] = x
 		return x
 	}
@@ -257,6 +305,11 @@ func (rc *rangeCopy) step(st mir.Projection) mir.Projection {
 	switch {
 	case st.Kind == mir.ProjField && st.FieldLoop && st.A == uint32(rc.l):
 		st.FieldLoop, st.A = false, rc.f.index
+	case st.Kind == mir.ProjField && st.FieldLoop && rc.dead[mir.LoopID(st.A)]:
+		st.FieldLoop, st.A = false, 0
+	case st.Kind == mir.ProjField && st.FieldLoop:
+		// A nested fields loop's step names that loop's copy.
+		st.A = uint32(rc.loop(mir.LoopID(st.A)))
 	case st.Kind == mir.ProjIndex:
 		st.A = uint32(rc.local(mir.LocalID(st.A)))
 	}
@@ -353,8 +406,14 @@ func (rc *rangeCopy) stmt(st *mir.Statement) {
 		case mir.RvFnRef:
 			rv.Fn.Args = rc.genericArgs(rv.Fn.Args)
 		case mir.RvFieldName:
-			if rv.Field.Loop && rv.Field.Index == uint32(rc.l) {
+			switch {
+			case !rv.Field.Loop:
+			case rv.Field.Index == uint32(rc.l):
 				*rv = mir.Rvalue{Kind: mir.RvUse, A: mir.Const(types.Str, rc.bl.strConst(rc.f.name))}
+			case rc.dead[mir.LoopID(rv.Field.Index)]:
+				*rv = mir.Rvalue{Kind: mir.RvUse, A: mir.Const(types.Str, rc.bl.strConst(""))}
+			default:
+				rv.Field.Index = uint32(rc.loop(mir.LoopID(rv.Field.Index)))
 			}
 		}
 	case mir.StConsume:

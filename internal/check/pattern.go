@@ -8,8 +8,9 @@
 // How: each pattern is typed against the scrutinee's type: variants, error
 // tests, some/none, ok/err, literals, named consts, ranges, names and
 // alternatives, each under a binding mode (bindAs); the errors are E0203,
-// E0207, E0301, E0303, E0308, E0309 and E0408. exhaust.go then checks the
-// arms cover every value.
+// E0207, E0301, E0303, E0308, E0309 and E0408, and E1101 for a field of a C
+// import's struct holding a function pointer that a pattern reads
+// (cFnPatField). exhaust.go then checks the arms cover every value.
 
 package check
 
@@ -460,6 +461,7 @@ func (u *unit) patFields(p ast.Pattern, fields []*ast.PatField, fs []types.Field
 			continue
 		}
 		*u.b.use(f.ID()) = Use{Kind: UseField, Index: uint32(k)}
+		u.cFnPatField(f, t, fs[k].Type) // E1101
 		if f.Pat == nil {
 			u.recordPatBind(f.Name, u.bindAs(fs[k].Type, mode), mode)
 			continue

@@ -119,7 +119,7 @@ export Main(sys: &System): WriteError!void {
         f := q.Fn()
         q.SetFn(none)
         a := u.q_get(qp, 8)
-        q.SetFn(f)
+        q.SetFn(raw.FnFromAddr[?fn(i32): i32](f))
         try Print(mut out, "F {a} {b} {c}\n", (a: a, b: u.q_get(qp, 8), c: u.q_get(qp, 9)))
     }
 }
@@ -171,8 +171,8 @@ func TestCImport_UnalignedAccessorsLinux(t *testing.T) {
 		"c_imports": `[pkg.CImport(name: "u", headers: ["u.h"], defines: [], macros: [], vendor: false)]`})
 	delete(files, "app/main.mk")
 	delete(files, "u.c")
-	files["src/a.mk"] = "import c.u\n\nexport F(p: mut u.P, b: mut u.B, q: mut u.Q) {\n    p.SetValue(p.Value() + 1)\n    p.SetWide(p.Wide())\n" +
-		"    b.SetTop(b.Top())\n    q.SetF(q.F())\n    q.SetD(q.D())\n    q.SetPtr(q.Ptr())\n    q.SetFn(q.Fn())\n    q.SetIn(q.In())\n    q.SetArr(q.Arr())\n}\n"
+	files["src/a.mk"] = "import c.u\nimport std.raw\n\nexport F(p: mut u.P, b: mut u.B, q: mut u.Q) {\n    p.SetValue(p.Value() + 1)\n    p.SetWide(p.Wide())\n" +
+		"    b.SetTop(b.Top())\n    q.SetF(q.F())\n    q.SetD(q.D())\n    q.SetPtr(q.Ptr())\n    unsafe \"Fn is the address SetFn stored\" {\n        q.SetFn(raw.FnFromAddr[?fn(i32): i32](q.Fn()))\n    }\n    q.SetIn(q.In())\n    q.SetArr(q.Arr())\n}\n"
 	dir := writeTree(t, files)
 	cfg := Config{Root: dir, Target: types.X86_64Linux, Tools: tools}
 	cfg.TestHooks.CImportWhole = true

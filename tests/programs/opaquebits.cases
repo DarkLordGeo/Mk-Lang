@@ -1,0 +1,5 @@
+# A run test of an opaque C union's getters: a _Bool member over a byte that
+# holds 2 reads true, an array of _Bool reads as bytes, and a function pointer
+# reads as an address that raw.FnFromAddr turns back into the C function.
+case ok
+stdout opaquebits.out

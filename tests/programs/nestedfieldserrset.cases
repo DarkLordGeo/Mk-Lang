@@ -1,0 +1,5 @@
+# Format on error sets of two members from generic fields loops: the set as the outer, middle or
+# inner loop's field, or as a parameter formatted inside one, two or three loops, with one or
+# several fields per depth and with loops that visit no field. Both profiles, both targets.
+case ok
+stdout nestedfieldserrset.out
