@@ -110,14 +110,14 @@ const MarkerY: int = 7727
 
 // Settle waits until every message and request queued so far is handled,
 // so a size change that follows a step has reached the App.
-Settle(sys: &System into ap, win: &window.Window, s: &window.Surface, ap: mut app.App, px: mut []u8, line: int): Fail!void {
+Settle(sys: &System into ap, win: mut window.Window, s: &window.Surface, ap: mut app.App, px: mut []u8, line: int): Fail!void {
     try Posted(plat.PostMarker(s, MarkerX, MarkerY), line)
     try Drain(sys, win, ap, px, Want.Moved(x: MarkerX, y: MarkerY), line)
 }
 
 // Drain feeds every queued event to the App until want arrives, or, for
 // Nothing, until the queue is empty.
-Drain(sys: &System into ap, win: &window.Window, ap: mut app.App, px: mut []u8, want: Want, line: int): Fail!void {
+Drain(sys: &System into ap, win: mut window.Window, ap: mut app.App, px: mut []u8, want: Want, line: int): Fail!void {
     start := time.Now(sys.io)
     for {
         if ev := win.Poll() {
@@ -308,7 +308,7 @@ OpenSession(sys: &System, width: int, height: int, o: WinOpts): ?Session {
     wo.width = width
     wo.height = height
     wo.visible = o.visible
-    win := window.Open(sys.heap, sys.io, wo) else {
+    win := window.Open(sys.io, wo) else {
         _ = sys.PrintErr("sketch: cannot open a window\n") else {}
         return none
     }
@@ -373,7 +373,7 @@ RunWindowed(sys: &System, ses: mut Session, sc: &script.Script): Fail!int {
     ap.client_h = ch
     px := try sys.arena.Slice[u8](sc.width * sc.height * 4)
     var resizes := 0
-    try Drain(sys, &ses.win, mut ap, px, Want.Nothing, 0)
+    try Drain(sys, mut ses.win, mut ap, px, Want.Nothing, 0)
     _ = ap.Sync(px)
     _ = try Show(sys, ses, mut ap, px[..], true, mut resizes, 0)
     var last := (x: 0, y: 0)
@@ -386,10 +386,10 @@ RunWindowed(sys: &System, ses: mut Session, sc: &script.Script): Fail!int {
             changed = ap.Sync(px)
         } else {
             want := try Act(&ses.win, &ses.surf, &ap, st, mut last, KeyName(&st.kind))
-            try Drain(sys, &ses.win, mut ap, px, want, st.line)
+            try Drain(sys, mut ses.win, mut ap, px, want, st.line)
             changed = true
             match st.kind {
-                .Resize(width: _, height: _) | .Fullscreen(on: _) { try Settle(sys, &ses.win, &ses.surf, mut ap, px, st.line) }
+                .Resize(width: _, height: _) | .Fullscreen(on: _) { try Settle(sys, mut ses.win, &ses.surf, mut ap, px, st.line) }
                 _ {}
             }
             match st.kind {
@@ -397,7 +397,7 @@ RunWindowed(sys: &System, ses: mut Session, sc: &script.Script): Fail!int {
                     // Each character is a message of its own.
                     for c in s.Scalars() {
                         try Posted(plat.PostChar(&ses.surf, c), st.line)
-                        try Drain(sys, &ses.win, mut ap, px, Want.Text(ch: c), st.line)
+                        try Drain(sys, mut ses.win, mut ap, px, Want.Text(ch: c), st.line)
                     }
                 }
                 _ {}
@@ -476,7 +476,7 @@ Interact(sys: &System into ap, ses: mut Session, ap: mut app.App, file: str): Fa
         ev := ses.win.Next(sys.io) else { break }
         try Feed(sys, ap, px, ev.kind)
         // Draw once the queue is empty, so a burst of motion is one frame.
-        try Drain(sys, &ses.win, ap, px, Want.Nothing, 0)
+        try Drain(sys, mut ses.win, ap, px, Want.Nothing, 0)
         shown := try Show(sys, ses, ap, px[..], true, mut resizes, 0)
         if shown == screen.Shown.Hidden {
             ses.win.Wait(sys.io) else { break }
