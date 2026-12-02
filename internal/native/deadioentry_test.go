@@ -8,8 +8,10 @@
 // What: TestNativeDeadIoEntryObject (COFF and ELF: the table relocates its
 // live entry to the function and its dead entries to a trap stub the
 // object defines; no undefined reference to a dead function),
-// TestNativeDeadIoEntryFallback (a function value with no instance that
-// is not a dead IoTable entry falls back), TestNativeDeadIoEntryWindows
+// TestNativeDeadIoEntryFallback (an IoTable entry naming an inline
+// intrinsic, or a function value with no instance that is not a dead
+// IoTable entry, falls back), TestNativeFnConstWithoutInstanceFallback (a
+// fn const naming an inline intrinsic falls back), TestNativeDeadIoEntryWindows
 // (linked with lld-link and run: the live entry answers, a dead entry
 // traps) and TestNativeDeadIoEntryELFLink (two packs' stubs link with
 // ld.lld).
