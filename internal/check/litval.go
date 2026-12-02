@@ -91,8 +91,10 @@ func litChar(raw string) (rune, bool) {
 		r, next, ok := litEscape(body, 0)
 		return r, ok && next == len(body)
 	}
+	// RuneError with width 1 is a malformed byte; with width 3 it is the
+	// literal U+FFFD, a scalar like any other (syntax.CharValue's test).
 	r, n := utf8.DecodeRuneInString(body)
-	return r, n == len(body) && r != utf8.RuneError
+	return r, n == len(body) && !(r == utf8.RuneError && n == 1)
 }
 
 func unescapeLit(body string) ([]byte, bool) {
