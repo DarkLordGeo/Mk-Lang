@@ -164,20 +164,26 @@ QaQueueTwo(ep: &Endpoint, io: Io) {
     Assert(n.half_open == 2 && n.queued == 2)
 }
 
-// QaNewInitialRun queues one connection, fails the k-th request of a second
-// Initial and returns the failures met.
-QaNewInitialRun(h: &Heap, c: &QaFail, io: Io, scfg: &Config, k: int): net.Error!int {
+// QaNewInitialRun queues one connection when pre (so half_open cannot hide
+// a wrong decrement at zero; without it the queue's first growth is among
+// the requests), fails the k-th request of the next Initial and returns
+// the failures met.
+QaNewInitialRun(h: &Heap, c: &QaFail, io: Io, scfg: &Config, k: int, pre: bool): net.Error!int {
     var ep := try Endpoint.Listen(h, io, scfg, "127.0.0.1:0", "h3")
-    QaDispatchInitial(&ep, io, 0x11, 43001)
+    var before := 0
+    if pre {
+        QaDispatchInitial(&ep, io, 0x11, 43001)
+        before = 1
+    }
     n0 := QaCounts(&ep, io)
-    Assert(n0.half_open == 1 && n0.queued == 1)
+    Assert(n0.half_open == before && n0.queued == before)
     QaArm(c, k)
     QaDispatchInitial(&ep, io, 0x22, 43002)
     fails := QaFails(c)
     QaArm(c, -1)
     n := QaCounts(&ep, io)
     Assert(n.half_open == n.queued)
-    Assert(n.queued == 2 || (fails > 0 && n.queued == 1))
+    Assert(n.queued == before + 1 || (fails > 0 && n.queued == before))
     ep.EpAbandon()
     return fails
 }
@@ -237,10 +243,11 @@ QaExpiryRun(h: &Heap, c: &QaFail, io: Io, scfg: &Config, k: int, mode: int): net
     return fails
 }
 
-// QaStep is one run: QaNewInitialRun for mode 4, else QaExpiryRun.
+// QaStep is one run: QaNewInitialRun for mode 4 (one connection queued
+// first) and 5 (none), else QaExpiryRun.
 QaStep(h: &Heap, c: &QaFail, io: Io, scfg: &Config, k: int, mode: int): int {
-    if mode == 4 {
-        return QaNewInitialRun(h, c, io, scfg, k).Must()
+    if mode >= 4 {
+        return QaNewInitialRun(h, c, io, scfg, k, mode == 4).Must()
     }
     return QaExpiryRun(h, c, io, scfg, k, mode).Must()
 }
@@ -275,7 +282,7 @@ QaSweep(sys: &System, seed: u64, mode: int, oom: bool) {
             }
             k += 1
         }
-        if mode == 4 {
+        if mode >= 4 {
             Assert(k > 0)
         }
     }
@@ -284,6 +291,10 @@ QaSweep(sys: &System, seed: u64, mode: int, oom: bool) {
 
 test "endpoint never deadlocks and keeps half_open exact when any allocation for a new Initial fails" (sys: &System) {
     QaSweep(sys, 81, 4, true)
+}
+
+test "the first Initial of an endpoint never deadlocks it or leaks when any allocation fails" (sys: &System) {
+    QaSweep(sys, 80, 5, true)
 }
 
 test "an expired unaccepted connection lowers half_open once, swept by a packet, an Initial or Accept" (sys: &System) {
