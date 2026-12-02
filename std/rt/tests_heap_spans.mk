@@ -4,7 +4,8 @@
 // and a run of free pages must be found without the walk.
 //
 // What: the RT-HeapSpans- blocks: TrimReleases over the process heap;
-// QueueOf, Model, ScanCount and PrivateTrim over private caches (MtCache)
+// QueueOf, Model, ScanCount, DrainRetry and PrivateTrim over private
+// caches (MtCache)
 // whose span queues, segment list and idle list are checked whole.
 //
 // How: the span queues are checked against the first, linear search (the
@@ -308,6 +309,36 @@ test "RT-HeapSpans-ScanCount the linear search visits every fragmented segment, 
         Assert(raw.IsNull(miss2))
         HsReleaseAll(raw.OfMut(mut hs))
     }
+}
+
+test "RT-HeapSpans-DrainRetry with no free run queued, FindRun drains remote frees and takes the page they emptied, not a new segment" {
+    // Nine blocks of 8 KiB: page 1 full (eight), page 2 started. The map
+    // is then made full, as if every other page were taken; the eight
+    // blocks of page 1 are freed remotely, so only the delayed drain can
+    // empty it.
+    var hs := MtCache()
+    var bs: [9]*u8 = [raw.Null[u8](); 9]
+    for j in 0..9 {
+        bs[j] = SmallAlloc(raw.OfMut(mut hs), 31)
+        Assert(Real(bs[j]))
+    }
+    seg := hs.segs
+    (s: s0, i: page) := HsSpanOf(bs[0])
+    Assert(raw.Same(s0, seg) && page == 1)
+    HsFragment(raw.OfMut(mut hs), seg, 0)
+    unsafe "the private cache's segment" {
+        m := raw.Of(&(*seg).pages[1])
+        for j in 0..8 {
+            FreeRemote(raw.OfMut(mut hs), m, bs[j])
+        }
+        Assert(hs.delayed.Load() == raw.Addr(m))
+        (s, i) := FindRun(raw.OfMut(mut hs), 1)
+        Assert(raw.Same(s, seg) && i == 1)
+        Assert(hs.delayed.Load() == 0)
+        Assert((*m).class == 0)
+    }
+    Assert(HsCheck(raw.OfMut(mut hs)) == 1)
+    HsReleaseAll(raw.OfMut(mut hs))
 }
 
 // HsSpanOf is the segment and first page of a large block p.
