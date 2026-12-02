@@ -937,7 +937,10 @@ struct AdmitOut {
 
 // Handles a long-header Initial whose DCID was unknown, under the st lock:
 // routes it if the DCID is now known, answers INVALID_TOKEN or Retry, or
-// admits a new connection into accept_q and counts it in half_open. A
+// admits a new connection into accept_q and counts it in half_open. A Retry
+// token is redeemed once the Initial passes the half-open, accept-queue and
+// CID checks, before the connection is allocated; a token already redeemed
+// is answered with INVALID_TOKEN and opens nothing. A
 // connection it created but could not queue comes back as orphan, never
 // counted in half_open, for the caller to abandon with st unlocked:
 // MuxAbandon locks st.
@@ -1009,6 +1012,19 @@ AdmitInitialLocked(
     }
     if local_scid.n != LocalCidLen || s.demux.Lookup(&local_scid).IsSome() {
         return (out: out, orphan: none)
+    }
+    // A Retry token opens one connection (RFC 9000 8.1.4). It is spent here,
+    // after the half-open, accept-queue and CID checks, so an Initial they
+    // drop leaves it unspent for the client's retransmission. An allocation
+    // failure below leaves it spent: that retransmission gets INVALID_TOKEN.
+    if addr_val {
+        match s.retry_key.Redeem(hdr.token, &from, InstantNanos(now), RetryTokenMaxAgeNs) {
+            .Valid {}
+            _ {
+                out.reply_len = BuildInvalidTokenClose(&hdr.dcid, &hdr.scid, reply_buf, now)
+                return (out: out, orphan: none)
+            }
+        }
     }
     slot := AllocConnSlotLocked(s, a) else { return (out: out, orphan: none) }
     // The queue box is allocated before the connection: a connection that
