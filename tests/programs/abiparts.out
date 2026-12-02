@@ -1,0 +1,20 @@
+v3 3.5 4.5 5.5
+pf 4.25 4.75
+pi 6 7
+af 6.5 ai 14
+w3 11 12
+p3 9 18 27
+pt3 2.5 3.5 4.5
+bad -100
+sum pf 1926.75
+sum pi 3276
+local v3 3.5 4.5 5.5
+local pf 4.25 4.75
+local af 6.5
+late 3.5 4.5 5.5
+keep v3 3.5 4.5 5.5
+keep pf 4.25 4.75
+keep ai 14
+keep w3 11 12
+echo pf 4.25 4.75
+echo pi 6 7
