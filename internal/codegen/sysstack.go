@@ -57,10 +57,14 @@ func (g *packGen) callSig(fi int, args []value) *lsig {
 	return g.lowerSig(params, len(ls.params), true, ls.result)
 }
 
-// adapterKey identifies one system-stack adapter of a pack.
+// adapterKey identifies one system-stack adapter of a pack: the callee,
+// its call signature, and whether the argument block ends in a result slot
+// (a direct call's does; an s.go of a non-fallible extern discards the
+// result, and its block has no room for one).
 type adapterKey struct {
-	fi  int
-	sig string
+	fi        int
+	sig       string
+	hasResult bool
 }
 
 // systemStackCall emits the call of extern Funcs[fi] on the system stack and
@@ -136,9 +140,10 @@ func (fg *fnGen) sysStackCall(fi int, ls *lsig, args []value, dest *addr, ssItem
 
 // adapter is the pack's adapter of a call of extern Funcs[fi] under ls
 // (internal, void(ptr)): it loads each argument from the block, calls the
-// extern, and stores a result into the block's last slot.
+// extern, and, when hasResult, stores the result into the block's last
+// slot; calls with and without a result slot get distinct adapters.
 func (g *packGen) adapter(caller *fnGen, fi int, ls *lsig, slots []types.TypeID, offs []uint64, align uint32, hasResult bool) *llvm.Function {
-	key := adapterKey{fi: fi, sig: sigKey(ls.params, ls.s.Fixed, ls.variadic, ls.result)}
+	key := adapterKey{fi: fi, sig: sigKey(ls.params, ls.s.Fixed, ls.variadic, ls.result), hasResult: hasResult}
 	if f, ok := g.adapters[key]; ok {
 		return f
 	}

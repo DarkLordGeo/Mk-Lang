@@ -5,8 +5,8 @@
 //
 // What: Streams (New, Free, Open, Accept, OnStream, OnReset, OnStop,
 // OnMaxData, OnMaxStreamData, OnMaxStreams, OnStreamDataBlocked,
-// OnStreamsBlocked, Next, OnAcked, OnLost, Read, Write, Reset, Stop, Credit,
-// Release, SetPeerLimits, HasPending).
+// OnStreamsBlocked, Next, OnAcked, OnLost, TakeRangeOom, Read, Write, Reset,
+// Stop, Credit, Release, SetPeerLimits, HasPending).
 //
 // How: stores active streams in a HeapMap[i64, StreamEntry] alongside an
 // active-ID list for bounded Next walks, and tracks emitted control frames in
@@ -127,6 +127,9 @@ linear view struct Streams {
     streams_blocked_uni_pending: bool
     ctrl: CtrlTable
     rr_cursor: int
+    // An acked or lost STREAM range could not be recorded for want of memory;
+    // TakeRangeOom reports and clears it.
+    range_oom: bool
 }
 
 // Creates a Streams table for client or server with initial limits.
@@ -156,6 +159,7 @@ Streams.New(a: &Alloc, client: bool, limits: &StreamLimits): OutOfMemory!Streams
         streams_blocked_uni_pending: false,
         ctrl: CtrlTable.New(a),
         rr_cursor: 0,
+        range_oom: false,
     )
 }
 
@@ -185,6 +189,7 @@ Streams.Free(self, a: &Alloc) {
         streams_blocked_uni_pending: _,
         ctrl,
         rr_cursor: _,
+        range_oom: _,
     ) := self
     map.Free(a)
     active_ids.Free(a)
@@ -886,13 +891,25 @@ Streams.Next(mut self, a: &Alloc, out: mut []u8, max: int, frames: mut []SentFra
     return (n: off, frames: fn_cnt)
 }
 
-// Processes acknowledgment of a SentFrame previously emitted by Next.
+// Reports whether an acked or lost STREAM range could not be recorded for want
+// of memory since the last call, and clears the report. The connection fails
+// with INTERNAL_ERROR on it. O(1).
+Streams.TakeRangeOom(mut self): bool {
+    hit := self.range_oom
+    self.range_oom = false
+    return hit
+}
+
+// Processes acknowledgment of a SentFrame previously emitted by Next. A range
+// that cannot be recorded for want of memory sets the TakeRangeOom report.
 Streams.OnAcked(mut self, a: &Alloc, f: &SentFrame) {
     match f.kind {
         .Stream(id, offset, len, fin) {
             match self.map.GetMut(&id) {
                 some(entry) {
-                    entry.send.OnStreamAcked(a, offset, len, fin)
+                    entry.send.OnStreamAcked(a, offset, len, fin) else {
+                        self.range_oom = true
+                    }
                     self.MaybeReap(a, id)
                 }
                 none {}
@@ -921,12 +938,18 @@ Streams.OnAcked(mut self, a: &Alloc, f: &SentFrame) {
     }
 }
 
-// Processes loss of a SentFrame previously emitted by Next (RFC 9000 13.3).
+// Processes loss of a SentFrame previously emitted by Next (RFC 9000 13.3). A
+// range that cannot be recorded for want of memory sets the TakeRangeOom
+// report.
 Streams.OnLost(mut self, a: &Alloc, f: &SentFrame) {
     match f.kind {
         .Stream(id, offset, len, fin) {
             match self.map.GetMut(&id) {
-                some(entry) { entry.send.OnStreamLost(a, offset, len, fin) }
+                some(entry) {
+                    entry.send.OnStreamLost(a, offset, len, fin) else {
+                        self.range_oom = true
+                    }
+                }
                 none {}
             }
         }

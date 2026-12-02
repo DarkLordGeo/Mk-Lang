@@ -136,11 +136,5 @@ func internalRet3(v *view, t types.TypeID, sl Slot) (Slot, bool) {
 	if v.target.Arch == types.ArchArm64 {
 		return direct(sl.Size, sl.Align, intPart(8), intPart(8), intPart(8)), true
 	}
-	w0 := intWidth(fl, 0, 8)
-	w1 := intWidth(fl, 8, 8)
-	w2 := intWidth(fl, 16, sl.Size-16)
-	if max(w0, max(w1, w2)) < 8 {
-		w1 = 8
-	}
-	return direct(sl.Size, sl.Align, intPart(w0), intPart(w1), intPart(w2)), true
+	return direct(sl.Size, sl.Align, intPart(intWidth(fl, 0, 8)), intPart(intWidth(fl, 8, 8)), intPart(intWidth(fl, 16, sl.Size-16))), true
 }

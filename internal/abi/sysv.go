@@ -101,7 +101,7 @@ func sysvClassify(v *view, t types.TypeID) sysvClass {
 	if cls[0] == ebNone {
 		cls[0] = ebInt
 	}
-	c := sysvClass{slot: Slot{Kind: Direct, Size: size, Align: align}}
+	c := sysvClass{slot: Slot{Kind: Direct, Size: size, Align: align, Stride: 8}}
 	for i := 0; i < n; i++ {
 		start := uint64(i) * 8
 		rem := min(size-start, 8)
