@@ -3,9 +3,11 @@
 // solve's runs again needs bodies built to.
 // What: the shapes arenaReadThenStore (a read out of an arena's memory),
 // arenaWalkThenStore (a writable walk through an arena), spawnThenStore (a
-// task's clause recorded, and grown, after a store it applies to) and
-// spawnWalkThenStore (a clause whose cached walk passes an arena), with
-// their libraries, and solveShapes, the table of them.
+// task's clause recorded, and grown, after a store it applies to, declared
+// or inferred: spawnThenStoreBy) and spawnWalkThenStore (a clause whose
+// cached walk passes an arena), with their libraries, and solveShapes, the
+// table of them, which also lists the `x into p` shapes of
+// solvedeps_into_test.go.
 // How: each puts, behind a branch, the block that reads first in reverse
 // postorder and the block that grows what it read second, on another path:
 // allocStored and the flows are body-wide, so only a second run of the
@@ -21,7 +23,8 @@ import (
 // again: an arena read before a store into it (allocMaking), a writable walk
 // through an arena before a store into it (allocContent), a task's clause
 // recorded after a store it applies to (the flow index), and that clause's
-// q grown after it was applied (the clause).
+// q grown after it was applied (the clause): a `*q into p` or an `x into p`
+// clause, declared or from an inferred callee's boundary Writes.
 var solveShapes = []struct {
 	name  string
 	build func(k *kit) *mb
@@ -35,6 +38,12 @@ var solveShapes = []struct {
 	{"flow index, write", func(k *kit) *mb { return spawnThenStore(k, 1, true, false) }},
 	{"flow grows", func(k *kit) *mb { return spawnThenStore(k, 1, false, true) }},
 	{"flow grows, write x2", func(k *kit) *mb { return spawnThenStore(k, 2, true, true) }},
+	{"inferred flow grows", func(k *kit) *mb { return spawnThenStoreBy(k, 1, false, true, true) }},
+	{"inferred flow grows, write x2", func(k *kit) *mb { return spawnThenStoreBy(k, 2, true, true, true) }},
+	{"into flow grows", func(k *kit) *mb { return spawnIntoThenStore(k, 1, false, false) }},
+	{"into flow grows, write x2", func(k *kit) *mb { return spawnIntoThenStore(k, 2, true, false) }},
+	{"inferred into flow grows", func(k *kit) *mb { return spawnIntoThenStore(k, 1, false, true) }},
+	{"inferred into flow grows, write x2", func(k *kit) *mb { return spawnIntoThenStore(k, 2, true, true) }},
 	{"flow walk", func(k *kit) *mb { return spawnWalkThenStore(k, 1) }},
 	{"flow walk x3", func(k *kit) *mb { return spawnWalkThenStore(k, 3) }},
 }
@@ -114,16 +123,25 @@ func arenaReadThenStore(k *kit, n, pad int, write bool) *mb {
 	return m
 }
 
-// flowLib declares Put(c: &Cell[&i32], x: &i32 into c) and Feed(q:
-// &Cell[&i32], p: mut &i32) with `*q into p`, the task that reads the cell.
-func flowLib(k *kit) types.TypeID {
+// flowLib declares Put(c: &Cell[&i32], x: &i32 into c) and the task that
+// reads the cell, Feed(q: &Cell[&i32], p: mut &i32), and returns the task's
+// name: Feed declares `*q into p`; when inferred, FeedInferred declares no
+// clause and stores B(q, *) into p by its boundary summary's Writes, as a
+// private function whose flows are inferred does.
+func flowLib(k *kit, inferred bool) (types.TypeID, string) {
 	ri := refI32(k)
 	cell := k.tab.Named(k.known.Cell, []types.GenericArg{types.TypeArg(ri)})
 	rc := k.tab.Ref(cell)
 	k.fn("Put", []types.Param{k.param("c", rc), {Name: k.in.Intern("x"), Type: ri, Into: 1}}, types.Void, types.EmptyErrors)
-	feed := k.fn("Feed", []types.Param{k.param("q", rc), k.param("p", k.tab.Mut(ri))}, types.Void, types.EmptyErrors)
+	ps := []types.Param{k.param("q", rc), k.param("p", k.tab.Mut(ri))}
+	if inferred {
+		feed := k.fn("FeedInferred", ps, types.Void, types.EmptyErrors)
+		feed.Boundary = boundaryWrite(2, 2, 1, false)
+		return cell, "FeedInferred"
+	}
+	feed := k.fn("Feed", ps, types.Void, types.EmptyErrors)
 	feed.Flows.Stores = []types.Store{{From: 1, Into: 2}}
-	return cell
+	return cell, "Feed"
 }
 
 // spawnThenStore is n rounds of: a task reading a cell spawned before a
@@ -135,10 +153,16 @@ func flowLib(k *kit) types.TypeID {
 // that points rq at a second cell after its spawn, so the second clause's q
 // grows on the loop's second run, after the first target applied it.
 func spawnThenStore(k *kit, n int, write, grow bool) *mb {
+	return spawnThenStoreBy(k, n, write, grow, false)
+}
+
+// spawnThenStoreBy is spawnThenStore whose task's clause, when inferred,
+// comes from its boundary summary (flowLib).
+func spawnThenStoreBy(k *kit, n int, write, grow, inferred bool) *mb {
 	k.lib()
 	k.taskLib()
 	ri := refI32(k)
-	cell := flowLib(k)
+	cell, feed := flowLib(k, inferred)
 	rc := k.tab.Ref(cell)
 	m := k.body(k.sig("SpawnThenStore", []types.Param{k.param("c", types.Bool)}, types.Void, types.EmptyErrors))
 	for range n {
@@ -169,7 +193,7 @@ func spawnThenStore(k *kit, n int, write, grow bool) *mb {
 		m.set(rq, ref(m.local(cl)))
 		p1 := m.temp(k.tab.Mut(ri))
 		m.set(p1, mutRef(m.local(dst1)))
-		m.spawn(s, "Feed", argCopy(m.local(rq)), argMove(m.local(p1)))
+		m.spawn(s, feed, argCopy(m.local(rq)), argMove(m.local(p1)))
 		m.end(p1)
 		put, spawn2, join := m.block(), m.block(), m.block()
 		// The DFS visits spawn2 first, so put comes first in reverse
@@ -193,7 +217,7 @@ func spawnThenStore(k *kit, n int, write, grow bool) *mb {
 		}
 		p2 := m.temp(k.tab.Mut(ri))
 		m.set(p2, mutRef(m.local(dst2)))
-		m.spawn(s, "Feed", argCopy(m.local(rq)), argMove(m.local(p2)))
+		m.spawn(s, feed, argCopy(m.local(rq)), argMove(m.local(p2)))
 		m.end(p2)
 		if grow {
 			m.set(rq, ref(m.local(cl2)))

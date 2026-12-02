@@ -127,4 +127,11 @@ var solvePins = map[string]string{
 	"flow walk":            "ebf86124560a6ffa",
 	"flow walk x3":         "54c3eed1ecb80769",
 	"generated":            "148da4e7cada152c",
+
+	"inferred flow grows":                "79cb84520b44dbca",
+	"inferred flow grows, write x2":      "c6b38916c8b1f6e0",
+	"into flow grows":                    "7f4d29ac825d738c",
+	"into flow grows, write x2":          "c88476d6e91e2221",
+	"inferred into flow grows":           "4ad3004d5308062c",
+	"inferred into flow grows, write x2": "7007fbfbfdc454ae",
 }

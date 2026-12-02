@@ -135,7 +135,8 @@ func TestSolveStaleShapes(t *testing.T) {
 }
 
 // TestSolveStaleCounts: on large shapes, 300 arenas each read then stored
-// into with 20 plain blocks after it, 100 walked ones and 40 spawn rounds,
+// into with 20 plain blocks after it, 100 walked ones and 40 spawn rounds
+// per clause kind (`*q into p`, `x into p`, declared and inferred),
 // the stale mode runs at most the given fraction of the all mode's block
 // runs; the counts are logged.
 func TestSolveStaleCounts(t *testing.T) {
@@ -148,6 +149,9 @@ func TestSolveStaleCounts(t *testing.T) {
 		{"arenas read", func(k *kit) *mb { return arenaReadThenStore(k, 300, 20, true) }, 0.6},
 		{"arenas walked", func(k *kit) *mb { return arenaWalkThenStore(k, 100) }, 0.7},
 		{"spawn rounds", func(k *kit) *mb { return spawnThenStore(k, 40, true, true) }, 0.85},
+		{"inferred spawn rounds", func(k *kit) *mb { return spawnThenStoreBy(k, 40, true, true, true) }, 0.85},
+		{"spawn into rounds", func(k *kit) *mb { return spawnIntoThenStore(k, 40, true, false) }, 0.85},
+		{"inferred spawn into rounds", func(k *kit) *mb { return spawnIntoThenStore(k, 40, true, true) }, 0.85},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			k := newKit(t)
