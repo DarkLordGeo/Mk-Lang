@@ -28,7 +28,6 @@ import (
 	"runtime"
 	"slices"
 	"strings"
-	"sync"
 
 	"mk/internal/ast"
 	checker "mk/internal/check"
@@ -57,7 +56,6 @@ type ItemInfo struct {
 // lspMemo is what the answers computed over one world (one Check).
 type lspMemo struct {
 	useIdx *useIndex
-	mu     sync.Mutex // guards the memo's query data
 	w      *world
 	qx     *queryIndex
 	nodes  map[*ast.File][]ast.Node
@@ -65,30 +63,17 @@ type lspMemo struct {
 	early  map[types.ItemID]*checker.Body
 	uses   map[types.ItemID][]source.Position
 
-	// onUseIndexBuild, when set in a test, observes the start of a build.
-	onUseIndexBuild func()
 	// onUseSpanVisit observes recursive span lookup, when set in a test.
 	onUseSpanVisit func()
 }
 
-// memo is the memo of the last Check, nil before any. The world's
-// source-site lock guards publication, and the memo has its own lock
-// for the query data.
+// memo is the memo of the last Check, nil before any.
 func (s *Session) memo() *lspMemo {
-	w := s.w
-	if w == nil || s.p == nil {
+	if s.w == nil || s.p == nil {
 		return nil
 	}
-	w.siteMu.RLock()
-	mm := s.lsp
-	w.siteMu.RUnlock()
-	if mm != nil && mm.w == w {
-		return mm
-	}
-	w.siteMu.Lock()
-	defer w.siteMu.Unlock()
-	if s.lsp == nil || s.lsp.w != w {
-		s.lsp = &lspMemo{w: w, nodes: map[*ast.File][]ast.Node{}, bodies: map[types.ItemID]*checker.Body{},
+	if s.lsp == nil || s.lsp.w != s.w {
+		s.lsp = &lspMemo{w: s.w, nodes: map[*ast.File][]ast.Node{}, bodies: map[types.ItemID]*checker.Body{},
 			uses: map[types.ItemID][]source.Position{}}
 	}
 	return s.lsp
@@ -101,8 +86,6 @@ func (s *Session) index() *queryIndex {
 	if mm == nil || s.w.sem5 == nil || s.stdB == nil {
 		return nil
 	}
-	mm.mu.Lock()
-	defer mm.mu.Unlock()
 	if mm.qx == nil {
 		mm.qx = newQueryIndexOf(s, true) // with dependency items
 	}
@@ -314,8 +297,7 @@ func (s *Session) LookupExact(name string) (ItemInfo, bool) {
 // module-qualified name) is read from resolve's side tables; a method, which
 // check resolves (x.Sum(), Point.New()), from the Uses of every checked
 // body. The first query for a member indexes those sites once per Check.
-// Nil when the name is unknown or before a Check. Concurrent queries may
-// use the same completed Check.
+// Nil when the name is unknown or before a Check.
 func (s *Session) UsesOf(name string) []source.Position {
 	qx := s.index()
 	if qx == nil {
@@ -326,8 +308,6 @@ func (s *Session) UsesOf(name string) []source.Position {
 		return nil
 	}
 	mm := s.memo()
-	mm.mu.Lock()
-	defer mm.mu.Unlock()
 	if out, ok := mm.uses[e.id]; ok {
 		return out
 	}
@@ -336,23 +316,27 @@ func (s *Session) UsesOf(name string) []source.Position {
 		mm.useIdx = s.buildUseIndex(mm)
 	}
 	var sites []source.Pos
+	var deferred []ast.Node
 	var builtin []source.Span
 	if idx := mm.useIdx; idx != nil {
 		sites = idx.items[e.id]
+		deferred = idx.deferred[e.id]
+		delete(idx.deferred, e.id)
 		if it.OwnerPrim != types.NoType {
 			builtin = idx.builtins[primKey{it.OwnerPrim, it.Name}]
 		}
 	} else {
 		for _, m := range s.useModules() {
-			s.walkResolvedUses(mm, m, e.id, func(_ *types.Item, sp source.Span) {
-				if sp.File != source.NoFile && sp != it.Span {
+			s.walkResolvedUses(mm, m, e.id, func(_ *types.Item, n ast.Node, segs int) {
+				if sp, ok := useSpanWithVisit(n, it.Name, segs, mm.onUseSpanVisit); ok && sp.File != source.NoFile && sp != it.Span {
 					sites = append(sites, sp.StartPos())
 				}
 			})
 		}
 	}
-	out := make([]source.Position, 0, len(sites)+len(builtin))
-	seen := make(map[source.Pos]bool, len(sites)+len(builtin))
+	count := len(sites) + len(deferred) + len(builtin)
+	out := make([]source.Position, 0, count)
+	seen := make(map[source.Pos]bool, count)
 	add := func(p source.Pos) {
 		if !seen[p] {
 			seen[p] = true
@@ -361,6 +345,11 @@ func (s *Session) UsesOf(name string) []source.Position {
 	}
 	for _, p := range sites {
 		add(p)
+	}
+	for _, n := range deferred {
+		if sp := lastIdent(n, it.Name, mm.onUseSpanVisit); sp.File != source.NoFile && sp != it.Span {
+			add(sp.StartPos())
+		}
 	}
 	for _, sp := range builtin {
 		if sp != it.Span {
@@ -372,10 +361,12 @@ func (s *Session) UsesOf(name string) []source.Position {
 	return out
 }
 
-// useIndex holds compact source sites until the next Check. A builtin
-// member use names its receiver type and member, not a declaration item.
+// useIndex holds compact source sites until the next Check. Sites that
+// need a subtree walk keep the node until their item is requested. A
+// builtin member use names its receiver type and member, not an item.
 type useIndex struct {
 	items    map[types.ItemID][]source.Pos
+	deferred map[types.ItemID][]ast.Node
 	builtins map[primKey][]source.Span
 }
 
@@ -391,12 +382,13 @@ func (s *Session) useModules() []*modNode {
 	return mods
 }
 
-// buildUseIndex walks the selected modules while the memo is locked.
+// buildUseIndex visits the use tables of the selected modules once.
 func (s *Session) buildUseIndex(mm *lspMemo) *useIndex {
-	if h := mm.onUseIndexBuild; h != nil {
-		h()
+	idx := &useIndex{
+		items:    map[types.ItemID][]source.Pos{},
+		deferred: map[types.ItemID][]ast.Node{},
+		builtins: map[primKey][]source.Span{},
 	}
-	idx := &useIndex{items: map[types.ItemID][]source.Pos{}, builtins: map[primKey][]source.Span{}}
 	for _, m := range s.useModules() {
 		if m.info == nil {
 			continue
@@ -406,35 +398,37 @@ func (s *Session) buildUseIndex(mm *lspMemo) *useIndex {
 			continue
 		}
 		for _, id := range s.unitsOf(m) {
-			s.indexBodyUses(mm, idx, s.bodyLocked(mm, m, id))
+			s.indexBodyUses(mm, idx, s.body(m, id))
 		}
 	}
 	return idx
 }
 
-func (idx *useIndex) addItem(it *types.Item, sp source.Span) {
-	if sp.File != source.NoFile && sp != it.Span {
+func (idx *useIndex) addItem(it *types.Item, n ast.Node, segs int) {
+	sp, deferred, ok := useSpanSite(n, segs)
+	if deferred != nil {
+		idx.deferred[it.ID] = append(idx.deferred[it.ID], deferred)
+		return
+	}
+	if ok && sp.File != source.NoFile && sp != it.Span {
 		idx.items[it.ID] = append(idx.items[it.ID], sp.StartPos())
 	}
 }
 
 // walkResolvedUses visits the resolver's sites for only, or for every item
-// when only is NoItem. The caller holds the memo lock.
-func (s *Session) walkResolvedUses(mm *lspMemo, m *modNode, only types.ItemID, add func(*types.Item, source.Span)) {
+// when only is NoItem.
+func (s *Session) walkResolvedUses(mm *lspMemo, m *modNode, only types.ItemID, add func(*types.Item, ast.Node, int)) {
 	if m.info == nil {
 		return
 	}
 	for _, fi := range m.info.Files {
-		nodes := mm.nodesOfLocked(fi.File)
+		nodes := mm.nodesOf(fi.File)
 		for nid, r := range fi.Refs {
 			id := types.ItemID(r.A)
 			if r.Kind != resolve.RefItem || id == types.NoItem || only != types.NoItem && only != id || nid >= len(nodes) || nodes[nid] == nil {
 				continue
 			}
-			it := s.w.items.Get(id)
-			if sp, ok := useSpanWithVisit(nodes[nid], it.Name, int(r.Segs), mm.onUseSpanVisit); ok {
-				add(it, sp)
-			}
+			add(s.w.items.Get(id), nodes[nid], int(r.Segs))
 		}
 	}
 }
@@ -443,7 +437,7 @@ func (s *Session) indexBodyUses(mm *lspMemo, idx *useIndex, b *checker.Body) {
 	if b == nil || b.File == nil {
 		return
 	}
-	nodes := mm.nodesOfLocked(b.File)
+	nodes := mm.nodesOf(b.File)
 	for i, u := range b.Uses {
 		nid := int(b.Base) + i
 		if nid >= len(nodes) || nodes[nid] == nil {
@@ -459,12 +453,10 @@ func (s *Session) indexBodyUses(mm *lspMemo, idx *useIndex, b *checker.Body) {
 			if !ownedItem(it) {
 				continue
 			}
-			if sp, ok := useSpanWithVisit(n, it.Name, 0, mm.onUseSpanVisit); ok {
-				idx.addItem(it, sp)
-			}
+			idx.addItem(it, n, 0)
 		case checker.UseBuiltin:
 			if k, ok := s.builtinUseKey(b, n); ok {
-				if sp, ok := useSpanWithVisit(n, k.name, 0, mm.onUseSpanVisit); ok && sp.File != source.NoFile {
+				if sp, _, ok := useSpanSite(n, 0); ok && sp.File != source.NoFile {
 					idx.builtins[k] = append(idx.builtins[k], sp)
 				}
 			}
@@ -505,63 +497,77 @@ func useSpan(n ast.Node, sym source.Symbol, segs int) (source.Span, bool) {
 }
 
 func useSpanWithVisit(n ast.Node, sym source.Symbol, segs int, visit func()) (source.Span, bool) {
+	sp, deferred, ok := useSpanSite(n, segs)
+	if deferred != nil {
+		return lastIdent(deferred, sym, visit), true
+	}
+	return sp, ok
+}
+
+// useSpanSite returns a direct span or the subtree to search for the name.
+func useSpanSite(n ast.Node, segs int) (sp source.Span, deferred ast.Node, ok bool) {
 	switch n := n.(type) {
 	case *ast.Ident:
-		return n.Span(), true
+		return n.Span(), nil, true
 	case *ast.Path:
 		if segs >= 1 && segs <= len(n.Names) {
-			return n.Names[segs-1].Span(), true
+			return n.Names[segs-1].Span(), nil, true
 		}
-		return lastIdent(n, sym, visit)
+		return source.Span{}, n, true
 	case *ast.PathType:
-		return useSpanWithVisit(n.Path, sym, segs, visit)
+		return useSpanSite(n.Path, segs)
 	case *ast.PathPattern:
-		return useSpanWithVisit(n.Path, sym, segs, visit)
+		return useSpanSite(n.Path, segs)
 	case *ast.NamePattern:
-		return n.Name.Span(), true
+		return n.Name.Span(), nil, true
 	case *ast.FieldExpr:
-		return n.Name.Span(), true
+		return n.Name.Span(), nil, true
 	case *ast.CallExpr:
 		if n.Fun != nil {
-			return useSpanWithVisit(n.Fun, sym, 0, visit)
+			return useSpanSite(n.Fun, 0)
 		}
 	}
-	if _, ok := n.(ast.Expr); ok {
-		return lastIdent(n, sym, visit)
+	switch n.(type) {
+	case ast.Expr, ast.Pattern:
+		return source.Span{}, n, true
 	}
-	if _, ok := n.(ast.Pattern); ok {
-		return lastIdent(n, sym, visit)
-	}
-	return source.Span{}, false
+	return source.Span{}, nil, false
 }
 
 // lastIdent is the span of the last identifier under n spelling sym, or
 // n's own span when there is none.
-func lastIdent(n ast.Node, sym source.Symbol, visit func()) (source.Span, bool) {
+func lastIdent(n ast.Node, sym source.Symbol, visit func()) source.Span {
 	sp := n.Span()
-	ast.Inspect(n, func(c ast.Node) bool {
+	var walk func(ast.Node)
+	walk = func(c ast.Node) {
 		if c == nil {
-			return false
+			return
 		}
 		if visit != nil {
 			visit()
 		}
-		if id, ok := c.(*ast.Ident); ok && id.Name == sym {
-			sp = id.Span()
+		switch c := c.(type) {
+		case *ast.Ident:
+			if c.Name == sym {
+				sp = c.Span()
+			}
+			return
+		case *ast.FieldExpr:
+			if c.Name != nil && c.Name.Name == sym {
+				// A matching selector comes after its receiver. Skipping
+				// the receiver avoids rewalking a chained call's prefix.
+				walk(c.Name)
+				return
+			}
 		}
-		return true
-	})
-	return sp, true
+		ast.EachChild(c, walk)
+	}
+	walk(n)
+	return sp
 }
 
 // nodesOf is f's nodes by NodeID.
 func (mm *lspMemo) nodesOf(f *ast.File) []ast.Node {
-	mm.mu.Lock()
-	defer mm.mu.Unlock()
-	return mm.nodesOfLocked(f)
-}
-
-func (mm *lspMemo) nodesOfLocked(f *ast.File) []ast.Node {
 	if f == nil {
 		return nil
 	}
@@ -598,12 +604,6 @@ func (s *Session) unitsOf(m *modNode) []types.ItemID {
 // its check never waits. Nil when the check faults.
 func (s *Session) body(m *modNode, id types.ItemID) *checker.Body {
 	mm := s.memo()
-	mm.mu.Lock()
-	defer mm.mu.Unlock()
-	return s.bodyLocked(mm, m, id)
-}
-
-func (s *Session) bodyLocked(mm *lspMemo, m *modNode, id types.ItemID) *checker.Body {
 	if b, ok := mm.bodies[id]; ok {
 		return b
 	}
@@ -623,7 +623,7 @@ func (s *Session) bodyLocked(mm *lspMemo, m *modNode, id types.ItemID) *checker.
 	}
 	it := s.w.items.Get(id)
 	if it.Kind == types.KindLiteral && it.Owner != types.NoItem {
-		s.bodyLocked(mm, m, it.Owner)
+		s.body(m, it.Owner)
 	}
 	var b *checker.Body
 	if ie := source.Guard("lsp check "+it.Key.String(), it.Span, func() { b = s.w.sem5.chk.Check(m.cmod, id) }); ie != nil {
