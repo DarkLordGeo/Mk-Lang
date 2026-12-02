@@ -511,24 +511,17 @@ func (fg *fnGen) prologue() {
 	fg.aliasScopes() // aliasscope.go
 }
 
-// partStride is the distance between a Direct slot's parts in memory: an
-// eightbyte on x86_64 (System V puts part k at 8k), the element size of an
-// aarch64 array (an HFA's floats are contiguous).
+// partStride is the distance between a Direct slot's parts in memory, as
+// abi places them: an eightbyte on x86_64 (System V puts part k at 8k, a part
+// of 4 bytes included), the member size of an aarch64 HFA (its floats are
+// contiguous).
 func partStride(sl abi.Slot) uint64 {
-	var w uint64
-	for _, p := range sl.Parts {
-		w = max(w, uint64(p.Bytes))
-	}
-	return w
+	return sl.Stride
 }
 
 // partBytes is the bytes a Direct slot's parts cover in memory.
 func partBytes(sl abi.Slot) uint64 {
-	n := len(sl.Parts)
-	if n == 0 {
-		return 0
-	}
-	return partStride(sl)*uint64(n-1) + uint64(sl.Parts[n-1].Bytes)
+	return sl.PartsEnd()
 }
 
 // paramValues are the LLVM parameters of Mk parameter pi.
@@ -547,7 +540,7 @@ func (fg *fnGen) paramValues(pi int) []llvm.Value {
 
 // storeParts stores the parts of a Direct value (parameters, call results)
 // into memory at a: a scalar as its memory type, an aarch64 array whole,
-// else part k at the sum of the earlier parts' sizes.
+// else part k at partStride*k.
 func (fg *fnGen) storeParts(a addr, t types.TypeID, sl abi.Slot, array bool, vals []llvm.Value) {
 	r := fg.g.reprOf(t)
 	if r.kind == rScalar && len(vals) == 1 && !array {

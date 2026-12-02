@@ -1,0 +1,4 @@
+# Matches on negative variants of enums with i8, i16 and i32 tags, and checked casts of floats at
+# or above 2^63 into a u64-tagged enum. Both profiles, both targets: the same two lines everywhere.
+case ok
+stdout nativetagcast.out

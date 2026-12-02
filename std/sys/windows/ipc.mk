@@ -2,8 +2,8 @@
 // a known peer PID over a kernel-authenticated named pipe or explicit target PID.
 //
 // What: WinCurrentPid, WinDuplicateHandle, WinCloseRemoteHandle, WinPipeListen,
-// WinPipeNewInstance, WinPipeConnectBegin, WinPipeConnectEnd, WinPipeDialOnce,
-// WinPipePeerPid and WinCloseHandle.
+// WinPipeNewInstance, WinPipeCreate, WinPipeConnectBegin, WinPipeConnectEnd,
+// WinPipeDialOnce, WinPipePeerPid and WinCloseHandle.
 //
 // How: kernel32 CreateNamedPipeW, ConnectNamedPipe, CreateFileW, OpenProcess,
 // DuplicateHandle, GetNamedPipeClientProcessId and GetNamedPipeServerProcessId,
@@ -44,6 +44,9 @@ export WinCurrentPid(): OsResult {
 }
 
 /// WinDuplicateHandle duplicates handle into target_pid with DUPLICATE_SAME_ACCESS.
+/// It opens target_pid anew, so a PID reused since the caller learned it
+/// names another process: a connected peer's handles move through
+/// WinPinProcess's handle instead (WinPushHandle, WinPullHandle).
 export WinDuplicateHandle(handle: uint, target_pid: u32): OsResult {
     if handle == 0 || handle == InvalidHandle {
         return Fail(6)
@@ -79,15 +82,21 @@ export WinCloseRemoteHandle(target_pid: u32, remote_handle: uint) {
     }
 }
 
-PipeCreateRaw(name: str, first: bool): OsResult {
+// PipeCreateRaw creates one instance of pipe name; sd is a security
+// descriptor's address (WinPipeSecurity) or 0 for the default one.
+PipeCreateRaw(name: str, first: bool, sd: uint): OsResult {
     var w: [260]u16 = [0; 260]
     if !PipeWide(name, mut w) {
         return FailWith(core.SysErr.InvalidAddress)
     }
     flags := IpcPipeAccessDuplex | FlagOverlapped | (if first { IpcFlagFirstPipeInstance } else { 0 })
-    unsafe "w is a valid NUL-terminated UTF-16 pipe name on the stack" {
+    // SECURITY_ATTRIBUTES: nLength (24) in the first word, the descriptor in
+    // the second, bInheritHandle 0 in the third.
+    var sa: [3]u64 = [24, u64(sd), 0]
+    unsafe "w is a valid NUL-terminated UTF-16 pipe name on the stack; sa lives in this frame" {
+        sap := if sd == 0 { raw.Null[u8]() } else { raw.PtrCast[u64, u8](raw.DataMut(mut sa[..])) }
         h := CreateNamedPipeW(raw.Data(w[..]), flags, IpcPipeModeRejectRemote, IpcPipeMaxInstances,
-            IpcPipeBufBytes, IpcPipeBufBytes, 0, raw.Null[u8]())
+            IpcPipeBufBytes, IpcPipeBufBytes, 0, sap)
         if h == InvalidHandle {
             e := GetLastError()
             if first && e == IpcErrAccessDenied {
@@ -101,12 +110,20 @@ PipeCreateRaw(name: str, first: bool): OsResult {
 
 /// WinPipeListen creates the initial named-pipe instance with FILE_FLAG_FIRST_PIPE_INSTANCE.
 export WinPipeListen(name: str): OsResult {
-    return PipeCreateRaw(name, true)
+    return PipeCreateRaw(name, true, 0)
 }
 
 /// WinPipeNewInstance creates a subsequent listening named-pipe instance.
 export WinPipeNewInstance(name: str): OsResult {
-    return PipeCreateRaw(name, false)
+    return PipeCreateRaw(name, false, 0)
+}
+
+/// WinPipeCreate creates a listening instance of pipe name guarded by the
+/// security descriptor sd (WinPipeSecurity; 0 for the default DACL), the
+/// first instance (FILE_FLAG_FIRST_PIPE_INSTANCE: AddrInUse when the name
+/// is taken) when first. O(1) system calls; allocates nothing.
+export WinPipeCreate(name: str, first: bool, sd: uint): OsResult {
+    return PipeCreateRaw(name, first, sd)
 }
 
 /// WinPipeConnectBegin starts an overlapped ConnectNamedPipe on pipe_h.

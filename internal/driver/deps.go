@@ -259,10 +259,15 @@ func (m *Manifest) inTreeDeps() []string {
 // has c_sources or its graph a static link for the target: then
 // the C may call it with no Mk caller, so std.libc's and those of every std
 // module the package's modules import, directly or not, join them, as
-// runtimeRoots do.
+// runtimeRoots do. A dependency the command does not link
+// (depPkg.linkedIn: a test-only package outside mk test, a dependency's
+// own test dependency always) adds no module, nor does its C build.
 func (s *Session) linkedMods() []*modNode {
 	var out []*modNode
 	for _, b := range s.depBs {
+		if s.unlinked[b] {
+			continue
+		}
 		out = append(out, b.mods...)
 	}
 	out = append(out, s.pkgB.mods...)

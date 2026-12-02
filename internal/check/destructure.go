@@ -6,7 +6,8 @@
 // poisonPat: E0309 with a proven rename, E0305 for a missing field or an
 // element count that is not the array's length, E0306 for a refutable
 // sub-pattern or an error's pattern, E0408 for a non-plain field skipped by
-// `..`, E0204 for another module's struct with private fields.
+// `..`, E0204 for another module's struct with private fields, E1101 for a
+// C import's function pointer field a struct pattern binds (cFnPatField).
 //
 // How: the pattern is matched against the value's type field by field; a
 // struct pattern takes the struct's fields with the type's arguments
@@ -94,6 +95,9 @@ func (u *unit) recordPat(p *ast.RecordPat, t types.TypeID) {
 			continue
 		}
 		seen[k] = true
+		if p.Path != nil {
+			u.cFnPatField(f, t, fs[k].t) // E1101
+		}
 		u.patBind(f, fs[k].t)
 	}
 	var unmatched []string

@@ -413,11 +413,21 @@ ProcessDatagram(e: mut Engine, io: Io, dgram: mut []u8, from: net.Addr, now: tim
         return
     }
     if e.is_server {
-        e.amp_rx_bytes += i64(dgram.Len())
+        // Before its address is validated the server may send the peer three
+        // times what it received from that address (RFC 9000 8.1): only a
+        // datagram from the address it sends to counts, whether or not its
+        // packets open, and only such a datagram lifts an amplification block.
+        dst := e.path.Destination()
+        credited := !e.addr_validated && AddrEqual(&from, &dst)
+        if credited {
+            e.amp_rx_bytes += i64(dgram.Len())
+        }
         if e.rec.server_amp_blocked {
-            ApplyRecoveryEvent(e, now, true) else {
-                e.FailTransport(ErrInternal, 0, now)
-                return
+            if credited {
+                ApplyRecoveryEvent(e, now, true) else {
+                    e.FailTransport(ErrInternal, 0, now)
+                    return
+                }
             }
         } else {
             var empty: [0]SentFrame = []

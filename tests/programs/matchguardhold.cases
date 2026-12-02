@@ -1,0 +1,6 @@
+# Guarded arms that bind through a reference (a mut local, a mut parameter, match &v) hold their bindings'
+# loans until the guard ends: guards that read the bindings, and guards that ignore them, still run and pick
+# the same arms (an enum payload, some(n), ok and err of an E!T, alternatives, a struct field shorthand, a whole
+# binding). Each run value is printed beside the evaluator's. Both profiles, both targets.
+case ok
+stdout matchguardhold.out

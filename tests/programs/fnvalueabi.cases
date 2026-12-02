@@ -1,0 +1,7 @@
+# A run test of functions used as values in packs the LLVM backend emits
+# (glue: inline asm) and called directly from packs --backend=native may
+# emit natively (lib, app), and of an LLVM-emitted function used as a value
+# there: every pack must give each function the same ABI. Both profiles,
+# both targets: the same line everywhere.
+case ok
+stdout fnvalueabi.out

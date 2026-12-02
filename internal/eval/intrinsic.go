@@ -266,16 +266,28 @@ var intrinsics = map[string]intrinsicFunc{
 	"std.raw.StrData": sliceData,
 	"std.raw.Addr":    func(*Machine, *frame, *mir.Terminator, types.FnRef) { refuse(types.RefusePointerBytes, "") },
 	"std.raw.FromAddr": func(m *Machine, f *frame, t *mir.Terminator, _ types.FnRef) {
-		if m.argU(f, t, 0) == 0 {
+		addr := m.argU(f, t, 0)
+		if addr == 0 {
 			m.store(m.dest(f, t), 0)
 			return
 		}
-		// A pointer no evaluation made: it names a dead allocation, so any
-		// dereference is refused (raw-access).
+		// A pointer no evaluation made: the address's high 32 bits pick a
+		// dead allocation, one per 4 GiB window, and its low 32 bits are the
+		// offset, so equal addresses give equal words and raw.Offset inside
+		// the window agrees with the address arithmetic. Any dereference is
+		// refused (raw-access), and so is an Offset out of the window.
 		dst := m.dest(f, t)
-		a := m.mem.addDead(allocOwn)
+		hi := uint32(addr >> 32)
+		a, ok := m.foreign[hi]
+		if !ok {
+			if m.foreign == nil {
+				m.foreign = make(map[uint32]uint32)
+			}
+			a = m.mem.addDead(allocOwn)
+			m.foreign[hi] = a
+		}
 		m.setVal(0)
-		m.store(dst, ptrWord(a, 0))
+		m.store(dst, ptrWord(a, uint32(addr)))
 	},
 	"std.raw.Forget": func(*Machine, *frame, *mir.Terminator, types.FnRef) {},
 	"std.raw.Fence":  func(*Machine, *frame, *mir.Terminator, types.FnRef) {},

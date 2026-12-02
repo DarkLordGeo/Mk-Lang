@@ -8,7 +8,8 @@
 //
 // How: a depth-first walk over the type's layout on an explicit stack, with
 // pointees interned before the value holding them. It zeroes padding, makes
-// every NaN canonical, checks bools and gives an empty slice a [0]T pointee.
+// every NaN canonical, checks bools and gives an empty slice a [0]T pointee;
+// a std.dyn.SharedRef's pointee is the type its key names (constshared.go).
 // A pointer to offset 0 of a const's copy stays that const; other memory the
 // evaluation allocated is copied fresh. A var global is refused: a result may
 // not hold one. Consts are materialized lazily as read-only allocations.
@@ -271,15 +272,22 @@ func (m *Machine) serInto(fr *serFrame, at uint64, a, off uint32, ti *tinfo) {
 		return
 	}
 	lay := ti.layout
-	if ty.Kind == types.KNamed && m.items().Get(ty.Item).Key.String() == maskKey {
-		// A std.simd.Mask's lanes are all zeros or all ones of T's width,
-		// declared [N]T only for the size: its bytes are copied as they
-		// are, so an f32 mask lane of all ones is not taken for a NaN (NaNs
-		// are made canonical in float values, and a mask lane is none).
-		if ti.size > 0 {
-			copy(v.Bytes[at:at+ti.size], m.readBytes(ptrWord(a, off), ti.size, 0))
+	if ty.Kind == types.KNamed {
+		switch m.items().Get(ty.Item).Key.String() {
+		case maskKey:
+			// A std.simd.Mask's lanes are all zeros or all ones of T's width,
+			// declared [N]T only for the size: its bytes are copied as they
+			// are, so an f32 mask lane of all ones is not taken for a NaN (NaNs
+			// are made canonical in float values, and a mask lane is none).
+			if ti.size > 0 {
+				copy(v.Bytes[at:at+ti.size], m.readBytes(ptrWord(a, off), ti.size, 0))
+			}
+			return
+		case sharedRefKey:
+			// Its &u8 points at the whole T its key names (constshared.go).
+			m.serShared(fr, at, a, off, ti)
+			return
 		}
-		return
 	}
 	switch ty.Kind {
 	case types.KSlice, types.KMutSlice, types.KStr:

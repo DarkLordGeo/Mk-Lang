@@ -150,7 +150,7 @@ func soundImplemented(id int) bool { return id >= 1 && id <= nShapes }
 // 2,000 of its programs, 6,000 for m7 and fields.
 func TestSoundGen_ShapesReachable(t *testing.T) {
 	t.Parallel()
-	for _, p := range []Profile{ProfileFull, ProfileCore, ProfileOracle, ProfileLang, ProfileVec, ProfileViews, ProfileFields} {
+	for _, p := range []Profile{ProfileFull, ProfileCore, ProfileOracle, ProfileLang, ProfileVec, ProfileViews, ProfileFields, ProfileGen} {
 		var seen [nShapes + 1]int
 		n := 2000
 		if p == ProfileViews || p == ProfileFields {
@@ -185,7 +185,7 @@ func soundClassifyTest(r diag.Report) string {
 // outside phase flow and none the generator forbids.
 func TestSoundGen_NoDefects(t *testing.T) {
 	t.Parallel()
-	for _, p := range []Profile{ProfileCore, ProfileFull, ProfileOracle, ProfileLang, ProfileVec, ProfileViews, ProfileFields} {
+	for _, p := range []Profile{ProfileCore, ProfileFull, ProfileOracle, ProfileLang, ProfileVec, ProfileViews, ProfileFields, ProfileGen} {
 		t.Run(p.String(), func(t *testing.T) {
 			t.Parallel()
 			s := soundSess(t)

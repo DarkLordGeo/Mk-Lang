@@ -272,7 +272,7 @@ An operation that can be cancelled has `Canceled` in its error set, so its signa
 
 A handle owns an OS resource or a peer's protocol state: `fs.File`, `fs.Mapping`, `fs.Walker`, `proc.Child`, `proc.PipeReader`, `proc.PipeWriter`, `proc.Pty`, `term.Term`, `net.Stream`, `net.Conn`, `http.Client`, `http.Exchange`, `http.Taken`, `tls.Conn`, `websocket.Conn`, `dl.Library`, `window.Window`, `window.Surface` and `gpu.Device`. A handle is linear, so the compiler checks that you end it. The objects a `gpu.Device` makes (`gpu.Buffer`, `gpu.Texture`, `gpu.Swapchain` and the rest) are linear too, and are ended on the device: `buf.Close(dev)`.
 
-- A handle keeps what its constructor's `from` clause names, and nothing else. `net.Conn`, `http.Client`, `tls.Conn`, `websocket.Conn`, `window.Window` and `gpu.Device` keep the `&Heap` given at creation, `fs.Walker` keeps its `&Heap` (an open directory and a name per level), and `http.Exchange` holds its arena's loan. The others hold only handles.
+- A handle keeps what its constructor's `from` clause names, and nothing else. `net.Conn`, `http.Client`, `tls.Conn`, `websocket.Conn` and `gpu.Device` keep the `&Heap` given at creation, `fs.Walker` keeps its `&Heap` (an open directory and a name per level), and `http.Exchange` holds its arena's loan. The others hold only handles.
 - A handle does not implement `Free`. Its consuming calls take no allocator and release everything it owns. Release a container of handles with `FreeEach`.
 - A type whose `Close` can fail has an infallible `Abandon(self)` for error paths: `onerr f.Abandon()`.
 - No consuming call has a run-time precondition: `Child.Wait(self)` and an encoder's `Finish(self)` are their own proof.

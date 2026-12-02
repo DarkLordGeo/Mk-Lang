@@ -85,7 +85,7 @@ ExecuteUnixRpc(r: *WindowRec, p: *RpcPacket) {
                 return
             }
             n := CStringLen(cstr)
-            res := CopyValidUtf8ToHeap((*p).heap, cstr, n)
+            res := CopyValidUtf8ToHeap(rt.ProcessHeap(), cstr, n)
             if !res.ok {
                 (*p).err_kind = RpcErrOutOfMemory
                 return

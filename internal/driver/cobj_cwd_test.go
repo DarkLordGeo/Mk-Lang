@@ -45,9 +45,9 @@ func cobjSums(t *testing.T, dir string) int {
 	return len(sums)
 }
 
-// buildRunCfg builds cfg's package (every cache hit recomputed) and runs
+// buildRunCfgVerified builds cfg's package (every cache hit recomputed) and runs
 // it on the host.
-func buildRunCfg(t *testing.T, cfg Config) string {
+func buildRunCfgVerified(t *testing.T, cfg Config) string {
 	t.Helper()
 	cfg.Tools, cfg.CacheVerify = needTools(t), true
 	s, err := NewSession(cfg)
@@ -77,7 +77,7 @@ const relFlagC = "#include \"kv.h\"\nint k_fn(void) { return KV; }\n"
 func TestCObj_RelativeFlagPaths(t *testing.T) {
 	needTools(t)
 	base := t.TempDir()
-	if out := buildRunCfg(t, Config{Root: writeTree(t, relFlagPkg("", "int k_fn(void) { return 3; }\n", nil)), CacheDir: base}); out != "3\n" {
+	if out := buildRunCfgVerified(t, Config{Root: writeTree(t, relFlagPkg("", "int k_fn(void) { return 3; }\n", nil)), CacheDir: base}); out != "3\n" {
 		t.Fatalf("flagless build printed %q", out)
 	}
 	cached := cobjSums(t, base)
@@ -100,7 +100,7 @@ func TestCObj_RelativeFlagPaths(t *testing.T) {
 			dir := writeTree(t, relFlagPkg(tc.flags, tc.c, map[string]string{"inc/kv.h": "#define KV 3\n"}))
 			cacheDir := t.TempDir()
 			cfg := Config{Root: dir, CacheDir: cacheDir}
-			if out := buildRunCfg(t, cfg); out != "3\n" {
+			if out := buildRunCfgVerified(t, cfg); out != "3\n" {
 				t.Fatalf("first build printed %q, want 3", out)
 			}
 			want := cached
@@ -110,15 +110,15 @@ func TestCObj_RelativeFlagPaths(t *testing.T) {
 			if got := cobjSums(t, cacheDir); got != want {
 				t.Errorf("%d C objects cached, want %d", got, want)
 			}
-			if out := buildRunCfg(t, cfg); out != "3\n" {
+			if out := buildRunCfgVerified(t, cfg); out != "3\n" {
 				t.Errorf("warm build printed %q, want 3", out)
 			}
 			writeFileAt(t, dir, "inc/kv.h", "#define KV 5\n")
-			if out := buildRunCfg(t, cfg); out != "5\n" {
+			if out := buildRunCfgVerified(t, cfg); out != "5\n" {
 				t.Errorf("after editing inc/kv.h printed %q, want 5", out)
 			}
 			writeFileAt(t, dir, "inc/kv.h", "#define KV 3\n")
-			if out := buildRunCfg(t, cfg); out != "3\n" {
+			if out := buildRunCfgVerified(t, cfg); out != "3\n" {
 				t.Errorf("after restoring inc/kv.h printed %q, want 3", out)
 			}
 		})
@@ -132,17 +132,17 @@ func TestCObj_RelativeFlagShadow(t *testing.T) {
 	needTools(t)
 	dir := writeTree(t, relFlagPkg(`"-Ia/inc", "-I", "b/inc"`, relFlagC, map[string]string{"b/inc/kv.h": "#define KV 2\n", "a/inc/README": "empty\n"}))
 	cfg := Config{Root: dir, CacheDir: t.TempDir()}
-	if out := buildRunCfg(t, cfg); out != "2\n" {
+	if out := buildRunCfgVerified(t, cfg); out != "2\n" {
 		t.Fatalf("first build printed %q, want 2", out)
 	}
 	writeFileAt(t, dir, "a/inc/kv.h", "#define KV 7\n")
-	if out := buildRunCfg(t, cfg); out != "7\n" {
+	if out := buildRunCfgVerified(t, cfg); out != "7\n" {
 		t.Errorf("after adding a/inc/kv.h printed %q, want 7", out)
 	}
 	if err := os.Remove(filepath.Join(dir, "a", "inc", "kv.h")); err != nil {
 		t.Fatal(err)
 	}
-	if out := buildRunCfg(t, cfg); out != "2\n" {
+	if out := buildRunCfgVerified(t, cfg); out != "2\n" {
 		t.Errorf("after removing a/inc/kv.h printed %q, want 2", out)
 	}
 }
@@ -171,11 +171,11 @@ func TestCObj_RelativeFlagDep(t *testing.T) {
 	needTools(t)
 	ws := writeTree(t, relFlagWorkspace())
 	cfg := Config{Root: filepath.Join(ws, "app"), CacheDir: t.TempDir()}
-	if out := buildRunCfg(t, cfg); out != "7\n" {
+	if out := buildRunCfgVerified(t, cfg); out != "7\n" {
 		t.Fatalf("first build printed %q, want 7", out)
 	}
 	writeFileAt(t, ws, "h/inc/hv.h", "#define HV 8\n")
-	if out := buildRunCfg(t, cfg); out != "8\n" {
+	if out := buildRunCfgVerified(t, cfg); out != "8\n" {
 		t.Errorf("after editing h/inc/hv.h printed %q, want 8", out)
 	}
 }
@@ -184,7 +184,7 @@ func TestCObj_RelativeFlagDep(t *testing.T) {
 func TestCObj_RelativeFlagRelease(t *testing.T) {
 	needTools(t)
 	dir := writeTree(t, relFlagPkg(`"-Iinc"`, relFlagC, map[string]string{"inc/kv.h": "#define KV 4\n"}))
-	if out := buildRunCfg(t, Config{Root: dir, CacheDir: t.TempDir(), Profile: types.Release}); out != "4\n" {
+	if out := buildRunCfgVerified(t, Config{Root: dir, CacheDir: t.TempDir(), Profile: types.Release}); out != "4\n" {
 		t.Errorf("release build printed %q, want 4", out)
 	}
 }

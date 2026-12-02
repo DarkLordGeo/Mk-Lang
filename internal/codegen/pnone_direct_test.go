@@ -262,13 +262,16 @@ func TestPnoneDirectCycleSysVGPCap(t *testing.T) {
 	if ll10 := run(10, false); !strings.Contains(ll10, `preserve_nonecc noundef i64 @mk.main.Loop$pnone(`) {
 		t.Errorf("10-GP-arg SysV direct cycle did not promote to preserve_nonecc:\n%s", ll10)
 	}
-	if ll11 := run(11, false); !strings.Contains(ll11, `preserve_nonecc noundef i64 @mk.main.Loop$pnone(`) {
-		t.Errorf("11-GP-arg small-frame SysV direct cycle did not promote to preserve_nonecc:\n%s", ll11)
+	if ll10Big := run(10, true); !strings.Contains(ll10Big, `preserve_nonecc noundef i64 @mk.main.Loop$pnone(`) {
+		t.Errorf("10-GP-arg big-frame SysV direct cycle did not promote to preserve_nonecc:\n%s", ll10Big)
+	}
+	if ll11 := run(11, false); strings.Contains(ll11, `$pnone`) {
+		t.Errorf("11-GP-arg small-frame SysV direct cycle exceeded the 10-GP-arg cap and promoted to preserve_nonecc:\n%s", ll11)
 	}
 	if ll11Big := run(11, true); strings.Contains(ll11Big, `$pnone`) {
-		t.Errorf("11-GP-arg >=4096B-frame SysV direct cycle promoted despite probe-stack:\n%s", ll11Big)
+		t.Errorf("11-GP-arg big-frame SysV direct cycle exceeded the 10-GP-arg cap and promoted to preserve_nonecc:\n%s", ll11Big)
 	}
 	if ll12 := run(12, false); strings.Contains(ll12, `$pnone`) {
-		t.Errorf("12-GP-arg SysV direct cycle exceeded 11-GP-arg cap and promoted to preserve_nonecc:\n%s", ll12)
+		t.Errorf("12-GP-arg SysV direct cycle exceeded the 10-GP-arg cap and promoted to preserve_nonecc:\n%s", ll12)
 	}
 }

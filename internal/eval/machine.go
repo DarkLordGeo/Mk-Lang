@@ -118,6 +118,9 @@ type Machine struct {
 	emptyAlloc uint32
 	// keyBuf is a reusable byte buffer.
 	keyBuf []byte
+	// keyTypes maps each type key Key[T]() gave in this evaluation to its T
+	// (noteKey), nil until the first.
+	keyTypes map[uint64]types.TypeID
 	// entering is the item whose body is being prepared and has no frame
 	// yet, enteringAt the span it is entered from (a trace entry).
 	entering   types.ItemID
@@ -131,6 +134,11 @@ type Machine struct {
 	preBlock *cblock
 	preFrame int
 	npre     uint64
+	// foreign maps the high 32 bits of an address raw.FromAddr was given to
+	// the dead allocation that stands for that 4 GiB window in this
+	// evaluation, so equal addresses give equal pointer words; nil until the
+	// first.
+	foreign map[uint32]uint32
 	// tg is the tagged mode's state, nil in plain mode; every tagged hook on a
 	// general path is one test of it.
 	tg *tagState

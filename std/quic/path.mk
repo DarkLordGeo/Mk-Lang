@@ -173,7 +173,8 @@ PathState.TakeOwedResponse(mut self): ?OwedPathResponse {
 // Processes a decrypted 1-RTT packet from `from` of `bytes` carrying `pn`
 // (non_probing true when it contains any frame other than PATH_CHALLENGE,
 // PATH_RESPONSE, NEW_CONNECTION_ID, PADDING). Initiates path validation on
-// non-probing migration with highest PN (RFC 9000 9, 9.3).
+// non-probing migration with highest PN (RFC 9000 9, 9.3). When the
+// challenges cannot be drawn from io it returns Probe and changes nothing.
 PathState.OnPacket(
     mut self,
     io: Io,
@@ -200,8 +201,8 @@ PathState.OnPacket(
     if !non_probing || pn <= self.largest_non_probing_pn {
         return PathStep.Probe
     }
-    self.largest_non_probing_pn = pn
     if AddrEqual(&from, &self.validated) {
+        self.largest_non_probing_pn = pn
         self.current = from
         self.probing = none
         return PathStep.Same
@@ -209,13 +210,21 @@ PathState.OnPacket(
     // Rate-limit new path validation starts to at most 1 per 3*PTO (Section 3.7.3).
     if t := self.last_new_path_at {
         if now.Since(t).Nanos() < 3 * pto.Nanos() {
+            self.largest_non_probing_pn = pn
             return PathStep.Probe
         }
     }
+    // Challenges that cannot be drawn would be guessable: start nothing and
+    // leave the state as it was, so the next non-probing packet tries again.
     var ch: [8]u8 = [0; 8]
     var old_ch: [8]u8 = [0; 8]
-    crypto.Random(io, mut ch[..]) else {}
-    crypto.Random(io, mut old_ch[..]) else {}
+    crypto.Random(io, mut ch[..]) else {
+        return PathStep.Probe
+    }
+    crypto.Random(io, mut old_ch[..]) else {
+        return PathStep.Probe
+    }
+    self.largest_non_probing_pn = pn
     eff_pto := if pto.Nanos() > InitialPathPtoNs { pto.Nanos() } else { InitialPathPtoNs }
     deadline := InstantAdd(now, time.Nanos(3 * eff_pto))
     self.current = from
@@ -259,8 +268,13 @@ PathState.OnResponse(
         if !p.last_challenge_padded {
             // First challenge could not be padded to 1200 bytes; run a
             // second validation at 1200 bytes now that the path responded.
+            // A challenge that cannot be drawn is not sent: the probe stays
+            // as it was, a PTO re-sends the answered challenge, and its next
+            // answer tries the draw again.
             var ch2: [8]u8 = [0; 8]
-            crypto.Random(io, mut ch2[..]) else {}
+            crypto.Random(io, mut ch2[..]) else {
+                return (validated: false, ip_changed: false, reverted: false)
+            }
             eff_pto := if pto.Nanos() > InitialPathPtoNs { pto.Nanos() } else { InitialPathPtoNs }
             var next := p
             next.challenge = ch2

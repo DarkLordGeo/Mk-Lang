@@ -1,0 +1,5 @@
+# A parameter tested against itself, directly and through a chain, and a
+# bound naming a narrowed parameter, in every instance; both profiles, both
+# targets.
+case ok
+stdout narrowself.out

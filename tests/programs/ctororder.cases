@@ -1,0 +1,4 @@
+# A construction's and a record literal's &p and mut p fields are formed after the other fields
+# (R13), the index call inside a borrow field included. Both profiles, both targets.
+case ok
+stdout ctororder.out

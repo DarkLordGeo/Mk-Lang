@@ -111,20 +111,23 @@ Start(entry: fn(*u8), arg: *u8, stack: int, joinable: bool): OsResult {
 }
 
 // ThreadMain is every thread's start routine: the alternate signal stack,
-// the made table's entry, the handshake, then entry(arg). Returning ends
-// the thread through libSystem.
+// the made table's entry, the handshake, then entry(arg). When the entry
+// returns the thread unmaps its alternate stack (libSystem unmaps the
+// thread's stack itself, at a detached thread's end or at the join).
+// Returning ends the thread through libSystem.
 ThreadMain(p: *u8): *u8 {
     unsafe "p is the ThreadRec in ThreadStart's frame, which waits for tid" {
         rec := raw.PtrCast[u8, ThreadRec](p)
         f := (*rec).entry
         arg := (*rec).arg
-        _ = ThreadInit()
+        alt := AltStackInit()
         e := MadeClaim()
         tw := raw.Of(&(*rec).tid)
         (*tw).Store(1)
         WakeWord(tw)
         f(arg)
         MadeFree(e)
+        AltStackFree(alt)
     }
     return raw.Null[u8]()
 }
@@ -169,7 +172,8 @@ ThreadMade(): bool {
 /// fault handler runs.
 /// false when the stack cannot be mapped or installed; it is then unmapped.
 /// O(1) system calls; maps the 64 KiB alternate signal stack, kept for the
-/// thread's life.
+/// thread's life (a thread ThreadStart made unmaps its own when its entry
+/// returns; ThreadMain).
 export ThreadInit(): bool {
     return AltStackInit() != 0
 }
@@ -189,6 +193,28 @@ AltStackInit(): uint {
     }
     Release(p, AltStackBytes)
     return 0
+}
+
+// SsDisable is Darwin's SS_DISABLE, sigaltstack's flag that removes the
+// stack.
+const SsDisable: u64 = 4
+
+// AltStackFree removes the calling thread's alternate stack alt
+// (AltStackInit's address; nothing for 0) and unmaps it. A thread runs
+// this only off that stack (sigaltstack refuses while on it, and the
+// stack then stays mapped).
+AltStackFree(alt: uint) {
+    if alt == 0 {
+        return
+    }
+    var ss: [3]u64 = [0; 3]
+    ss[2] = SsDisable
+    unsafe "ss is a stack_t: ss_sp, ss_size, ss_flags" {
+        if sigaltstack(raw.PtrCast[u64, u8](raw.Data(ss[..])), raw.Null[u8]()) != 0 {
+            return
+        }
+        Release(raw.FromAddr[u8](alt), AltStackBytes)
+    }
 }
 
 /// ThreadYield gives the CPU to another ready thread, if there is one.

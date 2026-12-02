@@ -96,11 +96,11 @@ func (e *typeKeyEnc) fn(f *types.FnType) {
 	}
 	e.typ(f.Result)
 	e.errors(f.Errors)
-	e.h.Uvarint(uint64(len(f.Sources)))
-	for _, s := range f.Sources {
-		e.h.Uvarint(uint64(s.Param))
-		e.h.Bool(s.Behind)
-		e.fieldSteps(s.Path)
+	e.sources(f.Sources)
+	e.h.Uvarint(uint64(len(f.Fields)))
+	for _, fs := range f.Fields {
+		e.h.Uvarint(uint64(fs.Field))
+		e.sources(fs.Sources)
 	}
 	e.h.Uvarint(uint64(len(f.Stores)))
 	for _, s := range f.Stores {
@@ -111,6 +111,15 @@ func (e *typeKeyEnc) fn(f *types.FnType) {
 	e.h.Uvarint(uint64(len(f.Ends)))
 	for _, p := range f.Ends {
 		e.h.Uvarint(uint64(p))
+	}
+}
+
+func (e *typeKeyEnc) sources(ss []types.Source) {
+	e.h.Uvarint(uint64(len(ss)))
+	for _, s := range ss {
+		e.h.Uvarint(uint64(s.Param))
+		e.h.Bool(s.Behind)
+		e.fieldSteps(s.Path)
 	}
 }
 
@@ -168,8 +177,9 @@ func (e *typeKeyEnc) constValue(id types.ConstID) {
 }
 
 // keyOf runs Key[T](): the type key of the call's one type argument, which
-// mono substituted (an instance body), as a u64.
+// mono substituted (an instance body), as a u64, noted for the
+// serialization of a SharedRef made under it (noteKey).
 func keyOf(m *Machine, f *frame, t *mir.Terminator, fn types.FnRef) {
 	m.targ(f, fn, 0)
-	m.store(m.dest(f, t), typeKey(m.tab(), fn.Args[0].Type))
+	m.store(m.dest(f, t), m.noteKey(fn.Args[0].Type))
 }

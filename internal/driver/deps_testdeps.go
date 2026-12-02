@@ -3,7 +3,8 @@
 // under mk test.
 //
 // What: testNamesOf, classifyTests and markTestOnly (which packages are
-// test-only), and build.testDepUses (E0217 outside a test block).
+// test-only), depPkg.linkedIn (whether a package's code joins the link),
+// and build.testDepUses (E0217 outside a test block).
 //
 // How: the root manifest's test_deps are walked like its deps whenever the
 // package is checked: they take part in the version choice and pkg.sum
@@ -12,7 +13,11 @@
 // type-check. A package that only test_deps reach is test-only:
 //
 //   - only `mk test` (and --prop) links its C sources, assembly and links:
-//     any other command sees its manifest without them.
+//     any other command sees its manifest without them;
+//   - only `mk test` (and --prop) links its code: elsewhere its modules
+//     are no link roots (their exported extern functions are not emitted)
+//     and its C imports compile no objects (no shim), though both are
+//     checked. A dependency's own test dependency is linked by no command.
 //
 // Every package's test_deps are walked, the root's and each dependency's:
 // a package's modules import them for their test blocks, and the module
@@ -96,12 +101,23 @@ func (dw *depWalk) markTestOnly(root *Manifest, pkgT *srcTree, testing bool) {
 			p.tree.testNames = testNamesOf(p.man)
 			p.tree.testOnly = p.testOnly
 		}
-		if (p.testOnly && !testing || p.depTestOnly) && p.man != nil && p.wholeMan == nil {
+		if !p.linkedIn(testing) && p.man != nil && p.wholeMan == nil {
 			m := *p.man
 			m.CSources, m.AsmSources, m.Links = nil, nil, nil
 			p.wholeMan, p.man = p.man, &m
 		}
 	}
+}
+
+// linkedIn reports whether p's code may join the program a command links:
+// a test-only package's only under mk test (testing true), a dependency's
+// own test dependency's never. A package that is not linked in is still
+// checked whole, its C imports and unsafe modules included, so the test
+// blocks that use it type-check; the session keeps its builds out of the
+// link roots (linkedMods) and its C imports out of the C objects
+// (cObjects), so none of its code reaches the link.
+func (p *depPkg) linkedIn(testing bool) bool {
+	return !p.depTestOnly && (testing || !p.testOnly)
 }
 
 // testDepUses is E0217 for m: each use, outside a test block, of a name of

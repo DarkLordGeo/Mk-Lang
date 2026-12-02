@@ -14,7 +14,8 @@
 // The third pass, serial again and in link order, keys and stores each
 // compiled object (the dependency hasher is one goroutine's) and reports
 // the first failure. The objects, their order and their keys do not
-// depend on the worker count.
+// depend on the worker count. Under MK_CACHE_VERIFY a hit is compiled again
+// and compared with the stored object (cobj_verify.go).
 
 package driver
 
@@ -50,6 +51,7 @@ type cobjJob struct {
 	plain    bool     // every flag is plain or a search path (cobjSearchDirs)
 	modelled bool     // the key models every way the compile reads
 	hit      bool
+	found    cobjHit // under MK_CACHE_VERIFY, the stored object to compare
 	key      source.Hash
 	err      error // the compile's
 }
@@ -131,7 +133,7 @@ func (w *world) cObjectsOf(ctx context.Context, ci *cImports, dir string, tools 
 			return nil, nil, []*diag.Diagnostic{diag.Toolchain("fs", "read "+filepath.Base(j.in), pathErrText(err), "cannot read "+filepath.Base(j.in))}
 		}
 		switch {
-		case cobjLookup(j, dh, st, tools):
+		case cobjLookup(j, dh, st, tools, w.cfg.CacheVerify):
 		case j.plain:
 			batch = append(batch, j)
 		default:
@@ -156,6 +158,9 @@ func (w *world) cObjectsOf(ctx context.Context, ci *cImports, dir string, tools 
 	var keys []source.Hash
 	for _, j := range jobs {
 		if !j.hit {
+			if j.err == nil && j.found.path != "" {
+				w.packs.verified(verifyFile(st, cache.KindCObj, j.found.key, j.found.path, j.cj.Output))
+			}
 			if d := cobjStore(j, dh, st, work); d != nil {
 				return nil, nil, []*diag.Diagnostic{d}
 			}
@@ -166,8 +171,10 @@ func (w *world) cObjectsOf(ctx context.Context, ci *cImports, dir string, tools 
 }
 
 // cobjLookup forms j's command line and key base, and reports whether the
-// store holds its object, which it then copies to the job's output.
-func cobjLookup(j *cobjJob, dh *cimport.DepHasher, st *cache.Store, tools *toolchain.Tools) bool {
+// store holds its object, which it then copies to the job's output. Under
+// verify (MK_CACHE_VERIFY) a stored object is recorded in j.found and the
+// job is compiled anyway, to be compared with it (verifyFile).
+func cobjLookup(j *cobjJob, dh *cimport.DepHasher, st *cache.Store, tools *toolchain.Tools, verify bool) bool {
 	j.args, _ = toolchain.CArgs(j.cj, j.asm)
 	h := source.NewHasher("mk.driver.cobj.v4")
 	h.Hash(tools.Identity())
@@ -200,6 +207,10 @@ func cobjLookup(j *cobjJob, dh *cimport.DepHasher, st *cache.Store, tools *toolc
 	}
 	p, ok, _ := st.FilePath(cache.KindCObj, key)
 	if !ok {
+		return false
+	}
+	if verify {
+		j.found = cobjHit{key: key, path: p}
 		return false
 	}
 	data, err := os.ReadFile(p)

@@ -3,8 +3,8 @@
 // LLVM's constraint strings and template syntax differ from Mk's.
 //
 // What: asmStmt (one call of an inline-asm value per StAsm), asmTemplate,
-// the register class and modifier tables, clobberABI, emitNaked and
-// nakedAttrs, and sectionOf.
+// the register class and modifier tables, clobberABI and xmmHigh, asmPins,
+// emitNaked and nakedAttrs, and sectionOf.
 //
 // How: constraints go in the order outputs, inputs, clobbers, with an
 // inout's input tied to its output. A naked function is the asm call and
@@ -15,6 +15,7 @@
 package codegen
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 
@@ -39,20 +40,19 @@ var asmModifiers = map[string]string{"r": "q", "e": "k", "x": "w", "l": "b", "y"
 // vector register's 8- to 128-bit scalar names.
 var asmModifiersArm64 = map[string]string{"w": "w", "x": "x", "b": "b", "h": "h", "s": "s", "d": "d", "q": "q"}
 
-// clobberABI is the caller-saved set of clobber_abi("C") per C ABI:
-// sysv64 on Linux and freestanding (k0 to k7 included: a C callee may
-// change an AVX-512 mask register), win64 on Windows.
+// clobberABI is the set of clobber_abi("C") per C ABI, every register a C
+// callee may change: sysv64 on Linux and freestanding, win64 on Windows.
+// Both hold xmm0 to xmm15 whole (win64 keeps only the low halves of xmm6
+// to xmm15, so the upper halves of ymm6 to ymm15 die, and LLVM tracks an
+// xmm register and its ymm and zmm as one), xmm16 to xmm31 (zmm16 to
+// zmm31, caller-saved in both), the x87 stack, MMX and the mask registers
+// k0 to k7. asmStmt drops what the function cannot allocate.
 func clobberABI(win bool) []string {
-	var out []string
+	out := []string{"rax", "rcx", "rdx", "rsi", "rdi", "r8", "r9", "r10", "r11"}
 	if win {
-		out = append(out, "rax", "rcx", "rdx", "r8", "r9", "r10", "r11")
-		for i := 0; i <= 5; i++ {
-			out = append(out, "xmm"+strconv.Itoa(i))
-		}
-		return out
+		out = []string{"rax", "rcx", "rdx", "r8", "r9", "r10", "r11"} // rsi and rdi are callee-saved
 	}
-	out = append(out, "rax", "rcx", "rdx", "rsi", "rdi", "r8", "r9", "r10", "r11")
-	for i := 0; i <= 15; i++ {
+	for i := 0; i <= 31; i++ {
 		out = append(out, "xmm"+strconv.Itoa(i))
 	}
 	out = append(out, "st")
@@ -66,6 +66,13 @@ func clobberABI(win bool) []string {
 		out = append(out, "k"+strconv.Itoa(i)) // the AVX-512 masks
 	}
 	return out
+}
+
+// xmmHigh reports whether r is one of xmm16 to xmm31, which only AVX-512
+// has.
+func xmmHigh(r string) bool {
+	n, err := strconv.Atoi(strings.TrimPrefix(r, "xmm"))
+	return strings.HasPrefix(r, "xmm") && err == nil && n >= 16
 }
 
 // clobberABIArm64 is AAPCS64's caller-saved set: x0 to x17 and x30 (the
@@ -87,8 +94,8 @@ func clobberABIArm64() []string {
 }
 
 // arm64Family is the 64-bit (or q) register an aarch64 register name is
-// part of: w5 is x5, v3, d3 and s3 are q3, lr is x30; any other name is
-// returned lowered.
+// part of: w5 is x5, v3, d3, s3, h3 and b3 are q3, lr is x30; any other
+// name is returned lowered.
 func arm64Family(r string) string {
 	r = strings.ToLower(r)
 	if r == "lr" {
@@ -98,7 +105,7 @@ func arm64Family(r string) string {
 		switch r[0] {
 		case 'w':
 			return "x" + r[1:]
-		case 'v', 'd', 's':
+		case 'v', 'd', 's', 'h', 'b':
 			return "q" + r[1:]
 		}
 	}
@@ -257,12 +264,86 @@ func (g *packGen) asmSymbol(item types.ItemID, at source.Span) string {
 	return ""
 }
 
+// asmPins gives, per operand of a (an asm with clobber_abi), the register
+// an output of class xmm_reg, ymm_reg, zmm_reg or kreg (vreg on aarch64)
+// takes, or "". clobber_abi makes every such register the function can
+// allocate a discarded lateout, so a class output would find none; it
+// takes the first one its class holds that no explicit operand and no
+// earlier output names (kreg k1 to k7, never k0; xmm_reg and ymm_reg xmm0
+// to xmm15), named in the width of its type (bN to qN on aarch64: LLVM
+// gives a tied 4-byte input no vN), and that lateout is dropped. On Windows a value of at
+// most 16 bytes takes xmm6 to xmm15 first, whose low halves a C callee
+// keeps. With no such register left the output keeps its class.
+func (fg *fnGen) asmPins(a *mir.Asm, evex, sse bool) []string {
+	g := fg.g
+	arm := g.cfg.Target.Arch == types.ArchArm64
+	family := regFamily
+	if arm {
+		family = arm64Family
+	}
+	taken := map[string]bool{}
+	for i := range a.Operands {
+		if op := &a.Operands[i]; op.Explicit {
+			taken[family(op.Reg)] = true
+		}
+	}
+	pins := make([]string, len(a.Operands))
+	for i := range a.Operands {
+		op := &a.Operands[i]
+		if op.Explicit || !asmWrites(op.Kind) {
+			continue
+		}
+		size, _ := g.sizeAlign(op.Type)
+		fam, lo, hi, name := "xmm", 0, 15, "xmm"
+		switch {
+		case size > 32:
+			name = "zmm"
+		case size > 16:
+			name = "ymm"
+		}
+		switch {
+		case arm && op.Reg == "vreg":
+			fam, hi = "q", 31
+			name = map[uint64]string{1: "b", 2: "h", 4: "s", 8: "d"}[size]
+			if name == "" {
+				name = "q"
+			}
+		case arm:
+			continue
+		case op.Reg == "kreg" && evex:
+			fam, lo, hi, name = "k", 1, 7, "k"
+		case op.Reg == "zmm_reg" && evex:
+			hi = 31
+		case (op.Reg == "xmm_reg" || op.Reg == "ymm_reg" || op.Reg == "zmm_reg") && sse:
+		default:
+			continue
+		}
+		var order []int
+		for n := lo; n <= hi; n++ {
+			order = append(order, n)
+		}
+		if fam == "xmm" && size <= 16 && g.cfg.Target.OS == types.OSWindows {
+			order = slices.Concat(order[6:16], order[:6], order[16:]) // a C callee keeps xmm6 to xmm15's low halves
+		}
+		for _, n := range order {
+			if r := fam + strconv.Itoa(n); !taken[r] {
+				taken[r] = true
+				pins[i] = name + strconv.Itoa(n)
+				break
+			}
+		}
+	}
+	return pins
+}
+
 // asmStmt emits a. Outputs come first in the constraint list, then
 // inputs (an inout's input tied to its output), then clobbers: clobber_abi's
 // set less the registers written, the flags unless preserves_flags, memory
 // unless nomem or readonly. A discarded output in an explicit register is a
-// clobber of it. The template's {i} and {i:m} become ${n} and ${n:m'} for
-// the operand's LLVM number n; a sym operand's hole is its symbol's name.
+// clobber of it. Next to clobber_abi a vector or mask class output takes a
+// register of the set (asmPins). The template's {i} and {i:m} become ${n}
+// and ${n:m'} for the operand's LLVM number n; a sym operand's hole is its
+// symbol's name.
 // A noreturn asm's block ends in the unreachable of its MIR terminator.
 func (fg *fnGen) asmStmt(a *mir.Asm) {
 	g, m := fg.g, fg.g.m
@@ -279,11 +360,26 @@ func (fg *fnGen) asmStmt(a *mir.Asm) {
 	num := make([]int, len(a.Operands))
 	syms := make([]string, len(a.Operands))
 	written := map[string]bool{}
+	// evex, gro and sse say which of clobber_abi's registers the function
+	// can allocate; see the clobber loop below.
+	evex := a.ClobberABI != "" && fg.fi >= 0 && g.hasFeature(fg.fi, "avx512f")
+	gro := g.cfg.GeneralRegsOnly
+	sse := !gro || fg.fi >= 0 && slices.Contains(g.cpuOf(fg.fi), "sse2")
+	var pins []string
+	if a.ClobberABI != "" {
+		pins = fg.asmPins(a, evex, sse)
+	}
 	for i := range a.Operands {
 		op := &a.Operands[i]
 		num[i] = -1
 		if !asmWrites(op.Kind) {
 			continue
+		}
+		cons := asmConstraint(op)
+		if pins != nil && pins[i] != "" {
+			cons = "{" + pins[i] + "}"
+			written[regFamily(pins[i])] = true
+			written[arm64Family(pins[i])] = true
 		}
 		if op.Explicit {
 			written[regFamily(op.Reg)] = true
@@ -298,7 +394,7 @@ func (fg *fnGen) asmStmt(a *mir.Asm) {
 			c += "&" // early clobber: it may not share an input's register
 		}
 		num[i] = len(outCons)
-		outCons = append(outCons, c+asmConstraint(op))
+		outCons = append(outCons, c+cons)
 		outTys = append(outTys, g.asmType(op.Type))
 		outs = append(outs, outSlot{place: op.Out, t: op.Type, keep: op.Out.Local != mir.NoLocal})
 	}
@@ -308,10 +404,15 @@ func (fg *fnGen) asmStmt(a *mir.Asm) {
 		// register, and on sysv64 every xmm register is caller-saved, so an
 		// xmm_reg input next to clobber_abi("C") would find none (Rust's
 		// asm! lowers clobber_abi the same way). x87 and MMX stay clobbers,
-		// and so do the mask registers k0 to k7 where the function's set
-		// lacks avx512f: no kreg operand can be there (mono's E1104
-		// feature), and LLVM has no mask register type to give a lateout.
-		kOut := fg.fi >= 0 && g.hasFeature(fg.fi, "avx512f")
+		// and so do the mask registers k0 to k7 and xmm16 to xmm31 where the
+		// function's set lacks avx512f: no operand can be there (mono's
+		// E1104 feature), and LLVM has no register type to give a lateout.
+		// A general-regs-only function names only what it can allocate: no
+		// x87 or MMX register, xmm0 to xmm15 only when its set holds sse2,
+		// the rest only with avx512f; with no register of a kind, no value
+		// lives in one across the asm. An output of a vector or mask class
+		// was given one of these registers by asmPins, which it then holds
+		// in place of the discarded lateout.
 		arm := g.cfg.Target.Arch == types.ArchArm64
 		set := clobberABI(g.cfg.Target.OS == types.OSWindows)
 		if arm {
@@ -330,12 +431,17 @@ func (fg *fnGen) asmStmt(a *mir.Asm) {
 				outs = append(outs, outSlot{})
 			case written[regFamily(r)]:
 			case strings.HasPrefix(r, "st") || strings.HasPrefix(r, "mm"):
-				clobbers = append(clobbers, "~{"+r+"}")
-			case r[0] == 'k' && !kOut:
-				clobbers = append(clobbers, "~{"+r+"}")
+				if !gro {
+					clobbers = append(clobbers, "~{"+r+"}")
+				}
+			case (r[0] == 'k' || xmmHigh(r)) && !evex:
+				if !gro {
+					clobbers = append(clobbers, "~{"+r+"}")
+				}
 			case r[0] == 'k':
 				outCons, outTys = append(outCons, "={"+r+"}"), append(outTys, m.I(16))
 				outs = append(outs, outSlot{})
+			case strings.HasPrefix(r, "xmm") && !sse && !xmmHigh(r):
 			case strings.HasPrefix(r, "xmm"):
 				outCons, outTys = append(outCons, "={"+r+"}"), append(outTys, m.Double())
 				outs = append(outs, outSlot{})

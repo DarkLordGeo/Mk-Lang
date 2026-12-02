@@ -696,26 +696,29 @@ func pnoneNIntUnit(e *testEnv, n int, retT types.TypeID) *Unit {
 	return u
 }
 
-// TestPnoneAdversarialEdgeCases verifies boundary parameter counts (11 GP args
-// on System V x86_64 with small static frames, 12 GP args on Win64 and AArch64),
-// --frame-pointers=on, general-regs-only freestanding builds, and noreturn
-// (never) handler tables.
+// TestPnoneAdversarialEdgeCases verifies boundary parameter counts on both
+// sides of each cap (10 GP slots on System V x86_64, sret pointer included,
+// 11 on Win64, 12 on AArch64), --frame-pointers=on, general-regs-only
+// freestanding builds, and noreturn (never) handler tables.
 func TestPnoneAdversarialEdgeCases(t *testing.T) {
 	t.Parallel()
 	t.Run("boundary-gp-counts", func(t *testing.T) {
 		big := func(e *testEnv) types.TypeID { return e.structT("Big", types.Int, types.Int, types.Int) }
 		for _, tc := range []struct {
-			name   string
-			target types.Target
-			n      int
-			ret    func(*testEnv) types.TypeID
+			name      string
+			target    types.Target
+			n         int
+			ret       func(*testEnv) types.TypeID
+			wantPnone bool
 		}{
-			{"linux-10", types.X86_64Linux, 10, nil},
-			{"linux-11", types.X86_64Linux, 11, nil},
-			{"linux-sret-10", types.X86_64Linux, 10, big},
-			{"win64-12", types.X86_64Windows, 12, nil},
-			{"arm64-linux-12", types.Aarch64Linux, 12, nil},
-			{"arm64-macos-12", types.Aarch64Macos, 12, nil},
+			{"linux-10", types.X86_64Linux, 10, nil, true},
+			{"linux-11", types.X86_64Linux, 11, nil, false},
+			{"linux-sret-9", types.X86_64Linux, 9, big, true},
+			{"linux-sret-10", types.X86_64Linux, 10, big, false},
+			{"win64-11", types.X86_64Windows, 11, nil, true},
+			{"win64-12", types.X86_64Windows, 12, nil, false},
+			{"arm64-linux-12", types.Aarch64Linux, 12, nil, true},
+			{"arm64-macos-12", types.Aarch64Macos, 12, nil, true},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				e := newTestEnv()
@@ -725,8 +728,12 @@ func TestPnoneAdversarialEdgeCases(t *testing.T) {
 				}
 				u := pnoneNIntUnit(e, tc.n, retT)
 				ll := emit(t, e, u, tc.target, types.Release)
-				if !strings.Contains(ll, "preserve_nonecc") || !strings.Contains(ll, "@mk.main.Ops$pnone") {
-					t.Fatalf("%s: expected preserve_nonecc IR:\n%s", tc.name, ll)
+				got := strings.Contains(ll, "preserve_nonecc") && strings.Contains(ll, "@mk.main.Ops$pnone")
+				if got != tc.wantPnone {
+					t.Fatalf("%s: preserve_nonecc IR with an Ops$pnone table %t, want %t:\n%s", tc.name, got, tc.wantPnone, ll)
+				}
+				if !tc.wantPnone && strings.Contains(ll, "$pnone") {
+					t.Fatalf("%s: over-cap handlers emitted a $pnone symbol:\n%s", tc.name, ll)
 				}
 				clangC(t, tc.target, t.TempDir(), tc.name, ll, "-O3")
 			})

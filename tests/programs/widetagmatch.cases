@@ -1,0 +1,4 @@
+# Matches on every variant of enums with i64, int, u64 and uint tags, the tag types' minimum and
+# maximum included, directly, through a struct field and after Cast. Both profiles, both targets.
+case ok
+stdout widetagmatch.out

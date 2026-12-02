@@ -172,7 +172,7 @@ func TestCObj_ParallelMatchesSerial(t *testing.T) {
 	}
 	// A whole build on eight workers prints the same.
 	cfg.Jobs, cfg.CacheDir = n, t.TempDir()
-	if out := buildRunCfg(t, cfg); out != want {
+	if out := buildRunCfgVerified(t, cfg); out != want {
 		t.Errorf("build at %d jobs printed %q, want %q", n, out, want)
 	}
 }

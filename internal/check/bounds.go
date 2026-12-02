@@ -39,13 +39,21 @@ func (c *Checker) satisfiesDepth(env *Env, t types.TypeID, b types.Bound, rec re
 	}
 	ty := tab.Get(t)
 	if ty.Kind == types.KParam && env != nil && int(ty.Index) < len(env.gen) {
-		if n := env.narrow[ty.Index]; n != types.NoType {
-			return c.satisfiesDepth(env, n, b, rec, depth)
+		if n := env.narrow[ty.Index]; n != types.NoType && n != t {
+			// A narrowing of a parameter to itself is no narrowing; the cap
+			// keeps a cycle through several parameters finite.
+			if depth > maxImplDepth {
+				return false
+			}
+			return c.satisfiesDepth(env, n, b, rec, depth+1)
 		}
 		if b.Kind == types.BoundInterface || b.Kind == types.BoundFields {
 			// A parameter meets an interface or Fields bound only through a
-			// bound of its own that is the same one.
-			for _, own := range env.gen[ty.Index].Bounds {
+			// bound of its own that is the same one, both read under the
+			// narrowing in force (`U: Get[T]` is `Get[int]` inside
+			// `if T is int`).
+			b = c.narrowedBounds(env, []types.Bound{b})[0]
+			for _, own := range c.narrowedBounds(env, env.gen[ty.Index].Bounds) {
 				if boundEq(own, b) {
 					return true
 				}
@@ -142,7 +150,9 @@ func isLane(ty *types.Type) bool {
 
 // fieldsSatisfy is Fields[B]: every exported field of a
 // struct, every field of a record, meets B (an interface or built-in bound);
-// any other type has no fields to loop over.
+// any other type has no fields to loop over, and a C import's struct with a
+// C function pointer field meets none outside its binding module
+// (cFnFieldsField).
 func (c *Checker) fieldsSatisfy(env *Env, t types.TypeID, b types.Bound, rec recorder, depth int) bool {
 	tab := c.cfg.Types
 	inner := types.Bound{Kind: b.Inner, Item: b.Item, Args: b.Args}
@@ -165,6 +175,9 @@ func (c *Checker) fieldsSatisfy(env *Env, t types.TypeID, b types.Bound, rec rec
 			return false
 		}
 		rec.fields(c.cfg.Items.Get(ty.Item).Key, false)
+		if _, hit := c.cFnFieldsField(env, c.cfg.Items.Get(ty.Item), d, ty.Args); hit {
+			return false // a C function pointer field (cfnptr.go)
+		}
 		if degenerate {
 			return true
 		}
@@ -413,6 +426,7 @@ func (c *Checker) boundFailure(env *Env, at source.Span, param source.Symbol, b 
 		c.errFmtFacts(d, t)
 	}
 	c.releaseBoundFacts(d, env, b, t, gens)
+	c.cFnFieldsAlt(d, env, b, t)
 	return d
 }
 

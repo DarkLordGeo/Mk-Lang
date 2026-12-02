@@ -1,0 +1,5 @@
+# A for loop over a parameter bounded by It[T], and a fields visit under
+# Fields[Get[T]], inside `if T is int`, in every instance; both profiles,
+# both targets.
+case ok
+stdout narrowbound_iter.out

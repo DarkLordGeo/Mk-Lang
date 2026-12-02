@@ -108,7 +108,7 @@ Everything std.compress allocates comes from the `&Arena` you pass; nothing touc
 - An `Encoder` holds about 610 KiB in its arena; at level 0 about 162 KiB.
 - A `ZstdDecoder` holds about 17 KiB inline, and in its arena a 132 KiB input buffer, a 128 KiB literal buffer and its window.
 - A `BrotliDecoder` allocates its prefix trees and context maps on demand and grows its sliding-window ring buffer lazily from 1 KiB up to `(1 << WBITS)`.
-- The decoders' constructors (`Inflater.New`, `NewGzip`, `NewZlib`, `ZstdDecoder.New`, `NewLazy`, `BrotliDecoder.New`, `NewWithLimit`) cannot fail: when the arena cannot give the buffers, the first `Read` fails with `OutOfMemory` and the next one tries again (`BrotliDecoder.Cause` records the failure). `Encoder.New` fails with `OutOfMemory` at once.
+- The decoders' constructors (`Inflater.New`, `NewGzip`, `NewZlib`, `ZstdDecoder.New`, `NewLazy`, `BrotliDecoder.New`, `NewWithLimit`) cannot fail: when the arena cannot give the buffers, each `Read` asks it again and fails with `OutOfMemory` while it still cannot (a `BrotliDecoder`'s `Cause` is `OutOfMemory` from the constructor until a read takes them). `Encoder.New` fails with `OutOfMemory` at once.
 
 Every operation is linear in its input plus its output. None of them blocks or takes an `Io` of its own, so none can be cancelled: cancellation reaches a stream through the `Reader` or `Writer` it uses.
 
@@ -387,8 +387,8 @@ export BrotliDecoder.New(a: &Arena): BrotliDecoder
 - Flows: The result borrows from a.
 
 Returns a BrotliDecoder using a, permitting any RFC 7932 window size
-(WBITS 10..24, up to 16 MiB - 16 B). Allocation failures record OutOfMemory
-in Cause.
+(WBITS 10..24, up to 16 MiB - 16 B). It cannot fail: when a cannot give
+the input buffer, Cause is OutOfMemory and each Read asks a again.
 
 ### `BrotliDecoder.NewWithLimit`
 
@@ -399,7 +399,8 @@ export BrotliDecoder.NewWithLimit(a: &Arena, window_limit: int): BrotliDecoder
 - Flows: The result borrows from a.
 
 Returns a BrotliDecoder whose sliding window is bounded by window_limit
-bytes. Streams declaring a larger window fail with TooLarge.
+bytes. Streams declaring a larger window fail with TooLarge. It cannot
+fail, as New.
 
 ### `BrotliDecoder.Read`
 
@@ -411,7 +412,10 @@ export BrotliDecoder.Read(mut self, r: mut Reader, buf: mut []u8): Error|ReadErr
 
 Reads up to buf.Len() uncompressed bytes from r, returning 0 at the end of
 the brotli stream. Fails with Error on malformed, truncated, or oversized
-streams, or ReadError when reading from r fails.
+streams, or ReadError when reading from r fails. While the arena has not
+given the input buffer it asks again, and fails with OutOfMemory when the
+arena still cannot; an allocation that fails later ends the stream with
+OutOfMemory.
 
 ### `BrotliDecoder.Reader`
 
@@ -423,6 +427,8 @@ export BrotliDecoder.Reader(mut self, r: mut Reader, buf: mut []u8): Reader from
 
 Wraps r as a Reader yielding uncompressed bytes using buf as its inline
 buffer. Any compress.Error is surfaced as ReadError and retained in Cause.
+While the arena has not given the input buffer, each read asks it again,
+as Read does.
 
 ### `Content`
 

@@ -116,8 +116,8 @@ FlByte(k: int): u8 {
 }
 
 // FlHandles is the process's open handle count (sys is shadowed in blocks),
-// less one per pool thread on Windows, where the pool keeps each thread's
-// HANDLE for ThreadInterrupt (TaskState.pthr). The pool starts a thread
+// less one per pool thread on Windows, where each pool thread holds one
+// handle to itself while it runs. The pool starts a thread
 // whenever a job is queued while every thread is still busy, so a run of
 // sequential jobs can start several, one at a time; counting their handles
 // made the leak asserts fail under mk test --std (the driver's

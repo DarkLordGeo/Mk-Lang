@@ -315,8 +315,8 @@ Clear(io: Io, dev: mut gpu.Device, sc: mut gpu.Swapchain, win: &window.Window): 
     }
 }
 
-Run(sys: &System, dev: mut gpu.Device, win: &window.Window): gpu.Error!void {
-    var sc := try dev.NewSwapchain(sys.io, win, gpu.DefaultSwapchainOptions)
+Run(sys: &System, dev: mut gpu.Device, win: mut window.Window): gpu.Error!void {
+    var sc := try dev.NewSwapchain(sys.io, &*win, gpu.DefaultSwapchainOptions)
     defer sc.Close(sys.io, dev)
     for !win.CloseRequested() {
         for ev := win.Poll() {
@@ -325,7 +325,7 @@ Run(sys: &System, dev: mut gpu.Device, win: &window.Window): gpu.Error!void {
                 _ {}
             }
         }
-        if !try Clear(sys.io, dev, mut sc, win) {
+        if !try Clear(sys.io, dev, mut sc, &*win) {
             win.Wait(sys.io) else { return }
         }
     }

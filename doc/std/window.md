@@ -26,7 +26,7 @@ import std.window
 | Task | Use |
 |---|---|
 | Open and close a window | `Open` with `WindowOptions` (`DefaultWindowOptions`), `Window.Close` |
-| Read input | `Window.Poll` (never waits, borrows `self`), `Window.Next` (waits for one, borrows `self`), `Window.Wait` (waits, takes none) |
+| Read input | `Window.Poll` (never waits, borrows `self` exclusively while the event lives), `Window.Next` (waits for one, borrows the same way), `Window.Wait` (waits, takes none) |
 | Know what is held | `Window.Held` returning `InputState` (`IsDown`, `IsButtonDown`) |
 | Read the window and monitor state | `Window.Size`, `Window.Scale`, `Window.MonitorInfo` (`MonitorInfo`), `Window.CloseRequested` |
 | Change the window and IME anchor | `SetTitle`, `SetSize`, `SetFullscreen`, `SetCursor`, `SetCursorMode`, `SetImeRect`, `Show` |
@@ -39,7 +39,7 @@ import std.window
 - **Linux.** Build in [system-libc mode](libc.md#system-libc-mode-on-linux) and make GLFW 3.3 or newer (`libglfw.so.3`) available to the dynamic loader. The first `Open` starts a dedicated event thread. The installed GLFW build determines whether the window uses X11 (XIM preedit/commit loaded via `libX11.so.6`) or Wayland (`wl_touch` and `zwp_text_input_v3` protocols).
 - **macOS.** Run a standalone Mk executable with GLFW 3.3 or newer (`libglfw.3.dylib`) next to the executable, on dyld's search path, or installed in either standard Homebrew prefix. The runtime pumps events on the process's initial OS thread between tasks. IME (`NSTextInputClient`), touch (`NSEvent`), and `NSScreen` DPI/refresh queries attach via `libobjc.A.dylib`.
 - **DPI.** Sizes are framebuffer pixels. `Window.Scale` reports the monitor's content scale, with 1.0 the default. `Window.MonitorInfo` queries the window's current monitor (`dpi`, `scale`, `refresh_hz`, `width`, `height`). The window reports `ScaleChanged` when its content scale changes.
-- **Ownership.** `Window` is `Send` with one event reader at a time. Other targets return `Unsupported` from `Open` and from simulated-`Io` clipboard/monitor queries.
+- **Ownership.** `Window` is `Send` with one event reader at a time, and borrows nothing: its record, event ring and IME text come from the process heap, which the window thread frees into once the window and its last `Surface` are closed. Other targets return `Unsupported` from `Open` and from simulated-`Io` clipboard/monitor queries.
 
 ## Events
 
@@ -62,7 +62,7 @@ Each `Event` holds `at`, the monotonic time the window thread received it, and i
 
 Events queue in a ring of `WindowOptions.events` entries (4,096 by default). On the window thread, consecutive `Pointer` events of the same `id`, `Touch.Move` events of the same `id`, `Wheel`, `Hover`, `Resized`, `Moved` or `ScaleChanged` events of one kind merge before entering the ring, so motion never floods it; keys, buttons, touch `Begin`/`End`/`Cancel`, `Text` and IME events are never merged. When the ring fills, motion, wheel, `Touch.Move` and hover events are dropped first; key, button, touch `Begin`/`End`/`Cancel` and IME events only once a reserve kept for them is full too. A `Dropped` event then says how many were lost, and `Window.Held` gives the true state of every key and button to resynchronise from.
 
-Because `ImePreedit` and `ImeCommit` carry borrowed `str` payloads owned by the window's retirement ring, `Window.Poll` (`?Event from self`) and `Window.Next` (`Error!Event from self`) tie the returned `Event`'s loan to `&self`: finish reading `ev` before polling or closing `win`.
+`ImePreedit` and `ImeCommit` carry `str` payloads that the window frees when the next IME event is polled. So `Window.Poll(mut self): ?Event from self` and `Window.Next(mut self, io): Error!Event from self` borrow the window exclusively while the returned `Event`, or text taken from it, lives: finish with `ev` before the next `Poll` or `Next`, before any other use of `win`, and before `Close`. Copy the text out to keep it.
 
 A key press usually produces both a `Key` event and a `Text` event; a text field uses `Text` plus `ImePreedit`/`ImeCommit`, a game uses `Key`.
 
@@ -111,7 +111,7 @@ Run(sys: &System): window.Error!void {
     o.title = "keys"
     o.width = 640
     o.height = 480
-    win := try window.Open(sys.heap, sys.io, o)
+    var win := try window.Open(sys.io, o)
     defer win.Close()
     for {
         ev := try win.Next(sys.io)
@@ -138,7 +138,7 @@ A game reads the held state each frame rather than tracking every press, and so 
 import std.window
 
 // Step returns the player's horizontal move this frame: -1, 0 or 1.
-Step(win: &window.Window): int {
+Step(win: mut window.Window): int {
     for ev := win.Poll() {
         _ = ev
     }
@@ -164,7 +164,7 @@ Position the IME popup, handle `Touch` and `ImePreedit`/`ImeCommit` events, and 
 // verdict: ok
 import std.window
 
-HandleShell(sys: &System, win: &window.Window): window.Error!void {
+HandleShell(sys: &System, win: mut window.Window): window.Error!void {
     try win.SetImeRect(120, 80, 12, 24)
     mon := try win.MonitorInfo(sys.io)
     _ = mon.dpi
@@ -539,17 +539,17 @@ Variants:
 ### `Open`
 
 ```
-export Open(heap: &Heap, io: Io, o: WindowOptions): Error!Window from heap
+export Open(io: Io, o: WindowOptions): Error!Window
 ```
 
-- Flows: The result borrows from heap.
 - Errors: Error (Canceled, Closed, OutOfMemory, Os(code: i64), Unsupported)
 
 Opens a window on std's window thread (started by the first call).
 Errors: Unsupported without window support, Os(code), OutOfMemory, Canceled
 (repeatable: a window made meanwhile is destroyed by the thread).
 Suspends until the thread answers. Allocates the event ring
-(events × 32 bytes) and the shared record from heap.
+(events × 32 bytes) and the shared record from the process heap, which
+the window thread frees once it and the last Surface are done.
 
 ### `Os`
 
@@ -621,11 +621,11 @@ The target or runtime has no available window backend.
 ### `Window`
 
 ```
-export linear view struct Window
+export linear struct Window
 ```
 
 A window. Linear: end it with Close. Send, not Share: one task reads its
-events.
+events. It borrows nothing.
 
 ### `Window.Close`
 
@@ -681,24 +681,28 @@ Canceled, Os(code).
 ### `Window.Next`
 
 ```
-export Window.Next(&self, io: Io): Error!Event from self
+export Window.Next(mut self, io: Io): Error!Event from self
 ```
 
 - Flows: The result borrows from self.
 - Errors: Error (Canceled, Closed, OutOfMemory, Os(code: i64), Unsupported)
 
-Waits for the next event. Errors: Closed, Canceled (repeatable: nothing
-taken). Suspends on a Waker.
+Waits for the next event; the Event borrows the window as Poll's does.
+Errors: Closed, Canceled (repeatable: nothing taken). Suspends on a
+Waker.
 
 ### `Window.Poll`
 
 ```
-export Window.Poll(&self): ?Event from self
+export Window.Poll(mut self): ?Event from self
 ```
 
 - Flows: The result borrows from self.
 
-The next queued event, or none. O(1); allocates nothing.
+The next queued event, or none. The Event borrows the window
+exclusively: an ImePreedit or ImeCommit text stays valid until the next
+Poll, Next or Close, which the borrow rules out while the Event lives.
+O(1); frees the previous IME text, allocates nothing.
 
 ### `Window.Scale`
 

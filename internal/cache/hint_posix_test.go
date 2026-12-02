@@ -12,5 +12,5 @@ import (
 )
 
 // setCreationLater does nothing here: a recreate already has a new inode and
-// ctime on Linux.
+// ctime on Linux and macOS.
 func setCreationLater(t *testing.T, p string, old os.FileInfo) {}

@@ -6,8 +6,10 @@
 //
 // What: the kind linkStaticCRT and its checks (crtKindFault, newPkgLink),
 // coffMemberFault, which reads a COFF member's constructors, terminators and
-// thread-local storage with or without the opt-in, and the startup object:
-// crtStartAsm, linkPlan.addCRT, linkPlan.pulledFault, linkPlan.applyCRT and
+// thread-local storage with or without the opt-in, crtBracketed, the
+// checks the startup makes possible (linkPlan.crtFaults over crtNode,
+// crtNodes and crtReach), and the startup object: crtStartAsm,
+// linkPlan.addCRT, linkPlan.pulledFault, linkPlan.applyCRT and
 // linkPlan.crtKeys.
 //
 // How: on x86_64-windows a "static-crt" link is a "static" link whose
@@ -16,9 +18,12 @@
 // the startup: it brackets the initializer tables with the first and last
 // .CRT$X* sections lld-link sorts them between, defines the TLS directory
 // _tls_used and its _tls_index, and enters through mk_crt_start, which runs
-// the initializers and jumps to mk_start. Terminators (.CRT$XT*, .CRT$XP*)
-// and dynamic TLS initializers (.CRT$XD*) stay E0001: nothing runs them.
-// A graph with no such link links as before, with the same key.
+// the initializers and jumps to mk_start. Terminators (.CRT$XT*, .CRT$XP*),
+// dynamic TLS initializers (.CRT$XD*) and a .CRT$X* section outside the
+// brackets stay E0001: nothing runs them. So does startup code that reaches
+// an export extern, which needs the Mk runtime, and an extern var bound to
+// a thread-local variable. A graph with no such link adds nothing to its
+// link or its link key.
 
 package driver
 
@@ -27,12 +32,15 @@ import (
 	"context"
 	"debug/pe"
 	"encoding/binary"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 
+	"mk/internal/codegen"
 	"mk/internal/diag"
+	"mk/internal/mono"
 	"mk/internal/source"
 	"mk/internal/toolchain"
 	"mk/internal/types"
@@ -100,6 +108,7 @@ func coffMemberFault(b []byte, crt bool) (what, hint string) {
 		tlsHint  = "an Mk program sets up no thread-local storage for C: keep the state in memory the caller passes"
 		dtorHint = "an Mk program runs no terminators at exit, with the C runtime's startup or without: release the state from a function the program calls"
 		dynHint  = "the C runtime's startup of an Mk program runs no dynamic thread-local initializers: give the thread-local variables constant initializers"
+		outHint  = "the C runtime's startup of an Mk program runs only the sections strictly between .CRT$XIA and .CRT$XIZ, .CRT$XCA and .CRT$XCZ, and .CRT$XLA and .CRT$XLZ: name a section between them, such as .CRT$XIU, .CRT$XCU or .CRT$XLB"
 	)
 	if len(b) >= 4 && binary.LittleEndian.Uint16(b) == 0 && binary.LittleEndian.Uint16(b[2:]) == 0xFFFF {
 		return "", "" // a short import member, or an anonymous object
@@ -115,6 +124,8 @@ func coffMemberFault(b []byte, crt bool) (what, hint string) {
 			return "static destructors (" + n + ")", dtorHint
 		case strings.HasPrefix(n, ".CRT$XD"):
 			return "dynamic thread-local initializers (" + n + ")", dynHint
+		case crt && strings.HasPrefix(n, ".CRT$X") && !crtBracketed(n):
+			return "a C runtime startup section outside the startup's tables (" + n + ")", outHint
 		case crt:
 		case strings.HasPrefix(n, ".tls") || strings.HasPrefix(n, ".CRT$XL"):
 			return "thread-local storage (" + n + ")", tlsHint + crtOptIn
@@ -131,6 +142,166 @@ func coffMemberFault(b []byte, crt bool) (what, hint string) {
 		}
 	}
 	return "", ""
+}
+
+// crtBracketed reports whether lld-link sorts the section n between the
+// startup's brackets: strictly between .CRT$XIA and .CRT$XIZ, .CRT$XCA and
+// .CRT$XCZ, or .CRT$XLA and .CRT$XLZ, in byte order. A member's own
+// .CRT$XIA or .CRT$XIZ is not: its place beside the startup's depends on
+// the order of the link's inputs.
+func crtBracketed(n string) bool {
+	for _, t := range []string{".CRT$XI", ".CRT$XC", ".CRT$XL"} {
+		if strings.HasPrefix(n, t) && n > t+"A" && n < t+"Z" {
+			return true
+		}
+	}
+	return false
+}
+
+// crtNode is one C input of a bin with a "static-crt" link, for
+// crtFaults: a pulled archive member or a C object, with its defined and
+// undefined names and, for a "static-crt" member or a C object, the first
+// section of code the startup or the loader runs before the Mk runtime
+// starts.
+type crtNode struct {
+	archive, member string // the archive's label and the member, or "" and the C object's file name
+	defs, undefs    []string
+	start           string
+	tls             []string // the names it defines in .tls sections
+}
+
+// where names the node in a message.
+func (n *crtNode) where() string {
+	if n.archive == "" {
+		return "C source object " + n.member
+	}
+	return "archive " + n.archive + ", member " + n.member
+}
+
+// crtNodes reads the pulled members and the C objects of a bin with a
+// "static-crt" link.
+func (p *linkPlan) crtNodes(cobjs []string, pulled []pulledMember) []*crtNode {
+	var out []*crtNode
+	add := func(n *crtNode, b []byte, crt bool) {
+		n.defs, n.undefs = memberSymbols(b)
+		if len(b) >= 4 && binary.LittleEndian.Uint16(b) == 0 && binary.LittleEndian.Uint16(b[2:]) == 0xFFFF {
+			out = append(out, n)
+			return
+		}
+		if f, err := pe.NewFile(bytes.NewReader(b)); err == nil {
+			for _, s := range f.Sections {
+				if crt && n.start == "" && crtBracketed(s.Name) {
+					n.start = s.Name
+				}
+			}
+			for _, s := range f.Symbols {
+				if s.StorageClass == 2 /* IMAGE_SYM_CLASS_EXTERNAL */ && s.SectionNumber > 0 && int(s.SectionNumber) <= len(f.Sections) &&
+					strings.HasPrefix(f.Sections[s.SectionNumber-1].Name, ".tls") {
+					n.tls = append(n.tls, s.Name)
+				}
+			}
+		}
+		out = append(out, n)
+	}
+	for _, m := range pulled {
+		add(&crtNode{archive: p.labels[m.archive], member: m.name}, m.data, p.crt[m.archive])
+	}
+	for _, o := range cobjs {
+		if b, err := os.ReadFile(o); err == nil {
+			add(&crtNode{member: filepath.Base(o)}, b, true) // the startup runs a C source's tables too
+		}
+	}
+	return out
+}
+
+// crtFaults are the E0001s of a bin with a "static-crt" link that the
+// startup makes possible: an extern var bound to a C thread-local variable,
+// which would read the image's initial copy, not the calling thread's, at
+// the var; and a member whose initializers, constructors or TLS callbacks
+// reference an export extern of the program, through any chain of the C
+// inputs' names, since that code runs before the Mk runtime starts and the
+// export's entry onto a task needs the runtime. A static library bin
+// (w.nativeObjects) takes only the first: the host's C runtime runs its
+// members' startup code, and the library's runtime starts on its first
+// call. insts are the bin's instances and globals its var globals.
+func (p *linkPlan) crtFaults(w *world, insts *mono.Instances, globals []codegen.Global, cobjs []string, pulled []pulledMember) []*diag.Diagnostic {
+	if p.crtLink == nil {
+		return nil
+	}
+	nodes := p.crtNodes(cobjs, pulled)
+	var ds []*diag.Diagnostic
+	tls := map[string]*crtNode{}
+	defBy := map[string]*crtNode{}
+	for _, n := range nodes {
+		for _, s := range n.tls {
+			tls[s] = n
+		}
+		for _, s := range n.defs {
+			if defBy[s] == nil {
+				defBy[s] = n
+			}
+		}
+	}
+	for _, v := range w.externVars(globals) {
+		if n := tls[v.name]; n != nil {
+			ds = append(ds, diag.New(diag.E0001, v.span, fmt.Sprintf(
+				"extern var %s is a thread-local variable of %s: an extern var would read the image's initial copy, not the calling thread's; read and write it through a C function",
+				v.name, n.where())).Text("tool", "mk").Text("symbol", v.name))
+		}
+	}
+	if w.nativeObjects {
+		return ds
+	}
+	exports := map[string]bool{}
+	for i := range insts.List {
+		it := w.items.Get(insts.List[i].Item)
+		fd, ok := it.Decl.(*types.FuncDecl)
+		path := w.items.Module(it.Module).Path
+		if ok && fd.Sig.Extern && it.Exported && insts.List[i].Body != nil && path != "std" && !strings.HasPrefix(path, "std.") {
+			exports[insts.List[i].Symbol] = true
+		}
+	}
+	for _, n := range nodes {
+		if n.start == "" {
+			continue
+		}
+		sym, via := crtReach(n, defBy, exports)
+		if sym == "" {
+			continue
+		}
+		through := ""
+		if via != n {
+			through = " through " + via.where()
+		}
+		d := diag.New(diag.E0001, source.Span{}, fmt.Sprintf(
+			"%s, has startup code (%s), which runs before the Mk runtime starts, and it references the export extern %s%s; an export extern called before the runtime starts ends the program: call it once Main has started, from a function Main calls",
+			n.where(), n.start, sym, through)).Text("tool", "mk")
+		if n.archive != "" {
+			d = d.Text("archive", n.archive)
+		}
+		ds = append(ds, d.Text("member", n.member).Text("symbol", sym))
+	}
+	return ds
+}
+
+// crtReach finds an export extern the node from reaches through the C
+// inputs' names (defBy, each name's first definer): the export and the
+// node that references it, or "" and nil.
+func crtReach(from *crtNode, defBy map[string]*crtNode, exports map[string]bool) (string, *crtNode) {
+	seen := map[*crtNode]bool{from: true}
+	for queue := []*crtNode{from}; len(queue) > 0; queue = queue[1:] {
+		n := queue[0]
+		for _, u := range n.undefs {
+			if exports[u] {
+				return u, n
+			}
+			if d := defBy[u]; d != nil && !seen[d] {
+				seen[d] = true
+				queue = append(queue, d)
+			}
+		}
+	}
+	return "", nil
 }
 
 // crtStartAsm is the startup object of a bin with a "static-crt" link, for

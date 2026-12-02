@@ -1,9 +1,10 @@
 // Why: the dogfood stage's plan decides what runs where and under which lock.
 // What: TestGateDogfoodPlan, a table over host, tier, -skip and -only.
 // How: checks each planned step's argv, skip and tripwire: quick runs
-// `run -changed`, full runs `run` then `cover`; the Linux run is a second
-// process outside the tripwire, skipped by -skip linux or a silent WSL; the
-// machine lock reaches the harness as MK_MACHINE_LOCKED=1.
+// `run -changed`, full runs `run` then `cover`; every run is in the three
+// modes (-modes); the Linux run is a second process outside the tripwire,
+// skipped by -skip linux or a silent WSL; the machine lock reaches the harness
+// as MK_MACHINE_LOCKED=1.
 
 package main
 
@@ -34,25 +35,25 @@ func TestGateDogfoodPlan(t *testing.T) {
 		want   []want
 	}{
 		{name: "quick windows", goos: "windows", tier: "quick", want: []want{
-			{"dogfood run x86_64-windows,x86_64-freestanding", "", "run -changed -target x86_64-windows,x86_64-freestanding -json W/dogfood-last.json -work W", true},
-			{"dogfood run x86_64-linux (the harness takes the WSL lock)", "", "run -changed -target x86_64-linux -json W/dogfood-last-linux.json -work W", false},
+			{"dogfood run x86_64-windows,x86_64-freestanding", "", "run -changed -modes llvm-dev,native-dev,llvm-release -target x86_64-windows,x86_64-freestanding -json W/dogfood-last.json -work W", true},
+			{"dogfood run x86_64-linux (the harness takes the WSL lock)", "", "run -changed -modes llvm-dev,native-dev,llvm-release -target x86_64-linux -json W/dogfood-last-linux.json -work W", false},
 		}},
 		{name: "full windows locked", goos: "windows", tier: "full", locked: true, want: []want{
-			{"dogfood run x86_64-windows,x86_64-freestanding", "", "run -target x86_64-windows,x86_64-freestanding -json W/dogfood-last.json -work W", true},
-			{"dogfood run x86_64-linux (the harness takes the WSL lock)", "", "run -target x86_64-linux -json W/dogfood-last-linux.json -work W", false},
+			{"dogfood run x86_64-windows,x86_64-freestanding", "", "run -modes llvm-dev,native-dev,llvm-release -target x86_64-windows,x86_64-freestanding -json W/dogfood-last.json -work W", true},
+			{"dogfood run x86_64-linux (the harness takes the WSL lock)", "", "run -modes llvm-dev,native-dev,llvm-release -target x86_64-linux -json W/dogfood-last-linux.json -work W", false},
 			{"dogfood cover", "", "cover -work W", true},
 		}},
 		{name: "quick windows -skip linux", goos: "windows", tier: "quick", skip: []string{"linux"}, want: []want{
-			{"dogfood run x86_64-windows,x86_64-freestanding", "", "run -changed -target x86_64-windows,x86_64-freestanding -json W/dogfood-last.json -work W", true},
+			{"dogfood run x86_64-windows,x86_64-freestanding", "", "run -changed -modes llvm-dev,native-dev,llvm-release -target x86_64-windows,x86_64-freestanding -json W/dogfood-last.json -work W", true},
 			{"dogfood run x86_64-linux (the harness takes the WSL lock)", "-skip linux", "", false},
 		}},
 		{name: "soak windows, WSL down", goos: "windows", tier: "soak", wsl: "no answer", want: []want{
-			{"dogfood run x86_64-windows,x86_64-freestanding", "", "run -target x86_64-windows,x86_64-freestanding -json W/dogfood-last.json -work W", true},
+			{"dogfood run x86_64-windows,x86_64-freestanding", "", "run -modes llvm-dev,native-dev,llvm-release -target x86_64-windows,x86_64-freestanding -json W/dogfood-last.json -work W", true},
 			{"dogfood run x86_64-linux (the harness takes the WSL lock)", "WSL did not answer: no answer", "", false},
 			{"dogfood cover", "", "cover -work W", true},
 		}},
 		{name: "quick linux host", goos: "linux", tier: "quick", want: []want{
-			{"dogfood run x86_64-linux,x86_64-freestanding", "", "run -changed -target x86_64-linux,x86_64-freestanding -json W/dogfood-last.json -work W", true},
+			{"dogfood run x86_64-linux,x86_64-freestanding", "", "run -changed -modes llvm-dev,native-dev,llvm-release -target x86_64-linux,x86_64-freestanding -json W/dogfood-last.json -work W", true},
 		}},
 		{name: "-only", goos: "windows", tier: "full", only: []string{"./internal/check"}, want: []want{{"dogfood", "-only", "", false}}},
 		{name: "-skip dogfood", goos: "windows", tier: "full", skip: []string{"dogfood"}, want: []want{{"dogfood", "-skip dogfood", "", false}}},
