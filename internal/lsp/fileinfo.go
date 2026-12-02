@@ -400,9 +400,13 @@ func (n *fileLocalName) step(from, at int) {
 // localDecl finds the visible declaration of name in item at byte offset off.
 // The latest earlier declaration wins. With none earlier, the first later
 // declaration can be a parameter, but only before the next opening brace.
-func (f *fileInfo) localDecl(item *fileItem, off int, name string) (int, bool) {
+// If probes is non-nil, it accumulates name lookups and ordered comparisons.
+func (f *fileInfo) localDecl(item *fileItem, off int, name string, probes *int) (int, bool) {
 	if item == nil {
 		return -1, false
+	}
+	if probes != nil {
+		(*probes)++
 	}
 	n := item.locals[name]
 	if len(n.sites) == 0 {
@@ -414,18 +418,28 @@ func (f *fileInfo) localDecl(item *fileItem, off int, name string) (int, bool) {
 			return s.start, true
 		}
 	} else {
-		i := sort.Search(len(n.steps), func(i int) bool { return n.steps[i].from > off }) - 1
+		i := searchLocal(len(n.steps), func(i int) bool { return n.steps[i].from > off }, probes) - 1
 		if i >= 0 && n.steps[i].at >= 0 {
 			return n.steps[i].at, true
 		}
 	}
-	i := sort.Search(len(n.sites), func(i int) bool { return n.sites[i].start >= off })
+	i := searchLocal(len(n.sites), func(i int) bool { return n.sites[i].start >= off }, probes)
 	if i < len(n.sites) && n.sites[i].param {
 		start := n.sites[i].start
-		j := sort.SearchInts(f.braces, off)
+		j := searchLocal(len(f.braces), func(j int) bool { return f.braces[j] >= off }, probes)
 		if j == len(f.braces) || start < f.braces[j] {
 			return start, true
 		}
 	}
 	return -1, false
+}
+
+func searchLocal(n int, after func(int) bool, probes *int) int {
+	if probes == nil {
+		return sort.Search(n, after)
+	}
+	return sort.Search(n, func(i int) bool {
+		(*probes)++
+		return after(i)
+	})
 }
