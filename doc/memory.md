@@ -733,6 +733,7 @@ More details of the split:
 - When a fallible call fails, the argument it hands back keeps its sets (R2).
 - A move of the whole value leaves it moved, with its sets empty.
 - Field sets never hide a store. When a call could write a loan of one field where another field's loans live, the compiler checks the whole function again with one set per value.
+- A field read through a reference to a split value reads that field's set only when the reference points at the value itself. `&p` does. A call's result that borrows `p` may point below it, so when `p`'s type can reach itself, a field read through that result reads every field's set (R8).
 
 **A view's rest.** A `view` may keep loans outside its declared fields, in raw storage or in a field that holds no loans as typed. So a split view holds one more set after its fields, its **rest**: what it may hold that no field accounts for.
 
@@ -809,6 +810,143 @@ StillHolds(a: &Arena) {
 ```
 
 `n` does not borrow `h`, but it does borrow `t`, through the string `h` held. Fix: finish with `n` before `t.Clear()`, or copy the text into storage that outlives the clear.
+
+**A field read is read at a level.** A reference holds the loans of the place it was taken from, not where inside that place it points. So `r.f` reads only the loans of the field `f` (the field's set of a split local, R7, or what `f` holds in a parameter's referent) when `r` points at that place itself. A borrow `&p` does. A reference made by a call need not. A function's, a `fn` value's or a method's result (`Box.Ref` among them), or what a call stores, holds its argument's loans and may point at any value below the argument's referent. When the referent's type can reach a value of its own type, a field read through such a reference reads everything behind the place, not one field of it. Why: `Next(&head)` may hand back the node `head.next` points at, and that node's `val` holds other loans than `head.val`.
+
+```mk
+// verdict: reject E0505
+export struct Node {
+    export val: &i32
+    export next: ?&Node
+}
+
+export Next(n: &Node): &Node {
+    return match n.next {
+        some(t) { t }
+        none { n }
+    }
+}
+
+Deeper() {
+    x: i32 = 1
+    var keep := &x
+    if Cond() {
+        y: i32 = 2
+        tail := Node(val: &y, next: none)
+        head := Node(val: &x, next: some(&tail))
+        keep = Next(&head).val // <- E0505
+    }
+    Use(keep)
+}
+```
+
+`Next`'s result borrows `head` (R10), and it is `tail` here, so `keep` would point at `y` after `y` ends. Fix: keep `tail` and `y` alive as long as `keep`. The same read feeds every check: while `v := Next(&head).val` lives, a write to what any node of the list borrows is E0502.
+
+```mk
+// verdict: reject E0502
+export struct Node {
+    export val: &i32
+    export next: ?&Node
+}
+
+export Next(n: &Node): &Node {
+    return match n.next {
+        some(t) { t }
+        none { n }
+    }
+}
+
+Written() {
+    var x: i32 = 1
+    var y: i32 = 2
+    tail := Node(val: &y, next: none)
+    head := Node(val: &x, next: some(&tail))
+    v := Next(&head).val
+    y = 3 // <- E0502
+    Use(v)
+}
+```
+
+A type **reaches itself** when a value of it can hold a value of the same type at any depth: through references, slices, `?T`, and the type arguments of `Box`, `List` and the other library containers, directly or through other types (`A` holding `?&B`, and `B` holding `?&A`). No value holds a value of its own type inline, so a reference of a type that cannot reach itself, holding the loan of a place of that type, points at the place, and the field read stays narrow:
+
+```mk
+// verdict: ok
+export struct Pair {
+    export a: &i32
+    export b: &i32
+}
+
+export Pick(p: &Pair): &Pair {
+    return p
+}
+
+Narrow() {
+    x: i32 = 1
+    var keep := &x
+    if Cond() {
+        y: i32 = 2
+        p := Pair(a: &x, b: &y)
+        keep = Pick(&p).a
+    }
+    Use(keep)
+}
+```
+
+Some parts of a type hide what they reach, and count as reaching it: a type parameter or `Self`, a raw pointer, a `fn` type, an allocator, a `mut view` or loan-interior `view`, a `view` with no type argument (`dyn.SharedRef`, which holds the address of any type), and a library container of any of these. A walk past 4,096 types counts as reaching too.
+
+A local copy of what a parameter points at is read the same way. A copy `c := *t` holds what lies behind the parameter at every level, since `t` may have walked down the list first, so a field read through `&c` reads everything behind `n`, even when `t` is `n`. Reading the field through the parameter itself keeps the narrow read:
+
+```mk
+// verdict: reject E0505
+struct Node {
+    val: &i32
+    next: ?&Node
+}
+
+ValOfCopy(n: &Node): &i32 {
+    c := *n
+    rc := &c
+    return rc.val
+}
+
+Copied() {
+    x: i32 = 1
+    var keep := &x
+    if Cond() {
+        y: i32 = 2
+        tail := Node(val: &y, next: none)
+        head := Node(val: &x, next: some(&tail))
+        keep = ValOfCopy(&head) // <- E0505
+    }
+    Use(keep)
+}
+```
+
+```mk
+// verdict: ok
+struct Node {
+    val: &i32
+    next: ?&Node
+}
+
+Val(n: &Node): &i32 {
+    return n.val
+}
+
+Direct() {
+    x: i32 = 1
+    var keep := &x
+    if Cond() {
+        y: i32 = 2
+        tail := Node(val: &y, next: none)
+        head := Node(val: &x, next: some(&tail))
+        keep = Val(&head)
+    }
+    Use(keep)
+}
+```
+
+The copy program above is sound, and so is a call that hands back its own argument: rejecting them costs precision, not soundness, and section 7 lists the rewrite (X18).
 
 ### R9. Result sources
 
@@ -1074,6 +1212,8 @@ Fix: write through `s.m` only after the last use of `a`.
 | `from p.f` | Came through the reference in field `f`: the result holds `B(p)`, and `p` stays free | The table would keep `p` borrowed, or several parameters could supply the result |
 | `from a, self.src` | Several sources | |
 | `from (a: p, b: q.f)` | Per field: each field holds what its sources give, and a loan-holding field left out holds all of them (R9) | A result's fields come from different parameters |
+
+A result that borrows `p`, by `from p` or by the table above, may point at `p`'s referent or at any value below it that the callee reached. So a field read through it, at the caller, is a read of that field only when the referent's type cannot reach itself; otherwise it reads everything behind `p` (R8).
 
 ```mk
 // verdict: ok
@@ -2374,7 +2514,7 @@ This section collects, in one place, what each construct does to the loans a val
 | Slice of an array `[N]T` | As `&p` or `mut p` of the array: a borrow of it | As a borrow |
 | Index of a `[]T` or `mut []T` value | As a dereference of the slice, on the place `r[_]`. `s[i]` on a `str` is E0308: read a byte with `str.Byte(i)`, or slice it | As a borrow |
 | Index of a `Slice` implementer, `list[i]` | As `list.Items()[i]`, or `list.ItemsMut()[i]` where the element is written or borrowed `mut`: the loan is on the container | As the call |
-| Read `*r`, `r.f` through a reference | `B(r)` (R8). Unique or linear: E0409 | Read, deep |
+| Read `*r`, `r.f` through a reference | `B(r)` (R8). `r.f` reads only `f`'s loans when `r` points at the place whose loan it holds, which a call's result of a type that reaches itself never counts as (R8). Unique or linear: E0409 | Read, deep |
 | Read `s.f` on a local | What `s` holds, or `f`'s set when `s` is split. Unique or linear: E0409 | Read |
 | Move out of `x` | The value takes what `x` held, and `x` is moved | Move, deep |
 | Write through a reference | Writes through references, below. Loans through the old value end | Write, shallow |
@@ -2701,6 +2841,7 @@ Some patterns that Rust accepts have no direct form in Mk. Each has a rewrite th
 | X15 | View holding a loan on itself, moved or returned | E0503, E0603 | Take the arena as a parameter |
 | X16 | Helper returning a stored reference from a concrete container, then the container changes | E0501, E0502 | Read at the call site, or make the helper generic in the value |
 | X17 | Move a non-plain by-value argument, then fail on a later check | E0411 | Check first and move last, or split the function |
+| X18 | Read a field through a reference to a copy of a referent (`c := *q`, `rc := &c`, then `rc.a`), or through a call's result that is its own argument, when the type reaches itself or hides what it reaches | E0505, E0502 (R8) | Read the field through the reference itself (`q.a`), or before the call |
 
 ## 8. Run-time checks
 
