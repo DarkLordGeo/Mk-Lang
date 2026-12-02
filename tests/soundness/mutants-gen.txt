@@ -1,0 +1,84 @@
+# The generator's mutant rows: one block per form the generator draws in
+# profile gen (soundgen_forms.go), each naming the GEN- witnesses of
+# tests/soundness/witness/ its mutant must flip to acceptance
+# (TestFlowsMutants, MK_SOUND=1). The format is mutants.txt's; IDs are
+# unique across every mutants*.txt.
+
+mutant M-GEN-privfn-conv
+rule R9
+class R
+file internal/check/expr.go
+anchor \tu.pendingFnValue(e, want, t)\n
+replace \t_ = want\n
+also-file internal/check/pendingfnvalues.go
+also-anchor \t\t\tu.convertItemRead(e)\n
+also-replace \t\t\t_ = e\n
+note E0608 for a module-private function whose flows are inferred, given as a fn value to a parameter, a typed local or a typed local whose from clause names the wrong source: without the conversion the value's fn type judges every call through it, so the function's inferred store or result source is lost and keep holds a dead block-local
+witness GEN-privfn-arg.mk GEN-privfn-typed.mk
+end
+
+mutant M-GEN-privfn-deferred
+rule R9
+class R
+file internal/check/privateflows.go
+anchor \t\t\tWantType: want,\n
+replace \t\t\tWantType: types.NoType,\n
+note E0608 for a typed binding whose fn type's from clause names another source than the module-private function's inferred result: the conversion is judged once the function's flows are solved, and with the binding's fn type dropped from the deferred conversion only representability is judged, so the from clause stands, keep is taken from r and holds a dead block-local through the result
+witness GEN-privfn-result.mk
+end
+
+mutant M-GEN-privcomp-conv
+rule R9
+class R
+file internal/check/expr.go
+anchor \tu.pendingFnValue(e, want, t)\n
+replace \t_ = want\n
+also-file internal/check/pendingfnvalues.go
+also-anchor \t\t\tu.convertItemRead(e)\n
+also-replace \t\t\t_ = e\n
+note E0608 for a module-private function whose flows are inferred, held in an array, an optional or a struct field of a fn type that declares no store: each element, payload or field value is a conversion, and without it a call through the composite stores nothing, so keep holds a dead block-local
+witness GEN-privcomp-array.mk GEN-privcomp-opt.mk GEN-privcomp-record.mk
+end
+
+mutant M-GEN-spawnpriv-taskflow
+rule R17
+class R
+file internal/borrow/taskflow.go
+anchor \treturn c.noteBoundaryTaskFlows(ctx, t, fv, entryH, scope, sp, helper, touched)\n
+replace \treturn touched\n
+note a spawned module-private function whose flows are inferred records no task flow from its boundary writes: a send after the spawn, by name or through an exact local, never reaches the place the reader writes, so *p refers to a dead local
+witness GEN-spawnpriv-chan.mk GEN-spawnpriv-chan-fnval.mk
+end
+
+mutant M-GEN-spawnpriv-boundary
+rule R11 R17
+class R
+file internal/borrow/call.go
+anchor \t\t\tif fv.boundary != nil {\n\t\t\t\tif c.applyBoundaryWrites(
+replace \t\t\tif false && fv.boundary != nil {\n\t\t\t\tif c.applyBoundaryWrites(
+note a spawn's arguments get no store from the spawned module-private function's inferred boundary writes: Th forwards to Tw, so its store is a boundary write, and &short lands in *p unseen
+witness GEN-spawnpriv-nested.mk
+end
+
+mutant M-GEN-spawnpriv-both
+rule R11 R17
+class R
+file internal/borrow/call.go
+anchor \t\t\tif fv.boundary != nil {\n\t\t\t\tif c.applyBoundaryWrites(
+replace \t\t\tif false && fv.boundary != nil {\n\t\t\t\tif c.applyBoundaryWrites(
+also-file internal/borrow/taskflow.go
+also-anchor \treturn c.noteBoundaryTaskFlows(ctx, t, fv, entryH, scope, sp, helper, touched)\n
+also-replace \treturn touched\n
+note a spawned module-private function whose inferred flow is `v into out` is judged twice, as a store at the spawn and as a task flow held to the join: with both dropped, spawned by name or through an exact local, &short lands in *p unseen
+witness GEN-spawnpriv-direct.mk GEN-spawnpriv-fnval.mk
+end
+
+mutant M-GEN-constref-atomic
+rule R1
+class R
+file internal/check/evalreq.go
+anchor \tinterior := []types.ItemID{k.Cell, k.Mutex, k.Chan, k.SpinCore, k.Arena, k.Atomic, k.Scope}\n
+replace \tinterior := []types.ItemID{k.Cell, k.Mutex, k.Chan, k.SpinCore, k.Arena, k.Scope}\n
+note E1002 for a const dyn.SharedRef whose pointee is an atomic, directly or inside a plain struct const: the pointee carries the type its key names, and without the atomic in the read-only walk the const is emitted read-only and a Store through Get faults
+witness GEN-constref-atomic.mk GEN-constref-holder.mk
+end
