@@ -1,7 +1,7 @@
 // Why: Push and Set admit only loans that outlive the scope (a scope from
 // New takes only static loans), so a value Root.Get reads back stays valid
 // after Pop; Get must not tie its result to the Root, or reading a static
-// reference or fn value and popping the root no longer compiles, while a
+// reference or fn value and popping the root would not compile, while a
 // frame reference must still never come back out of a root.
 //
 // What: TestRt_RootScopeReadBack, TestRt_RootScopeReadBackCrossModule and
