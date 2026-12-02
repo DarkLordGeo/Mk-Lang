@@ -1013,6 +1013,30 @@ export HeapPool[T].Get(&self, h: Handle[T]): ?&T
 The value h names; none for a stale, foreign or out-of-range handle,
 never a panic. O(1).
 
+### `HeapPool.GetManyMut`
+
+```
+export HeapPool[T].GetManyMut[const N: int](mut self, handles: [N]Handle[T]): ?[N]mut T from self
+```
+
+- Flows: The result borrows from self.
+
+Lends the values in handle order. Returns none on repeated slots or
+handles that name no live value, and some of an empty array for N = 0.
+O(N^2) duplicate scan, O(N) stack space, no heap or arena allocation.
+
+### `HeapPool.GetManyMut3`
+
+```
+export HeapPool[T].GetManyMut3(mut self, h: Handle[T], k: Handle[T], m: Handle[T]): ?(a: mut T, b: mut T, c: mut T) from self
+```
+
+- Flows: The result borrows from self.
+
+The values of h, k and m, writable in argument order. Returns none if
+two handles name the same slot or any names no live value of this pool.
+O(1); allocates nothing.
+
 ### `HeapPool.GetMut`
 
 ```
@@ -1295,6 +1319,30 @@ export Pool[T].Get(&self, h: Handle[T]): ?&T
 
 The value h names; none for a stale, foreign or out-of-range handle,
 never a panic. O(1).
+
+### `Pool.GetManyMut`
+
+```
+export Pool[T].GetManyMut[const N: int](mut self, handles: [N]Handle[T]): ?[N]mut T from self
+```
+
+- Flows: The result borrows from self.
+
+Lends the values in handle order. Returns none on repeated slots or
+handles that name no live value, and some of an empty array for N = 0.
+O(N^2) duplicate scan, O(N) stack space, no heap or arena allocation.
+
+### `Pool.GetManyMut3`
+
+```
+export Pool[T].GetManyMut3(mut self, h: Handle[T], k: Handle[T], m: Handle[T]): ?(a: mut T, b: mut T, c: mut T) from self
+```
+
+- Flows: The result borrows from self.
+
+The values of h, k and m, writable in argument order. Returns none if
+two handles name the same slot or any names no live value of this pool.
+O(1); allocates nothing.
 
 ### `Pool.GetMut`
 

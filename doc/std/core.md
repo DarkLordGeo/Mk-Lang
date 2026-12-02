@@ -3889,6 +3889,29 @@ export Slice[T].Get(&self, i: int): ?&T
 some(&self[i]) when 0 <= i < Len(), else none; never panics. O(1);
 allocates nothing.
 
+### `Slice.GetManyMut`
+
+```
+export Slice[T].GetManyMut[const N: int](mut self, idx: [N]int): ?[N]mut T from self
+```
+
+- Flows: The result borrows from self.
+
+Lends the elements at idx in input order. Returns none on repeated or
+out-of-range indices, and some of an empty array for N = 0.
+O(N^2) duplicate scan, O(N) stack space, no heap or arena allocation.
+
+### `Slice.GetManyMut3`
+
+```
+export Slice[T].GetManyMut3(mut self, i: int, j: int, k: int): ?(a: mut T, b: mut T, c: mut T) from self
+```
+
+- Flows: The result borrows from self.
+
+The elements at i, j and k, writable in argument order. Returns none
+if any two indices are equal or any is out of range. O(1); allocates nothing.
+
 ### `Slice.GetMut`
 
 ```
