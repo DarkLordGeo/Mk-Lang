@@ -67,7 +67,8 @@ func (t *Tools) StreamClang(ctx context.Context, args []string, dir string, read
 	rerr := read(out)
 	_, _ = io.Copy(io.Discard, out)
 	werr := cmd.Wait()
-	t.process(processCImport).note(NameClang)
+	// Classify the result before the observer can change the context.
+	defer t.process(processCImport).note(NameClang)
 	if rerr != nil {
 		return stderr.Bytes(), rerr
 	}

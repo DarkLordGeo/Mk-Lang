@@ -109,7 +109,8 @@ func (e processEvent) runBoth(ctx context.Context, tool, path string, args []str
 	cmd.Stderr = &stderr
 	err := cmd.Run()
 	if cmd.Process != nil {
-		e.note(tool)
+		// Classify the result before the observer can change the context.
+		defer e.note(tool)
 	}
 	if err == nil {
 		return stdout.Bytes(), stderr.Bytes(), nil
