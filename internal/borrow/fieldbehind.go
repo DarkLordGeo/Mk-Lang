@@ -13,9 +13,11 @@
 // A loan does not say where inside its place the argument points (a shared
 // reborrow `&r.inner` and a result held from `&o` keep o's loan), so a loan
 // is read at the path's level only when its place has the type the path
-// starts in, the argument's referent: no value contains a value of its own
-// type by value, so the argument then points at the whole place
-// (wholePlaceLoan, subplace.go, as a read in the body). Such a loan of a
+// starts in, the argument's referent, both through any ?T: no value contains
+// a value of its own type by value, and a ?T holds its T at its payload, so
+// the argument then points at the whole place, or at the payload whose
+// fields a split keeps (wholePlaceLoan, subplace.go, as a read in the body).
+// Such a loan of a
 // whole split root or payload keeps the set of field path[0] (a split holds
 // top-level fields only), and the loan of a reference parameter's own
 // referent re-tags its inner loan with the whole path, as a read of that path

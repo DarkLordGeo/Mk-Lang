@@ -584,8 +584,8 @@ func (c *checker) outerAlloc(s setID, p pathID) setID {
 // path between p's first deref and the next one, index steps skipped
 // When the last field's references all refer to allocators, the tagged
 // loan targets p#A. The inner loan of a reference parameter whose referent is
-// not the type after p's first deref stays untagged (subplaceInner): p's
-// reference points inside that referent, not at it.
+// not the type after p's first deref, both through any ?T, stays untagged
+// (subplaceInner): p's reference points inside that referent, not at it.
 func (c *checker) tag(s setID, p pathID) setID {
 	pi := c.paths.get(p)
 	var fields []uint32
