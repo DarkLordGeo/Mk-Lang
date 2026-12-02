@@ -562,6 +562,7 @@ func (w *world) linkPlanFor(insts *mono.Instances, globals []codegen.Global, cob
 				Text("tool", "mk").Text("archive", label).Text("member", m.name))
 		}
 	}
+	ds = append(ds, p.crtFaults(w, insts, globals, cobjs, pulled)...) // links_crt.go
 	return p, ds
 }
 
