@@ -202,8 +202,9 @@ ResetLimiter.Allow(mut self, now: time.Instant): bool {
 }
 
 // Builds a Stateless Reset packet strictly shorter than trigger_len (at least
-// 21 bytes, RFC 9000 10.3, 10.3.3). Returns bytes written, or
-// 0 if trigger_len <= 21 or out is too short. O(len).
+// 21 bytes, RFC 9000 10.3, 10.3.3). Returns bytes written, or 0 if
+// trigger_len <= 21, out is too short, or the unpredictable filler cannot be
+// drawn from io. O(len).
 WriteStatelessReset(io: Io, out: mut []u8, token: &[16]u8, trigger_len: int): int {
     if trigger_len <= MinShortPacketLen {
         return 0
@@ -219,7 +220,9 @@ WriteStatelessReset(io: Io, out: mut []u8, token: &[16]u8, trigger_len: int): in
         return 0
     }
     prefix := n - 16
-    crypto.Random(io, mut out[0..prefix]) else {}
+    crypto.Random(io, mut out[0..prefix]) else {
+        return 0
+    }
     // Short-header shape: bit 0x80 = 0 (short), bit 0x40 = 1 (fixed bit).
     out[0] = (out[0] & 0x3f) | 0x40
     (mut out[prefix..n]).CopyFrom(token[..])
