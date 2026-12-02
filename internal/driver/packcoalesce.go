@@ -8,14 +8,15 @@
 // What: world.coalescePacks, which merges large user modules into size-capped
 // super-packs and buckets small std and user modules.
 //
-// How: the grouping is a pure function of the sorted mono.Partition output,
-// module paths, and types.Module.Imports (never cache state, GOMAXPROCS, or
-// file paths):
+// How: the grouping depends on the sorted mono.Partition output, the build
+// configuration, module paths, and types.Module.Imports (never cache state,
+// GOMAXPROCS, or file paths):
 //   - Std packs stay separate from user packs. Only small non-runtime std
 //     modules share buckets. The rest merge within each module, up to
 //     maxStdPackOps.
 //   - Large user modules (total ops > maxBucketModOps, such as a hub Main)
 //     keep their own packs isolated, with coarser name-based cuts and an ops cap.
+//     Native dev super-packs separate asm bodies so fallback stays local.
 //   - Small user modules keep their original packs when the build has at most
 //     userCoalesceThreshold user packs. Otherwise they are stratified into
 //     two tiers using types.Module.Imports:
@@ -108,6 +109,9 @@ func (w *world) coalescePacks(in *mono.Instances, packs []mono.Pack) []mono.Pack
 	var stdBuckets [stdPackBuckets][]mono.Pack
 	var small []modGroup
 	userPackCount := 0
+	optimized := w.cfg.Profile.Optimized()
+	isolateAsm := !optimized && w.cfg.Backend == BackendNative && w.cfg.Target.Arch == types.ArchX64 &&
+		(w.cfg.Target.OS == types.OSWindows || w.cfg.Target.OS == types.OSLinux)
 	// mono.Partition sorts packs by owning module, so each module is one run.
 	for start := 0; start < len(packs); {
 		owner := packs[start].Owner
@@ -129,7 +133,12 @@ func (w *world) coalescePacks(in *mono.Instances, packs []mono.Pack) []mono.Pack
 		}
 		userPackCount += len(ps)
 		if ops > maxBucketModOps {
-			out = append(out, superPacks(in, ps, path, w.cfg.Profile.Optimized())...)
+			if isolateAsm {
+				var asm []mono.Pack
+				ps, asm = splitAsmPacks(in, ps, path)
+				out = append(out, superPacks(in, asm, path, optimized)...)
+			}
+			out = append(out, superPacks(in, ps, path, optimized)...)
 		} else {
 			small = append(small, modGroup{path: path, owner: owner, packs: ps, ops: ops})
 		}
@@ -146,7 +155,7 @@ func (w *world) coalescePacks(in *mono.Instances, packs []mono.Pack) []mono.Pack
 		}
 	} else {
 		targetBuckets := userPackBuckets
-		if !w.cfg.Profile.Optimized() {
+		if !optimized {
 			targetBuckets = devUserPackBuckets
 		}
 		if len(small) <= targetBuckets {
@@ -267,6 +276,46 @@ func isolatedStdPack(path string) bool {
 	return false
 }
 
+// splitAsmPacks keeps the two member streams in partition order so their
+// name cuts and size caps are independent. Inline asm (including naked
+// bodies) sends the whole pack to LLVM, not just the member that uses it.
+func splitAsmPacks(in *mono.Instances, packs []mono.Pack, path string) (plain, asm []mono.Pack) {
+	hasAsm := func(fi int) bool { return len(in.List[fi].Body.Asms) != 0 }
+	first := slices.IndexFunc(packs, func(pk mono.Pack) bool {
+		return slices.ContainsFunc(pk.Members, hasAsm)
+	})
+	if first < 0 {
+		return packs, nil
+	}
+	plain = slices.Clone(packs[:first])
+	for _, pk := range packs[first:] {
+		for start := 0; start < len(pk.Members); {
+			isAsm := hasAsm(pk.Members[start])
+			end := start + 1
+			for end < len(pk.Members) && hasAsm(pk.Members[end]) == isAsm {
+				end++
+			}
+			part := packFragment(in, pk, path, start, end)
+			if isAsm {
+				asm = append(asm, part)
+			} else {
+				plain = append(plain, part)
+			}
+			start = end
+		}
+	}
+	return plain, asm
+}
+
+func packFragment(in *mono.Instances, pk mono.Pack, path string, start, end int) mono.Pack {
+	if start > 0 {
+		name := in.List[pk.Members[start]].Key.Hash
+		pk.Name = path + "." + hex.EncodeToString(name[:8])
+	}
+	pk.Members, pk.Instances = pk.Members[start:end], pk.Instances[start:end]
+	return pk
+}
+
 // superPacks regroups a large module's packs in partition order. It cuts after
 // name anchors using a coarser modulus than mono.Partition and before adding
 // a member that would exceed the ops cap. An indivisible oversized member
@@ -291,13 +340,7 @@ func superPacks(in *mono.Instances, packs []mono.Pack, path string, optimized bo
 			if start == end {
 				return
 			}
-			part := pk
-			if start > 0 {
-				name := in.List[pk.Members[start]].Key.Hash
-				part.Name = path + "." + hex.EncodeToString(name[:8])
-			}
-			part.Members, part.Instances = pk.Members[start:end], pk.Instances[start:end]
-			pending = append(pending, part)
+			pending = append(pending, packFragment(in, pk, path, start, end))
 			start = end
 		}
 		for i, fi := range pk.Members {
