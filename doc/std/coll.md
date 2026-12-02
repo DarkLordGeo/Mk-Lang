@@ -1,14 +1,16 @@
 # std.coll
 
-`std.coll` adds five container families to the prelude's `List`, `Map` and `Set`.
+`std.coll` adds seven container families to the prelude's `List`, `Map` and `Set`.
 
 - `SmallList` and `HeapSmallList`, lists with inline storage for up to `N` elements before spilling.
 - `Deque` and `HeapDeque`, double-ended queues.
 - `PriorityQueue` and `HeapPriorityQueue`, which always give their least element.
 - `BTree` and `HeapBTree`, maps that keep their keys in order.
+- `BTreeSet`, a set that keeps its members in order, with union, intersection and difference.
+- `HeapSet`, the heap form of the prelude's hash `Set`, with the same set operations.
 - `Bitset` and `HeapBitset`, fixed and dynamically growing sets of small integers.
 
-Reach for it when a `List` or a `Map` does the job badly. That is when small lists should stay inline without allocating, when you push at the front, want "the next smallest", iterate in sorted order or over a range of keys, or keep one bit per flag.
+Reach for it when a `List`, a `Map` or a `Set` does the job badly. That is when small lists should stay inline without allocating, when you push at the front, want "the next smallest", iterate in sorted order or over a range of keys, combine sets, keep a set that outlives any arena, or keep one bit per flag.
 
 Read the [library guide](README.md) first.
 
@@ -25,7 +27,7 @@ import std.coll
 - [Freeing a heap container](#freeing-a-heap-container)
 - [Linear elements](#linear-elements)
 - [Memory and cost](#memory-and-cost)
-- [Examples](#examples): [a queue with two ends](#a-queue-with-two-ends), [the next job by due date](#the-next-job-by-due-date), [sorted keys and ranges](#sorted-keys-and-ranges), [a sieve in a bitset](#a-sieve-in-a-bitset), [a heap tree that owns its values](#a-heap-tree-that-owns-its-values), [inline lists that spill only when needed](#inline-lists-that-spill-only-when-needed), [a heap priority queue and growing bitsets](#a-heap-priority-queue-and-growing-bitsets)
+- [Examples](#examples): [a queue with two ends](#a-queue-with-two-ends), [the next job by due date](#the-next-job-by-due-date), [sorted keys and ranges](#sorted-keys-and-ranges), [a sieve in a bitset](#a-sieve-in-a-bitset), [a heap tree that owns its values](#a-heap-tree-that-owns-its-values), [inline lists that spill only when needed](#inline-lists-that-spill-only-when-needed), [a heap priority queue and growing bitsets](#a-heap-priority-queue-and-growing-bitsets), [sets in order and set operations](#sets-in-order-and-set-operations), [a hash set on the heap](#a-hash-set-on-the-heap)
 - [API](#api)
 
 ## The main pieces
@@ -36,17 +38,21 @@ import std.coll
 | Push and pop at both ends, index or iterate from the front | `Deque`: `Push`, `Pop`, `PushFront`, `PopFront`, `Get`, `GetMut`, `Iter`, `IterMut`, `AsSlices`, `Clear` |
 | Take the least element first | `PriorityQueue`: `Push`, `Pop`, `Peek`, `Clear` |
 | A map in key order, with ranges | `BTree`: `Set`, `Replace`, `Get`, `GetMut`, `Has`, `Remove`, `Iter`, `IterMut`, `Range`, `RangeMut` |
+| A set in order, with ranges and set operations | `BTreeSet`: `Add`, `Has`, `Remove`, `Take`, `First`, `Last`, `Iter`, `Range`, `IsSubset`, `IsDisjoint`, `Union`, `Intersection`, `Difference`, `SymmetricDifference` |
+| A hash set whose members may own memory or be linear | `HeapSet`: `Add`, `Has`, `Remove`, `Take`, `Iter`, and the set operations of `BTreeSet` |
 | One bit per small integer | `Bitset`: `Set`, `Remove`, `Has`, `Count`, `ClearAll`, `IterOnes`; `HeapBitset` adds `Resize`, `Union`, `Intersect` |
 | The same, outliving any arena | `HeapSmallList`, `HeapDeque`, `HeapPriorityQueue`, `HeapBTree`, `HeapBitset` |
 | Give a heap container back | `Free`, `FreeEmpty`, `FreeEach` |
 
-Every container has `New` and `Len`. `SmallList`, `Deque`, `PriorityQueue`, `BTree` and `Bitset` take an `&Arena`; `HeapSmallList`, `HeapDeque`, `HeapPriorityQueue`, `HeapBTree` and `HeapBitset` take an `&Alloc`.
+Every container has `New` and `Len`. `SmallList`, `Deque`, `PriorityQueue`, `BTree`, `BTreeSet` and `Bitset` take an `&Arena`; `HeapSmallList`, `HeapDeque`, `HeapPriorityQueue`, `HeapBTree`, `HeapSet` and `HeapBitset` take an `&Alloc`.
 
 ## Arena and heap forms
 
-`SmallList`, `Deque`, `PriorityQueue`, `BTree` and `Bitset` live in an arena, as `List` does. They need no release: the arena frees them with everything else it holds. Each is a view that borrows its arena, so the arena is not reset or freed while the container is in use.
+`SmallList`, `Deque`, `PriorityQueue`, `BTree`, `BTreeSet` and `Bitset` live in an arena, as `List` does. They need no release: the arena frees them with everything else it holds. Each is a view that borrows its arena, so the arena is not reset or freed while the container is in use.
 
 `HeapSmallList`, `HeapDeque`, `HeapPriorityQueue`, `HeapBTree` and `HeapBitset` are the heap forms, as `HeapList` is the heap form of `List`. They follow the library's [heap-container rules](README.md#3-memory-allocators-and-arenas). A call that grows the container or gives its storage back panics (`wrong allocator`, code 12) when the `a` it is given is not the allocator given to `New`. An operation with room does not check `a`. Outgrown buffers on `HeapSmallList`, `HeapDeque`, `HeapPriorityQueue`, and `HeapBitset` are freed immediately on growth. All heap forms are `Send` and `Share` when their elements are.
+
+`HeapSet` is the heap form of the prelude's arena `Set`. It checks its allocator on every `Add`, not only on growth, and frees its old arrays when it grows.
 
 `SmallList`, `HeapSmallList`, `Deque`, `HeapDeque`, `BTree` and `HeapBTree` provide `GetMut` and `IterMut` (`BTree` and `HeapBTree` also provide `RangeMut`) to borrow elements mutably while iterating or indexing. Both `GetMut` and `Get` return `none` rather than panic for an out-of-range index or missing key.
 
@@ -55,6 +61,8 @@ Every container has `New` and `Len`. `SmallList`, `Deque`, `PriorityQueue`, `BTr
 - `SmallList[T, N]` and `HeapSmallList[T, N]` keep elements in index order (`0..Len()`), implement `Slice[T]`, store up to `N` elements directly inside the container value with no allocation (`IsSpilled() == false`), and spill to the arena or allocator once `Len()` passes `N`.
 - `PriorityQueue[T]` and `HeapPriorityQueue[T]` need `T: Ord`. `Pop` and `Peek` give the least element by `Ord.Less`. Equal elements come out in no stated order.
 - `BTree[K, V]` and `HeapBTree[K, V]` need `K: Ord` and iterate in ascending key order. `Range(lo, hi)` and `RangeMut(lo, hi)` run from `lo` up to, not including, `hi`, and are empty unless `lo < hi`.
+- `BTreeSet[T]` needs `T: Ord` and iterates in ascending order; `First` and `Last` are the least and greatest member, and `Range(lo, hi)` runs as `BTree`'s does. `Union`, `Intersection`, `Difference` and `SymmetricDifference` are lazy iterators over both sets that yield the result in ascending order, each member once, and allocate nothing.
+- `HeapSet[T]` needs `T: Hash + Eq`, and its order is unspecified, as `Map`'s is. Its `Union` and `SymmetricDifference` yield the members from `self` first, then those from `other`; `Intersection` and `Difference` walk `self` only.
 - In a `Deque` or `HeapDeque`, `Get(0)` is the front and `Get(Len() - 1)` the back; `PushFront` adds before `Get(0)`. `Iter` and `IterMut` walk elements from front to back, and `AsSlices` exposes the ring's one or two contiguous segments.
 - A `Bitset` holds a fixed `bits` count set at `New`, all clear initially, and an index outside `0..Len()` panics (`bounds`, code 2). A `HeapBitset` starts at `Len() == 0`, grows dynamically on `Set` or `Resize` (panicking code 2 only for negative indices), supports word-level `Union` and `Intersect`, and both bitsets provide `ClearAll` and hardware-accelerated `IterOnes`.
 
@@ -71,6 +79,8 @@ Every container has `New` and `Len`. `SmallList`, `Deque`, `PriorityQueue`, `BTr
 - A `Set` that finds its key frees the old value, and the key it was given.
 - A `Replace` frees the key it was given, and returns the old value.
 
+`HeapSet.Add` of a member already present frees the member it was given and keeps the stored one.
+
 ## Linear elements
 
 No call drops a linear value without saying so. Where a call would drop a key or a value and cannot free it, or would store it where its arena frees it, the element type must not be linear. A call that breaks this is E0701 at the call:
@@ -79,6 +89,7 @@ No call drops a linear value without saying so. Where a call would drop a key or
 - `HeapSmallList.Set` (`Replace` returns the old value instead) and `HeapBTree.Set` need non-linear or `Free` values; `HeapSmallList.Extend` and `HeapBTree.Replace` need non-linear elements/keys (`HeapSmallList.Clear` and `HeapPriorityQueue.Clear` panic code 11 if called while linear elements remain).
 - An arena container frees what it holds with its arena, unconsumed, so it holds no linear value: `SmallList`'s `Push`/`Insert`/`Set`/`Extend`, `Deque`'s `Push`/`PushFront`, `PriorityQueue.Push` and the arena `BTree`'s `Set` and `Replace` refuse a linear element, key or value. The diagnostic names `HeapSmallList`, `HeapDeque`, `HeapPriorityQueue` or `HeapBTree`, which hold one.
 - `Remove` by key, on either tree, drops the stored key, so `K` may not be linear.
+- The sets check linear members when the program runs. `BTreeSet.Add` of a linear member panics (code 8), since the arena would free it. `HeapSet.Remove` of a linear member panics (code 8): `Take` hands it back instead. A `HeapSet` of linear members that are not `Free` panics (code 11) in `Free`, or in an `Add` that finds the member present: end it with `FreeEach`.
 
 ```mk
 // verdict: reject E0701
@@ -113,6 +124,9 @@ The [memory guide](../memory.md#r2-linear-values-are-consumed-exactly-once-on-ev
 | `PriorityQueue.Peek` / `HeapPriorityQueue.Peek` | O(1) | None |
 | `BTree` and `HeapBTree`: `Get`, `GetMut`, `Set`, `Remove` | O(log n) | At most one node per level, on `Set` |
 | `Iter`, `IterMut`, `Range`, `RangeMut` (`BTree` / `HeapBTree`) | O(log n) to start, O(1) amortized a step | None |
+| `BTreeSet`: `Add`, `Has`, `Remove`, `Take`, `First`, `Last` | O(log n) | At most one node per level, on `Add` |
+| `HeapSet`: `Add`, `Has`, `Remove`, `Take` | Expected O(1) | A full table doubles its arrays on `Add` and frees the old ones |
+| Set operations: `Union`, `Intersection`, `Difference`, `SymmetricDifference`, `IsSubset`, `IsDisjoint` | `BTreeSet`: O(n + m) compares for a whole walk; `HeapSet`: expected O(1) a member, plus a walk over the tables | None |
 | `Bitset` and `HeapBitset`: `Set`, `Remove`, `Has` | O(1) (`HeapBitset.Set` amortized on growth) | `Bitset`: none after `New`; `HeapBitset`: grows word buffer and frees the old one |
 | `Count`, `ClearAll`, `Union`, `Intersect`, `IterOnes` | O(Len() / 64); `IterOnes` next set bit is O(words skipped) | `Union` grows if needed; others none |
 
@@ -397,6 +411,86 @@ pop 30
 count=3, len=131
 ```
 
+### Sets in order and set operations
+
+```mk
+// verdict: ok
+import std.coll
+
+export Main(sys: &System): OutOfMemory|WriteError!void {
+    var a := coll.BTreeSet[int].New(sys.arena)
+    var b := coll.BTreeSet[int].New(sys.arena)
+    for x in [5, 1, 9, 3, 7] {
+        _ = try a.Add(x)
+    }
+    for x in [3, 4, 5, 6] {
+        _ = try b.Add(x)
+    }
+    again := try a.Add(9) // already a member
+    try sys.Print("{n} members, added 9 again: {again}\n", (n: a.Len(), again))
+    try sys.Print("least {lo}, greatest {hi}\n", (lo: *a.First().Must(), hi: *a.Last().Must()))
+    var both := a.Intersection(&b)
+    for x := both.Next() {
+        try sys.Print("in both: {x}\n", (x: *x))
+    }
+    var only := a.Difference(&b)
+    for x := only.Next() {
+        try sys.Print("only in a: {x}\n", (x: *x))
+    }
+    var mid := a.Range(&2, &8)
+    for x := mid.Next() {
+        try sys.Print("in 2..8: {x}\n", (x: *x))
+    }
+    try sys.Print("disjoint: {d}\n", (d: a.IsDisjoint(&b)))
+}
+```
+
+```text
+$ mk run sets.mk
+5 members, added 9 again: false
+least 1, greatest 9
+in both: 3
+in both: 5
+only in a: 1
+only in a: 7
+only in a: 9
+in 2..8: 3
+in 2..8: 5
+in 2..8: 7
+disjoint: false
+```
+
+- `Add` returns whether the member was new; a present one keeps its place.
+- The operations walk both sets at once, in ascending order, and allocate nothing; add what they yield to another set to keep it.
+
+### A hash set on the heap
+
+```mk
+// verdict: ok
+import std.coll
+
+export Main(sys: &System): OutOfMemory|WriteError!void {
+    a := sys.heap.Alloc()
+    var seen := coll.HeapSet[str].New(a)
+    onerr seen.Free(a)
+    var repeats := 0
+    for w in ["to", "be", "or", "not", "to", "be"] {
+        if !try seen.Add(a, w) {
+            repeats += 1
+        }
+    }
+    try sys.Print("{n} distinct, {repeats} repeated, has or: {o}\n", (n: seen.Len(), repeats, o: seen.Has(&"or")))
+    seen.Free(a)
+}
+```
+
+```text
+$ mk run words.mk
+4 distinct, 2 repeated, has or: true
+```
+
+- `HeapSet` is linear: `onerr` frees it on the error path, and `Free` at the end.
+
 ## API
 
 <!-- api:begin -->
@@ -590,6 +684,227 @@ export BTreeIterMut[K, V].Next(mut self): ?(key: &K, value: mut V) from self.tre
 
 The next entry with a shared key and mutable value, or none after the
 last. O(1) amortized.
+
+### `BTreeSet`
+
+```
+export view struct BTreeSet[T: Ord]
+```
+
+An ordered set in an arena: Add, Has and Remove in O(log n), iteration
+in ascending order, and the set operations in one merged pass. T needs
+Ord. Its nodes live in the arena and are freed with it; a node emptied
+by Remove is reused by a later Add. The arena frees the members
+unconsumed, so the set holds no linear member: Add of one panics with
+code 8. A HeapSet holds them.
+
+### `BTreeSet.Add`
+
+```
+export BTreeSet[T].Add(mut self, x: T into self): OutOfMemory!bool
+```
+
+- Errors: OutOfMemory
+
+Adds x and returns true when it was not a member. When it was, the
+stored member stays and x is dropped. Panics (code 8) when T is linear,
+since the arena would free the member unconsumed. Fails with
+OutOfMemory when a node split needs a node the arena cannot give; the
+nodes are allocated before anything moves, so x is then not consumed
+and the set is unchanged. O(log n) nodes and O(B log n) compares;
+allocates at most one node per level.
+
+### `BTreeSet.Difference`
+
+```
+export BTreeSet[T].Difference(&self, other: &BTreeSet[T]): BTreeSetOpIter[T] from self, other
+```
+
+- Flows: The result borrows from self and other.
+
+The members of self that are not members of other, in ascending order.
+Lazy, as Union.
+
+### `BTreeSet.First`
+
+```
+export BTreeSet[T].First(&self): ?&T from self
+```
+
+- Flows: The result borrows from self.
+
+The least member; none when the set is empty. O(log n).
+
+### `BTreeSet.Has`
+
+```
+export BTreeSet[T].Has(&self, x: &T): bool
+```
+
+Whether x is a member. O(log n).
+
+### `BTreeSet.Intersection`
+
+```
+export BTreeSet[T].Intersection(&self, other: &BTreeSet[T]): BTreeSetOpIter[T] from self, other
+```
+
+- Flows: The result borrows from self and other.
+
+The members of both self and other, in ascending order, yielded from
+self. Lazy, as Union.
+
+### `BTreeSet.IsDisjoint`
+
+```
+export BTreeSet[T].IsDisjoint(&self, other: &BTreeSet[T]): bool
+```
+
+Whether self and other share no member. O(n + m) compares, stopping at
+the first shared member.
+
+### `BTreeSet.IsSubset`
+
+```
+export BTreeSet[T].IsSubset(&self, other: &BTreeSet[T]): bool
+```
+
+Whether every member of self is a member of other. O(n + m) compares,
+stopping at the first member other lacks; false at once when self has
+more members.
+
+### `BTreeSet.Iter`
+
+```
+export BTreeSet[T].Iter(&self): BTreeSetIter[T]
+```
+
+- Flows: The result borrows from self.
+
+Every member in ascending order. O(log n) to start, O(1) amortized a
+step.
+
+### `BTreeSet.Last`
+
+```
+export BTreeSet[T].Last(&self): ?&T from self
+```
+
+- Flows: The result borrows from self.
+
+The greatest member; none when the set is empty. O(log n).
+
+### `BTreeSet.Len`
+
+```
+export BTreeSet[T].Len(&self): int
+```
+
+The number of members. O(1).
+
+### `BTreeSet.New`
+
+```
+export BTreeSet[T].New(a: &Arena): BTreeSet[T]
+```
+
+- Flows: The result borrows from a.
+
+An empty BTreeSet in a. O(1); allocates nothing until the first Add.
+
+### `BTreeSet.Range`
+
+```
+export BTreeSet[T].Range(&self, lo: &T, hi: &T): BTreeSetIter[T] from self
+```
+
+- Flows: The result borrows from self.
+
+The members x with lo <= x < hi in ascending order. Empty unless
+lo < hi. O(log n) to start, then O(1) amortized a step.
+
+### `BTreeSet.Remove`
+
+```
+export BTreeSet[T].Remove(mut self, x: &T): bool
+```
+
+Removes x and returns whether it was a member; the stored member is
+dropped. O(log n); it allocates nothing, and a node it empties is kept
+for the next split.
+
+### `BTreeSet.SymmetricDifference`
+
+```
+export BTreeSet[T].SymmetricDifference(&self, other: &BTreeSet[T]): BTreeSetOpIter[T] from self, other
+```
+
+- Flows: The result borrows from self and other.
+
+The members of exactly one of self and other, in ascending order. Lazy,
+as Union.
+
+### `BTreeSet.Take`
+
+```
+export BTreeSet[T].Take(mut self, x: &T): ?T
+```
+
+- Flows: The result borrows what self refers to; self is free after the call. The result borrows what x refers to; x is free after the call.
+
+Removes x's member and returns it; none when x is not a member.
+O(log n); it allocates nothing.
+
+### `BTreeSet.Union`
+
+```
+export BTreeSet[T].Union(&self, other: &BTreeSet[T]): BTreeSetOpIter[T] from self, other
+```
+
+- Flows: The result borrows from self and other.
+
+The members of self or other, each once, in ascending order; a member
+of both is yielded from self. Lazy: O(n + m) compares for the whole
+walk, and it allocates nothing.
+
+### `BTreeSetIter`
+
+```
+export view struct BTreeSetIter[T]
+```
+
+The members of a BTreeSet in ascending order, made by Iter and Range.
+
+### `BTreeSetIter.Next`
+
+```
+export BTreeSetIter[T].Next(mut self): ?&T from self.tree
+```
+
+- Flows: The result borrows what self.tree refers to; self is free after the call.
+
+The next member, or none after the last. O(1) amortized.
+
+### `BTreeSetOpIter`
+
+```
+export view struct BTreeSetOpIter[T: Ord]
+```
+
+The members of one of the four operations on two ordered sets, in
+ascending order, made by Union, Intersection, Difference and
+SymmetricDifference. Both sets stay borrowed while it lives.
+
+### `BTreeSetOpIter.Next`
+
+```
+export BTreeSetOpIter[T].Next(mut self): ?&T from self.a, self.b
+```
+
+- Flows: The result borrows what self.a refers to; self is free after the call. The result borrows what self.b refers to; self is free after the call.
+
+The next member of the operation, or none after the last. O(1)
+amortized a member of either set it passes.
 
 ### `Bitset`
 
@@ -1394,6 +1709,221 @@ export HeapPriorityQueue[T].Push(mut self, a: &Alloc, x: T into self): OutOfMemo
 Adds x, growing from a (code 12 if not owner) and freeing any outgrown
 buffer immediately. Fails with OutOfMemory without consuming x on
 allocation failure. Amortized O(log n) compares.
+
+### `HeapSet`
+
+```
+export linear view struct HeapSet[T: Hash + Eq]
+```
+
+A hash set on an allocator. Add, Has and Remove take expected O(1);
+iteration order is unspecified, and depends only on the member type and
+the insertions and removals. The members hash with the fixed function
+Map.New uses, so whoever picks them can make them collide and each
+operation O(n). It remembers its allocator, and an Add, Free, FreeEmpty
+or FreeEach with another one panics (code 12). It is linear: give it
+back with Free, FreeEmpty or FreeEach. It is Send and Share when T is.
+
+### `HeapSet.Add`
+
+```
+export HeapSet[T].Add(mut self, a: &Alloc, x: T into self): OutOfMemory!bool
+```
+
+- Errors: OutOfMemory
+
+Adds x and returns true when it was not a member. When it was, the
+stored member stays and x is freed with a, with its Free, as
+HeapMap.Replace frees a given key; a linear T that is not Free then
+panics (code 11): use Has first. Panics (code 12) when a is not the
+allocator given to New. OutOfMemory when the table cannot grow, and then
+the caller still owns x and the set is unchanged. Expected O(1); growth
+doubles the table and is amortized O(1).
+
+### `HeapSet.Difference`
+
+```
+export HeapSet[T].Difference(&self, other: &HeapSet[T]): HeapSetOpIter[T] from self, other
+```
+
+- Flows: The result borrows from self and other.
+
+The members of self that are not members of other, in self's order.
+Lazy, as Union, walking self only.
+
+### `HeapSet.FreeEach`
+
+```
+export HeapSet[T].FreeEach(self, a: &Alloc, const release: fn(T))
+```
+
+Hands every member to release, in the set's order, then frees the
+table. Use it for members that are linear and not Free. Panics (code
+12) when a is not the allocator given to New. release may capture
+locals and must consume its argument. O(capacity) and n calls of
+release.
+
+### `HeapSet.FreeEmpty`
+
+```
+export HeapSet[T].FreeEmpty(self, a: &Alloc)
+```
+
+Frees the table of an empty set. Panics (code 11) when it holds a
+member, and (code 12) when a is not the allocator given to New. O(1).
+
+### `HeapSet.Has`
+
+```
+export HeapSet[T].Has(&self, x: &T): bool
+```
+
+Whether x is a member. Expected O(1); allocates nothing.
+
+### `HeapSet.Intersection`
+
+```
+export HeapSet[T].Intersection(&self, other: &HeapSet[T]): HeapSetOpIter[T] from self, other
+```
+
+- Flows: The result borrows from self and other.
+
+The members of self that are members of other, in self's order. Lazy,
+as Union, walking self only.
+
+### `HeapSet.IsDisjoint`
+
+```
+export HeapSet[T].IsDisjoint(&self, other: &HeapSet[T]): bool
+```
+
+Whether self and other share no member. Expected O(min(n, m)): one
+lookup per member of the smaller set, stopping at the first shared one.
+
+### `HeapSet.IsSubset`
+
+```
+export HeapSet[T].IsSubset(&self, other: &HeapSet[T]): bool
+```
+
+Whether every member of self is a member of other. Expected O(n): one
+lookup in other per member of self, by its stored hash, stopping at the
+first one other lacks; false at once when self has more members.
+
+### `HeapSet.Iter`
+
+```
+export HeapSet[T].Iter(&self): HeapSetIter[T]
+```
+
+- Flows: The result borrows from self.
+
+Every member, in the set's unspecified order. O(1); a full walk is
+O(capacity), and the table never shrinks.
+
+### `HeapSet.Len`
+
+```
+export HeapSet[T].Len(&self): int
+```
+
+The number of members. O(1).
+
+### `HeapSet.New`
+
+```
+export HeapSet[T].New(a: &Alloc): HeapSet[T]
+```
+
+- Flows: The result borrows from a.
+
+An empty set on a. O(1); allocates nothing until the first Add.
+
+### `HeapSet.Remove`
+
+```
+export HeapSet[T].Remove(mut self, x: &T): bool
+```
+
+Removes x and returns whether it was a member. The stored member is
+dropped, so a linear T panics (code 8): use Take. Expected O(1); frees
+nothing.
+
+### `HeapSet.SymmetricDifference`
+
+```
+export HeapSet[T].SymmetricDifference(&self, other: &HeapSet[T]): HeapSetOpIter[T] from self, other
+```
+
+- Flows: The result borrows from self and other.
+
+The members of exactly one of self and other: those of self that other
+lacks, then those of other that self lacks. Lazy, as Union.
+
+### `HeapSet.Take`
+
+```
+export HeapSet[T].Take(mut self, x: &T): ?T
+```
+
+- Flows: The result borrows what self refers to; self is free after the call. The result borrows what x refers to; x is free after the call.
+
+Removes x's member and returns it, a linear one included; none when x
+is not a member. Expected O(1); frees nothing.
+
+### `HeapSet.Union`
+
+```
+export HeapSet[T].Union(&self, other: &HeapSet[T]): HeapSetOpIter[T] from self, other
+```
+
+- Flows: The result borrows from self and other.
+
+The members of self or other, each once: every member of self, then the
+members of other that self lacks. Lazy: a full walk takes expected
+O(n + m) lookups and the two tables' capacities, and allocates nothing.
+
+### `HeapSetIter`
+
+```
+export view struct HeapSetIter[T]
+```
+
+The members of a HeapSet in its unspecified order, made by Iter.
+
+### `HeapSetIter.Next`
+
+```
+export HeapSetIter[T].Next(mut self): ?&T from self.t
+```
+
+- Flows: The result borrows what self.t refers to; self is free after the call.
+
+The next member, or none after the last; allocates nothing. A full walk
+is O(capacity).
+
+### `HeapSetOpIter`
+
+```
+export view struct HeapSetOpIter[T: Hash + Eq]
+```
+
+The members of one of the four operations on two hash sets, made by
+Union, Intersection, Difference and SymmetricDifference: those of self
+first, in its order, then those of other. Both sets stay borrowed while
+it lives.
+
+### `HeapSetOpIter.Next`
+
+```
+export HeapSetOpIter[T].Next(mut self): ?&T from self.a, self.b
+```
+
+- Flows: The result borrows what self.a refers to; self is free after the call. The result borrows what self.b refers to; self is free after the call.
+
+The next member of the operation, or none after the last; allocates
+nothing. Expected O(1) a member it passes, besides the walk over the
+tables' slots.
 
 ### `HeapSmallList`
 
