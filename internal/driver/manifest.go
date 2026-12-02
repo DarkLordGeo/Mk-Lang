@@ -92,9 +92,11 @@ type Manifest struct {
 // "" (the Mk runtime) or "none" (sans-runtime C-ABI); libout.go gives them meaning.
 type Bin struct{ Name, Root, LinkScript, CPU, Subsystem, Kind, ABI, Runtime string }
 
-// TargetSel is one pkg.Select: the module directories of one OS.
+// TargetSel is one pkg.Select: the module directories of the targets with
+// one OS and, when Arch is not "", one architecture (select_target.go).
 type TargetSel struct {
 	OS      string
+	Arch    string
 	Modules []ModuleSel
 }
 
@@ -132,8 +134,10 @@ type Link struct{ Name, Kind, Path, Target, Field string }
 
 // Dep is one pkg.Dep: exactly one of Path, URL, Source, Kit and Collection
 // set, Hash with URL, Version exactly with Source (validateDeps). Field is its
-// field path, deps[<index>] (or test_deps[<index>], replace[<index>]).
-type Dep struct{ Name, Path, URL, Hash, Source, Version, Kit, Collection, Field string }
+// field path, deps[<index>] (or test_deps[<index>], replace[<index>]). OS
+// and Arch name the targets whose build it joins, "" for every one
+// (deps_target.go).
+type Dep struct{ Name, Path, URL, Hash, Source, Version, Kit, Collection, OS, Arch, Field string }
 
 // Collection is one pkg.Collection: a named directory holding packages.
 type Collection struct{ Name, Path, Field string }
@@ -665,6 +669,9 @@ func (d *manDecoder) pkg(c cview, t types.TypeID) {
 			for i, e := range d.slice(c, off, ft) {
 				p := name + "[" + strconv.Itoa(i) + "]"
 				sel := TargetSel{OS: d.text(e, st, "os", p+".os")}
+				if ao, ok := d.hasField(st, "arch"); ok {
+					sel.Arch = d.str(e, ao)
+				}
 				for j, me := range d.slice(e, moff, mt) {
 					q := p + ".modules[" + strconv.Itoa(j) + "]"
 					sel.Modules = append(sel.Modules, ModuleSel{Name: d.text(me, modT, "name", q+".name"),
@@ -672,6 +679,7 @@ func (d *manDecoder) pkg(c cview, t types.TypeID) {
 				}
 				m.Targets = append(m.Targets, sel)
 			}
+			d.checkSelections(m.Targets, name)
 		case "c_imports":
 			et := d.w.tab.Get(ft).Elem
 			for i, e := range d.slice(c, off, ft) {
@@ -751,7 +759,8 @@ func (d *manDecoder) fieldsExt(c cview, t types.TypeID) {
 }
 
 // deps decodes a []pkg.Dep field called name at off, of type ft. A Dep's
-// source, version, kit and collection are read by name, so an older std.pkg gives "".
+// source, version, kit, collection, os and arch are read by name, so an
+// older std.pkg gives "".
 func (d *manDecoder) deps(c cview, off uint64, ft types.TypeID, name string) []Dep {
 	var out []Dep
 	dt := d.w.tab.Get(ft).Elem
@@ -761,10 +770,14 @@ func (d *manDecoder) deps(c cview, off uint64, ft types.TypeID, name string) []D
 		for _, f := range []struct {
 			name string
 			to   *string
-		}{{"path", &dep.Path}, {"url", &dep.URL}, {"hash", &dep.Hash}, {"source", &dep.Source}, {"version", &dep.Version}, {"kit", &dep.Kit}, {"collection", &dep.Collection}} {
+		}{{"path", &dep.Path}, {"url", &dep.URL}, {"hash", &dep.Hash}, {"source", &dep.Source}, {"version", &dep.Version}, {"kit", &dep.Kit}, {"collection", &dep.Collection}, {"os", &dep.OS}, {"arch", &dep.Arch}} {
 			if fo, ok := d.hasField(dt, f.name); ok {
 				*f.to = d.str(e, fo)
 			}
+		}
+		d.checkTargetPair(dep.OS, dep.Arch, p, true)
+		if name == "replace" && dep.OS+dep.Arch != "" {
+			d.fail(p, "invalid", "`%s` names an os or an arch; a replace applies to every target", p)
 		}
 		out = append(out, dep)
 	}

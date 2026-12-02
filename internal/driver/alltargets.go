@@ -1,11 +1,12 @@
 // Why: a package with pkg.Select modules must check cleanly and expose the
-// same exported API across every declared target OS, even when mk check runs
+// same exported API on every target it selects for, even when mk check runs
 // on only one host.
 //
 // What: Session.checkAllTargetsSelect, which runs under mk check --all-targets
 // for packages with pkg.Select entries, verifies missing target selections,
-// checks each unselected OS with its canonical target, and reports exported
-// Breaking API mismatches via E0213.
+// checks each selection that does not cover the host with one target it
+// covers (selectionTarget), and reports exported Breaking API mismatches via
+// E0213.
 //
 // How: reuses sessionAPIFacts from apidiff.go over both the host session and a
 // per-target child Session, restricting comparison to pkg.Select modules and
@@ -24,7 +25,7 @@ import (
 	"mk/internal/types"
 )
 
-// checkAllTargetsSelect checks every declared pkg.Select target OS when
+// checkAllTargetsSelect checks every target a pkg.Select entry covers when
 // --all-targets is enabled and compares exported API facts against the host.
 func (s *Session) checkAllTargetsSelect() []*diag.Diagnostic {
 	man := s.pkgMan
@@ -32,10 +33,8 @@ func (s *Session) checkAllTargetsSelect() []*diag.Diagnostic {
 		return nil
 	}
 	at := man.spanOf("targets")
-	selectedOS := map[string]bool{}
 	selectedMods := map[string]bool{}
 	for _, ts := range man.Targets {
-		selectedOS[ts.OS] = true
 		for _, ms := range ts.Modules {
 			selectedMods[ms.Name] = true
 		}
@@ -43,53 +42,52 @@ func (s *Session) checkAllTargetsSelect() []*diag.Diagnostic {
 	if len(selectedMods) == 0 {
 		return nil
 	}
-
-	declaredOS := map[string]bool{}
-	for osName := range selectedOS {
-		declaredOS[osName] = true
+	selected := func(t types.Target) bool {
+		return slices.ContainsFunc(man.Targets, func(ts TargetSel) bool { return ts.matches(t) })
 	}
-	declaredOS[targetOS(s.cfg.Target)] = true
+
+	// The targets the package declares: the build's own and every target a
+	// link or an assembly source names. Each needs a selection.
+	declared := []string{s.cfg.Target.Name}
 	for _, l := range man.Links {
-		if t, ok := types.TargetByName(l.Target); ok {
-			declaredOS[targetOS(t)] = true
-		}
+		declared = append(declared, l.Target)
 	}
 	for _, a := range man.AsmSources {
-		if t, ok := types.TargetByName(a.Target); ok {
-			declaredOS[targetOS(t)] = true
-		}
+		declared = append(declared, a.Target)
 	}
-
-	var osNames []string
-	for osName := range declaredOS {
-		osNames = append(osNames, osName)
-	}
-	slices.Sort(osNames)
-
+	slices.Sort(declared)
 	var diags []*diag.Diagnostic
-	for _, osName := range osNames {
-		if !selectedOS[osName] {
+	for _, name := range slices.Compact(declared) {
+		if t, ok := types.TargetByName(name); ok && !selected(t) {
 			diags = append(diags, diag.New(diag.E0213, at,
-				fmt.Sprintf("--all-targets: package uses target OS %q without a pkg.Select entry in targets", osName)).
-				In(diag.PhaseTypes).Text("target", osName).Text("reason", "missing-target-select"))
+				fmt.Sprintf("--all-targets: package uses target %q without a pkg.Select entry in targets", name)).
+				In(diag.PhaseTypes).Text("target", name).Text("reason", "missing-target-select"))
 		}
 	}
 
-	hostOS := targetOS(s.cfg.Target)
+	// One target per selection that does not cover the host's, the one
+	// selectionTarget picks, each checked once, in name order.
+	var checkNames []string
+	for _, ts := range man.Targets {
+		if ts.matches(s.cfg.Target) {
+			continue
+		}
+		tgt, ok := selectionTarget(ts)
+		if !ok {
+			diags = append(diags, diag.New(diag.E0213, at,
+				fmt.Sprintf("--all-targets: pkg.Select %q matches no supported target", ts.label())).
+				In(diag.PhaseTypes).Text("target", ts.label()).Text("reason", "unknown-target"))
+			continue
+		}
+		checkNames = append(checkNames, tgt.Name)
+	}
+	slices.Sort(checkNames)
+
 	var baseName string
 	var baseFacts map[string][]apiFact
 	var baseMeta map[string]apiMeta
-	for _, osName := range osNames {
-		if osName == hostOS || !selectedOS[osName] {
-			continue
-		}
-		tgt, ok := targetForOS(osName)
-		if !ok {
-			diags = append(diags, diag.New(diag.E0213, at,
-				fmt.Sprintf("--all-targets: pkg.Select OS %q matches no supported target", osName)).
-				In(diag.PhaseTypes).Text("target", osName).Text("reason", "unknown-target"))
-			continue
-		}
+	for _, name := range slices.Compact(checkNames) {
+		tgt, _ := types.TargetByName(name)
 		cpu := ""
 		if tgt.Arch == s.cfg.Target.Arch {
 			cpu = s.cfg.CPU
@@ -130,7 +128,7 @@ func (s *Session) checkAllTargetsSelect() []*diag.Diagnostic {
 				In(diag.PhaseTypes).Text("target", tgt.Name).Text("reason", "target-check-failed").Text("detail", detail))
 			continue
 		}
-		if baseFacts == nil && selectedOS[hostOS] {
+		if baseFacts == nil && selected(s.cfg.Target) {
 			baseName = s.cfg.Target.Name
 			baseFacts, baseMeta = sessionAPIFacts(s, false)
 		}
@@ -145,23 +143,20 @@ func (s *Session) checkAllTargetsSelect() []*diag.Diagnostic {
 	return diags
 }
 
-// targetForOS returns the canonical target for osName, preferring x86_64 when
-// multiple architectures exist for that OS.
-func targetForOS(osName string) (types.Target, bool) {
-	var first types.Target
-	found := false
-	for _, t := range types.AllTargets() {
-		if targetOS(t) != osName {
-			continue
-		}
+// selectionTarget returns the target --all-targets checks a selection
+// with: of the supported targets it covers, the x86_64 one when it covers
+// one, else the first.
+func selectionTarget(ts TargetSel) (types.Target, bool) {
+	covered := coveredTargets(ts.OS, ts.Arch)
+	if len(covered) == 0 {
+		return types.Target{}, false
+	}
+	for _, t := range covered {
 		if t.Arch == types.ArchX64 {
 			return t, true
 		}
-		if !found {
-			first, found = t, true
-		}
 	}
-	return first, found
+	return covered[0], true
 }
 
 // targetFailSummary formats the first error from a child target check for an
