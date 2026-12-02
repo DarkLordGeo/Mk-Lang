@@ -408,3 +408,26 @@ replace \tif false && !c.fieldReturnRows() {\n
 note the field rows the first split exit makes do not start from what the whole exits before it return; a caller reads a field's row in place of the whole one and loses those loans. Only a whole exit before every split one needs the seed; the other RETW witnesses have their split exit first (M-A5-ret-whole-into-fields)
 witness RETW-whole-then-split.mk
 end
+
+# A shared whole borrow of a type writable by type makes a split local whole,
+# and a field store keeps it whole while that borrow may live.
+
+mutant M-A5-shared-writable-collapse
+rule R7
+class R
+file internal/borrow/locals.go
+anchor \tif !excl && ri.writable {\n\t\tc.collapse(st, r) // a shared borrow of a writable type makes x whole\n
+replace \tif false && !excl && ri.writable {\n\t\tc.collapse(st, r) // a shared borrow of a writable type makes x whole\n
+note a shared whole borrow h := &s of a type with a Cell inline merges only the store-compatible fields, once, and keeps s split; a later store into s.c through a field loan lands in c alone, and a callee given h moves it into s.d unseen
+witness SWB-cell-held.mk SWB-cell-method.mk SWB-cell-fnvalue.mk SWB-cell-fieldref-first.mk SWB-cell-record.mk SWB-cell-nested.mk
+end
+
+mutant M-A5-writable-stays-whole
+rule R7
+class R
+file internal/borrow/locals.go
+anchor ri.rest || ri.writable || f < 0
+replace ri.rest || f < 0
+note a field store into a whole local of a type writable by type splits it again, the field taking the store alone; the whole shared borrow that made it whole may still live, and a callee given it moves the loan into another field unseen
+witness SWB-cell-held.mk SWB-cell-method.mk SWB-cell-fnvalue.mk SWB-cell-fieldref-first.mk SWB-cell-record.mk SWB-cell-nested.mk
+end

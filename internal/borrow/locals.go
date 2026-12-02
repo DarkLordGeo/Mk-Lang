@@ -12,7 +12,9 @@
 // write the whole value makes it whole (collapse). A by-value parameter
 // starts split. A store that reaches a split root through a loan whose
 // place names field f lands in f; through a loan on the whole root, or one
-// with no place, in every field.
+// with no place, in every field. A shared borrow of the whole of a type
+// writable by type makes the root whole, and a store through a field loan
+// keeps such a root whole.
 
 package borrow
 
@@ -126,7 +128,10 @@ func (c *checker) writeSplit(st *state, r rootID, fs []setID, deep setID) {
 
 // storeLocal is H(r) ∪= S for a store into frame root r: on a split root into
 // field f (f >= 0), or into every loan-holding field (f < 0: a whole loan, or
-// a store that knows no field); a whole root takes it whole.
+// a store that knows no field); a whole root takes it whole. A whole root of a
+// type writable by type stays whole: a whole shared borrow made it whole, and
+// while that borrow lives a callee may move a loan between its fields through
+// it, which a split taken up again here would not see.
 func (c *checker) storeLocal(st *state, r rootID, S setID, f int) {
 	if S == emptySet {
 		return
@@ -135,7 +140,7 @@ func (c *checker) storeLocal(st *state, r rootID, S setID, f int) {
 	fs := c.sets.fieldSets(st.get(r).fv)
 	if fs == nil || len(fs) != c.roots[r].nfields {
 		ri := &c.roots[r]
-		if !ri.carrier || ri.nfields == 0 || ri.rest || f < 0 || f >= len(ri.fcar) || !ri.fcar[f] {
+		if !ri.carrier || ri.nfields == 0 || ri.rest || ri.writable || f < 0 || f >= len(ri.fcar) || !ri.fcar[f] {
 			c.addHeld(st, r, S)
 			c.noteStored(st, r, old, oldStored, S)
 			return
@@ -218,10 +223,12 @@ func (c *checker) collapse(st *state, r rootID) {
 // collapseFor is the collapse at an RvRef or RvSlice of place pl: a borrow
 // of x.f… keeps x split; a borrow of the whole of x keeps it only as a
 // shared borrow of a type not writable by type that mentions no type
-// parameter; on a concrete non-view struct/record, a whole exclusive borrow (or
-// shared borrow of a writable struct) merges only the fields that are
-// store-compatible at depth 1 (splitMergeMatrix) instead of collapsing whole;
-// every other borrow makes x whole.
+// parameter; a shared borrow of the whole of a type writable by type makes x
+// whole, and storeLocal keeps it whole, since stores into one field through
+// interior mutability may follow while the borrow lives; on a concrete
+// non-view struct/record, a whole exclusive borrow merges only the fields that
+// are store-compatible at depth 1 (splitMergeMatrix) instead of collapsing
+// whole; every other borrow makes x whole.
 func (c *checker) collapseFor(st *state, pl mir.Place, excl bool) {
 	p := c.paths.ofPlace(c.body, c.tab, pl)
 	pi := c.paths.get(p)
@@ -243,6 +250,10 @@ func (c *checker) collapseFor(st *state, pl mir.Place, excl bool) {
 	}
 	if len(pi.steps) == 0 && !excl && !ri.writable {
 		return // a shared whole borrow keeps x split
+	}
+	if !excl && ri.writable {
+		c.collapse(st, r) // a shared borrow of a writable type makes x whole
+		return
 	}
 	if (len(pi.steps) == 0 || k == keyPayload) && !ri.rest {
 		if reach := c.w.splitMergeMatrix(ri.typ, ri.nfields, ri.fcar); reach != nil {
