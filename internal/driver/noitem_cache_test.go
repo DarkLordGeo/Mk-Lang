@@ -50,7 +50,7 @@ func noItemRows() []noItemRow {
 	transitive := noItemRow{name: "TransitiveMethod", path: "cc/cc.mk", after: ccT + "\nT.Z(&self): int {\n    return self.n\n}\n",
 		files: map[string]string{"cc/cc.mk": ccT, "b/b.mk": "import cc\n\nexport Get(): cc.T {\n    return cc.NewT()\n}\n",
 			"a/a.mk": "import b\n\nexport A(): int {\n    t := b.Get()\n    return t.Z()\n}\n"}}
-	rows := append(directRows(), transitive)
+	rows := append(append(directRows(), transitive), memberRows()...)
 	var out []noItemRow
 	for _, r := range rows {
 		del := noItemRow{name: r.name + "Removed", files: maps.Clone(r.files), path: r.path, after: r.files[r.path]}
