@@ -1,0 +1,5 @@
+# A run test of Cast[E](n) to enums with a tag type: each const evaluated at
+# compile time prints the value the same cast has at run time. Both
+# profiles, both targets.
+case ok
+stdout enumtagcast.out
