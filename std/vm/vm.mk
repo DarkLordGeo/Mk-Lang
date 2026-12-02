@@ -536,7 +536,9 @@ export CodeRegion.Entry(&self, offset: int): uint {
 /// Fails with Misaligned for a range that is not whole pages inside the
 /// region, and Os when the OS refuses; the runs committed before it stay
 /// committed. O(len / (64 pages)) bitmap words, plus one system call per
-/// run of uncommitted pages (two on Windows and Linux); allocates nothing.
+/// run of uncommitted pages (two on Linux; on Windows two per run of pages
+/// in one OS state, plus one, and the pages Decommit took are zeroed:
+/// O(len) for those); allocates nothing.
 export CodeRegion.Commit(mut self, offset: int, len: int): Error!void {
     if len == 0 || !Inside(offset, len, self.n) {
         fail Misaligned
@@ -549,15 +551,17 @@ export CodeRegion.Commit(mut self, offset: int, len: int): Error!void {
 /// fault in a code region) until Commit takes it again, when it reads as
 /// zero. Pages not committed are left alone. On Linux and macOS the pages'
 /// memory is given back; on Windows a section's page cannot be decommitted
-/// on its own, so Decommit zeroes it and takes away access, and it keeps its
-/// commit charge until Release. Code a task still runs there faults: the
-/// fn values made from Entry into the range are dead.
+/// on its own, so Decommit takes away access and marks the page's contents
+/// unwanted (MEM_RESET: the OS may drop it from memory without writing it
+/// to the paging file), and the page keeps its commit charge until Release;
+/// Commit zeroes it when it takes it back. Decommit touches no page. Code a
+/// task still runs there faults: the fn values made from Entry into the
+/// range are dead.
 ///
 /// Fails with Misaligned for a range that is not whole pages inside the
 /// region, and Os when the OS refuses; the runs decommitted before it stay
 /// decommitted. O(len / (64 pages)) bitmap words, plus three system calls
-/// per run of committed pages (two on Windows, which zeroes the run: O(len));
-/// allocates nothing.
+/// per run of committed pages; allocates nothing.
 export CodeRegion.Decommit(mut self, offset: int, len: int): Error!void {
     if len == 0 || !Inside(offset, len, self.n) {
         fail Misaligned

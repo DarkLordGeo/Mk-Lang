@@ -126,7 +126,9 @@ export CodeSlice.Entry(&self, offset: int): uint {
 /// Fails with Misaligned for a range that is not whole pages inside the
 /// slice, and Os when the OS refuses; the runs committed before it stay
 /// committed. O(len / (64 pages)) bitmap words, plus one system call per
-/// run of uncommitted pages (two on Windows and Linux); allocates nothing.
+/// run of uncommitted pages (two on Linux; on Windows two per run of pages
+/// in one OS state, plus one, and the pages Decommit took are zeroed:
+/// O(len) for those); allocates nothing.
 export CodeSlice.Commit(mut self, offset: int, len: int): Error!void {
     if len == 0 || !Inside(offset, len, self.len) {
         fail Misaligned
@@ -140,8 +142,8 @@ export CodeSlice.Commit(mut self, offset: int, len: int): Error!void {
 ///
 /// Fails with Misaligned for a range that is not whole pages inside the
 /// slice, and Os when the OS refuses. O(len / (64 pages)) bitmap words,
-/// plus three system calls per run of committed pages (two on Windows, which
-/// zeroes the run: O(len)); allocates nothing.
+/// plus three system calls per run of committed pages; touches no page and
+/// allocates nothing.
 export CodeSlice.Decommit(mut self, offset: int, len: int): Error!void {
     if len == 0 || !Inside(offset, len, self.len) {
         fail Misaligned

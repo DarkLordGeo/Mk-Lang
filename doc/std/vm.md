@@ -66,7 +66,7 @@ A `CodeRegion` is memory for code that the program generates, enforcing W^X on e
 - Do not hold a `CodeWriter` across an `Io` wait or task suspension: on arm64 macOS JIT write protection belongs to the calling OS thread, so resuming on another carrier would leave the original carrier write-enabled.
 - `CodeRegion.New(size)` commits every page ready to execute at `Entry`. `CodeRegion.Reserve(size)` commits none, and `Commit(offset, len)` adds committed pages as code grows. A write to a page not committed faults, and so does a read or call into one (a call faults as a fault in a code region).
 - `CodeRegion.ReserveAligned(size, align)` is `Reserve` with `Entry(0)` a multiple of `align`, a power of two: a JIT can find a code address's region by masking. An `align` past the page size (past 64 KiB on Windows) holds `align` more bytes of address space, never committed.
-- `Decommit(offset, len)` takes committed pages away: their contents go and any access faults until `Commit` takes them again, when they read as zero. On Linux and macOS their memory goes back to the OS. Windows cannot decommit part of a section, so there the pages are zeroed and made inaccessible and keep their commit charge until `Release`.
+- `Decommit(offset, len)` takes committed pages away: their contents go and any access faults until `Commit` takes them again, when they read as zero. On Linux and macOS their memory goes back to the OS. Windows cannot decommit part of a section, so there the pages are made inaccessible and their contents marked unwanted (`MEM_RESET`: the OS may drop them from memory without writing them to the paging file), they keep their commit charge until `Release`, and `Commit` zeroes them when it takes them back. `Decommit` touches no page, so decommitting pages that were never written brings none into memory.
 - A fault in a code region goes to the fault filters of [std.runtime](runtime.md#fault-filters), never to Mk's report of a fault in Mk code. The runtime tracks live code regions in a dynamically growable lock-free table with no fixed region count cap.
 - `Entry` panics with code 2 for an offset outside `[0, Size())`.
 - `Split(offset, len)` claims whole pages of a region as a `CodeSlice`, a linear handle: only its holder commits, decommits and writes them (`Commit`, `Decommit`, `Edit`, `EditRange`, with offsets in the slice), and `Done` gives them back. No two live slices share a page: a `Split` that overlaps one fails with `Os(170)` (Windows' `ERROR_BUSY`, the same code on every target) and claims nothing. A slice borrows the region shared, so `Entry` and further `Split`s stay open while it lives, and the region's `Edit`, `EditRange`, `Commit`, `Decommit` and `Release` wait until every slice is done (E0501, E0503). So compiler tasks can each emit into their own slice while other tasks run code anywhere in the region.
@@ -346,7 +346,9 @@ or a live CodeSlice.
 Fails with Misaligned for a range that is not whole pages inside the
 region, and Os when the OS refuses; the runs committed before it stay
 committed. O(len / (64 pages)) bitmap words, plus one system call per
-run of uncommitted pages (two on Windows and Linux); allocates nothing.
+run of uncommitted pages (two on Linux; on Windows two per run of pages
+in one OS state, plus one, and the pages Decommit took are zeroed:
+O(len) for those); allocates nothing.
 
 ### `CodeRegion.Decommit`
 
@@ -361,15 +363,17 @@ contents and all access, so a read, write or call into one faults (as a
 fault in a code region) until Commit takes it again, when it reads as
 zero. Pages not committed are left alone. On Linux and macOS the pages'
 memory is given back; on Windows a section's page cannot be decommitted
-on its own, so Decommit zeroes it and takes away access, and it keeps its
-commit charge until Release. Code a task still runs there faults: the
-fn values made from Entry into the range are dead.
+on its own, so Decommit takes away access and marks the page's contents
+unwanted (MEM_RESET: the OS may drop it from memory without writing it
+to the paging file), and the page keeps its commit charge until Release;
+Commit zeroes it when it takes it back. Decommit touches no page. Code a
+task still runs there faults: the fn values made from Entry into the
+range are dead.
 
 Fails with Misaligned for a range that is not whole pages inside the
 region, and Os when the OS refuses; the runs decommitted before it stay
 decommitted. O(len / (64 pages)) bitmap words, plus three system calls
-per run of committed pages (two on Windows, which zeroes the run: O(len));
-allocates nothing.
+per run of committed pages; allocates nothing.
 
 ### `CodeRegion.Edit`
 
@@ -595,7 +599,9 @@ while tasks run code in other pages of the region.
 Fails with Misaligned for a range that is not whole pages inside the
 slice, and Os when the OS refuses; the runs committed before it stay
 committed. O(len / (64 pages)) bitmap words, plus one system call per
-run of uncommitted pages (two on Windows and Linux); allocates nothing.
+run of uncommitted pages (two on Linux; on Windows two per run of pages
+in one OS state, plus one, and the pages Decommit took are zeroed:
+O(len) for those); allocates nothing.
 
 ### `CodeSlice.Decommit`
 
@@ -611,8 +617,8 @@ them again.
 
 Fails with Misaligned for a range that is not whole pages inside the
 slice, and Os when the OS refuses. O(len / (64 pages)) bitmap words,
-plus three system calls per run of committed pages (two on Windows, which
-zeroes the run: O(len)); allocates nothing.
+plus three system calls per run of committed pages; touches no page and
+allocates nothing.
 
 ### `CodeSlice.Done`
 
