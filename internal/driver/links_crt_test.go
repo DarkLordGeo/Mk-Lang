@@ -3,10 +3,11 @@
 // .tls; linked with kind "static-crt" it must run them, and linked
 // "static" it must still be refused with a diagnostic that names the opt-in.
 //
-// What: TestLinkCRT_Validate, TestLinkCRT_Runs, TestLinkCRT_Dependency,
+// What: TestLinkCRT_Validate, TestLinkCRT_Runs, TestLinkCRT_Stages,
+// TestLinkCRT_InitFails, TestLinkCRT_Mixed, TestLinkCRT_Dependency,
 // TestLinkCRT_Refused, TestLinkCRT_Terminators, TestLinkCRT_Atexit,
 // TestLinkCRT_Library and TestLinkCRT_LinkLine, with the C texts crtCtor,
-// crtTLS, crtPlainReady and crtPlainBump.
+// crtTLS, crtStages, crtPlainReady and crtPlainBump.
 //
 // How: the archives are built with the discovered clang and llvm-lib in
 // t.TempDir(); the executables run on a Windows host only.
@@ -321,5 +322,122 @@ func TestLinkCRT_LinkLine(t *testing.T) {
 				t.Errorf("TLS directory %+v, want one: %v", dir, tc.tls)
 			}
 		})
+	}
+}
+
+// crtStages is an archive member that pins the startup's order and its
+// TLS callbacks: a .CRT$XIU initializer sets stage 1, the constructor
+// makes it 12 and copies "hello" into memory from malloc, so Ready is
+// 1205; a .CRT$XLB callback counts process and thread attaches.
+const crtStages = "typedef unsigned long long size_t;\nvoid *malloc(size_t n);\nsize_t strlen(const char *s);\n" +
+	"void *memcpy(void *d, const void *s, size_t n);\nstatic int stage;\nstatic char *copy;\n" +
+	"static int First(void) { stage = 1; return 0; }\n" +
+	"__attribute__((section(\".CRT$XIU\"), used)) static int (*const first)(void) = First;\n" +
+	"__attribute__((constructor)) static void Second(void) {\n    const char *s = \"hello\";\n    stage = stage * 10 + 2;\n" +
+	"    copy = malloc(strlen(s) + 1);\n    memcpy(copy, s, strlen(s) + 1);\n}\n" +
+	"static volatile int attaches;\nstatic void Attach(void *h, unsigned long reason, void *r) { if (reason == 1 || reason == 2) attaches++; }\n" +
+	"__attribute__((section(\".CRT$XLB\"), used)) static void (*const attach)(void *, unsigned long, void *) = Attach;\n" +
+	"int Ready(void) { return stage * 100 + (int)strlen(copy); }\nint Attaches(void) { return attaches; }\n"
+
+// crtStagesMain prints Ready and whether a new thread ran the TLS
+// callback: "1205 true".
+const crtStagesMain = `import std.runtime
+
+extern Ready(): i32
+extern Attaches(): i32
+
+Worker(io: Io) {
+}
+
+Join(j: runtime.Joined, io: Io) {
+    j.Join(io) else {
+        Join(j, io.NoCancel())
+    }
+}
+
+export Main(sys: &System): WriteError!void {
+    var out := sys.Stdout()
+    var r: i32 = 0
+    var a: i32 = 0
+    unsafe "C functions of this test" {
+        r = Ready()
+        a = Attaches()
+    }
+    Join(runtime.Thread(sys.io, Worker), sys.io)
+    var b: i32 = 0
+    unsafe "a C function of this test" {
+        b = Attaches()
+    }
+    try Print(mut out, "{r} {more}\n", (r: r, more: a > 0 && b > a))
+}
+`
+
+// TestLinkCRT_Stages: the initializers run before the constructors, a
+// constructor may allocate and call std.libc before Main, and the loader
+// runs the TLS callbacks for the process and for every new thread; in
+// dev, release and with the native backend.
+func TestLinkCRT_Stages(t *testing.T) {
+	needWindows(t)
+	root := writeTree(t, map[string]string{
+		"pkg.mk":      ffiManifest([]string{linkLit("crt", "static-crt", "lib/crt.lib", types.X86_64Windows.Name)}),
+		"app/main.mk": crtStagesMain,
+	})
+	cArchive(t, needTools(t), filepath.Join(root, "lib", "crt.lib"), types.X86_64Windows, []string{crtStages})
+	for _, tc := range []struct {
+		name    string
+		prof    types.Profile
+		backend BackendMode
+	}{{"dev", types.Dev, BackendLLVM}, {"release", types.Release, BackendLLVM}, {"native", types.Dev, BackendNative}} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, err := NewSession(Config{Root: root, StdDir: ffiStd(), Target: types.X86_64Windows, Profile: tc.prof, Backend: tc.backend,
+				Tools: needTools(t), CacheDir: t.TempDir(), Jobs: 4})
+			if err != nil {
+				t.Fatal(err)
+			}
+			r, paths, err := s.Build(filepath.Join(t.TempDir(), "ffi.exe"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(r.Report.Diags) > 0 || len(paths) != 1 {
+				t.Fatalf("build:\n%s", r.Report.Text(r.Sources))
+			}
+			if got := runOut(t, paths[0]); got != "1205 true\n" {
+				t.Errorf("output %q, want %q", got, "1205 true\n")
+			}
+		})
+	}
+}
+
+// TestLinkCRT_InitFails: an initializer that returns non-zero ends the
+// process before Main with __fastfail's status, 0xC0000409.
+func TestLinkCRT_InitFails(t *testing.T) {
+	needWindows(t)
+	src := "static int Fail(void) { return 3; }\n__attribute__((section(\".CRT$XIU\"), used)) static int (*const fail)(void) = Fail;\n"
+	root := crtRoot(t, "static-crt", crtPlainReady+src, crtPlainBump)
+	exe := mustBuild(t, root, types.X86_64Windows, types.Dev)
+	out, _, code := runExe(t, types.X86_64Windows, exe, "")
+	if uint32(code) != 0xC0000409 || out != "" {
+		t.Errorf("exit %#x, stdout %q: want 0xc0000409 before Main printed", uint32(code), out)
+	}
+}
+
+// TestLinkCRT_Mixed: a "static" archive with a constructor beside a
+// "static-crt" one is still E0001, at the "static" link's archive.
+func TestLinkCRT_Mixed(t *testing.T) {
+	tools := needTools(t)
+	w := types.X86_64Windows
+	root := writeTree(t, map[string]string{
+		"pkg.mk":      ffiManifest([]string{linkLit("crt", "static-crt", "lib/crt.lib", w.Name), linkLit("plain", "static", "lib/plain.lib", w.Name)}),
+		"app/main.mk": crtMain,
+	})
+	cArchive(t, tools, filepath.Join(root, "lib", "crt.lib"), w, []string{crtTLS})
+	cArchive(t, tools, filepath.Join(root, "lib", "plain.lib"), w, []string{crtCtor})
+	r, _ := ffiBuild(t, root, w, types.Dev, TestHooks{})
+	got := lines(r)
+	if len(got) != 1 || !strings.HasSuffix(got[0], ":E0001") {
+		t.Fatalf("want one E0001, got %q\n%s", got, r.Report.Text(r.Sources))
+	}
+	if d := r.Report.Diags[0].Diag; fact(d, "archive") != "plain (links[1])" || !strings.Contains(d.Message, "constructors") {
+		t.Errorf("%s (archive %q)", d.Message, fact(d, "archive"))
 	}
 }
