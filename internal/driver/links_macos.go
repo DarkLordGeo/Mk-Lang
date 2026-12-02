@@ -149,8 +149,8 @@ type machoLib struct {
 }
 
 // addMacho adds the dynamic or framework link l of a macOS bin to the
-// plan; links whose files record one install name are one library, the
-// first one's file. A fault is E0202 reason link at the link.
+// plan; links whose files record one install name are one library, read
+// from the first one's file alone. A fault is E0202 reason link at the link.
 func (p *linkPlan) addMacho(l pkgLink) *diag.Diagnostic {
 	ext := strings.ToLower(path.Ext(l.Path))
 	if ext != ".tbd" && ext != ".dylib" {
@@ -170,12 +170,7 @@ func (p *linkPlan) addMacho(l pkgLink) *diag.Diagnostic {
 	p.searched = append(p.searched, l.label())
 	for _, m := range p.machos {
 		if m.install == lib.install {
-			for n := range lib.funcs {
-				m.funcs[n] = true
-			}
-			for n := range lib.data {
-				m.data[n] = true
-			}
+			// The link reads the first file only, so only its names count.
 			m.labels = append(m.labels, l.label())
 			return nil
 		}

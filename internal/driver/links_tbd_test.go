@@ -156,6 +156,9 @@ func TestReadTAPI(t *testing.T) {
 		{"v3 ios", strings.Replace(v3TBD, "macosx", "ios", 1), "arm64", "platform ios"},
 		{"v5 version", strings.Replace(tapiV5Full, `"tapi_tbd_version": 5`, `"tapi_tbd_version": 6`, 1), "arm64", "version 6"},
 		{"v5 target", strings.Replace(tapiV5Full, `{"target": "arm64-macos"}`, `{"target": "arm64-ios"}`, 1), "arm64", "not arm64-macos"},
+		{"v4 re-export not held", strings.Replace(umbrellaTBD, "install-name:    '/usr/lib/system/libmkinner.dylib'", "install-name:    '/usr/lib/system/libmkother.dylib'", 1), "arm64", "re-exports /usr/lib/system/libmkinner.dylib"},
+		{"v3 re-export not held", strings.Replace(tapiV3Reexport, "install-name:    /usr/lib/system/libmkin.dylib", "install-name:    /usr/lib/system/libmkelse.dylib", 1), "x86_64", "re-exports /usr/lib/system/libmkin.dylib"},
+		{"v5 re-export not held", strings.Replace(tapiV5Full, `"name": "/usr/lib/system/libmkv5in.dylib"}]`, `"name": "/usr/lib/system/libmkv5else.dylib"}]`, 1), "arm64", "re-exports /usr/lib/system/libmkv5in.dylib"},
 		{"v5 syntax", `{"tapi_tbd_version": 5,`, "arm64", "unexpected end"},
 		{"v5 no install name", strings.Replace(tapiV5Full, `"install_names": [{"name": "/usr/lib/libmkv5.dylib"}],`, "", 1), "arm64", "no install name"},
 	} {
@@ -301,10 +304,13 @@ func TestReadDylib(t *testing.T) {
 	armOnly := filepath.Join(dir, "libmkarm.dylib")
 	fatDylib(t, armOnly, arm)
 	exe := buildMachOExe(t, tools, dir)
+	reex := filepath.Join(dir, "reex", "libmkouter.dylib")
+	machoReexportDylib(t, tools, reex, arm)
 	for _, tc := range []struct{ name, file, arch, want string }{
 		{"thin other arch", arm, "x86_64", "built for"},
 		{"fat other arch", armOnly, "x86_64", "holds"},
 		{"executable", exe, "arm64", "not a dylib"},
+		{"re-export", reex, "arm64", "re-exports @executable_path/libmkfoo.dylib"},
 		{"not Mach-O", filepath.Join(dir, "junk"), "arm64", "not a Mach-O file"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -322,6 +328,20 @@ func TestReadDylib(t *testing.T) {
 			}
 		})
 	}
+}
+
+// machoReexportDylib cross-links an arm64 dylib at out that re-exports the
+// dylib inner (LC_REEXPORT_DYLIB).
+func machoReexportDylib(t *testing.T, tools *toolchain.Tools, out, inner string) {
+	t.Helper()
+	sub := filepath.Dir(out)
+	obj := cObject(t, tools, sub, "outer", "arm64-apple-macos11", "int MkOuter(void) { return 1; }\n")
+	sys := filepath.Join(sub, "libSystem.tbd")
+	if err := os.WriteFile(sys, []byte(toolchain.TBD(nil)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cTool(t, tools, sub, "ld64.lld", "-dylib", "-arch", "arm64", "-platform_version", "macos", "11.0", "11.0",
+		"-install_name", "/usr/lib/libmkouter.dylib", "-o", out, obj, sys, "-reexport_library", inner)
 }
 
 // buildMachOExe cross-links a minimal arm64 executable in dir.
