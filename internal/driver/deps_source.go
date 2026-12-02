@@ -2,10 +2,11 @@
 // tree; the build must choose the versions, fetch and verify their trees,
 // and record what it read, with the network touched as little as possible.
 //
-// What: the source half of the dependency walk: sources and bindPending
-// (the build path), vendoredSources and vendoredSource (an indexed
-// vendor/), replace handling (replaced, replacedReqs), readManifest,
-// fetchSource, loadSum, saveSum and the E0202 helpers.
+// What: the source half of the dependency walk: sources (the build path;
+// its rounds are deps_fixpoint.go's), vendoredSources, vendoredSource and
+// bindPending (an indexed vendor/), replace handling (replaced,
+// replacedReqs), readManifest, fetchSource and fieldOf, loadSum, saveSum and
+// the E0202 helpers.
 //
 // How: a Dep with a source is a requirement. The walk (deps_walk.go)
 // collects the requirements of the root and of every path and url package;

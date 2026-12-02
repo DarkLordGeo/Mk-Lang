@@ -9,7 +9,9 @@
 // walkFault (one run of minimal version selection, its fault placed at a
 // Dep), needed (the identities a build fetches), sameChoice, unregister (a
 // superseded version leaves the build), settle (binding every source Dep
-// once the choice stands) and roundFault.
+// once the choice stands), repoint and depField (a kept package a
+// superseded version brought in takes a kept Dep as its place) and
+// roundFault.
 //
 // How: each round chooses over the requirements met so far, fetches each
 // needed version not fetched yet (in place of an older version of its
@@ -19,13 +21,15 @@
 // stands. A requirement once met is never dropped, so each round that does
 // not settle adds one, and the rounds end. Packages are walked once and
 // kept: settle binds every source Dep met to its identity's chosen version,
-// then drops the packages only superseded versions reached.
+// drops the packages only superseded versions reached, and gives a kept
+// package a superseded version brought in the place of a kept Dep naming it.
 
 package driver
 
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 )
@@ -100,6 +104,60 @@ func (dw *depWalk) settle(at []pendingDep, src map[string]*depPkg, list map[stri
 			p.names = append(p.names, pd.d.Name)
 		}
 	}
+	dw.repoint(live)
+}
+
+// repoint gives each kept package that a superseded version brought in
+// (its parent is not live) the first Dep naming it in a breadth-first walk
+// of the kept packages from the root's local names: its parent, the Dep's
+// manifest and field, and the Dep's name, so E0215 and the other faults
+// reported at the root's Dep name one of the build.
+func (dw *depWalk) repoint(live map[*depPkg]bool) {
+	type place struct {
+		parent *depPkg
+		man    *Manifest
+		field  string
+		name   string
+	}
+	first := map[*depPkg]place{}
+	var queue []*depPkg
+	visit := func(holder *depPkg, man *Manifest, local map[string]*depPkg) {
+		for _, n := range slices.Sorted(maps.Keys(local)) {
+			q := local[n]
+			if _, seen := first[q]; seen || !live[q] || q == holder {
+				continue
+			}
+			first[q] = place{holder, man, depField(man, n), n}
+			queue = append(queue, q)
+		}
+	}
+	visit(nil, dw.root, dw.rootLocal)
+	for len(queue) > 0 {
+		h := queue[0]
+		queue = queue[1:]
+		visit(h, h.man, h.local)
+	}
+	for _, p := range dw.order {
+		if p.parent == nil || live[p.parent] {
+			continue
+		}
+		if f, ok := first[p]; ok {
+			p.parent, p.viaMan, p.via, p.name = f.parent, f.man, f.field, f.name
+		} else {
+			p.parent, p.viaMan, p.via = nil, nil, "" // no root name reaches it: reported at the root's deps
+		}
+	}
+}
+
+// depField is the field path of man's Dep whose local name is name, "deps"
+// when none is.
+func depField(man *Manifest, name string) string {
+	for _, d := range append(slices.Clone(man.Deps), man.TestDeps...) {
+		if d.Name == name {
+			return d.Field
+		}
+	}
+	return "deps"
 }
 
 // memoReader is readManifest with each version read once: a later round
