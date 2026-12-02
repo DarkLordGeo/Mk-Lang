@@ -173,7 +173,7 @@ func funcOfItem(it *Item) (FuncID, bool) {
 // funcsOfKey reads a symbol (as the build writes it) as the std functions it
 // may instrument: "mk.std.hash.Crc32", "mk.std.core.str:Trim",
 // "mk.std.math.Max.<16 hex>" (a generic instance), and
-// "mk.std.core#impl(std.core.Slice for std.core.List):ItemsMut.<hex>" (an
+// "mk.std.core#impl(std.core.Slice[$0] for std.core.List):ItemsMut.<hex>" (an
 // impl method: the interface's and the type's). Symbols outside std, fn
 // literals and tests give none.
 func funcsOfKey(key string) []FuncID {
@@ -183,14 +183,19 @@ func funcsOfKey(key string) []FuncID {
 	}
 	k = stripInstance(k)
 	if mod, rest, ok := strings.Cut(k, "#impl("); ok {
-		inner, name, ok := strings.Cut(rest, "):")
-		if !ok || strings.ContainsAny(name, ".#:") {
+		// The receiver is spelled by its constructor alone. The final
+		// delimiters cannot be inside an interface argument.
+		end := strings.LastIndex(rest, "):")
+		if end < 0 || strings.ContainsAny(rest[end+2:], ".#:") {
 			return nil
 		}
-		iface, typ, ok := strings.Cut(inner, " for ")
-		if !ok {
+		inner, name := rest[:end], rest[end+2:]
+		sep := strings.LastIndex(inner, " for ")
+		if sep < 0 {
 			return nil
 		}
+		iface, _, _ := strings.Cut(inner[:sep], "[")
+		typ := inner[sep+len(" for "):]
 		var out []FuncID
 		for _, t := range []string{iface, typ} {
 			if i := strings.LastIndexByte(t, '.'); i >= 0 {
