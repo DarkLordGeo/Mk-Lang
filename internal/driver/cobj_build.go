@@ -14,7 +14,8 @@
 // The third pass, serial again and in link order, keys and stores each
 // compiled object (the dependency hasher is one goroutine's) and reports
 // the first failure. The objects, their order and their keys do not
-// depend on the worker count.
+// depend on the worker count. Under MK_CACHE_VERIFY a hit is compiled again
+// and compared with the stored object (cobj_verify.go).
 
 package driver
 
@@ -50,6 +51,7 @@ type cobjJob struct {
 	plain    bool     // every flag is plain or a search path (cobjSearchDirs)
 	modelled bool     // the key models every way the compile reads
 	hit      bool
+	found    cobjHit // under MK_CACHE_VERIFY, the stored object to compare
 	key      source.Hash
 	err      error // the compile's
 }
@@ -121,9 +123,11 @@ func (w *world) cObjectsOf(ctx context.Context, ci *cImports, dir string, tools 
 		j.cj = toolchain.CJob{Triple: triple, Input: j.in, Output: filepath.Join(dir, j.name+".o"), Dir: ci.root, Opt: opt, ResourceDir: rd,
 			Include: include, System: system, Sysroot: sysroot, Flags: j.flags, Hosted: j.shim}
 		if !j.asm {
-			// The bin's target flags (cTargetFlags), then those the headers'
-			// triple fixes, come before the manifest's own.
-			j.cj.Flags = append(append(append([]string{}, cflags...), ci.sysFlags...), j.flags...)
+			// The flags that keep the work directory out of the object's
+			// debug information (cobjReproFlags), the bin's target flags
+			// (cTargetFlags), then those the headers' triple fixes, come
+			// before the manifest's own.
+			j.cj.Flags = append(append(append(cobjReproFlags(j.rel), cflags...), ci.sysFlags...), j.flags...)
 			// The object depends on every header the compile reads.
 			j.cj.DepFile = filepath.Join(dir, j.name+".d")
 		}
@@ -131,7 +135,7 @@ func (w *world) cObjectsOf(ctx context.Context, ci *cImports, dir string, tools 
 			return nil, nil, []*diag.Diagnostic{diag.Toolchain("fs", "read "+filepath.Base(j.in), pathErrText(err), "cannot read "+filepath.Base(j.in))}
 		}
 		switch {
-		case cobjLookup(j, dh, st, tools):
+		case cobjLookup(j, dh, st, tools, w.cfg.CacheVerify):
 		case j.plain:
 			batch = append(batch, j)
 		default:
@@ -156,6 +160,9 @@ func (w *world) cObjectsOf(ctx context.Context, ci *cImports, dir string, tools 
 	var keys []source.Hash
 	for _, j := range jobs {
 		if !j.hit {
+			if j.err == nil && j.found.path != "" {
+				w.packs.verified(verifyFile(st, cache.KindCObj, j.found.key, j.found.path, j.cj.Output))
+			}
 			if d := cobjStore(j, dh, st, work); d != nil {
 				return nil, nil, []*diag.Diagnostic{d}
 			}
@@ -166,8 +173,10 @@ func (w *world) cObjectsOf(ctx context.Context, ci *cImports, dir string, tools 
 }
 
 // cobjLookup forms j's command line and key base, and reports whether the
-// store holds its object, which it then copies to the job's output.
-func cobjLookup(j *cobjJob, dh *cimport.DepHasher, st *cache.Store, tools *toolchain.Tools) bool {
+// store holds its object, which it then copies to the job's output. Under
+// verify (MK_CACHE_VERIFY) a stored object is recorded in j.found and the
+// job is compiled anyway, to be compared with it (verifyFile).
+func cobjLookup(j *cobjJob, dh *cimport.DepHasher, st *cache.Store, tools *toolchain.Tools, verify bool) bool {
 	j.args, _ = toolchain.CArgs(j.cj, j.asm)
 	h := source.NewHasher("mk.driver.cobj.v4")
 	h.Hash(tools.Identity())
@@ -188,9 +197,11 @@ func cobjLookup(j *cobjJob, dh *cimport.DepHasher, st *cache.Store, tools *toolc
 	// A flag cobjSearchDirs does not model leaves the object uncached: a
 	// miss, never a stale hit. So does an assembly source, or a unit whose
 	// text spells an assembler file directive: the files .include and
-	// .incbin read are in no dependency file.
+	// .incbin read are in no dependency file. So does a debug flag whose
+	// object names a path of the build's work directory (cobjDebugFlags):
+	// a fresh compile in another build would differ from it.
 	j.dirs, j.plain = cobjSearchDirs(j.cj)
-	j.modelled = j.plain && !j.asm && cobjAsmFree(j.src, j.args)
+	j.modelled = j.plain && !j.asm && cobjAsmFree(j.src, j.args) && cobjDebugPathFree(j.args)
 	if st == nil || !j.modelled {
 		return false
 	}
@@ -200,6 +211,10 @@ func cobjLookup(j *cobjJob, dh *cimport.DepHasher, st *cache.Store, tools *toolc
 	}
 	p, ok, _ := st.FilePath(cache.KindCObj, key)
 	if !ok {
+		return false
+	}
+	if verify {
+		j.found = cobjHit{key: key, path: p}
 		return false
 	}
 	data, err := os.ReadFile(p)

@@ -73,6 +73,9 @@ type Session struct {
 	walkedChosen map[string]*selected
 	wsDir        string
 	walkedSelf   *Manifest // the package's own manifest
+	// walkedLocal is each walked package's local names as the walk bound
+	// them, before narrowDeps narrowed them to the target (mk tree, mk why).
+	walkedLocal map[*depPkg]map[string]*depPkg
 	// noVendor: the dependency walk ignores vendor/ (mk vendor).
 	noVendor bool
 	// forBuild: the session builds (build, run): a single file is a bin
@@ -407,6 +410,9 @@ func (s *Session) check(p *pipeline) {
 			ds = append(ds, pds...)
 			if len(ds) == 0 {
 				s.deps, ds = s.resolveDeps(ms, pkgT, pkgMan, !s.noVendor)
+			}
+			if len(ds) == 0 {
+				s.narrowDeps(pkgT, pkgMan) // the build's dependencies for its target
 			}
 		}
 		return ds
