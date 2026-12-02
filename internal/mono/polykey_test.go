@@ -285,9 +285,9 @@ Fast(): int cpu "avx2" {
 	}
 }
 
-// TestPolyBodilessCalleeArgs: a call of a bodiless generic (an intrinsic, no
-// instance body) keeps its exact type arguments in the body hash, so callers
-// that pass it &i32 and &i64 do not share.
+// TestPolyBodilessCalleeArgs: a bodiless generic (an intrinsic) has one
+// instance per argument, Probe[&i32] and Probe[&i64]; callers that call
+// different ones of them do not share.
 func TestPolyBodilessCalleeArgs(t *testing.T) {
 	sw := newSrcWorldAt(t, "std.p", true, `Probe[U: Plain](x: U): int
 
