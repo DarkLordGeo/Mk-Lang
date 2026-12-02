@@ -11,7 +11,6 @@ package check
 
 import (
 	"bytes"
-	"strings"
 	"testing"
 )
 
@@ -28,11 +27,11 @@ func TestRestateImportBinding(t *testing.T) {
 		name, lib, app, want string
 	}{
 		{"another module bound to the word", lib, "import lib\nimport lim = other\n\n" + fwd, "E0706@6:9"},
-		{"the same module", lib, "import lib\nimport lim\n\n" + fwd, ""},
+		// Which module lib's file binds lim to is not in its contract, so even
+		// a caller that binds the same module cannot show it.
+		{"the same module", lib, "import lib\nimport lim\n\n" + fwd, "E0706@6:9"},
 		{"the callee's alias, another module here", libAlias, "import lib\nimport lim\n\n" + fwd, "E0706@6:9"},
-		{"the callee's alias, the same module here", libAlias, "import lib\nimport lim = other\n\n" + fwd, ""},
-		// Which of lib's two imports its word names is not in its
-		// contract, so no caller can show it means the same.
+		{"the callee's alias, the same module here", libAlias, "import lib\nimport lim = other\n\n" + fwd, "E0706@6:9"},
 		{"the callee imports both", libBoth, "import lib\nimport lim\n\n" + fwd, "E0706@6:9"},
 		{"the callee imports both, the other one here", libBoth, "import lib\nimport lim = other\n\n" + fwd, "E0706@6:9"},
 		{"a prelude item's field", prelude, "import lib\n\nFwd[const J: int](): int\n\trequires J >= 0 && J < Target.pointer_bytes {\n\treturn lib.At[J]()\n}\n", ""},
@@ -68,7 +67,7 @@ func TestRestateImportBindingLoaded(t *testing.T) {
 			lib := w.add("lib2", opt{}, "import lim2\n\nexport At[const N: int](): int\n\trequires N >= 0 && N < lim2.Lim {\n\treturn N\n}\n")
 			app := w.add("app", opt{stopBefore: true}, tc.app)
 			want := checkApp(t, w, w.c, app)
-			if strings.Contains(tc.name, "another") != bytes.Contains(want.json, []byte("E0706")) {
+			if !bytes.Contains(want.json, []byte("cannot be judged")) {
 				t.Fatalf("from source: %s", want.json)
 			}
 			c2, _ := loadedChecker(t, w, w.core, w.mods["lib"].id, l.id, o.id, lib.id)

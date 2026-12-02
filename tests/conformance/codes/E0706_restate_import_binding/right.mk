@@ -1,10 +1,9 @@
-// A file of the same module that binds lim to the callee's lim, so its
-// restated clause meets the callee's.
+// A clause that names the callee module's own item is restated through
+// this file's import of that module.
 import lib
-import lim
 
 Right[const J: int](): int
-    requires J >= 0 && J < lim.Lim
+    requires J >= 0 && J < lib.Cap
 {
-    return lib.At[J]()
+    return lib.Below[J]()
 }

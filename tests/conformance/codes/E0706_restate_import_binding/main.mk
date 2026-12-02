@@ -1,7 +1,7 @@
 // verdict: reject E0706
-// note: a restated clause that names another module's item through an import means that module's item, so a file that binds the callee's word to another module does not meet the callee's clause; right.mk binds it to the callee's and does
+// note: which module an imported callee's file binds a word to is not in its contract, so its clause that names an item through that import (lim.Lim) cannot be judged, even here where lim is the callee's lim; right.mk restates a clause that names the callee module's own item
 import lib
-import lim = other
+import lim
 
 Wrong[const J: int](): int
     requires J >= 0 && J < lim.Lim
