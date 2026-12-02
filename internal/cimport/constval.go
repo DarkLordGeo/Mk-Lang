@@ -82,6 +82,12 @@ func (e *emitter) emitConstVar(d *decl) bool {
 	}
 	e.stats[d.imp].Decls++
 	e.stats[d.imp].Direct++
+	// C code that names the variable after its macro reads the macro, so a
+	// macro of its name that binds in its import keeps the name it would
+	// have alone, and the variable takes the next.
+	if h := p.hider; h != nil && h.imp == d.imp && h.ok && h.value != "" && h.mkName == "" {
+		h.mkName = e.scopes[d.imp].fresh(pascal(h.name), "Const")
+	}
 	mkName := e.scopes[d.imp].fresh(pascal(d.name), "Const")
 	w := &e.mods[d.imp].items
 	w.WriteString("\n// C: const " + d.name + "\n")

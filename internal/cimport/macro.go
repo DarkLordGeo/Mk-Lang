@@ -6,11 +6,13 @@
 // for the probe file, irValues and mkValue for values, parseProto for the
 // declared prototypes, and emitMacros.
 //
-// How: one batched probe of object-like macros: each candidate is one line
-// of the probe file, its type is read from the probe's AST, the lines
+// How: one batched probe of object-like macros: each candidate is one probe
+// line of the probe file, its type is read from the probe's AST, the lines
 // Clang rejects are dropped, and each value is read from the probe's LLVM
 // IR. The variables file-scope declarations initialize are probed the
-// same way, for the values of constant variables (constprobe.go).
+// same way, for the values of constant variables (constprobe.go); a
+// variable an object-like macro of its name hides is probed with the macro
+// set aside around its probe line (probeText).
 
 package cimport
 
@@ -40,6 +42,17 @@ type macro struct {
 	// initializes, not a macro; the emitter reads it for the variable's
 	// constant and binds no macro.
 	isVar bool
+	// hidden: the variable has the name of an object-like macro live at
+	// the probe lines, so its probe sets the macro aside; hider is that
+	// macro's entry, nil when the macro has none (an empty body, a name
+	// with a leading _).
+	hidden bool
+	hider  *macro
+	// line is the probe file's line (from 1) of the entry's probe.
+	line int
+	// mkName is the name a variable of the macro's name, in the macro's
+	// import, claimed for the macro before its own (emitConstVar).
+	mkName string
 }
 
 // readDefines parses `clang -E -dD` output: the #define lines after
@@ -113,15 +126,17 @@ func readDefines(text string) (objs []*macro, funcs map[string]int) {
 			objs = append(objs, m)
 		}
 	}
-	// A variable an object-like macro of its name hides at the probe lines
-	// (live at the end of the unit) has no probe: the line would read the
-	// macro. A function-like macro hides nothing there, as the probe line
+	// An object-like macro of a variable's name live at the end of the unit
+	// hides the variable from a plain probe line, which would read the
+	// macro; a function-like macro hides nothing there, as the probe line
 	// names the variable with no parenthesis after it.
 	for i, name := range inits.names {
+		v := &macro{name: name, imp: inits.imps[i], isVar: true}
 		_, isMacro := bodies[name]
-		if _, isFunc := funcs[name]; !isMacro || isFunc {
-			objs = append(objs, &macro{name: name, imp: inits.imps[i], isVar: true})
+		if _, isFunc := funcs[name]; isMacro && !isFunc {
+			v.hidden, v.hider = true, byName[name]
 		}
+		objs = append(objs, v)
 	}
 	return objs, funcs
 }
@@ -182,9 +197,24 @@ func exprShaped(name string, bodies map[string]string, memo map[string]bool) boo
 	return ok
 }
 
-// probeLine is macro m's line of the probe file.
+// probeLine is macro m's probe line.
 func probeLine(m *macro) string {
 	return fmt.Sprintf("__typeof__((%s)) const %s%d = (%s);", m.name, probePrefix, m.k, m.name)
+}
+
+// probeText is entry m's text in the probe file, with no final newline,
+// and the line of its probe line within it (from 0). A hidden variable's
+// probe line stands between #pragma push_macro and #undef of the macro and
+// #pragma pop_macro, so it reads the variable and the macro is defined
+// again after it.
+func probeText(m *macro) (string, int) {
+	switch {
+	case m.noProbe:
+		return "", 0
+	case m.hidden:
+		return fmt.Sprintf("#pragma push_macro(\"%s\")\n#undef %s\n%s\n#pragma pop_macro(\"%s\")", m.name, m.name, probeLine(m), m.name), 2
+	}
+	return probeLine(m), 0
 }
 
 // failedLines reads the probe lines Clang's errors name: "probe.c:L:C:
@@ -489,7 +519,10 @@ func (e *emitter) emitMacros() {
 			e.skippedDecl(m.imp, "macro", m.name, "macro value")
 			continue
 		}
-		n := e.scopes[m.imp].fresh(pascal(m.name), "Const")
+		n := m.mkName
+		if n == "" {
+			n = e.scopes[m.imp].fresh(pascal(m.name), "Const")
+		}
 		w := &e.mods[m.imp].items
 		body := m.body
 		if len(body) > 120 {

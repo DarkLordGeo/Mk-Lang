@@ -17,9 +17,71 @@ import (
 	"testing"
 )
 
+// TestReadDefines_HiddenVariables: a variable that an object-like macro
+// of its name hides at the end of the unit is a probe entry marked hidden,
+// with the macro's entry when the macro has one; a function-like macro or
+// an #undef-ed one hides nothing.
+func TestReadDefines_HiddenVariables(t *testing.T) {
+	text := strings.Join([]string{
+		"typedef int __mk_import_0;",
+		"static const int OBJ = 1;",
+		"#define OBJ 2",
+		"static const int FN = 3;",
+		"#define FN(a) (a)",
+		"static const int UND = 4;",
+		"#define UND 5",
+		"#undef UND",
+		"static const int EMPTY = 6;",
+		"#define EMPTY",
+		"static const int RE = 7;",
+		"#define RE(x) x",
+		"#undef RE",
+		"#define RE 8",
+		"static const int OTHER = 11;",
+		"typedef int __mk_import_1;",
+		"#define OTHER 10",
+	}, "\n")
+	objs, _ := readDefines(text)
+	byName := map[string]*macro{}
+	vars := map[string]*macro{}
+	for _, m := range objs {
+		if m.isVar {
+			vars[m.name] = m
+		} else {
+			byName[m.name] = m
+		}
+	}
+	for _, tc := range []struct {
+		name   string
+		hidden bool
+		hider  *macro
+	}{
+		{"OBJ", true, byName["OBJ"]},
+		{"FN", false, nil},
+		{"UND", false, nil},
+		{"EMPTY", true, nil},
+		{"RE", true, byName["RE"]},
+		{"OTHER", true, byName["OTHER"]},
+	} {
+		v := vars[tc.name]
+		if v == nil {
+			t.Errorf("variable %s has no probe entry", tc.name)
+			continue
+		}
+		if v.hidden != tc.hidden || v.hider != tc.hider {
+			t.Errorf("variable %s: hidden %v, hider %p; want %v, %p", tc.name, v.hidden, v.hider, tc.hidden, tc.hider)
+		}
+	}
+	if m := byName["OTHER"]; m == nil || m.imp != 1 {
+		t.Errorf("macro OTHER is not import 1's: %+v", m)
+	}
+}
+
 // hiddenHeader: constant variables that object-like macros of their names
-// hide; NC between them is a variable Clang refuses as a constant, and
-// SAME_READ and AFTER read SAME's value as C does, before its macro.
+// hide; NC between them, and NCH that a macro hides, are variables Clang
+// refuses as constants, so a probe line out of place binds or drops the
+// wrong one; SAME_READ and AFTER read SAME's value as C does, before its
+// macro.
 const hiddenHeader = `#pragma once
 struct Two { int a; int b; };
 static const int SAME = 6;
@@ -32,7 +94,10 @@ static const int EMPTY = 11;
 static const int LOOP = 12;
 static const int MULTI = 13;
 static const int AFTER = SAME + 1;
+int NCH = 16;
+static const int TAIL = 17;
 #define SAME 7
+#define NCH 18
 #define WIDE 8
 #define REC 9
 #define EMPTY
@@ -64,13 +129,15 @@ func TestCImport_ConstHiddenByMacro(t *testing.T) {
 				"// C: const LOOP\nexport const LoopConst: i32 = 12\n",
 				"// C: const MULTI\nexport const MultiConst: i32 = 13\n",
 				"// C: const AFTER\nexport const After: i32 = 7\n",
+				"// C: const TAIL\nexport const Tail: i32 = 17\n",
 				"// C: #define SAME 7\nexport const Same: i32 = 7\n",
+				"// C: #define NCH 18\nexport const Nch: i32 = 18\n",
 				"// C: #define WIDE 8\nexport const Wide: i32 = 8\n",
 				"// C: #define REC 9\nexport const Rec: i32 = 9\n",
 				"// C: #define LOOP LOOP\nexport const Loop: i32 = 12\n",
 				"export const Multi: i32 = 15\n")
-			if strings.Contains(a, "// C: const NC\n") || strings.Contains(a, "export const Nc") {
-				t.Errorf("module a binds the variable NC, which is no constant:\n%s", a)
+			if strings.Contains(a, "// C: const NC") || strings.Contains(a, "export const Nc:") || strings.Contains(a, "NchConst") {
+				t.Errorf("module a binds a variable that is no constant:\n%s", a)
 			}
 			if strings.Contains(a, "export const Good: i32 = 9") || strings.Contains(a, "GoodConst") {
 				t.Errorf("module a binds or yields to import b's macro GOOD:\n%s", a)
