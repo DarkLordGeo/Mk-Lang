@@ -11,11 +11,12 @@
 // record by value, and never built and run; a program passing T1 and T4
 // behind pointers builds, runs, and agrees with C on the records' sizes,
 // alignments, offsets and values, at dev, release and on the native
-// backend.
-// How: byValuePackage writes the package; the first program is built once
-// and, when the build succeeds, run so the failure shows what it did; the
-// second prints the number of layout mismatches against C's table and the
-// values each side read.
+// backend. TestCImport_OverAlignedTrailingByValueLinux: the same for
+// x86_64-linux, run under MK_LINUX=1.
+// How: byValuePackage writes the package, its C source using no system
+// header; the first program is built once and, when the build succeeds,
+// run so the failure shows what it did; the second prints the number of
+// layout mismatches against C's table and the values each side read.
 
 package driver
 
@@ -25,6 +26,7 @@ import (
 	"strings"
 	"testing"
 
+	"mk/internal/toolchain"
 	"mk/internal/types"
 )
 
@@ -46,15 +48,13 @@ func byValuePackage(main string) map[string]string {
 			"c_imports":      `[pkg.CImport(name: "p", headers: ["p.h"], defines: [], macros: [], vendor: false)]`,
 			"unsafe_modules": `["app"]`}),
 		"p.h": byValueHeader,
-		"p.c": `#include <stddef.h>
-#include <stdint.h>
-#include "p.h"
+		"p.c": `#include "p.h"
 static const long long table[] = {
-    sizeof(struct T1), _Alignof(struct T1), sizeof(struct T4), _Alignof(struct T4), offsetof(struct T4, t),
+    sizeof(struct T1), _Alignof(struct T1), sizeof(struct T4), _Alignof(struct T4), __builtin_offsetof(struct T4, t),
 };
 struct T1 t_make(int v) { struct T1 t = {v}; return t; }
 long long p_layout(int k) { return table[k]; }
-int p_aligned(const void *p) { return ((uintptr_t)p % 16) == 0; }
+int p_aligned(const void *p) { return ((unsigned long long)p % 16) == 0; }
 void t_fill(struct T1 *out, int v) { out->a = v; }
 long long t4_read(const struct T4 *s) { return s->c * 1000LL + s->t.a; }
 void t4_write(struct T4 *s, int v) { s->c = 5; s->t.a = v; }
@@ -108,21 +108,33 @@ export Main(sys: &System): WriteError!void {
 // TestCImport_OverAlignedTrailingByValue: the call that faulted is refused
 // at check, and the records cross behind pointers with C's layout.
 func TestCImport_OverAlignedTrailingByValue(t *testing.T) {
+	testOverAlignedTrailingByValue(t, types.X86_64Windows, []BackendMode{BackendLLVM, BackendNative})
+}
+
+// TestCImport_OverAlignedTrailingByValueLinux: the same on the GNU layout.
+func TestCImport_OverAlignedTrailingByValueLinux(t *testing.T) {
+	testOverAlignedTrailingByValue(t, types.X86_64Linux, []BackendMode{BackendLLVM})
+}
+
+func testOverAlignedTrailingByValue(t *testing.T, target types.Target, backends []BackendMode) {
 	tools := needTools(t)
+	if prefix, ok := toolchain.Runner(target.LLVMTriple); ok && len(prefix) > 0 && !linuxRun() {
+		t.Skip(linuxOff)
+	}
 	cache := t.TempDir()
 	t.Run("call", func(t *testing.T) {
 		dir := writeTree(t, byValuePackage(byValueCall))
-		s, err := NewSession(Config{Root: dir, Profile: types.Dev, Backend: BackendLLVM, Tools: tools, CacheDir: cache})
+		s, err := NewSession(Config{Root: dir, Target: target, Profile: types.Dev, Backend: BackendLLVM, Tools: tools, CacheDir: cache})
 		if err != nil {
 			t.Fatal(err)
 		}
-		r, paths, err := s.Build(filepath.Join(t.TempDir(), "p"+exeSuffix(HostTarget())))
+		r, paths, err := s.Build(filepath.Join(t.TempDir(), "p"+exeSuffix(target)))
 		if err != nil {
 			t.Fatal(err)
 		}
 		if len(r.Report.Diags) == 0 && len(paths) == 1 {
-			out, errOut, code := runExe(t, HostTarget(), paths[0], "")
-			view, _ := os.ReadFile(filepath.Join(dir, "gen", HostTarget().Name, "c", "p.mk"))
+			out, errOut, code := runExe(t, target, paths[0], "")
+			view, _ := os.ReadFile(filepath.Join(dir, "gen", target.Name, "c", "p.mk"))
 			t.Fatalf("t_make crossed the call by value: the program built and ran with exit %d, stdout %q, stderr %q\n%s", code, out, errOut, view)
 		}
 		text := r.Report.Text(r.Sources)
@@ -136,25 +148,34 @@ func TestCImport_OverAlignedTrailingByValue(t *testing.T) {
 	})
 	dir := writeTree(t, byValuePackage(byValuePointers))
 	want := "bad 0 aligned 1 t 41 C read 7011 Mk read 5 43\n"
-	for _, c := range []struct {
+	type leg struct {
 		name    string
 		prof    types.Profile
 		backend BackendMode
-	}{{"dev", types.Dev, BackendLLVM}, {"release", types.Release, BackendLLVM}, {"native", types.Dev, BackendNative}} {
+	}
+	var legs []leg
+	for _, b := range backends {
+		if b == BackendNative {
+			legs = append(legs, leg{"native", types.Dev, b})
+			continue
+		}
+		legs = append(legs, leg{"dev", types.Dev, b}, leg{"release", types.Release, b})
+	}
+	for _, c := range legs {
 		t.Run("pointers-"+c.name, func(t *testing.T) {
-			s, err := NewSession(Config{Root: dir, Profile: c.prof, Backend: c.backend, Tools: tools, CacheDir: cache})
+			s, err := NewSession(Config{Root: dir, Target: target, Profile: c.prof, Backend: c.backend, Tools: tools, CacheDir: cache})
 			if err != nil {
 				t.Fatal(err)
 			}
-			r, paths, err := s.Build(filepath.Join(t.TempDir(), "p"+exeSuffix(HostTarget())))
+			r, paths, err := s.Build(filepath.Join(t.TempDir(), "p"+exeSuffix(target)))
 			if err != nil {
 				t.Fatal(err)
 			}
 			if len(r.Report.Diags) > 0 || len(paths) != 1 {
-				view, _ := os.ReadFile(filepath.Join(dir, "gen", HostTarget().Name, "c", "p.mk"))
+				view, _ := os.ReadFile(filepath.Join(dir, "gen", target.Name, "c", "p.mk"))
 				t.Fatalf("build:\n%s\n%s", r.Report.Text(r.Sources), view)
 			}
-			out, errOut, code := runExe(t, HostTarget(), paths[0], "")
+			out, errOut, code := runExe(t, target, paths[0], "")
 			if code != 0 || out != want {
 				t.Errorf("exit %d, stdout %q, stderr %q; want %q", code, out, errOut, want)
 			}

@@ -11,14 +11,16 @@
 // records' accessors; a hand-declared packed struct holding the
 // over-aligned record has the 17-byte layout Clang gives that record under
 // #pragma pack(1) on the GNU targets; at dev, release and on the native
-// backend. TestCImport_OverAlignedTrailingFormsCheckTargets: on
-// x86_64-linux, aarch64-linux and aarch64-macos the binding checks, and
-// each record's size and alignment in its comment, and each opaque
-// member's byte, are those Clang computes for the macros.
-// How: formsPackage writes the package; its C source reports the layout
-// table, checks the values Mk wrote and writes others; the program prints
-// the mismatch counts. The check-only test reads the view's comments and
-// constants.
+// backend. TestCImport_OverAlignedTrailingFormsLinux: the same on
+// x86_64-linux, run under MK_LINUX=1.
+// TestCImport_OverAlignedTrailingFormsCheckTargets: on x86_64-linux,
+// aarch64-linux and aarch64-macos the binding checks, and each record's
+// size and alignment in its comment, and each opaque member's byte, are
+// those Clang computes for the macros.
+// How: formsPackage writes the package; its C source, which uses no system
+// header, reports the layout table, checks the values Mk wrote and writes
+// others; the program prints the mismatch counts. The check-only test reads
+// the view's comments and constants.
 
 package driver
 
@@ -30,6 +32,7 @@ import (
 	"strings"
 	"testing"
 
+	"mk/internal/toolchain"
 	"mk/internal/types"
 )
 
@@ -98,23 +101,22 @@ func formsPackage() map[string]string {
 			"c_imports":      `[pkg.CImport(name: "f", headers: ["f.h"], defines: [], macros: [], vendor: false)]`,
 			"unsafe_modules": `["app"]`}),
 		"f.h": formsHeader,
-		"f.c": `#include <stddef.h>
-#include <stdint.h>
-#include "f.h"
+		"f.c": `#include "f.h"
+#define OFF __builtin_offsetof
 static const long long table[] = {
-    sizeof(struct N1), _Alignof(struct N1), offsetof(struct N1, in),
-    sizeof(struct AR), _Alignof(struct AR), offsetof(struct AR, arr), offsetof(struct AR, one),
+    sizeof(struct N1), _Alignof(struct N1), OFF(struct N1, in),
+    sizeof(struct AR), _Alignof(struct AR), OFF(struct AR, arr), OFF(struct AR, one),
     sizeof(union UM), _Alignof(union UM),
-    sizeof(struct HU), _Alignof(struct HU), offsetof(struct HU, u),
+    sizeof(struct HU), _Alignof(struct HU), OFF(struct HU, u),
     sizeof(struct HB), _Alignof(struct HB),
     sizeof(struct HI), _Alignof(struct HI),
     sizeof(struct PK), _Alignof(struct PK),
-    sizeof(struct PK2), _Alignof(struct PK2), offsetof(struct PK2, t),
-    sizeof(struct HPK), _Alignof(struct HPK), offsetof(struct HPK, p),
+    sizeof(struct PK2), _Alignof(struct PK2), OFF(struct PK2, t),
+    sizeof(struct HPK), _Alignof(struct HPK), OFF(struct HPK, p),
     sizeof(struct PK4), _Alignof(struct PK4),
 };
 long long f_layout(int k) { return table[k]; }
-int f_aligned(const void *p, long long n) { return ((uintptr_t)p % (uintptr_t)n) == 0; }
+int f_aligned(const void *p, long long n) { return ((unsigned long long)p % (unsigned long long)n) == 0; }
 long long f_read(const struct N1 *n, const struct AR *a, const union UM *u, const struct HU *h, const struct HB *b,
     const struct HI *i, const struct PK *pk, const struct PK2 *p2, const struct HPK *hp, const struct PK4 *p4) {
     long long v[] = { n->c, n->in.x, a->c, a->arr[1].a, a->one.a, u->t.a, h->c, h->u.t.a, b->c, b->b.a,
@@ -230,7 +232,7 @@ export Main(sys: &System): WriteError!void {
         c = c + int(f.f_aligned(raw.PtrCast[f.Hb, void](raw.Of(&b)), 16))
         c = c + int(f.f_aligned(raw.PtrCast[f.Hi, void](raw.Of(&i)), 16))
         c = c + int(f.f_aligned(raw.PtrCast[f.Pk, void](raw.Of(&pk)), 16))
-        c = c + int(f.f_aligned(raw.PtrCast[f.T1, void](raw.Of(&p2.t)), 16))
+        c = c + int(f.f_aligned(raw.PtrCast[f.T1, void](raw.Of(&p2.t)), Trunc[i64](AlignOf[f.Pk2]())))
         c = c + int(f.f_aligned(raw.PtrCast[f.Pk, void](raw.Of(&hp.p)), 16))
         c = c + int(f.f_aligned(raw.PtrCast[f.Pk4, void](raw.Of(&p4)), 8))
         n.c = 1
@@ -278,29 +280,51 @@ export Main(sys: &System): WriteError!void {
 // TestCImport_OverAlignedTrailingForms: every shape a trailing-aligned
 // record reaches Mk in has C's layout, at dev, release and native.
 func TestCImport_OverAlignedTrailingForms(t *testing.T) {
+	testOverAlignedTrailingForms(t, types.X86_64Windows, []BackendMode{BackendLLVM, BackendNative})
+}
+
+// TestCImport_OverAlignedTrailingFormsLinux: the same on the GNU layout,
+// where PK2 is the 17-byte packed struct.
+func TestCImport_OverAlignedTrailingFormsLinux(t *testing.T) {
+	testOverAlignedTrailingForms(t, types.X86_64Linux, []BackendMode{BackendLLVM})
+}
+
+func testOverAlignedTrailingForms(t *testing.T, target types.Target, backends []BackendMode) {
 	tools := needTools(t)
+	if prefix, ok := toolchain.Runner(target.LLVMTriple); ok && len(prefix) > 0 && !linuxRun() {
+		t.Skip(linuxOff)
+	}
 	dir := writeTree(t, formsPackage())
 	cache := t.TempDir()
 	want := "bad 0 aligned 11 C mask 0 Mk bad 0 gnu 17 1 1 21\n"
-	for _, c := range []struct {
+	type leg struct {
 		name    string
 		prof    types.Profile
 		backend BackendMode
-	}{{"dev", types.Dev, BackendLLVM}, {"release", types.Release, BackendLLVM}, {"native", types.Dev, BackendNative}} {
+	}
+	var legs []leg
+	for _, b := range backends {
+		if b == BackendNative {
+			legs = append(legs, leg{"native", types.Dev, b})
+			continue
+		}
+		legs = append(legs, leg{"dev", types.Dev, b}, leg{"release", types.Release, b})
+	}
+	for _, c := range legs {
 		t.Run(c.name, func(t *testing.T) {
-			s, err := NewSession(Config{Root: dir, Profile: c.prof, Backend: c.backend, Tools: tools, CacheDir: cache})
+			s, err := NewSession(Config{Root: dir, Target: target, Profile: c.prof, Backend: c.backend, Tools: tools, CacheDir: cache})
 			if err != nil {
 				t.Fatal(err)
 			}
-			r, paths, err := s.Build(filepath.Join(t.TempDir(), "f"+exeSuffix(HostTarget())))
+			r, paths, err := s.Build(filepath.Join(t.TempDir(), "f"+exeSuffix(target)))
 			if err != nil {
 				t.Fatal(err)
 			}
 			if len(r.Report.Diags) > 0 || len(paths) != 1 {
-				view, _ := os.ReadFile(filepath.Join(dir, "gen", HostTarget().Name, "c", "f.mk"))
+				view, _ := os.ReadFile(filepath.Join(dir, "gen", target.Name, "c", "f.mk"))
 				t.Fatalf("build:\n%s\n%s", r.Report.Text(r.Sources), view)
 			}
-			out, errOut, code := runExe(t, HostTarget(), paths[0], "")
+			out, errOut, code := runExe(t, target, paths[0], "")
 			if code != 0 || out != want {
 				t.Errorf("exit %d, stdout %q, stderr %q; want %q", code, out, errOut, want)
 			}
