@@ -123,9 +123,11 @@ func (w *world) cObjectsOf(ctx context.Context, ci *cImports, dir string, tools 
 		j.cj = toolchain.CJob{Triple: triple, Input: j.in, Output: filepath.Join(dir, j.name+".o"), Dir: ci.root, Opt: opt, ResourceDir: rd,
 			Include: include, System: system, Sysroot: sysroot, Flags: j.flags, Hosted: j.shim}
 		if !j.asm {
-			// The bin's target flags (cTargetFlags), then those the headers'
-			// triple fixes, come before the manifest's own.
-			j.cj.Flags = append(append(append([]string{}, cflags...), ci.sysFlags...), j.flags...)
+			// The flags that keep the work directory out of the object's
+			// debug information (cobjReproFlags), the bin's target flags
+			// (cTargetFlags), then those the headers' triple fixes, come
+			// before the manifest's own.
+			j.cj.Flags = append(append(append(cobjReproFlags(j.rel), cflags...), ci.sysFlags...), j.flags...)
 			// The object depends on every header the compile reads.
 			j.cj.DepFile = filepath.Join(dir, j.name+".d")
 		}
@@ -195,9 +197,11 @@ func cobjLookup(j *cobjJob, dh *cimport.DepHasher, st *cache.Store, tools *toolc
 	// A flag cobjSearchDirs does not model leaves the object uncached: a
 	// miss, never a stale hit. So does an assembly source, or a unit whose
 	// text spells an assembler file directive: the files .include and
-	// .incbin read are in no dependency file.
+	// .incbin read are in no dependency file. So does a debug flag whose
+	// object names a path of the build's work directory (cobjDebugFlags):
+	// a fresh compile in another build would differ from it.
 	j.dirs, j.plain = cobjSearchDirs(j.cj)
-	j.modelled = j.plain && !j.asm && cobjAsmFree(j.src, j.args)
+	j.modelled = j.plain && !j.asm && cobjAsmFree(j.src, j.args) && cobjDebugPathFree(j.args)
 	if st == nil || !j.modelled {
 		return false
 	}

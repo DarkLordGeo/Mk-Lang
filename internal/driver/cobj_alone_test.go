@@ -29,7 +29,8 @@ func TestCObj_PlainIsNotModelled(t *testing.T) {
 	}{
 		{"no flags", false, nil, "int f(void) { return 1; }\n", true, true},
 		{"search path and macro", false, []string{"-Iinc", "-DX=1", "-isystem", "sys"}, "int f(void) { return 1; }\n", true, true},
-		{"side files named after the object", false, []string{"-g", "-gsplit-dwarf", "-ftime-trace", "-fstack-usage"}, "int f(void) { return 1; }\n", true, true},
+		{"side files named after the object", false, []string{"-g", "-ftime-trace", "-fstack-usage"}, "int f(void) { return 1; }\n", true, true},
+		{"split DWARF, named by the object's path", false, []string{"-g", "-gsplit-dwarf", "-ftime-trace", "-fstack-usage"}, "int f(void) { return 1; }\n", true, false},
 		{"save-temps", false, []string{"-save-temps"}, "int f(void) { return 1; }\n", false, false},
 		{"save-temps=obj", false, []string{"-save-temps=obj"}, "int f(void) { return 1; }\n", false, false},
 		{"forced include", false, []string{"-include", "inc/pre.h"}, "int f(void) { return 1; }\n", false, false},

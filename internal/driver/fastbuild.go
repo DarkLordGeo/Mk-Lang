@@ -543,8 +543,10 @@ func (s *Session) startFastSnapshot(bins []binTarget) func() {
 	}
 	// Skip builds with external deps, C imports, named links, data-file reads,
 	// or code generators (their extra dependencies are tracked by the normal
-	// incremental front/native caches).
-	if len(s.deps) > 0 || s.w.cimports != nil || len(s.w.depCImports) > 0 || len(s.w.links) > 0 {
+	// incremental front/native caches). A resolved dependency counts though
+	// the build for this target leaves it out (narrowDeps): its manifest is
+	// read on every build.
+	if len(s.walked) > 0 || len(s.deps) > 0 || s.w.cimports != nil || len(s.w.depCImports) > 0 || len(s.w.links) > 0 {
 		return func() {}
 	}
 	s.w.data.mu.Lock()
