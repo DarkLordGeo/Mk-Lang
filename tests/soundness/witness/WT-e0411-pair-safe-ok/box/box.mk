@@ -1,5 +1,11 @@
-// A generic pair with no cell of its own: its bytes change through a shared
-// borrow only where its argument's do.
+// Why: a generic struct with no cell of its own is no cell, whatever its
+// argument and whatever modules pkg.mk lets use unsafe code.
+//
+// What: Pair, with New and Peek.
+//
+// How: Pair's bytes change through a shared borrow only where its argument's
+// do. This module is not listed in unsafe_modules.
+
 export struct Pair[T] {
     export a: T
 }

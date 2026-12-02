@@ -1,5 +1,11 @@
-// A holder of one reference. Clear is a primitive (`ends self`), so this
-// module is listed in unsafe_modules (R18).
+// Why: the witness needs a value that holds a reference and a primitive that
+// ends it.
+//
+// What: O, a holder of one reference, with Empty, Hold, Clear and Read.
+//
+// How: Clear is a primitive (`ends self`), so this module is listed in
+// unsafe_modules (R18).
+
 export view struct O {
     p: ?&i32
 }

@@ -1,5 +1,14 @@
-// A cell of a linear Tok whose lock word is a struct of one raw.Atomic, and
-// a counter: an AtomicInt beside a plain count.
+// Why: a cell whose lock word sits inside another type, borrowed shared only
+// where no failure follows, and an atomic word beside a plain count must stay
+// accepted.
+//
+// What: Tok and Spend; Lock, a struct of one raw.Atomic; LockCell, a Lock
+// beside a ?Tok, with New, Take and Into; Counter, an AtomicInt beside a
+// plain count, with New and Hit.
+//
+// How: Take moves the Tok out through a shared borrow, which only unsafe code
+// can do, so this module is listed in unsafe_modules.
+
 import std.atomic
 import std.raw
 

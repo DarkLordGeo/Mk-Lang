@@ -1,6 +1,13 @@
-// A cell of a linear Tok, guarded by an atomic word: Take moves the Tok out
-// through a shared borrow, which only unsafe code can do, so this module is
-// listed in unsafe_modules. Word is an atomic word beside a plain count.
+// Why: the witness needs a cell whose lock word is written in its own
+// declaration beside a linear value, and an atomic word beside a plain count,
+// which is no such cell.
+//
+// What: Tok and Spend; TokCell, a raw.Atomic beside a ?Tok, with New, Take
+// and Into; Word, a raw.Atomic beside a plain count, with New and Bump.
+//
+// How: Take moves the Tok out through a shared borrow, which only unsafe code
+// can do, so this module is listed in unsafe_modules.
+
 import std.raw
 
 export linear struct Tok {

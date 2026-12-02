@@ -1,6 +1,11 @@
-// A cell by its declaration: an atomic word beside an inline ?T. This module
-// is not listed in unsafe_modules, and the verdict on a by-value Locked does
-// not depend on that.
+// Why: a cell is judged by its declaration alone, whatever modules pkg.mk
+// lets use unsafe code.
+//
+// What: Locked, an AtomicBool beside an inline ?T, with Busy.
+//
+// How: this module is not listed in unsafe_modules; Locked's fields are
+// exported, so the caller takes it apart without unsafe code.
+
 import std.atomic
 
 export struct Locked[T] {

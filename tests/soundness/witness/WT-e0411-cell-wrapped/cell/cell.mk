@@ -1,7 +1,13 @@
-// Cells of a linear Tok whose lock word sits inside another type: a struct
-// of one raw.Atomic, std.atomic's AtomicBool and Atomic[u32]. Take moves the
-// Tok out through a shared borrow, which only unsafe code can do, so this
-// module is listed in unsafe_modules.
+// Why: a cell's lock word may sit inside another type, and a shared borrow of
+// such a cell held by value before a failure is a change all the same.
+//
+// What: Tok and Spend; Lock, a struct of one raw.Atomic; LockCell, FlagCell
+// and WordCell, a Lock, an atomic.AtomicBool and an atomic.Atomic[u32] beside
+// a ?Tok, each with New, Take and Into.
+//
+// How: Take moves the Tok out through a shared borrow, which only unsafe code
+// can do, so this module is listed in unsafe_modules.
+
 import std.atomic
 import std.raw
 
