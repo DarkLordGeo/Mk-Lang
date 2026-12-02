@@ -6,7 +6,8 @@
 // What: TestAliasSwapProgramRun runs tests/programs/aliasswap in dev, release
 // and (on x86-64 Windows) the native backend and compares each with
 // aliasswap.out; TestAliasSwapProgramScopes builds it in release for four
-// targets and checks which functions carry parameter field scopes.
+// targets and checks which functions carry parameter field scopes. The
+// helpers runAliasProgram and aliasProgramScopes serve every such program.
 // How: both drive the mk command built by simdMkExe. The scope test reads the
 // pack IR of the hidden --emit-ll dump and collects the scope names codegen
 // gives each function's parameter regions ("<fn>: param N...").
@@ -24,26 +25,26 @@ import (
 	"testing"
 )
 
-func aliasSwapDir(t *testing.T) string {
+// aliasTargets are the targets whose release IR the scope tests read.
+var aliasTargets = []string{"x86_64-windows", "x86_64-linux", "aarch64-linux", "aarch64-macos"}
+
+func aliasProgramDir(t *testing.T, name string) string {
 	t.Helper()
-	dir, err := filepath.Abs(filepath.Join("..", "..", "tests", "programs", "aliasswap"))
+	dir, err := filepath.Abs(filepath.Join("..", "..", "tests", "programs", name))
 	if err != nil {
 		t.Fatal(err)
 	}
 	return dir
 }
 
-// TestAliasSwapProgramRun: every pattern of aliasswap prints the same hash
-// in each mode as in aliasswap.out (written from a dev run): dev, release,
+// runAliasProgram runs tests/programs/<name> in every mode and compares
+// its stdout with <name>.out (written from a dev run): dev, release,
 // release without ThinLTO, the size profile and, on x86-64 Windows, the
-// native backend. Field scopes that spanned the swapping call would let
-// release GVN forward the first read of p.a[i] past the write to p.b[j].
-func TestAliasSwapProgramRun(t *testing.T) {
-	t.Parallel()
-	needLLVM(t)
+// native backend.
+func runAliasProgram(t *testing.T, name string) {
 	exe := simdMkExe(t)
-	dir := aliasSwapDir(t)
-	want, err := os.ReadFile(filepath.Join(filepath.Dir(dir), "aliasswap.out"))
+	dir := aliasProgramDir(t, name)
+	want, err := os.ReadFile(filepath.Join(filepath.Dir(dir), name+".out"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,54 +90,88 @@ func TestAliasSwapProgramRun(t *testing.T) {
 	}
 }
 
-var paramScopeName = regexp.MustCompile(`!"(mk\.main\.[A-Za-z0-9_.]+): param [0-9]`)
+var paramScopeName = regexp.MustCompile(`!"(mk\.main\.[A-Za-z0-9_.]+): (param [0-9]+[^"]*)"`)
+
+// aliasProgramScopes builds tests/programs/<name> in release for target and
+// returns, per function symbol, the labels of its parameter scopes
+// ("param 0 header", "param 1", ...).
+func aliasProgramScopes(t *testing.T, name, target string) map[string]map[string]bool {
+	t.Helper()
+	exe := simdMkExe(t)
+	dir := aliasProgramDir(t, name)
+	tmp := t.TempDir()
+	llDir := filepath.Join(tmp, "ll")
+	args := []string{"build", "--release", "--target", target, "--emit-ll", llDir, "-o", filepath.Join(tmp, name+".bin"), dir}
+	cmd := exec.Command(exe, args...)
+	cmd.Dir = tmp
+	cmd.WaitDelay = waitDelay
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("mk %v: %v\n%s", args, err, out)
+	}
+	packs, err := filepath.Glob(filepath.Join(llDir, name, "*.ll"))
+	if err != nil || len(packs) == 0 {
+		t.Fatalf("no pack IR in %s: %v", llDir, err)
+	}
+	have := map[string]map[string]bool{}
+	for _, p := range packs {
+		b, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range paramScopeName.FindAllSubmatch(b, -1) {
+			fn := string(m[1])
+			if have[fn] == nil {
+				have[fn] = map[string]bool{}
+			}
+			have[fn][string(m[2])] = true
+		}
+	}
+	return have
+}
+
+// aliasScopesOf returns the scope labels of fn: a plain function's symbol
+// is mk.main.<fn>, a generic instance's the name plus a hash.
+func aliasScopesOf(have map[string]map[string]bool, fn string) map[string]bool {
+	out := map[string]bool{}
+	for name, labels := range have {
+		if name == "mk.main."+fn || strings.HasPrefix(name, "mk.main."+fn+".") {
+			for l := range labels {
+				out[l] = true
+			}
+		}
+	}
+	return out
+}
+
+// TestAliasSwapProgramRun: every pattern of aliasswap prints the same hash
+// in each mode as in aliasswap.out. Field scopes that spanned the swapping
+// call would let release GVN forward the first read of p.a[i] past the
+// write to p.b[j].
+func TestAliasSwapProgramRun(t *testing.T) {
+	t.Parallel()
+	needLLVM(t)
+	runAliasProgram(t, "aliasswap")
+}
 
 // TestAliasSwapProgramScopes: in release, a function that lends its `mut`
-// struct parameter, whole (V1..V4, V6..V9, V11, Rot), as an explicit
-// reborrow (V5, V10) or field by field to Swap (V12), has no field scopes
-// for it, while Direct, which lends nothing, keeps them. The check runs per
-// target since the scopes are emitted the same way for each.
+// struct parameter, whole (V1..V4, V6..V9, V11, V13..V15, Rot), as an
+// explicit reborrow (V5, V10) or field by field to Swap (V12), has no field
+// scopes for it, while Direct, which lends nothing, keeps them. The check
+// runs per target since the scopes are emitted the same way for each.
 func TestAliasSwapProgramScopes(t *testing.T) {
 	t.Parallel()
 	needLLVM(t)
-	exe := simdMkExe(t)
-	dir := aliasSwapDir(t)
-	without := []string{"V1", "V2", "V3", "V4", "V5", "V6", "V7", "V8", "V9", "V10", "V11", "V12", "Rot"}
-	for _, target := range []string{"x86_64-windows", "x86_64-linux", "aarch64-linux", "aarch64-macos"} {
+	without := []string{"V1", "V2", "V3", "V4", "V5", "V6", "V7", "V8", "V9", "V10", "V11", "V12", "V13", "V14", "V15", "Rot"}
+	for _, target := range aliasTargets {
 		t.Run(target, func(t *testing.T) {
 			t.Parallel()
-			tmp := t.TempDir()
-			llDir := filepath.Join(tmp, "ll")
-			args := []string{"build", "--release", "--target", target, "--emit-ll", llDir, "-o", filepath.Join(tmp, "aliasswap.bin"), dir}
-			cmd := exec.Command(exe, args...)
-			cmd.Dir = tmp
-			cmd.WaitDelay = waitDelay
-			if out, err := cmd.CombinedOutput(); err != nil {
-				t.Fatalf("mk %v: %v\n%s", args, err, out)
-			}
-			packs, err := filepath.Glob(filepath.Join(llDir, "aliasswap", "*.ll"))
-			if err != nil || len(packs) == 0 {
-				t.Fatalf("no pack IR in %s: %v", llDir, err)
-			}
-			have := map[string]bool{}
-			for _, p := range packs {
-				b, err := os.ReadFile(p)
-				if err != nil {
-					t.Fatal(err)
-				}
-				for _, m := range paramScopeName.FindAllSubmatch(b, -1) {
-					have[string(m[1])] = true
-				}
-			}
-			if !have["mk.main.Direct"] {
+			have := aliasProgramScopes(t, "aliasswap", target)
+			if len(aliasScopesOf(have, "Direct")) == 0 {
 				t.Errorf("Direct has no parameter field scopes; scopes seen: %v", have)
 			}
 			for _, fn := range without {
-				for name := range have {
-					// A generic instance's symbol is the name plus a hash.
-					if name == "mk.main."+fn || strings.HasPrefix(name, "mk.main."+fn+".") {
-						t.Errorf("%s has parameter field scopes although it passes its mut struct parameter to a call", name)
-					}
+				if s := aliasScopesOf(have, fn); len(s) != 0 {
+					t.Errorf("%s has parameter field scopes %v although it passes its mut struct parameter to a call", fn, s)
 				}
 			}
 		})

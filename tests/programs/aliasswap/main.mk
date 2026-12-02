@@ -8,7 +8,8 @@
 // a method, a generic, a nested or cross-module callee, an explicit
 // reborrow, or in place), writes `p.b[j]`, swaps back and reads `p.a[i]`;
 // with i == j the last read sees the write. V11 does the same with two
-// `mut i64` fields. A correct compiler prints the same lines in dev, release
+// `mut i64` fields, V13..V15 with two `mut [4]T` fields written by index.
+// A correct compiler prints the same lines in dev, release
 // and the native backend, on both targets (aliasswap.cases). The loop
 // bounds come from the argument count, so LLVM cannot fold them.
 import swap
@@ -179,6 +180,53 @@ V12(p: mut Pair, i: int, j: int): int {
     return int(p.a[i])
 }
 
+struct Arrs {
+    a: mut [4]u8
+    b: mut [4]u8
+}
+
+struct ArrsT[T] {
+    a: mut [4]T
+    b: mut [4]T
+}
+
+SwapArrs(r: mut Arrs) {
+    Swap(mut r.a, mut r.b)
+}
+
+Arrs.SwapSelf(mut self) {
+    Swap(mut self.a, mut self.b)
+}
+
+SwapArrsG[T](r: mut ArrsT[T]) {
+    Swap(mut r.a, mut r.b)
+}
+
+// V13 swaps two `mut [4]u8` fields and reaches the arrays by index.
+V13(r: mut Arrs, i: int, j: int): int {
+    x := r.a[i]
+    SwapArrs(r)
+    r.b[j] = x +% 1
+    SwapArrs(r)
+    return int(r.a[i])
+}
+
+V14(r: mut Arrs, i: int, j: int): int {
+    x := r.a[i]
+    r.SwapSelf()
+    r.b[j] = x +% 1
+    r.SwapSelf()
+    return int(r.a[i])
+}
+
+V15(r: mut ArrsT[u16], i: int, j: int): int {
+    x := r.a[i]
+    SwapArrsG(r)
+    r.b[j] = x +% 1
+    SwapArrsG(r)
+    return int(r.a[i])
+}
+
 export Main(sys: &System): OutOfMemory|WriteError!void {
     z := sys.args.Len() - 1
     ar := sys.arena
@@ -198,7 +246,16 @@ export Main(sys: &System): OutOfMemory|WriteError!void {
     var rb: i64 = 5
     var r11 := Refs(a: mut ra, b: mut rb)
     var p12 := Pair(a: try ar.Slice[u8](4), b: try ar.Slice[u8](4))
-    var r := [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    var a13: [4]u8 = [0, 0, 0, 0]
+    var b13: [4]u8 = [0, 0, 0, 0]
+    var r13 := Arrs(a: mut a13, b: mut b13)
+    var a14: [4]u8 = [0, 0, 0, 0]
+    var b14: [4]u8 = [0, 0, 0, 0]
+    var r14 := Arrs(a: mut a14, b: mut b14)
+    var a15: [4]u16 = [0, 0, 0, 0]
+    var b15: [4]u16 = [0, 0, 0, 0]
+    var r15 := ArrsT[u16](a: mut a15, b: mut b15)
+    var r := [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
     for i in z..4 {
         for j in z..4 {
             r[0] = r[0] *% 3 +% Direct(mut p0, i, j)
@@ -214,6 +271,9 @@ export Main(sys: &System): OutOfMemory|WriteError!void {
             r[10] = r[10] *% 3 +% V10(mut h10, i, j)
             r[11] = r[11] *% 3 +% V11(mut r11, i +% j)
             r[12] = r[12] *% 3 +% V12(mut p12, i, j)
+            r[13] = r[13] *% 3 +% V13(mut r13, i, j)
+            r[14] = r[14] *% 3 +% V14(mut r14, i, j)
+            r[15] = r[15] *% 3 +% V15(mut r15, i, j)
         }
     }
     var out := sys.Stdout()
