@@ -44,10 +44,14 @@ func LinuxRun() bool { return os.Getenv("MK_LINUX") == "1" }
 // WSLGuard panics when wsl.exe is about to start without MK_LINUX=1 or
 // without the WSL lock. MK_WSL_UNLOCKED_OK=1 explicitly waives the lock.
 func WSLGuard() {
-	if !LinuxRun() {
+	wslGuard(os.Getenv)
+}
+
+func wslGuard(getenv func(string) string) {
+	if getenv("MK_LINUX") != "1" {
 		panic("wsl.exe started without MK_LINUX=1; the leaf must skip with " + LinuxOff)
 	}
-	if os.Getenv("MK_WSL_LOCKED") != "1" && os.Getenv("MK_WSL_UNLOCKED_OK") != "1" {
+	if getenv("MK_WSL_LOCKED") != "1" && getenv("MK_WSL_UNLOCKED_OK") != "1" {
 		panic("wsl.exe started with MK_LINUX=1 outside the WSL lock (MK_WSL_LOCKED is not 1): run under pwsh -NoProfile -File tools/wsl-lock.ps1, or set MK_WSL_UNLOCKED_OK=1")
 	}
 }
@@ -111,7 +115,11 @@ var (
 // RunExe runs exe with stdin and returns stdout, stderr and the status.
 func RunExe(t *testing.T, target types.Target, exe string, stdin string, args ...string) (string, string, int) {
 	t.Helper()
-	prefix := Runner(t, target)
+	return runExe(t, Runner(t, target), os.Getenv, exe, stdin, args...)
+}
+
+func runExe(t *testing.T, prefix []string, getenv func(string) string, exe string, stdin string, args ...string) (string, string, int) {
+	t.Helper()
 	if len(prefix) > 0 {
 		wslMu.Lock()
 		defer wslMu.Unlock()

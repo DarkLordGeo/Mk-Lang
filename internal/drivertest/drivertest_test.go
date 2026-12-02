@@ -230,15 +230,28 @@ func TestStdSeed_ReuseAndIsolation(t *testing.T) {
 		}
 	})
 	t.Run("build", func(t *testing.T) {
-		cfg := driver.Config{Target: driver.HostTarget(), Tools: NeedTools(t)}
-		seed := StdSeedBuild(t, cfg)
-		if got := StdSeedBuild(t, cfg); got != seed {
+		t.Setenv("MK_STD", "")
+		t.Setenv("MK_CACHE_VERIFY", "")
+		dev := driver.Config{Target: driver.HostTarget(), Tools: NeedTools(t)}
+		release := dev
+		release.Profile = types.Release
+		seed := StdSeedBuild(t, dev, release)
+		if got := StdSeedBuild(t, dev, release); got != seed {
 			t.Errorf("build seed = %q, want reuse of %q", got, seed)
 		}
-		cfg.ReadFile = os.ReadFile
-		if got := StdSeedBuild(t, cfg); got == seed {
-			t.Errorf("custom reader reused build seed %q", seed)
-		}
+		t.Run("reused", func(t *testing.T) {
+			assertWarmStdPacks(t, dev, seed)
+			assertWarmStdPacks(t, release, seed)
+		})
+		t.Run("fresh", func(t *testing.T) {
+			dev.ReadFile = os.ReadFile
+			fresh := StdSeedBuild(t, dev, release)
+			if fresh == seed {
+				t.Errorf("custom reader reused build seed %q", seed)
+			}
+			assertWarmStdPacks(t, dev, fresh)
+			assertWarmStdPacks(t, release, fresh)
+		})
 	})
 	t.Run("fork", func(t *testing.T) {
 		seed := writeTree(t, map[string]string{
