@@ -2,10 +2,11 @@
 // decompression, interlacing, transparency, disposal modes, and strict frame
 // and dimension bounds in pure safe Mk.
 //
-// What: GifFrame, GifAnimation, DecodeGifAnimation, and DecodeGif.
+// What: GifFrame, GifAnimation, DecodeGifAnimation, and DecodeGif (first frame).
 //
 // How: streams sub-blocks directly into an LSB-first variable-bit LZW decoder,
-// compositing each frame onto an RGBA8 canvas respecting disposal methods 0..3.
+// compositing each frame onto an RGBA8 canvas respecting disposal methods 0..3;
+// frame snapshots are counted against limits.max_bytes, scratch is freed.
 
 import std.image
 
@@ -34,8 +35,24 @@ DefaultGce(): GifGce {
     return GifGce(disposal: 0, has_transp: false, transp_idx: 0, delay_ms: 0)
 }
 
-/// DecodeGifAnimation decodes all frames of an animated GIF87a/89a stream under limits.
+/// DecodeGifAnimation decodes all frames of an animated GIF87a/89a stream under
+/// limits: each frame is a full RGBA8 canvas, and the frames together take at
+/// most limits.max_bytes (when positive). Working buffers (two canvases and one
+/// frame's indices) live in a scratch arena freed before return.
 export DecodeGifAnimation(a: &Arena, data: []u8, limits: Limits): image.Error!GifAnimation from a {
+    return try DecodeGifFrames(a, data, limits, false)
+}
+
+/// DecodeGif decodes the first composited RGBA8 frame of a GIF image under
+/// limits; it stops after that frame and does not read the rest of the stream.
+export DecodeGif(a: &Arena, data: []u8, limits: Limits): image.Error!image.Image from a {
+    anim := try DecodeGifFrames(a, data, limits, true)
+    return anim.frames[0].image
+}
+
+// DecodeGifFrames decodes frames up to the trailer, or only the first one
+// when first_only.
+DecodeGifFrames(a: &Arena, data: []u8, limits: Limits, first_only: bool): image.Error!GifAnimation from a {
     if data.Len() < 13 || (!MatchesMagic(data, "GIF87a") && !MatchesMagic(data, "GIF89a")) {
         fail image.Invalid(why: image.Why.BadSignature)
     }
@@ -58,8 +75,11 @@ export DecodeGifAnimation(a: &Arena, data: []u8, limits: Limits): image.Error!Gi
         pos += need
     }
 
-    canvas := try a.Slice[u8](canvas_bytes)
-    prev_canvas := try a.Slice[u8](canvas_bytes)
+    max_out_frames := if limits.max_bytes > 0 { limits.max_bytes / canvas_bytes } else { 0 }
+    var work := try a.Sub()
+    defer work.Free()
+    canvas := try work.Slice[u8](canvas_bytes)
+    prev_canvas := try work.Slice[u8](canvas_bytes)
     var frames := List[GifFrame].New(a)
     var gce := DefaultGce()
     var loop_count := 1
@@ -106,7 +126,7 @@ export DecodeGifAnimation(a: &Arena, data: []u8, limits: Limits): image.Error!Gi
             fail image.Invalid(why: image.Why.BadChunk)
         }
         max_f := if limits.max_frames > 0 { limits.max_frames } else { DefaultMaxFrames }
-        if frames.Len() >= max_f {
+        if frames.Len() >= max_f || (max_out_frames > 0 && frames.Len() >= max_out_frames) {
             fail image.TooLarge
         }
 
@@ -145,16 +165,11 @@ export DecodeGifAnimation(a: &Arena, data: []u8, limits: Limits): image.Error!Gi
             fail image.Invalid(why: image.Why.BadImage)
         }
 
-        indices := try a.Slice[u8](iw * ih)
-        pos = try DecodeGifLzw(data, pos, min_code, indices)
-        if interlaced {
-            try DeinterlaceGif(a, indices, iw, ih)
-        }
-
         if gce.disposal == 3 {
             prev_canvas.CopyFrom(canvas[..])
         }
-        CompositeGifFrame(canvas, palette, indices[..], left, top, iw, ih, w, h, gce)
+        rect := GifRect(left: left, top: top, iw: iw, ih: ih, cw: w, ch: h)
+        pos = try DrawGifFrame(&work, data, pos, min_code, interlaced, canvas, palette, rect, gce)
 
         snap := try a.Slice[u8](canvas_bytes)
         snap.CopyFrom(canvas[..])
@@ -169,6 +184,9 @@ export DecodeGifAnimation(a: &Arena, data: []u8, limits: Limits): image.Error!Gi
             RestoreGifRect(canvas, prev_canvas[..], left, top, iw, ih, w, h)
         }
         gce = DefaultGce()
+        if first_only {
+            break
+        }
     }
 
     if frames.Len() == 0 {
@@ -182,10 +200,38 @@ export DecodeGifAnimation(a: &Arena, data: []u8, limits: Limits): image.Error!Gi
     )
 }
 
-/// DecodeGif decodes the first composited RGBA8 frame of a GIF image under limits.
-export DecodeGif(a: &Arena, data: []u8, limits: Limits): image.Error!image.Image from a {
-    anim := try DecodeGifAnimation(a, data, limits)
-    return anim.frames[0].image
+struct GifRect {
+    left: int
+    top: int
+    iw: int
+    ih: int
+    cw: int
+    ch: int
+}
+
+// DrawGifFrame decodes one frame's LZW indices starting at pos into a
+// scratch arena of its own, deinterlaces them, and composites them onto
+// canvas. It returns the position after the frame's data.
+DrawGifFrame(
+    parent: &Arena,
+    data: []u8,
+    pos: int,
+    min_code: int,
+    interlaced: bool,
+    canvas: mut []u8,
+    palette: []u8,
+    r: GifRect,
+    gce: GifGce,
+): image.Error!int {
+    var tmp := try parent.Sub()
+    defer tmp.Free()
+    indices := try tmp.Slice[u8](r.iw * r.ih)
+    next := try DecodeGifLzw(data, pos, min_code, indices)
+    if interlaced {
+        try DeinterlaceGif(&tmp, indices, r.iw, r.ih)
+    }
+    CompositeGifFrame(canvas, palette, indices[..], r.left, r.top, r.iw, r.ih, r.cw, r.ch, gce)
+    return next
 }
 
 ParseGifAppExt(data: []u8, pos0: int): image.Error!(next: int, has_loop: bool, loop_count: int) {

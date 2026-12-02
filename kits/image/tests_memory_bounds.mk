@@ -269,9 +269,18 @@ test "VP8L prefix-code groups are bounded by max_bytes" (sys: &System) {
 }
 
 test "VP8L group memory holds exactly at max_bytes" (sys: &System) {
+    // The first group is not counted; each later one is.
     max_bytes := 64 * 1024
-    fit := max_bytes / SizeOf[Vp8lHtreeGroup]()
+    fit := max_bytes / SizeOf[Vp8lHtreeGroup]() + 1
     Assert(fit > 2)
+    one := MbVp8l(sys.arena, 1, 1, true, 1, 77).Must()
+    Assert(DecodeVp8lChunk(sys.arena, one, MbLimits(4)).Must().data[1] == 77)
+    var two_large := false
+    two := MbVp8l(sys.arena, 1, 1, true, 2, 77).Must()
+    _ = DecodeVp8lChunk(sys.arena, two, MbLimits(4)) else err {
+        two_large = IsErrTooLarge(err)
+    }
+    Assert(two_large)
     groups: [4]int = [1, 3, fit, fit + 1]
     for g in groups {
         data := MbVp8l(sys.arena, 1, 1, true, g, 77).Must()

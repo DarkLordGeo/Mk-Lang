@@ -1,7 +1,8 @@
 // Why: WebP images wrap VP8 lossy or VP8L lossless payloads inside a RIFF
 // container, optionally combining VP8X extended headers and ALPH alpha planes.
 //
-// What: DecodeWebp and Decode (auto-sniffing JPEG, GIF, WebP, and PNG).
+// What: DecodeWebp and Decode (auto-sniffing JPEG, GIF, WebP, and PNG, all
+// under the caller's limits).
 //
 // How: validates RIFF/WEBP framing, parses VP8X/ALPH/VP8L/VP8 chunks with
 // dimension and size bounds, and applies ALPH alpha filtering when present.
@@ -107,17 +108,21 @@ ApplyAlphPlane(a: &Arena, rgb: image.Image, alph: []u8, limits: Limits): image.E
     h := rgb.height
     rgba_len := try CheckImageDims(w, h, 4, limits)
 
-    var alpha_plane := try a.Slice[u8](0)
+    // The alpha plane and a VP8L alpha image are scratch, freed on return.
+    var tmp := try a.Sub()
+    defer tmp.Free()
+    var alpha_plane := try tmp.Slice[u8](0)
     if comp == 0 {
         if alph.Len() - 1 < w * h {
             fail image.Invalid(why: image.Why.Truncated)
         }
-        alpha_plane = try a.Slice[u8](w * h)
+        alpha_plane = try tmp.Slice[u8](w * h)
         alpha_plane.CopyFrom(alph[1..1 + w * h])
     } else if comp == 1 {
         // VP8L-compressed alpha omits the 5-byte VP8L signature/dimensions header;
         // reconstruct it cleanly so full VP8L transforms (Predictor, etc.) run.
-        fake := try a.Slice[u8](alph.Len() + 4)
+        // Its RGBA8 image is w * h * 4 bytes, the same bound as the output's.
+        fake := try tmp.Slice[u8](alph.Len() + 4)
         fake[0] = 0x2F
         hdr := Trunc[u32](w - 1) | (Trunc[u32](h - 1) << 14)
         fake[1] = Trunc[u8](hdr & 0xFF)
@@ -125,10 +130,8 @@ ApplyAlphPlane(a: &Arena, rgb: image.Image, alph: []u8, limits: Limits): image.E
         fake[3] = Trunc[u8]((hdr >> 16) & 0xFF)
         fake[4] = Trunc[u8]((hdr >> 24) & 0xFF)
         (mut fake[5..]).CopyFrom(alph[1..])
-        var lim_al := limits
-        lim_al.max_bytes = if limits.max_bytes > 0 { limits.max_bytes * 4 } else { 0 }
-        al_img := try DecodeVp8lChunk(a, fake[..], lim_al)
-        alpha_plane = try a.Slice[u8](w * h)
+        al_img := try DecodeVp8lChunk(&tmp, fake[..], limits)
+        alpha_plane = try tmp.Slice[u8](w * h)
         for i in 0..w * h {
             alpha_plane[i] = al_img.data[i * 4 + 1]
         }
@@ -186,7 +189,7 @@ export Decode(a: &Arena, data: []u8, limits: Limits): image.Error!image.Image fr
         return try DecodeWebp(a, data, limits)
     }
     if data.Len() >= 8 && data[0] == 0x89 && data[1] == 0x50 && data[2] == 0x4E && data[3] == 0x47 {
-        img := try image.DecodePng(a, data, image.DefaultDecodeLimits)
+        img := try image.DecodePng(a, data, PngLimitsOf(limits))
         _ = try CheckImageDims(img.width, img.height, 4, limits)
         return img
     }
