@@ -30,8 +30,14 @@ func TestNativeBackendFnValuesAcrossBackends(t *testing.T) {
 		packs map[string]string
 	}{
 		{"fnvalueabi", map[string]string{"lib": "", "app": "", "glue": "inline asm"}},
-		{"sectionconstabi", map[string]string{"lib": "", "app": "tail call", "tab": "custom section const"}},
-		{"ioentryabi", map[string]string{"lib": "", "app": "tail call"}},
+		// app's Count ends in a become, which the native backend lowers
+		// itself (TestNativeBackendBecome), so app is emitted natively
+		// too; tab's section const still goes to LLVM.
+		{"sectionconstabi", map[string]string{"lib": "", "app": "", "tab": "custom section const"}},
+		// Both of ioentryabi's modules are emitted natively, app's become
+		// included; that both backends give lib.Kill the C ABI is
+		// TestBackendsAgreeOnFunctionABI's check.
+		{"ioentryabi", map[string]string{"lib": "", "app": ""}},
 	}
 	for _, c := range cases {
 		t.Run(c.prog, func(t *testing.T) {

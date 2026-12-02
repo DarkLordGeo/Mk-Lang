@@ -74,9 +74,11 @@ func (k OracleShapeKind) String() string {
 }
 
 // shapeKindFallback is, for a kind internal/native leaves to LLVM, the
-// fallback reason its packs report: become is a tail call, and a SIMD
-// vector type has no native lowering.
-var shapeKindFallback = [nShapeKinds]string{ShapePnone: "tail call", ShapeVecSimd: "simd type"}
+// fallback reason its packs report: a SIMD vector type has no native
+// lowering. pnone's becomes are not among them: internal/native lowers a
+// tail call itself (TestOracle_Become), so its programs share the batches
+// of the kinds it emits.
+var shapeKindFallback = [nShapeKinds]string{ShapeVecSimd: "simd type"}
 
 // NativeFallback is why internal/native leaves kind's programs to LLVM, as
 // the native side's packs report it; "" for a kind it emits itself.
