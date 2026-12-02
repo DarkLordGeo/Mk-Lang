@@ -1,13 +1,14 @@
 // Why: ValueFnSet is the view another package compares with the LLVM
 // backend's set, so it must be exactly the set every pack's ABI choice
-// reads.
+// reads, and InternalABISet must be exactly the choice every pack makes.
 //
 // What: TestValueFnSetIsEveryPacksSet.
 //
 // How: over every row of valuePlaces (TestNativeValueFnsEveryPlace's
 // places), ValueFnSet must equal each pack's valueFns, be empty exactly for
 // the rows that keep Pred's internal ABI, hold Pred otherwise, and be empty
-// for a unit with no packs.
+// for a unit with no packs; InternalABISet must hold Pred exactly for those
+// rows and agree with each pack's internalABI on every function.
 
 package native
 
@@ -48,6 +49,18 @@ func TestValueFnSetIsEveryPacksSet(t *testing.T) {
 			for p := range 2 {
 				if want := newPackEmit(u, p, s.e, cfg).valueFns(); !maps.Equal(got, want) {
 					t.Errorf("%s (lookup %v): ValueFnSet = %v, pack %d's valueFns = %v", c.name, lookup, got, p, want)
+				}
+			}
+			abi := InternalABISet(u, s.e, cfg)
+			if abi[0] != c.internal {
+				t.Errorf("%s (lookup %v): InternalABISet = %v, want Pred (0) in it %v", c.name, lookup, abi, c.internal)
+			}
+			for p := range 2 {
+				pe := newPackEmit(u, p, s.e, cfg)
+				for fi := range u.Funcs {
+					if pe.internalABI(fi) != abi[fi] {
+						t.Errorf("%s (lookup %v): InternalABISet = %v, pack %d's internalABI(%d) = %v", c.name, lookup, abi, p, fi, !abi[fi])
+					}
 				}
 			}
 		}
