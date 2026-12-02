@@ -1,12 +1,13 @@
 // Why: a summary over the row budget is merged to one row per destination,
 // which makes a member's next summary smaller than a fine one; the SCC
 // solver must still settle where rounds settle, whatever the member order.
-// What: TestSCCCoarsenedEqualsRounds (a two-member SCC whose store rows go
-// over the budget, in both name orders, with callers reading fields that
-// only the settled summary links to a loan: verdicts, and --json and every
-// cache file equal to rounds') and TestSCCSolveExact (synthetic systems
-// whose step may report itself non-monotone: values equal the rounds').
-// How: the package is generated; sccJacobi switches the reference, so the
+// What: TestSCCCoarsenedEqualsRounds (SCCs of two and three members whose
+// store or return rows go over the budget, in several name orders, with
+// callers whose verdicts depend on the settled summaries: verdicts, and
+// --json and every cache file equal to rounds') and TestSCCSolveExact
+// (synthetic systems whose step may report itself non-monotone: values
+// equal the rounds').
+// How: the packages are generated; sccJacobi switches the reference, so the
 // package test does not run in parallel.
 
 package driver
@@ -22,98 +23,157 @@ import (
 	"mk/internal/types"
 )
 
-// coarsenSource is struct Big of fields g0..g(width-1), all &i32, and two
-// private functions that call each other: first stores p into g(split)..
-// g(width-2) and q into g(width-1), then calls second, which stores p into
-// g0..g(split-1) and calls first with p twice. Use reads field read after
-// writing y, which only big.g(width-1) was given a loan of.
-func coarsenSource(first, second string, width, split, read int) string {
-	var b strings.Builder
+// storeMember is one private function of a store ring: it stores p into
+// g(lo)..g(hi-1) and, when q is set, takes a q and stores it into the last
+// field, then calls the next member.
+type storeMember struct {
+	name   string
+	lo, hi int
+	q      bool
+}
+
+// bigStruct is struct Big of fields g0..g(width-1), all &i32.
+func bigStruct(b *strings.Builder, width int) {
 	b.WriteString("struct Big {\n")
 	for i := range width {
-		fmt.Fprintf(&b, "    g%d: &i32\n", i)
+		fmt.Fprintf(b, "    g%d: &i32\n", i)
 	}
 	b.WriteString("}\n\n")
-	fmt.Fprintf(&b, "%s(s: mut Big, p: &i32, q: &i32, n: i32) {\n    if n == 0 {\n        return\n    }\n", first)
-	for i := split; i < width-1; i++ {
-		fmt.Fprintf(&b, "    s.g%d = p\n", i)
-	}
-	fmt.Fprintf(&b, "    s.g%d = q\n    %s(s, p, n - 1)\n}\n\n", width-1, second)
-	fmt.Fprintf(&b, "%s(s: mut Big, p: &i32, n: i32) {\n    if n == 0 {\n        return\n    }\n", second)
-	for i := range split {
-		fmt.Fprintf(&b, "    s.g%d = p\n", i)
-	}
-	fmt.Fprintf(&b, "    %s(s, p, p, n - 1)\n}\n\n", first)
-	b.WriteString("Use() {\n    z: i32 = 0\n    x: i32 = 1\n    var y: i32 = 2\n    var big := Big(")
-	for i := range width {
-		if i > 0 {
-			b.WriteString(", ")
+}
+
+// storeRing is Big and the members, each calling the next (the last calls
+// the first) with p in place of q, and a caller UseG<r> per read r: it
+// passes &x as p and &y as q to the first member, writes y and reads
+// big.g<r>.
+func storeRing(width int, ms []storeMember, reads []int) string {
+	var b strings.Builder
+	bigStruct(&b, width)
+	for i, m := range ms {
+		next := ms[(i+1)%len(ms)]
+		qp, qa := "", ""
+		if m.q {
+			qp = ", q: &i32"
 		}
-		fmt.Fprintf(&b, "g%d: &z", i)
+		if next.q {
+			qa = ", p"
+		}
+		fmt.Fprintf(&b, "%s(s: mut Big, p: &i32%s, n: i32) {\n    if n == 0 {\n        return\n    }\n", m.name, qp)
+		for f := m.lo; f < m.hi; f++ {
+			fmt.Fprintf(&b, "    s.g%d = p\n", f)
+		}
+		if m.q {
+			fmt.Fprintf(&b, "    s.g%d = q\n", width-1)
+		}
+		fmt.Fprintf(&b, "    %s(s, p%s, n - 1)\n}\n\n", next.name, qa)
 	}
-	fmt.Fprintf(&b, ")\n    %s(mut big, &x, &y, 5)\n    y = 3\n    _ = *big.g%d\n}\n", first, read)
+	for _, r := range reads {
+		fmt.Fprintf(&b, "UseG%d() {\n    z: i32 = 0\n    x: i32 = 1\n    var y: i32 = 2\n    var big := Big(", r)
+		for i := range width {
+			if i > 0 {
+				b.WriteString(", ")
+			}
+			fmt.Fprintf(&b, "g%d: &z", i)
+		}
+		fmt.Fprintf(&b, ")\n    %s(mut big, &x, &y, 5)\n    y = 3\n    _ = *big.g%d\n}\n\n", ms[0].name, r)
+	}
 	return b.String()
 }
 
-// TestSCCCoarsenedEqualsRounds: every field of big may hold y's loan once
-// the summaries settle (q reaches g(width-1), and from there the coarse
-// summary links it to every field), so each read is E0502 in Use; the
-// solver and rounds give the same --json and cache files in both name
-// orders, the sweep being redone by rounds. Under the budget (width 120)
-// the summaries stay fine: only g(width-1) holds y's loan, and the sweep
-// stands.
+// returnRing is Big and two members that return it: first builds it from
+// p, with q in the last field, at the end of the recursion, else returns
+// second's result, which returns first's with p and q swapped. UseG<r>
+// writes y while the result's g<r> is still read.
+func returnRing(first, second string, width int, reads []int) string {
+	var b strings.Builder
+	bigStruct(&b, width)
+	fmt.Fprintf(&b, "%s(p: &i32, q: &i32, n: i32): Big {\n    if n == 0 {\n        return Big(", first)
+	for i := range width - 1 {
+		fmt.Fprintf(&b, "g%d: p, ", i)
+	}
+	fmt.Fprintf(&b, "g%d: q)\n    }\n    return %s(p, q, n - 1)\n}\n\n", width-1, second)
+	fmt.Fprintf(&b, "%s(p: &i32, q: &i32, n: i32): Big {\n    return %s(q, p, n)\n}\n\n", second, first)
+	for _, r := range reads {
+		fmt.Fprintf(&b, "UseG%d() {\n    x: i32 = 1\n    var y: i32 = 2\n    r := %s(&x, &y, 5)\n    y = 3\n    _ = *r.g%d\n}\n\n", r, first, r)
+	}
+	return b.String()
+}
+
+// uses is "E0502:UseG<r>" for each r, sorted as ringVerdicts sorts.
+func uses(reads ...int) []string {
+	var out []string
+	for _, r := range reads {
+		out = append(out, fmt.Sprintf("E0502:UseG%d", r))
+	}
+	slices.Sort(out)
+	return out
+}
+
+// TestSCCCoarsenedEqualsRounds: where a member's summary goes over the
+// budget, the coarse write row links y's loan (q, stored into the last
+// field) to every field of big, so every read conflicts with writing y;
+// under the budget only the last field holds it. In every name order the
+// solver and rounds give the same verdicts, --json and cache files, the
+// sweep being redone by rounds exactly when a summary went over.
 func TestSCCCoarsenedEqualsRounds(t *testing.T) {
 	defer func() { sccJacobi = false }()
-	type tc struct {
-		width, split int
-		reads        []int
-		fallback     bool // the sweep is redone by rounds
-		want         func(read, width int) []string
+	two := func(a, b string, width, split int) []storeMember {
+		return []storeMember{{name: a, lo: split, hi: width - 1, q: true}, {name: b, lo: 0, hi: split}}
 	}
-	e0502 := func(int, int) []string { return []string{"E0502:Use"} }
-	fine := func(read, width int) []string {
-		if read == width-1 {
-			return []string{"E0502:Use"}
-		}
-		return nil
+	three := func(a, b, c string) []storeMember {
+		return []storeMember{{name: a, lo: 200, hi: 299, q: true}, {name: b, lo: 100, hi: 200}, {name: c, lo: 0, hi: 100}}
 	}
-	for _, c := range []tc{
-		{width: 300, split: 200, reads: []int{0, 150, 199, 200, 298, 299}, fallback: true, want: e0502},
-		{width: 300, split: 100, reads: []int{0, 299}, fallback: true, want: e0502},
-		{width: 120, split: 60, reads: []int{0, 60, 119}, want: fine},
-	} {
-		for _, names := range [][2]string{{"A", "B"}, {"B", "A"}} {
-			for _, read := range c.reads {
-				name := fmt.Sprintf("width %d split %d, %s calls %s, reads g%d", c.width, c.split, names[0], names[1], read)
-				src := coarsenSource(names[0], names[1], c.width, c.split, read)
-				root := writeTree(t, pkgFiles(map[string]string{"app/app.mk": src}))
-				var out [2][]byte
-				var files [2]map[string][]byte
-				for way, jacobi := range []bool{false, true} {
-					sccJacobi = jacobi
-					dir := t.TempDir()
-					before := sccFallbacks.Load()
-					res := frontCheck(t, Config{Root: root, CacheDir: dir, Target: types.X86_64Windows})
-					if fell := sccFallbacks.Load() > before; !jacobi && fell != c.fallback {
-						t.Fatalf("%s: redone by rounds %v, want %v", name, fell, c.fallback)
-					}
-					if got, want := ringVerdicts(res), c.want(read, c.width); !slices.Equal(got, want) {
-						t.Fatalf("%s, rounds %v: verdicts %q, want %q\n%s", name, jacobi, got, want, res.Report.Text(res.Sources))
-					}
-					out[way], files[way] = jsonOf(t, res), sccCacheFiles(t, dir)
-				}
-				if !bytes.Equal(out[0], out[1]) {
-					t.Fatalf("%s: --json differs\nsolver: %s\nrounds: %s", name, out[0], out[1])
-				}
-				if len(files[0]) == 0 || len(files[0]) != len(files[1]) {
-					t.Fatalf("%s: %d cache files, rounds %d", name, len(files[0]), len(files[1]))
-				}
-				for f, b := range files[0] {
-					if !bytes.Equal(b, files[1][f]) {
-						t.Fatalf("%s: cache file %s differs", name, f)
-					}
-				}
+	// Only the second member is over the budget on its own; it stores p,
+	// never q, and the first stays under it.
+	lone := func(a, b string) []storeMember {
+		return []storeMember{{name: a, lo: 280, hi: 299, q: true}, {name: b, lo: 0, hi: 270}}
+	}
+	all := []int{0, 150, 199, 200, 298, 299}
+	type pkg struct {
+		name     string
+		src      string
+		fallback bool // the sweep is redone by rounds
+		want     []string
+	}
+	var pkgs []pkg
+	for _, n := range [][2]string{{"A", "B"}, {"B", "A"}} {
+		pkgs = append(pkgs,
+			pkg{fmt.Sprintf("two, split 200, %s first", n[0]), storeRing(300, two(n[0], n[1], 300, 200), all), true, uses(all...)},
+			pkg{fmt.Sprintf("two, split 100, %s first", n[0]), storeRing(300, two(n[0], n[1], 300, 100), []int{0, 299}), true, uses(0, 299)},
+			pkg{fmt.Sprintf("two, width 120, %s first", n[0]), storeRing(120, two(n[0], n[1], 120, 60), []int{0, 60, 119}), false, uses(119)},
+			pkg{fmt.Sprintf("one over alone, %s first", n[0]), storeRing(300, lone(n[0], n[1]), []int{0, 280, 299}), true, uses(299)},
+			pkg{fmt.Sprintf("returned, %s first", n[0]), returnRing(n[0], n[1], 300, []int{0, 299}), true, uses(0, 299)},
+		)
+	}
+	for _, n := range [][3]string{{"A", "B", "C"}, {"C", "B", "A"}, {"B", "C", "A"}, {"C", "A", "B"}} {
+		pkgs = append(pkgs, pkg{fmt.Sprintf("three, %s first", strings.Join(n[:], " ")), storeRing(300, three(n[0], n[1], n[2]), []int{0, 100, 299}), true, uses(0, 100, 299)})
+	}
+	dirs := [2]string{t.TempDir(), t.TempDir()}
+	for _, p := range pkgs {
+		root := writeTree(t, pkgFiles(map[string]string{"app/app.mk": p.src}))
+		var out [2][]byte
+		for way, jacobi := range []bool{false, true} {
+			sccJacobi = jacobi
+			before := sccFallbacks.Load()
+			res := frontCheck(t, Config{Root: root, CacheDir: dirs[way], Target: types.X86_64Windows})
+			if fell := sccFallbacks.Load() > before; !jacobi && fell != p.fallback {
+				t.Fatalf("%s: redone by rounds %v, want %v", p.name, fell, p.fallback)
 			}
+			if got := ringVerdicts(res); !slices.Equal(got, p.want) {
+				t.Fatalf("%s, rounds %v: verdicts %q, want %q\n%.3000s", p.name, jacobi, got, p.want, res.Report.Text(res.Sources))
+			}
+			out[way] = jsonOf(t, res)
+		}
+		if !bytes.Equal(out[0], out[1]) {
+			t.Fatalf("%s: --json differs\nsolver: %s\nrounds: %s", p.name, out[0], out[1])
+		}
+	}
+	files := [2]map[string][]byte{sccCacheFiles(t, dirs[0]), sccCacheFiles(t, dirs[1])}
+	if len(files[0]) == 0 || len(files[0]) != len(files[1]) {
+		t.Fatalf("%d cache files, rounds %d", len(files[0]), len(files[1]))
+	}
+	for f, b := range files[0] {
+		if !bytes.Equal(b, files[1][f]) {
+			t.Fatalf("cache file %s differs", f)
 		}
 	}
 }
