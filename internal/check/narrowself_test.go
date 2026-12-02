@@ -1,8 +1,8 @@
 // Why: `if T is X` with X naming T (`T is T`, `T is ?T`, a chain that comes
-// back to T) once made a narrowing that every reader followed until the
-// stack ran out; a const parameter tested with `is` left its branch
-// unchecked; and a bound naming a narrowed parameter (U: Get[T] inside
-// `if T is int`) disagreed with what the branch asks of U.
+// back to T) must not make a narrowing that readers follow without end; a
+// const parameter is no subject of `is`, whose branch would go unchecked;
+// and a bound naming a narrowed parameter (U: Get[T] inside `if T is int`)
+// must agree with what the branch asks of U.
 // What: TestIfTypeIsSelf, TestIfTypeIsConstSubject,
 // TestNarrowedOwnBounds and TestSatisfiesCyclicNarrowing.
 // How: body cases compared by code and position; then satisfies on a

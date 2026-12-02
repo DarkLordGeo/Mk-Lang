@@ -40,8 +40,8 @@ func (c *Checker) satisfiesDepth(env *Env, t types.TypeID, b types.Bound, rec re
 	ty := tab.Get(t)
 	if ty.Kind == types.KParam && env != nil && int(ty.Index) < len(env.gen) {
 		if n := env.narrow[ty.Index]; n != types.NoType && n != t {
-			// A narrowing never names its own parameter (narrowcycle.go);
-			// the cap keeps a cycle through several finite all the same.
+			// A narrowing of a parameter to itself is no narrowing; the cap
+			// keeps a cycle through several parameters finite.
 			if depth > maxImplDepth {
 				return false
 			}
