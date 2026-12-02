@@ -4,7 +4,7 @@
 // linear values explicitly.
 //
 // What: HeapPool[T], HeapPoolIter[T] and HeapPoolIterMut[T]: New, Add, Get,
-// GetMut, GetPair, Take, Replace, FreeWith, Remove, Len, Iter, IterMut,
+// GetMut, GetPair, GetManyMut3, Take, Replace, FreeWith, Remove, Len, Iter, IterMut,
 // Sweep, SweepWith, Free, FreeEmpty and FreeEach.
 //
 // How: shares Handle[T] and PoolBase / PoolIds with Pool[T], uses an
@@ -258,6 +258,28 @@ export HeapPool[T].GetPair(mut self, h: Handle[T], k: Handle[T]): ?(a: mut T, b:
         if x := mut sa.val {
             if y := mut sb.val {
                 return some((a: x, b: y))
+            }
+        }
+    }
+    return none
+}
+
+/// The values of h, k and m, writable in argument order. Returns none if
+/// two handles name the same slot or any names no live value of this pool.
+/// O(1); allocates nothing.
+export HeapPool[T].GetManyMut3(mut self, h: Handle[T], k: Handle[T], m: Handle[T]): ?(a: mut T, b: mut T, c: mut T) from self {
+    if h.idx == k.idx || h.idx == m.idx || k.idx == m.idx || !HeapPoolMatch(&*self, h) || !HeapPoolMatch(&*self, k) || !HeapPoolMatch(&*self, m) {
+        return none
+    }
+    unsafe "the handles match three distinct initialized slots of self; only present payloads are lent, and their disjoint references carry self's mut loan" {
+        a := mut *raw.Offset(self.slots, int(h.idx))
+        b := mut *raw.Offset(self.slots, int(k.idx))
+        c := mut *raw.Offset(self.slots, int(m.idx))
+        if x := mut a.val {
+            if y := mut b.val {
+                if z := mut c.val {
+                    return some((a: x, b: y, c: z))
+                }
             }
         }
     }

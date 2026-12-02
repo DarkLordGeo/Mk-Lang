@@ -45,8 +45,8 @@ import std.mem
 | Fail one allocation, or every one from some point on | `Failing.New(inner, at)` or `Failing.NewFrom(inner, at)`, then `Failing.Alloc()`; `Requests`, `Failed` |
 | Check that code allocates nothing | `Null()` |
 | An allocator over your own functions | `Custom(ctx, table)` with an `AllocTable` (unsafe) |
-| Store values under typed handles in an arena, reuse freed slots | `Pool[T]`: `Add`, `Get`, `GetMut`, `GetPair`, `Free`, `Iter`, `IterMut`, `Sweep` |
-| Store plain or linear values under typed handles in an allocator | `HeapPool[T]`: `Add`, `Get`, `GetMut`, `GetPair`, `Take`, `Replace`, `FreeWith`, `Remove`, `Iter`, `IterMut`, `Sweep`, `SweepWith`, `Free`, `FreeEmpty`, `FreeEach` |
+| Store values under typed handles in an arena, reuse freed slots | `Pool[T]`: `Add`, `Get`, `GetMut`, `GetPair`, `GetManyMut3`, `Free`, `Iter`, `IterMut`, `Sweep` |
+| Store plain or linear values under typed handles in an allocator | `HeapPool[T]`: `Add`, `Get`, `GetMut`, `GetPair`, `GetManyMut3`, `Take`, `Replace`, `FreeWith`, `Remove`, `Iter`, `IterMut`, `Sweep`, `SweepWith`, `Free`, `FreeEmpty`, `FreeEach` |
 | A field's byte offset | `OffsetOf[T]("field")` |
 | A prefetch hint | `Prefetch(p, write)` |
 | A value of zero bytes, such as a C struct of many fields | `Zeroed[T]()` |
@@ -112,6 +112,7 @@ A `Fixed` and a `Limit` both bound memory, but not the same amount. A `Fixed` bo
 - `HeapPool[T]` stores plain or linear values: `Remove`, `Sweep` and `Free` require a `T` that is not linear (or `T: Free` for `Free`), while `Add`, `Take`, `Replace`, `FreeWith`, `SweepWith`, `FreeEach` and `FreeEmpty` work for any `linear T`.
 - `Iter` and `IterMut` visit the live entries in slot order (`IterMut` yields `value: mut T` while holding an exclusive borrow on the pool). `Sweep` and `SweepWith` remove every entry whose `keep` returns false and return how many were removed: the sweep of a mark-and-sweep collector.
 - `GetPair` gives two values for writing, and returns `none` when the two handles are equal or stale, never a panic.
+- `GetManyMut3` gives three values for writing as `(a, b, c)` in argument order. It returns `none` if any two handles name the same slot or any names no live value in the pool. The result keeps the pool borrowed until its last use. O(1), no allocation.
 
 `Add`, `Get`, `GetMut`, `GetPair`, `Free`, `Take`, `Replace`, `Remove`, `FreeWith` and `Len` are O(1); a whole `Iter` or `IterMut` pass is O(n), and `Sweep` or `SweepWith` is n calls of `keep`, n the slots ever used. `Add` allocates only when the pool grows, doubling its buffer (`Pool` leaves the old buffer in the arena; `HeapPool` frees it immediately with `a`). A failed `Add` changes nothing and leaves the value with the caller. `Pool.Free` and `Pool.Sweep` may allocate in the arena to record a freed slot (retiring it if that fails); `HeapPool` uses its intrusive free list and never allocates on removal.
 

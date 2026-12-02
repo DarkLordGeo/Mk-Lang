@@ -3,7 +3,7 @@
 // instead of reaching freed or reused slots.
 //
 // What: Pool[T], its Handle and PoolIter: New, Add, Get, GetMut, GetPair,
-// Free, Len, Iter and Sweep (a mark-and-sweep collector's pass).
+// GetManyMut3, Free, Len, Iter and Sweep (a mark-and-sweep collector's pass).
 //
 // How: the slot map of Rust's slotmap crate (SlotMap: a version per slot, a
 // free list of vacant slots), in an arena. The rest of this header gives the
@@ -392,6 +392,28 @@ export Pool[T].GetPair(mut self, h: Handle[T], k: Handle[T]): ?(a: mut T, b: mut
         if x := mut a.val {
             if y := mut b.val {
                 return some((a: x, b: y))
+            }
+        }
+    }
+    return none
+}
+
+/// The values of h, k and m, writable in argument order. Returns none if
+/// two handles name the same slot or any names no live value of this pool.
+/// O(1); allocates nothing.
+export Pool[T].GetManyMut3(mut self, h: Handle[T], k: Handle[T], m: Handle[T]): ?(a: mut T, b: mut T, c: mut T) from self {
+    if h.idx == k.idx || h.idx == m.idx || k.idx == m.idx || !PoolMatch(&*self, h) || !PoolMatch(&*self, k) || !PoolMatch(&*self, m) {
+        return none
+    }
+    unsafe "the handles match three distinct initialized slots of self; only present payloads are lent, and their disjoint references carry self's mut loan" {
+        a := mut *raw.Offset(self.slots, int(h.idx))
+        b := mut *raw.Offset(self.slots, int(k.idx))
+        c := mut *raw.Offset(self.slots, int(m.idx))
+        if x := mut a.val {
+            if y := mut b.val {
+                if z := mut c.val {
+                    return some((a: x, b: y, c: z))
+                }
             }
         }
     }

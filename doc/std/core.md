@@ -187,7 +187,7 @@ On Linux a drive letter and `\` are ordinary bytes: `C:`, `C:\` and `C:a` are ea
 | Read and write elements | `Len`, `Get`, `GetMut`, `IterMut`, `Swap`, `Reverse`, `Fill`, `CopyFrom` |
 | Look for a value | `Has`, `Index` |
 | Sort and search | `Sort`, `SortStable`, `SortStableInPlace`, `Search` |
-| Cut into views | `SplitAt`, `GetPair`, `Chunks`, `ChunksMut` |
+| Cut into views | `SplitAt`, `GetPair`, `GetManyMut3`, `Chunks`, `ChunksMut` |
 | Grow | `List[T].New(a)`, `HeapList[T].New(a)`, then `Push`, `Insert`, `Pop`, `Remove`, `Clear`; `List.Truncate`, `List.Resize`, `Extend` |
 | Exchange places | `Swap(a, b)`, `Replace(dst, x)` |
 
@@ -255,9 +255,10 @@ First(): int {
 - `SplitAt(i)` gives the two halves, both `mut`, and panics (code 2) unless `0 <= i <= Len()`.
 - `Chunks(n)` and `ChunksMut(n)` give pieces of `n` elements, the last one shorter, and panic (code 8) unless `n` is above 0.
 - `GetPair(i, j)` gives two elements `mut`, and returns `none` when the two indices are equal or out of range, never a panic.
+- `GetManyMut3(i, j, k)` gives three elements `mut` as `(a, b, c)` in argument order. It returns `none` if any two indices are equal or any is out of range. O(1), no allocation.
 - `IterMut()` returns a `SliceIterMut[T]` yielding each element in order as `mut T` while holding an exclusive borrow on the sequence.
 
-`SplitAt`, `ChunksMut`, `GetPair` and `IterMut` hand out disjoint exclusive views that the loan rules cannot prove disjoint. Each holds the loan its receiver held, and the library answers for the disjointness ([views](../memory.md#r18-view-and-ends)). So each piece of `ChunksMut` can go to its own task: `for c in xs.ChunksMut(n) { s.go Work(c) }` ([Process a slice in parallel](../cookbook.md#process-a-slice-in-parallel)).
+`SplitAt`, `ChunksMut`, `GetPair`, `GetManyMut3` and `IterMut` hand out disjoint exclusive views that the loan rules cannot prove disjoint. Each holds the loan its receiver held, and the library answers for the disjointness ([views](../memory.md#r18-view-and-ends)). So each piece of `ChunksMut` can go to its own task: `for c in xs.ChunksMut(n) { s.go Work(c) }` ([Process a slice in parallel](../cookbook.md#process-a-slice-in-parallel)).
 
 ### List and HeapList
 

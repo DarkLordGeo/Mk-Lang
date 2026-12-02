@@ -1,9 +1,9 @@
 // Why: splitting a slice into parts that are written at once (two halves,
-// two elements, fixed-size chunks) needs exclusive views the loan rules
+// several elements, fixed-size chunks) needs exclusive views the loan rules
 // cannot prove disjoint on their own.
 //
-// What: Slice.SplitAt, Slice.GetPair, Slice.Chunks and Slice.ChunksMut, with
-// the iterators Chunks and ChunksMut.
+// What: Slice.SplitAt, Slice.GetPair, Slice.GetManyMut3, Slice.Chunks and
+// Slice.ChunksMut, with the iterators Chunks and ChunksMut.
 //
 // How: each view holds the loan its receiver held, and the unsafe block
 // under each says why its views never overlap: a trusted-library invariant,
@@ -67,6 +67,20 @@ export Slice[T].GetPair(mut self, i: int, j: int): ?(a: mut T, b: mut T) from se
     p := raw.DataMut(s)
     unsafe "i != j and both are below n: two distinct initialized elements of the mut slice self lends, so the two references never alias; both carry self's loan" {
         return some((a: mut *raw.Offset(p, i), b: mut *raw.Offset(p, j)))
+    }
+}
+
+/// The elements at i, j and k, writable in argument order. Returns none
+/// if any two indices are equal or any is out of range. O(1); allocates nothing.
+export Slice[T].GetManyMut3(mut self, i: int, j: int, k: int): ?(a: mut T, b: mut T, c: mut T) from self {
+    s := self.ItemsMut()
+    n := s.Len()
+    if i == j || i == k || j == k || i < 0 || i >= n || j < 0 || j >= n || k < 0 || k >= n {
+        return none
+    }
+    p := raw.DataMut(s)
+    unsafe "i, j and k are distinct indices in [0, n), so their initialized elements of the same mut slice share no bytes; all three references carry self's loan" {
+        return some((a: mut *raw.Offset(p, i), b: mut *raw.Offset(p, j), c: mut *raw.Offset(p, k)))
     }
 }
 
