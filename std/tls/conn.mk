@@ -2,10 +2,11 @@
 // another writes, survive a cancelled Read, and fail cleanly, all over one
 // transport.
 //
-// What: tls.Conn (Read, WriteAll, Shutdown, Close, Abandon) for TLS 1.3 and
-// TLS 1.2 (whose records record12.mk seals and opens), its read and write
-// halves, and the handling of alerts, NewSessionTicket (read and dropped:
-// no resumption) and KeyUpdate.
+// What: tls.Conn (Read, WriteAll, Shutdown, Close, Abandon, Session,
+// Resumed) for TLS 1.3 and TLS 1.2 (whose records record12.mk seals and
+// opens), its read and write halves, and the handling of alerts,
+// NewSessionTicket (kept for resumption by a client that asked for
+// tickets, dropped otherwise) and KeyUpdate.
 //
 // How: RFC 8446 sections 5 and 6 for records and alerts, 4.6.1 and 4.6.3.
 // The state lives on the heap the connection was made with, under three
@@ -49,9 +50,13 @@ import std.x509
 // ReadHalf is the receiving direction: its protection and application
 // secret, the record bytes read ahead (buf[start..have]), the content of the
 // record being given out (plain[at..end]), and a post-handshake message
-// in progress (its header in head[0..head_n], or skip bytes of a
-// NewSessionTicket left to drop), and whether it is a server's, which
-// never takes a NewSessionTicket.
+// in progress (its header in head[0..head_n], skip bytes of a
+// NewSessionTicket left to drop, or take bytes of one left to read into
+// nst[0..nst_n]), and whether it is a server's, which never takes a
+// NewSessionTicket. A client that keeps tickets (keep) holds the
+// resumption master secret, the host the server was verified for and the
+// end of the session's life (Resumption's), and the last session a ticket
+// made (has_session).
 struct ReadHalf {
     aead: Aead
     secret: Secret
@@ -67,6 +72,16 @@ struct ReadHalf {
     useless: int
     eof: bool
     server: bool
+    keep: bool
+    resume: Secret
+    host: [255]u8
+    host_len: int
+    until: i64
+    take: int
+    nst: [MaxTicketMsg]u8
+    nst_n: int
+    has_session: bool
+    session: Session
 }
 
 // WriteHalf is the sending direction: its protection and application
@@ -93,13 +108,15 @@ struct Shared {
     writing: bool
 }
 
-// Halves is a connection's state on its heap.
+// Halves is a connection's state on its heap: the halves, the protocol the
+// handshake chose, whether it resumed a session, and the close limit.
 struct Halves {
     rd: Mutex[ReadHalf]
     wr: Mutex[WriteHalf]
     sh: Mutex[Shared]
     alpn: [255]u8
     alpn_len: int
+    resumed: bool
     close_limit: time.Duration
 }
 
@@ -107,7 +124,21 @@ struct Halves {
 ReadHalf.New(): ReadHalf {
     return ReadHalf(aead: Aead.Off(), secret: Secret(kind: crypto.HashKind.Sha256, b: [0; 48]), buf: [0; RecordMax], start: 0,
         have: 0, plain: [0; MaxSealed], at: 0, end: 0, head: [0; 4], head_n: 0, skip: 0, useless: 0,
-        eof: false, server: false)
+        eof: false, server: false, keep: false, resume: Secret(kind: crypto.HashKind.Sha256, b: [0; 48]), host: [0; 255],
+        host_len: 0, until: 0, take: 0, nst: [0; MaxTicketMsg], nst_n: 0, has_session: false, session: Session.Empty())
+}
+
+// ReadHalf.Keep makes a client's read half keep the tickets of the session
+// r describes, when r.keep is true.
+ReadHalf.Keep(mut self, r: &Resumption) {
+    if !r.keep {
+        return
+    }
+    self.keep = true
+    self.resume = r.secret
+    self.host = r.host
+    self.host_len = r.host_len
+    self.until = r.until
 }
 
 // WriteHalf.New is a sending direction with no keys.
@@ -121,7 +152,7 @@ WriteHalf.New(): WriteHalf {
 Halves.New(close_limit: time.Duration): Halves {
     return Halves(rd: Mutex[ReadHalf].New(ReadHalf.New()), wr: Mutex[WriteHalf].New(WriteHalf.New()),
         sh: Mutex[Shared].New(Shared(fault: none, owe: false, notified: false, rshut: false, wshut: false, down: false,
-            writing: false)), alpn: [0; 255], alpn_len: 0,
+            writing: false)), alpn: [0; 255], alpn_len: 0, resumed: false,
         close_limit: close_limit)
 }
 
@@ -132,7 +163,10 @@ FreeHalves(b: Box[Halves], h: &Heap) {
     var r := rd.Into()
     r.aead.Wipe()
     r.secret.Wipe()
+    r.resume.Wipe()
+    r.session.Wipe()
     crypto.Wipe(mut r.plain[..])
+    crypto.Wipe(mut r.nst[..])
     var w := wr.Into()
     w.aead.Wipe()
     w.secret.Wipe()
@@ -281,12 +315,14 @@ ReadHalf.Rekey(mut self) {
 }
 
 // ReadHalf.PostHandshake reads the handshake content of one record after
-// the handshake: a client drops NewSessionTicket bodies, KeyUpdate moves
-// the read key and may owe a reply (L5); any other message, a
-// NewSessionTicket read by a server among them (only a server sends one,
-// RFC 8446 4.6.1, as Go's handlePostHandshakeMessage checks), is
-// unexpected_message (4.6). A KeyUpdate must end its record (5.1: no
-// message spans a key change).
+// the handshake: a client keeps NewSessionTicket bodies of at most
+// MaxTicketMsg bytes when it keeps tickets (Ticket) and drops them
+// otherwise, KeyUpdate moves the read key and may owe a reply (L5); any
+// other message, a NewSessionTicket read by a server among them (only a
+// server sends one, RFC 8446 4.6.1, as Go's handlePostHandshakeMessage
+// checks), is unexpected_message (4.6). A KeyUpdate must end its record
+// (5.1: no message spans a key change); a NewSessionTicket may span
+// records.
 ReadHalf.PostHandshake(mut self, sh: &Mutex[Shared], io: Io, n: int, alert: mut u8): Error!void {
     var i := 0
     for i < n {
@@ -294,6 +330,17 @@ ReadHalf.PostHandshake(mut self, sh: &Mutex[Shared], io: Io, n: int, alert: mut 
             k := if self.skip < n - i { self.skip } else { n - i }
             self.skip -= k
             i += k
+            continue
+        }
+        if self.take > 0 {
+            k := if self.take < n - i { self.take } else { n - i }
+            (mut self.nst[self.nst_n..self.nst_n + k]).CopyFrom(self.plain[i..i + k])
+            self.nst_n += k
+            self.take -= k
+            i += k
+            if self.take == 0 {
+                try self.Ticket(io, alert)
+            }
             continue
         }
         if self.head_n < 4 {
@@ -310,7 +357,12 @@ ReadHalf.PostHandshake(mut self, sh: &Mutex[Shared], io: Io, n: int, alert: mut 
                         *alert = AlertDecodeError
                         fail Protocol
                     }
-                    self.skip = len
+                    if self.keep && len <= MaxTicketMsg {
+                        self.take = len
+                        self.nst_n = 0
+                    } else {
+                        self.skip = len
+                    }
                     self.head_n = 0
                 } else if self.head[0] == HsKeyUpdate {
                     if len != 1 {
@@ -344,6 +396,45 @@ ReadHalf.PostHandshake(mut self, sh: &Mutex[Shared], io: Io, n: int, alert: mut 
             g.Unlock()
         }
     }
+}
+
+// ReadHalf.Ticket keeps the NewSessionTicket body in nst[0..nst_n] as the
+// session to resume (RFC 8446 4.6.1), in place of the last: its PSK from
+// the resumption master secret and the ticket's nonce, received now, and
+// usable for the ticket's lifetime, at most MaxLifetime, and no longer than
+// the session itself. Its extensions are not used: early_data asks for
+// 0-RTT, which std.tls does not send. A lifetime of 0, or a ticket longer
+// than MaxTicket, keeps nothing new; a malformed body is decode_error.
+ReadHalf.Ticket(mut self, io: Io, alert: mut u8): Protocol!void {
+    t := ParseNewTicket(self.nst[0..self.nst_n]) else {
+        *alert = AlertDecodeError
+        fail Protocol
+    }
+    if t.lifetime == 0 || t.ticket.Len() > MaxTicket {
+        return
+    }
+    now := time.Wall(io).UnixNanos()
+    var life := i64(t.lifetime)
+    if life > MaxLifetime {
+        life = MaxLifetime
+    }
+    var until := now + life * 1_000_000_000
+    if until > self.until {
+        until = self.until
+    }
+    var psk := ResumptionPsk(&self.resume, t.nonce)
+    self.session.Wipe()
+    self.session.suite = self.aead.suite
+    (mut self.session.psk[..]).CopyFrom(psk.b[..])
+    psk.Wipe()
+    self.session.ticket_len = t.ticket.Len()
+    (mut self.session.ticket[0..t.ticket.Len()]).CopyFrom(t.ticket)
+    self.session.age_add = t.age_add
+    self.session.received = now
+    self.session.until = until
+    self.session.host = self.host
+    self.session.host_len = self.host_len
+    self.has_session = true
 }
 
 // MaxUseless is how many records in a row may deliver no application data
@@ -394,7 +485,10 @@ ReadHalf.Data(mut self, conn: &net.Conn, sh: &Mutex[Shared], io: Io, buf: mut []
         r := try self.aead.Open(head[..], self.buf[at + 5..at + 5 + n], mut self.plain[..], alert)
         self.Consume(5 + n)
         if r.ty == TypeAppData {
-            if self.head_n > 0 || self.skip > 0 {
+            // No record of another type comes inside a handshake message
+            // (RFC 8446 5.1): its header read, or its body being skipped
+            // or kept.
+            if self.head_n > 0 || self.skip > 0 || self.take > 0 {
                 *alert = AlertUnexpectedMessage
                 fail Protocol
             }
@@ -737,6 +831,29 @@ export Conn.Reader(&self, io: Io, buf: mut []u8): Reader from self, buf {
 /// before you drop it. O(1); allocates nothing.
 export Conn.Writer(&self, io: Io, buf: mut []u8): Writer from self, buf {
     return (&ConnWrites).Writer(io, self, buf)
+}
+
+/// The last session the server sent a ticket for (RFC 8446 4.6.1), to
+/// resume with Config.session in a later Client of the same host; none
+/// until a ticket arrived, and always none unless Config.resume was set.
+/// Tickets come after the handshake and Read takes them, so a session is
+/// here once a Read has returned data the server sent after its ticket.
+/// Each call copies the same session until a newer ticket replaces it.
+/// Errors: Canceled. O(1): copies about 2.4 KiB; allocates nothing.
+export Conn.Session(&self, io: Io): Canceled!?Session {
+    hv := self.box.Ref()
+    var g := try hv.rd.Lock(io)
+    r := g.Ref()
+    out: ?Session = if r.has_session { some(r.session) } else { none }
+    g.Unlock()
+    return out
+}
+
+/// Whether the handshake resumed a session (RFC 8446 2.2): authenticated
+/// by a PSK from an earlier connection, with no certificate sent or
+/// checked. O(1); allocates nothing.
+export Conn.Resumed(&self): bool {
+    return self.box.Ref().resumed
 }
 
 /// The application protocol (ALPN, RFC 7301) the handshake chose, or none

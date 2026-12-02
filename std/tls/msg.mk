@@ -313,8 +313,9 @@ WriteFinished(w: mut Out, verify_data: []u8) {
     w.Close(at, 3)
 }
 
-// NewTicket is RFC 8446 4.6.1's NewSessionTicket. std.tls builds
-// no resumption, so a client reads and drops it.
+// NewTicket is RFC 8446 4.6.1's NewSessionTicket: a client that keeps
+// tickets makes it its session to resume (ReadHalf.Ticket), any other
+// client drops it.
 struct NewTicket {
     lifetime: u32
     age_add: u32
