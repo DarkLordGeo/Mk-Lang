@@ -11,8 +11,10 @@
 // fields beside a non-plain value, generic or not, struct or enum, the word
 // a raw.Atomic or a type whose bytes are all atomic words (a Lock struct, a
 // generic wrapper, two Locks, a Lock beside void); structs whose atomic word
-// sits beside a plain count, which are no such word; and generic structs
-// with no such field of their own, whatever their argument.
+// sits beside a plain count, which are no such word; fields that hold no
+// bytes ([0]mut T markers, empty structs and records, a [0]Atomic), which
+// are neither a value nor a word; and generic structs with no such field of
+// their own, whatever their argument.
 // TestSharedCellIgnoresUnsafePermitted: the answer and the reads it records,
 // those of a nested Lock's declaration included, do not depend on the
 // permission of the module that declares the type.
@@ -74,6 +76,12 @@ func wrappedShapes(k *kit, m *types.Module) {
 	k.structItem(m, "ParamLock", 1, false, false, field("a", k.named("Atomic", types.U32)), field("pad", p0))
 	k.structItem(m, "ParamLockCell", 0, false, true, field("word", k.named("ParamLock", types.I32)), field("v", opt))
 	k.structItem(m, "LockOnly", 0, false, false, field("word", k.named("Lock")), field("n", types.Int))
+	k.structItem(m, "GuardLike", 1, true, true, field("p", k.tab.RawPtr(p0)), field("marker", k.tab.Array(k.lenArg(0), k.tab.Mut(p0))))
+	k.structItem(m, "Empty", 0, false, false)
+	k.structItem(m, "MarkerCell", 0, false, true, field("word", k.named("Atomic", types.U32)),
+		field("e", k.named("Empty")), field("m", k.tab.Array(k.lenArg(0), k.Res)), field("r", k.tab.Record([]types.RecordField{})))
+	k.structItem(m, "ZeroWord", 0, false, false, field("a", k.tab.Array(k.lenArg(0), k.named("Atomic", types.U32))))
+	k.structItem(m, "ZeroWordCell", 0, false, true, field("word", k.named("ZeroWord")), field("v", opt))
 }
 
 func TestSharedMovesNonPlain(t *testing.T) {
@@ -137,6 +145,10 @@ func TestSharedMovesNonPlain(t *testing.T) {
 		{"ParamLockCell: an atomic word beside an i32 argument, beside ?Res", k.named("ParamLockCell"), false},
 		{"LockOnly: a Lock beside an int", k.named("LockOnly"), false},
 		{"Lock", k.named("Lock"), false},
+		{"GuardLike[i32]: a raw pointer beside a [0]mut i32 marker", k.named("GuardLike", types.I32), false},
+		{"GuardLike[Res]: a raw pointer beside a [0]mut Res marker", k.named("GuardLike", k.Res), false},
+		{"MarkerCell: an atomic word beside an empty struct, [0]Res and an empty record", k.named("MarkerCell"), false},
+		{"ZeroWordCell: [0]Atomic, which holds no word, beside ?Res", k.named("ZeroWordCell"), false},
 	}
 	for _, r := range rows {
 		w := walkerOf(k, nil)
