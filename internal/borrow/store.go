@@ -826,10 +826,8 @@ func (c *checker) directWrite(st *state, ctx *stmtCtx, p pathID, S setID) {
 		}
 		for _, r := range roots {
 			h := c.held(st, r)
-			if q := c.referentRoot(r); derefs == 2 && q != types.NoParam {
-				// The level rule (tagBehind): only what a parameter's
-				// referent holds is read at the referent's level.
-				h = c.tagReferent(h, q, p)
+			if derefs == 2 {
+				h = c.tag(h, p)
 			}
 			for _, l := range c.sets.get(h) {
 				if t := c.loans[l].target; t != noRoot {

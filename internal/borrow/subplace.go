@@ -10,15 +10,15 @@
 //
 // What: wholePlaceLoan, whether a loan of a split root is read at the path's
 // level (behindPath, splitBehindPath); subplaceInner, the inner loans tag
-// leaves whole; optionalPayload, the type both compare; and the level rule:
-// referentParam, referentRoot, behindTagged, tagBehind and tagReferent, which
-// inner loans a read tags at all.
+// leaves whole; optionalPayload, the type both compare; and the level rule of
+// a read (valueH, splitRead, a shared reborrow through two derefs,
+// pathHeldTagged): referentParam, behindTagged, tagBehind and tagReferent,
+// which inner loans a read tags at all.
 //
 // How: the level rule. A tagged inner loan B(i, path) names what the field
 // path holds in parameter i's referent, p#1. Only p.outer (or p.outerA)
-// targets p#1, so a read steps to the referent only behind it, and only there
-// is p.inner, which p#1 holds, the loans of the referent's fields: a read
-// tags p's untagged inner loan in the share of behind that p's own
+// targets p#1, and p#1 holds p.inner as the loans of the referent's fields:
+// a read tags p's untagged inner loan in the share of behind that p's own
 // first-level loan gives, and in no other. Behind p.inner, behind a tagged
 // inner loan, and behind a local's loan (a copy `c := *t` holds p.inner
 // whatever level t points at) the inner loan read stays untagged, B(i, *), as
@@ -28,16 +28,21 @@
 //
 // The type rule. No value holds a value of its own type by value, and a ?T
 // holds its one T inline, at its payload, the value a split ?T keeps field
-// sets for (shapeOf). So a reference whose referent has the loaned place's
-// type, both taken through any ?T, points at the whole place or at that
-// payload, and a field step behind it is a field of that place. A reference
-// with any other referent points into the place, at a part the loan does not
-// name: its split root's loan is read whole (behindKeep), and a reference
-// parameter's inner loan stays untagged, B(i, *), when the parameter's
-// referent is not the type the tagged path starts in. An E!T is compared as
-// it is. The type rule reads a loan's place, or the parameter's referent, so
-// it holds for a reference into that place, which the level rule makes the
-// only reference a tag is read through.
+// sets for (shapeOf). So a reference into a place whose referent has the
+// place's type, both taken through any ?T, points at the whole place or at
+// that payload, and a field step behind it is a field of that place. A
+// reference with any other referent points into the place, at a part the
+// loan does not name: its split root's loan is read whole (behindKeep), and a
+// reference parameter's inner loan stays untagged, B(i, *), when the
+// parameter's referent is not the type the tagged path starts in. An E!T is
+// compared as it is.
+//
+// Both rules read the loans a reference holds, not how it was made. A
+// borrow or a reborrow holds the loan of a place only when it points into
+// it. A call's result holds what its flow gives, and a flow from p covers
+// B(p): a declared `from p`, or the automatic source of a result that refers
+// to p's referent type, holds p's loans whatever the callee returned below
+// p's referent, and both rules read such a result at the place's level.
 
 package borrow
 
@@ -103,20 +108,6 @@ func (c *checker) referentParam(l loanID) types.ParamIndex {
 	}
 	if pi := &c.params[lo.param]; pi.carrier && (lo.target == pi.n1 || lo.target == pi.n1A) {
 		return lo.param
-	}
-	return types.NoParam
-}
-
-// referentRoot is the parameter whose p#1 or p#1A root t is, NoParam for
-// every other root: the share of behind read at t is what a first-level loan
-// gives (referentParam).
-func (c *checker) referentRoot(t rootID) types.ParamIndex {
-	ri := &c.roots[t]
-	if ri.kind != rkAbstract || ri.param == types.NoParam || int(ri.param) >= len(c.params) {
-		return types.NoParam
-	}
-	if pi := &c.params[ri.param]; pi.carrier && (t == pi.n1 || t == pi.n1A) {
-		return ri.param
 	}
 	return types.NoParam
 }
