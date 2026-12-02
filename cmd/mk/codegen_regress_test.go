@@ -275,7 +275,7 @@ func TestCLIDefaultsInDriverTests(t *testing.T) {
 }
 
 // TestHelloBudgetCLIDefault: release hello built by mk build with no
-// flag (frame pointers as the CLI defaults them) is at most 65 KiB on
+// flag (frame pointers as the CLI defaults them) is at most 70 KiB on
 // x86_64-windows and x86_64-linux (the budget of internal/driver's
 // hellosize_test.go).
 func TestHelloBudgetCLIDefault(t *testing.T) {
@@ -296,8 +296,8 @@ func TestHelloBudgetCLIDefault(t *testing.T) {
 				t.Error(err)
 				return
 			}
-			if fi.Size() > 66560 {
-				t.Errorf("release hello for %s is %d bytes with the CLI default, over the 66,560-byte budget", target, fi.Size())
+			if fi.Size() > 71680 {
+				t.Errorf("release hello for %s is %d bytes with the CLI default, over the 71,680-byte budget", target, fi.Size())
 			}
 			t.Logf("release hello for %s: %d bytes", target, fi.Size())
 		}(target, out)

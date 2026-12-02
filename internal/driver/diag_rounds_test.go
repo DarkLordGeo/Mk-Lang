@@ -296,12 +296,12 @@ impl Adder for Index {
 // after it would be the fn type's.
 func TestClauseBeforeCpu(t *testing.T) {
 	t.Parallel()
-	src := `struct Deep {
+	src := `export view struct Deep {
     a: &i32
     b: mut &i32
 }
 
-Deep.Mix(mut self) cpu "avx2" {
+export Deep.Mix(mut self) cpu "avx2" {
     *self.b = self.a
 }
 
@@ -309,7 +309,7 @@ Id(x: int): int {
     return x
 }
 
-Deep.Get(mut self): fn(int): int {
+export Deep.Get(mut self): fn(int): int {
     *self.b = self.a
     return Id
 }
@@ -322,7 +322,7 @@ Deep.Get(mut self): fn(int): int {
 		t.Errorf("fn-typed result: fixes %+v clause %q", d.Fixes, factText(d, "clause"))
 	}
 	fixed := applyFixes(r, src)
-	wantLines(t, fixed, "Deep.Mix(mut self) *self into self cpu \"avx2\" {\n")
+	wantLines(t, fixed, "export Deep.Mix(mut self) *self into self cpu \"avx2\" {\n")
 	r2 := checkText(t, fixed)
 	if len(r2.Report.Diags) != 1 || !strings.Contains(r2.Report.Diags[0].Diag.Message, "self into self") {
 		t.Errorf("after the fix:\n%s", diagLines(r2))
@@ -606,7 +606,7 @@ func TestSignatureClauses(t *testing.T) {
     g: &i32
 }
 
-struct Holder {
+export plain view struct Holder {
     v: &i32
 }
 
@@ -626,7 +626,7 @@ Keep(h: &Holder, c: &Cell[&i32]) *h into c {
     c.Store(h.v)
 }
 
-Use(h: &Holder, c: &Cell[&i32]) {
+export Use(h: &Holder, c: &Cell[&i32]) {
     Keep(h, c)
 }
 

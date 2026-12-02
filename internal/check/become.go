@@ -280,6 +280,13 @@ func (u *unit) tailArgs(call *ast.CallExpr, cu Use, reported bool) {
 		// checked clean: one argument per parameter, receiver first.
 		source.ICEf(call.Span(), "check: a tail call with %d arguments for %d parameters", len(args), len(u.sig.Params))
 	}
+	// tailArgs judges every parameter's register/byval layout and ParamByval
+	// inspects the full signature including the return type; record shape reads
+	// so function cache entries invalidate when a struct's fields or size change.
+	for _, p := range u.sig.Params {
+		u.c.shapeReads(u.env, p.Type, u.x.rec)
+	}
+	u.c.shapeReads(u.env, u.sig.ReturnType(u.tab), u.x.rec)
 	for i, a := range args {
 		t := u.sig.Params[i].Type
 		if u.registerKind(t) {

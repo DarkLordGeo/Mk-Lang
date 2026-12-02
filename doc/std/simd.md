@@ -361,6 +361,18 @@ It has no `Main`: `mk check` accepts it only if both clauses hold.
 <!-- api:begin -->
 Stability: Provisional.
 
+### `AsciiCasePrefix`
+
+```
+export AsciiCasePrefix[const upper: bool](dst: mut []u8, src: []u8): int
+```
+
+Copies and ASCII-case-maps the longest ASCII prefix (bytes < 0x80) of src
+into dst, up to min(dst.Len(), src.Len()), returning how many bytes were
+written. When upper is true, 'a'..'z' map to 'A'..'Z'; otherwise 'A'..'Z'
+map to 'a'..'z'. Uses AVX-512BW, AVX2, or 16-lane vectors on hosted targets.
+O(prefix length); allocates nothing.
+
 ### `Choice`
 
 ```
@@ -694,6 +706,16 @@ Scans `hay` for the earliest start index `i` (`0 <= i <= hay.Len() -
 needle_len`) where both `hay[i + off0] == u0` and `hay[i + off1] == u1`.
 Returns `none` when no candidate fits or either offset lies outside
 `0..needle_len`. O(hay.Len()); allocates nothing.
+
+### `ReplaceByte`
+
+```
+export ReplaceByte(dst: mut []u8, src: []u8, old: u8, new: u8)
+```
+
+Copies src into dst (for min(dst.Len(), src.Len()) bytes), replacing every
+byte equal to old with new. Uses AVX-512BW, AVX2, or 16-lane vectors on
+hosted targets. O(n); allocates nothing.
 
 ### `Sum`
 

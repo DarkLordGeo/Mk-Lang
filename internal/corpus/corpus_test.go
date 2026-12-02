@@ -697,7 +697,6 @@ func TestPendingAllowlistCoversConformanceUnits(t *testing.T) {
 // TestPendingListIsCurrent is TestPendingAllowlistIsCurrent under a second
 // name.
 func TestPendingListIsCurrent(t *testing.T) {
-	t.Parallel()
 	TestPendingAllowlistIsCurrent(t)
 }
 

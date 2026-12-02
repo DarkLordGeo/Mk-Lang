@@ -64,15 +64,16 @@ Whole.Fill(mut self, buf: mut []u8): Cut!int *self into self {
     return n
 }
 
-Piece(src: mut Whole, buf: mut []u8): Cut!int {
-    return try src.Fill(buf)
+Piece(src: mut Whole, buf: mut []u8): Cut![]u8 from buf {
+    n := try src.Fill(buf)
+    return buf[..n]
 }
 
-First(src: mut Whole, buf: mut []u8): Cut!int {
+First(src: mut Whole, buf: mut []u8): Cut![]u8 from buf {
     return try Piece(src, buf)
 }
 
-Second(src: mut Whole, buf: mut []u8): Cut!int {
+Second(src: mut Whole, buf: mut []u8): Cut![]u8 from buf {
     return try Piece(src, buf)
 }
 
@@ -80,12 +81,12 @@ export Main(sys: &System): int {
     _ = sys
     var w := Whole(data: "abc".AsBytes(), pos: 0)
     var buf: [2]u8 = [0, 0]
-    n := First(mut w, mut buf[..]) else {
+    n := (First(mut w, mut buf[..]) else {
         return 1
-    }
-    m := Second(mut w, mut buf[..]) else {
+    }).Len()
+    m := (Second(mut w, mut buf[..]) else {
         return 1
-    }
+    }).Len()
     return n + m
 }
 `,
@@ -105,32 +106,33 @@ struct Outer {
     right: Inner
 }
 
-Outer.Grow(mut self, a: &Alloc, left: bool): OutOfMemory!void {
+Outer.Grow(mut self, a: &Alloc, left: bool): OutOfMemory!&Alloc from a {
     if left {
         try self.left.Add(a)
     } else {
         try self.right.Add(a)
     }
+    return a
 }
 
-Outer.One(mut self, a: &Alloc): OutOfMemory!void {
-    try self.Grow(a, true)
+Outer.One(mut self, a: &Alloc): OutOfMemory!&Alloc from a {
+    return try self.Grow(a, true)
 }
 
-Outer.Two(mut self, a: &Alloc): OutOfMemory!void {
-    try self.Grow(a, false)
+Outer.Two(mut self, a: &Alloc): OutOfMemory!&Alloc from a {
+    return try self.Grow(a, false)
 }
 
-Outer.Three(mut self, a: &Alloc): OutOfMemory!void {
-    try self.Grow(a, true)
+Outer.Three(mut self, a: &Alloc): OutOfMemory!&Alloc from a {
+    return try self.Grow(a, true)
 }
 
 export Main(sys: &System): OutOfMemory!void {
     a := sys.heap.Alloc()
     var o := Outer(left: Inner(xs: HeapList[HeapList[int]].New(a)), right: Inner(xs: HeapList[HeapList[int]].New(a)))
-    _ = o.One(a) else { }
-    _ = o.Two(a) else { }
-    _ = o.Three(a) else { }
+    _ = o.One(a) else { a }
+    _ = o.Two(a) else { a }
+    _ = o.Three(a) else { a }
     Outer(left, right) := o
     Inner(xs: l) := left
     Inner(xs: r) := right
@@ -142,22 +144,23 @@ export Main(sys: &System): OutOfMemory!void {
     lines: List[str]
 }
 
-Log.Add(mut self, line: str): OutOfMemory!void {
+Log.Add(mut self, line: str): OutOfMemory!str from line {
     try self.lines.Push(line)
+    return line
 }
 
-Log.Warn(mut self, line: str): OutOfMemory!void {
-    try self.Add(line)
+Log.Warn(mut self, line: str): OutOfMemory!str from line {
+    return try self.Add(line)
 }
 
-Log.Twice(mut self, line: str): OutOfMemory!void {
-    try self.Warn(line)
-    try self.Warn(line)
+Log.Twice(mut self, line: str): OutOfMemory!str from line {
+    _ = try self.Warn(line)
+    return try self.Warn(line)
 }
 
 export Main(sys: &System): OutOfMemory!void {
     var log := Log(lines: List[str].New(sys.arena))
-    try log.Twice("x")
+    _ = try log.Twice("x")
 }
 `,
 	}
@@ -546,7 +549,7 @@ func TestLinearElseValue(t *testing.T) {
 func TestStoreThroughSharedField(t *testing.T) {
 	t.Parallel()
 	src := `import std.sync
-struct Hub {
+export linear mut view struct Hub {
     heap: &Heap
     ch: Chan[sync.Shared[int]]
 }
@@ -560,12 +563,12 @@ Hub.Put(&self, io: Io) *self into self {
     }
 }
 
-struct Ctx {
+export view struct Ctx {
     hb: &Hub
     io: Io
 }
 
-Use(c: &Ctx) *c into c {
+export Use(c: &Ctx) *c into c {
     c.hb.Put(c.io)
 }
 
@@ -576,7 +579,7 @@ export Main(sys: &System) {
 		t.Errorf("want clean:\n%s", diagLines(r))
 	}
 	// Without the clause, E0604 names it, and the fix it names checks.
-	r := checkText(t, strings.Replace(src, "Use(c: &Ctx) *c into c {", "Use(c: &Ctx) {", 1))
+	r := checkText(t, strings.Replace(src, "export Use(c: &Ctx) *c into c {", "export Use(c: &Ctx) {", 1))
 	if len(r.Report.Diags) != 1 || fact(r.Report.Diags[0].Diag, "clause") != "*c into c" {
 		t.Errorf("want one E0604 naming *c into c:\n%s", diagLines(r))
 	}

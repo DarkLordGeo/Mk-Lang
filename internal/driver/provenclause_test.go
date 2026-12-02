@@ -95,8 +95,9 @@ struct Log {
     lines: List[str]
 }
 
-Log.Add(mut self, line: str): OutOfMemory!void {
+Log.Add(mut self, line: str): OutOfMemory!str from line {
     try self.lines.Push(line)
+    return line
 }
 `)
 	if n := len(v.Report.Diags); n != 2 {
@@ -204,20 +205,21 @@ struct Ctx {
     io: Io
 }
 
-PutB(c: &Ctx, key: str, value: str): Canceled|OutOfMemory!void {
+PutB(c: &Ctx, key: str, value: str): Canceled|OutOfMemory!&Ctx from c {
     var g := try c.st.m.Lock(c.io)
     defer g.Unlock()
     var v := HeapText.New(c.a)
     onerr v.Free(c.a)
     try v.Push(c.a, value)
     try g.Mut().Set(c.a, key, v)
+    return c
 }
 
 export Main(sys: &System) {
     a := sys.heap.Alloc()
     st := Shared2(m: Mutex.New(TextMap[HeapText].New(a)))
     c := Ctx(st: &st, a: a, io: sys.io)
-    PutB(&c, "k", "v") else { }
+    _ = PutB(&c, "k", "v") else { &c }
     Shared2(m) := st
     m.Into().Free(a)
 }
@@ -258,22 +260,23 @@ func TestProvenClauseMovedUpStaysProven(t *testing.T) {
     lines: List[str]
 }
 
-Log.Add(mut self, line: str): OutOfMemory!void {
+Log.Add(mut self, line: str): OutOfMemory!str from line {
     try self.lines.Push(line)
+    return line
 }
 
-Log.Warn(mut self, line: str): OutOfMemory!void {
-    try self.Add(line)
+Log.Warn(mut self, line: str): OutOfMemory!str from line {
+    return try self.Add(line)
 }
 
-Log.Twice(mut self, line: str): OutOfMemory!void {
-    try self.Warn(line)
-    try self.Warn(line)
+Log.Twice(mut self, line: str): OutOfMemory!str from line {
+    _ = try self.Warn(line)
+    return try self.Warn(line)
 }
 
 export Main(sys: &System): OutOfMemory!void {
     var log := Log(lines: List[str].New(sys.arena))
-    try log.Twice("x")
+    _ = try log.Twice("x")
 }
 `
 	v := provenApplied(t, src)

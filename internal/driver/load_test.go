@@ -198,7 +198,7 @@ func TestStdModuleTable(t *testing.T) {
 		target types.Target
 		sys    string
 	}{{types.X86_64Windows, "std/sys/windows/sys.mk"}, {types.X86_64Linux, "std/sys/linux/sys.mk"}} {
-		r := check(t, Config{Root: filepath.Join(user, "main.mk"), StdDir: stdDir, Target: tc.target})
+		r := check(t, Config{Root: filepath.Join(user, "main.mk"), StdDir: stdDir, Target: tc.target, CacheDir: t.TempDir()})
 		clean(t, r)
 		want := []string{"main", "std.core", "std.fs", "std.raw", "std.sys"}
 		if got := r.Trace.ModulesResolved; !slices.Equal(got, want) {

@@ -165,10 +165,11 @@ export Main(sys: &System): OutOfMemory|ParseError|WriteError!void {
 
 	// Verify runtime behavior matches identically with inlining on and off.
 	tools := needTools(t)
+	seed := stdSeedBuild(t, Config{Target: types.X86_64Windows, Profile: types.Release, Tools: tools})
 	run := func(off bool, arg string) string {
 		noLeafInline = off
 		defer func() { noLeafInline = false }()
-		s, err := NewSession(Config{Root: dir, Target: types.X86_64Windows, Profile: types.Release, Tools: tools})
+		s, err := NewSession(Config{Root: dir, Target: types.X86_64Windows, Profile: types.Release, Tools: tools, CacheDir: seededCache(t, seed)})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -316,16 +317,19 @@ export Main(sys: &System): WriteError!void {
 		}),
 		"main.mk": src,
 	})
+	seed := stdSeedBuild(t, Config{Target: types.X86_64Windows, Profile: types.Release, Tools: tools})
 	for _, off := range []bool{false, true} {
 		noLeafInline = off
 		noLoopVersions = off
-		s, err := NewSession(Config{Root: dir, Target: types.X86_64Windows, Profile: types.Release, Tools: tools})
-		noLeafInline = false
-		noLoopVersions = false
+		s, err := NewSession(Config{Root: dir, Target: types.X86_64Windows, Profile: types.Release, Tools: tools, CacheDir: seededCache(t, seed)})
 		if err != nil {
+			noLeafInline = false
+			noLoopVersions = false
 			t.Fatal(err)
 		}
 		r, paths, err := s.Build(filepath.Join(t.TempDir(), "fuel"+exeSuffix(types.X86_64Windows)))
+		noLeafInline = false
+		noLoopVersions = false
 		if err != nil || len(r.Report.Diags) > 0 {
 			t.Fatalf("off=%v build failed: err=%v\n%s", off, err, r.Report.Text(r.Sources))
 		}

@@ -35,7 +35,7 @@ func d462Only(t *testing.T, src string) {
 	}
 }
 
-const d462Two = `struct S {
+const d462Two = `export view struct S {
     x: &&i32
     b: mut &i32
 }
@@ -53,19 +53,19 @@ Inner(p: mut &i32) {
 // address n's reference holds into the caller's reference: E0604 in F.
 func TestByValueTwoReferents(t *testing.T) {
 	t.Parallel()
-	d462Only(t, strings.Replace(d462Two, "@@", "F(var s: S) {\n    *s.b = *s.x\n}", 1))
-	d462Only(t, strings.Replace(d462Two, "@@", "F(s: S) {\n    *s.b = *s.x\n}", 1))
+	d462Only(t, strings.Replace(d462Two, "@@", "export F(var s: S) {\n    *s.b = *s.x\n}", 1))
+	d462Only(t, strings.Replace(d462Two, "@@", "export F(s: S) {\n    *s.b = *s.x\n}", 1))
 }
 
 // TestByValueCell: the same store through a Cell field.
 func TestByValueCell(t *testing.T) {
 	t.Parallel()
-	d462Only(t, `struct S {
+	d462Only(t, `export plain view struct S {
     x: &&i32
     c: &Cell[?&i32]
 }
 
-F(s: S) {
+export F(s: S) {
     s.c.Store(some(*s.x))
 }
 `)
@@ -79,12 +79,12 @@ func TestByValueThroughCall(t *testing.T) {
     **dst = *src
 }
 
-struct S {
+export view struct S {
     x: mut &i32
     b: mut &i32
 }
 
-F(var s: S) {
+export F(var s: S) {
     Put(mut *s.x, mut s.b)
 }
 `)

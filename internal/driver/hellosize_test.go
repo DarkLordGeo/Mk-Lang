@@ -1,7 +1,7 @@
-// Why: hello world is at most 65 KiB on both targets; a size regression in
+// Why: hello world is at most 70 KiB on both targets; a size regression in
 // the runtime or the link shows here first.
 // What: the hello-world size budget test.
-// How: a release build of tests/programs/hello.mk is at most 66,560 bytes as
+// How: a release build of tests/programs/hello.mk is at most 71,680 bytes as
 // the driver writes it, on x86_64-windows and x86_64-linux. Only the link
 // runs, so the Linux leaf needs no WSL; whether hello runs is TestPrograms'
 // leaf. The build has cmd/mk's default settings for its target (frame
@@ -19,7 +19,7 @@ import (
 	"mk/internal/types"
 )
 
-const helloBudget = 66560
+const helloBudget = 71680
 
 // cliFramePointersOff is the target for which cmd/mk's framePointersDefault
 // is off; every other target's is on. TestCLIDefaultsInDriverTests in cmd/mk

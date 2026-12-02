@@ -53,7 +53,7 @@ func mvCases() []mvToggle {
 				"pkg.mk": manifest(map[string]string{"name": `"mv"`, "unsafe_modules": `[".", "v"]`}),
 				"main.mk": `import v
 
-MakeV(): v.V {
+export MakeV(): v.V {
     return v.V.Of(&v.GM)
 }
 
@@ -308,7 +308,7 @@ func TestMutViewCacheReused(t *testing.T) {
 		"pkg.mk": manifest(map[string]string{"name": `"mv"`, "unsafe_modules": `[".", "v"]`}),
 		"main.mk": `import v
 
-MakeV(): v.V {
+export MakeV(): v.V {
     return v.V.Of(&v.GM)
 }
 

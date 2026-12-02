@@ -5186,8 +5186,8 @@ A copy of the text in a with each scalar lowercased by Unicode's simple
 one-to-one mapping, the same for every locale: "ÀÉ İ" gives "àé i". A
 scalar maps to one scalar, whose encoding may be longer. For caseless
 matching use std.text's FoldCase. OutOfMemory when the arena cannot grow.
-O(n log k) for k case ranges, ASCII O(1) per byte; allocates about n
-bytes, once in the common case.
+O(n) for ASCII and 2-byte UTF-8, O(log k) for higher scalars; allocates
+about n bytes, once in the common case.
 
 ### `str.ToUpper`
 
@@ -5201,8 +5201,8 @@ export str.ToUpper(self, a: &Arena): OutOfMemory!str from a
 A copy of the text in a with each scalar uppercased by Unicode's simple
 one-to-one mapping, as ToLower: "Straße" gives "STRAßE", since Unicode's
 simple mapping gives ß no uppercase. OutOfMemory when the arena cannot grow.
-O(n log k) for k case ranges, ASCII O(1) per byte; allocates about n bytes,
-as ToLower.
+O(n) for ASCII and 2-byte UTF-8, O(log k) for higher scalars; allocates
+about n bytes, as ToLower.
 
 ### `str.Trim`
 

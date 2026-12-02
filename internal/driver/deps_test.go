@@ -86,6 +86,9 @@ func depCheck(t testing.TB, root string, cfg Config) Result {
 	if cfg.StdDir == "" {
 		cfg.StdDir = fakeStd(t)
 	}
+	if cfg.CacheDir == "" && !cfg.NoCache {
+		cfg.CacheDir = t.TempDir()
+	}
 	return check(t, cfg)
 }
 

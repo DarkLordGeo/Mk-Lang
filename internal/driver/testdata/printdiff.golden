@@ -3810,7 +3810,7 @@ a|{b}c3|00d{
 |hey<7|>300
 ]
 say ERR calls=8 total=9 [|fwd|<|5|>|||1||]
-sayspec ok calls=16 total=36 [|v|ff|||-|7|||377|||2|.|5|0|||255|||FFFFFFFFFFFFFFF9]
+sayspec ok calls=13 total=36 [|v|ff|||-|7|||377|||2.50|||255|||FFFFFFFFFFFFFFF9]
 sayfail ERR calls=3 total=5 [|abc|ff]
 count 3
 evalonce ERR calls=2 total=0 []

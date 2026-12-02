@@ -118,7 +118,7 @@ func TestSum_FixHookRunsRound(t *testing.T) {
 	srv, _ := archiveServer(t, map[string][]byte{"/ini.tar.gz": arch})
 	url := srv.URL + "/ini.tar.gz"
 	app := urlApp(t, url, sha(arch))
-	s, err := NewSession(Config{Root: app, StdDir: fakeStd(t)})
+	s, err := NewSession(Config{Root: app, StdDir: fakeStd(t), CacheDir: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +131,7 @@ func TestSum_FixHookRunsRound(t *testing.T) {
 	}
 	app2 := urlApp(t, url, sha(arch))
 	srv.Close()
-	s2, err := NewSession(Config{Root: app2, StdDir: fakeStd(t), Offline: true})
+	s2, err := NewSession(Config{Root: app2, StdDir: fakeStd(t), CacheDir: t.TempDir(), Offline: true})
 	if err != nil {
 		t.Fatal(err)
 	}

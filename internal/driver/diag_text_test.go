@@ -242,11 +242,11 @@ func TestQueryUses(t *testing.T) {
 // (word: str into self), a wrapper whose callee stores its parameter
 // (v: &i32 into h), and a method storing its own contents (*self into
 // self).
-const t1Program = `struct Index {
+const t1Program = `export view struct Index {
     words: List[str]
 }
 
-Index.Add(mut self, word: str): OutOfMemory!void {
+export Index.Add(mut self, word: str): OutOfMemory!void {
     try self.words.Push(word)
 }
 
@@ -258,16 +258,17 @@ Put(c: &Cell[&i32], v: &i32 into c) {
     c.Store(v)
 }
 
-Stash(h: &Holder, v: &i32) {
+Stash(h: &Holder, v: &i32): &Holder from h {
     Put(h.slot, v)
+    return h
 }
 
-struct Deep {
+export view struct Deep {
     a: &i32
     b: mut &i32
 }
 
-Deep.Mix(mut self) {
+export Deep.Mix(mut self) {
     *self.b = self.a
 }
 `
@@ -395,28 +396,29 @@ func TestFiveParserMethods(t *testing.T) {
     last: &str
 }
 
-Parser.Keep(mut self, t: &str) {
+Parser.Keep(mut self, t: &str): &str from t {
     self.last = t
+    return t
 }
 
-Parser.Word(mut self, t: &str) {
-    self.Keep(t)
+Parser.Word(mut self, t: &str): &str from t {
+    return self.Keep(t)
 }
 
-Parser.Name(mut self, t: &str) {
-    self.Word(t)
+Parser.Name(mut self, t: &str): &str from t {
+    return self.Word(t)
 }
 
-Parser.Expr(mut self, t: &str) {
-    self.Name(t)
+Parser.Expr(mut self, t: &str): &str from t {
+    return self.Name(t)
 }
 
-Parser.Stmt(mut self, t: &str) {
-    self.Expr(t)
+Parser.Stmt(mut self, t: &str): &str from t {
+    return self.Expr(t)
 }
 
-Run(p: mut Parser, src: &str) {
-    p.Stmt(src)
+Run(p: mut Parser, src: &str): &str from src {
+    return p.Stmt(src)
 }
 `
 	file := filepath.Join(t.TempDir(), "main.mk")
@@ -433,11 +435,11 @@ Run(p: mut Parser, src: &str) {
 	}
 	got, _ := os.ReadFile(file)
 	for _, m := range []string{"Keep", "Word", "Name", "Expr", "Stmt"} {
-		if !strings.Contains(string(got), "Parser."+m+"(mut self, t: &str into self) {") {
+		if !strings.Contains(string(got), "Parser."+m+"(mut self, t: &str into self): &str from t {") {
 			t.Errorf("%s has no clause:\n%s", m, got)
 		}
 	}
-	if !strings.Contains(string(got), "Run(p: mut Parser, src: &str into p) {") {
+	if !strings.Contains(string(got), "Run(p: mut Parser, src: &str into p): &str from src {") {
 		t.Errorf("Run has no clause:\n%s", got)
 	}
 	// Exported: compiles, offered and not applied.
@@ -606,7 +608,7 @@ func TestMembersProvidedFormat(t *testing.T) {
 // one's fix stays compiles).
 func TestClauseMovesUp(t *testing.T) {
 	t.Parallel()
-	r, _ := verifiedCheck(t, "struct Deep {\n    a: &i32\n    b: mut &i32\n}\n\nDeep.Mix(mut self) {\n    *self.b = self.a\n}\n\nDeep.Run(mut self) {\n    self.Mix()\n}\n")
+	r, _ := verifiedCheck(t, "struct Deep {\n    a: &i32\n    b: mut &i32\n}\n\nDeep.Mix(mut self): &Deep from self {\n    *self.b = self.a\n    return self\n}\n\nDeep.Run(mut self): &Deep from self {\n    return self.Mix()\n}\n")
 	if len(r.Report.Diags) != 1 || len(r.Report.Diags[0].Diag.Fixes) != 1 || r.Report.Diags[0].Diag.Fixes[0].Class != diag.Proven {
 		t.Errorf("want E0604 with its proven fix:\n%s", diagLines(r))
 	}

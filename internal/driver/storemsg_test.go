@@ -26,9 +26,9 @@ import (
 // prog` is rejected with E0507.
 func TestE0604NamesHolder(t *testing.T) {
 	t.Parallel()
-	const decls = "struct Fun {\n    name: str\n}\n\nstruct Program {\n    funs: List[Fun]\n}\n\n"
+	const decls = "export plain view struct Fun {\n    name: str\n}\n\nexport view struct Program {\n    funs: List[Fun]\n}\n\n"
 	body := "    var rows := List[str].New(a)\n    for f in prog.funs {\n        try rows.Push(f.name)\n    }\n    return rows.Len()\n}\n"
-	r := checkText(t, decls+"Names(a: &Arena, prog: &Program): OutOfMemory!int {\n"+body)
+	r := checkText(t, decls+"export Names(a: &Arena, prog: &Program): OutOfMemory!int {\n"+body)
 	if len(r.Report.Diags) != 1 {
 		t.Fatalf("want one E0604:\n%s", diagLines(r))
 	}
@@ -39,10 +39,10 @@ func TestE0604NamesHolder(t *testing.T) {
 	if len(d.Fixes) != 1 || len(d.Fixes[0].Edits) != 1 {
 		t.Errorf("want one fix with one edit, got %+v", d.Fixes)
 	}
-	if one := checkText(t, decls+"Names(a: &Arena, prog: &Program): OutOfMemory!int *prog into a {\n"+body); len(one.Report.Diags) != 0 {
+	if one := checkText(t, decls+"export Names(a: &Arena, prog: &Program): OutOfMemory!int *prog into a {\n"+body); len(one.Report.Diags) != 0 {
 		t.Errorf("`*prog into a` alone, the clause E0604 names, does not clear it:\n%s", diagLines(one))
 	}
-	if ro := checkText(t, decls+"Names(a: &Arena, prog: &Program): OutOfMemory!int *prog into prog {\n"+body); !slices.Contains(codes(ro), "E0507") {
+	if ro := checkText(t, decls+"export Names(a: &Arena, prog: &Program): OutOfMemory!int *prog into prog {\n"+body); !slices.Contains(codes(ro), "E0507") {
 		t.Errorf("with `*prog into prog` on read-only `&Program`, want E0507:\n%s", diagLines(ro))
 	}
 	loan := ""
@@ -54,7 +54,7 @@ func TestE0604NamesHolder(t *testing.T) {
 	if loan != "*prog" {
 		t.Errorf("loan fact names %q, want `*prog`", loan)
 	}
-	if both := checkText(t, decls+"Names(a: &Arena, prog: &Program): OutOfMemory!int *prog into a, *prog into prog {\n"+body); !slices.Equal(codes(both), []string{"E0507"}) {
+	if both := checkText(t, decls+"export Names(a: &Arena, prog: &Program): OutOfMemory!int *prog into a, *prog into prog {\n"+body); !slices.Equal(codes(both), []string{"E0507"}) {
 		t.Errorf("`*prog into prog` on read-only `&Program` should be E0507 alone:\n%s", diagLines(both))
 	}
 }

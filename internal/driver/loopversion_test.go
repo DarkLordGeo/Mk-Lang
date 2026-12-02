@@ -122,10 +122,11 @@ func lvCompareOn(t *testing.T, sw *bool, target types.Target, src string, argset
 		exe    string
 		bodies map[string]string
 	}
+	seed := stdSeedBuild(t, Config{Target: target, Profile: types.Release, Tools: tools})
 	build := func(off bool) built {
 		*sw = off
 		defer func() { *sw = false }()
-		s, err := NewSession(Config{Root: file, Target: target, Profile: types.Release, Tools: tools})
+		s, err := NewSession(Config{Root: file, Target: target, Profile: types.Release, Tools: tools, CacheDir: seededCache(t, seed)})
 		if err != nil {
 			t.Fatal(err)
 		}

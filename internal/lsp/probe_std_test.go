@@ -67,11 +67,11 @@ func TestLSPStdProbes(t *testing.T) {
 	deflate, deflateText := read("compress/deflate.mk")
 	start := time.Now()
 	c.open(deflate, deflateText)
-	line, col := lineOf(t, deflateText, "raw.Ctz64")
+	line, col := lineOf(t, deflateText, "hash.Crc32")
 	first := hoverAt(deflate, line, col+5)
 	t.Logf("compress/deflate.mk (%d lines): open to the first hover %v (this test's run)", strings.Count(deflateText, "\n"), time.Since(start))
-	if !strings.Contains(first, "Ctz64") {
-		t.Errorf("first hover on raw.Ctz64: %q", first)
+	if !strings.Contains(first, "Crc32") {
+		t.Errorf("first hover on hash.Crc32: %q", first)
 	}
 	cm, cmText := open("compress/compress.mk")
 	line, col = lineOf(t, cmText, "Run(d, data, out)")
@@ -114,11 +114,12 @@ func TestLSPStdProbes(t *testing.T) {
 		}
 	}
 	// An import binding: hover names the module, definition opens it.
-	line, col = lineOf(t, deflateText, "raw.Ctz64")
-	if h := hoverAt(deflate, line, col); !strings.Contains(h, "import std.raw") {
+	zxx, zxxText := open("compress/zstdxx.mk")
+	line, col = lineOf(t, zxxText, "raw.RotL64")
+	if h := hoverAt(zxx, line, col); !strings.Contains(h, "import std.raw") {
 		t.Errorf("hover on the binding raw:\n%s", h)
 	}
-	if got := locs("textDocument/definition", deflate, line, col); !endsWith(got, "std/raw/raw.mk", 0) {
+	if got := locs("textDocument/definition", zxx, line, col); !endsWith(got, "std/raw/raw.mk", 0) {
 		t.Errorf("definition of the binding raw: %+v", got)
 	}
 

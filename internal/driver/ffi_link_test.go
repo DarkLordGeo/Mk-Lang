@@ -372,15 +372,25 @@ func helloRoot(t *testing.T) string {
 // linked.
 func TestFFIM_NoLink(t *testing.T) {
 	t.Parallel()
+	tools := needTools(t)
+	root := helloRoot(t)
 	for _, tg := range []types.Target{types.X86_64Windows, types.X86_64Linux} {
 		for _, prof := range []types.Profile{types.Dev, types.Release} {
 			key := tg.Name + " " + prof.String()
 			t.Run(key, func(t *testing.T) {
 				var job toolchain.LinkJob
 				var lls []string
-				r, exe := ffiBuild(t, helloRoot(t), tg, prof, TestHooks{OnLink: func(j toolchain.LinkJob) { job = j },
-					OnLL: func(_, ll string) { lls = append(lls, ll) }})
-				if exe == "" {
+				s, err := NewSession(Config{Root: root, StdDir: ffiStd(), Target: tg, Profile: prof, Tools: tools, CacheDir: t.TempDir(), Jobs: 4,
+					TestHooks: TestHooks{OnLink: func(j toolchain.LinkJob) { job = j },
+						OnLL: func(_, ll string) { lls = append(lls, ll) }}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				r, paths, err := s.Build(filepath.Join(t.TempDir(), "ffi"+exeSuffix(tg)))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(r.Report.Diags) > 0 || len(paths) != 1 {
 					t.Fatalf("build:\n%s", r.Report.Text(r.Sources))
 				}
 				args, err := toolchain.LinkArgs(job)

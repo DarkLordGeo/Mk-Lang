@@ -273,14 +273,19 @@ export IndexByteIn(b: []u8, c: u8, from: int): ?int {
     var i := from
     if Target.os != Os.Freestanding {
         rem := n -% i
-        if rem >= 64 {
-            if k := simd.IndexByte(b[i..], c) {
-                return some(i +% k)
-            }
-            return none
-        }
         if rem >= 16 {
             vc := simd.Vec[u8, 16].Splat(c)
+            m0 := (simd.Vec[u8, 16].FromSlice(b, i) == vc).Bits()
+            if m0 != 0 {
+                return some(i +% raw.Ctz64(m0))
+            }
+            i += 16
+            if n -% i >= 64 {
+                if k := simd.IndexByte(b[i..], c) {
+                    return some(i +% k)
+                }
+                return none
+            }
             for i + 16 <= n {
                 m := (simd.Vec[u8, 16].FromSlice(b, i) == vc).Bits()
                 if m != 0 {

@@ -30,15 +30,14 @@ import (
 func TestFFIM_HelloSize(t *testing.T) {
 	t.Parallel()
 	tools := needTools(t)
-	with := ffiStd()
-	without := ffiStdCopy(t)
+	with, without := ffiStdCopy(t), ffiStdCopy(t)
 	// Keep the Linux resolver in both trees for the system-libc pthread code.
 	for _, p := range []string{"dl", "sys/windows/dl.mk", "sys/nutshell/dl.mk"} {
 		if err := os.RemoveAll(filepath.Join(without, filepath.FromSlash(p))); err != nil {
 			t.Fatal(err)
 		}
 	}
-	withoutCache := t.TempDir()
+	withCache, withoutCache := t.TempDir(), t.TempDir()
 	build := func(t *testing.T, std, cache string, tg types.Target, prof types.Profile) []byte {
 		t.Helper()
 		s, err := NewSession(Config{Root: helloRoot(t), StdDir: std, Target: tg, Profile: prof, Tools: tools, CacheDir: cache, Jobs: 4})
@@ -59,7 +58,7 @@ func TestFFIM_HelloSize(t *testing.T) {
 		for _, prof := range []types.Profile{types.Dev, types.Release} {
 			t.Run(tg.Name+"/"+prof.String(), func(t *testing.T) {
 				t.Parallel()
-				a, b := build(t, with, "", tg, prof), build(t, without, withoutCache, tg, prof)
+				a, b := build(t, with, withCache, tg, prof), build(t, without, withoutCache, tg, prof)
 				if len(a) != len(b) {
 					t.Errorf("%s %v: hello is %d bytes with std.dl in std, %d without", tg.Name, prof, len(a), len(b))
 				}
