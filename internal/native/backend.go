@@ -259,6 +259,11 @@ func (pe *packEmit) canEmitBody(b *mir.Body, tails map[types.ItemID]bool) string
 				default:
 					return "unsupported rvalue"
 				}
+				if rv.Kind == mir.RvFnRef {
+					if reason := pe.fnRefReason(b, rv); reason != "" {
+						return reason
+					}
+				}
 				if rv.Kind == mir.RvCast && rv.Cast != mir.CastLossless && rv.Cast != mir.CastTrunc &&
 					rv.Cast != mir.CastChecked && rv.Cast != mir.CastWidenErrors && rv.Cast != mir.CastNarrow {
 					return "unsupported cast"

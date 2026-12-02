@@ -262,21 +262,22 @@ func TestNativeDeadIoEntryObject(t *testing.T) {
 	}
 }
 
-// TestNativeDeadIoEntryFallback: a function value with no instance that is
-// not a dead IoTable entry (an inline intrinsic entry, which LLVM wraps,
-// or an entry of a table of another type) cannot be emitted, so the pack
-// falls back to LLVM instead of raising an internal error.
+// TestNativeDeadIoEntryFallback: an IoTable entry naming an inline
+// intrinsic (LLVM wraps it), or a function value with no instance in a
+// table of another type, cannot be emitted, so the pack falls back to LLVM
+// instead of raising an internal error.
 func TestNativeDeadIoEntryFallback(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		key  types.Key
 		fc   func(e *testEnv) types.ItemID
+		want string
 	}{
 		{"intrinsic-entry", keyIoTableTest, func(e *testEnv) types.ItemID {
 			return e.fnIn("std.raw", "", "Clz64", []types.TypeID{types.U64}, types.U64, true)
-		}},
-		{"other-table-type", types.ItemKey("main", "IoTable"), nil},
+		}, "inline intrinsic function value"},
+		{"other-table-type", types.ItemKey("main", "IoTable"), nil, "without an instance"},
 	} {
 		for _, target := range []types.Target{types.X86_64Windows, types.X86_64Linux} {
 			t.Run(tc.name+"/"+target.Name, func(t *testing.T) {
@@ -286,8 +287,8 @@ func TestNativeDeadIoEntryFallback(t *testing.T) {
 				if err != nil {
 					t.Fatalf("EmitPack: %v", err)
 				}
-				if !strings.Contains(res.FallbackReason, "without an instance") {
-					t.Fatalf("FallbackReason %q (object of %d bytes), want a function value without an instance", res.FallbackReason, len(res.Object))
+				if !strings.Contains(res.FallbackReason, tc.want) {
+					t.Fatalf("FallbackReason %q (object of %d bytes), want %q", res.FallbackReason, len(res.Object), tc.want)
 				}
 			})
 		}
@@ -333,8 +334,8 @@ func TestNativeFnConstWithoutInstanceFallback(t *testing.T) {
 				if err != nil {
 					t.Fatalf("EmitPack: %v", err)
 				}
-				if !strings.Contains(res.FallbackReason, "without an instance") {
-					t.Fatalf("FallbackReason %q (object of %d bytes), want a function value without an instance", res.FallbackReason, len(res.Object))
+				if !strings.Contains(res.FallbackReason, "inline intrinsic function value") {
+					t.Fatalf("FallbackReason %q (object of %d bytes), want an inline intrinsic function value", res.FallbackReason, len(res.Object))
 				}
 			})
 		}
