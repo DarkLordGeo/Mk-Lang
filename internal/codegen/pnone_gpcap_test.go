@@ -38,8 +38,7 @@ type pnoneShape struct {
 	name   string
 	params []types.TypeID // params[0] is the int counter
 	ret    types.TypeID   // types.Int or a 3-int struct (sret)
-	slots  int            // System V x86_64 GP argument slots, sret pointer included
-	sysv   bool           // checked on System V only: Win64 lowers views and sret by its own rules
+	slots  int            // x86_64 GP argument slots under abi.LowerTail, sret pointer included
 }
 
 // pnoneShapeOpts adds a non-tail call of helper or a frame local of
@@ -152,9 +151,11 @@ func ints(n int, also ...types.TypeID) []types.TypeID {
 	return append(out, also...)
 }
 
-// pnoneShapes are argument shapes at and over the 10-slot System V cap.
+// pnoneShapes are argument shapes at and over the 10-slot System V cap and
+// the 11-slot Win64 cap.
 func pnoneShapes(e *testEnv) []pnoneShape {
 	sl := e.tt.Slice(types.U8)
+	opt := e.tt.Optional(types.Int)
 	big := e.structT("Big", types.Int, types.Int, types.Int)
 	rep := func(t types.TypeID, n int) []types.TypeID {
 		out := make([]types.TypeID, n)
@@ -167,14 +168,20 @@ func pnoneShapes(e *testEnv) []pnoneShape {
 		{name: "int10", params: ints(10), ret: types.Int, slots: 10},
 		{name: "int11", params: ints(11), ret: types.Int, slots: 11},
 		{name: "int12", params: ints(12), ret: types.Int, slots: 12},
-		{name: "slice2-int6", params: append([]types.TypeID{types.Int, sl, sl}, ints(5)...), ret: types.Int, slots: 10, sysv: true},
-		{name: "slice2-int7", params: append([]types.TypeID{types.Int, sl, sl}, ints(6)...), ret: types.Int, slots: 11, sysv: true},
-		{name: "str2-int6", params: append([]types.TypeID{types.Int, types.Str, types.Str}, ints(5)...), ret: types.Int, slots: 10, sysv: true},
-		{name: "str2-int7", params: append([]types.TypeID{types.Int, types.Str, types.Str}, ints(6)...), ret: types.Int, slots: 11, sysv: true},
+		{name: "slice2-int6", params: append([]types.TypeID{types.Int, sl, sl}, ints(5)...), ret: types.Int, slots: 10},
+		{name: "slice2-int7", params: append([]types.TypeID{types.Int, sl, sl}, ints(6)...), ret: types.Int, slots: 11},
+		{name: "slice2-int8", params: append([]types.TypeID{types.Int, sl, sl}, ints(7)...), ret: types.Int, slots: 12},
+		{name: "str2-int6", params: append([]types.TypeID{types.Int, types.Str, types.Str}, ints(5)...), ret: types.Int, slots: 10},
+		{name: "str2-int7", params: append([]types.TypeID{types.Int, types.Str, types.Str}, ints(6)...), ret: types.Int, slots: 11},
+		{name: "str2-int8", params: append([]types.TypeID{types.Int, types.Str, types.Str}, ints(7)...), ret: types.Int, slots: 12},
+		{name: "opt2-int6", params: append([]types.TypeID{types.Int, opt, opt}, ints(5)...), ret: types.Int, slots: 10},
+		{name: "opt2-int7", params: append([]types.TypeID{types.Int, opt, opt}, ints(6)...), ret: types.Int, slots: 11},
+		{name: "opt2-int8", params: append([]types.TypeID{types.Int, opt, opt}, ints(7)...), ret: types.Int, slots: 12},
 		{name: "int10-f64x4", params: ints(10, rep(types.F64, 4)...), ret: types.Int, slots: 10},
 		{name: "int11-f64x2", params: ints(11, rep(types.F64, 2)...), ret: types.Int, slots: 11},
-		{name: "sret-int9", params: ints(9), ret: big, slots: 10, sysv: true},
-		{name: "sret-int10", params: ints(10), ret: big, slots: 11, sysv: true},
+		{name: "sret-int9", params: ints(9), ret: big, slots: 10},
+		{name: "sret-int10", params: ints(10), ret: big, slots: 11},
+		{name: "sret-int11", params: ints(11), ret: big, slots: 12},
 	}
 }
 
@@ -210,13 +217,14 @@ func TestPnoneX64GPSlotCap(t *testing.T) {
 					if target.Arch == types.ArchX64 {
 						want = s.slots <= x64Cap(target)
 					}
-					if s.sysv && target.OS == types.OSWindows {
-						t.Skip("Win64 lowers 16-byte views and sret by its own rules")
-					}
 					if got := strings.Contains(ll, "@mk.main.Op0$pnone("); got != want {
 						t.Errorf("%d GP slots: $pnone body %t, want %t", s.slots, got, want)
 					}
 					if g := newPackGen(u, 0, e, &Config{Target: target, Profile: types.Release}, nil); target.Arch == types.ArchX64 {
+						params, result := g.fnSignatureTypes(&u.Funcs[0])
+						if n := pnoneX64SysVGPRegs(abi.LowerTail(g.tt, g.env.Layout, g.cfg.Target, params, result)); n != s.slots {
+							t.Errorf("shape %s counts %d GP slots, want %d", s.name, n, s.slots)
+						}
 						for fi := range u.Funcs {
 							if g.pnoneBody(fi) {
 								params, result := g.fnSignatureTypes(&u.Funcs[fi])
