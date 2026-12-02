@@ -704,7 +704,7 @@ func TestStdTls_ResumeGoServerRetryHash(t *testing.T) {
 	dir := t.TempDir()
 	_, _, root := tlsLeafFiles(t, dir, pki, "p256")
 	for _, mode := range tlsModes {
-		exe := tlsResumeExe(t, "goserver", mode, tlsResumeClientDriver)
+		exe := tlsResumeExe(t, "goserver-retry", mode, tlsResumeClientDriver)
 		t.Run(mode, func(t *testing.T) {
 			inner, err := net.Listen("tcp", "127.0.0.1:0")
 			if err != nil {
