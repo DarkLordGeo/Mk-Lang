@@ -4,7 +4,8 @@
 // What: Flags, ParseFlags, Error types, Span, NamedSpan, Match, and DefaultStepBudget.
 //
 // How: bitflags parsed into a Flags struct with ECMA-262 duplicate/conflict checks,
-// and Match helpers mapping UTF-16 spans onto slices and WTF-8 byte offsets.
+// and Match helpers mapping UTF-16 spans onto slices and WTF-8 text: a view of the
+// input when the span is scalar-aligned in WTF-8, built in an arena when it splits a pair.
 
 import std.text.wtf8
 
@@ -122,8 +123,12 @@ export struct NamedSpan {
     export span: Span
 }
 
-/// Match holds the full match span, numbered capture groups, named captures,
-/// and next_index (following ECMA-262 AdvanceStringIndex for g/y loops).
+/// Match holds the full match span [start, end) in UTF-16 units, numbered capture
+/// groups, named captures, and next_index (following ECMA-262 AdvanceStringIndex for
+/// g/y loops). The UTF-16 span is authoritative. The Wtf8 entry points set byte_start
+/// and byte_end to the WTF-8 byte offsets of start and end; a start or end between the
+/// two surrogates of a 4-byte scalar has no byte offset and gets the offset after that
+/// scalar. ExecUtf16 sets them to start and end. SliceWtf8 reads the span, not them.
 export plain view struct Match {
     export start: int
     export end: int
@@ -188,11 +193,67 @@ export Match.NamedWtf8(&self, a: &Arena, units: []u16, name: str): OutOfMemory!?
     return none
 }
 
-/// SliceWtf8 returns the full matched substring as WTF-8 from input.
-export Match.SliceWtf8(&self, input: wtf8.Wtf8): wtf8.Wtf8 from input {
+/// SliceWtf8 returns the WTF-8 encoding of the UTF-16 units [start, end) of input,
+/// the full match. When both ends fall on scalar boundaries of input it is a view
+/// of input's bytes; when an end falls between the two surrogates of a 4-byte
+/// scalar (a non-unicode match of one half of a pair) it is built in a, with that
+/// half as a lone surrogate. The span decides, not byte_start and byte_end, so a
+/// match from ExecUtf16 over input's units slices correctly too. A span outside
+/// input gives the empty string. O(end) to locate the span, plus O(end - start)
+/// when it is built in a.
+export Match.SliceWtf8(&self, a: &Arena, input: wtf8.Wtf8): OutOfMemory!wtf8.Wtf8 from a, input {
     raw_bytes := input.AsBytes()
-    if self.byte_start < 0 || self.byte_end > raw_bytes.Len() || self.byte_start > self.byte_end {
+    if self.start < 0 || self.start >= self.end {
         return wtf8.Wtf8.FromStr("")
     }
-    return wtf8.Wtf8.From(raw_bytes[self.byte_start..self.byte_end]).Must()
+    lo := Wtf8UnitBoundary(raw_bytes, self.start)
+    hi := Wtf8UnitBoundary(raw_bytes, self.end)
+    if lo.at < 0 || hi.at < 0 {
+        return wtf8.Wtf8.FromStr("")
+    }
+    if !lo.split && !hi.split {
+        return wtf8.Wtf8.From(raw_bytes[lo.at..hi.at]).Must()
+    }
+    // The covering bytes start at a scalar boundary and end at one, so they are
+    // well-formed WTF-8; their units hold the span at offset 1 when start splits.
+    cover_end := if hi.split { hi.at + 4 } else { hi.at }
+    units := try wtf8.ToUtf16(a, wtf8.Wtf8.From(raw_bytes[lo.at..cover_end]).Must())
+    skip := if lo.split { 1 } else { 0 }
+    return try wtf8.FromUtf16(a, units[skip..skip + (self.end - self.start)])
+}
+
+// Wtf8UnitBoundary locates UTF-16 unit index idx in the WTF-8 bytes: at is the
+// byte offset of the scalar that starts at idx, or, with split set, of the
+// 4-byte scalar whose two surrogates idx falls between. at is -1 when idx is
+// outside 0..the units' length.
+Wtf8UnitBoundary(bytes: []u8, idx: int): (at: int, split: bool) {
+    if idx < 0 {
+        return (at: -1, split: false)
+    }
+    var u := 0
+    var b := 0
+    n := bytes.Len()
+    for b < n && u < idx {
+        x := bytes[b]
+        if x >= 0xF0 {
+            if u + 1 == idx {
+                return (at: b, split: true)
+            }
+            b += 4
+            u += 2
+        } else if x >= 0xE0 {
+            b += 3
+            u += 1
+        } else if x >= 0x80 {
+            b += 2
+            u += 1
+        } else {
+            b += 1
+            u += 1
+        }
+    }
+    if u < idx {
+        return (at: -1, split: false)
+    }
+    return (at: b, split: false)
 }
