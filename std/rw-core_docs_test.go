@@ -102,9 +102,10 @@ func TestRwCore_SectionEighteenDocsGiveCost(t *testing.T) {
 	}
 }
 
-// TestRwCore_MapIterDocsGiveSparseCost (RWCORE-4): a table never shrinks
-// (TableErase only rewrites control bytes), so one Next on a map that
-// removals left sparse reads up to capacity / 8 groups. The step's /// block
+// TestRwCore_MapIterDocsGiveSparseCost (RWCORE-4): removal only marks slots
+// (TableErase rewrites control bytes) and only ShrinkToFit makes a table
+// smaller, so one Next on a map that removals left sparse reads up to
+// capacity / 8 groups. The step's /// block
 // says so and does not promise O(1) per entry.
 func TestRwCore_MapIterDocsGiveSparseCost(t *testing.T) {
 	t.Parallel()

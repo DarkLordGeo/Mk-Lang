@@ -2,9 +2,10 @@
 // right, and wiping what it derives, is the core of the protocol's
 // security.
 //
-// What: Extract, ExpandLabel, DeriveSecret, the traffic keys and IVs, the
-// Finished value, the KeyUpdate secret, and the transcript hash with
-// HelloRetryRequest's synthetic message_hash.
+// What: Extract, ExpandLabel, DeriveSecret, the early secret without and
+// with a PSK, the resumption PSK and the PSK binder, the traffic keys and
+// IVs, the Finished value, the KeyUpdate secret, and the transcript hash
+// with HelloRetryRequest's synthetic message_hash.
 //
 // How: RFC 8446 section 7 over std.crypto's HKDF (RFC 5869). HKDF-Extract
 // is the HMAC it is defined as, so every secret is held as bytes;
@@ -148,8 +149,8 @@ EmptyHash(h: crypto.HashKind, out: mut []u8) {
 }
 
 // Schedule is the secrets RFC 8446 7.1 derives in order: the early
-// secret (no PSK: HKDF-Extract(0, 0)), the handshake secret over the
-// (EC)DHE shared secret, and the master secret.
+// secret (HKDF-Extract(0, PSK), the PSK all zeros without one), the
+// handshake secret over the (EC)DHE shared secret, and the master secret.
 struct Schedule {
     kind: crypto.HashKind
     early: Secret
@@ -163,6 +164,34 @@ Schedule.New(h: crypto.HashKind): Schedule {
     zero: [48]u8 = [0; 48]
     early := Extract(h, b"", zero[0..HashLen(h)])
     return Schedule(kind: h, early: early, handshake: Secret(kind: h, b: [0; 48]), master: Secret(kind: h, b: [0; 48]))
+}
+
+// Schedule.WithPsk is the early secret under h of a handshake resuming
+// psk (HashLen(h) bytes, RFC 8446 7.1): HKDF-Extract with a zero salt over
+// the PSK.
+Schedule.WithPsk(h: crypto.HashKind, psk: []u8): Schedule {
+    early := Extract(h, b"", psk)
+    return Schedule(kind: h, early: early, handshake: Secret(kind: h, b: [0; 48]), master: Secret(kind: h, b: [0; 48]))
+}
+
+// ResumptionPsk is the PSK a ticket stands for (RFC 8446 4.6.1):
+// HKDF-Expand-Label(resumption_master_secret, "resumption", ticket_nonce,
+// Hash.length). The nonce is at most 255 bytes, which ExpandLabel takes.
+ResumptionPsk(res: &Secret, nonce: []u8): Secret {
+    var s := Secret(kind: res.kind, b: [0; 48])
+    ExpandLabel(res, "resumption", nonce, mut s.b[0..HashLen(res.kind)])
+    return s
+}
+
+// BinderValue writes a PSK binder (RFC 8446 4.2.11.2) to out: the
+// Finished value of binder_key = Derive-Secret(early, "res binder", "")
+// over the hash of the truncated ClientHello. out is HashLen bytes.
+BinderValue(early: &Secret, hash: []u8, out: mut []u8) {
+    var empty: [48]u8 = [0; 48]
+    EmptyHash(early.kind, mut empty[..])
+    var key := DeriveSecret(early, "res binder", empty[0..HashLen(early.kind)])
+    FinishedValue(&key, hash, out)
+    key.Wipe()
 }
 
 // Schedule.DeriveHandshake derives the handshake secret from the shared

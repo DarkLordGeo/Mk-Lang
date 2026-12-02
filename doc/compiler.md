@@ -29,7 +29,7 @@ Modules are compiled in import order. Modules whose imports are all done run in 
 | 6 | Bodies | `check`, then `lower` | Typed bodies, then MIR per function, test and const initializer | E03xx, E07xx to E11xx |
 | 7 | Ownership | `borrow` | Accept, or diagnostics on moves, linear values and loans | E04xx to E06xx |
 | 7b | Interface | `iface` | The module's interface and every item's read set, written to the cache | |
-| 8 | Instances | `mono` | Monomorphic MIR from the roots (`Main`, exports, tests), deduplicated by content | E0708 |
+| 8 | Instances | `mono` | Monomorphic MIR from the roots (`Main`, exports, tests, and the functions named by section consts and vars), deduplicated by content | E0708 |
 | 9 | Code generation | `codegen` | LLVM IR text per object pack | |
 | 10 | Native | `toolchain` | Objects from `clang`, then the executable from `lld` | |
 
