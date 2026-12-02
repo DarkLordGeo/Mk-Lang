@@ -21,7 +21,7 @@ EmitImeBytes(r: *WindowRec, at_nanos: i64, tag: u8, utf8: []u8, cstart: int, cen
         if n > 0 {
             buf := h.Alloc().Bytes(n, 1)
             if raw.IsNull(buf) {
-                (*r).acc.dropped += 1
+                (*r).acc.Drop(&(*r).ring, at_nanos)
                 _ = (*r).acc.Flush(&(*r).ring)
                 (*r).event_waker.Wake()
                 return
