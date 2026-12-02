@@ -104,7 +104,8 @@ func (g *packGen) cpuCache() llvm.Value {
 }
 
 // cpuDetect reads the features in the current block: cpuid leaf 1 (ECX,
-// EDX), leaf 7 subleaf 0 (EBX, ECX) and leaf 0x80000001 (ECX), and
+// EDX), leaf 7 subleaf 0 (EBX, ECX) and leaf 0x80000001 (ECX), each of the
+// last two only up to the maximum leaf 0 or 0x80000000 reports, and
 // xgetbv(0) for the state the OS saves, mapped to the bits of
 // types.CPUFeatures' x86_64 rows.
 func (s *simdCall) cpuDetect() [2]llvm.Value {
@@ -121,10 +122,26 @@ func (s *simdCall) cpuDetect() [2]llvm.Value {
 		}
 		return out
 	}
+	// A leaf above the maximum answers with another leaf's data (Intel's
+	// give the highest basic leaf's), so leaf 7 counts only when
+	// cpuid(0).EAX >= 7 and 0x80000001 only when cpuid(0x80000000).EAX >=
+	// 0x80000001; cpuid itself never faults, so the reads stay unconditional
+	// and a select zeroes an unsupported leaf's words.
+	upTo := func(top llvm.Value, leaf uint64, regs ...llvm.Value) []llvm.Value {
+		b := s.fg.cur
+		ok := b.ICmp(llvm.IUGE, top, s.m.ConstInt(i32, leaf))
+		out := make([]llvm.Value, len(regs))
+		for k, r := range regs {
+			out[k] = b.Select(ok, r, s.m.ConstInt(i32, 0))
+		}
+		return out
+	}
+	maxBasic, maxExt := cpuid(0, 0)[0], cpuid(0x80000000, 0)[0]
 	l1 := cpuid(1, 0)
-	l7 := cpuid(7, 0)
-	lx := cpuid(0x80000001, 0)
-	ecx1, edx1, ebx7, ecx7, ecxX := l1[2], l1[3], l7[1], l7[2], lx[2]
+	r7, rx := cpuid(7, 0), cpuid(0x80000001, 0)
+	l7 := upTo(maxBasic, 7, r7[1], r7[2])
+	lx := upTo(maxExt, 0x80000001, rx[2])
+	ecx1, edx1, ebx7, ecx7, ecxX := l1[2], l1[3], l7[0], l7[1], lx[0]
 	b = s.fg.cur
 	osx := b.ICmp(llvm.INE, b.Bin(llvm.And, ecx1, s.m.ConstInt(i32, 1<<27), 0), s.m.ConstInt(i32, 0))
 	// xgetbv(0) only when OSXSAVE is set (it faults otherwise): XCR0 is

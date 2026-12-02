@@ -3,7 +3,7 @@
 // LLVM's constraint strings and template syntax differ from Mk's.
 //
 // What: asmStmt (one call of an inline-asm value per StAsm), asmTemplate,
-// the register class and modifier tables, clobberABI, emitNaked and
+// the register class and modifier tables, clobberABI and xmmHigh, emitNaked and
 // nakedAttrs, and sectionOf.
 //
 // How: constraints go in the order outputs, inputs, clobbers, with an
@@ -15,6 +15,7 @@
 package codegen
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 
@@ -39,20 +40,19 @@ var asmModifiers = map[string]string{"r": "q", "e": "k", "x": "w", "l": "b", "y"
 // vector register's 8- to 128-bit scalar names.
 var asmModifiersArm64 = map[string]string{"w": "w", "x": "x", "b": "b", "h": "h", "s": "s", "d": "d", "q": "q"}
 
-// clobberABI is the caller-saved set of clobber_abi("C") per C ABI:
-// sysv64 on Linux and freestanding (k0 to k7 included: a C callee may
-// change an AVX-512 mask register), win64 on Windows.
+// clobberABI is the set of clobber_abi("C") per C ABI, every register a C
+// callee may change: sysv64 on Linux and freestanding, win64 on Windows.
+// Both hold xmm0 to xmm15 whole (win64 keeps only the low halves of xmm6
+// to xmm15, so the upper halves of ymm6 to ymm15 die, and LLVM tracks an
+// xmm register and its ymm and zmm as one), xmm16 to xmm31 (zmm16 to
+// zmm31, caller-saved in both), the x87 stack, MMX and the mask registers
+// k0 to k7. asmStmt drops what the function cannot allocate.
 func clobberABI(win bool) []string {
-	var out []string
+	out := []string{"rax", "rcx", "rdx", "rsi", "rdi", "r8", "r9", "r10", "r11"}
 	if win {
-		out = append(out, "rax", "rcx", "rdx", "r8", "r9", "r10", "r11")
-		for i := 0; i <= 5; i++ {
-			out = append(out, "xmm"+strconv.Itoa(i))
-		}
-		return out
+		out = []string{"rax", "rcx", "rdx", "r8", "r9", "r10", "r11"} // rsi and rdi are callee-saved
 	}
-	out = append(out, "rax", "rcx", "rdx", "rsi", "rdi", "r8", "r9", "r10", "r11")
-	for i := 0; i <= 15; i++ {
+	for i := 0; i <= 31; i++ {
 		out = append(out, "xmm"+strconv.Itoa(i))
 	}
 	out = append(out, "st")
@@ -66,6 +66,13 @@ func clobberABI(win bool) []string {
 		out = append(out, "k"+strconv.Itoa(i)) // the AVX-512 masks
 	}
 	return out
+}
+
+// xmmHigh reports whether r is one of xmm16 to xmm31, which only AVX-512
+// has.
+func xmmHigh(r string) bool {
+	n, err := strconv.Atoi(strings.TrimPrefix(r, "xmm"))
+	return strings.HasPrefix(r, "xmm") && err == nil && n >= 16
 }
 
 // clobberABIArm64 is AAPCS64's caller-saved set: x0 to x17 and x30 (the
@@ -308,10 +315,16 @@ func (fg *fnGen) asmStmt(a *mir.Asm) {
 		// register, and on sysv64 every xmm register is caller-saved, so an
 		// xmm_reg input next to clobber_abi("C") would find none (Rust's
 		// asm! lowers clobber_abi the same way). x87 and MMX stay clobbers,
-		// and so do the mask registers k0 to k7 where the function's set
-		// lacks avx512f: no kreg operand can be there (mono's E1104
-		// feature), and LLVM has no mask register type to give a lateout.
-		kOut := fg.fi >= 0 && g.hasFeature(fg.fi, "avx512f")
+		// and so do the mask registers k0 to k7 and xmm16 to xmm31 where the
+		// function's set lacks avx512f: no operand can be there (mono's
+		// E1104 feature), and LLVM has no register type to give a lateout.
+		// A general-regs-only function names only what it can allocate: no
+		// x87 or MMX register, xmm0 to xmm15 only when its set holds sse2,
+		// the rest only with avx512f; with no register of a kind, no value
+		// lives in one across the asm.
+		evex := fg.fi >= 0 && g.hasFeature(fg.fi, "avx512f")
+		gro := g.cfg.GeneralRegsOnly
+		sse := !gro || fg.fi >= 0 && slices.Contains(g.cpuOf(fg.fi), "sse2")
 		arm := g.cfg.Target.Arch == types.ArchArm64
 		set := clobberABI(g.cfg.Target.OS == types.OSWindows)
 		if arm {
@@ -330,12 +343,17 @@ func (fg *fnGen) asmStmt(a *mir.Asm) {
 				outs = append(outs, outSlot{})
 			case written[regFamily(r)]:
 			case strings.HasPrefix(r, "st") || strings.HasPrefix(r, "mm"):
-				clobbers = append(clobbers, "~{"+r+"}")
-			case r[0] == 'k' && !kOut:
-				clobbers = append(clobbers, "~{"+r+"}")
+				if !gro {
+					clobbers = append(clobbers, "~{"+r+"}")
+				}
+			case (r[0] == 'k' || xmmHigh(r)) && !evex:
+				if !gro {
+					clobbers = append(clobbers, "~{"+r+"}")
+				}
 			case r[0] == 'k':
 				outCons, outTys = append(outCons, "={"+r+"}"), append(outTys, m.I(16))
 				outs = append(outs, outSlot{})
+			case strings.HasPrefix(r, "xmm") && !sse && !xmmHigh(r):
 			case strings.HasPrefix(r, "xmm"):
 				outCons, outTys = append(outCons, "={"+r+"}"), append(outTys, m.Double())
 				outs = append(outs, outSlot{})
