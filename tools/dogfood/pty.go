@@ -183,9 +183,9 @@ func (h *harness) linuxTmpRoot() string {
 }
 
 // linuxTmp is one Linux run's scratch directory:
-// /tmp/mk-<run>/<dogfood>.<profile>.<case>[.<seed>].
+// /tmp/mk-<run>/<dogfood>.<mode>.<case>[.<seed>].
 func (h *harness) linuxTmp(d *Dogfood, rr *RunReport, c *Case, seed string) string {
-	n := d.Name + "." + rr.Profile + "." + c.Name
+	n := d.Name + "." + rr.mode().Name + "." + c.Name
 	if rr.profiles != "" {
 		n += ".pgo"
 	}

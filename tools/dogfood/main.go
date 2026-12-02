@@ -13,7 +13,8 @@
 // Dogfoods/README.md):
 //
 //	go run ./tools/dogfood list  [-dir D] [-only a,b]
-//	go run ./tools/dogfood run   [-only a,b] [-target t,...] [-profile dev,release] [-changed]
+//	go run ./tools/dogfood run   [-only a,b] [-target t,...] [-modes llvm-dev,native-dev,llvm-release]
+//	                             [-profile dev,release] [-changed] [-known list.txt]
 //	                             [-dir D] [-work W] [-mk path] [-json out.json]
 //	go run ./tools/dogfood cover [-only a,b] [-target t,...] [-dir D] [-work W] [-mk path]
 //	                             [-coverage out.md] [-exempt EXEMPT.md] [-json out.json]
@@ -21,15 +22,29 @@
 // list prints each dogfood with its line count and the library lines it
 // owns, and exits 1 when a README lists a line the library surface of
 // doc/reference.md does not have.
-// run builds each dogfood with mk for each target and profile and runs its
-// cases one at a time: Windows on the host, Linux through wsl.exe under
+// run builds each dogfood with mk for each target and mode and runs its
+// cases: Windows on the host, Linux through wsl.exe under
 // tools/wsl-lock.ps1 (the harness starts itself as exec-jobs there), a
 // freestanding dogfood in QEMU (or its ELF checked when QEMU is absent);
 // it writes <work>/dogfood-last.json and exits 1 unless every run passed
 // (a run passes when some case ran and none failed, within 30 s a case and
 // 3 min a suite) and every dogfood meets the minimum line count.
-// -changed runs only the dogfoods whose files, std modules or mk changed
-// since their last pass in a whole-folder run (<work>/dogfood-state/).
+// A mode is a backend and a profile: llvm-dev, native-dev (mk build
+// --backend=native, on the hosted targets only) and llvm-release, all three
+// by default; -profile dev,release is the spelling of the LLVM modes alone.
+// Each case's stdout, stderr and exit, with the paths written back as for
+// its expected files, are compared across the modes that read the same
+// case files, against the first of them; a mode that differs fails the
+// case there with a diff naming both modes and the line that would list
+// it, unless the known-mismatch list (-known;
+// tools/dogfood/crossmode-known.txt for the repository's Dogfoods) names
+// that difference exactly: what differed, both sides' exits and a digest of
+// the differing streams. A listed difference that no longer reproduces, or
+// reproduces otherwise, fails too, and so does an entry for two modes the
+// run ran the case in but never compared.
+// -changed runs only the dogfoods whose files, std modules, entries in the
+// known-mismatch list or mk changed since their last pass in a whole-folder
+// run (<work>/dogfood-state/).
 // Each run keeps its executables, case directories, profiles and job
 // files in a scratch directory of its own. cover builds with --release
 // --pgo-gen, runs the cases on Windows (and Linux with -target), merges
@@ -70,15 +85,23 @@ import (
 
 // harness is one run's settings and state.
 type harness struct {
-	root     string
-	dir      string // Dogfoods
-	work     string
-	mk       string
-	jsonOut  string
-	pwsh     string
-	targets  []string
-	profiles []string
-	only     []string
+	root    string
+	dir     string // Dogfoods
+	work    string
+	mk      string
+	jsonOut string
+	pwsh    string
+	targets []string
+	// modes are the modes runs are made in, in allModes' order (-modes,
+	// -profile); modesFor keeps those of one target, and modeNotes say
+	// which a target leaves out.
+	modes     []Mode
+	modeNotes []string
+	only      []string
+	// known is the known-mismatch list the cross-mode comparison
+	// tolerates (crossmode.go), read from knownPath.
+	known     *knownList
+	knownPath string
 	// partial names a run that does not stand for the whole folder (-only,
 	// or a cover that leaves out its default target): its report and coverage
 	// file go under <work>/dogfood/only, named by it.
@@ -166,7 +189,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 	fs.StringVar(&h.mk, "mk", "", "the mk executable (default: built from ./cmd/mk into <work>/dogfood)")
 	fs.StringVar(&h.jsonOut, "json", "", "report file (default <work>/dogfood-last.json, cover: <work>/dogfood-cover.json)")
 	target := fs.String("target", "", "comma-separated targets (run default: "+strings.Join(allTargets, ",")+"; cover default: "+strings.Join(coverTargets(), ",")+", without which it writes under <work>/dogfood/only; a function line must run on every hosted target given)")
-	profile := fs.String("profile", "dev,release", "comma-separated profiles (run only; cover builds release)")
+	modes := fs.String("modes", "", "comma-separated modes: llvm-dev, native-dev (mk build --backend=native, hosted targets only) and llvm-release (run only; default all three; cover builds llvm-release)")
+	profile := fs.String("profile", "", "comma-separated profiles, the LLVM modes' spelling: dev is -modes llvm-dev, release -modes llvm-release (run only)")
+	fs.StringVar(&h.knownPath, "known", "", "the known cross-mode mismatches (run only; default tools/dogfood/"+knownFile+" when -dir is the repository's Dogfoods, else none)")
 	changed := fs.Bool("changed", false, "run only the dogfoods changed since their last pass (run only)")
 	coverage := fs.String("coverage", "", "coverage file to write (cover only; default <dir>/COVERAGE.md)")
 	exempt := fs.String("exempt", "", "exemption file (cover only; default <dir>/EXEMPT.md)")
@@ -178,7 +203,13 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	h.only = splitList(*only)
-	if err := h.setup(cmd, *target, *profile); err != nil {
+	given := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { given[f.Name] = true })
+	var err error
+	if h.modes, err = parseModes(*modes, *profile, given["modes"], given["profile"]); err == nil {
+		err = h.setup(cmd, *target)
+	}
+	if err != nil {
 		fmt.Fprintf(stderr, "dogfood %s: %v\n", cmd, err)
 		return 2
 	}
@@ -192,6 +223,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return h.list(dogs)
 	case "run":
 		h.rep = h.newReport("run")
+		h.rep.Notes = append(h.rep.Notes, h.modeNotes...)
 		if *changed {
 			dogs = h.selectChanged(dogs)
 		}
@@ -219,7 +251,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 func usage(w io.Writer) {
 	fmt.Fprintln(w, "usage: go run ./tools/dogfood list|run|cover [flags]   (go run ./tools/dogfood <command> -h for the flags)")
 	fmt.Fprintln(w, "  list   each dogfood, its line count and the section 18 lines it owns")
-	fmt.Fprintln(w, "  run    build each dogfood, run its cases on each target and profile, write dogfood-last.json")
+	fmt.Fprintln(w, "  run    build each dogfood, run its cases on each target and mode, compare the modes, write dogfood-last.json")
 	fmt.Fprintln(w, "  cover  run the cases of --pgo-gen builds and write Dogfoods/COVERAGE.md; exit 1 on a line neither covered nor exempt")
 }
 
@@ -264,8 +296,9 @@ func splitList(s string) []string {
 }
 
 // setup finds the module root and the reference's library surface, checks the
-// targets and profiles, and, for run and cover, makes mk.
-func (h *harness) setup(cmd, target, profile string) error {
+// targets and modes, reads the known-mismatch list (run), and, for run and
+// cover, makes mk.
+func (h *harness) setup(cmd, target string) error {
 	wd, err := os.Getwd()
 	if err != nil {
 		return err
@@ -307,14 +340,21 @@ func (h *harness) setup(cmd, target, profile string) error {
 			return fmt.Errorf("-target %q: want some of %s", t, strings.Join(allTargets, ","))
 		}
 	}
-	h.profiles = splitList(profile)
-	for _, p := range h.profiles {
-		if !contains(profiles, p) {
-			return fmt.Errorf("-profile %q: want dev, release or both", p)
+	if cmd == "cover" {
+		h.modes = []Mode{allModes[2]} // llvm-release, with --pgo-gen
+	}
+	if cmd != "list" {
+		if h.modeNotes, err = h.checkModes(); err != nil {
+			return err
 		}
 	}
-	if cmd == "cover" {
-		h.profiles = []string{"release"}
+	if cmd == "run" {
+		if h.knownPath == "" && h.dir == filepath.Join(h.root, "Dogfoods") {
+			h.knownPath = filepath.Join(h.root, "tools", "dogfood", knownFile)
+		}
+		if h.known, err = readKnown(h.knownPath, h.dir); err != nil {
+			return err
+		}
 	}
 	h.partial = partialName(cmd, h.only, h.targets)
 	if h.jsonOut == "" {
@@ -531,7 +571,7 @@ func (h *harness) runCommand(cmd string, dogs []*Dogfood) int {
 }
 
 func (h *harness) newReport(cmd string) *Report {
-	r := &Report{Command: cmd, Root: h.root, Dir: h.dir, Mk: h.mk, Host: runtime.GOOS + "/" + runtime.GOARCH, Started: time.Now()}
+	r := &Report{Command: cmd, Root: h.root, Dir: h.dir, Mk: h.mk, Host: runtime.GOOS + "/" + runtime.GOARCH, Started: time.Now(), Modes: modeNames(h.modes)}
 	if out, err := exec.Command(h.mk, "version").Output(); err == nil {
 		r.MkVersion = strings.SplitN(strings.TrimSpace(string(out)), "\n", 2)[0]
 	}
