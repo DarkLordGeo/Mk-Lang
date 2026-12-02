@@ -99,7 +99,7 @@ func tdFactsOf(s *Session) tdFacts {
 		}
 	}
 	for _, ci := range s.w.depCImports {
-		f.cimports = append(f.cimports, ci.dep)
+		f.cimports = append(f.cimports, ci.man.Name)
 	}
 	for _, l := range linksFor(s.w.links, s.cfg.Target.Name) {
 		f.links = append(f.links, l.Name)

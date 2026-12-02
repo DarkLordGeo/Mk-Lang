@@ -408,6 +408,9 @@ func (s *Session) check(p *pipeline) {
 			if len(ds) == 0 {
 				s.deps, ds = s.resolveDeps(ms, pkgT, pkgMan, !s.noVendor)
 			}
+			if len(ds) == 0 {
+				s.narrowDeps(pkgT, pkgMan) // the build's dependencies for its target
+			}
 		}
 		return ds
 	})
