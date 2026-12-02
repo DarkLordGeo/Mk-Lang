@@ -20,18 +20,18 @@
 # a dogfood's lines makes -changed run it again. # starts a comment.
 
 # native-dev: scene's ParseObj (src/obj/obj.mk) panics with "invalid memory
-# access at 0xffffffffffffffff at std/core/coll_list.mk:55:16" (exit 101) on
+# access at 0xffffffffffffffff at std/core/coll_list.mk:56:16" (exit 101) on
 # every scene it loads; llvm-dev and llvm-release pass.
-scene/bench x86_64-windows llvm-dev,native-dev exit,stdout,stderr 0/101 2f1c9feab2edc8c4
-scene/check-bad-scene x86_64-windows llvm-dev,native-dev exit,stderr 1/101 ad12fdbaf0964058
-scene/check-cube x86_64-windows llvm-dev,native-dev exit,stdout,stderr 0/101 6cf3ad9f55c54274
-scene/render-cube-d3d12-hw x86_64-windows llvm-dev,native-dev exit,stdout,stderr 0/101 93cb2793f3734b73
-scene/render-cube-vulkan x86_64-windows llvm-dev,native-dev exit,stdout,stderr 0/101 93cb2793f3734b73
-scene/render-cube-warp x86_64-windows llvm-dev,native-dev exit,stdout,stderr 0/101 93cb2793f3734b73
-scene/render-instanced-warp x86_64-windows llvm-dev,native-dev exit,stdout,stderr 0/101 91f545ad47a05cd1
-scene/render-msaa-warp x86_64-windows llvm-dev,native-dev exit,stdout,stderr 0/101 0d8d2a05bbaa40a7
-scene/render-post-warp x86_64-windows llvm-dev,native-dev exit,stdout,stderr 0/101 d0f4f7d3fab2c1b3
-scene/render-shadow-warp x86_64-windows llvm-dev,native-dev exit,stdout,stderr 0/101 4fd962ccdf66305a
+scene/bench x86_64-windows llvm-dev,native-dev exit,stdout,stderr 0/101 27b36ac9ef3ac232
+scene/check-bad-scene x86_64-windows llvm-dev,native-dev exit,stderr 1/101 ae12eecfc0dbbb25
+scene/check-cube x86_64-windows llvm-dev,native-dev exit,stdout,stderr 0/101 1ce04393d9446b89
+scene/render-cube-d3d12-hw x86_64-windows llvm-dev,native-dev exit,stdout,stderr 0/101 33957caf76ad831a
+scene/render-cube-vulkan x86_64-windows llvm-dev,native-dev exit,stdout,stderr 0/101 33957caf76ad831a
+scene/render-cube-warp x86_64-windows llvm-dev,native-dev exit,stdout,stderr 0/101 33957caf76ad831a
+scene/render-instanced-warp x86_64-windows llvm-dev,native-dev exit,stdout,stderr 0/101 4251772523b9f9fe
+scene/render-msaa-warp x86_64-windows llvm-dev,native-dev exit,stdout,stderr 0/101 f7a3aae7d7839353
+scene/render-post-warp x86_64-windows llvm-dev,native-dev exit,stdout,stderr 0/101 708b41f6c554c482
+scene/render-shadow-warp x86_64-windows llvm-dev,native-dev exit,stdout,stderr 0/101 365625c584a1d50f
 
 # native-dev: raft sim --seeds 1..1000 --partitions --loss 5 runs about six
 # times as long as in llvm-dev and passes the 30 s case limit.
