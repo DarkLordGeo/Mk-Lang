@@ -10220,7 +10220,7 @@ How C declarations appear in Mk:
 | A COM interface (`lpVtbl`) | `struct IDemo { lp_vtbl: *IDemoVtbl }` plus methods (`d.Query(...)`); calling or naming a method needs `unsafe` (E1101) |
 | A typedef | A type alias: `typedef int32_t` is `Int32T = i32` |
 | `#define NAME 3` | `const Name: i32 = 3`; integer-cast pointer macros (`(HANDLE)-1`) as `uint`; wide strings (`L"hi"`) as `[]u16` |
-| `static const` and `INITGUID` `DEFINE_GUID` | `export const` (`VkPipelineStage2CopyBit`, `IidIdxgiFactory6: windows.Guid`) when initialized by a constant expression, needing no `dxguid.lib` |
+| `static const` and `INITGUID` `DEFINE_GUID` | `export const` (`VkPipelineStage2CopyBit`, `IidIdxgiFactory6: windows.Guid`) when initialized by a constant expression, needing no `dxguid.lib`; a variable that a `#define` of its name hides still binds its own value: in its own import the macro keeps the name and the variable takes the next free one, with `Const` added (`SAME` is `SameConst`) |
 | A `static inline` function | An `extern` that a generated shim defines in the same build, if the program uses it |
 | A function-like macro | Bound only when `macros` declares its prototype, also through a shim |
 | A function-pointer field | `?fn(...)`. Reading it needs `unsafe` (E1101): calling it runs C code |
