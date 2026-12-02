@@ -5,8 +5,8 @@
 //
 // How: the thread is made joinable by pthread_create (thread.mk's Start),
 // its handle the pthread_t; ThreadJoin is pthread_join, after which
-// libSystem frees the thread's stack. The alternate signal stack
-// ThreadInit mapped stays mapped (64 KiB per joined thread).
+// libSystem frees the thread's stack. The thread unmapped its alternate
+// signal stack itself when its entry returned (ThreadMain).
 
 import std.raw
 

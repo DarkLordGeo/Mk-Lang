@@ -183,10 +183,126 @@ export NewOp(kind: u32, h: uint): Op {
         state: raw.Atomic[u32].New(0), cancel: raw.Atomic[u32].New(0), path: "", path2: "", os: [0; 160])
 }
 
-/// PageSize is the OS page size in bytes, 4,096 on every target.
-/// O(1); allocates nothing.
+/// PageSize is the OS page size in bytes: the kernel's AT_PAGESZ, 4,096 on
+/// x86_64 and 4,096, 16,384 or 65,536 on aarch64, as the kernel was built.
+/// The first call reads it (PageFind) and keeps it; every later call is
+/// one load. Async-signal-safe.
+/// O(1) after the first call, which makes a few system calls; allocates
+/// nothing.
 export PageSize(): int {
-    return 4096
+    // Edge: none needed: every store writes the same value (the kernel's
+    // page size), so any non-zero load is it.
+    v := Pages.size.Load()
+    if v != 0 {
+        return Trunc[int](v)
+    }
+    ps := PageFind()
+    if ps == 0 {
+        // Nothing could be read or mapped: the smallest page any Linux
+        // target has, not kept, so a later call asks again.
+        return 4096
+    }
+    Pages.size.Store(Cast[u64](ps))
+    return ps
+}
+
+// PageState keeps the page size PageSize found (0 until then).
+struct PageState {
+    size: raw.Atomic[u64]
+}
+
+var Pages: PageState = PageState(size: raw.Atomic[u64].New(0))
+
+// AtPagesz is AT_PAGESZ (include/uapi/linux/auxvec.h); AtNull ends the
+// vector.
+const AtPagesz: u64 = 6
+const AtNull: u64 = 0
+
+// PageMax bounds the page sizes PageFind accepts and probes (1 MiB, above
+// every Linux page size: 4 KiB to 256 KiB).
+const PageMax: int = 1 << 20
+
+// PageValid reports whether n is a page size: a power of two from 4,096
+// to PageMax.
+PageValid(n: u64): bool {
+    return n >= 4096 && n <= u64(PageMax) && (n & (n - 1)) == 0
+}
+
+// AuxvPageSize is AT_PAGESZ from auxiliary vector words (type, value
+// pairs, as /proc/self/auxv and the initial stack hold them), up to
+// AT_NULL or the end of words; 0 when it is missing or not a page size.
+AuxvPageSize(words: []u64): int {
+    var i := 0
+    for i + 1 < words.Len() {
+        t := words[i]
+        if t == AtNull {
+            return 0
+        }
+        if t == AtPagesz {
+            v := words[i + 1]
+            return if PageValid(v) { Trunc[int](v) } else { 0 }
+        }
+        i += 2
+    }
+    return 0
+}
+
+// PageFind is the kernel's page size: AT_PAGESZ from /proc/self/auxv, or,
+// with no procfs, PageProbe's; 0 when neither answers. System calls only,
+// on this frame's buffer, so it is async-signal-safe.
+PageFind(): int {
+    var buf: [128]u64 = [0; 128]
+    var got := 0
+    unsafe "system calls; buf is this frame's, and reads stay inside it" {
+        r := Syscall(Nrs().openat, AtFdcwd, raw.Addr(raw.StrData("/proc/self/auxv\u{0}")), ORdOnly | OCloExec, 0, 0, 0)
+        if !IsErr(r) {
+            fd := Trunc[uint](r)
+            p := raw.PtrCast[u64, u8](raw.DataMut(mut buf[..]))
+            for got < 128 * 8 {
+                n := Syscall(Nrs().read, fd, raw.Addr(raw.Offset(p, got)), Trunc[uint](128 * 8 - got), 0, 0, 0)
+                if n == -4 {
+                    continue
+                }
+                if IsErr(n) || n == 0 {
+                    break
+                }
+                got += Trunc[int](n)
+            }
+            _ = Syscall(Nrs().close, fd, 0, 0, 0, 0, 0)
+        }
+    }
+    ps := AuxvPageSize(buf[..got / 8])
+    return if ps != 0 { ps } else { PageProbe() }
+}
+
+// PageProbe finds the page size without procfs: mprotect takes only a
+// page-aligned start (EINVAL otherwise), and a fresh mapping starts on a
+// page, so the smallest power of two s from 4,096 for which mprotect at
+// the mapping's start + s succeeds is the page size. The mapping is
+// 2 * PageMax bytes with no access and no charge, unmapped at the end. 0
+// when it cannot be mapped.
+PageProbe(): int {
+    p := Map(raw.Null[u8](), 2 * PageMax, ProtNone, MapPrivate | MapAnonymous | MapNoReserve)
+    if raw.IsNull(p) {
+        return 0
+    }
+    var found := 0
+    var s := 4096
+    for found == 0 && s <= PageMax {
+        unsafe "system call; [p + s, p + 2s) lies in the mapping just made, which holds nothing" {
+            if !IsErr(Syscall(Nrs().mprotect, raw.Addr(raw.Offset(p, s)), Trunc[uint](s), ProtNone, 0, 0, 0)) {
+                found = s
+            }
+        }
+        s *= 2
+    }
+    Unmap(p, 2 * PageMax)
+    return found
+}
+
+// PageRoundTo is n rounded up to a multiple of page, a power of two.
+PageRoundTo(n: int, page: int): int {
+    return (n + page - 1) / page * page
 }
 
 /// Exit ends the process with code: exit_group ends every thread and runs

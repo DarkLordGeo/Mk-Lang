@@ -585,7 +585,7 @@ DescLock(d: *u8): *raw.Atomic[u32] {
 ClearDesc(d: *u8, bits: u32) {
     SpinLock(DescLock(d))
     for off in [DHeadRead, DHeadRead + 8, DHeadWrite, DHeadWrite + 8, DHeadBoth, DHeadBoth + 8] {
-        Put64(d, off, 0)
+        ListPut(d, off, 0)
     }
     Put32(d, DAttach, bits)
     SpinUnlock(DescLock(d))
@@ -1087,7 +1087,7 @@ KqReap(timeout_ns: i64, out: mut []*Op, k: int): int {
                 // at an edge, and the tick stops once nothing waits.
                 n = Ready(d, DSeqRead, DHeadRead, out, n)
                 SpinLock(DescLock(d))
-                if Get64(d, DHeadRead) == 0 {
+                if ListGet(d, DHeadRead) == 0 {
                     UnwatchedArm(d, Trunc[uint](ident), false)
                 }
                 SpinUnlock(DescLock(d))
@@ -1095,18 +1095,18 @@ KqReap(timeout_ns: i64, out: mut []*Op, k: int): int {
             }
             if filter == FiltRead {
                 n = Ready(d, DSeqRead, DHeadRead, out, n)
-                if Get64(d, DHeadBoth) != 0 {
+                if ListGet(d, DHeadBoth) != 0 {
                     n = Ready(d, DSeqRead, DHeadBoth, out, n)
                 }
                 if (flags & EvEof) != 0 {
                     n = Ready(d, DSeqWrite, DHeadWrite, out, n)
-                    if Get64(d, DHeadBoth) != 0 {
+                    if ListGet(d, DHeadBoth) != 0 {
                         n = Ready(d, DSeqWrite, DHeadBoth, out, n)
                     }
                 }
             } else if filter == FiltWrite {
                 n = Ready(d, DSeqWrite, DHeadWrite, out, n)
-                if Get64(d, DHeadBoth) != 0 {
+                if ListGet(d, DHeadBoth) != 0 {
                     n = Ready(d, DSeqWrite, DHeadBoth, out, n)
                 }
             }
