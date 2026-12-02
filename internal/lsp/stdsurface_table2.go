@@ -4,6 +4,10 @@
 package lsp
 
 var surfaceDocs2 = map[string]surfaceDoc{
+	"Semaphore.Release":                 {Module: "std.sync", Lines: []string{"Semaphore.Release(&self, n: int)"}},
+	"Semaphore.TryAcquire":              {Module: "std.sync", Lines: []string{"Semaphore.TryAcquire(&self, n: int): bool"}},
+	"ServerOptions":                     {Module: "std.http", Lines: []string{"struct ServerOptions"}},
+	"Set.Add":                           {Module: "", Lines: []string{"Set[T].Add(mut self, x: T into self): OutOfMemory!bool"}},
 	"Set.Has":                           {Module: "", Lines: []string{"Set[T].Has(&self, x: &T): bool"}},
 	"Set.New":                           {Module: "", Lines: []string{"Set[T].New(a: &Arena): Set[T]"}},
 	"Set.NewKeyed":                      {Module: "", Lines: []string{"Set[T].NewKeyed(a: &Arena, key: HashKey): Set[T]"}},
@@ -77,6 +81,8 @@ var surfaceDocs2 = map[string]surfaceDoc{
 	"Slice.CopyFrom":                    {Module: "", Lines: []string{"Slice[T].CopyFrom(mut self, src: []T) *src into self"}},
 	"Slice.Fill":                        {Module: "", Lines: []string{"Slice[T].Fill(mut self, x: T into self)"}},
 	"Slice.Get":                         {Module: "", Lines: []string{"Slice[T].Get(&self, i: int): ?&T"}},
+	"Slice.GetManyMut":                  {Module: "", Lines: []string{"Slice[T].GetManyMut[const N: int](mut self, idx: [N]int): ?[N]mut T from self"}},
+	"Slice.GetManyMut3":                 {Module: "", Lines: []string{"Slice[T].GetManyMut3(mut self, i: int, j: int, k: int): ?(a: mut T, b: mut T, c: mut T) from self"}},
 	"Slice.GetMut":                      {Module: "", Lines: []string{"Slice[T].GetMut(mut self, i: int): ?mut T"}},
 	"Slice.GetPair":                     {Module: "", Lines: []string{"Slice[T].GetPair(mut self, i: int, j: int): ?(a: mut T, b: mut T) from self"}},
 	"Slice.Has":                         {Module: "", Lines: []string{"Slice[T].Has(&self, x: &T): bool"}},
@@ -898,10 +904,4 @@ var surfaceDocs2 = map[string]surfaceDoc{
 	"gpu.RenderPass.SetPipeline":        {Module: "std.gpu", Lines: []string{"RenderPass.SetPipeline(mut self, p: &RenderPipeline)"}},
 	"gpu.RenderPass.SetVertexBuffer":    {Module: "std.gpu", Lines: []string{"RenderPass.SetVertexBuffer(mut self, slot: int, b: &Buffer, offset: int)"}},
 	"gpu.RenderPipeline.Close":          {Module: "std.gpu", Lines: []string{"RenderPipeline.Close(self, dev: mut Device)"}},
-	"gpu.Sampler.Close":                 {Module: "std.gpu", Lines: []string{"Sampler.Close(self, dev: mut Device)"}},
-	"gpu.Shader.Close":                  {Module: "std.gpu", Lines: []string{"Shader.Close(self, dev: mut Device)"}},
-	"gpu.SurfaceTexture.Abandon":        {Module: "std.gpu", Lines: []string{"SurfaceTexture.Abandon(self)"}},
-	"gpu.SurfaceTexture.View":           {Module: "std.gpu", Lines: []string{"SurfaceTexture.View(&self): &TextureView from self"}},
-	"gpu.Swapchain.Close":               {Module: "std.gpu", Lines: []string{"Swapchain.Close(self, io: Io, dev: mut Device)"}},
-	"gpu.Texture.Close":                 {Module: "std.gpu", Lines: []string{"Texture.Close(self, dev: mut Device)"}},
 }

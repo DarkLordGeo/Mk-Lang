@@ -4,6 +4,16 @@
 package lsp
 
 var surfaceDocs4 = map[string]surfaceDoc{
+	"url.Url.Query":                  {Module: "std.url", Lines: []string{"Url.Query(&self): str from self"}},
+	"url.Url.Scheme":                 {Module: "std.url", Lines: []string{"Url.Scheme(&self): str from self"}},
+	"url.Url.Set":                    {Module: "std.url", Lines: []string{"Url.Set(&self, a: &Arena, part: Part, value: str): url.Error|OutOfMemory!Url from a"}},
+	"url.Url.Username":               {Module: "std.url", Lines: []string{"Url.Username(&self): str from self"}},
+	"vm.CodeRegion.Commit":           {Module: "std.vm", Lines: []string{"CodeRegion.Commit(mut self, offset: int, len: int): vm.Error!void"}},
+	"vm.CodeRegion.Decommit":         {Module: "std.vm", Lines: []string{"CodeRegion.Decommit(mut self, offset: int, len: int): vm.Error!void"}},
+	"vm.CodeRegion.Edit":             {Module: "std.vm", Lines: []string{"CodeRegion.Edit(mut self): vm.Error!CodeWriter from self"}},
+	"vm.CodeRegion.EditRange":        {Module: "std.vm", Lines: []string{"CodeRegion.EditRange(mut self, offset: int, len: int): vm.Error!CodeWriter from self"}},
+	"vm.CodeRegion.Entry":            {Module: "std.vm", Lines: []string{"CodeRegion.Entry(&self, offset: int): uint"}},
+	"vm.CodeRegion.New":              {Module: "std.vm", Lines: []string{"CodeRegion.New(size: int): vm.Error!CodeRegion"}},
 	"vm.CodeRegion.RegisterUnwind":   {Module: "std.vm", Lines: []string{"CodeRegion.RegisterUnwind(mut self, offset: int, len: int): vm.Error!void"}},
 	"vm.CodeRegion.Release":          {Module: "std.vm", Lines: []string{"CodeRegion.Release(self)"}},
 	"vm.CodeRegion.Reserve":          {Module: "std.vm", Lines: []string{"CodeRegion.Reserve(size: int): vm.Error!CodeRegion"}},
