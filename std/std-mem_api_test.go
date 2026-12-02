@@ -134,7 +134,7 @@ func blockName(header string) string {
 		return ""
 	}
 	k := 0
-	for k < len(f)-1 && (f[k] == "linear" || f[k] == "mut" || f[k] == "view" || f[k] == "plain" || f[k] == "packed" || f[k] == "export") {
+	for k < len(f)-1 && (f[k] == "linear" || f[k] == "mut" || f[k] == "view" || f[k] == "plain" || f[k] == "packed" || f[k] == "export" || strings.HasPrefix(f[k], "align(")) {
 		k++
 	}
 	if k+1 >= len(f) {
@@ -458,6 +458,9 @@ func blockKind(s string) bool {
 		case "struct", "enum", "interface":
 			return true
 		case "linear", "mut", "view", "plain", "packed":
+			continue
+		}
+		if strings.HasPrefix(f, "align(") {
 			continue
 		}
 		return false
