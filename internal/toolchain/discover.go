@@ -54,6 +54,9 @@ type Options struct {
 	// across processes (e.g. in the driver's KindLayout store).
 	CC1Get func(key source.Hash) ([]byte, bool)
 	CC1Put func(key source.Hash, data []byte)
+	// OnProcess observes child processes after they run, even on nonzero
+	// exits. It may be called concurrently. It is not part of tool identity.
+	OnProcess func(tool, class string)
 }
 
 // Source is the discovery rule that chose Tools.Dir.
@@ -105,8 +108,9 @@ type Tools struct {
 	LLD     string
 	Version Version // clang's, parsed from `clang --version`
 
-	sizes [5]int64 // file sizes of Clang, LLDLink, LDLLD, LLVMLib, LLD; -1 when absent
-	cc1   *cc1Cache
+	sizes     [5]int64 // file sizes of Clang, LLDLink, LDLLD, LLVMLib, LLD; -1 when absent
+	cc1       *cc1Cache
+	onProcess *processObserver
 }
 
 // MissingError names what was searched and what was missing: the
@@ -250,7 +254,7 @@ func (o Options) withDefaults() resolved {
 		o.Defaults = DefaultDirs(o.GOOS)
 	}
 	if o.VersionLine == nil {
-		o.VersionLine = clangVersionLine
+		o.VersionLine = o.VersionOutput
 	}
 	if o.Executable == nil {
 		o.Executable = func() (string, error) {
@@ -316,7 +320,7 @@ func (o resolved) complete(d string) bool {
 }
 
 func (o resolved) tools(d string, src Source) *Tools {
-	t := &Tools{Dir: d, Found: src, cc1: newCC1Cache(o.CC1Get, o.CC1Put)}
+	t := &Tools{Dir: d, Found: src, cc1: newCC1Cache(o.CC1Get, o.CC1Put), onProcess: newProcessObserver(o.OnProcess)}
 	ptrs := []*string{&t.Clang, &t.LLDLink, &t.LDLLD, &t.LLVMLib, &t.LLD}
 	for i, name := range []string{NameClang, NameLLDLink, NameLDLLD, NameLLVMLib, NameLLD} {
 		t.sizes[i] = -1
@@ -376,7 +380,7 @@ func isFile(p string) bool {
 // VersionOutput is the output of `<clang> --version`, run through the
 // process runner: what Discover reads when Options.VersionLine is nil, for
 // a caller that wraps it (the driver).
-func VersionOutput(clang string) (string, error) { return clangVersionLine(clang) }
+func VersionOutput(clang string) (string, error) { return Options{}.VersionOutput(clang) }
 
 type versionCacheKey struct {
 	path  string
@@ -391,7 +395,7 @@ var (
 
 // clangVersionLine runs `clang --version` through the process runner,
 // memoized per (path, size, mtime) within the process.
-func clangVersionLine(clang string) (string, error) {
+func clangVersionLine(clang string, e processEvent) (string, error) {
 	if fi, err := os.Stat(clang); err == nil && fi.Mode().IsRegular() {
 		key := versionCacheKey{path: clang, size: fi.Size(), mtime: fi.ModTime().UnixNano()}
 		versionCacheMu.Lock()
@@ -400,7 +404,7 @@ func clangVersionLine(clang string) (string, error) {
 		if ok {
 			return cached, nil
 		}
-		out, err := run(context.Background(), NameClang, clang, []string{"--version"}, "")
+		out, err := e.run(context.Background(), NameClang, clang, []string{"--version"}, "")
 		if err != nil {
 			return string(out), err
 		}
@@ -410,7 +414,7 @@ func clangVersionLine(clang string) (string, error) {
 		versionCacheMu.Unlock()
 		return s, nil
 	}
-	out, err := run(context.Background(), NameClang, clang, []string{"--version"}, "")
+	out, err := e.run(context.Background(), NameClang, clang, []string{"--version"}, "")
 	return string(out), err
 }
 

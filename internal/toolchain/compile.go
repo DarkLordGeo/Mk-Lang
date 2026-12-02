@@ -85,7 +85,7 @@ func (t *Tools) Compile(ctx context.Context, j CompileJob) error {
 	if !j.DirectDriver {
 		runArgs = t.compileCC1Args(ctx, j, args)
 	}
-	_, err = run(ctx, NameClang, t.Clang, runArgs, filepath.Dir(j.Output))
+	_, err = t.process(processCompile).run(ctx, NameClang, t.Clang, runArgs, filepath.Dir(j.Output))
 	return err
 }
 

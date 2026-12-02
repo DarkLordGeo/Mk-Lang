@@ -37,7 +37,7 @@ var (
 // A non-zero exit is *ToolError with both still returned: the C import
 // reads stderr's errors to drop failed macro probes.
 func (t *Tools) RunClang(ctx context.Context, args []string, dir string) ([]byte, []byte, error) {
-	return runBoth(ctx, NameClang, t.Clang, args, dir)
+	return t.process(processCImport).runBoth(ctx, NameClang, t.Clang, args, dir)
 }
 
 // StreamClang starts clang with args in dir and hands its stdout to read
@@ -67,6 +67,7 @@ func (t *Tools) StreamClang(ctx context.Context, args []string, dir string, read
 	rerr := read(out)
 	_, _ = io.Copy(io.Discard, out)
 	werr := cmd.Wait()
+	t.process(processCImport).note(NameClang)
 	if rerr != nil {
 		return stderr.Bytes(), rerr
 	}
@@ -92,7 +93,7 @@ func (t *Tools) ResourceDir(ctx context.Context) (string, error) {
 			return cached, nil
 		}
 	}
-	out, err := run(ctx, NameClang, t.Clang, []string{"-print-resource-dir"}, "")
+	out, err := t.process(processProbe).run(ctx, NameClang, t.Clang, []string{"-print-resource-dir"}, "")
 	if err != nil {
 		return "", err
 	}

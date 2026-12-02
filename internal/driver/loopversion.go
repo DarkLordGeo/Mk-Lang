@@ -52,6 +52,7 @@ func (w *world) codegenBody(in *mono.Instances, i int, packOf []int) *mir.Body {
 	if b == nil || !w.cfg.Profile.Optimized() {
 		return b
 	}
+	w.packs.cgBodyRuns.Add(1)
 	nb := b
 	if !noLeafInline && !w.cfg.Debug {
 		nb = lower.InlineLeaves(w.sem5.lcfg, b, func(id types.ItemID, args []types.GenericArg) *mir.Body { return w.leafOf(in, i, packOf, id, args) })
@@ -77,6 +78,7 @@ func (w *world) codegenBody(in *mono.Instances, i int, packOf []int) *mir.Body {
 	if err := nb.Validate(env); err != nil {
 		source.ICEf(source.Span{}, "codegen-only rewrites of %s: %v", w.items.Get(b.Item).Key, err)
 	}
+	w.packs.cgBodyRewritten.Add(1)
 	return nb
 }
 

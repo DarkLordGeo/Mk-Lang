@@ -119,7 +119,7 @@ func TestProcessCount_Links(t *testing.T) {
 				j.Libs = []string{tbd}
 			}
 			if tc.lto {
-				j.LTOCacheDir, j.LTOCacheSize = filepath.Join(dir, "thin"), 64<<20
+				j.LTOCacheDir, j.LTOCacheSize = t.TempDir(), 64<<20
 			}
 			writeFile(t, in, ir)
 			counts := map[string]int{}

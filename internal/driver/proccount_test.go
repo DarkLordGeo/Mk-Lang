@@ -200,6 +200,16 @@ func TestProcessCount_ReleaseBuild(t *testing.T) {
 	if !bytes.Equal(prime.exe, relink.exe) {
 		t.Error("support-only relink changed executable bytes")
 	}
+
+	// OnPack bypasses the whole-build cache. With only OnProcess enabled,
+	// the first build can record a fast snapshot and the next can use it.
+	buildProcessCount(t, cfg, true, false)
+	fast := buildProcessCount(t, cfg, true, false)
+	fast.log(t, "whole-build hit with LTO off")
+	if len(fast.counts) != 0 || fast.r.Trace.CGBodyRuns != 0 || fast.r.Trace.CGBodyRewritten != 0 ||
+		!bytes.Equal(relink.exe, fast.exe) {
+		t.Errorf("whole-build hit observed unexpected work or changed the executable")
+	}
 }
 
 func TestCGBodyCounts_OptimizedInstances(t *testing.T) {
