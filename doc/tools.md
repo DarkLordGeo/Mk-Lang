@@ -504,6 +504,11 @@ When the package checks clean, a last round drops the empty `()` argument of eac
 | `panics --member name` | Every panic site of a workspace member's modules ([section 5.1](#51-member-wide-panic-sites)). Never capped |
 | `sig --member name` | Every function, method and other item of a workspace member's modules with what `sig Name` answers for it, generated ones included ([section 5.3](#53-member-wide-signatures)). Never capped |
 
+An impl method's item key includes its interface arguments. For example,
+`std.core#impl(std.core.Slice[$0] for std.core.List):ItemsMut` names the
+`ItemsMut` method of the `List` impl. The `$0` stands for the impl's first
+generic parameter. The interface part has no brackets when it has no arguments.
+
 ### 5.1 Member-wide panic sites
 
 `mk query panics --member <name> [--json] [--root path]` lists every place where one workspace member's code can panic. Name the member by its manifest's `name` or by its entry in the root's `members`. It works from the root or from any member. A package outside a workspace answers for its own name.
