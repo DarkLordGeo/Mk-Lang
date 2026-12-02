@@ -73,9 +73,12 @@ func fakeMode(self string, args []string) int {
 	b, _ := os.ReadFile(self + ".args")
 	mode := fakeBuiltMode(strings.Split(string(b), "\n"))
 	kind := fakeDivergence(mode, args)
-	if kind == "stdout" {
+	switch kind {
+	case "stdout":
 		fmt.Println("other")
-	} else {
+	case "stdout2":
+		fmt.Println("another")
+	default:
 		fmt.Println("same")
 	}
 	if slices.Contains(args, "wd") {
@@ -87,6 +90,8 @@ func fakeMode(self string, args []string) int {
 		fmt.Fprintln(os.Stderr, "warn")
 	case "code":
 		return 3
+	case "code4":
+		return 4
 	case "crash":
 		fmt.Fprintln(os.Stderr, "fault")
 		return fakeCrash()
@@ -391,7 +396,8 @@ func TestCrossModeDeclaredDifference(t *testing.T) {
 func TestCrossModeKnownList(t *testing.T) {
 	cases := map[string]string{"cases/m.args": "mode\n", "cases/m.out": "same\n"}
 	host := hostTarget()
-	entry := "x/m " + host + " llvm-dev,native-dev stdout\n"
+	entry := suggestedEntry(t, cases, "native-dev=stdout", "m", "llvm-dev,native-dev")
+	const digest = " 0/0 0123456789abcdef\n"
 	for _, tc := range []struct {
 		name, known, diverge string
 		args                 []string
@@ -401,20 +407,28 @@ func TestCrossModeKnownList(t *testing.T) {
 		detail               string // a substring of the native case's diffs or the dogfood's problems
 	}{
 		{"tolerated", "# a comment\n\n" + entry, "native-dev=stdout", nil, 0, "known", "known", ""},
-		{"no longer reproduces", entry, "", nil, 1, "fail", "stale", "the known mismatch x/m " + host + " llvm-dev,native-dev lists stdout, and the modes now differ in nothing"},
-		{"reproduces differently", entry, "native-dev=code", nil, 1, "fail", "stale", "lists stdout, and the modes now differ in exit"},
+		{"no longer reproduces", entry, "", nil, 1, "fail", "stale", "the known mismatch x/m " + host + " llvm-dev,native-dev lists stdout 0/0 "},
+		{"no longer reproduces: now", entry, "", nil, 1, "fail", "stale", "and the modes now differ in nothing"},
+		{"reproduces differently", entry, "native-dev=code", nil, 1, "fail", "stale", "and the modes now differ in exit 0/3"},
 		{"modes not run", entry, "", []string{"-modes", "llvm-dev,llvm-release"}, 0, "", "", ""},
 		{"-profile dev", entry, "", []string{"-profile", "dev"}, 0, "", "", ""},
 		{"other mode unlisted", entry, "native-dev=stdout,llvm-release=code", nil, 1, "known", "known", ""},
-		{"unknown case", "x/nope " + host + " llvm-dev,native-dev stdout\n", "", nil, 1, "pass", "", "names case nope"},
-		{"bad target", "x/m arm-none llvm-dev,native-dev stdout\n", "", nil, 2, "", "", ""},
-		{"bad mode", "x/m " + host + " llvm-dev,native-release stdout\n", "", nil, 2, "", "", ""},
-		{"modes out of order", "x/m " + host + " native-dev,llvm-dev stdout\n", "", nil, 2, "", "", ""},
-		{"one mode", "x/m " + host + " llvm-dev stdout\n", "", nil, 2, "", "", ""},
-		{"bad kind", "x/m " + host + " llvm-dev,native-dev colour\n", "", nil, 2, "", "", ""},
-		{"no case", "x " + host + " llvm-dev,native-dev stdout\n", "", nil, 2, "", "", ""},
-		{"unknown dogfood", "y/m " + host + " llvm-dev,native-dev stdout\n", "", nil, 2, "", "", ""},
+		{"unknown case", "x/nope " + host + " llvm-dev,native-dev stdout" + digest, "", nil, 1, "pass", "", "names case nope"},
+		{"bad target", "x/m arm-none llvm-dev,native-dev stdout" + digest, "", nil, 2, "", "", ""},
+		{"bad mode", "x/m " + host + " llvm-dev,native-release stdout" + digest, "", nil, 2, "", "", ""},
+		{"modes out of order", "x/m " + host + " native-dev,llvm-dev stdout" + digest, "", nil, 2, "", "", ""},
+		{"one mode", "x/m " + host + " llvm-dev stdout" + digest, "", nil, 2, "", "", ""},
+		{"bad kind", "x/m " + host + " llvm-dev,native-dev colour" + digest, "", nil, 2, "", "", ""},
+		{"no case", "x " + host + " llvm-dev,native-dev stdout" + digest, "", nil, 2, "", "", ""},
+		{"unknown dogfood", "y/m " + host + " llvm-dev,native-dev stdout" + digest, "", nil, 2, "", "", ""},
 		{"listed twice", entry + entry, "", nil, 2, "", "", ""},
+		{"no exits", "x/m " + host + " llvm-dev,native-dev stdout\n", "", nil, 2, "", "", ""},
+		{"bad exits", "x/m " + host + " llvm-dev,native-dev exit 0-3\n", "", nil, 2, "", "", ""},
+		{"bad exit", "x/m " + host + " llvm-dev,native-dev exit 0/crashed\n", "", nil, 2, "", "", ""},
+		{"no stream digest", "x/m " + host + " llvm-dev,native-dev stdout 0/0\n", "", nil, 2, "", "", ""},
+		{"stream digest without a stream", "x/m " + host + " llvm-dev,native-dev exit 0/3 0123456789abcdef\n", "", nil, 2, "", "", ""},
+		{"bad stream digest", "x/m " + host + " llvm-dev,native-dev stdout 0/0 0123\n", "", nil, 2, "", "", ""},
+		{"too many fields", "x/m " + host + " llvm-dev,native-dev stdout" + strings.TrimSuffix(digest, "\n") + " extra\n", "", nil, 2, "", "", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fakeEnv(t, "DFH_DIVERGE", tc.diverge)
