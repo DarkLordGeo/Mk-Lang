@@ -1,5 +1,5 @@
 // verdict: reject E0505
-// note: the reader writes the received reference into `out.r` of a `mut Out`; the second task's store into ch reaches it. Accepted, Main reads a dead frame through o.r
+// note: the spawned functions declare no flow clause, so theirs are inferred; the reader writes the received reference into `out.r` of a `mut Out`; the second task's store into ch reaches it. Accepted, Main reads a dead frame through o.r
 struct Out {
     r: &i32
 }

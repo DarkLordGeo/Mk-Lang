@@ -1,5 +1,5 @@
 // verdict: reject E0505
-// note: a call that passes the scope holds its callee's clauses until the join: SpawnR spawns R, so its `*ch into pc` applies to the parent's later sends into ch and pc. Accepted, Main reads a dead frame through p
+// note: the spawned functions declare no flow clause, so theirs are inferred; a call that passes the scope holds its callee's clauses until the join: SpawnR spawns R, so its `*ch into pc` applies to the parent's later sends into ch and pc. Accepted, Main reads a dead frame through p
 R(ch: &Chan[&i32], pc: &Chan[mut &i32], io: Io) {
     v := ch.Recv(io) else {
         return

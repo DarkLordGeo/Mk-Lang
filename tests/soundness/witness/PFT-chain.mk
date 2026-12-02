@@ -1,5 +1,5 @@
 // verdict: reject E0505
-// note: a chain of task flows: Forward's `*a into b` moves what ch holds into mid, and the reader's `*ch into out` moves what mid holds into `*p`; a store into ch after both spawns reaches `*p` through both. Accepted, Main reads a dead frame through p
+// note: the spawned functions declare no flow clause, so theirs are inferred; a chain of task flows: Forward's `*a into b` moves what ch holds into mid, and the reader's `*ch into out` moves what mid holds into `*p`; a store into ch after both spawns reaches `*p` through both. Accepted, Main reads a dead frame through p
 Forward(a: &Chan[&i32], io: Io, b: &Chan[&i32]) {
     v := a.Recv(io) else {
         return

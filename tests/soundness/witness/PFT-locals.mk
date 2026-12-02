@@ -1,5 +1,5 @@
 // verdict: reject E0505
-// note: locals only: the reader's `*ch into out` carries the second task's `&short` into q, a local of the enclosing block, so short's block end is E0505 (reported at the loan) while q is read after it. Accepted, q refers to short after short's block has ended
+// note: the spawned functions declare no flow clause, so theirs are inferred; locals only: the reader's `*ch into out` carries the second task's `&short` into q, a local of the enclosing block, so short's block end is E0505 (reported at the loan) while q is read after it. Accepted, q refers to short after short's block has ended
 RecvInto(ch: &Chan[&i32], io: Io, out: mut &i32) {
     v := ch.Recv(io) else {
         return

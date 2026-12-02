@@ -1,5 +1,5 @@
 // verdict: ok
-// note: no scope: the reader runs to its end before the send, so its `*ch into out` is applied once, at the call, and the later store into ch does not reach `*p`. The task flow rule must not touch plain sequential calls
+// note: the spawned functions declare no flow clause, so theirs are inferred; no scope: the reader runs to its end before the send, so its `*ch into out` is applied once, at the call, and the later store into ch does not reach `*p`. The task flow rule must not touch plain sequential calls
 RecvInto(ch: &Chan[&i32], io: Io, out: mut &i32) {
     v := ch.Recv(io) else {
         return

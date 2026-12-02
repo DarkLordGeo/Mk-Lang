@@ -1,5 +1,5 @@
 // verdict: reject E0505
-// note: a task's `x into p` holds until the join too: W stores `&short` through the `mut &i32` it receives on cc, so the parent's later send of p into cc carries short into `*p`. Accepted, Main reads a dead frame through p
+// note: the spawned functions declare no flow clause, so theirs are inferred; a task's `x into p` holds until the join too: W stores `&short` through the `mut &i32` it receives on cc, so the parent's later send of p into cc carries short into `*p`. Accepted, Main reads a dead frame through p
 W(cc: &Chan[mut &i32], io: Io, v: &i32) {
     r := cc.Recv(io) else {
         return

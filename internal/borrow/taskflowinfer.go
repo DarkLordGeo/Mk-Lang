@@ -10,25 +10,28 @@
 // boundary writes.
 //
 // How: each write W(p, path) <- origins becomes one flow per origin of a
-// parameter: H(x) is a direct flow `x into p`, B(q, *) a flow `*q into p`
-// and B(q, path) the same flow with B(q) narrowed along path (flowBehind).
+// parameter: H(x) is a direct flow `x into p`, and B(q, *) and B(q, path)
+// are each a flow `*q into p`, which reads the whole of B(q) (flowBehind):
+// what q's referent holds along path is part of it.
 // Static and global origins carry only static loans, which no task can
-// outlive, so they record nothing. The flows are keyed by their position
-// among the boundary's writes, in a key range of their own, so a call that
-// is reached again grows the flows it recorded.
+// outlive, so they record nothing. A flow is keyed by its block, its write's
+// index and its origin (boundaryFlowAt), so a call that is reached again
+// grows the flows it recorded.
 
 package borrow
 
 import (
-	"slices"
-
 	"mk/internal/mir"
 	"mk/internal/types"
 )
 
-// boundaryFlowKey is the first siteKey index of the flows recorded from a
-// boundary summary's writes; the declared clauses use the indices below it.
-const boundaryFlowKey = 1 << 28
+// boundaryFlowSite names one flow of a boundary write: the call's block,
+// the write's index in Writes and the origin it stores.
+type boundaryFlowSite struct {
+	b      mir.BlockID
+	write  int
+	origin uint32
+}
 
 // noteBoundaryTaskFlows records the task flows of fv's boundary writes at
 // call t, as noteTaskFlows does for declared clauses, and returns touched
@@ -48,16 +51,14 @@ func (c *checker) noteBoundaryTaskFlows(ctx *stmtCtx, t *mir.Terminator, fv *flo
 			callee = c.env.Callee(item)
 		}
 	}
-	n := uint32(0)
-	for _, wd := range bs.Writes {
+	for wi, wd := range bs.Writes {
 		into := wd.Param
 		if into == types.NoParam || into == sp || int(into) > len(entryH) {
 			continue
 		}
 		p := entryH[into-1]
 		record := func(id uint32) {
-			k := siteKey{ctx.b, boundaryFlowKey + n}
-			n++
+			k := boundaryFlowSite{ctx.b, wi, id}
 			if p == emptySet || id < types.NumFixedOrigins {
 				return
 			}
@@ -74,21 +75,18 @@ func (c *checker) noteBoundaryTaskFlows(ctx *stmtCtx, t *mir.Terminator, fv *flo
 			if q == emptySet {
 				return
 			}
-			if c.taskFlowAt == nil {
-				c.taskFlowAt = map[siteKey]int{}
+			if c.boundaryFlowAt == nil {
+				c.boundaryFlowAt = map[boundaryFlowSite]int{}
 			}
-			j, ok := c.taskFlowAt[k]
+			j, ok := c.boundaryFlowAt[k]
 			if !ok {
 				f := taskFlow{scope: scope, helper: helper, at: ctx.span, b: ctx.b, from: from, into: into,
 					direct: direct, callee: callee}
 				if !direct {
 					f.alloc = !c.allocReferent(args[from-1])
-					if orig.Kind == types.OriginBehindPath {
-						f.path = slices.Clone(orig.Path)
-					}
 				}
 				j = len(c.taskFlows)
-				c.taskFlowAt[k] = j
+				c.boundaryFlowAt[k] = j
 				c.taskFlows = append(c.taskFlows, f)
 			}
 			f := &c.taskFlows[j]

@@ -1,5 +1,5 @@
 // verdict: ok
-// note: the value sent after the reader's spawn is the caller's v, declared `v into p`, so the task flow `*ch into out` carries into `*p` only what may live there
+// note: the spawned functions declare no flow clause, so theirs are inferred; the value sent after the reader's spawn is the caller's v, declared `v into p`, so the task flow `*ch into out` carries into `*p` only what may live there
 RecvInto(ch: &Chan[&i32], io: Io, out: mut &i32) {
     v := ch.Recv(io) else {
         return

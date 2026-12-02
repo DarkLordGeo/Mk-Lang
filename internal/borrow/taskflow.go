@@ -73,9 +73,6 @@ type taskFlow struct {
 	// direct marks a clause `x into p` (step 3): the task stores q, x's
 	// own loans, into writable(p), rather than B(q).
 	direct bool
-	// path narrows B(q) to what q's referent holds along these field steps,
-	// for an inferred store B(q, path) of a callee's boundary summary.
-	path []uint32
 	// queued marks the flow on the worklist.
 	queued bool
 	// walk is the last walk from p, reused while every root it read has
@@ -407,12 +404,6 @@ func (c *checker) flowStore(st *state, ctx *stmtCtx, r rootID, S setID, fld int)
 // loan naming a field of a split root reads that field's set: the task reads
 // what q points at, not the fields beside it.
 func (c *checker) flowBehind(st *state, f *taskFlow) setID {
-	if len(f.path) > 0 {
-		// As behindOrigin reads B(q, path) at a call.
-		if n := c.fieldBehindPath(st, f.q, f.path); n != emptySet {
-			return n
-		}
-	}
 	out := emptySet
 	for _, l := range c.sets.get(f.q) {
 		one := c.behindKeep(st, c.sets.fromUnsorted([]uint32{l}), f.alloc)
