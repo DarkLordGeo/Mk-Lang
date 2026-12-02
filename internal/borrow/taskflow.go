@@ -7,9 +7,10 @@
 //
 // What: taskFlow (one recorded clause of a task), noteTaskFlows (the
 // recording at `s.go`, and at a call an argument of which reaches a scope,
-// whose callee may spawn), closeFlows (the clauses applied again, from a
-// worklist), flowBehind, flowOpen, the work counter and taskFlowText (how
-// E0505 and E0604 name the task).
+// whose callee may spawn; an inferred callee's clauses come from its
+// boundary summary, taskflowinfer.go), closeFlows (the clauses applied
+// again, from a worklist), flowBehind, flowOpen, the work counter and
+// taskFlowText (how E0505 and E0604 name the task).
 //
 // How: the invariant is that, after every store and after every call that
 // records a flow, wherever a recorded task may run, for each of its clauses
@@ -91,7 +92,7 @@ type taskFlow struct {
 // into q is no referent of q. It returns the flows it recorded or grew.
 func (c *checker) noteTaskFlows(st *state, ctx *stmtCtx, t *mir.Terminator, fv *flowView, entryH []setID) []int {
 	hasInto := fv != nil && slices.ContainsFunc(fv.intoTargets, func(ts []types.IntoTarget) bool { return len(ts) > 0 })
-	if fv == nil || len(fv.stores) == 0 && !hasInto {
+	if fv == nil || len(fv.stores) == 0 && !hasInto && (fv.boundary == nil || len(fv.boundary.Writes) == 0) {
 		return nil
 	}
 	args := c.body.Args[t.Args.Start:t.Args.End()]
@@ -170,7 +171,7 @@ func (c *checker) noteTaskFlows(st *state, ctx *stmtCtx, t *mir.Terminator, fv *
 			touched = append(touched, j)
 		}
 	}
-	return touched
+	return c.noteBoundaryTaskFlows(ctx, t, fv, entryH, scope, sp, helper, touched)
 }
 
 // scopeArg is the scope a call's arguments reach, and the parameter that
