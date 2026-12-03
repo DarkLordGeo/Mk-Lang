@@ -84,3 +84,24 @@ func TestWorkspaceMemberJobs_BuildInputOrder(t *testing.T) {
 		})
 	}
 }
+
+func TestWorkspaceMemberJobs_DLLCopyWrites(t *testing.T) {
+	dir := t.TempDir()
+	target := types.X86_64Windows
+	for _, kind := range []string{linkDynamic, linkLazy} {
+		t.Run(kind, func(t *testing.T) {
+			m := &Manifest{
+				Bins:  []Bin{{Name: "app", Root: "."}},
+				Links: []Link{{Kind: kind, Name: "payload.dll", Path: "ffi/source.DLL", Target: target.Name}},
+			}
+			got, ok := workspaceBuildIO(Config{Target: target}, dir, dir, m)
+			if want := pathKey(filepath.Join(dir, "payload.dll")); !ok || !slices.Contains(got.writes.files, want) {
+				t.Fatalf("%s DLL copy not in writes: %v", kind, got.writes.files)
+			}
+			m.Links[0].Name = "source.mk"
+			if _, ok := workspaceBuildIO(Config{Target: target}, dir, dir, m); ok {
+				t.Fatal("a DLL copy could change a later member's source listing")
+			}
+		})
+	}
+}

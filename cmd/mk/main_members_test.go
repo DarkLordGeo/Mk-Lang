@@ -7,16 +7,163 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
 )
+
+func TestWorkspace_JunctionLinkInput(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("needs a Windows directory junction and runs a Windows executable")
+	}
+	for _, layout := range []string{"workspace through junction", "cwd through junction", "input through junction"} {
+		t.Run(layout, func(t *testing.T) {
+			cwd := t.TempDir()
+			linkInput := "api.dll"
+			if layout == "input through junction" {
+				linkInput = "j/api.dll"
+			}
+			var bins strings.Builder
+			for i := range 8 {
+				fmt.Fprintf(&bins, "        pkg.Bin(name: \"pre%d\", root: \".\", kind: \"static\", runtime: \"none\"),\n", i)
+			}
+			ws := writeFiles(t, map[string]string{
+				"producer/pkg.mk": fmt.Sprintf(`const Package = pkg.Package(
+    name: "producer",
+    bins: [
+%s        pkg.Bin(name: "api", root: ".", kind: "dynamic", runtime: "none"),
+    ],
+)
+`, bins.String()),
+				"producer/api.mk": "export extern OldApi(): i32 {\n    return 11\n}\n",
+				"consumer/pkg.mk": fmt.Sprintf(`const Package = pkg.Package(
+    name: "consumer",
+    bins: [pkg.Bin(name: "consumer", root: ".")],
+    links: [pkg.Link(name: "api.dll", kind: "dynamic", path: %q, target: "x86_64-windows")],
+    unsafe_modules: ["."],
+)
+`, linkInput),
+				"consumer/main.mk": `extern Api(): i32
+
+export Main(sys: &System): int {
+    unsafe "Api takes no arguments and returns an integer" {
+        return int(Api())
+    }
+}
+`,
+			})
+			consumer := filepath.Join(ws, "consumer")
+			alias, target := filepath.Join(t.TempDir(), "junction"), ws
+			workspace := ws
+			switch layout {
+			case "workspace through junction":
+				cwd, workspace = consumer, alias
+			case "cwd through junction":
+				cwd = filepath.Join(alias, "consumer")
+			case "input through junction":
+				alias, target = filepath.Join(consumer, "j"), cwd
+			}
+			if out, err := exec.Command("cmd.exe", "/d", "/c", "mklink", "/J", alias, target).CombinedOutput(); err != nil {
+				t.Skipf("cannot create a directory junction: %v\n%s", err, out)
+			}
+			t.Cleanup(func() {
+				if err := os.Remove(alias); err != nil {
+					t.Errorf("remove junction: %v", err)
+				}
+			})
+			t.Chdir(cwd)
+
+			producer := filepath.Join(ws, "producer")
+			const targetFlag = "--target=x86_64-windows"
+			if st, out, errOut := mk("build", targetFlag, "--bin", "api", producer); st != 0 {
+				t.Fatalf("seed library: %d, stdout %q, stderr %q", st, out, errOut)
+			}
+			old, err := os.ReadFile("api.dll")
+			if err != nil {
+				t.Fatal(err)
+			}
+			for path, src := range map[string]string{
+				filepath.Join(ws, "pkg.mk"):       "const Package = pkg.Package(\n    name: \"workspace\",\n    members: [\"producer\", \"consumer\"],\n)\n",
+				filepath.Join(producer, "api.mk"): "export extern Api(): i32 {\n    return 22\n}\n",
+			} {
+				if err := os.WriteFile(path, []byte(src), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, jobs := range []string{"1", "8"} {
+				t.Run("j"+jobs, func(t *testing.T) {
+					if err := os.WriteFile("api.dll", old, 0o644); err != nil {
+						t.Fatal(err)
+					}
+					if st, out, errOut := mk("build", targetFlag, "--no-cache", "-j", jobs, workspace+"/..."); st != 0 {
+						t.Fatalf("build via junction: %d, stdout %q, stderr %q", st, out, errOut)
+					}
+					cmd := exec.Command(filepath.Join(cwd, "consumer.exe"))
+					out, err := cmd.CombinedOutput()
+					if cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != 22 {
+						t.Fatalf("consumer exit = %v, want 22: %v\n%s", cmd.ProcessState, err, out)
+					}
+				})
+			}
+		})
+	}
+}
+
+func TestWorkspace_ColdSharedExecutable(t *testing.T) {
+	files := map[string]string{}
+	names := []string{"third", "first", "second"}
+	for i, name := range names {
+		files[name+"/pkg.mk"] = fmt.Sprintf("const Package = pkg.Package(\n    name: \"pkg%s\",\n    bins: [pkg.Bin(name: \"shared\", root: \".\")],\n)\n", name)
+		var src strings.Builder
+		if i == 0 {
+			// Keep the first member compiling after the other two reach
+			// placement, even though it owns the first output turn.
+			for k := range 400 {
+				fmt.Fprintf(&src, "F%d(x: int): int {\n    var s := x\n    for i in 0..%d {\n        s = (s * 3 + i) %% 1000\n    }\n    return s\n}\n\n", k, k)
+			}
+			src.WriteString("export Main(sys: &System): int {\n    var t := 0\n")
+			for k := range 400 {
+				fmt.Fprintf(&src, "    t = (t + F%d(%d)) %% 7\n", k, k)
+			}
+			src.WriteString("    return 40 + t - t\n}\n")
+		} else {
+			fmt.Fprintf(&src, "export Main(sys: &System): int {\n    return %d\n}\n", i+40)
+		}
+		files[name+"/main.mk"] = src.String()
+	}
+	ws := memberFixture(t, files)
+	read := func(t *testing.T) []byte {
+		t.Helper()
+		b, err := os.ReadFile("shared.exe")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	t.Chdir(t.TempDir())
+	args := []string{"build", "--target=x86_64-windows", "--no-cache"}
+	for _, name := range names {
+		if st, out, errOut := mk(append(args, "-j", "1", filepath.Join(ws, name))...); st != 0 {
+			t.Fatalf("serial member %s: %d, stdout %q, stderr %q", name, st, out, errOut)
+		}
+	}
+	want := read(t)
+	t.Chdir(t.TempDir())
+	if st, out, errOut := mk(append(args, "-j", "8", ws+"/...")...); st != 0 {
+		t.Fatalf("parallel build: %d, stdout %q, stderr %q", st, out, errOut)
+	}
+	if !bytes.Equal(read(t), want) {
+		t.Fatal("the final cold shared.exe differs from the last member's serial output")
+	}
+}
 
 func memberFixture(t *testing.T, files map[string]string) string {
 	t.Helper()
