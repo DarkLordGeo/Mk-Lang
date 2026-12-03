@@ -17,6 +17,9 @@
 # mutants that the w-* witnesses do not). The w-* witnesses hold their
 # references in a struct with no arena, so each depends on its row alone; the
 # p-* witnesses are the precision pairs, with the allocator store rule's own clause written.
+# M-F3-star-q-by-q's witness is F3-star-q-referent-ok.mk, outside fld3/:
+# p-star-q.mk's walk reaches no place that takes a store, and a witness made
+# after FLD-3 has no measured before verdict for fld3/'s third line.
 #
 # No row cuts the readers of held sets: liveness, conflicts, results and B
 # read held, and the marks are a separate set beside it (entry.sh,
@@ -120,8 +123,8 @@ class P
 file internal/borrow/marks.go
 anchor \t\treturn c.w.shallow(ty.Elem)\n
 replace \t\treturn c.w.shallow(c.body.PlaceType(a.Operand.Place))\n
-note a precision row: the `*q into p` store's mark judges q's own type (&str, whose referent str is a carrier) instead of q's referent (str, shallow), so Push2's stores are deep and CopyAll owes `*xs into xs`
-witness fld3/p-star-q.mk
+note a precision row: the `*q into p` store's mark judges q's own type (&[]u8, whose referent []u8 is a carrier) instead of q's referent ([]u8, shallow), so Push2's stores are deep, the next Push2 walks through out's loan of d into the `mut Doc` d, and Copy2 owes `*ys into d`. fld3/p-star-q.mk cannot tell the marks apart: its walk reaches only xs, a shared reference to a read-only view of str, which takes no store
+witness F3-star-q-referent-ok.mk
 end
 
 mutant M-F3-skip-off
