@@ -25,7 +25,7 @@ var _ = flag.Bool("update", false, "no golden files in this package")
 // (the executable suffix for goos added).
 func fakeDir(t *testing.T, goos string, names ...string) string {
 	t.Helper()
-	d := t.TempDir()
+	d := filepath.Clean(t.TempDir())
 	for _, n := range names {
 		if goos == "windows" {
 			n += ".exe"
@@ -170,7 +170,7 @@ func TestDiscoverPrefersCompleteDir(t *testing.T) {
 // TestDiscoverMissingNamesSearched: the error names every directory in
 // search order and the missing tool.
 func TestDiscoverMissingNamesSearched(t *testing.T) {
-	a, b, c := t.TempDir(), t.TempDir(), t.TempDir()
+	a, b, c := filepath.Clean(t.TempDir()), filepath.Clean(t.TempDir()), filepath.Clean(t.TempDir())
 	_, err := Discover(fakeOpts("windows", map[string]string{"MK_LLVM": a, "PATH": c}, []string{b}))
 	var me *MissingError
 	if !errors.As(err, &me) {

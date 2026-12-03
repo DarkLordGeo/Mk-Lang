@@ -177,7 +177,7 @@ func TestCImport_MicrosoftHeaders(t *testing.T) {
 		t.Fatal(err)
 	}
 	if sys.Flavour != FlavourMicrosoft || sys.Triple != "x86_64-pc-windows-msvc" || len(sys.Dirs) != len(dirs)+1 ||
-		!slices.Equal(sys.Dirs[1:], dirs) || filepath.Dir(sys.Dirs[0]) != base {
+		!slices.Equal(sys.Dirs[1:], dirs) || filepath.Dir(sys.Dirs[0]) != filepath.Clean(base) {
 		t.Fatalf("system %+v", sys)
 	}
 	want := MicrosoftHeaders()

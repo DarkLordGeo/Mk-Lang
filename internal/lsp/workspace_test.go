@@ -211,8 +211,8 @@ func TestRootCeiling(t *testing.T) {
 	saved := rootCeiling
 	t.Cleanup(func() { rootCeiling = saved })
 	rootCeiling = ""
-	if got := rootKeyOf(file); got != "pkg:"+top {
-		t.Errorf("no ceiling: rootKeyOf = %q, want the package at %s", got, top)
+	if got := rootKeyOf(file); got != "pkg:"+filepath.Clean(top) {
+		t.Errorf("no ceiling: rootKeyOf = %q, want the package at %s", got, filepath.Clean(top))
 	}
 	for _, c := range []string{top, filepath.Join(top, "a")} {
 		rootCeiling = pathKey(c)

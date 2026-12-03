@@ -29,6 +29,7 @@ import (
 	"sync/atomic"
 
 	"mk/internal/ast"
+	"mk/internal/gen"
 	"mk/internal/iface"
 	"mk/internal/source"
 	"mk/internal/types"
@@ -203,6 +204,20 @@ func (fw *frontWorld) bodyPart(r types.Read) (source.Hash, bool) {
 		fw.w.front.bodyHashes.Store(b, h)
 	}
 	return h, ok
+}
+
+// pkgPart answers a ReadPkg read: for generator seal authority, the
+// current std or unsafe_modules grant of the named module in m's closure.
+func (fw *frontWorld) pkgPart(r types.Read) (source.Hash, bool) {
+	if r.Name == gen.SealReadName && fw.impls != nil {
+		for _, d := range fw.impls.mods {
+			if types.ModuleKey(d.path) == r.Key {
+				return gen.SealAuthorityHash(d.std || d.unsafe), true
+			}
+		}
+		return source.Hash{}, false
+	}
+	return fw.SessionWorld.Part(r)
 }
 
 // storeSlot takes one of the store slots, NumCPU of them, and returns its

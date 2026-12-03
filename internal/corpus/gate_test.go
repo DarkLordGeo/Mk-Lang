@@ -231,13 +231,14 @@ var cToolFiles = map[string]string{
 	// The system-libc mode: the link hint names the C
 	// header (math.h) a libc symbol is declared in, to say which glibc
 	// library supplies it; no C is compiled.
-	"internal/driver/links_libc.go":   "system-libc mode's link hint names a symbol's C header",
-	"internal/driver/sdkdir.go":       "stats um\\windows.h to locate the installed Windows SDK",
-	"internal/driver/sysgen.go":       "checks for vulkan.h, X11 and Wayland headers when generating shipped system views",
-	"internal/driver/sysgen_glibc.go": "reads GLIBC and LINUX_VERSION macros from sysroot features.h and version.h",
-	"internal/driver/workdir.go":      "--cpu floor: clang -dM -E of an empty C file reads predefined macros and compiles nothing",
-	"internal/sysview/table.go":       "system view catalog listing the SDK headers each shipped view binds",
-	"internal/toolchain/cc.go":        "clang -c of a package's c_sources",
+	"internal/driver/links_libc.go":       "system-libc mode's link hint names a symbol's C header",
+	"internal/driver/sdkdir.go":           "stats um\\windows.h to locate the installed Windows SDK",
+	"internal/driver/sysgen.go":           "checks for vulkan.h, X11 and Wayland headers when generating shipped system views",
+	"internal/driver/sysgen_glibc.go":     "reads GLIBC and LINUX_VERSION macros from sysroot features.h and version.h",
+	"internal/driver/workdir.go":          "--cpu floor: clang -dM -E of an empty C file reads predefined macros and compiles nothing",
+	"internal/driver/workspace_inputs.go": "records a library's generated C header path for workspace build ordering; no C is compiled",
+	"internal/sysview/table.go":           "system view catalog listing the SDK headers each shipped view binds",
+	"internal/toolchain/cc.go":            "clang -c of a package's c_sources",
 }
 
 // cSourcePath matches one pkg.CSource entry of a manifest and captures its

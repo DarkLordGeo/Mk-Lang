@@ -258,23 +258,15 @@ func closure(m *modNode) []*modNode {
 // is not done clean or has no part hashes (m then misses and is not
 // stored: it is computed against a failed or tainted module).
 func (fc *frontCache) prefix(m *modNode) (source.Hash, bool) {
-	deps := closure(m)
 	var imps []iface.ImportHash
-	for _, d := range deps {
+	for _, d := range closure(m) {
 		if !d.partsOK || (d.state.Load() != modDoneClean && !d.phase1) {
 			return source.Hash{}, false
 		}
 		imps = append(imps, iface.ImportHash{Path: d.path, API: d.api, Shape: d.shape})
 	}
-	c := source.NewHasher("mk.driver.modctx.v3")
+	c := source.NewHasher("mk.driver.modctx.v4")
 	c.Hash(fc.ctx)
-	// Authority to seal changes with a manifest grant, without changing
-	// a generator's signature, body, or the importing module's tokens.
-	c.Uvarint(uint64(len(deps)))
-	for _, d := range deps {
-		c.String(d.path)
-		c.Bool(d.std || d.unsafe)
-	}
 	c.Bool(m.std)
 	c.Bool(m.unsafe)
 	c.Bool(m.binRoot)
@@ -358,6 +350,8 @@ func (fw *frontWorld) Part(r types.Read) (source.Hash, bool) {
 		return fw.bodyPart(r) // genref.go: memoized per body
 	case types.ReadNoItem:
 		return fw.noItemPart(r) // membermiss.go
+	case types.ReadPkg:
+		return fw.pkgPart(r) // genref.go
 	case types.ReadExports, types.ReadShape:
 		// A shape part reads the closure's unsafe impls (withAsserts),
 		// fixed before m's bodies are checked, as its namespaces are: the
