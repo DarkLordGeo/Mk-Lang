@@ -224,12 +224,20 @@ func (u *unit) memberMiss(t types.TypeID, name *ast.Ident) {
 			it := u.c.cfg.Items.Get(mb.Item)
 			if mb.Kind == MemberField {
 				fields := declFields(u.c.declOfItem(it))
-				u.x.rec.fields(it.Key, it.Module == from.module)
-				if int(mb.Field) >= len(fields) || u.c.canSeeField(from, it, fields[mb.Field]) != accessAllowed {
+				if int(mb.Field) >= len(fields) {
+					continue
+				}
+				f := fields[mb.Field]
+				if it.Module == from.module && !f.Exported {
+					u.x.rec.fields(it.Key, true)
+				}
+				if u.c.canSeeField(from, it, f) != accessAllowed {
 					continue
 				}
 			} else {
-				u.x.rec.signature(it.Key)
+				if it.Module == from.module && !it.Exported {
+					u.x.rec.signature(it.Key)
+				}
 				if u.c.canSee(from, it) != accessAllowed {
 					continue
 				}
