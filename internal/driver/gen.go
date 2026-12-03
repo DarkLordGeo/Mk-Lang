@@ -87,7 +87,7 @@ func (b *build) stage4(m *modNode, rm *resolve.Module) {
 	var preview *resolve.GenPreview
 	if pass.NeedsStage4b() {
 		if out4a := pass.Stage4aPreview(); out4a != nil && out4a.AST != nil && len(out4a.AST.Items) > 0 {
-			preview = rm.AddGeneratedPreview(toGeneratedFile(out4a))
+			preview = rm.AddGeneratedPreview(toGeneratedFile(out4a, pass))
 			view4b := genViewFor()
 			ctx4b := newCtx(view4b)
 			updated := make(map[int]gen.Line)
@@ -136,20 +136,29 @@ func (b *build) stage4(m *modNode, rm *resolve.Module) {
 		}
 	}
 	if preview != nil && st.out.AST != nil {
-		rm.CommitGenerated(preview, toGeneratedFile(st.out))
+		rm.CommitGenerated(preview, toGeneratedFile(st.out, pass))
 		return
 	}
 	if st.out.AST == nil {
 		return
 	}
-	rm.AddGenerated([]resolve.GeneratedFile{toGeneratedFile(st.out)})
+	rm.AddGenerated([]resolve.GeneratedFile{toGeneratedFile(st.out, pass)})
 }
 
-func toGeneratedFile(out *gen.Output) resolve.GeneratedFile {
+func toGeneratedFile(out *gen.Output, pass *gen.Pass) resolve.GeneratedFile {
 	gf := resolve.GeneratedFile{File: out.AST}
+	// Output records line keys rather than slots. They can have gaps, and
+	// preview and final output may group the same lines differently.
+	lines := pass.Lines()
+	slots := make(map[int]int, len(lines))
+	for i, line := range lines {
+		slots[line.Index] = i
+	}
 	for _, it := range out.AST.Items {
 		if o, ok := out.OriginOf(it); ok {
-			gf.Origins = append(gf.Origins, resolve.NodeOrigin{Node: it.ID(), Origin: o.GenOrigin()})
+			origin := o.GenOrigin()
+			origin.GenModule, origin.Sealed = pass.LineProvenance(slots[o.Line])
+			gf.Origins = append(gf.Origins, resolve.NodeOrigin{Node: it.ID(), Origin: origin})
 		}
 	}
 	for _, o := range out.Origins {
