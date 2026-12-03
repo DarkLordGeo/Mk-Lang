@@ -11,6 +11,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -126,7 +127,19 @@ func TestProcessCount_DevBackends(t *testing.T) {
 			if cold.counts["final-link"] != 1 || cold.counts["index-link"] != 0 || cold.counts["thin-backend"] != 0 {
 				t.Errorf("dev should start one final linker only, got %v", cold.counts)
 			}
-			if len(warm.counts) != 0 || len(warm.r.Trace.PacksCompiled) != 0 || !bytes.Equal(cold.exe, warm.exe) {
+			maxProbe := 0
+			if runtime.GOOS == "windows" {
+				// Windows toolchain discovery always probes clang --version
+				// rather than reusing a stat-only memo.
+				maxProbe = 1
+			}
+			warmUnexpected := warm.counts["probe"] > maxProbe
+			for class, n := range warm.counts {
+				if class != "probe" && n != 0 {
+					warmUnexpected = true
+				}
+			}
+			if warmUnexpected || len(warm.r.Trace.PacksCompiled) != 0 || !bytes.Equal(cold.exe, warm.exe) {
 				t.Errorf("unchanged warm build launched tools, compiled packs or changed the executable: %v", warm.counts)
 			}
 			for _, r := range []processCountRun{cold, warm} {
