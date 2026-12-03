@@ -29,7 +29,7 @@ func TestHostSDK_Order(t *testing.T) {
 		dirs         []string
 		source       string
 	}{
-		{"variable first", "x86_64-windows", env(map[string]string{"MK_SYSROOT_x86_64-windows": pf, "MK_EVIDENCE": ev}, "windows", kits), []string{pf}, "MK_SYSROOT_x86_64-windows"},
+		{"variable first", "x86_64-windows", env(map[string]string{"MK_SYSROOT_x86_64-windows": pf, "MK_EVIDENCE": ev}, "windows", kits), []string{filepath.Clean(pf)}, "MK_SYSROOT_x86_64-windows"},
 		{"registry", "x86_64-windows", env(map[string]string{"MK_EVIDENCE": ev}, "windows", kits),
 			[]string{filepath.Join(inc, "um"), filepath.Join(inc, "shared"), filepath.Join(inc, "ucrt")}, "the Windows SDK 10.0.1.0 at " + kits + " (the registry's KitsRoot10)"},
 		{"default directory", "x86_64-windows", env(map[string]string{"ProgramFiles(x86)": filepath.Dir(filepath.Dir(kits))}, "windows", t.TempDir()), nil, ""},
