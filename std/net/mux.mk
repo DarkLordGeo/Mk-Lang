@@ -366,7 +366,8 @@ export Mux.Of[T: MuxEngine + Send + Share](h: &Heap, b: core.SealedBox): Mux fro
 
 /// Opens a stream. With `wait` false, returns none immediately when the
 /// peer's stream limit is reached; with `wait` true, waits for credit.
-/// Errors: Canceled, MuxClosed, or engine errors. O(1) besides any wait.
+/// Errors: Canceled, MuxClosed, or engine errors. O(1) besides any wait;
+/// allocates nothing here (the engine may allocate stream state on its heap).
 export Mux.Open(&self, io: Io, uni: bool, wait: bool): Error!?MuxStream {
     f := self.do_open
     res := try f(self, io, uni, wait)
@@ -383,7 +384,8 @@ export Mux.Open(&self, io: Io, uni: bool, wait: bool): Error!?MuxStream {
 
 /// Returns the next stream the peer opened; none at once when `wait` is
 /// false. Errors: Canceled, MuxClosed, or engine errors. O(1) besides any
-/// wait.
+/// wait; allocates nothing here (the engine may allocate stream state on its
+/// heap).
 export Mux.Accept(&self, io: Io, uni: bool, wait: bool): Error!?MuxStream {
     f := self.do_accept
     res := try f(self, io, uni, wait)
@@ -409,7 +411,8 @@ export Mux.Read(&self, io: Io, s: &MuxStream, buf: mut []u8, wait: bool): Error!
 
 /// Writes all of `data`, then the stream's end when `fin` is true. Waits for
 /// flow-control credit. Fails with StreamReset when the peer sent
-/// STOP_SENDING, MuxClosed, or Canceled. O(data.Len()) besides any wait.
+/// STOP_SENDING, MuxClosed, or Canceled. O(data.Len()) besides any wait;
+/// allocates nothing here (the engine may buffer on its heap).
 export Mux.Write(&self, io: Io, s: &MuxStream, data: []u8, fin: bool): Error!void {
     f := self.do_write
     try f(self, io, s.id, s.gen_, data, fin)
@@ -425,45 +428,50 @@ export Mux.Credit(&self, s: &MuxStream, total: i64) {
 
 /// Waits until one of `ids` is readable (data, end, or reset) or, when
 /// `incoming` is true, a new peer stream can be accepted. Errors: Canceled,
-/// MuxClosed. O(ids.Len()) per wake.
+/// MuxClosed. O(ids.Len()) per wake; allocates nothing here.
 export Mux.Wait(&self, io: Io, ids: []i64, incoming: bool): Error!MuxReady {
     f := self.do_wait
     return try f(self, io, ids, incoming)
 }
 
-/// Abandons sending on `s` (RESET_STREAM) with `code`. Never waits. O(1).
+/// Abandons sending on `s` (RESET_STREAM) with `code`. Never waits. O(1);
+/// allocates nothing here.
 export Mux.Reset(&self, s: &MuxStream, code: u64) {
     f := self.do_reset
     f(self, s.id, s.gen_, code)
 }
 
-/// Abandons receiving on `s` (STOP_SENDING) with `code`. Never waits. O(1).
+/// Abandons receiving on `s` (STOP_SENDING) with `code`. Never waits. O(1);
+/// allocates nothing here.
 export Mux.Stop(&self, s: &MuxStream, code: u64) {
     f := self.do_stop
     f(self, s.id, s.gen_, code)
 }
 
-/// Releases the stream handle `s` back to the connection. O(1).
+/// Releases the stream handle `s` back to the connection. O(1); allocates
+/// nothing.
 export Mux.Release(&self, s: MuxStream) {
     MuxStream(id, gen_) := s
     f := self.do_release
     f(self, id, gen_)
 }
 
-/// Returns the peer's current stream and idle limits. O(1).
+/// Returns the peer's current stream and idle limits. O(1); allocates
+/// nothing.
 export Mux.Limits(&self): MuxLimits {
     f := self.do_limits
     return f(self)
 }
 
 /// Processes what is queued without waiting and reports whether the
-/// connection can take a new stream. O(datagrams queued).
+/// connection can take a new stream. O(datagrams queued); allocates nothing
+/// here.
 export Mux.Usable(&self, io: Io): bool {
     f := self.do_usable
     return f(self, io)
 }
 
-/// Returns the peer's address, if known. O(1).
+/// Returns the peer's address, if known. O(1); allocates nothing.
 export Mux.PeerAddr(&self): ?Addr {
     f := self.do_peer
     return f(self)
@@ -471,7 +479,7 @@ export Mux.PeerAddr(&self): ?Addr {
 
 /// Closes the connection with application `code` (no draining wait). On
 /// failure, `self` stays the caller's to Abandon or retry. O(1) besides
-/// sending the close frame.
+/// sending the close frame; allocates nothing here.
 export Mux.Close(self, io: Io, code: u64): Error!void {
     f := self.do_close
     try f(&self, io, code)
@@ -479,7 +487,7 @@ export Mux.Close(self, io: Io, code: u64): Error!void {
 }
 
 /// Releases the connection without waiting or speaking to the peer. O(1)
-/// here plus the engine's Abandon.
+/// here plus the engine's Abandon; allocates nothing.
 export Mux.Abandon(self) {
     Mux(box, heap, do_abandon, ..) := self
     do_abandon(box, heap)
@@ -600,26 +608,28 @@ export MuxListener.Of[T: MuxListening + Send + Share](h: &Heap, b: core.SealedBo
 }
 
 /// Reads the listener's socket and routes packets until `io`'s scope is
-/// cancelled. Errors: Canceled or socket errors.
+/// cancelled. Errors: Canceled or socket errors. O(packets routed) until
+/// cancelled; allocates nothing here (the engine allocates per connection).
 export MuxListener.Run(&self, io: Io): Error!void {
     f := self.do_run
     try f(self, io)
 }
 
 /// Accepts the next incoming multiplexed connection, allocated on `self`'s
-/// heap. Errors: Canceled, Closed, or engine errors.
+/// heap. Errors: Canceled, Closed, or engine errors. O(1) besides any wait.
 export MuxListener.Accept(&self, io: Io): Error!Mux {
     f := self.do_accept
     return try f(self, self.heap, io)
 }
 
-/// Returns the bound port. O(1).
+/// Returns the bound port. O(1); allocates nothing.
 export MuxListener.Port(&self): int {
     f := self.do_port
     return f(self)
 }
 
-/// Releases the listener and its socket. O(1) here plus Abandon.
+/// Releases the listener and its socket. O(1) here plus Abandon; allocates
+/// nothing.
 export MuxListener.Close(self) {
     MuxListener(box, heap, do_abandon, ..) := self
     do_abandon(box, heap)

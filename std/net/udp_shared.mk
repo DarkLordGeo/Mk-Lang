@@ -59,8 +59,8 @@ export SharedDatagram.Send(&self, io: Io, data: []u8, to: ?Addr): Error!void {
 /// Sends `buf` as datagrams of `seg` bytes each (the last may be shorter), in
 /// order, to `to` (or the connected peer when `to` is none). Fails with
 /// Os(code: 0) when `seg <= 0`, or with Send's errors; an earlier datagram may
-/// have been sent on failure. One syscall per datagram in this release;
-/// allocates nothing.
+/// have been sent on failure. O(buf.Len() / seg) runtime calls (one per
+/// datagram); allocates nothing.
 export SharedDatagram.SendBatch(&self, io: Io, buf: []u8, seg: int, to: ?Addr): Error!void {
     if seg <= 0 {
         try CancelPoint(io)

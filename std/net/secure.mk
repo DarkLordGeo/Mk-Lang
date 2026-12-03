@@ -46,7 +46,8 @@ export Secure.Of[T: Share](c: core.ErasedCall): Secure from c {
 /// none. Both are calls on a state of type T, and std made each with
 /// core.TypedCall.Of, so a function of another type is refused at compile
 /// time. Only std calls this: no program can build a core.TypedCall.
-/// Provisional. O(1); allocates nothing.
+/// Provisional. O(1); allocates nothing. Never fails (the wrapped handshake
+/// calls report Error on failure).
 export Secure.OfAlpn[T: Share](c: core.TypedCall[fn(&T, h: &Heap into conn, io: Io, conn: Conn, host: str): Error!Conn from h, conn], n: core.TypedCall[fn(&T, h: &Heap into conn, io: Io, conn: Conn, host: str, offer: []str): Error!(conn: Conn, chosen: int) from h, conn]): Secure from c, n {
     return Secure(call: c.call, thunk: SecureCall[T], nego: some(n.call), negotiate: NegotiateCall[T])
 }

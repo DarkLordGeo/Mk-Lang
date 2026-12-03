@@ -654,7 +654,9 @@ export Datagram.DontFragment(&self): Error!bool
 
 - Errors: Error (Canceled, Closed, OutOfMemory, AddrInUse, InvalidAddress, MuxClosed(code: u64, app: bool, peer: bool), Os(code: i64), Refused, Reset, SecureFailed(why: SecureFailure), StreamReset(code: u64), Unreachable, Unsupported, time.TimedOut)
 
-Reports whether IP Don't Fragment is currently set on this native UDP socket.
+Reports whether IP Don't Fragment is currently set on this native UDP
+socket. Errors: Unsupported on a non-native socket (Sim, Tape), or Os.
+One runtime call; allocates nothing.
 
 ### `Datagram.LocalAddr`
 
@@ -739,7 +741,8 @@ export Datagram.SetDontFragment(&self): Error!void
 
 Sets IP Don't Fragment (`IP_DONTFRAGMENT` / `IP_MTU_DISCOVER` on IPv4;
 `IPV6_DONTFRAG` / `IPV6_MTU_DISCOVER` on IPv6) where the OS allows.
-Errors: Unsupported on a non-native socket (Sim, Tape), or Os.
+Errors: Unsupported on a non-native socket (Sim, Tape), or Os. One
+runtime call; allocates nothing.
 
 ### `Datagram.Share`
 
@@ -815,7 +818,8 @@ pipe instance, its PID since reused, is not told apart). Fails with
 `Unsupported` off Windows or under a simulated `Io`, `Refused` if nothing
 is listening, `Os(code: 5)` when the pipe's security descriptor does not
 admit this process, `Reset` when the server exited before it could be
-held, or `Canceled`.
+held, or `Canceled`. O(retries) runtime calls while busy; allocates one
+runtime pipe handle slot.
 
 ### `DuplicateHandle`
 
@@ -934,6 +938,7 @@ Opens a Windows named-pipe server listening on `name` (`\\.\pipe\<name>`)
 with the default security descriptor. Fails with `Unsupported` off Windows
 or under a simulated `Io`, `InvalidAddress` for a malformed pipe path,
 `AddrInUse` if another server already holds that name, or `Canceled`.
+O(name.Len()) plus one runtime call; allocates nothing.
 
 ### `ListenWinPipeWith`
 
@@ -949,7 +954,9 @@ form (as `"D:P(A;;GA;;;SY)(A;;GA;;;OW)"`; `""` is the default descriptor),
 so a broker decides who may connect: a client the DACL does not admit
 fails to dial with `Os(code: 5)`. Fails as `ListenWinPipe`, and with
 `InvalidAddress` for an SDDL string longer than 4095 UTF-16 units and
-`Os` with the system's code for a malformed one.
+`Os` with the system's code for a malformed one. O(name.Len() + sddl.Len())
+plus OS calls; allocates the security descriptor via Windows LocalAlloc
+when `sddl` is non-empty (freed by `Close`).
 
 ### `ListenWith`
 
@@ -1054,7 +1061,7 @@ export Mux.Abandon(self)
 ```
 
 Releases the connection without waiting or speaking to the peer. O(1)
-here plus the engine's Abandon.
+here plus the engine's Abandon; allocates nothing.
 
 ### `Mux.Accept`
 
@@ -1066,7 +1073,8 @@ export Mux.Accept(&self, io: Io, uni: bool, wait: bool): Error!?MuxStream
 
 Returns the next stream the peer opened; none at once when `wait` is
 false. Errors: Canceled, MuxClosed, or engine errors. O(1) besides any
-wait.
+wait; allocates nothing here (the engine may allocate stream state on its
+heap).
 
 ### `Mux.Close`
 
@@ -1078,7 +1086,7 @@ export Mux.Close(self, io: Io, code: u64): Error!void
 
 Closes the connection with application `code` (no draining wait). On
 failure, `self` stays the caller's to Abandon or retry. O(1) besides
-sending the close frame.
+sending the close frame; allocates nothing here.
 
 ### `Mux.Credit`
 
@@ -1096,7 +1104,8 @@ nothing.
 export Mux.Limits(&self): MuxLimits
 ```
 
-Returns the peer's current stream and idle limits. O(1).
+Returns the peer's current stream and idle limits. O(1); allocates
+nothing.
 
 ### `Mux.Open`
 
@@ -1108,7 +1117,8 @@ export Mux.Open(&self, io: Io, uni: bool, wait: bool): Error!?MuxStream
 
 Opens a stream. With `wait` false, returns none immediately when the
 peer's stream limit is reached; with `wait` true, waits for credit.
-Errors: Canceled, MuxClosed, or engine errors. O(1) besides any wait.
+Errors: Canceled, MuxClosed, or engine errors. O(1) besides any wait;
+allocates nothing here (the engine may allocate stream state on its heap).
 
 ### `Mux.PeerAddr`
 
@@ -1116,7 +1126,7 @@ Errors: Canceled, MuxClosed, or engine errors. O(1) besides any wait.
 export Mux.PeerAddr(&self): ?Addr
 ```
 
-Returns the peer's address, if known. O(1).
+Returns the peer's address, if known. O(1); allocates nothing.
 
 ### `Mux.Read`
 
@@ -1137,7 +1147,8 @@ Canceled (with nothing consumed). O(buf.Len()) besides any wait.
 export Mux.Release(&self, s: MuxStream)
 ```
 
-Releases the stream handle `s` back to the connection. O(1).
+Releases the stream handle `s` back to the connection. O(1); allocates
+nothing.
 
 ### `Mux.Reset`
 
@@ -1145,7 +1156,8 @@ Releases the stream handle `s` back to the connection. O(1).
 export Mux.Reset(&self, s: &MuxStream, code: u64)
 ```
 
-Abandons sending on `s` (RESET_STREAM) with `code`. Never waits. O(1).
+Abandons sending on `s` (RESET_STREAM) with `code`. Never waits. O(1);
+allocates nothing here.
 
 ### `Mux.Stop`
 
@@ -1153,7 +1165,8 @@ Abandons sending on `s` (RESET_STREAM) with `code`. Never waits. O(1).
 export Mux.Stop(&self, s: &MuxStream, code: u64)
 ```
 
-Abandons receiving on `s` (STOP_SENDING) with `code`. Never waits. O(1).
+Abandons receiving on `s` (STOP_SENDING) with `code`. Never waits. O(1);
+allocates nothing here.
 
 ### `Mux.Usable`
 
@@ -1162,7 +1175,8 @@ export Mux.Usable(&self, io: Io): bool
 ```
 
 Processes what is queued without waiting and reports whether the
-connection can take a new stream. O(datagrams queued).
+connection can take a new stream. O(datagrams queued); allocates nothing
+here.
 
 ### `Mux.Wait`
 
@@ -1174,7 +1188,7 @@ export Mux.Wait(&self, io: Io, ids: []i64, incoming: bool): Error!MuxReady
 
 Waits until one of `ids` is readable (data, end, or reset) or, when
 `incoming` is true, a new peer stream can be accepted. Errors: Canceled,
-MuxClosed. O(ids.Len()) per wake.
+MuxClosed. O(ids.Len()) per wake; allocates nothing here.
 
 ### `Mux.Write`
 
@@ -1186,7 +1200,8 @@ export Mux.Write(&self, io: Io, s: &MuxStream, data: []u8, fin: bool): Error!voi
 
 Writes all of `data`, then the stream's end when `fin` is true. Waits for
 flow-control credit. Fails with StreamReset when the peer sent
-STOP_SENDING, MuxClosed, or Canceled. O(data.Len()) besides any wait.
+STOP_SENDING, MuxClosed, or Canceled. O(data.Len()) besides any wait;
+allocates nothing here (the engine may buffer on its heap).
 
 ### `MuxClosed`
 
@@ -1281,7 +1296,7 @@ export MuxListener.Accept(&self, io: Io): Error!Mux
 - Errors: Error (Canceled, Closed, OutOfMemory, AddrInUse, InvalidAddress, MuxClosed(code: u64, app: bool, peer: bool), Os(code: i64), Refused, Reset, SecureFailed(why: SecureFailure), StreamReset(code: u64), Unreachable, Unsupported, time.TimedOut)
 
 Accepts the next incoming multiplexed connection, allocated on `self`'s
-heap. Errors: Canceled, Closed, or engine errors.
+heap. Errors: Canceled, Closed, or engine errors. O(1) besides any wait.
 
 ### `MuxListener.Close`
 
@@ -1289,7 +1304,8 @@ heap. Errors: Canceled, Closed, or engine errors.
 export MuxListener.Close(self)
 ```
 
-Releases the listener and its socket. O(1) here plus Abandon.
+Releases the listener and its socket. O(1) here plus Abandon; allocates
+nothing.
 
 ### `MuxListener.Port`
 
@@ -1297,7 +1313,7 @@ Releases the listener and its socket. O(1) here plus Abandon.
 export MuxListener.Port(&self): int
 ```
 
-Returns the bound port. O(1).
+Returns the bound port. O(1); allocates nothing.
 
 ### `MuxListener.Run`
 
@@ -1308,7 +1324,8 @@ export MuxListener.Run(&self, io: Io): Error!void
 - Errors: Error (Canceled, Closed, OutOfMemory, AddrInUse, InvalidAddress, MuxClosed(code: u64, app: bool, peer: bool), Os(code: i64), Refused, Reset, SecureFailed(why: SecureFailure), StreamReset(code: u64), Unreachable, Unsupported, time.TimedOut)
 
 Reads the listener's socket and routes packets until `io`'s scope is
-cancelled. Errors: Canceled or socket errors.
+cancelled. Errors: Canceled or socket errors. O(packets routed) until
+cancelled; allocates nothing here (the engine allocates per connection).
 
 ### `MuxListening`
 
@@ -1674,8 +1691,8 @@ export SharedDatagram.SendBatch(&self, io: Io, buf: []u8, seg: int, to: ?Addr): 
 Sends `buf` as datagrams of `seg` bytes each (the last may be shorter), in
 order, to `to` (or the connected peer when `to` is none). Fails with
 Os(code: 0) when `seg <= 0`, or with Send's errors; an earlier datagram may
-have been sent on failure. One syscall per datagram in this release;
-allocates nothing.
+have been sent on failure. O(buf.Len() / seg) runtime calls (one per
+datagram); allocates nothing.
 
 ### `SharedDatagram.TryRecv`
 
@@ -1995,8 +2012,8 @@ export WinCurrentPid(): Error!u32
 
 - Errors: Error (Canceled, Closed, OutOfMemory, AddrInUse, InvalidAddress, MuxClosed(code: u64, app: bool, peer: bool), Os(code: i64), Refused, Reset, SecureFailed(why: SecureFailure), StreamReset(code: u64), Unreachable, Unsupported, time.TimedOut)
 
-Returns the current process's Windows process ID, or `Unsupported` outside
-Windows. O(1); allocates nothing.
+Returns the current process's Windows process ID. Fails with `Unsupported`
+outside Windows. O(1); allocates nothing.
 
 ### `WinPipe`
 
@@ -2018,7 +2035,7 @@ export WinPipe.Close(self)
 Closes the pipe handle and releases the peer process. The copies staged
 by `SendHandles` frames the peer never claimed are closed when the peer
 has hung up or exited; while it is still connected they stay for it to
-take. Never fails.
+take. Never fails. O(unclaimed frames) OS calls; allocates nothing.
 
 ### `WinPipe.PeerPid`
 
@@ -2027,7 +2044,8 @@ export WinPipe.PeerPid(&self): u32
 ```
 
 Returns the kernel-authenticated process ID of the connected peer. The
-process is held open from connect, so the ID names it until `Close`. O(1).
+process is held open from connect, so the ID names it until `Close`. O(1);
+allocates nothing.
 
 ### `WinPipe.PushHandles`
 
@@ -2047,6 +2065,8 @@ duplicate into the peer, `Unsupported` off Windows, and `Os` when a handle
 cannot be duplicated. The duplicates made in the peer are closed there
 when no byte of the frame was written; once any was, they are the peer's
 (it may already hold them), and the pipe is out of step: close it.
+O(data.Len() + handles.Len()) across runtime calls; allocates nothing on
+the Mk heap.
 
 ### `WinPipe.Read`
 
@@ -2056,7 +2076,9 @@ export WinPipe.Read(mut self, io: Io, buf: mut []u8): Error!int
 
 - Errors: Error (Canceled, Closed, OutOfMemory, AddrInUse, InvalidAddress, MuxClosed(code: u64, app: bool, peer: bool), Os(code: i64), Refused, Reset, SecureFailed(why: SecureFailure), StreamReset(code: u64), Unreachable, Unsupported, time.TimedOut)
 
-Reads up to `buf.Len()` bytes from the pipe. Returns 0 on EOF.
+Reads up to `buf.Len()` bytes from the pipe. Returns 0 on EOF. Fails with
+`Canceled`, `Reset`, `Closed`, or `Os`. One runtime call; allocates
+nothing.
 
 ### `WinPipe.RecvHandles`
 
@@ -2080,7 +2102,8 @@ it back, or the word names no token; nothing the frame names is touched),
 `Os(code: 5)` when this process may not take handles from the
 peer, `Os` when a word names no handle of the sender (every handle the
 frame named is then closed), and `OutOfMemory` when `into` cannot grow
-(the received handles are closed).
+(the received handles are closed). O(buf.Len() + handles received) across
+runtime calls; allocates only when growing `into` on `a`.
 
 ### `WinPipe.SendHandles`
 
@@ -2107,7 +2130,8 @@ privileged); a sandboxed peer that cannot gets handles from its broker's
 `PushHandles` instead. Fails with `Os(code: 0)` for an empty `data` or a
 count outside 1 to 64, `Unsupported` off Windows, and `Os` when a handle
 cannot be duplicated. After a failure once part of the frame was written
-the pipe is out of step: close it.
+the pipe is out of step: close it. O(data.Len() + handles.Len()) across
+runtime calls; allocates nothing on the Mk heap.
 
 ### `WinPipe.TrustPushedHandles`
 
@@ -2118,7 +2142,8 @@ export WinPipe.TrustPushedHandles(mut self)
 Lets `RecvHandles` accept frames from the peer's `PushHandles`, whose
 handle words are taken as handles of this process as written. Call it
 only on a pipe to a broker this process trusts (its `PeerPid` checked):
-a peer that is trusted can name any handle of this process. O(1).
+a peer that is trusted can name any handle of this process. O(1);
+allocates nothing.
 
 ### `WinPipe.WriteAll`
 
@@ -2128,7 +2153,8 @@ export WinPipe.WriteAll(&self, io: Io, data: []u8): Error!void
 
 - Errors: Error (Canceled, Closed, OutOfMemory, AddrInUse, InvalidAddress, MuxClosed(code: u64, app: bool, peer: bool), Os(code: i64), Refused, Reset, SecureFailed(why: SecureFailure), StreamReset(code: u64), Unreachable, Unsupported, time.TimedOut)
 
-Writes every byte of `data` to the pipe.
+Writes every byte of `data` to the pipe. Fails with `Canceled`, `Reset`,
+`Closed`, or `Os`. O(data.Len()) across runtime calls; allocates nothing.
 
 ### `WinPipeListener`
 
@@ -2156,7 +2182,8 @@ process keeps its pipe end, and its PID is reused, the held process is
 the PID's new owner, so a broker that hands handles to clients accepts
 promptly and guards the pipe with `ListenWinPipeWith`.
 Fails with `Canceled`, `Unsupported`, `Reset` when the client exited
-before it could be held, or `Os`.
+before it could be held, or `Os`. O(1) runtime calls besides any wait;
+allocates one runtime pipe handle slot.
 
 ### `WinPipeListener.Close`
 
@@ -2164,6 +2191,7 @@ before it could be held, or `Os`.
 export WinPipeListener.Close(self)
 ```
 
-Closes the listening pipe and any standby instance. Never fails.
+Closes the listening pipe and any standby instance. Never fails. O(1) OS
+calls; allocates nothing.
 
 <!-- api:end -->
