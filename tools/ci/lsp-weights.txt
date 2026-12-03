@@ -1,0 +1,18 @@
+# Estimated relative weights (seconds at GOMAXPROCS=4) for LPT shard balancing of internal/lsp.
+56.5 TestLSPStdSweep
+25.0 TestLSPStdCoverage
+14.5 TestFileInfo_CorpusParity
+11.0 TestLSPStatIdentity_StdRootManifest
+8.5 TestLSPStatIdentity_StdReferences
+8.5 TestLSPStdProbes
+8.0 TestLSPLatencyLargeFile
+8.0 TestLSPHoverMatchesQuerySig
+7.0 TestLSPCodeActionsExtra
+7.0 TestLSPCompletionImport
+4.5 TestLSPStatIdentity_ClosedModuleWithoutWatcher
+3.0 TestLSPCompletionMembersStayInModule
+3.0 TestKeywordTable
+2.5 TestLSPCodeActionsVerified
+2.0 TestLSPDependantsRecheck
+2.0 TestLSPDeterministicOrder
+2.0 TestLSPClauseActionsVerified

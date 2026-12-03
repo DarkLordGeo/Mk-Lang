@@ -15,9 +15,10 @@
 #       * lsp (-short, internal/lsp) on ubuntu-24.04
 #   - full (default for workflow_call from release.yml/nightly.yml, or manual
 #     workflow_dispatch with mode=full):
-#     the complete non-short matrix on every OS in inputs.oses (checks,
-#     driver-0..7, corpus, lsp, others with only tools/bench in -short), plus
-#     native macOS (Apple silicon & Intel) and AArch64 Linux jobs when
+#     the complete non-short matrix on every OS in inputs.oses (corpus-0..2,
+#     others-std, others-core with only tools/bench in -short, driver-0..7,
+#     lsp-0..1, checks), ordered heaviest-first across both OSes, plus native
+#     macOS (Apple silicon & Intel) and AArch64 Linux jobs when
 #     include_extra_hosts is true (or on manual full dispatch).
 #
 # How: runs with a read-only token and no secrets, so a pull request from a
@@ -126,15 +127,23 @@ jobs:
                   })
           else:
               parts = [
-                  "checks",
+                  "corpus-0", "corpus-1", "corpus-2",
+                  "others-std", "others-core",
                   "driver-0", "driver-1", "driver-2", "driver-3",
                   "driver-4", "driver-5", "driver-6", "driver-7",
-                  "corpus", "lsp", "others",
+                  "lsp-0", "lsp-1",
+                  "checks",
               ]
+              def shards_for(part):
+                  if part.startswith("corpus-"):
+                      return "3"
+                  if part.startswith("lsp-"):
+                      return "2"
+                  return "8"
               entries = [
-                  {"os": runner_os, "part": part, "mode": "full", "shards": "8"}
-                  for runner_os in oses
+                  {"os": runner_os, "part": part, "mode": "full", "shards": shards_for(part)}
                   for part in parts
+                  for runner_os in oses
               ]
 
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
@@ -151,7 +160,7 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.matrix) }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: ${{ needs.plan.outputs.mode == 'full' && 150 || 60 }}
+    timeout-minutes: ${{ needs.plan.outputs.mode == 'full' && 90 || 60 }}
     defaults:
       run:
         # Git Bash on the hosted Windows images.
@@ -194,14 +203,14 @@ jobs:
       # Cache the verified Windows LLVM installer archive and extract it via 7z
       # into $RUNNER_TEMP/llvm instead of running the slow NSIS uninstaller/installer.
       - name: Cache LLVM archive (Windows)
-        if: runner.os == 'Windows' && matrix.part != 'lsp'
+        if: runner.os == 'Windows' && !startsWith(matrix.part, 'lsp')
         uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: ${{ runner.temp }}/llvm-archive
           key: llvm-win64-${{ env.LLVM_VERSION }}-${{ env.LLVM_WIN64_SHA256 }}
 
       - name: LLVM (Windows)
-        if: runner.os == 'Windows' && matrix.part != 'lsp'
+        if: runner.os == 'Windows' && !startsWith(matrix.part, 'lsp')
         run: |
           arch_dir="$RUNNER_TEMP/llvm-archive"
           mkdir -p "$arch_dir"
@@ -227,14 +236,14 @@ jobs:
       # Official LLVM archive for Linux x86-64, cached and SHA-256 verified on
       # every run (replaces slow apt.llvm.org repository setup and installs).
       - name: Cache LLVM archive (Linux)
-        if: runner.os == 'Linux' && matrix.part != 'lsp'
+        if: runner.os == 'Linux' && !startsWith(matrix.part, 'lsp')
         uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: ${{ runner.temp }}/llvm-archive
           key: llvm-linux-x64-${{ env.LLVM_VERSION }}-${{ env.LLVM_LINUX_SHA256 }}
 
       - name: LLVM (Linux)
-        if: runner.os == 'Linux' && matrix.part != 'lsp'
+        if: runner.os == 'Linux' && !startsWith(matrix.part, 'lsp')
         run: |
           arch_dir="$RUNNER_TEMP/llvm-archive"
           mkdir -p "$arch_dir"
@@ -283,7 +292,7 @@ jobs:
           SHARD_COUNT: ${{ matrix.shards }}
           OTHER_P: ${{ matrix.mode == 'fast' && (startsWith(matrix.os, 'windows') && '3' || '4') || '2' }}
           # Well below timeout-minutes, so a hung test prints its stacks.
-          TEST_TIMEOUT: ${{ matrix.mode == 'fast' && '45m' || '120m' }}
+          TEST_TIMEOUT: ${{ matrix.mode == 'fast' && '45m' || '75m' }}
         run: |
           if [ "$CI_TIER" = "fast" ]; then
             export TEST_SHORT=1
@@ -295,6 +304,22 @@ jobs:
                 ./internal/driver
               ;;
             driver-*) export CI_MODE=driver SHARD_INDEX=${PART#driver-} ;;
+            corpus-*)
+              export CI_MODE=shard SHARD_PKG=./internal/corpus SHARD_WEIGHTS=corpus-weights.txt \
+                SHARD_COUNT=3 SHARD_INDEX=${PART#corpus-} SHARD_INCLUDE_FUZZ=1 SHARD_MEM=10GiB
+              ;;
+            lsp-*)
+              export CI_MODE=shard SHARD_PKG=./internal/lsp SHARD_WEIGHTS=lsp-weights.txt \
+                SHARD_COUNT=2 SHARD_INDEX=${PART#lsp-} SHARD_MEM=10GiB
+              ;;
+            others-std)
+              export CI_MODE=others PKGS="mk/internal/stdtest mk/tools/release mk/tools/dogfood" OTHER_P=3
+              ;;
+            others-core)
+              export CI_MODE=others \
+                EXCLUDE_PKGS="mk/internal/corpus mk/internal/lsp mk/internal/stdtest mk/tools/release mk/tools/dogfood" \
+                SHORT_PKGS=mk/tools/bench OTHER_P=3
+              ;;
             compiler) export CI_MODE=others EXCLUDE_PKGS="mk/internal/corpus mk/internal/lsp mk/internal/stdtest mk/tools/bench" ;;
             corpus) export CI_MODE=others PKGS=mk/internal/corpus ;;
             lsp) export CI_MODE=others PKGS=mk/internal/lsp ;;
