@@ -419,6 +419,7 @@ var surfaceDocs1 = map[string]surfaceDoc{
 	"Framing":                      {Module: "std.compress", Lines: []string{"enum Framing"}},
 	"Free":                         {Module: "", Lines: []string{"interface Free"}},
 	"Gen.Input":                    {Module: "std.core", Lines: []string{"Gen.Input(&self, path: str): []u8"}},
+	"Gen.Seal":                     {Module: "std.core", Lines: []string{"Gen.Seal(mut self)"}},
 	"Guard.Mut":                    {Module: "std.sync", Lines: []string{"Guard[T].Mut(mut self): mut T"}},
 	"Guard.Ref":                    {Module: "std.sync", Lines: []string{"Guard[T].Ref(&self): &T"}},
 	"Guard.Store":                  {Module: "std.sync", Lines: []string{"Guard[T].Store(mut self, x: T into self)"}},
@@ -903,5 +904,4 @@ var surfaceDocs1 = map[string]surfaceDoc{
 	"Ref.Get":                      {Module: "std.dyn", Lines: []string{"Ref.Get[T](&self): &T from self"}},
 	"Ref.Is":                       {Module: "std.dyn", Lines: []string{"Ref.Is[T](&self): bool"}},
 	"Ref.Mut":                      {Module: "std.dyn", Lines: []string{"Ref.Mut[T](mut self): mut T from self"}},
-	"Ref.Of":                       {Module: "std.dyn", Lines: []string{"Ref.Of[T](x: mut T): Ref from x"}},
 }

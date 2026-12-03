@@ -4,6 +4,8 @@
 package lsp
 
 var surfaceDocs4 = map[string]surfaceDoc{
+	"sync.RwLock.New":                {Module: "std.sync", Lines: []string{"RwLock[T].New(x: T): RwLock[T]"}},
+	"sync.Select":                    {Module: "std.sync", Lines: []string{"sync.Select[R: Fields[Selectable] + Plain](io: Io, chans: R): Canceled!int"}},
 	"sync.Selectable":                {Module: "std.sync", Lines: []string{"interface Selectable"}},
 	"sync.Semaphore.Acquire":         {Module: "std.sync", Lines: []string{"Semaphore.Acquire(&self, io: Io, n: int): Canceled!void"}},
 	"sync.Semaphore.New":             {Module: "std.sync", Lines: []string{"Semaphore.New(permits: int): Semaphore"}},

@@ -4,6 +4,7 @@
 package lsp
 
 var surfaceDocs2 = map[string]surfaceDoc{
+	"Ref.Of":                            {Module: "std.dyn", Lines: []string{"Ref.Of[T](x: mut T): Ref from x"}},
 	"Reg.New":                           {Module: "std.mmio", Lines: []string{"Reg[T].New(addr: uint): Reg[T]"}},
 	"Reg.Read":                          {Module: "std.mmio", Lines: []string{"Reg[T].Read(&self): T"}},
 	"Reg.Write":                         {Module: "std.mmio", Lines: []string{"Reg[T].Write(&self, x: T)"}},
@@ -790,6 +791,7 @@ var surfaceDocs2 = map[string]surfaceDoc{
 	"core.Flow.Path":                    {Module: "std.core", Lines: []string{"Flow.Path(&self): str"}},
 	"core.FlowKind":                     {Module: "std.core", Lines: []string{"enum FlowKind"}},
 	"core.Gen.Input":                    {Module: "std.core", Lines: []string{"Gen.Input(&self, path: str): []u8"}},
+	"core.Gen.Seal":                     {Module: "std.core", Lines: []string{"Gen.Seal(mut self)"}},
 	"core.Method.Doc":                   {Module: "std.core", Lines: []string{"Method.Doc(&self): str"}},
 	"core.Method.Flows":                 {Module: "std.core", Lines: []string{"Method.Flows(&self): []Flow"}},
 	"core.Method.HasFlows":              {Module: "std.core", Lines: []string{"Method.HasFlows(&self): bool"}},
@@ -902,6 +904,4 @@ var surfaceDocs2 = map[string]surfaceDoc{
 	"encoding.DerValue":                 {Module: "std.encoding", Lines: []string{"struct DerValue"}},
 	"encoding.DerValue.BitString":       {Module: "std.encoding", Lines: []string{"DerValue.BitString(&self): encoding.Error![]u8 from self.content"}},
 	"encoding.DerValue.Boolean":         {Module: "std.encoding", Lines: []string{"DerValue.Boolean(&self): encoding.Error!bool"}},
-	"encoding.DerValue.Children":        {Module: "std.encoding", Lines: []string{"DerValue.Children(&self): DerIter from self.content"}},
-	"encoding.DerValue.Integer":         {Module: "std.encoding", Lines: []string{"DerValue.Integer(&self): encoding.Error![]u8 from self.content"}},
 }
