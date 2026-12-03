@@ -1,17 +1,20 @@
 // Why: a ready later member must not use the last worker needed by an
 // earlier member that will unblock artifact placement.
-// What: barriers for workspace dispatch across a slow output reader.
-// How: put a consumer behind a producer and hold reports and completions
-// independently while there are more ready members than workers.
+// What: barriers and schedule stress for workspace dispatch.
+// How: hold reports and completions independently, then exercise varied
+// acyclic plans with a virtual clock.
 
 package driver
 
 import (
 	"fmt"
+	"math/rand/v2"
 	"path/filepath"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"mk/internal/types"
 )
@@ -111,4 +114,72 @@ func TestWorkspaceMemberJobs_SlowFinish(t *testing.T) {
 			run(t, true)
 		}
 	})
+}
+
+func TestWorkspaceMemberJobs_StressSchedules(t *testing.T) {
+	rng := rand.New(rand.NewPCG(79, 23))
+	for trial := range 320 {
+		workers := 1 + trial%8
+		n := workers + 1 + rng.IntN(12)
+		after := make([][]int, n)
+		durations, reports := make([]time.Duration, n), make([]time.Duration, n)
+		skipPlacement := make([]bool, n)
+		var wantPlacements, wantReports []int
+		density := rng.IntN(5)
+		for i := range n {
+			for prev := range i {
+				if rng.IntN(6) < density {
+					after[i] = append(after[i], prev)
+				}
+			}
+			durations[i] = time.Duration(rng.IntN(8)) * time.Millisecond
+			reports[i] = time.Duration(rng.IntN(8)) * time.Millisecond
+			skipPlacement[i] = rng.IntN(5) == 0
+			if !skipPlacement[i] {
+				wantPlacements = append(wantPlacements, i)
+			}
+			wantReports = append(wantReports, i)
+		}
+		t.Run(fmt.Sprintf("plan%03d-workers%d", trial, workers), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				turns := newWorkspaceTurns(n)
+				placed := make(chan int, n)
+				completed := make([]atomic.Bool, n)
+				var reported []int
+				var active atomic.Int32
+				runWorkspacePlan(n, workers, after, func(i int) string {
+					if running := active.Add(1); int(running) > workers {
+						t.Errorf("%d members active with %d workers", running, workers)
+					}
+					defer func() {
+						active.Add(-1)
+						completed[i].Store(true)
+						turns.release(i)
+					}()
+					for _, prev := range after[i] {
+						if !completed[prev].Load() {
+							t.Errorf("member %d started before prerequisite %d finished", i, prev)
+						}
+					}
+					time.Sleep(durations[i])
+					if !skipPlacement[i] {
+						(WorkspacePlacement{ready: turns.ready[i]}).wait()
+						placed <- i
+					}
+					return ""
+				}, func(i int, _ string) {
+					time.Sleep(reports[i])
+					reported = append(reported, i)
+				})
+				close(placed)
+				var got []int
+				for i := range placed {
+					got = append(got, i)
+				}
+				if !slices.Equal(got, wantPlacements) || !slices.Equal(reported, wantReports) {
+					t.Errorf("placements %v, want %v; reports %v, want %v", got, wantPlacements, reported, wantReports)
+				}
+			})
+		})
+	}
 }

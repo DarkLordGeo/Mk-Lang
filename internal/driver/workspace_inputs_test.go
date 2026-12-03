@@ -19,11 +19,13 @@ import (
 func TestWorkspaceMemberJobs_BuildInputOrder(t *testing.T) {
 	for _, tc := range []struct {
 		name string
+		jobs int
 		want [3]bool
 	}{
-		{"independent", [3]bool{true, true, false}},
-		{"possible embedded input", [3]bool{true, false, true}},
-		{"library search directory", [3]bool{true, false, false}},
+		{"independent", 4, [3]bool{true, true, false}},
+		{"possible embedded input", 6, [3]bool{true, false, true}},
+		{"reserve last worker", 4, [3]bool{true, false, false}},
+		{"library search directory", 4, [3]bool{true, false, false}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			files := map[string]string{
@@ -42,7 +44,7 @@ func TestWorkspaceMemberJobs_BuildInputOrder(t *testing.T) {
 			t.Setenv("LIB", "")
 			cwd := t.TempDir()
 			switch tc.name {
-			case "possible embedded input":
+			case "possible embedded input", "reserve last worker":
 				// build.File in next can read producer.exe in its package root.
 				cwd = roots[1]
 			case "library search directory":
@@ -56,7 +58,7 @@ func TestWorkspaceMemberJobs_BuildInputOrder(t *testing.T) {
 				go func() {
 					source.Guard("schedule workspace builds", source.Span{}, func() {
 						defer close(done)
-						cfg := Config{Target: types.X86_64Windows, Jobs: 4, GenView: true}
+						cfg := Config{Target: types.X86_64Windows, Jobs: tc.jobs, GenView: true}
 						RunWorkspaceBuildMembers(cfg, roots, false, func(i int, _ Config, turn WorkspacePlacement) {
 							started[i] = true
 							if i == 0 {

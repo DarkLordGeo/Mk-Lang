@@ -6,7 +6,6 @@
 package driver
 
 import (
-	"context"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -103,7 +102,7 @@ func TestWorkspaceMemberJobs_Budget(t *testing.T) {
 }
 
 func TestWorkspaceMemberJobs_PlacementOrder(t *testing.T) {
-	for _, exit := range []string{"no placement", "cancel", "panic"} {
+	for _, exit := range []string{"no placement", "panic"} {
 		t.Run(exit, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				release := make(chan struct{})
@@ -115,12 +114,7 @@ func TestWorkspaceMemberJobs_PlacementOrder(t *testing.T) {
 					RunWorkspaceMembers(Config{Jobs: 8}, []string{"first", "skip", "last"}, false, func(i int, _ Config, turn WorkspacePlacement) {
 						if i == 1 {
 							defer close(skipped)
-							switch exit {
-							case "cancel":
-								ctx, cancel := context.WithCancel(context.Background())
-								cancel()
-								<-ctx.Done()
-							case "panic":
+							if exit == "panic" {
 								panic("member fault")
 							}
 							return

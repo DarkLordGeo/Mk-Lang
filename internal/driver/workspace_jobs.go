@@ -72,11 +72,17 @@ func runWorkspaceMembers(cfg Config, roots []string, serial, build bool, run fun
 	if build {
 		after = workspaceBuildOrder(cfg, roots)
 	}
+	runWorkspacePlan(len(roots), workers, after, runOne, finish)
+}
+
+// runWorkspacePlan schedules n members. Every prerequisite in after[i]
+// has an index less than i.
+func runWorkspacePlan(n, workers int, after [][]int, run func(int) string, finish func(int, string)) {
 	type completion struct {
 		index int
 		fault string
 	}
-	queue := make(chan int)
+	queue := make(chan int, workers)
 	results := make(chan completion, workers)
 	var wg sync.WaitGroup
 	defer wg.Wait()
@@ -87,37 +93,59 @@ func runWorkspaceMembers(cfg Config, roots []string, serial, build bool, run fun
 			source.Guard("workspace worker", source.Span{}, func() {
 				defer wg.Done()
 				for i := range queue {
-					results <- completion{i, runOne(i)}
+					results <- completion{i, run(i)}
 				}
 			})
 		}()
 	}
-	started, finished := make([]bool, len(roots)), make([]bool, len(roots))
-	faults := make([]string, len(roots))
-	for first, next := 0, 0; next < len(roots); {
-		ready := workspaceReady(first, started, finished, after)
-		send := queue
-		if ready == len(roots) {
-			send = nil // no unstarted member is ready
-		}
-		select {
-		case send <- ready:
-			started[ready] = true
-			for first < len(roots) && started[first] {
-				first++
+	started, finished := make([]bool, n), make([]bool, n)
+	faults := make([]string, n)
+	inFlight := 0
+	complete := func(r completion) {
+		inFlight--
+		finished[r.index], faults[r.index] = true, r.fault
+	}
+	for first, next := 0, 0; next < n; {
+		// Results, including any that arrived while a report was being
+		// written, must affect readiness before an idle worker is reused.
+	drain:
+		for {
+			select {
+			case r := <-results:
+				complete(r)
+			default:
+				break drain
 			}
-		case r := <-results:
-			finished[r.index], faults[r.index] = true, r.fault
-			for next < len(roots) && finished[next] {
+		}
+		if finished[next] {
+			for next < n && finished[next] {
 				finish(next, faults[next])
 				next++
 			}
+			continue // reporting can let more results arrive
 		}
+		// The lowest unfinished member holds a slot or has one reserved.
+		// Reserve for the first unstarted member even while it waits on
+		// inputs: later members may wait for its placement turn and must
+		// never take the last slot it needs. A queued member owns its slot
+		// until its result is received, not just until its worker returns.
+		if inFlight < workers {
+			ready := workspaceReady(first, started, finished, after)
+			if ready < n && (ready == first || inFlight < workers-1) {
+				inFlight++
+				queue <- ready
+				started[ready] = true
+				for first < n && started[first] {
+					first++
+				}
+				continue
+			}
+		}
+		complete(<-results)
 	}
 }
 
-// Take the first ready member. A blocked member does not use a worker
-// slot, and later members cannot starve an earlier ready placement turn.
+// Take the first unstarted member whose inputs are ready.
 func workspaceReady(next int, started, finished []bool, after [][]int) int {
 	for i := next; i < len(started); i++ {
 		if started[i] {

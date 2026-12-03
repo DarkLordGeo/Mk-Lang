@@ -251,7 +251,7 @@ func workspaceBuildIO(cfg Config, cwd, root string, m *Manifest) (workspaceMembe
 			// linker script may name files we cannot know from pkg.mk.
 			a.reads.unknown = a.reads.unknown || !workspaceRegularArchive(filepath.Join(root, filepath.FromSlash(l.Path)))
 		}
-		if exe && ((win && l.Kind == linkDynamic && ext == ".dll") ||
+		if exe && ((win && (l.Kind == linkDynamic || l.Kind == linkLazy) && ext == ".dll") ||
 			(macho && l.Kind == linkDynamic && ext == ".dylib")) {
 			// Mach-O validates the declared name against the install name.
 			if !workspaceOutputName(l.Name) || strings.HasSuffix(foldPath(l.Name), ".mk") {
@@ -297,10 +297,32 @@ func (p *workspacePaths) add(paths *[]string, path string) {
 	}
 	// Keep the spelling as well as the resolved path: renaming an output
 	// over a symlink changes what a subsequent read via that name sees.
-	abs = foldPath(abs)
-	*paths = append(*paths, abs)
-	if real := pathKey(path); real != abs {
-		*paths = append(*paths, real)
+	spelling, real := foldPath(abs), canonDir(abs)
+	*paths = append(*paths, spelling)
+	if resolved := foldPath(real); resolved != spelling {
+		*paths = append(*paths, resolved)
+	}
+	if runtime.GOOS == "windows" && workspaceUnresolvedReparse(real) {
+		p.unknown = true
+	}
+}
+
+// EvalSymlinks can leave Windows junctions in a path, including in a
+// parent of a missing file. If the canonical spelling still crosses such
+// a link, its identity is not known well enough to schedule independently.
+func workspaceUnresolvedReparse(path string) bool {
+	for {
+		if fi, err := os.Lstat(path); err == nil {
+			mode := fi.Mode()
+			if mode&os.ModeSymlink != 0 || mode&os.ModeIrregular != 0 && isReparse(path) {
+				return true
+			}
+		}
+		parent := filepath.Dir(path)
+		if parent == path {
+			return false
+		}
+		path = parent
 	}
 }
 
