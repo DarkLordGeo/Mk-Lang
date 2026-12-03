@@ -52,6 +52,8 @@ const (
 type bodyEntry struct {
 	mir   *mir.Body
 	state eval.BodyState
+	// constFault is a held lowering failure caused by check's poisoned reads.
+	constFault bool
 	// onerr is borrow's guard decisions indexed by BlockID (stage 7,
 	// eval.Body.OnerrRuns, mono's OnerrRuns); nil when the body has no
 	// TermOnerrGuard or stage 7 was skipped.
@@ -96,6 +98,8 @@ type semantics struct {
 	bodies map[types.ItemID]*bodyEntry // lookup only, never iterated into output
 	// mods finds the modNode of a module ID: lookup only.
 	mods map[types.ModuleID]*modNode
+	// constFaults records consts whose missing value has an owning diagnostic.
+	constFaults map[types.ItemID]bool
 
 	// target is the synthesized Target const (target.go).
 	target targetConst
@@ -392,7 +396,7 @@ func (w *world) lowerBody(b *checker.Body) lowered {
 	d := w.lowerDraft(b)
 	if d.ice != nil || d.held != nil || d.mb == nil {
 		return lowered{
-			entry:       bodyEntry{state: eval.BodyPoisoned},
+			entry:       bodyEntry{state: eval.BodyPoisoned, constFault: d.held != nil},
 			ice:         d.ice,
 			held:        d.held,
 			poisonReads: d.poisonReads,
@@ -555,13 +559,16 @@ func (p *program) TargetHash(f types.TargetField) source.Hash {
 type evalShim struct{ s *semantics }
 
 // Eval runs req on the session's Evaluator. Its reads are added to the
-// requesting module's (the module cache's external reads), and a poison
-// result marks the module, so it is not stored.
+// requesting module's. Poison outside a declaration's own const evaluation
+// prohibits a cache store. finishConstAccounting judges missing declarations.
 func (e evalShim) Eval(req *types.EvalRequest) types.EvalResult {
 	res := e.s.ev.Eval(req)
 	if m := e.s.module(req.Module); m != nil {
 		if res.Value == types.NoConst && res.Err == nil {
-			m.evalPoison.Store(true)
+			it := e.s.items.Get(req.Item)
+			if req.What != types.EvalConst || req.Stage != types.StageBodies || it.Kind != types.KindConst || it.Module != req.Module {
+				m.evalPoison.Store(true)
+			}
 		}
 		m.readsMu.Lock()
 		if res.Reads.Len() > 0 {

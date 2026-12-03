@@ -488,36 +488,39 @@ func baseLines(r Result) []string {
 	return out
 }
 
-// TestAccounting: lower's E0000 on a body that reads consts with no
-// value is dropped only when each const accounts for it: its own unit or
-// evaluation reported, or its initializer reads only consts that do. A
-// const with no diagnostic anywhere (a check gap), one outside the module
-// and a cycle do not, so their E0000 is reported (no silent failure, and an
-// unrelated diagnostic does not hide it).
+// TestAccounting checks that a held E0000 requires an owning diagnostic.
+// An actual failed eval read can lead to a diagnostic in another module.
+// A read that leaves lowering unblocked, a missing diagnosis at the end
+// of a chain, or a cycle with no diagnostic does not account for it.
 func TestAccounting(t *testing.T) {
 	t.Parallel()
 	const (
 		a types.ItemID = iota + 1 // E0301 in its own unit
-		b                         // reads a
+		b                         // evaluation stopped at a diagnosed imported const
 		c                         // no diagnostic anywhere
-		d                         // reads c
+		d                         // evaluation stopped at c, despite a read of a
 		e                         // evaluation failed
 		x                         // cycle with y
 		y
 		z // reported nothing, but another unit did
 	)
 	units := []types.ItemID{a, b, c, d, e, x, y, z}
+	held := diag.New(diag.E0000, source.Span{}, "")
 	res := []unitResult{
 		{diags: []*diag.Diagnostic{diag.New(diag.E0301, source.Span{}, "")}},
+		{},
+		{},
+		{held: held, poisonReads: []types.ItemID{a}},
+		{},
+		{held: held, poisonReads: []types.ItemID{y}},
+		{held: held, poisonReads: []types.ItemID{x}},
 		{poisonReads: []types.ItemID{a}},
-		{},
-		{poisonReads: []types.ItemID{c}},
-		{},
-		{poisonReads: []types.ItemID{y}},
-		{poisonReads: []types.ItemID{x}},
-		{},
 	}
-	acct := newAccounting(units, nil, nil, res, map[types.ItemID]bool{e: true})
+	acct := newAccounting(units, nil, nil, res, map[types.ItemID]bool{e: true}, nil)
+	const reportedImport = types.ItemID(98)
+	deps := map[types.ItemID]types.ItemID{b: reportedImport, d: c}
+	acct.evalCause = func(id types.ItemID) types.ItemID { return deps[id] }
+	acct.imported = func(id types.ItemID) bool { return id == reportedImport }
 	for _, tc := range []struct {
 		reads []types.ItemID
 		want  bool

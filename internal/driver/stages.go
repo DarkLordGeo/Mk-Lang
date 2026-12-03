@@ -159,12 +159,18 @@ func (b *build) checkModule(m *modNode) {
 	m.prepMu.Unlock()
 	// Lower's E0000s on bodies that read consts with no value are judged
 	// once the consts' own evaluations have reported (accounting).
-	acct := newAccounting(units, late, early, res, reported)
+	acct := newAccounting(units, late, early, res, reported, func(id types.ItemID) bool {
+		e := s.body(id)
+		return e != nil && e.constFault
+	})
+	acct.evalCause = s.ev.ConstPoison
+	acct.imported = s.accountsForConst
 	for _, h := range held {
 		if !acct.covers(h.reads) {
 			m.cdiags = append(m.cdiags, h.d)
 		}
 	}
+	s.finishConstAccounting(m, acct)
 	if d := w.writeTargetValue(m); d != nil {
 		m.cdiags = append(m.cdiags, d)
 	}
@@ -210,29 +216,36 @@ func (b *build) lowerable(m *modNode) bool {
 //     a body asks for is early, so a stage-7 failure is a Prepare one;
 //   - its declaration evaluation reported (E0901, E0902; E0909 for every
 //     member of the cycle);
-//   - or its own initializer reads only such consts (`const B = A`).
+//   - its evaluation stopped at a read of a const that accounts for it;
+//   - or lowering was held on the initializer's poisoned checker reads.
 //
 // Such an E0000 is a consequence of a diagnostic the build reports, so it
 // is dropped and the body stays poisoned. Any other const with no
 // value is a check gap, and its E0000 is reported: an unrelated diagnostic
 // elsewhere in the module does not hide it.
 type accounting struct {
-	info map[types.ItemID]acctInfo
-	memo map[types.ItemID]int8 // 1 accounted, -1 not, 2 being decided
+	info      map[types.ItemID]acctInfo
+	memo      map[types.ItemID]int8 // 1 accounted, -1 not, 2 being decided
+	evalCause func(types.ItemID) types.ItemID
+	imported  func(types.ItemID) bool
 }
 
 type acctInfo struct {
 	diags bool           // the const's own check, lower, stage 7 or evaluation reported
-	reads []types.ItemID // the consts with no type its initializer reads
+	reads []types.ItemID // only when lowering the initializer was held on these reads
 }
 
 // newAccounting indexes the module's units (res, in bodies' order: units,
 // then late), its early consts' bodies, and the consts and globals whose
 // Prepare or declaration evaluation reported (reported).
-func newAccounting(units []types.ItemID, late []*checker.Body, early []*checker.Body, res []unitResult, reported map[types.ItemID]bool) *accounting {
+func newAccounting(units []types.ItemID, late []*checker.Body, early []*checker.Body, res []unitResult, reported map[types.ItemID]bool, preparedHeld func(types.ItemID) bool) *accounting {
 	a := &accounting{info: map[types.ItemID]acctInfo{}, memo: map[types.ItemID]int8{}}
 	for _, eb := range early {
-		a.info[eb.Item] = acctInfo{diags: len(eb.Diags) > 0 || reported[eb.Item], reads: eb.PoisonReads}
+		in := acctInfo{diags: len(eb.Diags) > 0 || reported[eb.Item]}
+		if len(eb.PoisonReads) > 0 && preparedHeld != nil && preparedHeld(eb.Item) {
+			in.reads = eb.PoisonReads
+		}
+		a.info[eb.Item] = in
 	}
 	for i, r := range res {
 		id := types.NoItem
@@ -241,7 +254,11 @@ func newAccounting(units []types.ItemID, late []*checker.Body, early []*checker.
 		} else {
 			id = late[i-len(units)].Item
 		}
-		a.info[id] = acctInfo{diags: len(r.diags) > 0 || r.ice != nil || reported[id], reads: r.poisonReads}
+		in := acctInfo{diags: len(r.diags) > 0 || len(r.flow) > 0 || r.ice != nil || reported[id]}
+		if r.held != nil {
+			in.reads = r.poisonReads
+		}
+		a.info[id] = in
 	}
 	return a
 }
@@ -265,12 +282,75 @@ func (a *accounting) accounted(c types.ItemID) bool {
 	}
 	a.memo[c] = 2
 	in, ok := a.info[c]
-	got := ok && (in.diags || a.covers(in.reads))
+	got := false
+	switch {
+	case !ok:
+		got = a.imported != nil && a.imported(c)
+	case in.diags:
+		got = true
+	default:
+		var cause types.ItemID
+		if a.evalCause != nil {
+			cause = a.evalCause(c)
+		}
+		if cause != types.NoItem {
+			got = a.accounted(cause)
+		} else {
+			got = a.covers(in.reads)
+		}
+	}
 	a.memo[c] = -1
 	if got {
 		a.memo[c] = 1
 	}
 	return got
+}
+
+// finishConstAccounting publishes the missing consts with a proven cause.
+// A module with any unexplained missing const is never cached, so a hit
+// can use the same proof via its decoded consts and diagnostics.
+func (s *semantics) finishConstAccounting(m *modNode, acct *accounting) {
+	var explained []types.ItemID
+	for _, id := range m.mod.Items {
+		d, ok := s.items.Get(id).Decl.(*types.ConstDecl)
+		if !ok || d.HasValue {
+			continue
+		}
+		if !acct.accounted(id) {
+			m.evalPoison.Store(true)
+			continue
+		}
+		explained = append(explained, id)
+	}
+	if len(explained) == 0 {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.constFaults == nil {
+		s.constFaults = make(map[types.ItemID]bool)
+	}
+	for _, id := range explained {
+		s.constFaults[id] = true
+	}
+}
+
+func (s *semantics) accountsForConst(id types.ItemID) bool {
+	s.mu.RLock()
+	explained := s.constFaults[id]
+	s.mu.RUnlock()
+	if explained {
+		return true
+	}
+	it := s.items.Get(id)
+	m := s.module(it.Module)
+	if m == nil || m.state.Load() == modRunning || !m.fromCache || len(m.cdiags)+len(m.fdiags) == 0 {
+		return false
+	}
+	// Only missing values qualified at the store. An unrelated failure
+	// of the module can also poison an otherwise valid const read.
+	d, ok := it.Decl.(*types.ConstDecl)
+	return ok && !d.HasValue
 }
 
 // bodies is step 2 of checkModule: units and the deferred early consts,

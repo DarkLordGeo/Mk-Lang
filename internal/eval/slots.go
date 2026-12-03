@@ -39,12 +39,13 @@ type slot struct {
 // EvalFuel, EvalRefused, EvalCycle, EvalDataFile, EvalSetParam), a stage
 // stop (EvalStage, at StageSignatures only) or poison.
 type outcome struct {
-	value   types.ConstID
-	err     *types.EvalError
-	poison  bool
-	steps   uint64
-	reads   types.ReadSet
-	entered []types.ItemID
+	value      types.ConstID
+	err        *types.EvalError
+	poison     bool
+	poisonedBy types.ItemID
+	steps      uint64
+	reads      types.ReadSet
+	entered    []types.ItemID
 }
 
 func (o *outcome) isStage() bool { return o.err != nil && o.err.Kind == types.EvalStage }
@@ -90,8 +91,8 @@ func (m *Machine) lookup(item types.ItemID) *outcome {
 		return s.body
 	}
 	if s.sig != nil && !s.sig.isStage() {
-		if !m.initializersReady(item) {
-			s.body = &outcome{poison: true, steps: s.sig.steps}
+		if ready, cause := m.initializersReady(item); !ready {
+			s.body = &outcome{poison: true, poisonedBy: cause, steps: s.sig.steps}
 			return s.body
 		}
 		s.body = s.sig
@@ -100,8 +101,8 @@ func (m *Machine) lookup(item types.ItemID) *outcome {
 	return nil
 }
 
-// initializersReady reports whether every same-module initializer item's
-// stage-5 run entered, its own and nested ones, is still BodyReady.
+// initializersReady reports whether every same-module initializer the
+// stage-5 run entered is still ready, and the failed read if not.
 // A slot lists only its own initializer and the consts it read directly; the
 // walk follows those slots depth first, each once. It settles what it
 // learns, so every walk together costs time linear in the slots, in any
@@ -111,7 +112,7 @@ func (m *Machine) lookup(item types.ItemID) *outcome {
 // sig outcome as lookup would; after one that fails, every slot on the path
 // to the initializer that is not ready is poison, as its own lookup would
 // make it. Body states are final when declaration evaluations run.
-func (m *Machine) initializersReady(item types.ItemID) bool {
+func (m *Machine) initializersReady(item types.ItemID) (bool, types.ItemID) {
 	const onPath, finished = 1, 2
 	type step struct {
 		x    types.ItemID
@@ -120,18 +121,27 @@ func (m *Machine) initializersReady(item types.ItemID) bool {
 	state := map[types.ItemID]uint8{}
 	var path []step
 	var visited []types.ItemID
+	var blocked types.ItemID
 	// enter visits x and reports whether it is still ready so far.
 	enter := func(x types.ItemID) bool {
 		if x != item {
 			if s := m.held.m[x]; s != nil && s.body != nil {
 				state[x] = finished
-				return s.body.value != types.NoConst
+				if s.body.value != types.NoConst {
+					return true
+				}
+				blocked = x
+				return false
 			}
 		}
 		state[x] = onPath
 		path = append(path, step{x: x})
 		visited = append(visited, x)
-		return m.cfg.Program.Body(x, nil).State == BodyReady
+		if m.cfg.Program.Body(x, nil).State == BodyReady {
+			return true
+		}
+		blocked = x
+		return false
 	}
 	ok := enter(item)
 	for ok && len(path) > 0 {
@@ -157,15 +167,26 @@ func (m *Machine) initializersReady(item types.ItemID) bool {
 		}
 	}
 	if !ok {
-		for _, st := range path {
-			settle(st.x, func(s *slot) *outcome { return &outcome{poison: true, steps: s.sig.steps} })
+		for i := len(path) - 1; i > 0; i-- {
+			x := path[i].x
+			cause := blocked
+			if cause == x {
+				cause = types.NoItem // its own initializer is not ready
+			}
+			settle(x, func(s *slot) *outcome {
+				return &outcome{poison: true, poisonedBy: cause, steps: s.sig.steps}
+			})
+			blocked = x
 		}
-		return false
+		if blocked == item {
+			blocked = types.NoItem
+		}
+		return false, blocked
 	}
 	for _, x := range visited {
 		settle(x, func(s *slot) *outcome { return s.sig })
 	}
-	return true
+	return true, types.NoItem
 }
 
 func (m *Machine) storeSlot(item types.ItemID, o *outcome) {
@@ -284,7 +305,7 @@ func (m *Machine) constValue(item types.ItemID) types.ConstID {
 		}
 		c := m.cfg.Program.Const(item)
 		if c.Poisoned || c.Value == types.NoConst {
-			poison()
+			poisonConst(item)
 		}
 		return c.Value
 	}
@@ -303,7 +324,7 @@ func (m *Machine) constValue(item types.ItemID) types.ConstID {
 	case o.isStage():
 		panic(&stop{err: &types.EvalError{Kind: types.EvalStage}, chainItems: o.err.Items, chainSpans: o.err.Trace})
 	}
-	poison()
+	poisonConst(item)
 	return types.NoConst
 }
 
@@ -311,7 +332,7 @@ func (m *Machine) constValue(item types.ItemID) types.ConstID {
 func (m *Machine) lowerConst(item types.ItemID) types.ConstID {
 	c := m.cfg.Program.Const(item)
 	if c.Poisoned || c.Value == types.NoConst {
-		poison()
+		poisonConst(item)
 	}
 	m.seg().reads.Add(types.Read{Kind: types.ReadValue, Key: m.items().Get(item).Key, Hash: m.cfg.Program.ConstHash(c.Value)})
 	return c.Value
@@ -359,16 +380,13 @@ func (m *Machine) abort(st *stop) *types.EvalError {
 		return nil
 	}
 	if st.poison {
-		for j := 0; j <= k; j++ {
-			m.storeSeg(j, &outcome{poison: true})
-		}
+		m.storeSeg(k, &outcome{poison: true, poisonedBy: st.poisonedBy})
+		m.poisonParents(k)
 		return nil
 	}
 	switch st.err.Kind {
 	case types.EvalCycle:
-		for j := 0; j < st.cycleFrom; j++ {
-			m.storeSeg(j, &outcome{poison: true})
-		}
+		m.poisonParents(st.cycleFrom)
 		if st.cycleFrom == 0 {
 			return st.err
 		}
@@ -383,13 +401,19 @@ func (m *Machine) abort(st *stop) *types.EvalError {
 	}
 	e := m.complete(st, k)
 	m.storeSeg(k, &outcome{err: e})
-	for j := 0; j < k; j++ {
-		m.storeSeg(j, &outcome{poison: true})
-	}
+	m.poisonParents(k)
 	if k == 0 {
 		return e
 	}
 	return nil
+}
+
+// poisonParents records the pending read of the immediately nested const
+// in each segment above the failure.
+func (m *Machine) poisonParents(end int) {
+	for j := range end {
+		m.storeSeg(j, &outcome{poison: true, poisonedBy: m.segs[j+1].item})
+	}
 }
 
 // storeSeg stores segment j's outcome in its const's slot, keeping its
