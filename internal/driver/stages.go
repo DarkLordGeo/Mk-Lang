@@ -164,7 +164,15 @@ func (b *build) checkModule(m *modNode) {
 		return e != nil && e.constFault
 	})
 	acct.evalCause = s.ev.ConstPoison
-	acct.imported = s.accountsForConst
+	acct.imported = func(id types.ItemID) bool {
+		if !s.accountsForConst(id) {
+			return false
+		}
+		// The module cache replays local diagnostics but cannot replay
+		// a const's proof that relies on a diagnostic in an import.
+		m.evalPoison.Store(true)
+		return true
+	}
 	for _, h := range held {
 		if !acct.covers(h.reads) {
 			m.cdiags = append(m.cdiags, h.d)
@@ -307,8 +315,8 @@ func (a *accounting) accounted(c types.ItemID) bool {
 }
 
 // finishConstAccounting publishes the missing consts with a proven cause.
-// A module with any unexplained missing const is never cached, so a hit
-// can use the same proof via its decoded consts and diagnostics.
+// Modules with unexplained or externally explained const failures are
+// not cached. A hit needs only the decoded consts and local diagnostics.
 func (s *semantics) finishConstAccounting(m *modNode, acct *accounting) {
 	var explained []types.ItemID
 	for _, id := range m.mod.Items {
