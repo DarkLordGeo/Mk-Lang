@@ -4,6 +4,12 @@
 package lsp
 
 var surfaceDocs4 = map[string]surfaceDoc{
+	"term.BracketedPaste":            {Module: "std.term", Lines: []string{"term.BracketedPaste(w: mut Writer, on: bool): WriteError!void"}},
+	"term.Clear":                     {Module: "std.term", Lines: []string{"term.Clear(w: mut Writer): WriteError!void"}},
+	"term.Color":                     {Module: "std.term", Lines: []string{"enum Color"}},
+	"term.Device":                    {Module: "std.term", Lines: []string{"error Device(code: i64)"}},
+	"term.Error":                     {Module: "std.term", Lines: []string{"type Error = NotTerminal | Device | Unsupported | Canceled | OutOfMemory"}},
+	"term.Event":                     {Module: "std.term", Lines: []string{"enum Event"}},
 	"term.IsTerminal":                {Module: "std.term", Lines: []string{"term.IsTerminal(io: Io, s: Std): bool"}},
 	"term.Key":                       {Module: "std.term", Lines: []string{"enum Key"}},
 	"term.KittyKeys":                 {Module: "std.term", Lines: []string{"term.KittyKeys(w: mut Writer, on: bool): WriteError!void"}},
@@ -114,6 +120,8 @@ var surfaceDocs4 = map[string]surfaceDoc{
 	"tls.Conn.Close":                 {Module: "std.tls", Lines: []string{"Conn.Close(self, io: Io): tls.Error!void"}},
 	"tls.Conn.Read":                  {Module: "std.tls", Lines: []string{"Conn.Read(&self, io: Io, buf: mut []u8): tls.Error!int"}},
 	"tls.Conn.Reader":                {Module: "std.tls", Lines: []string{"Conn.Reader(&self, io: Io, buf: mut []u8): Reader from self, buf"}},
+	"tls.Conn.Resumed":               {Module: "std.tls", Lines: []string{"Conn.Resumed(&self): bool"}},
+	"tls.Conn.Session":               {Module: "std.tls", Lines: []string{"Conn.Session(&self, io: Io): Canceled!?Session"}},
 	"tls.Conn.WriteAll":              {Module: "std.tls", Lines: []string{"Conn.WriteAll(&self, io: Io, data: []u8): tls.Error!void"}},
 	"tls.Conn.Writer":                {Module: "std.tls", Lines: []string{"Conn.Writer(&self, io: Io, buf: mut []u8): Writer from self, buf"}},
 	"tls.Connector":                  {Module: "std.tls", Lines: []string{"tls.Connector(c: &Config): net.Secure from c"}},
@@ -121,6 +129,10 @@ var surfaceDocs4 = map[string]surfaceDoc{
 	"tls.Identity":                   {Module: "std.tls", Lines: []string{"struct Identity"}},
 	"tls.Protocol":                   {Module: "std.tls", Lines: []string{"error Protocol"}},
 	"tls.Server":                     {Module: "std.tls", Lines: []string{"tls.Server(h: &Heap, io: Io, conn: net.Conn, c: &Config): tls.Error!Conn from h, conn"}},
+	"tls.Session.Empty":              {Module: "std.tls", Lines: []string{"Session.Empty(): Session"}},
+	"tls.Session.Wipe":               {Module: "std.tls", Lines: []string{"Session.Wipe(mut self)"}},
+	"tls.TicketKey.New":              {Module: "std.tls", Lines: []string{"TicketKey.New(io: Io): Canceled!TicketKey"}},
+	"tls.TicketKey.Wipe":             {Module: "std.tls", Lines: []string{"TicketKey.Wipe(mut self)"}},
 	"tls.Unsupported":                {Module: "std.tls", Lines: []string{"error Unsupported"}},
 	"tls.Version":                    {Module: "std.tls", Lines: []string{"enum Version"}},
 	"url.BadHost":                    {Module: "std.url", Lines: []string{"error BadHost"}},

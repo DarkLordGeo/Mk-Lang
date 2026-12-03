@@ -4,6 +4,8 @@
 package lsp
 
 var surfaceDocs2 = map[string]surfaceDoc{
+	"Regex.FindAll":                     {Module: "std.regex", Lines: []string{"Regex.FindAll(&self, a: &Arena, s: str): OutOfMemory!List[Match] from a"}},
+	"Regex.Group":                       {Module: "std.regex", Lines: []string{"Regex.Group(&self, s: str, m: Match, i: int): ?str from s"}},
 	"Regex.IsMatch":                     {Module: "std.regex", Lines: []string{"Regex.IsMatch(&self, s: str): bool"}},
 	"Regex.Replace":                     {Module: "std.regex", Lines: []string{"Regex.Replace(&self, a: &Arena, s: str, with: str): OutOfMemory!str from a"}},
 	"Region.Base":                       {Module: "std.vm", Lines: []string{"Region.Base(&self): uint"}},
@@ -86,6 +88,8 @@ var surfaceDocs2 = map[string]surfaceDoc{
 	"Semaphore.Release":                 {Module: "std.sync", Lines: []string{"Semaphore.Release(&self, n: int)"}},
 	"Semaphore.TryAcquire":              {Module: "std.sync", Lines: []string{"Semaphore.TryAcquire(&self, n: int): bool"}},
 	"ServerOptions":                     {Module: "std.http", Lines: []string{"struct ServerOptions"}},
+	"Session.Empty":                     {Module: "std.tls", Lines: []string{"Session.Empty(): Session"}},
+	"Session.Wipe":                      {Module: "std.tls", Lines: []string{"Session.Wipe(mut self)"}},
 	"Set.Add":                           {Module: "", Lines: []string{"Set[T].Add(mut self, x: T into self): OutOfMemory!bool"}},
 	"Set.Cap":                           {Module: "", Lines: []string{"Set[T].Cap(&self): int"}},
 	"Set.Clear":                         {Module: "", Lines: []string{"Set[T].Clear(mut self)"}},
@@ -299,6 +303,8 @@ var surfaceDocs2 = map[string]surfaceDoc{
 	"TextMapIterMut.Next":               {Module: "", Lines: []string{"TextMapIterMut[V].Next(mut self): ?(key: str, value: mut V) from self.map"}},
 	"Texture.Close":                     {Module: "std.gpu", Lines: []string{"Texture.Close(self, dev: mut Device)"}},
 	"TextureView.Close":                 {Module: "std.gpu", Lines: []string{"TextureView.Close(self, dev: mut Device)"}},
+	"TicketKey.New":                     {Module: "std.tls", Lines: []string{"TicketKey.New(io: Io): Canceled!TicketKey"}},
+	"TicketKey.Wipe":                    {Module: "std.tls", Lines: []string{"TicketKey.Wipe(mut self)"}},
 	"Time.Add":                          {Module: "std.time", Lines: []string{"Time.Add(self, d: Duration): Time"}},
 	"Time.Format":                       {Module: "std.time", Lines: []string{"Time.Format(&self, w: mut Writer): WriteError!void"}},
 	"Time.In":                           {Module: "std.time", Lines: []string{"Time.In(self, z: &Zone): Date"}},
@@ -898,10 +904,4 @@ var surfaceDocs2 = map[string]surfaceDoc{
 	"encoding.DerWriter.Integer":        {Module: "std.encoding", Lines: []string{"DerWriter.Integer(mut self, magnitude: []u8): OutOfMemory!void"}},
 	"encoding.DerWriter.New":            {Module: "std.encoding", Lines: []string{"DerWriter.New(a: &Arena): DerWriter from a"}},
 	"encoding.DerWriter.Primitive":      {Module: "std.encoding", Lines: []string{"DerWriter.Primitive(mut self, tag: u32, content: []u8): OutOfMemory!void"}},
-	"encoding.Encoding.Decode":          {Module: "std.encoding", Lines: []string{"Encoding.Decode(self, a: &Arena, bytes: []u8): OutOfMemory!str from a"}},
-	"encoding.Encoding.DecodeKeepBom":   {Module: "std.encoding", Lines: []string{"Encoding.DecodeKeepBom(self, a: &Arena, bytes: []u8): OutOfMemory!str from a"}},
-	"encoding.Encoding.DecodeStrict":    {Module: "std.encoding", Lines: []string{"Encoding.DecodeStrict(self, a: &Arena, bytes: []u8): encoding.BadInput|OutOfMemory!str from a"}},
-	"encoding.Encoding.Decoder":         {Module: "std.encoding", Lines: []string{"Encoding.Decoder(self): Decoder"}},
-	"encoding.Encoding.Encode":          {Module: "std.encoding", Lines: []string{"Encoding.Encode(self, a: &Arena, s: str): encoding.BadInput|encoding.Unsupported|OutOfMemory![]u8 from a"}},
-	"encoding.Encoding.Name":            {Module: "std.encoding", Lines: []string{"Encoding.Name(self): str"}},
 }

@@ -4,6 +4,12 @@
 package lsp
 
 var surfaceDocs3 = map[string]surfaceDoc{
+	"encoding.Encoding.Decode":        {Module: "std.encoding", Lines: []string{"Encoding.Decode(self, a: &Arena, bytes: []u8): OutOfMemory!str from a"}},
+	"encoding.Encoding.DecodeKeepBom": {Module: "std.encoding", Lines: []string{"Encoding.DecodeKeepBom(self, a: &Arena, bytes: []u8): OutOfMemory!str from a"}},
+	"encoding.Encoding.DecodeStrict":  {Module: "std.encoding", Lines: []string{"Encoding.DecodeStrict(self, a: &Arena, bytes: []u8): encoding.BadInput|OutOfMemory!str from a"}},
+	"encoding.Encoding.Decoder":       {Module: "std.encoding", Lines: []string{"Encoding.Decoder(self): Decoder"}},
+	"encoding.Encoding.Encode":        {Module: "std.encoding", Lines: []string{"Encoding.Encode(self, a: &Arena, s: str): encoding.BadInput|encoding.Unsupported|OutOfMemory![]u8 from a"}},
+	"encoding.Encoding.Name":          {Module: "std.encoding", Lines: []string{"Encoding.Name(self): str"}},
 	"encoding.Encoding.Of":            {Module: "std.encoding", Lines: []string{"Encoding.Of(codec: Codec): Encoding"}},
 	"encoding.Error":                  {Module: "std.encoding", Lines: []string{"type Error = BadInput | UnknownLabel | Unsupported | TooLarge"}},
 	"encoding.FormatPem":              {Module: "std.encoding", Lines: []string{"encoding.FormatPem(w: mut Writer, label: str, der: []u8): WriteError!void"}},
@@ -898,10 +904,4 @@ var surfaceDocs3 = map[string]surfaceDoc{
 	"sync.Shared.New":                 {Module: "std.sync", Lines: []string{"Shared[T].New(h: &Heap, x: T): OutOfMemory!Shared[T] from h, x"}},
 	"sync.Shared.Ref":                 {Module: "std.sync", Lines: []string{"Shared[T].Ref(&self): &T"}},
 	"term.AltScreen":                  {Module: "std.term", Lines: []string{"term.AltScreen(w: mut Writer, on: bool): WriteError!void"}},
-	"term.BracketedPaste":             {Module: "std.term", Lines: []string{"term.BracketedPaste(w: mut Writer, on: bool): WriteError!void"}},
-	"term.Clear":                      {Module: "std.term", Lines: []string{"term.Clear(w: mut Writer): WriteError!void"}},
-	"term.Color":                      {Module: "std.term", Lines: []string{"enum Color"}},
-	"term.Device":                     {Module: "std.term", Lines: []string{"error Device(code: i64)"}},
-	"term.Error":                      {Module: "std.term", Lines: []string{"type Error = NotTerminal | Device | Unsupported | Canceled | OutOfMemory"}},
-	"term.Event":                      {Module: "std.term", Lines: []string{"enum Event"}},
 }

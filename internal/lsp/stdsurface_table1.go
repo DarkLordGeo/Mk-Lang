@@ -219,7 +219,9 @@ var surfaceDocs1 = map[string]surfaceDoc{
 	"Conn.Read":                    {Module: "std.net", Lines: []string{"Conn.Read(&self, io: Io, buf: mut []u8): net.Error!int", "Conn.Read(&self, io: Io, buf: mut []u8): tls.Error!int"}},
 	"Conn.Reader":                  {Module: "std.net", Lines: []string{"Conn.Reader(&self, io: Io, buf: mut []u8): Reader from self, buf", "Conn.Reader(&self, io: Io, buf: mut []u8): Reader from self, buf"}},
 	"Conn.Recv":                    {Module: "std.websocket", Lines: []string{"Conn.Recv(&self, a: &Arena, io: Io): websocket.Error!Message from a"}},
+	"Conn.Resumed":                 {Module: "std.tls", Lines: []string{"Conn.Resumed(&self): bool"}},
 	"Conn.Send":                    {Module: "std.websocket", Lines: []string{"Conn.Send(&self, io: Io, kind: Kind, data: []u8): websocket.Error!void"}},
+	"Conn.Session":                 {Module: "std.tls", Lines: []string{"Conn.Session(&self, io: Io): Canceled!?Session"}},
 	"Conn.Shutdown":                {Module: "std.net", Lines: []string{"Conn.Shutdown(&self, io: Io, how: Shutdown): net.Error!void"}},
 	"Conn.WriteAll":                {Module: "std.net", Lines: []string{"Conn.WriteAll(&self, io: Io, data: []u8): net.Error!void", "Conn.WriteAll(&self, io: Io, data: []u8): tls.Error!void"}},
 	"Conn.Writer":                  {Module: "std.net", Lines: []string{"Conn.Writer(&self, io: Io, buf: mut []u8): Writer from self, buf", "Conn.Writer(&self, io: Io, buf: mut []u8): Writer from self, buf"}},
@@ -902,6 +904,4 @@ var surfaceDocs1 = map[string]surfaceDoc{
 	"Reg.Read":                     {Module: "std.mmio", Lines: []string{"Reg[T].Read(&self): T"}},
 	"Reg.Write":                    {Module: "std.mmio", Lines: []string{"Reg[T].Write(&self, x: T)"}},
 	"Regex.Find":                   {Module: "std.regex", Lines: []string{"Regex.Find(&self, s: str): ?Match"}},
-	"Regex.FindAll":                {Module: "std.regex", Lines: []string{"Regex.FindAll(&self, a: &Arena, s: str): OutOfMemory!List[Match] from a"}},
-	"Regex.Group":                  {Module: "std.regex", Lines: []string{"Regex.Group(&self, s: str, m: Match, i: int): ?str from s"}},
 }
