@@ -245,6 +245,57 @@ Use() {
 	}
 }
 
+// TestFailedTypeConstArgument_DependencyColdWarm checks both a reader
+// of a local alias chain and a reader of a failed module's const.
+func TestFailedTypeConstArgument_DependencyColdWarm(t *testing.T) {
+	lib, err := os.ReadFile("../../tests/conformance/codes/E0701_failed_type_const_arg/lib/lib.mk")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, main, libTail, want string
+	}{
+		{"local chain", `const Bad: int = lib.Outer(1)
+const M: int = Bad
+const N: int = M
+`, "", "main.mk:3:7:E0701"},
+		{"imported chain", "const N: int = lib.M\n", `
+const Bad: int = Outer(1)
+export const M: int = Bad
+`, "lib.mk:19:7:E0701"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := writeTree(t, pkgFiles(map[string]string{
+				"lib/lib.mk": string(lib) + tc.libTail,
+				"main.mk": "import lib\n\n" + tc.main + `
+Use() {
+    var b: [N]int
+    _ = b
+}
+`,
+			}))
+			cfg := Config{Root: root, Jobs: 2, CacheDir: t.TempDir()}
+			cold, warm := frontCheck(t, cfg), frontCheck(t, cfg)
+			for _, run := range []struct {
+				name string
+				res  Result
+			}{{"cold", cold}, {"warm", warm}} {
+				if got := baseLines(run.res); !slices.Equal(got, []string{tc.want}) {
+					t.Errorf("%s diagnostics = %q, want %q", run.name, got, tc.want)
+				}
+			}
+			if !slices.Contains(cold.Trace.ModulesResolved, "lib") || !slices.Contains(warm.Trace.ModulesFromCache, "lib") ||
+				!slices.Contains(warm.Trace.ModulesResolved, "main") {
+				t.Errorf("want cold lib miss and warm lib hit with main rechecked; cold resolved %q, warm loaded %q and resolved %q",
+					cold.Trace.ModulesResolved, warm.Trace.ModulesFromCache, warm.Trace.ModulesResolved)
+			}
+			if !bytes.Equal(jsonOf(t, cold), jsonOf(t, warm)) {
+				t.Error("cold and warm JSON reports differ")
+			}
+		})
+	}
+}
+
 func TestTypeConstArgument_NestedAlias(t *testing.T) {
 	const start = `import lib
 
