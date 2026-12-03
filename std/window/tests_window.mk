@@ -235,7 +235,7 @@ WindowReceiverTask(io: Io, ch: &Chan[Window], done: &atomic.Atomic[u32]) {
     done.Store(1, atomic.Release)
 }
 
-test "MonitorInfo reports DPI, scale, refresh Hz and resolution, and clipboard round-trips UTF-8" (sys: &System) {
+test "MonitorInfo reports DPI, scale, refresh Hz and resolution" (sys: &System) {
     if Target.os != core.Os.Windows {
         return
     }
@@ -256,13 +256,87 @@ test "MonitorInfo reports DPI, scale, refresh Hz and resolution, and clipboard r
 
     mi := try w.MonitorInfo(sys.io)
     Assert(mi.dpi >= 96 && mi.scale >= 1.0 && mi.refresh_hz > 0 && mi.width > 0 && mi.height > 0)
+}
 
-    sample := "Mk clipboard 日本語 😀 123"
-    try w.SetClipboard(sys.io, sample)
-    got := try w.GetClipboard(sys.arena.Alloc(), sys.io)
-    Assert(got == sample)
+// ClipboardHeld distinguishes clipboard contention from other access errors.
+ClipboardHeld(w: &Window, e: Error): bool {
+    if Target.os != core.Os.Windows {
+        return false
+    }
+    match e {
+        Os(code) {
+            if code != 5 {
+                return false
+            }
+        }
+        _ { return false }
+    }
+    hwnd := ClipboardTestHwnd(w)
+    if hwnd == 0 {
+        return false
+    }
+    unsafe "w keeps hwnd live, and a successful probe closes on the same thread without suspending" {
+        holder := raw.Addr(windows.GetOpenClipboardWindow())
+        if holder != 0 {
+            return holder != hwnd
+        }
+        // A null holder can mean an open by a thread with no window.
+        // Probe with our HWND, not NULL, so the probe cannot reopen that lock.
+        if windows.OpenClipboard(raw.FromAddr[windows.HwndStruct](hwnd)) == 0 {
+            return windows.GetLastError() == 5
+        }
+        _ = windows.CloseClipboard()
+    }
+    return false
+}
 
-    try w.SetClipboard(sys.io, "")
-    empty_got := try w.GetClipboard(sys.arena.Alloc(), sys.io)
-    Assert(empty_got == "")
+ClipboardTestHwnd(w: &Window): uint {
+    surface := w.Surface() else { return 0 }
+    defer surface.Close()
+    return match surface.Native() {
+        .Win32(hwnd, hinstance: _) { hwnd }
+        _ { 0 }
+    }
+}
+
+ClipboardReplaced(w: &Window): bool {
+    if Target.os != core.Os.Windows {
+        return false
+    }
+    hwnd := ClipboardTestHwnd(w)
+    unsafe "GetClipboardOwner takes no arguments and its result is only compared, never dereferenced" {
+        owner := raw.Addr(windows.GetClipboardOwner())
+        return hwnd != 0 && owner != 0 && owner != hwnd
+    }
+}
+
+test "Windows clipboard round-trips UTF-8 and empty text" (sys: &System) {
+    if Target.os != core.Os.Windows {
+        return
+    }
+    w := try Open(sys.io, HrOptions("mk-clipboard"))
+    defer WaitWindowsFreed(sys.io)
+    defer w.Close()
+    samples := ["Mk clipboard 日本語 😀 123", ""]
+    for sample in samples {
+        w.SetClipboard(sys.io, sample) else e {
+            if ClipboardHeld(&w, e) {
+                _ = sys.Print("skip: Windows clipboard is open in another thread\n") else {}
+                return
+            }
+            fail e
+        }
+        got := w.GetClipboard(sys.arena.Alloc(), sys.io) else e {
+            if ClipboardHeld(&w, e) {
+                _ = sys.Print("skip: Windows clipboard is open in another thread\n") else {}
+                return
+            }
+            fail e
+        }
+        if got != sample && ClipboardReplaced(&w) {
+            _ = sys.Print("skip: another window replaced the Windows clipboard contents\n") else {}
+            return
+        }
+        Assert(got == sample)
+    }
 }

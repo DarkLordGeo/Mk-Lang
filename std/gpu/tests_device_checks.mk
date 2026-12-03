@@ -15,7 +15,10 @@
 // every allocation the device makes; results are read back and compared
 // with what was written.
 
+import std.core
 import std.gpu.dx
+import std.rt
+import std.runtime
 import std.window
 
 IsDeviceLost(e: Error): bool {
@@ -139,6 +142,9 @@ PresentLoop(io: Io, dev: mut Device, sc: mut Swapchain, n: int): Error!bool {
 // PresentFrames shows n cleared frames on a hidden window, or returns false
 // when presentation is unavailable (no window station or surface).
 PresentFrames(sys: &System, dev: mut Device, n: int): Error!bool {
+    if Target.os == Os.Windows {
+        return try PresentWinFrames(sys.io, dev, n)
+    }
     var opts := window.DefaultWindowOptions
     opts.visible = false
     opts.width = 64
@@ -161,6 +167,22 @@ PresentFrames(sys: &System, dev: mut Device, n: int): Error!bool {
     return shown
 }
 
+PresentWinFrames(io: Io, dev: mut Device, n: int): Error!bool {
+    hwnd := dx.CreateHiddenTestHwnd()
+    if hwnd == 0 {
+        return false
+    }
+    defer dx.DestroyHiddenTestHwnd(hwnd)
+    var sc := dev.NewSwapchainFromNative(io, hwnd, 0, 64, 64, DefaultSwapchainOptions) else e {
+        if IsDeviceLost(e) {
+            fail e
+        }
+        return false
+    }
+    defer sc.Close(io, dev)
+    return try PresentLoop(io, dev, mut sc, n)
+}
+
 // MxcsrControl is the environment part of MXCSR: the exception masks,
 // rounding mode, flush-to-zero and denormals-are-zero (bits 6-15). Bits 0-5
 // are sticky status flags that any inexact operation sets, Mk's own
@@ -169,15 +191,7 @@ MxcsrControl(): u32 {
     return dx.ReadMxcsr() & 0xFFC0
 }
 
-test "device MXCSR: unchanged across Open, pipeline creation, submit and present" (sys: &System) {
-    if Target.arch != Arch.X64 {
-        _ = sys.Print("skip: MXCSR is x86_64 only\n", ()) else {}
-        return
-    }
-    kind := match SelectedKind(sys) {
-        some(k) { k }
-        none { return }
-    }
+CheckDeviceMxcsr(sys: &System, kind: str): Error!void {
     // The environment matters on the path programs ship, so the device runs
     // without debug layers, which add their own code to every call.
     m0 := MxcsrControl()
@@ -197,6 +211,33 @@ test "device MXCSR: unchanged across Open, pipeline creation, submit and present
         _ = sys.Print("present step skipped: presentation unavailable\n") else {}
     }
     Assert(MxcsrControl() == m0)
+}
+
+CheckWinDeviceMxcsr(heap: &Heap, io: Io, kind: str): Error!void {
+    var a := try Arena.New(heap)
+    defer a.Free()
+    sys := core.NewSystem(rt.Args(), io, &a, heap, rt.Proc())
+    try CheckDeviceMxcsr(&sys, kind)
+}
+
+test "device MXCSR: unchanged across Open, pipeline creation, submit and present" (sys: &System) {
+    if Target.arch != Arch.X64 {
+        _ = sys.Print("skip: MXCSR is x86_64 only\n") else {}
+        return
+    }
+    kind := match SelectedKind(sys) {
+        some(k) { k }
+        none { return }
+    }
+    if Target.os == Os.Windows {
+        // The native test window must be created and destroyed on one thread.
+        io := runtime.Dedicated(sys.io)
+        try scope s := io.ScopeOf[Error]() {
+            s.go CheckWinDeviceMxcsr(sys.heap, io, kind)
+        }
+        return
+    }
+    try CheckDeviceMxcsr(sys, kind)
 }
 
 test "device frames: 1000 recorded and submitted frames allocate nothing" (sys: &System) {

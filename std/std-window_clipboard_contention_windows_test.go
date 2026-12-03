@@ -13,11 +13,23 @@ import (
 )
 
 func TestWindow_ClipboardContention(t *testing.T) {
+	for _, name := range []string{"clipboard round-trips", "clipboard read calls the caller's allocator"} {
+		t.Run(name, func(t *testing.T) {
+			checkClipboardContention(t, name)
+		})
+	}
+}
+
+func checkClipboardContention(t *testing.T, name string) {
+	t.Helper()
 	root := t.TempDir()
-	args := []string{"test", "--std=std.window", "-run", "clipboard round-trips", "-j", "2", "--timeout", "30s", "--show-output"}
+	args := []string{"test", "--std=std.window", "-run", name, "-j", "2", "--timeout", "30s", "--show-output"}
 	out, status := mkCmd(t, root, "", args...)
 	if status != 0 || !strings.Contains(out, "1 passed, 0 failed") {
 		t.Fatalf("warm clipboard block (exit %d):\n%s", status, out)
+	}
+	if strings.Contains(out, "skip:") {
+		t.Logf("uncontended path did not run:\n%s", out)
 	}
 	user32 := syscall.NewLazyDLL("user32.dll")
 	open := user32.NewProc("OpenClipboard")

@@ -130,15 +130,48 @@ test "Close, cancelled Opens and a Surface past Close give every byte back under
 
 // HrClip reads the clipboard into an arena over a, in a scope cancelled after
 // wait_us microseconds (never for a negative wait_us), and frees the arena.
-HrClip(w: &Window, a: &Alloc, io: Io, wait_us: i64) {
-    var ar := Arena.NewIn(a) else { return }
+HrClip(w: &Window, a: &Alloc, io: Io, wait_us: i64): Error!void {
+    var ar := try Arena.NewIn(a)
+    defer ar.Free()
     scope sc := io.Scope() {
         if wait_us >= 0 {
             sc.CancelAfter(time.Micros(wait_us))
         }
-        _ = w.GetClipboard(ar.Alloc(), io) else {}
+        _ = try w.GetClipboard(ar.Alloc(), io)
     }
-    ar.Free()
+}
+
+HrClipRounds(sys: &System, w: &Window, a: &Alloc): Error!bool {
+    w.SetClipboard(sys.io, "mk-hr") else e {
+        if ClipboardHeld(w, e) {
+            _ = sys.Print("skip: Windows clipboard is open in another thread\n") else {}
+            return false
+        }
+        fail e
+    }
+    for i in 0..12 {
+        HrDone.Store(0, atomic.Release)
+        HrClip(w, a, sys.io, if i == 0 { -1 } else { Cast[i64](i - 1) * 100 }) else e {
+            if ClipboardHeld(w, e) {
+                _ = sys.Print("skip: Windows clipboard is open in another thread\n") else {}
+                return false
+            }
+            match e {
+                Canceled {
+                    if i == 0 {
+                        fail e
+                    }
+                }
+                _ { fail e }
+            }
+        }
+        HrDone.Store(1, atomic.Release)
+    }
+    if HrCalls.Load(atomic.Acquire) == 0 && ClipboardReplaced(w) {
+        _ = sys.Print("skip: another window replaced the Windows clipboard contents\n") else {}
+        return false
+    }
+    return true
 }
 
 test "A clipboard read calls the caller's allocator only before it returns, cancelled or not" (sys: &System) {
@@ -154,16 +187,15 @@ test "A clipboard read calls the caller's allocator only before it returns, canc
     HrCalls.Store(0, atomic.Release)
 
     w := try Open(sys.io, HrOptions("mk-hr-clip"))
-    w.SetClipboard(sys.io, "mk-hr") else {}
-    for i in 0..12 {
-        HrDone.Store(0, atomic.Release)
-        HrClip(&w, h.Alloc(), sys.io, if i == 0 { -1 } else { Cast[i64](i - 1) * 100 })
-        HrDone.Store(1, atomic.Release)
+    ran := HrClipRounds(sys, &w, h.Alloc()) else e {
+        w.Close()
+        HrSettle(sys.io)
+        fail e
     }
     w.Close()
     HrSettle(sys.io)
     HrDone.Store(0, atomic.Release)
-    Assert(HrCalls.Load(atomic.Acquire) > 0)
+    Assert(!ran || HrCalls.Load(atomic.Acquire) > 0)
     Assert(HrLate.Load(atomic.Acquire) == 0)
     Assert(LiveWindowRecs.Load(atomic.Acquire) == 0)
     after := rt.LiveAllocations()
