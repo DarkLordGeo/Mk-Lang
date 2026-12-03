@@ -4,6 +4,10 @@
 package lsp
 
 var surfaceDocs2 = map[string]surfaceDoc{
+	"Reg.New":                           {Module: "std.mmio", Lines: []string{"Reg[T].New(addr: uint): Reg[T]"}},
+	"Reg.Read":                          {Module: "std.mmio", Lines: []string{"Reg[T].Read(&self): T"}},
+	"Reg.Write":                         {Module: "std.mmio", Lines: []string{"Reg[T].Write(&self, x: T)"}},
+	"Regex.Find":                        {Module: "std.regex", Lines: []string{"Regex.Find(&self, s: str): ?Match"}},
 	"Regex.FindAll":                     {Module: "std.regex", Lines: []string{"Regex.FindAll(&self, a: &Arena, s: str): OutOfMemory!List[Match] from a"}},
 	"Regex.Group":                       {Module: "std.regex", Lines: []string{"Regex.Group(&self, s: str, m: Match, i: int): ?str from s"}},
 	"Regex.IsMatch":                     {Module: "std.regex", Lines: []string{"Regex.IsMatch(&self, s: str): bool"}},
@@ -169,6 +173,8 @@ var surfaceDocs2 = map[string]surfaceDoc{
 	"Slice.CopyFrom":                    {Module: "", Lines: []string{"Slice[T].CopyFrom(mut self, src: []T) *src into self"}},
 	"Slice.Fill":                        {Module: "", Lines: []string{"Slice[T].Fill(mut self, x: T into self)"}},
 	"Slice.Get":                         {Module: "", Lines: []string{"Slice[T].Get(&self, i: int): ?&T"}},
+	"Slice.GetManyMut":                  {Module: "", Lines: []string{"Slice[T].GetManyMut[const N: int](mut self, idx: [N]int): ?[N]mut T from self"}},
+	"Slice.GetManyMut3":                 {Module: "", Lines: []string{"Slice[T].GetManyMut3(mut self, i: int, j: int, k: int): ?(a: mut T, b: mut T, c: mut T) from self"}},
 	"Slice.GetMut":                      {Module: "", Lines: []string{"Slice[T].GetMut(mut self, i: int): ?mut T"}},
 	"Slice.GetPair":                     {Module: "", Lines: []string{"Slice[T].GetPair(mut self, i: int, j: int): ?(a: mut T, b: mut T) from self"}},
 	"Slice.Has":                         {Module: "", Lines: []string{"Slice[T].Has(&self, x: &T): bool"}},
@@ -898,10 +904,4 @@ var surfaceDocs2 = map[string]surfaceDoc{
 	"encoding.DerValue.Boolean":         {Module: "std.encoding", Lines: []string{"DerValue.Boolean(&self): encoding.Error!bool"}},
 	"encoding.DerValue.Children":        {Module: "std.encoding", Lines: []string{"DerValue.Children(&self): DerIter from self.content"}},
 	"encoding.DerValue.Integer":         {Module: "std.encoding", Lines: []string{"DerValue.Integer(&self): encoding.Error![]u8 from self.content"}},
-	"encoding.DerWriter.Begin":          {Module: "std.encoding", Lines: []string{"DerWriter.Begin(mut self, tag: u32): OutOfMemory!void"}},
-	"encoding.DerWriter.Bytes":          {Module: "std.encoding", Lines: []string{"DerWriter.Bytes(self): encoding.Error![]u8"}},
-	"encoding.DerWriter.End":            {Module: "std.encoding", Lines: []string{"DerWriter.End(mut self): encoding.Error!void"}},
-	"encoding.DerWriter.Integer":        {Module: "std.encoding", Lines: []string{"DerWriter.Integer(mut self, magnitude: []u8): OutOfMemory!void"}},
-	"encoding.DerWriter.New":            {Module: "std.encoding", Lines: []string{"DerWriter.New(a: &Arena): DerWriter from a"}},
-	"encoding.DerWriter.Primitive":      {Module: "std.encoding", Lines: []string{"DerWriter.Primitive(mut self, tag: u32, content: []u8): OutOfMemory!void"}},
 }

@@ -4,6 +4,16 @@
 package lsp
 
 var surfaceDocs4 = map[string]surfaceDoc{
+	"sync.Selectable":                {Module: "std.sync", Lines: []string{"interface Selectable"}},
+	"sync.Semaphore.Acquire":         {Module: "std.sync", Lines: []string{"Semaphore.Acquire(&self, io: Io, n: int): Canceled!void"}},
+	"sync.Semaphore.New":             {Module: "std.sync", Lines: []string{"Semaphore.New(permits: int): Semaphore"}},
+	"sync.Semaphore.Release":         {Module: "std.sync", Lines: []string{"Semaphore.Release(&self, n: int)"}},
+	"sync.Semaphore.TryAcquire":      {Module: "std.sync", Lines: []string{"Semaphore.TryAcquire(&self, n: int): bool"}},
+	"sync.Shared.Clone":              {Module: "std.sync", Lines: []string{"Shared[T].Clone(&self): Shared[T] from self.ptr"}},
+	"sync.Shared.Free":               {Module: "std.sync", Lines: []string{"Shared[T].Free(self, h: &Heap)"}},
+	"sync.Shared.New":                {Module: "std.sync", Lines: []string{"Shared[T].New(h: &Heap, x: T): OutOfMemory!Shared[T] from h, x"}},
+	"sync.Shared.Ref":                {Module: "std.sync", Lines: []string{"Shared[T].Ref(&self): &T"}},
+	"term.AltScreen":                 {Module: "std.term", Lines: []string{"term.AltScreen(w: mut Writer, on: bool): WriteError!void"}},
 	"term.BracketedPaste":            {Module: "std.term", Lines: []string{"term.BracketedPaste(w: mut Writer, on: bool): WriteError!void"}},
 	"term.Clear":                     {Module: "std.term", Lines: []string{"term.Clear(w: mut Writer): WriteError!void"}},
 	"term.Color":                     {Module: "std.term", Lines: []string{"enum Color"}},
