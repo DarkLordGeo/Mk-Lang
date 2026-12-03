@@ -60,10 +60,9 @@ TbySplit(t: str): int {
     return n
 }
 
-// Forty 9-byte fields. The reference needs 15,977 steps and this std 16,195;
-// IndexByteIn calling std.simd whenever 16 bytes are left (an earlier
-// form) needs 29,272 on the 0.5% grid. The fuel is 1.3
-// times the reference's.
+// Forty 9-byte fields. On x86_64-freestanding this std needs 15,721 steps and
+// on hosted targets 11,839; IndexByteIn calling std.simd whenever 16 bytes are
+// left needs 29,272 on the 0.5% grid.
 const TbySplitAtCompileTime: int = TbySplit("k001=vx01,k002=vx02,k003=vx03,k004=vx04,k005=vx05,k006=vx06,k007=vx07,k008=vx08,k009=vx09,k010=vx10,k011=vx11,k012=vx12,k013=vx13,k014=vx14,k015=vx15,k016=vx16,k017=vx17,k018=vx18,k019=vx19,k020=vx20,k021=vx21,k022=vx22,k023=vx23,k024=vx24,k025=vx25,k026=vx26,k027=vx27,k028=vx28,k029=vx29,k030=vx30,k031=vx31,k032=vx32,k033=vx33,k034=vx34,k035=vx35,k036=vx36,k037=vx37,k038=vx38,k039=vx39,k040=vx40,") fuel 21_000
 
 // TbySplitHosted is TbySplit(t) on a hosted target, and want on
@@ -75,15 +74,13 @@ TbySplitHosted(t: str, want: int): int {
     return TbySplit(t)
 }
 
-// Forty 19-byte fields, each comma 19 bytes past from, in the third word of
-// IndexByteIn's prefix. The reference needs 29,553 and this std 21,871, on
-// x86_64-freestanding 29,553; a word prefix of 16 bytes (the i16 mutant)
-// needs 32,228. One fuel cannot hold both, so there are two guards.
-// TbySplit20 runs on every target at 1.3 times the reference's need, which on
-// x86_64-freestanding is this std's need. TbySplit20Hosted, the same split
-// behind TbySplitHosted (the reference 29,569, this std 21,887, i16 32,244),
-// holds a hosted target at the reference's fuel, so the 16-byte prefix still
-// fails it.
+// Forty 19-byte fields, each comma 19 bytes past from, inside IndexByteIn's
+// 32-byte inline prefix. On x86_64-freestanding this std needs 29,297 steps
+// and on hosted targets 13,151; a prefix of 16 bytes (the i16 mutant) needs
+// 32,228. One fuel cannot hold both, so there are two guards. TbySplit20 runs
+// on every target; TbySplit20Hosted, the same split behind TbySplitHosted
+// (x86_64-freestanding 29,313, hosted 13,167, i16 32,244), holds a hosted
+// target below the 16-byte prefix's cost.
 const TbySplit20AtCompileTime: int = TbySplit("k001=vx01yyyyyyyyyy,k002=vx02yyyyyyyyyy,k003=vx03yyyyyyyyyy,k004=vx04yyyyyyyyyy,k005=vx05yyyyyyyyyy,k006=vx06yyyyyyyyyy,k007=vx07yyyyyyyyyy,k008=vx08yyyyyyyyyy,k009=vx09yyyyyyyyyy,k010=vx10yyyyyyyyyy,k011=vx11yyyyyyyyyy,k012=vx12yyyyyyyyyy,k013=vx13yyyyyyyyyy,k014=vx14yyyyyyyyyy,k015=vx15yyyyyyyyyy,k016=vx16yyyyyyyyyy,k017=vx17yyyyyyyyyy,k018=vx18yyyyyyyyyy,k019=vx19yyyyyyyyyy,k020=vx20yyyyyyyyyy,k021=vx21yyyyyyyyyy,k022=vx22yyyyyyyyyy,k023=vx23yyyyyyyyyy,k024=vx24yyyyyyyyyy,k025=vx25yyyyyyyyyy,k026=vx26yyyyyyyyyy,k027=vx27yyyyyyyyyy,k028=vx28yyyyyyyyyy,k029=vx29yyyyyyyyyy,k030=vx30yyyyyyyyyy,k031=vx31yyyyyyyyyy,k032=vx32yyyyyyyyyy,k033=vx33yyyyyyyyyy,k034=vx34yyyyyyyyyy,k035=vx35yyyyyyyyyy,k036=vx36yyyyyyyyyy,k037=vx37yyyyyyyyyy,k038=vx38yyyyyyyyyy,k039=vx39yyyyyyyyyy,k040=vx40yyyyyyyyyy,") fuel 38_700
 
 const TbySplit20HostedAtCompileTime: int = TbySplitHosted("k001=vx01yyyyyyyyyy,k002=vx02yyyyyyyyyy,k003=vx03yyyyyyyyyy,k004=vx04yyyyyyyyyy,k005=vx05yyyyyyyyyy,k006=vx06yyyyyyyyyy,k007=vx07yyyyyyyyyy,k008=vx08yyyyyyyyyy,k009=vx09yyyyyyyyyy,k010=vx10yyyyyyyyyy,k011=vx11yyyyyyyyyy,k012=vx12yyyyyyyyyy,k013=vx13yyyyyyyyyy,k014=vx14yyyyyyyyyy,k015=vx15yyyyyyyyyy,k016=vx16yyyyyyyyyy,k017=vx17yyyyyyyyyy,k018=vx18yyyyyyyyyy,k019=vx19yyyyyyyyyy,k020=vx20yyyyyyyyyy,k021=vx21yyyyyyyyyy,k022=vx22yyyyyyyyyy,k023=vx23yyyyyyyyyy,k024=vx24yyyyyyyyyy,k025=vx25yyyyyyyyyy,k026=vx26yyyyyyyyyy,k027=vx27yyyyyyyyyy,k028=vx28yyyyyyyyyy,k029=vx29yyyyyyyyyy,k030=vx30yyyyyyyyyy,k031=vx31yyyyyyyyyy,k032=vx32yyyyyyyyyy,k033=vx33yyyyyyyyyy,k034=vx34yyyyyyyyyy,k035=vx35yyyyyyyyyy,k036=vx36yyyyyyyyyy,k037=vx37yyyyyyyyyy,k038=vx38yyyyyyyyyy,k039=vx39yyyyyyyyyy,k040=vx40yyyyyyyyyy,", 40 * 19) fuel 30_000
@@ -205,13 +202,8 @@ const TbyAbove300AtCompileTime: int = TbyFromHosted(300, 4) fuel 57_800
 
 // TbyStartsShort runs StartsWith of a 9-byte and of a 10-byte text by itself,
 // 20 times each: BytesEqual's two overlapping words, which hold 9 to 16 bytes
-// off std.simd. Per call the reference's word loop needs 254 and 298 steps,
-// this std's two words 307, and std.simd's Equal from 9 bytes (the be8
-// mutant) 365 at every length from 9 to 15 and 353 at 16, while the
-// reference's need grows 44 per byte: from 10 bytes be8 is within 1.3 times
-// the reference, so the 9-byte calls carry the guard. Needs: the reference
-// 10,929, this std 12,169 (1.11 times), on x86_64-freestanding 10,929; be8
-// 14,489, 2% over the fuel. The fuel is 1.3 times the reference's.
+// off std.simd. Needs: on x86_64-freestanding 9,089, hosted 9,489; std.simd's
+// Equal from 9 bytes (the be8 mutant) needs 14,489, over the 14,200 fuel.
 TbyStartsShort(): int {
     var n := 0
     for _ in 0..20 {
@@ -227,14 +219,11 @@ TbyStartsShort(): int {
 
 const TbyStartsShortAtCompileTime: int = TbyStartsShort() fuel 14_200
 
-// Forty 32-byte and forty 48-byte fields: Split in the band past
-// IndexByteIn's 32-byte word prefix, where at 32 bytes this std needs more
-// steps than the reference, an accepted cost. 32 bytes: the reference 35,824,
-// this std 38,641 (1.08 times); 48 bytes: 40,824 and 40,758 (0.998 times); on
-// x86_64-freestanding the reference's. Killed by IndexByteIn calling std.simd
-// whenever 16 bytes are left (idx), the fork removed on
-// x86_64-freestanding (fsi) and std-words. The fuels are 1.3 times
-// the reference's.
+// Forty 32-byte and forty 48-byte fields: Split past IndexByteIn's 32-byte
+// inline prefix. 32 bytes: x86_64-freestanding 35,568, hosted 29,592;
+// 48 bytes: x86_64-freestanding 40,568, hosted 31,669. Killed by IndexByteIn
+// calling std.simd whenever 16 bytes are left (idx), the fork removed on
+// x86_64-freestanding (fsi) and std-words.
 const TbySplit32AtCompileTime: int = TbySplit("k001=vx01yyyyyyyyyyyyyyyyyyyyyyy,k002=vx02yyyyyyyyyyyyyyyyyyyyyyy,k003=vx03yyyyyyyyyyyyyyyyyyyyyyy,k004=vx04yyyyyyyyyyyyyyyyyyyyyyy,k005=vx05yyyyyyyyyyyyyyyyyyyyyyy,k006=vx06yyyyyyyyyyyyyyyyyyyyyyy,k007=vx07yyyyyyyyyyyyyyyyyyyyyyy,k008=vx08yyyyyyyyyyyyyyyyyyyyyyy,k009=vx09yyyyyyyyyyyyyyyyyyyyyyy,k010=vx10yyyyyyyyyyyyyyyyyyyyyyy,k011=vx11yyyyyyyyyyyyyyyyyyyyyyy,k012=vx12yyyyyyyyyyyyyyyyyyyyyyy,k013=vx13yyyyyyyyyyyyyyyyyyyyyyy,k014=vx14yyyyyyyyyyyyyyyyyyyyyyy,k015=vx15yyyyyyyyyyyyyyyyyyyyyyy,k016=vx16yyyyyyyyyyyyyyyyyyyyyyy,k017=vx17yyyyyyyyyyyyyyyyyyyyyyy,k018=vx18yyyyyyyyyyyyyyyyyyyyyyy,k019=vx19yyyyyyyyyyyyyyyyyyyyyyy,k020=vx20yyyyyyyyyyyyyyyyyyyyyyy,k021=vx21yyyyyyyyyyyyyyyyyyyyyyy,k022=vx22yyyyyyyyyyyyyyyyyyyyyyy,k023=vx23yyyyyyyyyyyyyyyyyyyyyyy,k024=vx24yyyyyyyyyyyyyyyyyyyyyyy,k025=vx25yyyyyyyyyyyyyyyyyyyyyyy,k026=vx26yyyyyyyyyyyyyyyyyyyyyyy,k027=vx27yyyyyyyyyyyyyyyyyyyyyyy,k028=vx28yyyyyyyyyyyyyyyyyyyyyyy,k029=vx29yyyyyyyyyyyyyyyyyyyyyyy,k030=vx30yyyyyyyyyyyyyyyyyyyyyyy,k031=vx31yyyyyyyyyyyyyyyyyyyyyyy,k032=vx32yyyyyyyyyyyyyyyyyyyyyyy,k033=vx33yyyyyyyyyyyyyyyyyyyyyyy,k034=vx34yyyyyyyyyyyyyyyyyyyyyyy,k035=vx35yyyyyyyyyyyyyyyyyyyyyyy,k036=vx36yyyyyyyyyyyyyyyyyyyyyyy,k037=vx37yyyyyyyyyyyyyyyyyyyyyyy,k038=vx38yyyyyyyyyyyyyyyyyyyyyyy,k039=vx39yyyyyyyyyyyyyyyyyyyyyyy,k040=vx40yyyyyyyyyyyyyyyyyyyyyyy,") fuel 47_000
 
 const TbySplit48AtCompileTime: int = TbySplit("k001=vx01yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy,k002=vx02yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy,k003=vx03yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy,k004=vx04yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy,k005=vx05yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy,k006=vx06yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy,k007=vx07yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy,k008=vx08yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy,k009=vx09yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy,k010=vx10yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy,k011=vx11yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy,k012=vx12yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy,k013=vx13yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy,k014=vx14yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy,k015=vx15yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy,k016=vx16yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy,k017=vx17yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy,k018=vx18yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy,k019=vx19yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy,k020=vx20yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy,k021=vx21yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy,k022=vx22yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy,k023=vx23yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy,k024=vx24yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy,k025=vx25yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy,k026=vx26yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy,k027=vx27yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy,k028=vx28yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy,k029=vx29yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy,k030=vx30yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy,k031=vx31yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy,k032=vx32yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy,k033=vx33yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy,k034=vx34yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy,k035=vx35yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy,k036=vx36yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy,k037=vx37yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy,k038=vx38yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy,k039=vx39yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy,k040=vx40yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy,") fuel 53_500
@@ -256,7 +245,7 @@ TbyFromLong(): int {
 
 const TbyFromLongAtCompileTime: int = TbyFromLong() fuel 20_000
 
-// Slice[u8].Index of the last of 4 KiB: this std 12,855, the reference
+// Slice[u8].Index of the last of 4 KiB: hosted 12,640, x86_64-freestanding
 // 36,200, IndexByteIn never reaching std.simd 102,470.
 TbyFindLong(): int {
     if Target.os == Os.Freestanding {
@@ -273,9 +262,9 @@ TbyFindLong(): int {
 
 const TbyFindLongAtCompileTime: int = TbyFindLong() fuel 20_000
 
-// StartsWith and EndsWith of a 4 KiB text by itself, after its str.From: this
-// std 46,433, the reference 150,833, BytesEqual comparing bytes in place of
-// std.simd's Equal 372,907.
+// StartsWith and EndsWith of a 4 KiB text by itself, after its str.From:
+// hosted 46,549, x86_64-freestanding 75,287, BytesEqual comparing bytes in
+// place of std.simd's Equal 372,907.
 TbyEqLong(): int {
     if Target.os == Os.Freestanding {
         return 2
@@ -349,9 +338,9 @@ var core11GuardNeeds = []struct {
 	name                 string
 	hosted, freestanding int
 }{
-	{"TbySplitAtCompileTime", 16_195, 15_977},
-	{"TbySplit20AtCompileTime", 21_871, 29_553},
-	{"TbySplit20HostedAtCompileTime", 21_887, 29_569},
+	{"TbySplitAtCompileTime", 11_839, 15_721},
+	{"TbySplit20AtCompileTime", 13_151, 29_297},
+	{"TbySplit20HostedAtCompileTime", 13_167, 29_313},
 	{"TbySparseAtCompileTime", 47_849, 47_649},
 	{"TbyEdge255SparseAtCompileTime", 23_795, 23_745},
 	{"TbyEdge256SparseAtCompileTime", 25_275, 24_095},
@@ -360,12 +349,12 @@ var core11GuardNeeds = []struct {
 	{"TbyDenseHeadAtCompileTime", 99_689, 99_489},
 	{"TbyAbove256AtCompileTime", 27_573, 99_477},
 	{"TbyAbove300AtCompileTime", 32_295, 116_615},
-	{"TbyStartsShortAtCompileTime", 12_169, 10_929},
-	{"TbySplit32AtCompileTime", 38_641, 35_824},
-	{"TbySplit48AtCompileTime", 40_758, 40_824},
+	{"TbyStartsShortAtCompileTime", 9_489, 9_089},
+	{"TbySplit32AtCompileTime", 29_592, 35_568},
+	{"TbySplit48AtCompileTime", 31_669, 40_568},
 	{"TbyFromLongAtCompileTime", 12_253, 34_931},
-	{"TbyFindLongAtCompileTime", 12_855, 36_200},
-	{"TbyEqLongAtCompileTime", 46_433, 150_833},
+	{"TbyFindLongAtCompileTime", 12_640, 36_200},
+	{"TbyEqLongAtCompileTime", 46_549, 75_287},
 }
 
 // guardConst matches a guard's line in core11Guards: its name, then its fuel.

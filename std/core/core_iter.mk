@@ -260,11 +260,11 @@ export IndexByteFrom(s: str, c: u8, from: int): ?int {
 /// from, or none (also when from >= b.Len()). A negative from panics
 /// (code 2). O(n); allocates nothing.
 ///
-/// The first 32 bytes are tested 8 at a time in general registers, since a
-/// short line or field usually ends there and needs no vector setup. Past
-/// them, with 16 bytes or more left, the scan uses std.simd's IndexByte:
-/// 16-byte vectors, wider where Cpu() reports avx2 or avx512bw. On
-/// x86_64-freestanding it uses 8-byte words throughout.
+/// The first 32 bytes are tested inline with two 16-byte vectors (or 8-byte
+/// words below 16 bytes), since a short line or field usually ends there and
+/// needs no dispatch setup. Past them, with 64 bytes or more left, the scan
+/// uses std.simd's IndexByte: 16-byte vectors, wider where Cpu() reports avx2
+/// or avx512bw. On x86_64-freestanding it uses 8-byte words throughout.
 export IndexByteIn(b: []u8, c: u8, from: int): ?int {
     n := b.Len()
     if from < 0 {
@@ -280,6 +280,13 @@ export IndexByteIn(b: []u8, c: u8, from: int): ?int {
                 return some(i +% raw.Ctz64(m0))
             }
             i += 16
+            if i + 16 <= n {
+                m1 := (simd.Vec[u8, 16].FromSlice(b, i) == vc).Bits()
+                if m1 != 0 {
+                    return some(i +% raw.Ctz64(m1))
+                }
+                i += 16
+            }
             if n -% i >= 64 {
                 if k := simd.IndexByte(b[i..], c) {
                     return some(i +% k)
@@ -326,6 +333,19 @@ export IndexByteIn(b: []u8, c: u8, from: int): ?int {
         return none
     }
     pat := u64(c) * 0x0101010101010101
+    if n - i >= 16 {
+        x := LoadWord(b, i) ^ pat
+        y := LoadWord(b, i + 8) ^ pat
+        mx := (x -% 0x0101010101010101) & ~x & 0x8080808080808080
+        my := (y -% 0x0101010101010101) & ~y & 0x8080808080808080
+        if mx != 0 {
+            return some(i + raw.Ctz64(mx) / 8)
+        }
+        if my != 0 {
+            return some(i + 8 + raw.Ctz64(my) / 8)
+        }
+        i += 16
+    }
     for n - i >= 32 {
         w0 := LoadWord(b, i) ^ pat
         w1 := LoadWord(b, i + 8) ^ pat

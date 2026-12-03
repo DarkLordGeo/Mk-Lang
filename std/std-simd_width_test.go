@@ -71,18 +71,14 @@ var (
 	sdCoreFree = []sdForce{
 		{"core/core_utf8.mk", "Target.os != Os.Freestanding", "false", 1},
 		{"core/core_iter.mk", "Target.os != Os.Freestanding", "false", 1},
-		{"core/core_iter.mk", "Target.os == Os.Freestanding", "true", 1},
 		{"core/core_str.mk", "Target.os != Os.Freestanding", "false", 1},
-		{"core/core_str.mk", "Target.os == Os.Freestanding", "true", 1},
-		{"core/core_find.mk", "Target.os != Os.Freestanding", "false", 1},
+		{"core/core_find.mk", "Target.os != Os.Freestanding", "false", 2},
 	}
 	sdCoreHosted = []sdForce{
 		{"core/core_utf8.mk", "Target.os != Os.Freestanding", "true", 1},
 		{"core/core_iter.mk", "Target.os != Os.Freestanding", "true", 1},
-		{"core/core_iter.mk", "Target.os == Os.Freestanding", "false", 1},
 		{"core/core_str.mk", "Target.os != Os.Freestanding", "true", 1},
-		{"core/core_str.mk", "Target.os == Os.Freestanding", "false", 1},
-		{"core/core_find.mk", "Target.os != Os.Freestanding", "true", 1},
+		{"core/core_find.mk", "Target.os != Os.Freestanding", "true", 2},
 	}
 )
 
