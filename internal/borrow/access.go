@@ -73,7 +73,8 @@ type candKey struct {
 
 // candidates is the loans whose place has p's root, overlaps p at the
 // column's depth, and whose table entry is an error: a property of the body,
-// cached.
+// cached. A deep twin is none: every root holding it holds its original
+// (deepOf), whose conflicts are reported.
 func (c *checker) candidates(p pathID, col column) []loanID {
 	k := candKey{p, col}
 	if cs, ok := c.cands[k]; ok {
@@ -82,7 +83,7 @@ func (c *checker) candidates(p pathID, col column) []loanID {
 	var out []loanID
 	for _, l := range c.loansOn(c.paths.get(p).root) {
 		lo := &c.loans[l]
-		if conflict(lo.excl, col) == 0 {
+		if lo.deep || conflict(lo.excl, col) == 0 {
 			continue
 		}
 		if col == colLen {

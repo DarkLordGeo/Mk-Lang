@@ -35,8 +35,10 @@ type checker struct {
 	loans     []loan
 	params    []paramInfo
 	siteLoans map[siteKey]loanID
-	slots     map[siteKey]slotInfo
-	statics   map[types.ItemID]staticNode
+	// twin is each loan's deep twin, noLoan for none (addDeepTwins).
+	twin    []loanID
+	slots   map[siteKey]slotInfo
+	statics map[types.ItemID]staticNode
 	// global is the global-memory node (globalNode), root noRoot until
 	// setup makes it.
 	global   staticNode
