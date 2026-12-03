@@ -242,7 +242,7 @@ func TestSimIsAView(t *testing.T) {
 	dfPack05Check(t, []dfPack05Case{
 		{"a Sim beside an arena with no from", `import std.sim
 
-Label(s: &sim.Sim, a: &Arena): OutOfMemory!str {
+export Label(s: &sim.Sim, a: &Arena): OutOfMemory!str {
     return try a.Dup("a label")
 }
 
@@ -252,14 +252,14 @@ export Main(sys: &System) {
     s.Free()
     sys.Print("{t}\n", (t)).Must()
 }
-`, "main.mk:3:1: E0601"},
+`, "main.mk:3:8: E0601"},
 		{"control: from a, by & and by mut", `import std.sim
 
-Label(s: &sim.Sim, a: &Arena): OutOfMemory!str from a {
+export Label(s: &sim.Sim, a: &Arena): OutOfMemory!str from a {
     return try a.Dup("a label")
 }
 
-Tick(s: mut sim.Sim, a: &Arena, n: int): OutOfMemory!mut []u8 from a {
+export Tick(s: mut sim.Sim, a: &Arena, n: int): OutOfMemory!mut []u8 from a {
     return try a.Slice[u8](n)
 }
 
@@ -273,7 +273,7 @@ export Main(sys: &System) {
 `, ""},
 		{"a result whose only reference parameter is a Sim", `import std.sim
 
-Name(s: &sim.Sim): str {
+export Name(s: &sim.Sim): str {
     return "world"
 }
 

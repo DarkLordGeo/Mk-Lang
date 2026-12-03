@@ -51,7 +51,7 @@ EmptyFill(s: &Empty, io: Io, dst: mut []u8): ReadError!int {
 const EmptyPort = core.ReadPort[Empty].New(EmptyFill)
 
 // Plant leaves out pointing at its local short, with no clause.
-Plant(io: Io, out: mut &i64) {
+export Plant(io: Io, out: mut &i64) {
     short: i64 = 777
     e := Empty(n: 0)
     var sb: [4]u8 = [0; 4]
@@ -117,7 +117,7 @@ EmptyFill(s: &Empty, io: Io, dst: mut []u8): ReadError!int {
 
 const EmptyPort = core.ReadPort[Empty].New(EmptyFill)
 
-Plant(h: &Heap, io: Io, out: mut &i64) {
+export Plant(h: &Heap, io: Io, out: mut &i64) {
     bx := Box[i64].New(h.Alloc(), 777) else {
         return
     }
