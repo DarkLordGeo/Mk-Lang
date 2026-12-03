@@ -2,8 +2,6 @@
 # Parallel-subtest parents carry their wall-time contribution rather than Go's 0.00s top-level time.
 81.0 TestPrograms
 53.0 TestDiffLayout
-50.0 TestGeneratedRejections
-48.0 TestFlowsWitnesses
 29.5 TestOracle_MinimiseRelease
 29.5 TestDiffEvalNative
 28.5 TestConformanceDeterministic
@@ -47,6 +45,8 @@
 6.0 TestSoundGen_StreamsKept
 6.0 TestModelCases
 5.5 TestSoundSmoke
+5.0 TestFlowsWitnesses
 5.0 TestOracle_Become
+3.0 TestGeneratedRejections
 4.5 TestOracleShape_NativeBatches
 4.0 TestSnapshotsMatchMkCheck
