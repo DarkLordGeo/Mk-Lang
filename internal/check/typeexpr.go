@@ -57,8 +57,9 @@ type tctx struct {
 	poisoned func(types.ItemID, source.Span)
 	// failedTypeArg is set in a unit. inTypeConst limits writes to reads
 	// made while resolving a const argument of a type.
-	failedTypeArg *source.Span
-	inTypeConst   bool
+	failedTypeArg    *source.Span
+	inTypeConst      bool
+	constArgFallback []types.ItemID // unprepared const initializers being read as arguments
 	// argGens, set in a unit while finiteRequires judges one combination of
 	// the caller's finite sets, binds the caller's const generics (by index
 	// in its Generics), so a const value argument over them folds

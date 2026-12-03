@@ -94,6 +94,14 @@ func (m *Module) localConstArg(x *tctx, it *types.Item, at source.Span) (types.C
 		return m.declConstArg(x, it, at)
 	}
 	if !m.checkEarlyOne(it) {
+		if x.inTypeConst && m.d == nil && !slices.Contains(x.constArgFallback, it.ID) {
+			// No initializer MIR was prepared for this const. Try the
+			// declaration's stage-safe value path before treating it as
+			// poison. That path can read other unprepared consts, too.
+			fallback := *x
+			fallback.constArgFallback = append(fallback.constArgFallback, it.ID)
+			return m.declConstArg(&fallback, it, at)
+		}
 		if x.inTypeConst {
 			x.recordConstPoison(it.ID, at)
 		}
@@ -203,6 +211,13 @@ func (m *Module) earlySet() []types.ItemID {
 			return true
 		})
 	}
+	addConstSlots := func(fx *fileIndex, args []ast.TypeOrExpr) {
+		for _, a := range args {
+			if a != nil && int(a.ID()) < len(fx.info.Readings) && fx.info.Readings[a.ID()] == resolve.ReadExpr {
+				add(fx, a)
+			}
+		}
+	}
 	for _, fx := range m.files {
 		for _, n := range fx.early { // the walk's nodes of these kinds, in walk order
 			switch n := n.(type) {
@@ -211,11 +226,7 @@ func (m *Module) earlySet() []types.ItemID {
 			case *ast.PathType:
 				// In a written type, only value slots need their consts
 				// prepared. Nested types have their own entries.
-				for _, a := range n.Args.Args {
-					if a != nil && int(a.ID()) < len(fx.info.Readings) && fx.info.Readings[a.ID()] == resolve.ReadExpr {
-						add(fx, a)
-					}
-				}
+				addConstSlots(fx, n.Args.Args)
 			case *ast.RepeatLit:
 				add(fx, n.Count)
 			case *ast.ConstDecl:
@@ -249,14 +260,11 @@ func (m *Module) earlySet() []types.ItemID {
 					add(fx, n.X)
 				}
 			case *ast.IndexExpr:
-				if id := n.X.ID(); int(id) < len(fx.info.Refs) && fx.info.Refs[id].Kind == resolve.RefItem {
-					r := fx.info.Refs[id]
-					switch m.c.cfg.Items.Get(types.ItemID(r.A)).Kind {
-					case types.KindFunc, types.KindStruct, types.KindEnum:
-						for _, a := range n.Args {
-							add(fx, a)
-						}
-					}
+				// A type in a type slot may use expression syntax, such
+				// as Buf[N] in Wrap[Buf[N]]. Ordinary indexes are not
+				// generic brackets even though their slots read as values.
+				if id := n.ID(); int(id) < len(fx.info.Readings) && fx.info.Readings[id] == resolve.ReadGeneric {
+					addConstSlots(fx, n.Args)
 				}
 			}
 		}
