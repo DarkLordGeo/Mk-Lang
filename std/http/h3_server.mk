@@ -141,7 +141,7 @@ ServeH3Request[C: Share, T: Send](sess: &h3.Session, ex: h3.Exchange, h: &Heap, 
     var size := 0
     for f in head.Iter() {
         name := str.From(f.name) else { continue }
-        if name == ":method" && core.BytesEqual(f.value, 0, "CONNECT".AsBytes()) && f.value.Len() == 7 {
+        if name == ":method" && f.value.Len() == 7 && core.BytesEqual(f.value, 0, "CONNECT".AsBytes()) {
             ex.StopReading(h3.H3NoError)
             EmptyH3Response(&ex, io, 501)
             return
