@@ -1,5 +1,5 @@
 // verdict: reject E0605
-// note: a source-less function taking Io: LockO(io: Io): ?Guard[?&i32] hands back GM's guard. Io does not count as a raw pointer (holdsRaw), so LockO's result holds the global node at its callers, and the store of a local's loan through the guard is E0605. Mutant M-D756-result, which cuts the caller's half, accepts it
+// note: a source-less function taking Io: LockO(io: Io): ?Guard[?&i32] hands back GM's guard. Io does not count as a raw pointer (holdsRaw), so LockO's result holds the global node at its callers, and the store of a local's loan through the guard is E0605. Mutant M-D756-result-inferred, which cuts the caller's half where the callee's summary is inferred, accepts it: LockO is module-private (G756-io-store-export.mk is the exported form, which M-D756-result accepts)
 var GM: Mutex[?&i32] = Mutex[?&i32].New(none)
 
 LockO(io: Io): ?Guard[?&i32] {
@@ -21,7 +21,6 @@ Stash(io: Io, depth: int): int {
     g.Unlock()
     return 0
 }
-
 
 Paint(depth: int, p: &i32): i32 {
     var x: [64]i32 = [*p; 64]

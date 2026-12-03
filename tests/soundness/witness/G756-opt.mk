@@ -1,5 +1,5 @@
 // verdict: reject E0605
-// note: an optional and an error-union result with no source: E0605 at each store. If accepted, `mk run` reads a dead frame (canary 1515870810 after Paint, dev and release). Mutant M-D756-result accepts it
+// note: an optional and an error-union result with no source: E0605 at each store. If accepted, `mk run` reads a dead frame (canary 1515870810 after Paint, dev and release). Mutant M-D756-result-inferred accepts it: the callee is module-private, so a caller reads its inferred summary (G756-opt-export.mk is the exported form, which M-D756-result accepts)
 // An optional and an error-union result with no source.
 var GM: Mutex[?&i32] = Mutex[?&i32].New(none)
 

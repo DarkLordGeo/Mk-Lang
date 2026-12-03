@@ -68,8 +68,8 @@ mutant M-F8-W4-cover-flat
 rule R9
 class R
 file internal/check/flows.go
-anchor \treturn types.FlowsCovered(value, target, valueInto, targetInto)\n
-replace \ttarget.Fields = nil\n\treturn types.FlowsCovered(value, target, valueInto, targetInto)\n
+anchor \treturn types.FlowsCoveredTargets(value, target, valueInto, targetInto)\n
+replace \ttarget.Fields = nil\n\treturn types.FlowsCoveredTargets(value, target, valueInto, targetInto)\n
 note W4 (E0608): the target's per-field clause ignored, so a whole clause covering the union fits a per-field interface method (and fn type: on W4.mk, a fn value, mir.Validate reads types.FlowsCovered itself and the mutant ends in an internal error, not an acceptance)
 witness W4-iface.mk
 end

@@ -1,5 +1,5 @@
 // verdict: reject E0605
-// note: Get's result names no source, so by R9 it may point only into global memory, and the caller holds the static pseudo-loan of global memory for it, so the store of a local through it is E0605, as with m := &GM. Accepted, `mk run` reads a dead frame. Acceptance means the hole reopened (mutant M-D756-result)
+// note: Get's result names no source, so by R9 it may point only into global memory, and the caller holds the static pseudo-loan of global memory for it, so the store of a local through it is E0605, as with m := &GM. Accepted, `mk run` reads a dead frame. Acceptance means the hole reopened (mutant M-D756-result-inferred: the callee is module-private, so a caller reads its inferred summary; G756-b27a-export.mk is the exported form, which M-D756-result accepts)
 // B27a, with no keep: a function returns a reference to a
 // global Mutex[?&i32]; a local's reference is stored through it; the frame
 // ends, the stack is clobbered, and the global is read directly. Expect a

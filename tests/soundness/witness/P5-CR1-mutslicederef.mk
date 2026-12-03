@@ -4,16 +4,19 @@
 // reaches the caller's array: E0505. Mutant M-D790-walk accepts it
 // `return mut *s.xs` on a `mut []T` field checks and lowers;
 // P5-CR1-x02slice uses s.xs[..] instead.
-// The shape: P5-CR1-x02mutfield with a `mut []?&i32` field. Get's automatic source
-// is H(s) (a mut reference at any depth, R10 row 2), so p holds the loan of
+// The shape: P5-CR1-x02mutfield with a `mut []?&i32` field. Get's clause `from s`
+// gives it H(s) (a mut reference at any depth, R10 row 2), so p holds the loan of
 // the plain local sv; the index write p[0] = some(&n) lands on sv, not on the
 // caller's array. Run reads arr[0] after Stash returned and the stack was
 // clobbered: before*10^7 + after, any after other than 5 is the dead frame.
+// Without the clause Get, being module-private, would infer its summary, whose
+// path origin hands p the caller's loan, and the write would reach it without
+// the walk.
 struct S {
     xs: mut []?&i32
 }
 
-Get(s: mut S): mut []?&i32 {
+Get(s: mut S): mut []?&i32 from s {
     return mut *s.xs
 }
 

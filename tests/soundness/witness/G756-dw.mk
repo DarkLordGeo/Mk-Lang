@@ -1,5 +1,5 @@
 // verdict: reject E0605
-// note: G756-b27a's shape with a direct write, `*g.Mut() = some(&n)`, through the guard of the source-less Get's &GM: E0605. If accepted, `mk run` prints `before 32759 after 32759`, a read of a dead frame. Mutant M-D756-result accepts it
+// note: G756-b27a's shape with a direct write, `*g.Mut() = some(&n)`, through the guard of the source-less Get's &GM: E0605. If accepted, `mk run` prints `before 32759 after 32759`, a read of a dead frame. Mutant M-D756-result-inferred accepts it: the callee is module-private, so a caller reads its inferred summary (G756-dw-export.mk is the exported form, which M-D756-result accepts)
 // A direct write in G756-b27a's shape: Get(): &Mutex[?&i32] returns &GM; *g.Mut() = some(&n).
 var GM: Mutex[?&i32] = Mutex[?&i32].New(none)
 

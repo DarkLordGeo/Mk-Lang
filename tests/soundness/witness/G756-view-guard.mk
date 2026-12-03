@@ -1,5 +1,5 @@
 // verdict: reject E0605
-// note: a source-less global through a view result: LockS hands back GS.Lock(), a SpinGuard of a global Spin. SpinGuard[T] is a view whose only field is a raw pointer, so no first-level reference takes stores; storesFirst counts a view whose type arguments hold loans, so the guard holds the global node, and Store's `x: T into self` of a local's loan is E0605. If accepted, `mk run` prints `before 5 after 1515870810` in dev and release, GS reading Stash's dead frame. Mutant M-D756-view accepts it
+// note: a source-less global through a view result: LockS hands back GS.Lock(), a SpinGuard of a global Spin. SpinGuard[T] is a view whose only field is a raw pointer, so no first-level reference takes stores; storesFirst counts a view whose type arguments hold loans, so the guard holds the global node, and Store's `x: T into self` of a local's loan is E0605. If accepted, `mk run` prints `before 5 after 1515870810` in dev and release, GS reading Stash's dead frame. Mutant M-D756-result-inferred accepts it: the callee is module-private, so a caller reads its inferred summary (G756-view-guard-export.mk is the exported form, which M-D756-view accepts)
 import std.atomic
 
 var GS: atomic.Spin[?&i32] = atomic.Spin[?&i32].New(none)

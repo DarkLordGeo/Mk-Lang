@@ -1,5 +1,5 @@
 // verdict: reject E0605
-// note: a loan-free struct result W { m: &Mutex[?&i32] } points at the global GM, and a local is stored through it by a direct write: E0605 at the store. If accepted, `mk run` prints `before 32759 after 32759`, a read of Stash's dead frame. Mutant M-D756-result accepts it
+// note: a loan-free struct result W { m: &Mutex[?&i32] } points at the global GM, and a local is stored through it by a direct write: E0605 at the store. If accepted, `mk run` prints `before 32759 after 32759`, a read of Stash's dead frame. Mutant M-D756-result-inferred accepts it: the callee is module-private, so a caller reads its inferred summary (G756-dw-struct-export.mk is the exported form, which M-D756-result accepts)
 // A loan-free struct result: Get(): W with W { m: &Mutex[?&i32] } pointing at the global
 // GM; Stash stores &n through it by a direct write. Expect a reject (E0605); an accept printing a
 // value other than 5 read Stash's dead frame.

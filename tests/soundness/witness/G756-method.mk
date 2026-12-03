@@ -1,5 +1,5 @@
 // verdict: reject E0605
-// note: a method whose receiver cannot supply the result (K holds no Mutex), so the result names no source: E0605 at the store. If accepted, `mk run` reads a dead frame (canary 1515870810 after Paint, dev and release). Mutant M-D756-result accepts it
+// note: a method whose receiver cannot supply the result (K holds no Mutex), so the result names no source: E0605 at the store. If accepted, `mk run` reads a dead frame (canary 1515870810 after Paint, dev and release). Mutant M-D756-result-inferred accepts it: the callee is module-private, so a caller reads its inferred summary (G756-method-export.mk is the exported form, which M-D756-result accepts)
 // A method whose receiver cannot supply the result (no source).
 var GM: Mutex[?&i32] = Mutex[?&i32].New(none)
 

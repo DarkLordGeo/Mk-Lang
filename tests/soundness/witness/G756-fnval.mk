@@ -1,5 +1,5 @@
 // verdict: reject E0605
-// note: G756-b27a's Get called through a fn value whose type names no source: E0605 at the store. If accepted, `mk run` reads a dead frame (canary 1515870810 after Paint, dev and release). Mutant M-D756-result accepts it
+// note: G756-b27a's Get called through a fn value whose type names no source: E0605 at the store. If accepted, `mk run` reads a dead frame (canary 1515870810 after Paint, dev and release). Mutant M-D756-result-inferred accepts it: the callee is module-private, so a caller reads its inferred summary (G756-fnval-export.mk is the exported form, which M-D756-result accepts)
 // G756-b27a's Get called through a fn value.
 var GM: Mutex[?&i32] = Mutex[?&i32].New(none)
 

@@ -553,8 +553,18 @@ replace \t\tif false && c.global.root != noRoot && c.resultGlobal(t, fv) {
 also-file internal/borrow/exits.go
 also-anchor \t\tif !c.implSourced() {\n
 also-replace \t\tif true || !c.implSourced() {\n
-note the caller's half cut: a result with no source (or from a fn value or an interface method) holds no loan, so a store through it into the global it points at is judged into nothing; every witness below is accepted and reads a dead frame when run; expected VDeadScope
-witness G756-b27a.mk G756-byval.mk G756-deref.mk G756-fnty.mk G756-fnval.mk G756-iface2.mk G756-into.mk G756-lit.mk G756-method.mk G756-opt.mk G756-struct.mk G756-io-store.mk G756-view-guard.mk G756-view-opt.mk G756-gen-store.mk G756-holder.mk G756-dw.mk G756-dw-struct.mk G756-dw-param.mk G756-dw-inline.mk
+note the caller's half cut for a callee judged by its signature: the result of an exported function with no source (or of a fn value or an interface method) holds no loan, so a store through it into the global it points at is judged into nothing; every witness below is accepted and reads a dead frame when run. The -export witnesses are the module-private G756 shapes with their callee exported, since a caller reads a module-private callee's inferred summary instead (row M-D756-result-inferred); expected VDeadScope
+witness G756-fnty.mk G756-iface2.mk G756-lit.mk G756-gen-store.mk G756-b27a-export.mk G756-byval-export.mk G756-deref-export.mk G756-fnval-export.mk G756-into-export.mk G756-method-export.mk G756-opt-export.mk G756-struct-export.mk G756-io-store-export.mk G756-view-guard-export.mk G756-view-opt-export.mk G756-holder-export.mk G756-dw-export.mk G756-dw-struct-export.mk G756-dw-param-export.mk G756-dw-inline-export.mk
+end
+
+mutant M-D756-result-inferred
+rule R16 R9
+class R
+file internal/borrow/summary.go
+anchor \t\t\tout = c.sets.add(out, uint32(c.globalNode().loan))\n
+replace \t\t\t_ = out\n
+note the caller's half cut where the callee's summary is inferred: a module-private function without flow clauses infers its result's origins (doc/memory.md, function boundaries), and a result that points into global memory gets the origin of global memory that takes stores; with that origin read as nothing, the result holds no loan, so a store through it into the global is judged into nothing; every witness is accepted, and the G756 ones read a dead frame when run; expected VDeadScope
+witness G756-b27a.mk G756-byval.mk G756-deref.mk G756-fnval.mk G756-into.mk G756-method.mk G756-opt.mk G756-struct.mk G756-io-store.mk G756-view-guard.mk G756-view-opt.mk G756-holder.mk G756-dw.mk G756-dw-struct.mk G756-dw-param.mk G756-dw-inline.mk G756-gen-direct-opt.mk G756-viewkeeps-result G756-viewkeeps-ctor G756-viewkeeps-store G756-viewkeeps-free G756-viewkeeps-impl-both G756-viewkeeps-impl-both-fwd G756-viewkeeps-impl-store G756-viewkeeps-impl-store-fwd G756-viewkeeps-implref-store G756-viewkeeps-implmut-store G756-viewkeeps-implref-get G756-viewkeeps-hold-fn G756-viewkeeps-hold-nsfn G756-viewkeeps-hold-struct G756-viewkeeps-hold-starq G756-viewkeeps-hold-impl G756-viewkeeps-hold-ref G756-viewkeeps-hold-own-other G756-viewkeeps-hold-own-holder G756-viewkeeps-hold-fnlit G756-viewkeeps-hold-const G756-viewkeeps-hold-global G756-viewkeeps-hold-callback G756-viewkeeps-hold-callback2 MV-r16-gap1-crossmod-free MV-r16-gap2-unseen-impl-fn MV-r16-gap3-fnlit-local MV-r16-gap4-factory-ctor MV-r16-gap5-wrapper-ctor MV-r16-gap6-generic-into-param
 end
 
 mutant M-D756-indirect
@@ -602,8 +612,8 @@ class R
 file internal/borrow/typewalk.go
 anchor \t\tif f.View && !f.PlainView {\n\t\t\tif behindShared {
 replace \t\tif false && f.View && !f.PlainView {\n\t\t\tif behindShared {
-note a view's hidden storage not counted: a SpinGuard of a global Spin, handed back by a source-less function, holds nothing, and Store's `x: T into self` lands nowhere; G756-view-guard, G756-view-opt and G756-io-store (a Guard under ?T) are accepted, and the first two read a dead frame when run; expected VDeadScope
-witness G756-view-guard.mk G756-view-opt.mk G756-io-store.mk
+note a view's hidden storage not counted: a SpinGuard of a global Spin, handed back by a source-less function, holds nothing, and Store's `x: T into self` lands nowhere; G756-view-guard-export, G756-view-opt-export and G756-io-store-export (a Guard under ?T) are accepted, and the first two read a dead frame when run. Their callees are exported: the module-private originals are decided by the inferred origin (row M-D756-result-inferred); expected VDeadScope
+witness G756-view-guard-export.mk G756-view-opt-export.mk G756-io-store-export.mk
 end
 
 mutant M-D756-gen-value
@@ -696,8 +706,8 @@ class R
 file internal/borrow/setup.go
 anchor \tif t.Callee.Kind == mir.CallInterface {\n\t\treturn c.w.storesFirstBare(dt)\n
 replace \tif t.Callee.Kind != mir.CallValue {\n\t\treturn c.w.storesFirstBare(dt)\n
-note a source-less direct callee's result in a generic body judged with storesFirstBare: MkG[T]'s or Pick2[T]'s `?&T` holds nothing, so the forwarder returns it under a source; each witness is accepted and reads a dead frame when run; expected VDeadScope
-witness G756-gen-direct.mk G756-gen-direct-opt.mk
+note a source-less direct callee's result in a generic body judged with storesFirstBare: MkG[T]'s or Pick2[T]'s `?&T` holds nothing, so the forwarder returns it under a source; each witness is accepted and reads a dead frame when run. G756-gen-direct-opt-export exports Pick2: the module-private original is decided by the inferred origin (row M-D756-result-inferred); expected VDeadScope
+witness G756-gen-direct.mk G756-gen-direct-opt-export.mk
 end
 
 mutant M-D756-gen-sfn
@@ -736,8 +746,8 @@ class P
 file internal/borrow/setup.go
 anchor \tif ri.takes {\n
 replace \tif false && ri.takes {\n
-note a precision row: a const of another module is judged by its type alone, so http.DefaultClientLimits, whose `proxy: ?&url.Url` is none, counts as global memory that takes stores, and a Client made from it, a copy of it with the caller's decoders, and a copy of a const of k with a none `?&url.Url`, each returned under a source, and a Client made from a copy after `&DefaultClientLimits` was taken (the static node is made at its first sight in a body), are E0602 at their returns (the tree accepts them); the reference's Make example and the fetch dogfood are refused with them
-witness G756-const-newclient-ok.mk G756-const-limits-ok.mk G756-const-viewref-ok G756-const-ref-order-ok.mk
+note a precision row: a const of another module is judged by its type alone, so k.D, whose `m: ?&Mutex[?&i32]` is none, counts as global memory that takes stores, and a copy of it returned under a source, also after `&k.D` was taken (the static node is made at its first sight in a body), is E0602 at the return (the tree accepts both). http.DefaultClientLimits cannot tell the two judgements apart: its `proxy: ?&url.Url` names a read-only view, which takes no store by its type either
+witness G756-const-mutexref-ok G756-const-mutexref-order-ok
 end
 
 mutant M-D756-impl
@@ -756,8 +766,8 @@ class R
 file internal/borrow/typewalk.go
 anchor \t\tif f.MutView && !w.isKnown(t, func(k *types.KnownItems) types.ItemID { return k.Scope }) {\n\t\t\treturn true\n\t\t}
 replace \t\tif false && f.MutView && !w.isKnown(t, func(k *types.KnownItems) types.ItemID { return k.Scope }) {\n\t\t\treturn true\n\t\t}
-note a mut view struct not counted by firstTakes: a mut view with no type argument keeps &GM in raw storage and a source-less function or out-parameter hands it back holding nothing; each witness is accepted and reads a dead frame when run; expected VDeadScope
-witness G756-viewkeeps-out G756-viewkeeps-result G756-viewkeeps-ctor G756-viewkeeps-store G756-viewkeeps-free G756-viewkeeps-impl-both G756-viewkeeps-impl-both-fwd G756-viewkeeps-impl-store G756-viewkeeps-impl-store-fwd G756-viewkeeps-impl-view G756-viewkeeps-impl-view-direct G756-viewkeeps-implref-store G756-viewkeeps-implmut-store G756-viewkeeps-implref-get G756-viewkeeps-hold-fn G756-viewkeeps-hold-nsfn G756-viewkeeps-hold-struct G756-viewkeeps-hold-starq G756-viewkeeps-hold-impl G756-viewkeeps-hold-ref G756-viewkeeps-hold-own-other G756-viewkeeps-hold-own-holder G756-viewkeeps-hold-fnlit G756-viewkeeps-hold-const G756-viewkeeps-hold-global G756-viewkeeps-hold-callback G756-viewkeeps-hold-callback2 MV-r16-gap1-crossmod-free MV-r16-gap2-unseen-impl-fn MV-r16-gap3-fnlit-local MV-r16-gap4-factory-ctor MV-r16-gap5-wrapper-ctor MV-r16-gap6-generic-into-param
+note a mut view struct not counted by firstTakes: a mut view with no type argument keeps &GM in raw storage, and filled through an out-parameter (G756-viewkeeps-out) or made by a parameterless V.Global() that implements a sourced interface method (G756-viewkeeps-impl-view, -direct) it holds nothing; each witness is accepted and reads a dead frame when run. The other viewkeeps and MV-r16-gap shapes take the view from a module-private function, whose inferred summary gives the result global memory without the type: their row is M-D756-result-inferred; expected VDeadScope
+witness G756-viewkeeps-out G756-viewkeeps-impl-view G756-viewkeeps-impl-view-direct
 end
 
 mutant M-D756-loan-interior
@@ -766,8 +776,8 @@ class R
 file internal/check/kinds.go
 anchor \t\t\tfor _, af := range fr.args {\n\t\t\t\tif af.LoanInterior {\n\t\t\t\t\tf.LoanInterior = true\n\t\t\t\t}\n\t\t\t}
 replace \t\t\tfor _, af := range fr.args {\n\t\t\t\tif false && af.LoanInterior {\n\t\t\t\t\tf.LoanInterior = true\n\t\t\t\t}\n\t\t\t}
-note a plain view struct does not propagate LoanInterior from its type arguments: Box[Mutex[?&i32]] beside borrowed fields fails to collapse on &p; expected VDeadScope
-witness MV-readonly-view-box-mutex-reject.mk
+note a read-only view struct does not take LoanInterior from its type arguments: Box[Cell[?&i32]] behind a Holder's shared reference is not loan-interior writable, so Holder.Poke's `x into self` store through self.r.Ref() lands nowhere and the cell keeps a reference to a local after its block ends; the witness is accepted and reads it. MV-readonly-view-box-mutex-reject keeps its E0502 without the flag, since its whole destructure reads every field of p; expected VDeadScope
+witness MV-box-cell-holder-reject.mk
 end
 
 mutant M-D756-rec-view-low
@@ -870,7 +880,7 @@ class R
 file internal/borrow/typewalk.go
 anchor \tr, _ := w.walkFrom(t, map[types.TypeID]bool{}, w.newRecur())\n
 replace \tr := false\n
-note the direct write rule walks on from views only: a write through a result that holds a loan of a plain local one level above a mut reference, or of a shared reference to a Mutex, lands on the local and never on the referent; P5-CR1-x02mutfield, x02slice, mutslicederef, x01fromp, P5-C2F2-holder and P5-F2-sharedholder are accepted, each reads a dead frame when run; expected VDeadScope
+note the direct write rule walks on from views only: a write through a result that holds a loan of a plain local one level above a mut reference, or of a shared reference to a Mutex, lands on the local and never on the referent; P5-CR1-x02mutfield, x02slice, mutslicederef, x01fromp, P5-C2F2-holder and P5-F2-sharedholder are accepted, each reads a dead frame when run. The x02 and mutslicederef witnesses' Get writes `from s`: a module-private Get without clauses would infer a summary whose path origin hands the result the caller's loan without the walk; expected VDeadScope
 witness P5-CR1-x02mutfield.mk P5-CR1-x02slice.mk P5-CR1-mutslicederef.mk P5-CR1-x01fromp.mk P5-C2F2-holder.mk P5-F2-sharedholder.mk G756-holder.mk
 end
 
@@ -972,7 +982,7 @@ class P
 file internal/borrow/store.go
 anchor \t\treturn c.tab.Kind(t) != types.KParam || !c.w.plain(t)\n
 replace \t\treturn true\n
-note a precision row: a Plain type parameter in the part of *p a write selects keeps the direct write's walk on, so a generic method writing within its own `mut` parameter (`self.b = self.a`, `self.xs[i] = x`, `xs[i] = x` of a `mut []T`) is E0604 asking for `*self into self` or `*xs into xs`
+note a precision row: a Plain type parameter in the part of *p a write selects keeps the direct write's walk on, so a generic method writing within its own `mut` parameter (`self.b = self.a`, `self.xs[i] = x`, `xs[i] = x` of a `mut []T`) is E0604 asking for `*self into self` or `*xs into xs`. The witness's functions are exported: a module-private one without clauses infers its store summary instead of owing a clause
 witness G790-own-inline-ok.mk
 end
 

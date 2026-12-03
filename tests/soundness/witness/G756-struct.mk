@@ -1,5 +1,5 @@
 // verdict: reject E0605
-// note: a loan-free struct result whose field refers to the global; the result is a carrier with a reference to a Mutex: E0605 at the store. If accepted, `mk run` reads a dead frame (canary 1515870810 after Paint, dev and release). Mutant M-D756-result accepts it
+// note: a loan-free struct result whose field refers to the global; the result is a carrier with a reference to a Mutex: E0605 at the store. If accepted, `mk run` reads a dead frame (canary 1515870810 after Paint, dev and release). Mutant M-D756-result-inferred accepts it: the callee is module-private, so a caller reads its inferred summary (G756-struct-export.mk is the exported form, which M-D756-result accepts)
 // A loan-free struct result whose field refers to the global.
 var GM: Mutex[?&i32] = Mutex[?&i32].New(none)
 
