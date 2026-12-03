@@ -5,6 +5,7 @@
 ## Learn the language
 
 - [Overview](overview.md): a tour of the language, one feature at a time, for programmers who know C, Go or Rust. Start here.
+- [Writing Mk without having seen it](agents.md): for agents and programmers whose habits come from Rust, Go or Zig: the semantic habits that fail in Mk, the one spelling for each, and the code each hits.
 - [Memory](memory.md): ownership, moves and borrowing. Each rule the compiler checks comes with an accepted program, a rejected one and the fix.
 - [Cookbook](cookbook.md): short, complete programs for everyday tasks: files, maps, tasks, errors, HTTP, processes and C. Copy one and change it.
 - [Examples](examples.md): complete programs, from a web service to a small kernel.

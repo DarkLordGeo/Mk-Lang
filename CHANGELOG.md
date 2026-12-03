@@ -4,6 +4,7 @@ Every user-visible change to Mk, newest first. The format follows [Keep a Change
 
 ## Unreleased
 
+- Added [Writing Mk without having seen it](doc/agents.md), a page for agents with Rust, Go or Zig habits: it maps the semantic habits that fail in Mk (optional `==`, `_ =` on an error, `onerr` forms, stored references, `from self` on accessors, array constants, empty literals, universe names, `dyn` methods with flows, the epoch wait) to the existing spelling and the code each hits. It adds no language surface.
 - Bumped compiler interface cache schema to `FormatVersion = 4` (`mk.*.v4` domains).
 - Added indirect-call value-profile histograms (`VPTarget`, `VPSite`, `Record.VP`) to `.mkprof` PGO profiles while preserving v1 format compatibility.
 - Extended AST and type/interface representations for multi-target/pathed `into` flows, multi-scrutinee and guarded `match` arms, the built-in `Freeze` bound, explicit integer tags on payload enums, and private algebraic lifetime summaries (`BoundarySummary`).
