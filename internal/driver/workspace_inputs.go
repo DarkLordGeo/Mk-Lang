@@ -209,7 +209,7 @@ func workspaceBuildIO(cfg Config, cwd, root string, m *Manifest) (workspaceMembe
 		if err != nil {
 			return a, false
 		}
-		for _, dir := range append(dirs, m.selectedDirs()...) {
+		for _, dir := range append(dirs, manifestSelectedDirs(m)...) {
 			a.early.file(filepath.Join(root, filepath.FromSlash(dir), "gen", cfg.Target.Name, "gen.mk"))
 		}
 	}
@@ -333,6 +333,19 @@ func workspaceMayWriteTestViews(s *Session, m *Manifest) bool {
 		}
 	}
 	return false
+}
+
+func manifestSelectedDirs(m *Manifest) []string {
+	if m == nil {
+		return nil
+	}
+	var out []string
+	for _, sel := range m.Targets {
+		for _, ms := range sel.Modules {
+			out = append(out, ms.Dir)
+		}
+	}
+	return out
 }
 
 func workspaceOutputName(name string) bool {
