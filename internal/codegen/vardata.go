@@ -13,7 +13,9 @@
 // relocation alone: a writable global when the pointee's type is not
 // Freeze-safe or the word pointing at it is a mut T, mut []T or *T, else a
 // read-only one that only holds such relocations itself. Every other
-// relocation points at the shared read-only const. A copy per relocation
+// relocation points at the shared read-only const, except a dead entry of a
+// copied std.core.IoTable, which is the trap stub, as in a const
+// (deadentry.go). A copy per relocation
 // keeps two slices of one value apart even when the const table interned
 // them as one value. The copies are made deepest first on an explicit
 // stack, as constDataFirst emits a deep const, so a deep value costs heap,
@@ -67,7 +69,13 @@ func (g *packGen) varData(id types.ConstID, mut bool) llvm.Value {
 				stack = append(stack, open(rl.Data, top.muts[rl.Offset]))
 				continue
 			}
-			top.kids[top.next] = g.relocValue(rl)
+			if g.isIoTable(top.cv.Type) && g.deadIoEntry(rl) {
+				// A dead IoTable entry is the trap stub, as constInitWith
+				// emits it; its function has no instance to name.
+				top.kids[top.next] = g.deadEntry()
+			} else {
+				top.kids[top.next] = g.relocValue(rl)
+			}
 			top.next++
 			continue
 		}
