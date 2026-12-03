@@ -29,14 +29,9 @@ func buildStatIdentityCLI(t *testing.T, root, exe string) {
 
 func statIdentityCLI(t *testing.T, root string) string {
 	t.Helper()
-	exe, err := filepath.Abs(filepath.Join(root, "mk.exe"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(exe); err != nil {
-		exe = filepath.Join(t.TempDir(), "mk.exe")
-		buildStatIdentityCLI(t, root, exe)
-	}
+	// A root executable may have been built from different sources.
+	exe := filepath.Join(t.TempDir(), "mk.exe")
+	buildStatIdentityCLI(t, root, exe)
 	return exe
 }
 
