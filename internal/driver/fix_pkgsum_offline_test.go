@@ -23,17 +23,18 @@ func fixHashes(t *testing.T, s *Session, dryRun bool) (*FixRound, []archiveHashF
 // An offline mk fix reads the archive from the build's cache, as the build
 // does; with no archive and no network the round is skipped with a note.
 func TestSum_FixOfflineReadsCacheAndSkipsWithNote(t *testing.T) {
-	t.Parallel()
 	arch := tarGzOf(t, "", iniFiles())
-	srv, _ := archiveServer(t, map[string][]byte{"/ini.tar.gz": arch})
+	srv, requests := archiveServer(t, map[string][]byte{"/ini.tar.gz": arch})
 	url := srv.URL + "/ini.tar.gz"
 	app := urlApp(t, url, sha(arch))
 	cache := t.TempDir()
 	clean(t, depCheck(t, app, Config{CacheDir: cache})) // the archive is cached
+	if got := requests.Load(); got != 1 {
+		t.Fatalf("seeding the cache made %d requests, want 1", got)
+	}
 	if err := os.Remove(filepath.Join(app, sumFile)); err != nil {
 		t.Fatal(err)
 	}
-	srv.Close()
 	s, err := NewSession(Config{Root: app, StdDir: fakeStd(t), CacheDir: cache, Offline: true})
 	if err != nil {
 		t.Fatal(err)
@@ -42,19 +43,30 @@ func TestSum_FixOfflineReadsCacheAndSkipsWithNote(t *testing.T) {
 	if err != nil || round == nil || len(moved) != 1 {
 		t.Fatalf("offline with the archive cached: %v %+v", err, round)
 	}
-	// No cache and no network: skipped, with a note; nothing written.
+	if got := readFile(t, filepath.Join(app, sumFile)); got != moved[0].Line+"\n" {
+		t.Errorf("offline pkg.sum %q, want %q", got, moved[0].Line+"\n")
+	}
+	// A warm default cache must not satisfy a session testing a cold miss.
+	t.Setenv("MK_CACHE", cache)
 	app2 := urlApp(t, url, sha(arch))
 	before := readFile(t, filepath.Join(app2, "pkg.mk"))
-	s2, err := NewSession(Config{Root: app2, StdDir: fakeStd(t)})
+	s2, err := NewSession(Config{Root: app2, StdDir: fakeStd(t), CacheDir: t.TempDir(), Offline: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	round, _, notes, err := fixHashes(t, s2, false)
-	if err != nil || round != nil || len(notes) != 1 || !strings.Contains(notes[0], url) {
-		t.Fatalf("no network: %v %+v %q", err, round, notes)
+	round, moved, notes, err := fixHashes(t, s2, false)
+	if err != nil || round != nil || len(moved) != 0 || len(notes) != 1 ||
+		!strings.Contains(notes[0], url) || !strings.Contains(notes[0], "not in the cache, and the build is offline") {
+		t.Fatalf("offline with no cached archive: %v %+v %q", err, round, notes)
 	}
 	if readFile(t, filepath.Join(app2, "pkg.mk")) != before {
 		t.Error("pkg.mk changed")
+	}
+	if _, err := os.Stat(filepath.Join(app2, sumFile)); !os.IsNotExist(err) {
+		t.Errorf("cold offline pkg.sum should be absent, stat: %v", err)
+	}
+	if got := requests.Load(); got != 1 {
+		t.Errorf("requests after both offline fixes: %d, want only the seed request", got)
 	}
 }
 
