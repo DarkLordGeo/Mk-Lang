@@ -36,7 +36,7 @@ func TestWorkspaceMemberJobs_SlowFinish(t *testing.T) {
 	}
 	t.Chdir(roots[2])
 	t.Setenv("LIB", "")
-	cfg := Config{Target: types.X86_64Windows, Jobs: 8, GenView: true}
+	cfg := Config{Target: types.X86_64Windows, Jobs: 8, GenView: true, LLVMDir: workspaceScheduleLLVMDir(t)}
 	after := workspaceBuildOrder(cfg, roots)
 	for i, deps := range after {
 		var want []int

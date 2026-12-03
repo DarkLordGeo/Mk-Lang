@@ -179,8 +179,7 @@ func TestWorkspaceMemberJobs_GeneratedInputOrder(t *testing.T) {
 	roots := []string{filepath.Join(ws, "app", "producer"), filepath.Join(ws, "app"), filepath.Join(ws, "independent")}
 	t.Chdir(t.TempDir())
 	t.Setenv("LIB", "")
-	t.Setenv("SystemRoot", t.TempDir())
-	cfg := Config{Target: types.X86_64Windows, Jobs: 8, GenView: true, LLVMDir: t.TempDir()}
+	cfg := Config{Target: types.X86_64Windows, Jobs: 8, GenView: true, LLVMDir: workspaceScheduleLLVMDir(t)}
 	synctest.Test(t, func(t *testing.T) {
 		release, done := make(chan struct{}), make(chan struct{})
 		var started [3]bool

@@ -51,6 +51,7 @@ func TestWorkspaceMemberJobs_BuildInputOrder(t *testing.T) {
 				t.Setenv("LIB", filepath.ToSlash(cwd)+"/./")
 			}
 			t.Chdir(cwd)
+			llvm := workspaceScheduleLLVMDir(t)
 			synctest.Test(t, func(t *testing.T) {
 				release, done := make(chan struct{}), make(chan struct{})
 				var started [3]bool
@@ -58,7 +59,7 @@ func TestWorkspaceMemberJobs_BuildInputOrder(t *testing.T) {
 				go func() {
 					source.Guard("schedule workspace builds", source.Span{}, func() {
 						defer close(done)
-						cfg := Config{Target: types.X86_64Windows, Jobs: tc.jobs, GenView: true}
+						cfg := Config{Target: types.X86_64Windows, Jobs: tc.jobs, GenView: true, LLVMDir: llvm}
 						RunWorkspaceBuildMembers(cfg, roots, false, func(i int, _ Config, turn WorkspacePlacement) {
 							started[i] = true
 							if i == 0 {

@@ -13,6 +13,16 @@ import (
 	"testing"
 )
 
+func workspaceScheduleLLVMDir(t *testing.T) string {
+	t.Helper()
+	llvm := t.TempDir()
+	t.Setenv("MK_LLVM", llvm)
+	t.Setenv("SystemRoot", t.TempDir())
+	// Pass the directory explicitly so discovery never consults PATH, the
+	// installed defaults or a bundle while the fixture plans its schedule.
+	return llvm
+}
+
 func TestWorkspaceMemberJobs_DiscoveryIsolation(t *testing.T) {
 	if runtime.GOOS != "windows" {
 		t.Skip("requires a Windows directory junction")
