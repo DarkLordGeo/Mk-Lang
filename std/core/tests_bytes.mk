@@ -560,8 +560,7 @@ const TbyFindAtCompileTime: ?int = "key=value; with a longer tail past sixteen b
 // std.core's word forms.
 TbyFields(t: str): int {
     var n := 0
-    var it := t.Split(",")
-    for p := it.Next() {
+    for p in t.Split(",") {
         if p.StartsWith("k0") {
             n += 1
         }

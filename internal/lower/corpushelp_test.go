@@ -413,7 +413,9 @@ var stubDeps = map[string][]string{"std.net": {"std.time"}, "std.http": {"std.ne
 
 // The device-register blocks import std.mmio: its declarations are the
 // tree's file, which holds bodiless intrinsics only. The interrupt recipe
-// (doc/examples.md) imports std.atomic as far as AtomicInt goes. The
+// (doc/examples.md) imports std.atomic as far as AtomicInt goes, and the
+// memory model's H77 blocks as far as Spin and its guard go
+// (std/atomic/spin.mk's signatures, as bodiless intrinsics). The
 // cookbook's job queue imports std.dyn as far as
 // Ref goes: a view over the erased object, made by Of and given back by Mut
 // and Get (std/dyn/ref.mk), as bodiless intrinsics.
@@ -452,7 +454,11 @@ func init() {
 		"export Atomic[T].Load(&self, const o: Order): T\n\trequires o.CanLoad() {\n\treturn self.v\n}\n" +
 		"export Atomic[T].Store(&self, x: T, const o: Order)\n\trequires o.CanStore() {\n}\n" +
 		"export Atomic[T].New(x: T): Atomic[T] {\n\treturn Atomic[T](v: x)\n}\n" +
-		"export Atomic[T].FetchAdd(&self, x: T, const o: Order): T {\n\treturn self.v\n}\n"
+		"export Atomic[T].FetchAdd(&self, x: T, const o: Order): T {\n\treturn self.v\n}\n" +
+		"export view struct Spin[T] {\n\tv: T\n}\n" +
+		"export linear view struct SpinGuard[T] {\n\tp: *T\n\tmarker: [0]mut T\n}\n" +
+		"export Spin[T].New(x: T): Spin[T]\nexport Spin[T].Lock(&self): SpinGuard[T]\nexport Spin[T].Into(self): T\n" +
+		"export SpinGuard[T].Mut(mut self): mut T\nexport SpinGuard[T].Unlock(self)\n"
 }
 
 // docBlocks reads every fenced mk block of the language documents

@@ -36,7 +36,10 @@
 //
 // In an identifier: a squashed lane id ("rtio2"), or a word part review,
 // rerun, session or milestone. In a file or directory name: one of those, or
-// a part that is m<N>, f<N>, s<N> or r<N> ("io_m6", "tests_f13").
+// a part that is m<N>, f<N>, s<N> or r<N> ("io_m6", "tests_f13"). A protocol
+// whose own term is a session keeps it in the identifiers that name it: an
+// HTTP/3 connection's (http/h3) and a resumable TLS session (tls/), each a
+// fixed list in scanFile.
 //
 // Go test files are not scanned: their names carry a prefix on purpose. Nor
 // are testdata directories (named by their Go tests) and dot directories
@@ -321,6 +324,14 @@ func (r residueRules) scanFile(p, rel, name string, report func(format string, a
 				// These name HTTP/3 protocol state and its connection task.
 				switch id {
 				case "Session", "SessionInner", "NewSession", "session", "RunH3Session":
+					continue
+				}
+			}
+			if strings.HasPrefix(rel, "tls/") {
+				// These name TLS session resumption (RFC 8446 2.2): the
+				// Session a client keeps from a ticket and offers again.
+				switch id {
+				case "Session", "session", "has_session":
 					continue
 				}
 			}

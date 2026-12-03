@@ -270,7 +270,9 @@ func (pe *packEmit) canEmitBody(b *mir.Body, tails map[types.ItemID]bool) string
 				}
 			case mir.StScopeEnd, mir.StNop, mir.StConsume:
 			case mir.StJoin:
-				return "structured concurrency join"
+				if _, ok := pe.runtimeFunc(keyJoin); !ok {
+					return "missing runtime entry " + keyJoin.String()
+				}
 			case mir.StAsm:
 				return "inline asm"
 			default:
@@ -280,12 +282,11 @@ func (pe *packEmit) canEmitBody(b *mir.Body, tails map[types.ItemID]bool) string
 		t := &blk.Term
 		switch t.Kind {
 		case mir.TermGoto, mir.TermSwitch, mir.TermReturn, mir.TermPanic, mir.TermUnreachable:
-		case mir.TermTailCall:
-			// Support direct/indirect tail calls only when no caller stack args or tail splits exist.
-			return "tail call"
-		case mir.TermCall:
-			if t.Spawn != mir.NoLocal {
-				return "task spawn"
+		case mir.TermCall, mir.TermTailCall:
+			if t.Kind == mir.TermCall && t.Spawn != mir.NoLocal {
+				if reason := pe.spawnReason(t); reason != "" {
+					return reason
+				}
 			}
 			switch t.Callee.Kind {
 			case mir.CallDirect:
@@ -295,7 +296,11 @@ func (pe *packEmit) canEmitBody(b *mir.Body, tails map[types.ItemID]bool) string
 					if strings.HasPrefix(key, "std.simd.") {
 						return "simd intrinsic"
 					}
-					if !supportedIntrinsic(key) {
+					if k, ok := scopeEntries[key]; ok {
+						if _, ok := pe.runtimeFunc(k); !ok {
+							return "missing runtime entry " + k.String()
+						}
+					} else if !supportedIntrinsic(key) {
 						return "unsupported intrinsic " + key
 					}
 				} else {

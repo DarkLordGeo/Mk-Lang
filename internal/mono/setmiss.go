@@ -5,17 +5,23 @@
 // with an internal error.
 //
 // What: setMiss (the substitution of an error-set parameter by a type that
-// is no set, raised by the substituter), namedArgs and setFields (the same
-// for an argument of a struct or enum whose fields name the parameter in a
-// set: `W[T]` in a body, T given int) and the collector's setProblem, the
-// E0701 that reports it.
+// is no set, raised by the substituter), SetMiss (the same for
+// InstantiateChecked's caller), namedArgs and setFields (the same for an
+// argument of a struct or enum whose fields name the parameter in a set:
+// `W[T]` in a body, T given int) and the collector's setProblem, the E0701
+// that reports it.
 //
 // How: the substituter panics with a *setMiss; instantiate recovers only
 // that value and returns it, so Collect reports E0701 at the outermost
 // concrete call of the instance's chain, as an E0708 is anchored, and
-// builds nothing more under it. Every other caller of the substituter lets
+// builds nothing more under it. InstantiateChecked returns it as a SetMiss
+// to the evaluator's Program, and the evaluation that needed the instance
+// reports E0701 at its site. Every other caller of the substituter lets
 // the panic through, where source.Guard reports it as the internal error
-// it is there: a checked caller never gives such an argument.
+// it is there: a checked caller never gives such an argument. Each struct
+// or enum whose fields setFields reads is told to an Env that is a
+// FieldsReader, refused or not, so the evaluator's cached result is
+// redone when one of those fields changes.
 
 package mono
 
@@ -38,6 +44,15 @@ func (e *setMiss) Error() string {
 	return fmt.Sprintf("internal compiler error: mono: Subst: error-set parameter %d given a %v", e.param, e.kind)
 }
 
+// SetMiss is an instance InstantiateChecked refuses: its generic's body
+// writes a type parameter as an error, and the instance gives it Arg, a
+// type that is no set. Instance is the instance's name, as setProblem's
+// E0701 spells it.
+type SetMiss struct {
+	Instance string
+	Arg      types.TypeID
+}
+
 // namedArgs panics with a setMiss when substitution turned argument k of
 // struct or enum item from old into one that is no set while item's fields
 // name its parameter k in an error set: the type has no fields to lay out.
@@ -50,7 +65,7 @@ func (s *substituter) namedArgs(item types.ItemID, old, args []types.GenericArg)
 		switch kind := s.tab.Kind(a.Type); kind {
 		case types.KErrorSet, types.KParam, types.KPoison, types.KInfer:
 		default:
-			w := setFields{items: s.items, tab: s.tab}
+			w := setFields{items: s.items, tab: s.tab, rd: s.fields}
 			if w.field(item, uint32(k)) {
 				panic(&setMiss{param: uint32(k), arg: a.Type, kind: kind})
 			}
@@ -59,10 +74,13 @@ func (s *substituter) namedArgs(item types.ItemID, old, args []types.GenericArg)
 }
 
 // setFields is one query of whether a struct's or an enum's fields name a
-// parameter in an error set; seen ends a recursive type.
+// parameter in an error set; seen ends a recursive type. rd, when set, is
+// told every struct or enum whose fields the query reads, whatever it
+// answers.
 type setFields struct {
 	items *types.Items
 	tab   *types.Table
+	rd    FieldsReader
 	seen  map[[2]uint32]bool
 }
 
@@ -85,6 +103,11 @@ func (w *setFields) field(item types.ItemID, k uint32) bool {
 		for _, v := range d.Variants {
 			fields = append(fields, v.Fields...)
 		}
+	default:
+		return false
+	}
+	if w.rd != nil {
+		w.rd.ReadFields(item)
 	}
 	for _, f := range fields {
 		if w.member(f.Type, k) {

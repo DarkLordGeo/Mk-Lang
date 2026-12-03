@@ -135,6 +135,17 @@ type LayoutReader interface {
 	ReadLayout(t types.TypeID)
 }
 
+// FieldsReader is an Env that records the declarations an instance body,
+// or mono's refusal of it, depends on beyond its own generic body: each
+// struct or enum whose fields were read to judge whether a struct or enum
+// argument names an error-set parameter (setmiss.go), whatever the answer.
+// The driver's instances for the evaluator implement it, so an edit of
+// such a field invalidates a cached evaluation that ran, or was refused,
+// the instance.
+type FieldsReader interface {
+	ReadFields(item types.ItemID)
+}
+
 // immConst interns the scalar immediate bits of type t as a const of its
 // layout's size, as the collector keys a const argument.
 func (bl *builder) immConst(t types.TypeID, bits uint64) types.ConstID {

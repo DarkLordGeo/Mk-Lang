@@ -106,7 +106,9 @@ func (e *emitter) emitConstVar(d *decl) bool {
 // evalConstInit evaluates AST initializer node n for C type targetType into an
 // Mk constant expression string.
 func (e *emitter) evalConstInit(n *jnode, targetType *ctype, imp int) (lit string, sc constScalar, hasScalar, ok bool) {
-	if n == nil || targetType == nil {
+	// A typedef whose alignment is not its type's binds as a struct
+	// holding its type, or not at all, so no literal of the type is its.
+	if n == nil || targetType == nil || e.alignedChain(targetType) {
 		return "", constScalar{}, false, false
 	}
 	rt := e.resolve(targetType)

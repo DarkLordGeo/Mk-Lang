@@ -106,6 +106,10 @@ type packEmit struct {
 	// deadStub is the pack's trap stub for dead IoTable entries, once a
 	// const needs it (deadEntrySym).
 	deadStub *FuncSym
+	// thunks maps a spawn thunk's key to its symbol; thunkSyms are the
+	// thunks in creation order, emitted after the pack's members.
+	thunks    map[thunkKey]string
+	thunkSyms []*FuncSym
 
 	// varNeed memoizes varNeeds and mutHold holdsMutWord (vardata.go).
 	varNeed map[types.ConstID]bool

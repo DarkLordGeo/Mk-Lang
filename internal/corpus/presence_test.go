@@ -185,7 +185,7 @@ func caseIDs(v string) []string {
 	return out
 }
 
-// Every row H01 to H76 of doc/memory.md's hard cases and every row of its
+// Every row H01 to H77 of doc/memory.md's hard cases and every row of its
 // Rust-accepts table (read from the document) is a unit: a model/ file whose
 // case or also header names it, else memory/<ID>.mk or memory/<ID>/. X10 is
 // the one exemption. Presence only: the verdicts are judged as units.
@@ -208,8 +208,8 @@ func TestHardCasesAllPresent(t *testing.T) {
 			rows = append(rows, m[1])
 		}
 	}
-	if len(rows) < 76 {
-		t.Fatalf("doc/memory.md's hazard table: %d rows, want at least H01 to H76", len(rows))
+	if len(rows) < 77 {
+		t.Fatalf("doc/memory.md's hazard table: %d rows, want at least H01 to H77", len(rows))
 	}
 	covered := map[string]string{}
 	for name, u := range suiteUnits(t, "model") {
@@ -277,10 +277,10 @@ func normalParity(v string) string {
 	return "reject:" + strings.ReplaceAll(codeList(cs), " ", ",")
 }
 
-// modelCases is the number of model cases (59 R cases, 87 H cases).
-const modelCases = 146
+// modelCases is the number of model cases (59 R cases, 88 H cases).
+const modelCases = 147
 
-// The presence part: parity.txt has exactly 146 well-formed lines with
+// The presence part: parity.txt has exactly 147 well-formed lines with
 // distinct case IDs; every line has its model/<case ID>.mk (or directory)
 // whose case header names it, and every model/ unit has its line; each
 // file's verdict equals the line's Go verdict; a model and Go verdict that

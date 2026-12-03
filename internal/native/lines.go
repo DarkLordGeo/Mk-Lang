@@ -2,8 +2,8 @@
 // symbolized backtrace map code to source lines through them); the direct
 // backend's objects must carry the same rows so neither backend loses them.
 //
-// What: LineRow, FuncLines, and fnEmit's lineAt and finishLines, which
-// record a function's rows while its body is lowered.
+// What: LineRow, FuncLines, and fnEmit's lineAt, finishLines and linesAt,
+// which record a function's rows while its body is lowered.
 //
 // How: lowering calls lineAt before each statement and terminator with its
 // span; the row is the body offset where its code starts and the span's
@@ -11,8 +11,10 @@
 // function's declaration line at offset 0 (the prologue and parameter
 // homing), keeps the last row of several at one offset and drops a row that
 // repeats the one before. As in LLVM's line tables every row takes the file
-// of the function's declaration. The object writers encode the rows
-// (codeview.go, dwarf.go).
+// of the function's declaration. A spawn thunk has no declaration of its
+// own: as codegen's thunk subprogram, its table (linesAt) is declared at the
+// spawn that created it, and all its code is on that line. The object
+// writers encode the rows (codeview.go, dwarf.go).
 
 package native
 
@@ -51,10 +53,18 @@ func (fe *fnEmit) lineAt(sp mir.SpanID) {
 // finishLines is the function's line table once its prologue is prolog
 // bytes long, or nil when its body has no source span.
 func (fe *fnEmit) finishLines(prolog uint32) *FuncLines {
-	if len(fe.b.Spans) == 0 || !fe.b.Spans[0].File.IsValid() {
+	if len(fe.b.Spans) == 0 {
 		return nil
 	}
-	decl := fe.b.Spans[0]
+	return fe.linesAt(fe.b.Spans[0], prolog)
+}
+
+// linesAt is the line table of a function declared at decl whose prologue
+// is prolog bytes long, or nil when decl has no file.
+func (fe *fnEmit) linesAt(decl source.Span, prolog uint32) *FuncLines {
+	if !decl.File.IsValid() {
+		return nil
+	}
 	lc := fe.pe.env.LineCol(source.Pos{File: decl.File, Off: decl.Start})
 	rows := make([]LineRow, 0, len(fe.rows)+1)
 	rows = append(rows, LineRow{Off: 0, Line: lc.Line, Col: lc.Col})
