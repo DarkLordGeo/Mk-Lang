@@ -141,6 +141,11 @@ func judgeWitness(t testing.TB, s *driver.CorpusSession, p string) witnessJudged
 	// pkg.mk of its own (S2-t2-extern.mk).
 	in := ToUnitInput(&u, pre, driver.UnitCheck)
 	in.Design = true
+	// A build witness opts into instance collection even on a reject verdict.
+	lines := splitLines(u.Files[0].Text)
+	if len(lines) > 1 && lines[1] == "// Judge: build" {
+		in.Mode = driver.UnitBuild
+	}
 	r := s.CheckUnit(in)
 	j := JudgeUnit(&u, r, s.StdState(), driver.Available())
 	// The judge's status as it gave it: "pass", "fail" or "pending". A

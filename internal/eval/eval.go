@@ -102,6 +102,15 @@ type FreeImpls interface {
 	FreeImpl(t types.TypeID) (fn types.FnRef, ok bool, reads []types.Read)
 }
 
+// SharedBeforeFailChecker is an optional extension of Program that judges a
+// closed generic fn value (RvFnRef or RelocFn) against Signature.SharedBeforeFail
+// without building its body. When bad is true, the returned Body carries
+// BodySharedBeforeFail, Reads, Instance, Callee, Param and SharedArg; when bad
+// is false, Reads still holds the reads the judgement made.
+type SharedBeforeFailChecker interface {
+	CheckSharedBeforeFail(fn types.ItemID, args []types.GenericArg) (body Body, bad bool)
+}
+
 // BodyState says whether a body can run.
 type BodyState uint8
 
@@ -122,6 +131,11 @@ const (
 	// type that is no set (Body.Instance and SetArg); the evaluation stops
 	// with EvalSetParam.
 	BodySetMiss
+	// BodySharedBeforeFail: a closed generic instance refused because an
+	// argument for a type parameter in the callee's SharedBeforeFail holds a
+	// cell of a non-plain value (Body.Instance, Callee, Param, SharedArg);
+	// the evaluation stops with EvalSharedBeforeFail.
+	BodySharedBeforeFail
 )
 
 // Body is one runnable body: its MIR, the hash recorded in ReadBody, the
@@ -143,9 +157,13 @@ type Body struct {
 	// OnerrRuns nil is an ICE.
 	OnerrRuns []bool
 	// Instance and SetArg describe a BodySetMiss: the instance's name and
-	// the type, no error set, that it gives the parameter.
-	Instance string
-	SetArg   types.TypeID
+	// the type, no error set, that it gives the parameter. Callee, Param and
+	// SharedArg describe a BodySharedBeforeFail alongside Instance.
+	Instance  string
+	SetArg    types.TypeID
+	Callee    string
+	Param     string
+	SharedArg string
 }
 
 // Const is a lower module's const: its value, or poisoned.

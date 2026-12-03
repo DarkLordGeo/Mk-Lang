@@ -129,6 +129,8 @@ func Render(err *types.EvalError, req *types.EvalRequest, items *types.Items, in
 		return DataFileDiag(site, err).Fact("trace", innermost())
 	case types.EvalSetParam:
 		return SetParamDiag(site, err).Fact("trace", innermost())
+	case types.EvalSharedBeforeFail:
+		return SharedBeforeFailDiag(site, err).Fact("trace", innermost())
 	}
 	source.ICEf(site, "eval.Render: error kind %d", err.Kind)
 	return nil
@@ -142,6 +144,17 @@ func SetParamDiag(site source.Span, err *types.EvalError) *diag.Diagnostic {
 	return diag.New(diag.E0701, site, err.Instance+" puts `"+err.Arg+"` where its body has an error set").
 		Text("type", err.Arg).Text("instance", err.Instance).
 		Alt("give the parameter an error set")
+}
+
+// SharedBeforeFailDiag is E0411 moved-before-failure at site for a closed
+// generic instance an evaluation reaches whose argument for a type parameter
+// holds a cell of a value that is not plain: facts callee, type and instance.
+// check's renderEval gives it the same way.
+func SharedBeforeFailDiag(site source.Span, err *types.EvalError) *diag.Diagnostic {
+	return diag.New(diag.E0411, site,
+		err.Callee+" is used with "+err.Param+" = "+err.Arg+", which holds a cell of a value that is not plain, and the instance may change that cell through a shared borrow before an error edge returns the value").
+		Text("callee", err.Callee).Text("type", err.Arg).Text("instance", err.Instance).
+		Alt("pass the value by reference, or keep the cell's value plain (a Box of it, or an index)")
 }
 
 // DataFileDiag is E0910 file-input at site for a failed build.File or

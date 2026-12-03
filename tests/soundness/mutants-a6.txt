@@ -1,0 +1,9 @@
+mutant M-e0411-closed-bound-call
+rule R2
+class R
+file internal/borrow/sharedfail.go
+anchor \treturn newWalker(&env, nil).holdsMutexNonPlain\n
+replace \treturn nil\n
+note collection does not judge the closed impl's SharedBeforeFail: a bound call reaches an impl whose method takes a value back on an error edge after a shared borrow changed its cell
+witness WT-e0411-bound-method-own.mk WT-e0411-bound-impl-param.mk
+end

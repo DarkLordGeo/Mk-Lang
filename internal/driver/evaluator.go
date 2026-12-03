@@ -525,6 +525,40 @@ func (p *program) Body(fn types.ItemID, args []types.GenericArg) eval.Body {
 	return eval.Body{MIR: e.mir, State: e.state, OnerrRuns: e.onerr}
 }
 
+// CheckSharedBeforeFail (eval.SharedBeforeFailChecker) judges a closed generic
+// fn value (RvFnRef or RelocFn) against Signature.SharedBeforeFail without
+// building its body, returning the reads made on both accept and reject.
+func (p *program) CheckSharedBeforeFail(fn types.ItemID, args []types.GenericArg) (eval.Body, bool) {
+	if len(args) == 0 {
+		return eval.Body{}, false
+	}
+	it := p.w.items.Get(fn)
+	if m := p.s.module(it.Module); m != nil {
+		if st := m.state.Load(); st == modDoneFailed || st == modDoneTainted {
+			return eval.Body{}, false
+		}
+	}
+	fd, ok := it.Decl.(*types.FuncDecl)
+	if !ok {
+		return eval.Body{}, false
+	}
+	generics := min(len(args), len(fd.Sig.Generics))
+	re := &readingEnv{monoEnv: p.s.monoEnv(p.w)}
+	miss := re.monoEnv.checkSharedBeforeFail(re, fn, args, generics)
+	reads := re.reads.Sorted()
+	if miss == nil {
+		return eval.Body{Reads: reads}, false
+	}
+	return eval.Body{
+		State:     eval.BodySharedBeforeFail,
+		Reads:     reads,
+		Instance:  miss.Instance,
+		Callee:    miss.Callee,
+		Param:     miss.Param,
+		SharedArg: miss.Arg,
+	}, true
+}
+
 // Layout is check's layout of a closed type and its mk.layout.v1 hash, the
 // hash a ReadLayout records (the module cache validates it, frontWorld).
 func (p *program) Layout(t types.TypeID) (*types.Layout, source.Hash) {

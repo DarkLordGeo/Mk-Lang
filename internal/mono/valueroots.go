@@ -32,8 +32,13 @@ func (c *collector) addValueRoots(level []int, item types.ItemID) []int {
 	default:
 		ice("value root %s is neither a const nor a var", c.env.Items().Get(item).Key)
 	}
+	it := c.env.Items().Get(item)
 	for _, f := range c.relocFns(v) {
 		args := c.canonArgs(f.fn.Args)
+		r := request{item: f.fn.Item, args: args, generics: len(args), addrTaken: true}
+		if c.rejectSharedBeforeFailAt(it.Span, "in "+it.Key.String(), r) {
+			continue
+		}
 		k := keyOf(c.env, f.fn.Item, args)
 		if i, ok := c.index[k.Text]; ok {
 			c.nodes[i].inst.AddrTaken = true

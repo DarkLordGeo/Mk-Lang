@@ -26,7 +26,7 @@ import (
 )
 
 // Collect collects the instances roots reach and builds their bodies.
-// Diagnostics are E0708, and the E0701, E0706, E1104 and E1108 an instance
+// Diagnostics are E0708, and the E0411, E0701, E0706, E1104 and E1108 an instance
 // body shows; any other failure is an ICE. A root whose
 // function has a const value parameter is skipped: it has instances only at
 // the constants its callers pass. Deterministic whatever GOMAXPROCS: substitution
@@ -34,6 +34,9 @@ import (
 // and request merges run in key order.
 func Collect(env Env, roots []Root, opt Options) (*Instances, []*diag.Diagnostic) {
 	c := &collector{env: env, opt: opt.withDefaults(), index: map[string]int{}, plainIndex: map[types.ItemID]int{}, lits: newLiterals(env)}
+	if e, ok := env.(SharedBeforeFailProvider); ok {
+		c.sharedCell = e.SharedBeforeFailCellPredicate()
+	}
 	c.tasksInit()
 	c.libcInit() // the system-libc fold (libcfold.go)
 	return c.run(roots)
@@ -85,6 +88,7 @@ type collector struct {
 	index      map[string]int
 	plainIndex map[types.ItemID]int // non-literal items with no generic args and no extra CPU features
 	diags      []*diag.Diagnostic
+	sharedCell func(types.TypeID) bool // borrow's predicate for the closed-call judgement, nil in the limit walk
 	// relocMemo caches the fn relocations reachable from a const.
 	relocMemo map[types.ConstID][]relocFn
 	// io is the dead-entry and task-use state (deadio.go, tasks.go).
@@ -447,7 +451,7 @@ func (c *collector) scan(b *mir.Body) []request {
 	var out []request
 	consts := func(o *mir.Operand, span mir.SpanID) {
 		if o.Kind == mir.OpConst {
-			out = c.relocReqs(out, o.Const, span)
+			out = c.relocReqs(b, out, o.Const, span)
 		}
 	}
 	for bi := range b.Blocks {
@@ -456,7 +460,7 @@ func (c *collector) scan(b *mir.Body) []request {
 			st := &blk.Stmts[si]
 			rv := &st.Rvalue
 			if st.Kind == mir.StAsm {
-				out = c.asmSymReqs(out, &b.Asms[st.Asm], st.Span)
+				out = c.asmSymReqs(b, out, &b.Asms[st.Asm], st.Span)
 				continue
 			}
 			if st.Kind != mir.StAssign {
@@ -471,9 +475,13 @@ func (c *collector) scan(b *mir.Body) []request {
 			}
 			switch rv.Kind {
 			case mir.RvFnRef:
-				out = append(out, c.fnRefReq(b, rv.Fn, st.Span))
+				r := c.fnRefReq(b, rv.Fn, st.Span)
+				if c.rejectSharedBeforeFail(b, r) {
+					continue
+				}
+				out = append(out, r)
 			case mir.RvConstRef, mir.RvGlobalRef:
-				out = c.itemValueReqs(out, rv.Item, st.Span)
+				out = c.itemValueReqs(b, out, rv.Item, st.Span)
 			}
 		}
 		t := &blk.Term
@@ -489,6 +497,9 @@ func (c *collector) scan(b *mir.Body) []request {
 		switch t.Callee.Kind {
 		case mir.CallDirect:
 			r := c.callReq(b, t)
+			if c.rejectSharedBeforeFail(b, r) {
+				continue // the rejected instance need not be collected
+			}
 			r.spawned = t.Spawn != mir.NoLocal
 			out = append(out, r)
 		case mir.CallInterface:
@@ -501,7 +512,7 @@ func (c *collector) scan(b *mir.Body) []request {
 // asmSymReqs roots every sym operand's item: a function is requested address
 // taken, so it is never internal and never dropped (the template names its
 // symbol); a var's value is requested as an RvGlobalRef's is.
-func (c *collector) asmSymReqs(out []request, a *mir.Asm, span mir.SpanID) []request {
+func (c *collector) asmSymReqs(b *mir.Body, out []request, a *mir.Asm, span mir.SpanID) []request {
 	for i := range a.Operands {
 		op := &a.Operands[i]
 		if op.Kind != mir.AsmSym || op.Sym == types.NoItem {
@@ -511,7 +522,7 @@ func (c *collector) asmSymReqs(out []request, a *mir.Asm, span mir.SpanID) []req
 		case *types.FuncDecl:
 			out = append(out, request{item: op.Sym, span: span, addrTaken: true})
 		case *types.GlobalDecl:
-			out = c.itemValueReqs(out, op.Sym, span)
+			out = c.itemValueReqs(b, out, op.Sym, span)
 		}
 	}
 	return out
@@ -631,15 +642,15 @@ func (c *collector) hasConstParam(item types.ItemID) bool {
 }
 
 // itemValueReqs requests the functions a const's or global's value names.
-func (c *collector) itemValueReqs(out []request, item types.ItemID, span mir.SpanID) []request {
+func (c *collector) itemValueReqs(b *mir.Body, out []request, item types.ItemID, span mir.SpanID) []request {
 	switch d := c.env.Items().Get(item).Decl.(type) {
 	case *types.ConstDecl:
 		if d.HasValue {
-			out = c.relocReqs(out, d.Value, span)
+			out = c.relocReqs(b, out, d.Value, span)
 		}
 	case *types.GlobalDecl:
 		if d.HasValue {
-			out = c.relocReqs(out, d.Value, span)
+			out = c.relocReqs(b, out, d.Value, span)
 		}
 	}
 	return out
@@ -650,10 +661,13 @@ func (c *collector) itemValueReqs(out []request, item types.ItemID, span mir.Spa
 // function stored in field F of a const IoTable is requested only once some
 // built body reads IoTable field F (deadio.go): until then it
 // waits in ioPending under the node being built.
-func (c *collector) relocReqs(out []request, v types.ConstID, span mir.SpanID) []request {
+func (c *collector) relocReqs(b *mir.Body, out []request, v types.ConstID, span mir.SpanID) []request {
 	for _, f := range c.relocFns(v) {
 		args := c.canonArgs(f.fn.Args)
 		r := request{item: f.fn.Item, args: args, generics: len(args), span: span, addrTaken: true, ioField: f.field + 1}
+		if c.rejectSharedBeforeFail(b, r) {
+			continue
+		}
 		if f.field >= 0 && c.deferEntry(f.field, r) {
 			continue
 		}

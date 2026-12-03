@@ -179,6 +179,15 @@ impl I for Tok {
 		_, ds := w.c.EvalConst(b.m, b.item("B"))
 		return ds
 	}},
+	{code: diag.E0411, setup: func(t *testing.T, w *world) []*diag.Diagnostic {
+		// A const evaluation reached a closed instance refused for SharedBeforeFail.
+		fe := w.withEval()
+		b := w.add("m", opt{}, "const B: int = 1\n")
+		bad := &types.EvalError{Kind: types.EvalSharedBeforeFail, Instance: "m.Put[W]", Callee: "Put", Param: "T", Arg: "W"}
+		fe.fn = func(*types.EvalRequest) (types.EvalResult, bool) { return types.EvalResult{Err: bad}, true }
+		_, ds := w.c.EvalConst(b.m, b.item("B"))
+		return ds
+	}},
 	{code: diag.E1001, src: "struct R {\n\tp: *int\n}\n\nTake(r: R) {\n}\n\nF(s: &Scope, r: R) {\n\ts.go Take(r)\n}\n"},
 	{code: diag.E1002, src: "var Counter: Cell[i32] = Cell.New(0)\n"},
 	{code: diag.E1003, src: "F(io: Io) {\n\tx := io.Scope()\n}\n"},

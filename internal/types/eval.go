@@ -183,8 +183,8 @@ func (r Refusal) String() string {
 
 // EvalErrorKind tags an EvalError. The checker emits, at the request's site:
 // EvalFuel as E0902, EvalPanic and EvalRefused as E0901, EvalStage as E0908,
-// EvalCycle as E0909, EvalDataFile as E0910, EvalSetParam as E0701, with the
-// trace as facts.
+// EvalCycle as E0909, EvalDataFile as E0910, EvalSetParam as E0701,
+// EvalSharedBeforeFail as E0411, with the trace as facts.
 type EvalErrorKind uint8
 
 const (
@@ -201,6 +201,11 @@ const (
 	// and the instance gives that parameter a type that is no error set;
 	// Instance and Arg say which.
 	EvalSetParam
+	// EvalSharedBeforeFail: the evaluation reaches a closed generic instance
+	// whose argument for a type parameter in the callee's SharedBeforeFail
+	// holds a cell of a value that is not plain; Instance, Callee, Param and
+	// Arg say which.
+	EvalSharedBeforeFail
 )
 
 // EvalError is why an evaluation produced no value.
@@ -230,9 +235,13 @@ type EvalError struct {
 	Path string
 	// Instance and Arg describe an EvalSetParam: the instance's name, as
 	// the instance walk spells it (`main.V[int]`), and the type, no error
-	// set, that it gives the parameter.
+	// set, that it gives the parameter. EvalSharedBeforeFail also uses
+	// Instance and Arg together with Callee and Param: the callee's source
+	// name, the type parameter's name, and the argument type holding a cell.
 	Instance string
 	Arg      string
+	Callee   string
+	Param    string
 }
 
 // EvalResult is an evaluation's outcome: a value or an error, and in both

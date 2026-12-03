@@ -64,9 +64,47 @@ func (m *Machine) fnValue(fn types.FnRef) uint64 {
 	if a, ok := m.fns[k]; ok {
 		return ptrWord(a, 0)
 	}
+	if len(fn.Args) > 0 {
+		m.checkFnValue(fn)
+	}
 	a := m.mem.add(allocFn, alloc{fn: types.FnRef{Item: fn.Item, Args: append([]types.GenericArg(nil), fn.Args...)}})
 	m.fns[k] = a
 	return ptrWord(a, 0)
+}
+
+// checkFnValue judges a closed generic fn value against Signature.SharedBeforeFail
+// through the Program's optional SharedBeforeFailChecker, recording any reads
+// the judgement made in the active segment.
+func (m *Machine) checkFnValue(fn types.FnRef) {
+	chk, ok := m.cfg.Program.(SharedBeforeFailChecker)
+	if !ok {
+		return
+	}
+	b, bad := chk.CheckSharedBeforeFail(fn.Item, fn.Args)
+	if len(b.Reads) > 0 {
+		s := m.seg()
+		for _, r := range b.Reads {
+			s.reads.Add(r)
+		}
+	}
+	if !bad {
+		return
+	}
+	at := m.req.Site
+	if len(m.frames) > 0 {
+		at = m.frames[len(m.frames)-1].curSpan()
+	}
+	panic(&stop{
+		err: &types.EvalError{
+			Kind:     types.EvalSharedBeforeFail,
+			Instance: b.Instance,
+			Callee:   b.Callee,
+			Param:    b.Param,
+			Arg:      b.SharedArg,
+		},
+		entered:   fn.Item,
+		enteredAt: at,
+	})
 }
 
 func (m *Machine) fnKey(fn types.FnRef) string {
