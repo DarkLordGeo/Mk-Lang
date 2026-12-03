@@ -577,7 +577,7 @@ func TestGen_MultilineProvenanceTestIsSelectable(t *testing.T) {
 	}
 }
 
-func TestGen_SealReviewMultiline(t *testing.T) {
+func TestGen_MultilineOutputProvenance(t *testing.T) {
 	r := newDynRoot(t, nil)
 	r.write(t, "pkg.mk", strings.Replace(dynPkg, "unsafe_modules: []", `unsafe_modules: ["gens"]`, 1))
 	r.write(t, "gens/gens.mk", `export Make(g: mut Gen) {
