@@ -86,8 +86,8 @@ func TestHintRacy(t *testing.T) {
 		}
 	}
 	h.Record("a.mk", fi, m.Add(2*time.Second+time.Millisecond), testKey(1))
-	if got, ok := h.Lookup("a.mk", fi); !ok || got != testKey(1) {
-		t.Errorf("a record of a stat outside the racy window missed")
+	if got, ok := h.Lookup("a.mk", fi); ok != hostChangeIdentity() || ok && got != testKey(1) {
+		t.Errorf("old stat lookup: got %v, hit %v, want hit %v", got, ok, hostChangeIdentity())
 	}
 	// A zero statAt never hits.
 	h.Record("a.mk", fi, time.Time{}, testKey(1))
@@ -127,23 +127,14 @@ func TestHintSameSizeEdit(t *testing.T) {
 	statAt = s.Now()
 	fi = dirInfo(t, src, "old.mk")
 	h.Record("old.mk", fi, statAt, testKey(2))
-	if _, ok := h.Lookup("old.mk", fi); !ok {
-		t.Fatal("an unchanged old file missed")
+	if _, ok := h.Lookup("old.mk", fi); ok != hostChangeIdentity() {
+		t.Fatalf("unchanged old file hit: %v, want %v", ok, hostChangeIdentity())
 	}
 	time.Sleep(20 * time.Millisecond) // past any ctime granularity
 	writeAged(t, src, "old.mk", "bbbb", old)
 	_, hit := h.Lookup("old.mk", dirInfo(t, src, "old.mk"))
-	switch runtime.GOOS {
-	case "linux", "darwin":
-		if hit {
-			t.Errorf("%s: a same-size edit with a restored mtime was not caught by ctime", runtime.GOOS)
-		}
-	case "windows":
-		// The documented limit: nothing the standard library
-		// reads without an open changes on an in-place write, so this hits.
-		if !hit {
-			t.Error("windows: the documented restored-mtime miss changed; update section 4.11 and I-13")
-		}
+	if hit {
+		t.Error("a same-size edit with a restored mtime hit")
 	}
 
 	// A delete and recreate outside the tunnelling window (Windows: a new
@@ -158,7 +149,7 @@ func TestHintSameSizeEdit(t *testing.T) {
 	time.Sleep(20 * time.Millisecond)
 	writeAged(t, src, "new.mk", "bbbb", old)
 	setCreationLater(t, filepath.Join(src, "new.mk"), fi)
-	if _, ok := h.Lookup("new.mk", dirInfo(t, src, "new.mk")); ok && hostChangeIdentity() {
+	if _, ok := h.Lookup("new.mk", dirInfo(t, src, "new.mk")); ok {
 		t.Error("a delete and recreate with an equal size and mtime was not caught")
 	}
 }
@@ -174,8 +165,8 @@ func TestHintLookupOpensNothing(t *testing.T) {
 	if err := os.Rename(filepath.Join(src, "a.mk"), filepath.Join(src, "gone")); err != nil {
 		t.Fatal(err)
 	}
-	if got, ok := h.Lookup("a.mk", fi); !ok || got != testKey(1) {
-		t.Error("Lookup touched the path: it missed once the file was renamed away")
+	if got, ok := h.Lookup("a.mk", fi); ok != hostChangeIdentity() || ok && got != testKey(1) {
+		t.Errorf("lookup after rename: got %v, hit %v, want hit %v", got, ok, hostChangeIdentity())
 	}
 }
 
@@ -190,8 +181,14 @@ func TestHintNeverInKey(t *testing.T) {
 	if err := h.Save(); err != nil {
 		t.Fatal(err)
 	}
-	if got, ok := s.LoadHints(src).Lookup("a.mk", fi); !ok || got != testKey(1) {
+	if got, ok := s.LoadHints(src).Lookup("a.mk", fi); ok != hostChangeIdentity() || ok && got != testKey(1) {
 		t.Fatal("a saved hint did not load")
+	}
+	if !hostChangeIdentity() {
+		if len(h.recs) != 0 {
+			t.Fatal("recorded a hint without a strong change identity")
+		}
+		return
 	}
 	// Another package root has its own file.
 	if _, ok := s.LoadHints(t.TempDir()).Lookup("a.mk", fi); ok {
@@ -247,42 +244,61 @@ func TestFileHashMemo(t *testing.T) {
 	if n := s.reads.Load(); n != 1 {
 		t.Fatalf("reads = %d, want 1", n)
 	}
-	// Unchanged stat: no read, also from a fresh process.
+	// An unchanged stat saves a read only with a strong change identity.
 	s2, _ := Open(filepath.Dir(s.Root()), Options{Now: clk.Now})
 	for _, st := range []*Store{s, s2} {
 		if h2, _ := st.FileHash(exe); h2 != h {
 			t.Error("memoized hash differs")
 		}
 	}
-	if s.reads.Load() != 1 || s2.reads.Load() != 0 {
-		t.Errorf("an unchanged file was reread: %d, %d", s.reads.Load(), s2.reads.Load())
+	wantReads, wantFresh := int64(1), int64(0)
+	if !hostChangeIdentity() {
+		wantReads, wantFresh = 2, 1
+	}
+	if s.reads.Load() != wantReads || s2.reads.Load() != wantFresh {
+		t.Errorf("unchanged file reads = %d, %d, want %d, %d", s.reads.Load(), s2.reads.Load(), wantReads, wantFresh)
 	}
 	// Changed size: rehash.
 	writeAged(t, dir, "mk.exe", content+"x", clk.Now().Add(-time.Hour))
-	if h3, _ := s.FileHash(exe); h3 == h || s.reads.Load() != 2 {
+	wantReads++
+	if h3, _ := s.FileHash(exe); h3 == h || s.reads.Load() != wantReads {
 		t.Errorf("a changed size did not rehash (reads %d)", s.reads.Load())
 	}
 	// Changed mtime only: rehash.
 	writeAged(t, dir, "mk.exe", content+"x", clk.Now().Add(-50*time.Minute))
 	s.FileHash(exe)
-	if s.reads.Load() != 3 {
+	wantReads++
+	if s.reads.Load() != wantReads {
 		t.Errorf("a changed mtime did not rehash (reads %d)", s.reads.Load())
 	}
 	// Racy: the file's mtime is the clock's now, so every call rehashes.
 	writeAged(t, dir, "mk.exe", content+"x", clk.Now())
 	s.FileHash(exe)
 	s.FileHash(exe)
-	if s.reads.Load() != 5 {
+	wantReads += 2
+	if s.reads.Load() != wantReads {
 		t.Errorf("a racy record was trusted (reads %d)", s.reads.Load())
 	}
 }
 
-// hostChangeIdentity reports whether changeIdentity sees a recreate on this
-// system: Windows, Linux and macOS (hint_other.go has none).
+// hostChangeIdentity reports whether a real regular file has a strong identity.
 func hostChangeIdentity() bool {
 	switch runtime.GOOS {
-	case "windows", "linux", "darwin":
+	case "linux", "darwin":
 		return true
 	}
 	return false
+}
+
+func TestHint_MissingChangeIdentity(t *testing.T) {
+	clock := newClock()
+	now := clock.Now()
+	fi := fakeInfo{size: 4, mtime: now.Add(-time.Hour)}
+	if _, ok := StampOf(fi, now, now); ok {
+		t.Fatal("FileInfo without a change identity produced a stamp")
+	}
+	legacy := FileStamp{Size: fi.Size(), MtimeNs: fi.ModTime().UnixNano(), Written: now.UnixNano()}
+	if legacy.Matches(fi) {
+		t.Fatal("equal size, mtime and zero identities produced a hit")
+	}
 }

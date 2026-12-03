@@ -1,8 +1,6 @@
-// Why: on Windows the stat hint detects a recreated file by its creation
-// time, which NTFS tunnelling can carry over.
-// What: setCreationLater for Windows.
-// How: a recreated file outside the 15-second tunnelling window has a new
-// creation time; the helper sets one an hour later.
+// Why: on Windows creation time is not a change identity.
+// What: tests for Windows stat hints and the executable hash memo.
+// How: compare records across rewrites and changes to file times.
 
 package cache
 
@@ -56,5 +54,24 @@ func TestFileHashWindows_SameStatRewrite(t *testing.T) {
 	}
 	if second == first {
 		t.Fatal("executable hash stayed unchanged after a same-stat rewrite")
+	}
+}
+
+func TestHintWindows_RejectsCreationTimeRecord(t *testing.T) {
+	dir := t.TempDir()
+	writeAged(t, dir, "a.mk", "aaaa", time.Now().Add(-time.Hour))
+	fi := dirInfo(t, dir, "a.mk")
+	s := openTest(t, Options{})
+	h := s.LoadHints(dir)
+	attrs := fi.Sys().(*syscall.Win32FileAttributeData)
+	h.recs["a.mk"] = hintRec{
+		size:    fi.Size(),
+		mtime:   fi.ModTime().UnixNano(),
+		ident:   [2]uint64{uint64(attrs.CreationTime.Nanoseconds()), 0},
+		hash:    testKey(1),
+		written: s.Now().UnixNano(),
+	}
+	if _, ok := h.Lookup("a.mk", fi); ok {
+		t.Fatal("an old record with a matching Windows creation time hit")
 	}
 }

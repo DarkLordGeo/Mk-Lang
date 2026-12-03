@@ -16,6 +16,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -97,6 +98,7 @@ func TestStatManifestSkipsUntouchedReads(t *testing.T) {
 	cacheDir := t.TempDir()
 	now := time.Now()
 	ageTreeFiles(t, root, now.Add(-10*time.Second))
+	wantWarmRead := runtime.GOOS == "windows"
 
 	reads, readFn := recordReads(root)
 	cfg := Config{
@@ -118,20 +120,20 @@ func TestStatManifestSkipsUntouchedReads(t *testing.T) {
 		}
 	}
 
-	// Run 2 (warm, untouched): skips reading every .mk file from disk.
+	// Run 2 (warm, untouched): only a strong stamp can skip disk reads.
 	*reads = nil
 	warm := frontCheck(t, cfg)
 	clean(t, warm)
 	for _, untouched := range []string{"lib/a.mk", "lib/b.mk", "other/c.mk", "app/main.mk"} {
-		if slices.Contains(*reads, untouched) {
-			t.Errorf("warm untouched check read %s from disk (reads=%v)", untouched, *reads)
+		if got := slices.Contains(*reads, untouched); got != wantWarmRead {
+			t.Errorf("warm check read %s: %v, want %v (reads=%v)", untouched, got, wantWarmRead, *reads)
 		}
 	}
 	if !bytes.Equal(jsonOf(t, cold), jsonOf(t, warm)) {
 		t.Fatalf("warm JSON differs from cold JSON")
 	}
 
-	// Run 3 (single-file edit): edit only app/main.mk; untouched modules stay skipped.
+	// Run 3 (single-file edit): edit only app/main.mk.
 	*reads = nil
 	editedMain := strings.Replace(files["app/main.mk"], "return other.C()", "return lib.A() + other.C()", 1)
 	mainPath := filepath.Join(root, "app", "main.mk")
@@ -148,8 +150,8 @@ func TestStatManifestSkipsUntouchedReads(t *testing.T) {
 		t.Errorf("edited app/main.mk was not read (reads=%v)", *reads)
 	}
 	for _, untouched := range []string{"lib/a.mk", "lib/b.mk", "other/c.mk"} {
-		if slices.Contains(*reads, untouched) {
-			t.Errorf("single-file edit read untouched %s from disk (reads=%v)", untouched, *reads)
+		if got := slices.Contains(*reads, untouched); got != wantWarmRead {
+			t.Errorf("single-file edit read untouched %s: %v, want %v (reads=%v)", untouched, got, wantWarmRead, *reads)
 		}
 	}
 
@@ -214,8 +216,8 @@ export Main(sys: &System): int {
 	}
 	*reads = nil
 	clean(t, frontCheck(t, cfg))
-	if slices.Contains(*reads, "solo.mk") {
-		t.Fatalf("warm untouched single-file check read solo.mk (reads=%v)", *reads)
+	if got, want := slices.Contains(*reads, "solo.mk"), runtime.GOOS == "windows"; got != want {
+		t.Fatalf("warm single-file check read solo.mk: %v, want %v", got, want)
 	}
 }
 
@@ -252,26 +254,26 @@ func TestStatManifestRacyWindowAndEdits(t *testing.T) {
 	// Build 1 at t0: main.mk was written inside racyWindow -> Stamp is racy.
 	clean(t, frontCheck(t, cfg))
 
-	// Build 2 still at t0+100ms: main.mk must NOT trust the racy stamp; untouched aged files ARE skipped.
+	// Build 2 still at t0+100ms: main.mk must not trust the racy stamp.
 	curNow = t0.Add(100 * time.Millisecond)
 	*reads = nil
 	clean(t, frontCheck(t, cfg))
 	if !slices.Contains(*reads, "app/main.mk") {
 		t.Fatalf("racy app/main.mk skipped disk read unexpectedly (reads=%v)", *reads)
 	}
-	if slices.Contains(*reads, "lib/a.mk") {
-		t.Fatalf("aged lib/a.mk should skip read (reads=%v)", *reads)
+	if got, want := slices.Contains(*reads, "lib/a.mk"), runtime.GOOS == "windows"; got != want {
+		t.Fatalf("aged lib/a.mk read: %v, want %v (reads=%v)", got, want, *reads)
 	}
 
-	// Advance clock 10s past racyWindow -> Build 3 records a clean stamp, Build 4 skips main.mk.
+	// Advance the clock past the racy window so the next stamp can be trusted.
 	curNow = t0.Add(10 * time.Second)
 	*reads = nil
 	clean(t, frontCheck(t, cfg))
 	curNow = t0.Add(11 * time.Second)
 	*reads = nil
 	clean(t, frontCheck(t, cfg))
-	if slices.Contains(*reads, "app/main.mk") {
-		t.Fatalf("clean-stamped app/main.mk should skip disk read (reads=%v)", *reads)
+	if got, want := slices.Contains(*reads, "app/main.mk"), runtime.GOOS == "windows"; got != want {
+		t.Fatalf("aged app/main.mk read: %v, want %v (reads=%v)", got, want, *reads)
 	}
 
 	// Same-length edit with updated mtime invalidates cleanly.
@@ -318,6 +320,12 @@ func TestStatManifestCacheVerifyMismatch(t *testing.T) {
 	}
 	tree := diskTree(root, "", os.ReadFile)
 	key := srcManifestKey(tree)
+	if runtime.GOOS == "windows" {
+		if _, ok, err := st.Get(cache.KindManifest, key); err != nil || ok {
+			t.Fatalf("manifest without strong stamps: hit %v, error %v", ok, err)
+		}
+		return
+	}
 	man, err := func() (*srcManifest, error) {
 		raw, ok, _ := st.Get(cache.KindManifest, key)
 		if !ok {
@@ -344,6 +352,14 @@ func TestStatManifestCacheVerifyMismatch(t *testing.T) {
 	txt := r.Report.Text(r.Sources)
 	if !strings.Contains(txt, "E0000") || !strings.Contains(txt, "stat manifest") {
 		t.Fatalf("expected E0000 cache verify stat manifest diagnostic, got:\n%s", txt)
+	}
+}
+
+func TestStatManifest_RejectsLegacyStampVersion(t *testing.T) {
+	raw := encodeSrcManifest(&srcManifest{})
+	raw[0] = 1
+	if _, err := decodeSrcManifest(source.Hash{}, raw); err == nil {
+		t.Fatal("accepted an earlier stat manifest version")
 	}
 }
 
@@ -428,20 +444,20 @@ func TestStatManifestStdDirSkipsReads(t *testing.T) {
 		t.Fatalf("cold expected reads (std=%d pkg=%d)", len(stdReads), len(pkgReads))
 	}
 
-	// Second warm run skips both untouched package files and aged StdDir source files.
+	// A warm run skips reads of untouched files only on a strong stamp.
 	mu.Lock()
 	pkgReads = nil
 	stdReads = nil
 	mu.Unlock()
 	clean(t, frontCheck(t, cfg))
-	for _, r := range stdReads {
-		if filepath.Base(r) != "pkg.mk" {
-			t.Errorf("warm StdDir check read std source file %s (reads=%v)", r, stdReads)
-		}
+	wantWarmRead := runtime.GOOS == "windows"
+	readStdSource := slices.ContainsFunc(stdReads, func(p string) bool { return filepath.Base(p) != "pkg.mk" })
+	if readStdSource != wantWarmRead {
+		t.Errorf("warm check read std source: %v, want %v (reads=%v)", readStdSource, wantWarmRead, stdReads)
 	}
 	for _, untouched := range []string{"lib/a.mk", "lib/b.mk", "other/c.mk", "app/main.mk"} {
-		if slices.Contains(pkgReads, untouched) {
-			t.Errorf("warm check read untouched %s (reads=%v)", untouched, pkgReads)
+		if got := slices.Contains(pkgReads, untouched); got != wantWarmRead {
+			t.Errorf("warm check read untouched %s: %v, want %v (reads=%v)", untouched, got, wantWarmRead, pkgReads)
 		}
 	}
 }

@@ -13,9 +13,9 @@ import (
 
 // changeIdentity returns the file's ctime (nanoseconds) and inode. Any write,
 // a chmod and an mtime restored by utimes all change ctime.
-func changeIdentity(fi os.FileInfo) [2]uint64 {
-	if st, ok := fi.Sys().(*syscall.Stat_t); ok {
-		return [2]uint64{uint64(st.Ctim.Nano()), st.Ino}
+func changeIdentity(fi os.FileInfo) ([2]uint64, bool) {
+	if st, ok := fi.Sys().(*syscall.Stat_t); ok && st != nil {
+		return [2]uint64{uint64(st.Ctim.Nano()), st.Ino}, true
 	}
-	return [2]uint64{}
+	return [2]uint64{}, false
 }

@@ -6,9 +6,10 @@
 // for source files, and Store.FileHash, a memo of the compiler executable's
 // hash; hintRec is one record.
 //
-// How: a record holds size, mtime, a change identity (ctime and inode on
-// Linux, the creation time on Windows) and when the stat was taken. Stat data
-// comes from one ReadDir per directory. A record whose mtime is within
+// How: a record holds size, mtime, a strong change identity (ctime and inode
+// on Linux and macOS) and when the stat was taken. With no such identity, the
+// caller uses content instead. Stat data can come from one ReadDir per
+// directory. A record whose mtime is within
 // racyWindow of its stat time is racy and never hits. Hints are never part of
 // a cache key.
 
@@ -42,15 +43,11 @@ const maxExeMemo = 64
 type hintRec struct {
 	size    int64
 	mtime   int64     // UnixNano, full resolution
-	ident   [2]uint64 // change identity: Linux ctime and inode, Windows creation time
+	ident   [2]uint64 // strong change identity
 	hash    source.Hash
 	written int64 // UnixNano by the store's clock: when the stat was taken (no later)
 }
 
-// matches reports whether fi has rec's stat record and rec is not racy. A
-// stat of anything but a regular file never matches: DirEntry.Info
-// is an Lstat, so for a symbolic link every field, the change identity
-// included, is the link's, and an edit of its target changes none of them.
 // FileStamp holds a regular file's size, mtime, OS change identity, and the
 // store clock time at stat for racy-window validation.
 type FileStamp struct {
@@ -61,9 +58,15 @@ type FileStamp struct {
 }
 
 // StampOf records fi's stat metadata anchored at statAt against store clock now.
-// Returns false when fi is nil or not a regular file (for example a symlink).
+// Returns false without a strong change identity or for anything but a regular
+// file. DirEntry.Info does not follow symlinks, so their stat says nothing
+// about the contents of their targets.
 func StampOf(fi os.FileInfo, statAt, now time.Time) (FileStamp, bool) {
 	if fi == nil || !fi.Mode().IsRegular() {
+		return FileStamp{}, false
+	}
+	ident, ok := changeIdentity(fi)
+	if !ok {
 		return FileStamp{}, false
 	}
 	if statAt.After(now) {
@@ -76,17 +79,22 @@ func StampOf(fi os.FileInfo, statAt, now time.Time) (FileStamp, bool) {
 	return FileStamp{
 		Size:    fi.Size(),
 		MtimeNs: fi.ModTime().UnixNano(),
-		Ident:   changeIdentity(fi),
+		Ident:   ident,
 		Written: written,
 	}, true
 }
 
-// Matches reports whether fi still matches s and s was taken outside the racy window.
+// Matches reports whether fi's metadata and strong identity match s and s was
+// taken outside the racy window. Unavailable identity is always a miss.
 func (s FileStamp) Matches(fi os.FileInfo) bool {
 	if fi == nil || !fi.Mode().IsRegular() {
 		return false
 	}
-	if fi.Size() != s.Size || fi.ModTime().UnixNano() != s.MtimeNs || changeIdentity(fi) != s.Ident {
+	if fi.Size() != s.Size || fi.ModTime().UnixNano() != s.MtimeNs {
+		return false
+	}
+	ident, ok := changeIdentity(fi)
+	if !ok || ident != s.Ident {
 		return false
 	}
 	return time.Unix(0, s.MtimeNs).Before(time.Unix(0, s.Written).Add(-racyWindow))
@@ -96,11 +104,7 @@ func (r hintRec) matches(fi os.FileInfo) bool {
 	return FileStamp{Size: r.size, MtimeNs: r.mtime, Ident: r.ident, Written: r.written}.Matches(fi)
 }
 
-// newRec makes the record of fi and content. written is statAt, the time the
-// stat was taken, clamped to now so a caller's clock running ahead
-// cannot make a record look older than it is.
-func newRec(fi os.FileInfo, content source.Hash, statAt, now time.Time) hintRec {
-	st, _ := StampOf(fi, statAt, now)
+func newRec(st FileStamp, content source.Hash) hintRec {
 	return hintRec{size: st.Size, mtime: st.MtimeNs, ident: st.Ident, hash: content, written: st.Written}
 }
 
@@ -138,8 +142,8 @@ func (s *Store) LoadHints(pkgRoot string) *Hints {
 // the recorded one and the record is not racy. fi comes from one os.ReadDir
 // per directory (DirEntry.Info), so no source file is opened for a hint
 // check; Lookup never calls os.Stat or opens path. A stat of anything but a
-// regular file never hits: the caller reads and hashes a symbolic
-// link's target every build.
+// regular file, or a file without a strong identity, never hits: the caller
+// reads the contents instead.
 func (h *Hints) Lookup(path string, fi os.FileInfo) (source.Hash, bool) {
 	h.mu.Lock()
 	r, ok := h.recs[path]
@@ -158,30 +162,27 @@ func (h *Hints) Lookup(path string, fi os.FileInfo) (source.Hash, bool) {
 // reads it once before the os.ReadDir whose DirEntry.Info gives fi. The racy
 // rule is anchored at statAt, not at the call: an edit after the
 // stat either changes the stat, or leaves the mtime within the clock's tick of
-// statAt, so with a tick of at most 2 seconds (FAT) the record is racy and the
+// statAt, so with a tick of at most 2 seconds the record is racy and the
 // next Lookup misses, however late Record runs. A zero statAt never hits. The
 // store clock and the file system's clock are assumed to agree within the
 // window; a network share whose server clock runs behind breaks that, as it
-// breaks Git's index. A stat of anything but a regular file (a symbolic link:
-// DirEntry.Info does not follow it) is not recorded, and drops any record
-// path had.
+// breaks Git's index. A file without a usable stamp drops any record path had.
 func (h *Hints) Record(path string, fi os.FileInfo, statAt time.Time, content source.Hash) {
-	if !fi.Mode().IsRegular() {
-		h.mu.Lock()
+	st, usable := StampOf(fi, statAt, h.s.now())
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if !usable {
 		if _, ok := h.recs[path]; ok {
 			delete(h.recs, path)
 			h.dirty = true
 		}
-		h.mu.Unlock()
 		return
 	}
-	r := newRec(fi, content, statAt, h.s.now())
-	h.mu.Lock()
+	r := newRec(st, content)
 	if old, ok := h.recs[path]; !ok || old != r {
 		h.recs[path] = r
 		h.dirty = true
 	}
-	h.mu.Unlock()
 }
 
 // Save writes the hint file atomically if anything was recorded since the
@@ -203,8 +204,8 @@ func (h *Hints) Save() error {
 // FileHash returns the SHA-256 (source.HashBytes under "mk.exe.v1") of a file
 // outside any package, memoized in hints/exe by (absolute path, size, mtime,
 // change identity) so a warm process does not rehash it. The
-// driver uses it for the compiler executable. A racy record
-// is rehashed.
+// driver uses it for the compiler executable. A racy record or a file
+// without a strong change identity is rehashed.
 func (s *Store) FileHash(path string) (source.Hash, error) {
 	abs, err := filepath.Abs(path)
 	if err != nil {
@@ -217,9 +218,13 @@ func (s *Store) FileHash(path string) (source.Hash, error) {
 	}
 	memo := filepath.Join(s.root, hintsDir, "exe")
 	key := source.HashString("mk.hintexe.v2", "exe")
-	recs := s.loadRecs(memo, key)
-	if r, ok := recs[abs]; ok && r.matches(fi) {
-		return r.hash, nil
+	st, usable := StampOf(fi, statAt, s.now())
+	var recs map[string]hintRec
+	if usable {
+		recs = s.loadRecs(memo, key)
+		if r, ok := recs[abs]; ok && r.matches(fi) {
+			return r.hash, nil
+		}
 	}
 	b, err := os.ReadFile(abs)
 	if err != nil {
@@ -227,10 +232,10 @@ func (s *Store) FileHash(path string) (source.Hash, error) {
 	}
 	s.reads.Add(1)
 	h := source.HashBytes("mk.exe.v1", b)
-	if s.opts.ReadOnly {
+	if !usable || s.opts.ReadOnly {
 		return h, nil
 	}
-	recs[abs] = newRec(fi, h, statAt, s.now())
+	recs[abs] = newRec(st, h)
 	for len(recs) > maxExeMemo {
 		oldest := ""
 		for p, r := range recs {
