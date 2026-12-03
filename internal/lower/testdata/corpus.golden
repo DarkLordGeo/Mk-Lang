@@ -13593,7 +13593,7 @@ body m.UseMut generics=1 params=1 {
   bb0:
     return normal
 }
-== memory.md, ok block 43
+== memory.md, ok block 45
 body m#impl(m.Drain for m.Slot):Drain generics=0 params=1 {
   let _0: void // return
   let _1: &Slot // param 1 self
