@@ -135,31 +135,31 @@ test "WinPipe.PushHandles never closes a handle the peer took when the payload w
     }
 }
 
-// ClaimSendThenWait sends one section and waits for the client to hang up.
-// It checks the frame's handles without counting unrelated runtime handles.
-ClaimSendThenWait(srv: mut WinPipeListener, io: Io, v: uint, take: bool, err_out: mut int) {
+// ClaimSendThenWait records the frame's handles before waiting for the
+// client to hang up. The caller checks them after closing both pipe ends.
+ClaimSendThenWait(srv: mut WinPipeListener, io: Io, v: uint, handles: mut [3]uint) {
     var conn := srv.Accept(io) else {
-        *err_out = 1
+        Assert(false)
         return
     }
+    defer conn.Close()
     var hs: [1]uint = [v]
-    conn.SendHandles(io, "x".AsBytes(), hs[..]) else {
-        conn.Close()
-        *err_out = 2
-        return
-    }
+    conn.SendHandles(io, "x".AsBytes(), hs[..]).Must()
     sent := conn.sent.Load()
     Assert(sent.n == 1 && sent.k[0] == 1)
+    *handles = [sent.p[0], sent.t[0], sent.h[0]]
     var tail: [4]u8 = [0; 4]
     _ = conn.Read(io, mut tail[..]) else { 0 }
-    conn.Close()
-    Assert(!HandleLive(sent.p[0]))
-    // A same-process claim can reuse the closed numbers on the receive
-    // side, where the resulting handle remains live until the join.
-    if !take {
-        Assert(!HandleLive(sent.t[0]))
-        Assert(!HandleLive(sent.h[0]))
+}
+
+// Probe without first opening a process handle, which could reuse h.
+ClaimHandleOpen(h: uint): bool {
+    copy := sys.WinStageHandle(h)
+    if copy.err != core.SysErr.None {
+        return false
     }
+    sys.WinCloseHandle(Trunc[uint](copy.value))
+    return true
 }
 
 // ClaimRounds runs rounds connections, each sending one section handle;
@@ -178,19 +178,21 @@ ClaimRounds(sy: &System, tag: str, take: bool, rounds: int): int {
     defer sys.VmShmClose(shm.base, shm.size, shm.handle)
     var got := HeapList[uint].New(a)
     defer got.Free(a)
-    var e := 0
     var before := 0
     // One warm-up round, so the runtime's own handles are already open.
     for r in 0..rounds + 1 {
         if r == 1 {
             before = ClaimCountLive()
         }
+        var handles: [3]uint = [0; 3]
         scope sc := io.Scope() {
-            sc.go ClaimSendThenWait(mut srv, io, shm.handle, take, mut e)
+            sc.go ClaimSendThenWait(mut srv, io, shm.handle, mut handles)
             var cli := DialWinPipe(io, pname).Must()
+            defer cli.Close()
             var b: [1]u8 = [0; 1]
             if take {
-                _ = cli.RecvHandles(a, io, mut b[..], mut got) else { 0 }
+                Assert(cli.RecvHandles(a, io, mut b[..], mut got).Must() == 1)
+                Assert(got.Len() == 1)
             } else {
                 var raw: [33]u8 = [0; 33]
                 var off := 0
@@ -201,15 +203,19 @@ ClaimRounds(sy: &System, tag: str, take: bool, rounds: int): int {
                     }
                     off += n
                 }
+                Assert(off == 33)
             }
-            cli.Close()
         }
         for h in got.Items() {
             sys.WinCloseHandle(h)
         }
         got.Clear()
+        // A same-process claim can reuse a staged handle number for the
+        // receiver's copy. Check only after closing that copy as well.
+        for h in handles {
+            Assert(h != 0 && !ClaimHandleOpen(h))
+        }
     }
-    Assert(e == 0)
     Assert(HandleLive(shm.handle))
     return ClaimCountLive() - before
 }
