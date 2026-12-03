@@ -1279,9 +1279,9 @@ export TempDir(a: &Arena, io: Io): Error|OutOfMemory!str from a
 
 The directory for temporary files, in a. On Linux it is TMPDIR, else
 /tmp. On Windows it is the first of TMP, TEMP, USERPROFILE and
-SystemRoot that is set (GetTempPath2W's order), without a trailing
-separator unless that separator follows the drive. The directory is
-not checked to exist.
+SystemRoot that is set (GetTempPath2W's order), with `/` normalized
+to `\` and without a trailing separator unless that separator follows
+the drive. The directory is not checked to exist.
 
 NotFound on Windows when none of the variables is set; OutOfMemory when
 a cannot hold the path. O(environment) for the lookups; allocates the
