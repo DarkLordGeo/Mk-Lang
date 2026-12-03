@@ -525,7 +525,7 @@ func (c *propCase) shrinks() []*propCase {
 // evaluation of every const (at most three tries).
 func (s *Session) propRound(cases []*propCase) error {
 	todo := cases
-	for try := 0; try < 3 && len(todo) > 0; try++ {
+	for try := 0; try < 3 && len(todo) > 0; {
 		ds, paths, err := s.propCheck(todo)
 		if err != nil {
 			return err
@@ -538,6 +538,7 @@ func (s *Session) propRound(cases []*propCase) error {
 		for _, c := range todo {
 			c.out, c.kind, c.at, c.detail = "", "", "", ""
 		}
+		reported := map[*modNode]bool{}
 		for _, d := range ds {
 			c := propCaseAt(todo, paths, d)
 			if c == nil {
@@ -550,6 +551,7 @@ func (s *Session) propRound(cases []*propCase) error {
 				}
 				return fmt.Errorf("--prop: the scratch check reported %s at %s:%d %s: %s", d.Code, d.At.File, d.At.Line, where, d.Message)
 			}
+			reported[c.t.mod] = true
 			if c.out != "" {
 				continue // the first diagnostic of a case decides it
 			}
@@ -558,25 +560,63 @@ func (s *Session) propRound(cases []*propCase) error {
 				bad = true
 			}
 		}
-		if !bad {
-			return nil
+		if bad {
+			try++
+			var next []*propCase
+			for _, c := range todo {
+				if c.out != "gen" {
+					next = append(next, c)
+				}
+			}
+			todo = next
+			continue
 		}
-		var next []*propCase
+		// A module that imports, directly or not, a module whose scratch
+		// file reported is not lowered (lowerable), so none of its cases
+		// was evaluated and their silence is no pass: check them again
+		// without the modules that reported. A reporting module was
+		// lowered, so it is never among them, and each check holds fewer
+		// modules than the one before.
+		var blocked []*propCase
+		memo := map[*modNode]bool{}
 		for _, c := range todo {
-			if c.out != "gen" {
-				next = append(next, c)
+			if c.out == "" && propReadsReported(c.t.mod, reported, memo) {
+				blocked = append(blocked, c)
 			}
 		}
-		todo = next
+		if len(blocked) == 0 {
+			return nil
+		}
+		if len(blocked) == len(todo) {
+			break // no progress: the cases are not judged
+		}
+		todo = blocked
 	}
-	// Three tries and still a case that does not check: the rest ran in a
-	// check that may have stopped before the evaluation, so none is judged.
+	// Three tries and still a case that does not check, or cases that no
+	// check reached: the rest ran in a check that may have stopped before
+	// the evaluation, so none is judged.
 	for _, c := range todo {
 		if c.out != "gen" {
 			c.out, c.detail = "fuel", "not evaluated"
 		}
 	}
 	return nil
+}
+
+// propReadsReported reports whether m imports, directly or not, a module
+// in reported; memo holds the answer for each module already walked.
+func propReadsReported(m *modNode, reported, memo map[*modNode]bool) bool {
+	if v, ok := memo[m]; ok {
+		return v
+	}
+	memo[m] = false // a cycle adds nothing
+	for _, d := range m.deps {
+		if reported[d] || propReadsReported(d, reported, memo) {
+			memo[m] = true
+			return true
+		}
+	}
+	return false
 }
 
 // propCaseAt is the case whose lines hold d, in the scratch file of its

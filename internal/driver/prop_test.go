@@ -746,3 +746,43 @@ TwoInts(x: i32, y: i32): bool
 		t.Fatalf("want OnlyEdges to fail via random draw within --prop-cases 8:\n%s", textFail)
 	}
 }
+
+// TestPropImporterOfReportingModule: a module whose dependency's scratch
+// file reports (here, discards by requires) is not lowered in that check,
+// so none of its cases is evaluated; the tester checks them again without
+// the reporting module instead of counting them as passes. app.Nonzero
+// fails on every input but 0, lib.Even discards every odd input, and app
+// imports lib.
+func TestPropImporterOfReportingModule(t *testing.T) {
+	dir := testPkg(t, map[string]string{
+		"pkg.mk": manifest(nil),
+		"lib/lib.mk": `export Even(x: i32): i32
+    requires x % 2 == 0
+    ensures result == x / 2 * 2
+{
+    return x
+}
+`,
+		"app/app.mk": `import lib
+
+Nonzero(x: u64): bool
+    ensures result
+{
+    _ = lib.Even(0)
+    return x == 0
+}
+`,
+	})
+	rep, text := propTest(t, nil, Config{Root: dir}, TestOptions{})
+	if tc := propCaseOf(t, rep, "Even"); tc.Result != "pass" {
+		t.Errorf("Even: want a pass with discards:\n%s", text)
+	}
+	if tc := propCaseOf(t, rep, "Nonzero"); tc.Result != "fail" {
+		t.Errorf("Nonzero: want a failure, its dependency's discards hid every case:\n%s", text)
+	}
+	// Alone, app's cases are evaluated either way.
+	rep, text = propTest(t, nil, Config{Root: dir, CacheDir: t.TempDir()}, TestOptions{Run: "Nonzero"})
+	if tc := propCaseOf(t, rep, "Nonzero"); tc.Result != "fail" {
+		t.Errorf("Nonzero alone: want a failure:\n%s", text)
+	}
+}
