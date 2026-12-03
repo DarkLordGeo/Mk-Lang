@@ -1,9 +1,8 @@
 // Why: ordinary visibility checks must share the access rules, while
 // public API and cross-module projections sometimes need the export bit itself.
 // What: TestVisibility_ExportedSelectors classifies direct Exported selectors.
-// How: parse check and resolve, and match selectors by file, function and
-// expression and use, counting repeated occurrences without depending on line
-// numbers.
+// How: parse check and resolve, and match selectors by file, function,
+// position-free expression and use, counting repeated occurrences.
 
 package check
 
@@ -11,6 +10,7 @@ import (
 	"fmt"
 	"go/ast"
 	"go/parser"
+	"go/printer"
 	"go/token"
 	"io/fs"
 	"os"
@@ -92,6 +92,16 @@ func TestVisibility_ExportedSelectors(t *testing.T) {
 
 func exportSelectorProblems(t *testing.T, root fs.FS, inventory []exportClassification) []string {
 	t.Helper()
+	// A file set with no source files lets the printer use the AST's
+	// structure without preserving the selector's original line breaks.
+	noPositions := token.NewFileSet()
+	spelling := func(n ast.Expr) string {
+		var out strings.Builder
+		if err := printer.Fprint(&out, noPositions, n); err != nil {
+			t.Fatal(err)
+		}
+		return out.String()
+	}
 	remaining := make(map[exportSelector]int, len(inventory))
 	for _, entry := range inventory {
 		switch entry.category {
@@ -127,9 +137,6 @@ func exportSelectorProblems(t *testing.T, root fs.FS, inventory []exportClassifi
 				t.Fatal(err)
 			}
 			f := set.File(tree.Pos())
-			spelling := func(n ast.Node) string {
-				return string(src[f.Offset(n.Pos()):f.Offset(n.End())])
-			}
 			for _, decl := range tree.Decls {
 				function := "<package scope>"
 				if fn, ok := decl.(*ast.FuncDecl); ok {
