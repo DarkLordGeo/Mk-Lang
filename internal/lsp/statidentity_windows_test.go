@@ -6,9 +6,9 @@
 package lsp
 
 import (
-	"encoding/json"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -183,11 +183,13 @@ func TestLSPStatIdentity_StdRootManifest(t *testing.T) {
 			if cold.std != tc.wantStd || (len(coldDiags) == 0) != (tc.wantStd == 1) {
 				t.Fatalf("want fresh root std=%d, got std=%d with %d diagnostic files", tc.wantStd, cold.std, len(coldDiags))
 			}
-			warmJSON, err := json.Marshal(warmDiags)
-			must(t, err)
-			coldJSON, err := json.Marshal(coldDiags)
-			must(t, err)
-			if warm.key != cold.key || string(warmJSON) != string(coldJSON) {
+			// Compare the diagnostics themselves, not links into each server's cache.
+			sameDiags := maps.EqualFunc(warmDiags, coldDiags, func(a, b []lspDiagnostic) bool {
+				return slices.EqualFunc(a, b, func(a, b lspDiagnostic) bool {
+					return a.Code == b.Code && a.Message == b.Message && a.Range == b.Range
+				})
+			})
+			if warm.key != cold.key || !sameDiags {
 				t.Fatalf("warm root std=%d with %d diagnostic files, fresh root std=%d with %d diagnostic files",
 					warm.std, len(warmDiags), cold.std, len(coldDiags))
 			}

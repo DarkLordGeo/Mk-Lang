@@ -18,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -30,7 +31,8 @@ var pkgName = regexp.MustCompile(`name:\s*"([^"]*)"`)
 var stdCopyDir = regexp.MustCompile(`^std-[0-9a-f]{16}$`)
 
 // stdDirs are the --std directories of the servers of this process, by
-// path key; stdManifests memoizes whether a directory's pkg.mk names std.
+// path key; stdManifests memoizes whether a directory's pkg.mk names std
+// on non-Windows hosts.
 var stdDirs, stdManifests sync.Map
 
 // registerStdDir marks a --std directory as a std tree.
@@ -55,21 +57,31 @@ func stdTreeLevel(dir string) (std, manifest bool) {
 	if stdCopyDir.MatchString(filepath.Base(dir)) && filepath.Base(filepath.Dir(dir)) == "lsp" {
 		return true, true
 	}
-	fi, err := os.Stat(filepath.Join(dir, "pkg.mk"))
+	path := filepath.Join(dir, "pkg.mk")
+	fi, err := os.Stat(path)
 	if err != nil || fi.IsDir() {
 		return false, false
+	}
+	if runtime.GOOS == "windows" {
+		// A rewrite or replacement can leave the manifest's timestamps unchanged.
+		return manifestNamesStd(path), true
 	}
 	k := pathKey(dir) + "\x00" + fi.ModTime().String()
 	if v, ok := stdManifests.Load(k); ok {
 		return v.(bool), true
 	}
-	isStd := false
-	if raw, err := os.ReadFile(filepath.Join(dir, "pkg.mk")); err == nil {
-		m := pkgName.FindSubmatch(raw)
-		isStd = m != nil && string(m[1]) == "std"
-	}
+	isStd := manifestNamesStd(path)
 	stdManifests.Store(k, isStd)
 	return isStd, true
+}
+
+func manifestNamesStd(path string) bool {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	m := pkgName.FindSubmatch(raw)
+	return m != nil && string(m[1]) == "std"
 }
 
 // isStdRoot reports whether a root is a std tree's.
