@@ -7,6 +7,7 @@ package driver
 import (
 	"slices"
 
+	pkgmanifest "mk/internal/manifest"
 	"mk/internal/types"
 )
 
@@ -14,7 +15,7 @@ import (
 func PreludeNames() []string { return slices.Clone(preludeNames) }
 
 // ManifestFields returns the base pkg.Package fields in reference order.
-func ManifestFields() []string { return slices.Clone(manifestFields) }
+func ManifestFields() []string { return pkgmanifest.PackageFields() }
 
 // ExeSuffix returns ".exe" for a Windows target and "" otherwise.
 func ExeSuffix(target types.Target) string { return exeSuffix(target) }

@@ -7,9 +7,9 @@
 //
 // What: dirLoc, dirRoot, canonDir, relCanon, joinPath, and the depWalk
 // methods that locate a Dep: locate, keyOfDir, dirOfKey, dirRootList,
-// collectionRootDir, buildCollections and replacedKit, with joinKey,
-// keyPrefixOf and collectionSubpath; and the language server's two views
-// of a check, Session.DepDirs and Session.SourceDirs.
+// collectionRootDir, buildCollections and replacedKit, with joinKey and
+// keyPrefixOf), and the language server's two views of a check,
+// Session.DepDirs and Session.SourceDirs.
 //
 // How: the kits directory and every named collection (pkg.mk's
 // `collections`, MK_COLLECTIONS, --collection) are roots, and a directory
@@ -34,6 +34,8 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+
+	pkgmanifest "mk/internal/manifest"
 )
 
 // canonDir returns dir cleaned, with symlinks and Windows component casing
@@ -136,15 +138,6 @@ func keyPrefixOf(col string) string {
 		return "kit:"
 	}
 	return col + ":"
-}
-
-// collectionSubpath is the package directory a collection Dep names inside
-// its collection: its path, else its name.
-func collectionSubpath(d Dep) string {
-	if d.Path != "" {
-		return path.Clean(d.Path)
-	}
-	return d.Name
 }
 
 // buildCollections is the name-to-directory map of the build: the grant
@@ -256,7 +249,7 @@ func joinKey(key, rel string) (string, bool) {
 func (dw *depWalk) locate(d Dep, origDir, origKey string) (dirLoc, string) {
 	switch {
 	case d.Collection != "":
-		key := keyPrefixOf(d.Collection) + collectionSubpath(d)
+		key := keyPrefixOf(d.Collection) + pkgmanifest.CollectionSubpath(d)
 		return dirLoc{key, dw.dirOfKey(key)}, ""
 	case d.Kit != "":
 		key := "kit:" + d.Kit

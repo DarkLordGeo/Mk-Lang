@@ -67,7 +67,7 @@ var linkTargets = []string{types.X86_64Windows.Name, types.X86_64Linux.Name, typ
 func validateLinks(m *Manifest, t *srcTree) []*diag.Diagnostic {
 	var out []*diag.Diagnostic
 	fail := func(field, format string, args ...any) {
-		out = append(out, diag.New(diag.E0202, m.spanOf(field), fmt.Sprintf(format, args...)).
+		out = append(out, diag.New(diag.E0202, m.SpanOf(field), fmt.Sprintf(format, args...)).
 			Text("manifest", field).Text("reason", "link"))
 	}
 	for _, l := range m.Links {
@@ -322,7 +322,7 @@ func (s *Session) hasStaticLink() bool {
 
 // linkFail is E0202 at a link of the graph, reason link.
 func linkFail(l pkgLink, field, format string, args ...any) *diag.Diagnostic {
-	return diag.New(diag.E0202, l.man.spanOf(l.Field+field), fmt.Sprintf(format, args...)).
+	return diag.New(diag.E0202, l.man.SpanOf(l.Field+field), fmt.Sprintf(format, args...)).
 		Text("manifest", l.Field+field).Text("reason", "link")
 }
 

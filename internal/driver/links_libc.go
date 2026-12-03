@@ -481,7 +481,7 @@ func (p *linkPlan) soDefFaults(w *world, insts *mono.Instances, cobjs []string) 
 			}
 			span, list := source.Span{}, "std's "+libcSoname+" list"
 			if l := so.from[bare]; l != nil {
-				span, list = l.man.spanOf(l.Field+".path"), "the list of "+l.label()
+				span, list = l.man.SpanOf(l.Field+".path"), "the list of "+l.label()
 			}
 			ds = append(ds, diag.New(diag.E0001, span, fmt.Sprintf("%s names %s, which this executable defines (%s); in system-libc mode the executable exports nothing, so the program would call its own %s and every library the system's: drop %s from the list, or rename the definition", list, bare, what, bare, bare)).
 				Text("tool", "mk").Text("symbol", bare).Text("library", so.name))

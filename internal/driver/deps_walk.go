@@ -264,7 +264,7 @@ func (s *Session) resolveDeps(ms *manifestStep, pkgT *srcTree, root *Manifest, v
 
 // skipInTree makes every resolved package of the build that lies inside the
 // package being built a directory the module walk skips, as for a path
-// dependency in the tree (Manifest.inTreeDeps): a collection or kits
+// dependency in the tree (Manifest.WalkSkipped): a collection or kits
 // directory may sit inside the package, and its files are the dependency's.
 func (dw *depWalk) skipInTree(root *Manifest) {
 	for _, p := range dw.order {
@@ -275,7 +275,7 @@ func (dw *depWalk) skipInTree(root *Manifest) {
 		if !ok || rel == "." || rel == ".." || strings.HasPrefix(rel, "../") {
 			continue
 		}
-		root.extraSkip = append(root.extraSkip, rel)
+		root.ExtraSkip = append(root.ExtraSkip, rel)
 	}
 }
 

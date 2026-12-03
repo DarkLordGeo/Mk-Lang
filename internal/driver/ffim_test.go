@@ -76,7 +76,7 @@ func TestFFIM_DecodeLinks(t *testing.T) {
 	if empty.Fields["links"] == m.Fields["links"] {
 		t.Error("two links values have one field hash")
 	}
-	if want := len(manifestFields) + len(manifestFieldsExt); len(empty.Fields) != want {
+	if want := len(ManifestFields()) + len(manifestFieldsExt); len(empty.Fields) != want {
 		t.Errorf("field hashes %d, want %d", len(empty.Fields), want)
 	}
 	// A std tree from before links existed: std.pkg without Link and the field,

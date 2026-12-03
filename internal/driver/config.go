@@ -379,7 +379,7 @@ func stdTargetMissing(t types.Target, man *Manifest) *diag.Diagnostic {
 		return nil
 	}
 	selected := func(x types.Target) bool {
-		return slices.ContainsFunc(man.Targets, func(sel TargetSel) bool { return sel.matches(x) })
+		return slices.ContainsFunc(man.Targets, func(sel TargetSel) bool { return sel.Matches(x) })
 	}
 	if selected(t) {
 		return nil

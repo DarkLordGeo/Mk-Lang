@@ -2,8 +2,7 @@
 // validated against the tree before any other file is listed.
 //
 // What: validateManifest and validateTargets, with the walk helpers they
-// use (inNestedPackage, walkedModules, walkSkipped, selectedDirs,
-// cleanDirs, relDir).
+// use (inNestedPackage and walkedModules).
 //
 // How: a decoded manifest (manifest.go) is checked against the source
 // tree: bin roots are module directories, unsafe module directories exist,
@@ -16,7 +15,6 @@ package driver
 import (
 	"cmp"
 	"fmt"
-	"path"
 	"slices"
 	"strconv"
 	"strings"
@@ -33,13 +31,13 @@ import (
 func validateManifest(m *Manifest, t *srcTree, rootName string) []*diag.Diagnostic {
 	var out []*diag.Diagnostic
 	fail := func(field, format string, args ...any) {
-		out = append(out, diag.New(diag.E0202, m.spanOf(field), fmt.Sprintf(format, args...)).
+		out = append(out, diag.New(diag.E0202, m.SpanOf(field), fmt.Sprintf(format, args...)).
 			Text("manifest", field).Text("reason", "invalid"))
 	}
 	pkg := rootName != ""
-	selected := m.walkSkipped()
+	selected := m.WalkSkipped()
 	for k, b := range m.Bins {
-		f := m.binField(k) + ".root"
+		f := m.BinField(k) + ".root"
 		// isDir first: the directory must be in the listing as spelled, so
 		// mkFiles never walks a path that only a case-folding file system
 		// resolves.
@@ -105,7 +103,7 @@ func inNestedPackage(t *srcTree, dir string) bool {
 func validateTargets(m *Manifest, t *srcTree, rootName string) []*diag.Diagnostic {
 	var out []*diag.Diagnostic
 	fail := func(field, format string, args ...any) {
-		out = append(out, diag.New(diag.E0202, m.spanOf(field), fmt.Sprintf(format, args...)).
+		out = append(out, diag.New(diag.E0202, m.SpanOf(field), fmt.Sprintf(format, args...)).
 			Text("manifest", field).Text("reason", "invalid"))
 	}
 	if len(m.Targets) == 0 {
@@ -125,7 +123,7 @@ func validateTargets(m *Manifest, t *srcTree, rootName string) []*diag.Diagnosti
 			f := sel(i) + ".modules[" + strconv.Itoa(j) + "]"
 			switch {
 			case slices.Contains(names[i], ms.Name):
-				fail(f+".name", "module name %s is selected twice for %s", ms.Name, ts.label())
+				fail(f+".name", "module name %s is selected twice for %s", ms.Name, ts.Label())
 			case slices.Contains(collided, ms.Name):
 				// A bad name is reported once, at its first selection:
 				// every OS maps it.
@@ -136,14 +134,14 @@ func validateTargets(m *Manifest, t *srcTree, rootName string) []*diag.Diagnosti
 			case walked[ms.Name] != "":
 				collided = append(collided, ms.Name)
 				fail(f+".name", "module name %s is selected for %s, but directory %s already forms module %s",
-					ms.Name, ts.label(), walked[ms.Name], ms.Name)
+					ms.Name, ts.Label(), walked[ms.Name], ms.Name)
 			}
 			names[i] = append(names[i], ms.Name)
 			switch {
 			case ms.Dir == "":
 				fail(f+".dir", "the package root cannot be a selected directory")
 			case slices.Contains(dirs, ms.Dir):
-				fail(f+".dir", "directory %s is selected twice for %s", ms.Dir, ts.label())
+				fail(f+".dir", "directory %s is selected twice for %s", ms.Dir, ts.Label())
 			case !t.isDir(ms.Dir):
 				fail(f+".dir", "selected directory %s does not exist (as spelled)", ms.Dir)
 			case pkg && reservedDir(ms.Dir):
@@ -162,14 +160,14 @@ func validateTargets(m *Manifest, t *srcTree, rootName string) []*diag.Diagnosti
 			}
 			var lacking []string
 			for k, other := range m.Targets {
-				if k != i && !slices.Contains(names[k], ms.Name) && !slices.Contains(lacking, other.label()) {
-					lacking = append(lacking, other.label())
+				if k != i && !slices.Contains(names[k], ms.Name) && !slices.Contains(lacking, other.Label()) {
+					lacking = append(lacking, other.Label())
 				}
 			}
 			if len(lacking) > 0 {
 				reported = append(reported, ms.Name)
 				fail(sel(i)+".modules["+strconv.Itoa(j)+"]", "module name %s is selected for %s but not for %s; "+
-					"every target must map the same names", ms.Name, ts.label(), strings.Join(lacking, ", "))
+					"every target must map the same names", ms.Name, ts.Label(), strings.Join(lacking, ", "))
 			}
 		}
 	}
@@ -196,56 +194,4 @@ func walkedModules(t *srcTree, m *Manifest, rootName string) map[string]string {
 		}
 	}
 	return out
-}
-
-// walkSkipped is every package directory the walk forms no module in, with
-// everything under it: the target-selected directories, vendor and
-// the in-tree path dependencies.
-func (m *Manifest) walkSkipped() []string {
-	if m == nil {
-		return nil
-	}
-	out := append(m.selectedDirs(), "vendor")
-	return append(append(out, m.inTreeDeps()...), m.extraSkip...)
-}
-
-// selectedDirs is every directory any target selection names.
-func (m *Manifest) selectedDirs() []string {
-	if m == nil {
-		return nil
-	}
-	var out []string
-	for _, sel := range m.Targets {
-		for _, ms := range sel.Modules {
-			out = append(out, ms.Dir)
-		}
-	}
-	return out
-}
-
-// cleanDirs puts every directory of the manifest into the tree's rel form
-// before validation: "/" separators, no "." or empty element, and the
-// package root itself as "". So `root: "."` names the package root's module
-// (tests/bench writes it so) and `"src/"` is "src".
-func (m *Manifest) cleanDirs() {
-	for i := range m.Bins {
-		m.Bins[i].Root = relDir(m.Bins[i].Root)
-	}
-	for i := range m.UnsafeModules {
-		m.UnsafeModules[i] = relDir(m.UnsafeModules[i])
-	}
-	for i := range m.Targets {
-		for j := range m.Targets[i].Modules {
-			m.Targets[i].Modules[j].Dir = relDir(m.Targets[i].Modules[j].Dir)
-		}
-	}
-}
-
-// relDir is one manifest directory in rel form. A path that leaves the tree
-// ("../x", "/x") stays as written, and validation refuses it.
-func relDir(s string) string {
-	if c := path.Clean(s); c != "." {
-		return c
-	}
-	return ""
 }

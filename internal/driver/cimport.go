@@ -59,7 +59,7 @@ import (
 func validateC(m *Manifest, t *srcTree) []*diag.Diagnostic {
 	var out []*diag.Diagnostic
 	fail := func(field, format string, args ...any) {
-		out = append(out, diag.New(diag.E0202, m.spanOf(field), fmt.Sprintf(format, args...)).
+		out = append(out, diag.New(diag.E0202, m.SpanOf(field), fmt.Sprintf(format, args...)).
 			Text("manifest", field).Text("reason", "invalid"))
 	}
 	seen := map[string]bool{}
@@ -262,7 +262,7 @@ func (s *Session) cImportsOf(stdB *build, man *Manifest, osRoot, dep, treePrefix
 	for _, c := range man.CImports {
 		imports = append(imports, cimport.Import{Name: c.Name, Headers: c.Headers, Defines: c.Defines, Macros: c.Macros})
 	}
-	at := man.spanOf(man.CImports[0].Field)
+	at := man.SpanOf(man.CImports[0].Field)
 	modules, shim, ds := s.translateC(imports, man, osRoot, target, at, ci)
 	if len(ds) > 0 {
 		return nil, ds
