@@ -328,12 +328,24 @@ func (s *Server) checkRoot(r *root) checked {
 		for _, st := range o.served {
 			s.docs.setGood(st.path, st.raw)
 		}
-		s.keepExact(r, sess, res.Sources, keep)
+		full := keep || s.isStdRoot(r) || !hasPkgCacheHit(res.Trace.ModulesFromCache)
+		s.keepExact(r, sess, res.Sources, full)
 	} else if keep {
 		r.fullFailed = s.rootTexts(r) // fullExact does not repeat it
 	}
 	out.served = o.served
 	return out
+}
+
+// hasPkgCacheHit reports whether any package module (outside std and C
+// imports) was loaded whole from the module cache without syntax.
+func hasPkgCacheHit(mods []string) bool {
+	for _, m := range mods {
+		if !strings.HasPrefix(m, "std.") && !strings.HasPrefix(m, "c.") {
+			return true
+		}
+	}
+	return false
 }
 
 // runCheck checks a root and publishes its diagnostics: every file with
@@ -344,12 +356,16 @@ func (s *Server) runCheck(key string) {
 	r := s.rootFor(key)
 	if !s.hasOpenDoc(key) {
 		// Nothing of the root is shown any more (its last buffer closed):
-		// clear what it published instead of checking it.
+		// clear what it published and drop kept driver sessions instead of
+		// checking it.
 		for _, k := range sortedKeys(r.published) {
 			s.publish(r.published[k], k, []lspDiagnostic{}, nil)
 		}
 		r.published, r.fixes, r.diags = map[string]string{}, nil, nil
 		r.checked, r.served = false, nil
+		r.exact, r.full = nil, nil
+		r.qExact, r.qFailed, r.qGood = nil, false, nil
+		r.fullFailed, r.triedFull, r.navSince = nil, false, false
 		return
 	}
 	done := s.progress(r)
@@ -618,6 +634,7 @@ type scanned struct {
 	raw   []byte
 	text  lines
 	toks  []token
+	ct    []token
 	decls []decl
 }
 
@@ -629,7 +646,16 @@ type srcFile struct {
 	key   string
 	text  lines
 	toks  []token
+	ct    []token
 	decls []decl
+}
+
+// code returns the file's non-comment tokens, reusing the cached slice when available.
+func (f srcFile) code() []token {
+	if f.ct != nil {
+		return f.ct
+	}
+	return code(f.toks)
 }
 
 // globalStdFiles shares scans of std files across Server instances in the
@@ -640,7 +666,7 @@ var globalStdFiles sync.Map
 func (s *Server) fileOf(path string) (srcFile, bool) {
 	if d := s.docs.get(path); d != nil {
 		t, ds := d.scan()
-		return srcFile{path: d.path, key: pathKey(d.path), text: d.text, toks: t, decls: ds}, true
+		return srcFile{path: d.path, key: pathKey(d.path), text: d.text, toks: t, ct: d.ct, decls: ds}, true
 	}
 	k := pathKey(path)
 	if s.jobFiles != nil {
@@ -656,7 +682,7 @@ func (s *Server) fileOf(path string) (srcFile, bool) {
 	}
 	if s.stdCopy != "" && within(path, s.stdCopy) {
 		if c := s.files.m[k]; c != nil {
-			return keepJob(srcFile{path: path, key: k, text: c.text, toks: c.toks, decls: c.decls})
+			return keepJob(srcFile{path: path, key: k, text: c.text, toks: c.toks, ct: c.ct, decls: c.decls})
 		}
 	}
 	if runtime.GOOS == "windows" {
@@ -680,7 +706,7 @@ func (s *Server) fileOf(path string) (srcFile, bool) {
 			return c.text.s == text
 		}
 		if c := s.files.m[k]; matches(c) {
-			return keepJob(srcFile{path: path, key: k, text: c.text, toks: c.toks, decls: c.decls})
+			return keepJob(srcFile{path: path, key: k, text: c.text, toks: c.toks, ct: c.ct, decls: c.decls})
 		}
 		inStd := s.stdDisk() != "" && within(path, s.stdDisk())
 		if inStd {
@@ -688,7 +714,7 @@ func (s *Server) fileOf(path string) (srcFile, bool) {
 				c := v.(*scanned)
 				if matches(c) {
 					s.files.m[k] = c
-					return keepJob(srcFile{path: path, key: k, text: c.text, toks: c.toks, decls: c.decls})
+					return keepJob(srcFile{path: path, key: k, text: c.text, toks: c.toks, ct: c.ct, decls: c.decls})
 				}
 			}
 		}
@@ -697,12 +723,12 @@ func (s *Server) fileOf(path string) (srcFile, bool) {
 		}
 		l := newLines(text)
 		toks := scan(l.s)
-		c := &scanned{raw: raw, text: l, toks: toks, decls: decls(l.s, toks)}
+		c := &scanned{raw: raw, text: l, toks: toks, ct: code(toks), decls: decls(l.s, toks)}
 		s.files.m[k] = c
 		if inStd {
 			globalStdFiles.Store(k, c)
 		}
-		return keepJob(srcFile{path: path, key: k, text: l, toks: c.toks, decls: c.decls})
+		return keepJob(srcFile{path: path, key: k, text: l, toks: c.toks, ct: c.ct, decls: c.decls})
 	}
 	fi, err := os.Stat(path)
 	if err != nil || fi.IsDir() {
@@ -712,7 +738,7 @@ func (s *Server) fileOf(path string) (srcFile, bool) {
 		return c != nil && c.size == fi.Size() && c.mod.Equal(fi.ModTime())
 	}
 	if c := s.files.m[k]; matches(c) {
-		return keepJob(srcFile{path: path, key: k, text: c.text, toks: c.toks, decls: c.decls})
+		return keepJob(srcFile{path: path, key: k, text: c.text, toks: c.toks, ct: c.ct, decls: c.decls})
 	}
 	inStd := s.stdDisk() != "" && within(path, s.stdDisk())
 	if inStd {
@@ -720,7 +746,7 @@ func (s *Server) fileOf(path string) (srcFile, bool) {
 			c := v.(*scanned)
 			if matches(c) {
 				s.files.m[k] = c
-				return keepJob(srcFile{path: path, key: k, text: c.text, toks: c.toks, decls: c.decls})
+				return keepJob(srcFile{path: path, key: k, text: c.text, toks: c.toks, ct: c.ct, decls: c.decls})
 			}
 		}
 	}
@@ -730,12 +756,12 @@ func (s *Server) fileOf(path string) (srcFile, bool) {
 	}
 	l := newLines(source.Normalize(raw))
 	toks := scan(l.s)
-	c := &scanned{size: fi.Size(), mod: fi.ModTime(), text: l, toks: toks, decls: decls(l.s, toks)}
+	c := &scanned{size: fi.Size(), mod: fi.ModTime(), text: l, toks: toks, ct: code(toks), decls: decls(l.s, toks)}
 	s.files.m[k] = c
 	if inStd {
 		globalStdFiles.Store(k, c)
 	}
-	return keepJob(srcFile{path: path, key: k, text: l, toks: c.toks, decls: c.decls})
+	return keepJob(srcFile{path: path, key: k, text: l, toks: c.toks, ct: c.ct, decls: c.decls})
 }
 
 // rootFiles lists a root's .mk files, sorted: the file alone in single-file

@@ -100,11 +100,11 @@ func TestLSPHoverMatchesQuerySig(t *testing.T) {
 	c.init(true)
 	c.open(mainURI, fixtureMain)
 	c.diagnostics(mainURI)
+	s, err := driver.NewSession(driver.Config{Root: dir, CacheDir: testCache, LazyStd: true})
+	if err != nil {
+		t.Fatal(err)
+	}
 	query := func(q, subject string) []string {
-		s, err := driver.NewSession(driver.Config{Root: dir, CacheDir: testCache})
-		if err != nil {
-			t.Fatal(err)
-		}
 		a, _, err := s.Query(q, []string{subject})
 		if err != nil || a == nil || !a.Found {
 			t.Fatalf("mk query %s %s: %v %+v", q, subject, err, a)

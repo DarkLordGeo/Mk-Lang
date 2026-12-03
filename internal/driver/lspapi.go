@@ -722,11 +722,27 @@ func (s *Session) moduleOfFile(id source.FileID) (*modNode, int) {
 	return nil, 0
 }
 
+// QueryCheckedOpts configures QueryCheckedWith.
+type QueryCheckedOpts struct {
+	// SkipSuggestions omits the Levenshtein nearest-name scan when the
+	// subject is not found.
+	SkipSuggestions bool
+	// NoEscalate answers from the already-loaded modules of the last Check
+	// instead of re-checking with fullStd on a miss.
+	NoEscalate bool
+}
+
 // QueryChecked is Query over the last Check, without checking again: the
 // same answers, Partial by the same rule. A usage error for an unknown
 // query, a wrong argument count, or no Check yet; nil when that check did
 // not reach the semantics.
 func (s *Session) QueryChecked(q string, args []string) (*QueryAnswer, error) {
+	return s.QueryCheckedWith(q, args, QueryCheckedOpts{})
+}
+
+// QueryCheckedWith is QueryChecked with options for callers (such as mk lsp)
+// that discard miss suggestions or stay on a lazy-std check.
+func (s *Session) QueryCheckedWith(q string, args []string, opts QueryCheckedOpts) (*QueryAnswer, error) {
 	n := -1
 	for _, d := range QueryNames {
 		if d.Name == q {
@@ -742,10 +758,10 @@ func (s *Session) QueryChecked(q string, args []string) (*QueryAnswer, error) {
 	if s.memo() == nil {
 		return nil, usagef("query %s: the session has not checked", q)
 	}
-	if !s.lastFullStd {
-		if q != "modules" && q != "find" && q != "import" {
+	if !s.lastFullStd && !opts.NoEscalate {
+		if q != "find" && q != "import" {
 			if qx := s.index(); qx != nil {
-				a := answerQuery(qx, q, args, !reachedTypes(s.p.diags))
+				a := answerQueryWith(qx, q, args, !reachedTypes(s.p.diags), false)
 				if a != nil && (a.Found || q == "perimeter") {
 					return a, nil
 				}
@@ -758,7 +774,7 @@ func (s *Session) QueryChecked(q string, args []string) (*QueryAnswer, error) {
 	if qx == nil {
 		return nil, nil
 	}
-	return answerQuery(qx, q, args, !reachedTypes(s.p.diags)), nil
+	return answerQueryWith(qx, q, args, !reachedTypes(s.p.diags), !opts.SkipSuggestions), nil
 }
 
 // reachedTypes is checkedToTypes over a pipeline's diagnostics.
@@ -774,6 +790,10 @@ func reachedTypes(ds []*diag.Diagnostic) bool {
 // answerQuery is Query's answer over a query index: Query's dispatch and
 // QueryChecked's, one switch.
 func answerQuery(qx *queryIndex, q string, args []string, partial bool) *QueryAnswer {
+	return answerQueryWith(qx, q, args, partial, true)
+}
+
+func answerQueryWith(qx *queryIndex, q string, args []string, partial, suggestions bool) *QueryAnswer {
 	subject := strings.Join(args, " ")
 	a := &QueryAnswer{Query: q, Subject: subject, Found: true, Partial: partial}
 	var lines []string
@@ -816,7 +836,9 @@ func answerQuery(qx *queryIndex, q string, args []string, partial bool) *QueryAn
 				}
 			}
 			a.Found = false
-			lines = qx.notFound(args[0])
+			if suggestions {
+				lines = qx.notFound(args[0])
+			}
 			break
 		}
 		switch q {

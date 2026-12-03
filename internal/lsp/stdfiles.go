@@ -21,6 +21,7 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+	"sync"
 
 	"mk/internal/driver"
 	"mk/internal/source"
@@ -262,4 +263,298 @@ func (s *Server) explainURI(r *root, code string) string {
 	u := pathURI(p)
 	s.explained[code] = u
 	return u
+}
+
+// stdDeclIndex caches the scanned declarations of a std directory on disk so
+// repeated lexical lookups avoid re-statting and linearly scanning every file.
+type stdDeclIndex struct {
+	all         []hit
+	byDir       map[string][]hit
+	byName      map[string][]hit
+	implByPart  map[string][]hit
+	types       []hit
+	typeAliases []hit
+	fileText    map[string]string
+	typeInfo    map[string]*typeInfo
+}
+
+const maxGlobalStdIdx = 3
+
+type stdIdxEntry struct {
+	done chan struct{}
+	idx  *stdDeclIndex
+	used uint64
+}
+
+var (
+	globalStdIdxMu  sync.Mutex
+	globalStdIdxSeq uint64
+	globalStdIdx    = map[string]*stdIdxEntry{}
+)
+
+func evictStdFiles(dir string) {
+	globalStdFiles.Range(func(k, _ any) bool {
+		if ks, ok := k.(string); ok && within(ks, dir) {
+			globalStdFiles.Delete(k)
+		}
+		return true
+	})
+}
+
+func invalidateStdIndex(path string) {
+	globalStdIdxMu.Lock()
+	for k := range globalStdIdx {
+		if within(path, k) {
+			delete(globalStdIdx, k)
+		}
+	}
+	globalStdIdxMu.Unlock()
+}
+
+func (s *Server) stdIndex() *stdDeclIndex {
+	disk := s.stdDisk()
+	if disk == "" {
+		return nil
+	}
+	key := pathKey(disk)
+	globalStdIdxMu.Lock()
+	globalStdIdxSeq++
+	seq := globalStdIdxSeq
+	e, ok := globalStdIdx[key]
+	if ok {
+		e.used = seq
+	} else {
+		for len(globalStdIdx) >= maxGlobalStdIdx {
+			var evictKey string
+			var oldest uint64
+			for k, ent := range globalStdIdx {
+				select {
+				case <-ent.done:
+					if evictKey == "" || ent.used < oldest {
+						evictKey, oldest = k, ent.used
+					}
+				default:
+				}
+			}
+			if evictKey == "" {
+				break
+			}
+			delete(globalStdIdx, evictKey)
+			evictStdFiles(evictKey)
+		}
+		e = &stdIdxEntry{done: make(chan struct{}), used: seq}
+		globalStdIdx[key] = e
+	}
+	globalStdIdxMu.Unlock()
+	if ok {
+		<-e.done
+		return e.idx
+	}
+	defer close(e.done)
+	idx := &stdDeclIndex{
+		byDir:      map[string][]hit{},
+		byName:     map[string][]hit{},
+		implByPart: map[string][]hit{},
+		fileText:   map[string]string{},
+	}
+	for _, p := range s.stdFiles() {
+		raw, err := os.ReadFile(p)
+		if err != nil {
+			continue
+		}
+		l := newLines(source.Normalize(raw))
+		toks := scan(l.s)
+		ds := decls(l.s, toks)
+		fk := pathKey(p)
+		idx.fileText[fk] = l.s
+		f := srcFile{path: p, key: fk, text: l, toks: toks, decls: ds}
+		dk := pathKey(filepath.Dir(p))
+		var walk func(ds []decl)
+		walk = func(ds []decl) {
+			for _, d := range ds {
+				h := hit{f: f, decl: d}
+				idx.all = append(idx.all, h)
+				idx.byDir[dk] = append(idx.byDir[dk], h)
+				if d.Name != "" {
+					idx.byName[d.Name] = append(idx.byName[d.Name], h)
+				}
+				if d.Detail == "impl" {
+					iface, typ := implParts(d.Name)
+					if iface != "" {
+						idx.implByPart[iface] = append(idx.implByPart[iface], h)
+					}
+					if typ != "" && typ != iface {
+						idx.implByPart[typ] = append(idx.implByPart[typ], h)
+					}
+				}
+				if isTypeDecl(d) {
+					idx.types = append(idx.types, h)
+				}
+				if d.Detail == "type" {
+					idx.typeAliases = append(idx.typeAliases, h)
+				}
+				walk(d.Children)
+			}
+		}
+		walk(ds)
+	}
+	idx.typeInfo = map[string]*typeInfo{}
+	addTypeHits(idx.typeInfo, idx.types)
+	e.idx = idx
+	return idx
+}
+
+func (s *Server) openStdOverlay(idx *stdDeclIndex, dir string) (map[string]bool, []string) {
+	disk := s.stdDisk()
+	if disk == "" {
+		return nil, nil
+	}
+	var openKeys map[string]bool
+	var openPaths []string
+	wantDir := ""
+	if dir != "" {
+		wantDir = pathKey(dir)
+	}
+	for _, d := range s.docs.all() {
+		if !within(d.path, disk) {
+			continue
+		}
+		if wantDir != "" && pathKey(filepath.Dir(d.path)) != wantDir {
+			continue
+		}
+		k := pathKey(d.path)
+		if idx != nil && !d.bom {
+			if t, ok := idx.fileText[k]; ok && t == d.text.s {
+				continue
+			}
+		}
+		if openKeys == nil {
+			openKeys = map[string]bool{}
+		}
+		openKeys[k] = true
+		openPaths = append(openPaths, d.path)
+	}
+	return openKeys, openPaths
+}
+
+// searchStd walks std's files on disk (stdfiles.go), or those of one std
+// module directory when dir is not "".
+func (s *Server) searchStd(dir string, pred func(decl) bool) []hit {
+	idx := s.stdIndex()
+	if idx == nil {
+		return nil
+	}
+	src := idx.all
+	if dir != "" {
+		src = idx.byDir[pathKey(dir)]
+	}
+	openKeys, openPaths := s.openStdOverlay(idx, dir)
+	var out []hit
+	for _, h := range src {
+		if !pred(h.decl) {
+			continue
+		}
+		if openKeys != nil && openKeys[h.f.key] {
+			continue
+		}
+		out = append(out, h)
+	}
+	if len(openPaths) > 0 {
+		out = append(out, s.searchPaths(openPaths, pred)...)
+	}
+	return out
+}
+
+// searchStdNamed returns std declarations named name matching pred in O(1).
+func (s *Server) searchStdNamed(name string, pred func(decl) bool) []hit {
+	idx := s.stdIndex()
+	if idx == nil {
+		return nil
+	}
+	openKeys, openPaths := s.openStdOverlay(idx, "")
+	var out []hit
+	for _, h := range idx.byName[name] {
+		if openKeys != nil && openKeys[h.f.key] {
+			continue
+		}
+		if pred == nil || pred(h.decl) {
+			out = append(out, h)
+		}
+	}
+	if len(openPaths) > 0 {
+		out = append(out, s.searchPaths(openPaths, func(d decl) bool {
+			return d.Name == name && (pred == nil || pred(d))
+		})...)
+	}
+	return out
+}
+
+// searchStdImpls returns std impl declarations whose interface or type is part.
+func (s *Server) searchStdImpls(part string) []hit {
+	idx := s.stdIndex()
+	if idx == nil {
+		return nil
+	}
+	openKeys, openPaths := s.openStdOverlay(idx, "")
+	var out []hit
+	for _, h := range idx.implByPart[part] {
+		if openKeys != nil && openKeys[h.f.key] {
+			continue
+		}
+		out = append(out, h)
+	}
+	if len(openPaths) > 0 {
+		out = append(out, s.searchPaths(openPaths, func(d decl) bool {
+			if d.Detail != "impl" {
+				return false
+			}
+			iface, typ := implParts(d.Name)
+			return iface == part || typ == part
+		})...)
+	}
+	return out
+}
+
+// searchStdTypes returns std's top-level type declarations (scanTypes).
+func (s *Server) searchStdTypes() []hit {
+	idx := s.stdIndex()
+	if idx == nil {
+		return nil
+	}
+	openKeys, openPaths := s.openStdOverlay(idx, "")
+	if openKeys == nil {
+		return idx.types
+	}
+	out := make([]hit, 0, len(idx.types))
+	for _, h := range idx.types {
+		if !openKeys[h.f.key] {
+			out = append(out, h)
+		}
+	}
+	if len(openPaths) > 0 {
+		out = append(out, s.searchPaths(openPaths, isTypeDecl)...)
+	}
+	return out
+}
+
+// searchStdTypeAliases returns std's `type Name = ...` declarations (errorSetsOf).
+func (s *Server) searchStdTypeAliases() []hit {
+	idx := s.stdIndex()
+	if idx == nil {
+		return nil
+	}
+	openKeys, openPaths := s.openStdOverlay(idx, "")
+	if openKeys == nil {
+		return idx.typeAliases
+	}
+	out := make([]hit, 0, len(idx.typeAliases))
+	for _, h := range idx.typeAliases {
+		if !openKeys[h.f.key] {
+			out = append(out, h)
+		}
+	}
+	if len(openPaths) > 0 {
+		out = append(out, s.searchPaths(openPaths, func(d decl) bool { return d.Detail == "type" })...)
+	}
+	return out
 }

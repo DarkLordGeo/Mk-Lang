@@ -132,7 +132,6 @@ func (r *p2Result) miss(what, kind, module, where string) {
 }
 
 func TestLSPStdSweep(t *testing.T) {
-	t.Parallel()
 	repo, err := filepath.Abs(filepath.Join("..", ".."))
 	must(t, err)
 	std := filepath.Join(repo, "std")
@@ -168,12 +167,8 @@ func TestLSPStdSweep(t *testing.T) {
 		mods = append(mods, m)
 	}
 	sort.Strings(mods)
-	// Two workers for full sweeps: four peaked near 15 GB, more than a CI runner has.
-	// The default 14-file sample is small enough to use four workers safely.
-	workers, jobs := 4, 4
-	if os.Getenv("MK_LSP_FULL") != "" {
-		workers, jobs = 2, 2
-	}
+	// Two workers: four peaked near 15 GB, more than a CI runner has.
+	workers, jobs := 2, 2
 	res := &p2Result{kinds: map[string]*p2Tally{}, modules: map[string]*p2Tally{}, fails: map[string][]string{}, allowed: map[string]int{}}
 	fc := &p2FileCache{m: map[string]*p2FileInfo{}}
 	start := time.Now()

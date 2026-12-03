@@ -20,6 +20,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 
 	"mk/internal/diag"
 	"mk/internal/types"
@@ -154,8 +155,12 @@ func (s *Session) Query(q string, args []string) (*QueryAnswer, Result, error) {
 		return nil, res, nil
 	}
 	qx := newQueryIndexOf(s, true)
-	a := answerQuery(qx, q, args, !checkedToTypes(res))
-	if s.cfg.LazyStd && !s.lastFullStd && (a == nil || !a.Found || q == "modules" || q == "find" || q == "import") {
+	willEscalate := s.cfg.LazyStd && !s.lastFullStd
+	var a *QueryAnswer
+	if !willEscalate || (q != "find" && q != "import") {
+		a = answerQueryWith(qx, q, args, !checkedToTypes(res), !willEscalate)
+	}
+	if willEscalate && (a == nil || !a.Found || q == "find" || q == "import") {
 		s.fullStd = true
 		res = s.Check()
 		if s.w == nil || s.w.sem5 == nil || s.stdB == nil {
@@ -193,6 +198,11 @@ type queryIndex struct {
 	// local maps a dependency's canonical id to the root's local name for
 	// it, for modPath; nil without dependency items.
 	local map[string]string
+	// byExact and byFold index entries by exact and ASCII-lowercased
+	// spelling (name, mod.name, lastSeg(mod).name), package before std.
+	byExact     map[string]qEntry
+	byFold      map[string]qEntry
+	hasNonASCII bool
 }
 
 // modPath spells module path p as the root imports it: a dependency's
@@ -415,15 +425,86 @@ func (qx *queryIndex) lookup(subject string) (qEntry, bool) {
 	return qx.match(subject, true)
 }
 
+func isASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 0x80 {
+			return false
+		}
+	}
+	return true
+}
+
+func (qx *queryIndex) ensureExact() {
+	if qx.byExact != nil {
+		return
+	}
+	qx.byExact = make(map[string]qEntry, len(qx.entries)*3)
+	add := func(k string, e qEntry) {
+		if _, exists := qx.byExact[k]; !exists {
+			qx.byExact[k] = e
+		}
+		if !qx.hasNonASCII && !isASCII(k) {
+			qx.hasNonASCII = true
+		}
+	}
+	for pass := 0; pass < 2; pass++ {
+		for _, e := range qx.entries {
+			if e.std != (pass == 1) {
+				continue
+			}
+			add(e.name, e)
+			add(e.mod+"."+e.name, e)
+			add(lastSeg(e.mod)+"."+e.name, e)
+		}
+	}
+}
+
+func (qx *queryIndex) ensureFold() {
+	if qx.byFold != nil {
+		return
+	}
+	qx.ensureExact()
+	if qx.hasNonASCII {
+		return
+	}
+	qx.byFold = make(map[string]qEntry, len(qx.entries)*3)
+	add := func(k string, e qEntry) {
+		low := strings.ToLower(k)
+		if _, exists := qx.byFold[low]; !exists {
+			qx.byFold[low] = e
+		}
+	}
+	for pass := 0; pass < 2; pass++ {
+		for _, e := range qx.entries {
+			if e.std != (pass == 1) {
+				continue
+			}
+			add(e.name, e)
+			add(e.mod+"."+e.name, e)
+			add(lastSeg(e.mod)+"."+e.name, e)
+		}
+	}
+}
+
 // match is lookup's one pass: exact, or case-folded when fold is set.
 func (qx *queryIndex) match(subject string, fold bool) (qEntry, bool) {
+	if !fold {
+		qx.ensureExact()
+		e, ok := qx.byExact[subject]
+		return e, ok
+	}
+	qx.ensureFold()
+	if !qx.hasNonASCII && isASCII(subject) {
+		e, ok := qx.byFold[strings.ToLower(subject)]
+		return e, ok
+	}
 	for pass := 0; pass < 2; pass++ {
 		for _, e := range qx.entries {
 			if e.std != (pass == 1) {
 				continue
 			}
 			for _, cand := range []string{e.name, e.mod + "." + e.name, lastSeg(e.mod) + "." + e.name} {
-				if cand == subject || (fold && strings.EqualFold(cand, subject)) {
+				if cand == subject || strings.EqualFold(cand, subject) {
 					return e, true
 				}
 			}
@@ -554,13 +635,17 @@ func (qx *queryIndex) modules() []string {
 		}
 	}
 	var std, classes []string
-	for _, m := range qx.s.stdB.mods {
-		if m.mod == nil || !m.std || isStdInternal(m.path) {
-			continue
+	if qx.s.lastFullStd {
+		for _, m := range qx.s.stdB.mods {
+			if m.mod == nil || !m.std || isStdInternal(m.path) {
+				continue
+			}
+			std = append(std, m.path)
 		}
-		std = append(std, m.path)
+		slices.Sort(std)
+	} else {
+		std = qx.lazyStdModulePaths()
 	}
-	slices.Sort(std)
 	for _, p := range std {
 		if c, _ := moduleClass(p); c != ClassStable {
 			classes = append(classes, p+" "+c)
@@ -570,6 +655,247 @@ func (qx *queryIndex) modules() []string {
 	out = append(out, "std: "+strings.Join(std, " "))
 	if len(classes) > 0 {
 		out = append(out, "std classes: "+strings.Join(classes, ", "))
+	}
+	return out
+}
+
+// embeddedStdModPaths caches std's sorted importable module paths for the
+// immutable embedded std, keyed by target name.
+var embeddedStdModPaths sync.Map
+
+// lazyStdModulePaths returns std's importable module paths for a lazy-std
+// session without compiling unreached std modules: it starts from stdB.allNames
+// (already formed by listStd for this target) and excludes std-internal modules
+// and late C-import modules (cstd.go's splitLate rule).
+func (qx *queryIndex) lazyStdModulePaths() []string {
+	if len(qx.s.stdB.allNames) == 0 {
+		var std []string
+		for _, m := range qx.s.stdB.mods {
+			if m.mod != nil && m.std && !isStdInternal(m.path) {
+				std = append(std, m.path)
+			}
+		}
+		slices.Sort(std)
+		return std
+	}
+	if qx.s.cfg.StdDir == "" {
+		if v, ok := embeddedStdModPaths.Load(qx.w.cfg.Target.Name); ok {
+			return slices.Clone(v.([]string))
+		}
+	}
+	stdT := qx.w.stdTree()
+	late := map[string]bool{}
+	stdDeps := map[string][]string{}
+	for _, modName := range qx.s.stdB.allNames {
+		if m := qx.s.stdB.byName[modName]; m != nil {
+			if m.late {
+				late[modName] = true
+			}
+			continue
+		}
+		dir := strings.ReplaceAll(strings.TrimPrefix(modName, "std."), ".", "/")
+		files, err := stdT.mkFiles(dir, true, nil)
+		if err != nil {
+			continue
+		}
+		for _, rel := range files {
+			if qx.s.stdB.skipStdTests && isStdTestFile(rel) {
+				continue
+			}
+			raw, err := stdT.readFile(rel)
+			if err != nil {
+				continue
+			}
+			for _, imp := range scanModuleImportPaths(raw) {
+				if isCPath(imp) && !isSysViewPath(imp) {
+					late[modName] = true
+				} else if strings.HasPrefix(imp, "std.") {
+					stdDeps[modName] = append(stdDeps[modName], imp)
+				}
+			}
+		}
+	}
+	for grew := true; grew; {
+		grew = false
+		for modName, deps := range stdDeps {
+			if late[modName] {
+				continue
+			}
+			for _, dep := range deps {
+				if late[dep] {
+					late[modName], grew = true, true
+					break
+				}
+			}
+		}
+	}
+	seen := make(map[string]bool, len(qx.s.stdB.allNames))
+	var std []string
+	for _, modName := range qx.s.stdB.allNames {
+		if seen[modName] || late[modName] || isStdInternal(modName) {
+			continue
+		}
+		seen[modName] = true
+		std = append(std, modName)
+	}
+	slices.Sort(std)
+	if qx.s.cfg.StdDir == "" {
+		embeddedStdModPaths.Store(qx.w.cfg.Target.Name, slices.Clone(std))
+	}
+	return std
+}
+
+// scanModuleImportPaths scans import paths (std.* and c / c.*) from raw Mk
+// source without full parsing, matching scanStdSource's lexical rules.
+func scanModuleImportPaths(raw []byte) []string {
+	var out []string
+	n := len(raw)
+	isIdent := func(b byte) bool {
+		return b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || b == '_'
+	}
+	skipWS := func(i int) int {
+		for i < n {
+			b := raw[i]
+			if b == ' ' || b == '\t' || b == '\r' || b == '\n' {
+				i++
+				continue
+			}
+			if b == '/' && i+1 < n {
+				if raw[i+1] == '/' {
+					i += 2
+					for i < n && raw[i] != '\n' {
+						i++
+					}
+					continue
+				}
+				if raw[i+1] == '*' {
+					depth := 1
+					i += 2
+					for i < n && depth > 0 {
+						if raw[i] == '/' && i+1 < n && raw[i+1] == '*' {
+							depth++
+							i += 2
+						} else if raw[i] == '*' && i+1 < n && raw[i+1] == '/' {
+							depth--
+							i += 2
+						} else {
+							i++
+						}
+					}
+					continue
+				}
+			}
+			break
+		}
+		return i
+	}
+	for i := 0; i < n; {
+		b := raw[i]
+		if b == '/' && i+1 < n && (raw[i+1] == '/' || raw[i+1] == '*') {
+			i = skipWS(i)
+			continue
+		}
+		if b == 'r' && i+1 < n && raw[i+1] == '"' && (i == 0 || !isIdent(raw[i-1])) {
+			i += 2
+			for i < n && raw[i] != '"' && raw[i] != '\n' {
+				i++
+			}
+			if i < n && raw[i] == '"' {
+				i++
+			}
+			continue
+		}
+		if b == '"' && i+2 < n && raw[i+1] == '"' && raw[i+2] == '"' {
+			i += 3
+			lineStart := false
+			for i < n {
+				c := raw[i]
+				if c == '\\' && i+1 < n {
+					lineStart = raw[i+1] == '\n'
+					i += 2
+					continue
+				}
+				if c == '\n' {
+					lineStart = true
+					i++
+					continue
+				}
+				if lineStart && (c == ' ' || c == '\t' || c == '\r') {
+					i++
+					continue
+				}
+				if lineStart && c == '"' && i+2 < n && raw[i+1] == '"' && raw[i+2] == '"' {
+					i += 3
+					break
+				}
+				lineStart = false
+				i++
+			}
+			continue
+		}
+		if b == '"' || b == '\'' {
+			q := b
+			i++
+			for i < n && raw[i] != '\n' {
+				if raw[i] == '\\' && i+1 < n {
+					i += 2
+					continue
+				}
+				if raw[i] == q {
+					i++
+					break
+				}
+				i++
+			}
+			continue
+		}
+		if b == 'i' && i+6 <= n && string(raw[i:i+6]) == "import" &&
+			(i == 0 || !isIdent(raw[i-1])) && (i+6 == n || !isIdent(raw[i+6])) {
+			j := skipWS(i + 6)
+			if j < n && isIdent(raw[j]) {
+				k := j
+				for k < n && isIdent(raw[k]) {
+					k++
+				}
+				k2 := skipWS(k)
+				if k2 < n && raw[k2] == '=' {
+					j = skipWS(k2 + 1)
+				}
+			}
+			if j < n && isIdent(raw[j]) {
+				k := j
+				for k < n && isIdent(raw[k]) {
+					k++
+				}
+				head := string(raw[j:k])
+				if head == "std" || head == "c" {
+					var sb strings.Builder
+					sb.WriteString(head)
+					cur := skipWS(k)
+					for cur < n && raw[cur] == '.' {
+						segStart := skipWS(cur + 1)
+						segEnd := segStart
+						for segEnd < n && isIdent(raw[segEnd]) {
+							segEnd++
+						}
+						if segEnd == segStart {
+							break
+						}
+						sb.WriteByte('.')
+						sb.Write(raw[segStart:segEnd])
+						cur = skipWS(segEnd)
+					}
+					if p := sb.String(); p == "c" || strings.HasPrefix(p, "c.") || strings.HasPrefix(p, "std.") {
+						out = append(out, p)
+					}
+					i = cur
+					continue
+				}
+			}
+			i += 6
+			continue
+		}
+		i++
 	}
 	return out
 }

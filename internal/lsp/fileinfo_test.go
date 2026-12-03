@@ -18,6 +18,7 @@ import (
 )
 
 func TestFileInfo_CorpusParity(t *testing.T) {
+	t.Parallel()
 	files, identifiers, lookups, resolved := 0, 0, 0, 0
 	check := func(path, text string) {
 		toks := scan(text)

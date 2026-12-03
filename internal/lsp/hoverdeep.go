@@ -80,7 +80,7 @@ func (s *Server) nameHover(c cursor) any {
 			}
 		}
 		if typ {
-			dir := s.typeDir(c.f.text.s, code(c.f.toks), subject)
+			dir := s.typeDir(c.f.text.s, c.ct, subject)
 			if dir == "" && haveDecl {
 				dir = filepath.Dir(lexDecl.f.path) // the type's own directory
 			}

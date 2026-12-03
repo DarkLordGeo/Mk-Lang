@@ -13,6 +13,7 @@ package lsp
 
 import (
 	"hash/fnv"
+	"maps"
 	"strconv"
 	"strings"
 )
@@ -68,38 +69,64 @@ func isTypeDecl(d decl) bool {
 	return d.Owner == "" && (d.Kind == symStruct || d.Kind == symEnum || d.Kind == symInterface || d.Kind == symTypeParam)
 }
 
-func (s *Server) scanTypes(r *root) map[string]*typeInfo {
-	out := map[string]*typeInfo{}
-	add := func(hs []hit) {
-		for _, h := range hs {
-			ti := out[h.decl.Name]
-			if ti == nil {
-				ti = &typeInfo{}
-				out[h.decl.Name] = ti
+func addTypeHits(out map[string]*typeInfo, hs []hit) {
+	for _, h := range hs {
+		ti := out[h.decl.Name]
+		if ti == nil {
+			ti = &typeInfo{}
+			out[h.decl.Name] = ti
+		}
+		head := h.f.text.s[h.decl.Start:h.decl.NameStart]
+		if h.decl.Kind == symStruct || h.decl.Kind == symEnum {
+			ti.kindable = !strings.HasPrefix(h.f.text.s[h.decl.NameEnd:], "[")
+		}
+		ti.linear = ti.linear || strings.Contains(head, "linear ")
+		ti.view = ti.view || strings.Contains(head, "view ")
+		if h.decl.Kind == symEnum {
+			ti.enum = true
+			if ti.members == nil {
+				ti.members = map[string]bool{}
 			}
-			head := h.f.text.s[h.decl.Start:h.decl.NameStart]
-			if h.decl.Kind == symStruct || h.decl.Kind == symEnum {
-				ti.kindable = !strings.HasPrefix(h.f.text.s[h.decl.NameEnd:], "[")
-			}
-			ti.linear = ti.linear || strings.Contains(head, "linear ")
-			ti.view = ti.view || strings.Contains(head, "view ")
-			if h.decl.Kind == symEnum {
-				ti.enum = true
-				if ti.members == nil {
-					ti.members = map[string]bool{}
-				}
-				for _, m := range h.decl.Children {
-					ti.members[m.Name] = true
-				}
+			for _, m := range h.decl.Children {
+				ti.members[m.Name] = true
 			}
 		}
 	}
+}
+
+func (s *Server) scanTypes(r *root) map[string]*typeInfo {
 	root := s.search(r, isTypeDecl)
-	add(root)
+	if idx := s.stdIndex(); idx != nil {
+		if openKeys, _ := s.openStdOverlay(idx, ""); openKeys == nil {
+			if len(root) == 0 {
+				return idx.typeInfo
+			}
+			out := maps.Clone(idx.typeInfo)
+			seen := map[string]bool{}
+			for _, h := range root {
+				if !seen[h.decl.Name] {
+					seen[h.decl.Name] = true
+					out[h.decl.Name] = nil
+				}
+			}
+			addTypeHits(out, root)
+			for name := range seen {
+				out[name].inRoot = true
+				for _, h := range idx.byName[name] {
+					if isTypeDecl(h.decl) {
+						addTypeHits(out, []hit{h})
+					}
+				}
+			}
+			return out
+		}
+	}
+	out := map[string]*typeInfo{}
+	addTypeHits(out, root)
 	for _, h := range root {
 		out[h.decl.Name].inRoot = true
 	}
-	add(s.searchStdTypes())
+	addTypeHits(out, s.searchStdTypes())
 	return out
 }
 

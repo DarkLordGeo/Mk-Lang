@@ -72,7 +72,7 @@ func contextItems(text string, ct []token, off int, lineStart bool) []completion
 // argument; ok is false outside a construction.
 func (s *Server) constructionFields(f srcFile, off int) ([]completionItem, bool) {
 	text := f.text.s
-	ct := code(f.toks)
+	ct := f.code()
 	n := sort.Search(len(ct), func(i int) bool { return ct[i].Start >= off })
 	k := n - 1
 	if k >= 0 && ct[k].Kind == tIdent && ct[k].End >= off {
@@ -182,7 +182,7 @@ func (s *Server) stdModules(r *root) []string {
 // (or at its top).
 func (s *Server) importItems(r *root, f srcFile) []completionItem {
 	text := f.text.s
-	ct := code(f.toks)
+	ct := f.code()
 	imps := imports(text, ct)
 	have := map[string]bool{}
 	for alias, mod := range imps {

@@ -175,7 +175,7 @@ func (s *Server) signatureHelp(p textDocumentPositionParams) (any, *rpcError) {
 	}
 	text := f.text.s
 	off := f.text.off(p.Position, s.utf8.Load())
-	ct := code(f.toks)
+	ct := f.code()
 	// The unmatched `(` before the cursor, and the commas at its depth.
 	d, commas, open := 0, 0, -1
 	for k := len(ct) - 1; k >= 0; k-- {

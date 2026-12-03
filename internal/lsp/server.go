@@ -158,6 +158,14 @@ func (s *Server) run(in io.Reader) error {
 	s.cond.Broadcast()
 	s.mu.Unlock()
 	<-done
+	// Release workspace sessions and caches once the worker has stopped so
+	// callers still holding a reference to a shut-down Server do not pin them.
+	s.roots = nil
+	s.files = nil
+	s.stdSeen = nil
+	s.known = nil
+	s.jobFiles = nil
+	s.semantic = nil
 	return err
 }
 

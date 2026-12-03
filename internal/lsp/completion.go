@@ -43,7 +43,7 @@ func (s *Server) completion(p textDocumentPositionParams) (any, *rpcError) {
 			return empty, nil
 		}
 		list := s.scopeItems(r, f, off)
-		list.Items = withSnippets(list.Items, contextItems(text, code(f.toks), off, strings.TrimSpace(before[:k]) == ""))
+		list.Items = withSnippets(list.Items, contextItems(text, f.code(), off, strings.TrimSpace(before[:k]) == ""))
 		list.Items = append(list.Items, s.importItems(r, f)...)
 		if fields, ok := s.constructionFields(f, off); ok {
 			list.Items = append(fields, list.Items...)
@@ -58,7 +58,7 @@ func (s *Server) completion(p textDocumentPositionParams) (any, *rpcError) {
 	if recv == "" || !isIdentStart(recv[0]) {
 		return empty, nil
 	}
-	ct := code(f.toks)
+	ct := f.code()
 	if mod, ok := imports(text, ct)[recv]; ok {
 		if sd := s.stdModuleDir(mod); sd != "" {
 			return s.stdModuleMembers(sd, recv, s.uriOf(f.path)), nil

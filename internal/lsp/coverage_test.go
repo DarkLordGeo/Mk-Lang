@@ -17,6 +17,7 @@ package lsp
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -112,7 +113,7 @@ var coreAlias = regexp.MustCompile(`(?m)^export type (\w+) = core\.(\w+)\s*$`)
 // covAliasMembers are the methods and fields of the std.core types a
 // module re-exports by alias, as the module's users reach them
 // (`v: &time.Duration`, `v.Seconds()`). They are declared in std.core.
-func covAliasMembers(t *testing.T, c *client, mod, dir string) []covItem {
+func covAliasMembers(t *testing.T, srv *Server, mod, dir string) []covItem {
 	es, err := os.ReadDir(dir)
 	must(t, err)
 	alias := map[string]string{} // core name -> the module's name
@@ -130,7 +131,7 @@ func covAliasMembers(t *testing.T, c *client, mod, dir string) []covItem {
 		return nil
 	}
 	var out []covItem
-	for _, it := range covStdItems(t, "std.core", c.srv.stdModuleDir("std.core")) {
+	for _, it := range covStdItems(t, "std.core", srv.stdModuleDir("std.core")) {
 		if name, ok := alias[it.owner]; ok && (it.kind == "method" || it.kind == "field") {
 			it.mod, it.owner = mod, name
 			out = append(out, it)
@@ -251,7 +252,6 @@ func (r *covResult) miss(req, kind, what string) {
 // TestLSPStdCoverage asks hover, definition, completion and signature help
 // of every exported item of std's public modules, from user code.
 func TestLSPStdCoverage(t *testing.T) {
-	t.Parallel()
 	repo, err := filepath.Abs(filepath.Join("..", ".."))
 	must(t, err)
 	std := filepath.Join(repo, "std")
@@ -292,9 +292,8 @@ func TestLSPStdCoverage(t *testing.T) {
 	// most covChunk items of one module, largest first, so std.core (more
 	// than half of the sample's items and most of its time) is shared by
 	// the workers instead of setting the wall time alone.
-	c0 := startWith(t, Options{StdDir: std, CacheDir: testCache, Jobs: 2})
-	jobs := covJobs(t, c0, std, mods)
-	workers := 4
+	jobs := covJobs(t, newServer(io.Discard, Options{StdDir: std}), std, mods)
+	workers := 2
 	queue := make(chan covJob, len(jobs))
 	for _, j := range jobs {
 		queue <- j
@@ -329,14 +328,13 @@ type covJob struct {
 	part, parts int
 }
 
-// covJobs reads the items of each module (c is a server that is never
-// initialized: only its std directory is read) and splits each module
-// into parts of at most covChunk items, the largest parts first. Every
-// item is in exactly one part.
-func covJobs(t *testing.T, c *client, std string, mods []string) []covJob {
+// covJobs reads the items of each module (srv is never run: only its std
+// directory is read) and splits each module into parts of at most covChunk
+// items, the largest parts first. Every item is in exactly one part.
+func covJobs(t *testing.T, srv *Server, std string, mods []string) []covJob {
 	var jobs []covJob
 	for _, mod := range mods {
-		items := covModuleItems(t, c, std, mod)
+		items := covModuleItems(t, srv, std, mod)
 		parts := (len(items) + covChunk - 1) / covChunk
 		if parts == 0 {
 			parts = 1
@@ -351,9 +349,9 @@ func covJobs(t *testing.T, c *client, std string, mods []string) []covJob {
 }
 
 // covModuleItems are the items of mod a user's file can refer to.
-func covModuleItems(t *testing.T, c *client, std, mod string) []covItem {
+func covModuleItems(t *testing.T, srv *Server, std, mod string) []covItem {
 	// The directory this OS builds (std.linux is linux/other on Windows).
-	sd := c.srv.stdModuleDir(mod)
+	sd := srv.stdModuleDir(mod)
 	if sd == "" {
 		sd = joinModule(std, strings.TrimPrefix(mod, "std."))
 	}
@@ -369,7 +367,7 @@ func covModuleItems(t *testing.T, c *client, std, mod string) []covItem {
 		}
 		return vis
 	}
-	return append(items, covAliasMembers(t, c, mod, sd)...)
+	return append(items, covAliasMembers(t, srv, mod, sd)...)
 }
 
 // covModule writes and opens one file referring to items, all of module

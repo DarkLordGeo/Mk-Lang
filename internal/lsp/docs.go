@@ -34,6 +34,7 @@ type document struct {
 	bom     bool
 	text    lines // normalized
 	toks    []token
+	ct      []token
 	decls   []decl
 	scanned sync.Once
 	indexed sync.Once
@@ -45,6 +46,7 @@ type document struct {
 func (d *document) scan() ([]token, []decl) {
 	d.scanned.Do(func() {
 		d.toks = scan(d.text.s)
+		d.ct = code(d.toks)
 		d.decls = decls(d.text.s, d.toks)
 	})
 	return d.toks, d.decls

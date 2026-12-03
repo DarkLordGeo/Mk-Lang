@@ -177,9 +177,17 @@ func sameTextMap(a, b map[string]string) bool {
 // reached the types phase when there is one, else from a cached query session
 // over the root's last good texts (so repeated requests over an unparseable
 // buffer do not re-check the root on every call).
+//
+// Suggestions on a miss are skipped because the editor ignores them, and item
+// queries stay on the session's loaded std modules rather than escalating a
+// lazy-std check into a full-std compile on every miss.
 func (s *Server) query(r *root, q string, args []string) (*driver.QueryAnswer, error) {
+	opts := driver.QueryCheckedOpts{
+		SkipSuggestions: true,
+		NoEscalate:      q != "find" && q != "import",
+	}
 	if r.exact != nil {
-		if a, err := r.exact.sess.QueryChecked(q, args); err == nil && a != nil {
+		if a, err := r.exact.sess.QueryCheckedWith(q, args, opts); err == nil && a != nil {
 			return a, nil
 		}
 	}
@@ -189,7 +197,7 @@ func (s *Server) query(r *root, q string, args []string) (*driver.QueryAnswer, e
 			return nil, nil
 		}
 		if r.qExact != nil {
-			if a, err := r.qExact.QueryChecked(q, args); err == nil && a != nil {
+			if a, err := r.qExact.QueryCheckedWith(q, args, opts); err == nil && a != nil {
 				return a, nil
 			}
 		}
@@ -198,7 +206,8 @@ func (s *Server) query(r *root, q string, args []string) (*driver.QueryAnswer, e
 	if err != nil {
 		return nil, err
 	}
-	a, _, err := sess.Query(q, args)
+	sess.Check()
+	a, err := sess.QueryCheckedWith(q, args, opts)
 	if err == nil {
 		r.qGood = gt
 		if a == nil {

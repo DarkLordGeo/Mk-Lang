@@ -58,7 +58,7 @@ type client struct {
 // and waits for the server.
 func start(t *testing.T) *client {
 	t.Helper()
-	return startWith(t, Options{CacheDir: testCache, Jobs: 4})
+	return startWith(t, Options{CacheDir: testCache, Jobs: 2})
 }
 
 // startWith is start with the server's options.
@@ -88,16 +88,17 @@ func startWith(t *testing.T, opt Options) *client {
 			c.msgs <- m
 		}
 	}()
+	msgs, served := c.msgs, c.served
 	t.Cleanup(func() {
 		inW.Close()
 		drained := make(chan struct{})
 		go func() {
-			for range c.msgs {
+			for range msgs {
 			}
 			close(drained)
 		}()
 		select {
-		case <-c.served:
+		case <-served:
 		case <-time.After(waitFor):
 			t.Error("server did not stop")
 		}

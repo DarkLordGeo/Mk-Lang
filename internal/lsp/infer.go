@@ -413,7 +413,7 @@ func (s *Server) callResult(c cursor, owner string) string {
 // receiver type (`List[T].Len`), with that type itself marked when it is generic.
 func declResult(f srcFile, d decl) (string, map[string]bool, bool) {
 	text := f.text.s
-	ct := code(f.toks)
+	ct := f.code()
 	i := tokenStarting(ct, d.NameStart)
 	if i < 0 {
 		return "", nil, false
@@ -517,7 +517,7 @@ func (s *Server) fieldType(r *root, owner, name string) string {
 		if strings.Contains(text[h.decl.NameEnd:min(len(text), h.decl.NameEnd+1)], "[") {
 			return "" // generic: the field's type follows the arguments
 		}
-		ct := code(h.f.toks)
+		ct := h.f.code()
 		for _, ch := range h.decl.Children {
 			if ch.Name != name || ch.Kind != symField {
 				continue
