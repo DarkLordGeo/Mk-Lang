@@ -153,7 +153,7 @@ test "Into a Text, bytes that are not UTF-8 a Format wrote and ignored fail the 
     var t := Text.New(sys.arena)
     Assert(IntoText(sys.io, mut t, false, "x{f}y", (f: SwallowBad(n: 0))))
     Assert(t.Len() == 0)
-    Assert(!IntoText(sys.io, mut t, false, "next", ()))
+    Assert(!IntoText(sys.io, mut t, false, "next"))
     Assert(t.Str() == "INFO next\n")
     // the two bytes reach the Text in one run (each piece a write of its
     // own, the Text would refuse the first byte alone)

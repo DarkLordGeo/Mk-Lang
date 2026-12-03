@@ -152,7 +152,7 @@ test "A line whose Format fails leaves none of a short line, and of a long one o
     var r := NewRec(0)
     Assert(LogInto(sys.io, mut r, false, Level.Info, "a {b} z", (b: FailingAt(n: 7))))
     Assert(r.n == 0 && r.writes == 0)
-    Assert(!LogInto(sys.io, mut r, false, Level.Info, "kept", ()))
+    Assert(!LogInto(sys.io, mut r, false, Level.Info, "kept"))
     Assert(RecText(&r) == "INFO kept\n")
     var q := NewRec(0)
     // "INFO a " and 600 bytes: two full runs of 256 reach the Writer
@@ -173,7 +173,7 @@ test "A Writer that fails a line's write fails the call, and the next line lands
     s := Xs(sys.arena, 4994)
     Assert(LogInto(sys.io, mut q, false, Level.Info, "{s}", (s)))
     Assert(q.n == 256 && q.writes == 2)
-    Assert(!LogInto(sys.io, mut q, false, Level.Info, "after", ()))
+    Assert(!LogInto(sys.io, mut q, false, Level.Info, "after"))
     Assert(RecText(&q).EndsWith("xxxINFO after\n"))
 }
 
