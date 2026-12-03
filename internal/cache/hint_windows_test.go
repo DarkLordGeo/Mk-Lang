@@ -8,8 +8,10 @@ package cache
 
 import (
 	"os"
+	"path/filepath"
 	"syscall"
 	"testing"
+	"time"
 )
 
 // setCreationLater gives the file at p a creation time one hour after the one
@@ -34,5 +36,25 @@ func setCreationLater(t *testing.T, p string, old os.FileInfo) {
 	ct := syscall.NsecToFiletime(d.CreationTime.Nanoseconds() + 3600e9)
 	if err := syscall.SetFileTime(h, &ct, nil, nil); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestFileHashWindows_SameStatRewrite(t *testing.T) {
+	s := openTest(t, Options{})
+	dir := t.TempDir()
+	p := filepath.Join(dir, "compiler.exe")
+	old := time.Now().Add(-time.Hour).Truncate(time.Second)
+	writeAged(t, dir, "compiler.exe", "aaaa", old)
+	first, err := s.FileHash(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeAged(t, dir, "compiler.exe", "bbbb", old)
+	second, err := s.FileHash(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second == first {
+		t.Fatal("executable hash stayed unchanged after a same-stat rewrite")
 	}
 }
