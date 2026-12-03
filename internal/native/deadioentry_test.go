@@ -14,12 +14,16 @@
 // fn const naming an inline intrinsic falls back), TestNativeDeadIoEntryWindows
 // (linked with lld-link and run: the live entry answers, a dead entry
 // traps) and TestNativeDeadIoEntryELFLink (two packs' stubs link with
-// ld.lld).
+// ld.lld). TestNativeDeadIoEntryObject, TestNativeDeadIoEntryWindows and
+// TestNativeDeadIoEntryELFLink each run the table as a const operand, as a
+// var global's value, and as the pointee a var global's *IoTable gets a
+// writable copy of (vardata.go).
 //
-// How: buildDeadIoUnit makes IoTable{fa, fb, fc: fn(i64): i64} with fa =
-// IoLive (p + 1) and fb, fc functions without an instance, and one
+// How: buildDeadIoUnitVia makes IoTable{fa, fb, fc: fn(i64): i64} with fa
+// = IoLive (p + 1) and fb, fc functions without an instance, and one
 // exported IoCall<k>(sel) per pack that calls fa (sel 0) or fb (else)
-// with 41, reading the table as a const operand or through a var global.
+// with 41, reading the table as a const operand, through var global IoVar
+// holding it, or through var global IoPtr pointing at it.
 
 package native
 
@@ -41,10 +45,34 @@ import (
 
 const deadStubPrefix = "mk.dead.ioentry"
 
-// buildDeadIoUnit returns a unit of packs packs; pack k holds IoCall<k>,
-// pack 0 also IoLive. With viaVar the table is var global IoVar (pack 0),
-// else a const operand of each IoCall. tableKey names the table's type.
+// deadIoVia is how each IoCall reaches the table.
+type deadIoVia int
+
+const (
+	ioViaConst  deadIoVia = iota // a const operand of the body
+	ioViaVar                     // var global IoVar, whose value is the table
+	ioViaVarPtr                  // var global IoPtr: *IoTable, its pointee a copy of the table
+)
+
+// deadIoVias are the three ways, by subtest name.
+var deadIoVias = []struct {
+	name string
+	via  deadIoVia
+}{{"const", ioViaConst}, {"var", ioViaVar}, {"var-ptr", ioViaVarPtr}}
+
+// buildDeadIoUnit is buildDeadIoUnitVia through var global IoVar (viaVar)
+// or a const operand.
 func buildDeadIoUnit(packs int, viaVar bool, tableKey types.Key, fc func(e *testEnv) types.ItemID) (*testEnv, *Unit) {
+	if viaVar {
+		return buildDeadIoUnitVia(packs, ioViaVar, tableKey, fc)
+	}
+	return buildDeadIoUnitVia(packs, ioViaConst, tableKey, fc)
+}
+
+// buildDeadIoUnitVia returns a unit of packs packs; pack k holds IoCall<k>,
+// pack 0 also IoLive and the var global via names. tableKey names the
+// table's type.
+func buildDeadIoUnitVia(packs int, via deadIoVia, tableKey types.Key, fc func(e *testEnv) types.ItemID) (*testEnv, *Unit) {
 	e := newTestEnv()
 	fnT := e.tt.Fn(types.FnType{Params: []types.FnParam{{Type: types.I64}}, Result: types.I64})
 	tableDecl := &types.StructDecl{}
@@ -69,9 +97,15 @@ func buildDeadIoUnit(packs int, viaVar bool, tableKey types.Key, fc func(e *test
 		{Offset: 8, Kind: types.RelocFn, Fn: types.FnRef{Item: deadB}},
 		{Offset: 16, Kind: types.RelocFn, Fn: types.FnRef{Item: deadC}},
 	}})
+	ptrT := e.tt.RawPtr(tableT)
 	var gVar types.ItemID
-	if viaVar {
+	switch via {
+	case ioViaVar:
 		gVar = e.item("IoVar", types.KindGlobal, &types.GlobalDecl{Type: tableT, Value: table, HasValue: true})
+	case ioViaVarPtr:
+		ptr := e.consts.Intern(types.ConstValue{Type: ptrT, Align: 8, Bytes: make([]byte, 8),
+			Relocs: []types.Reloc{{Offset: 0, Kind: types.RelocData, Data: table}}})
+		gVar = e.item("IoPtr", types.KindGlobal, &types.GlobalDecl{Type: ptrT, Value: ptr, HasValue: true})
 	}
 
 	u := &Unit{Packs: make([][]int, packs)}
@@ -91,13 +125,21 @@ func buildDeadIoUnit(packs int, viaVar bool, tableKey types.Key, fc func(e *test
 		f := e.body(id)
 		sp := f.at(2, 1)
 		var field func(i uint32) mir.Place
-		if viaVar {
+		switch via {
+		case ioViaVar:
 			r := f.local(e.tt.Ref(tableT))
 			f.assign(place(r), mir.Rvalue{Kind: mir.RvGlobalRef, Item: gVar}, sp)
 			field = func(i uint32) mir.Place {
 				return f.b.Place(r, mir.Projection{Kind: mir.ProjDeref, Type: tableT}, mir.Projection{Kind: mir.ProjField, A: i, Type: fnT})
 			}
-		} else {
+		case ioViaVarPtr:
+			r := f.local(e.tt.Ref(ptrT))
+			f.assign(place(r), mir.Rvalue{Kind: mir.RvGlobalRef, Item: gVar}, sp)
+			field = func(i uint32) mir.Place {
+				return f.b.Place(r, mir.Projection{Kind: mir.ProjDeref, Type: ptrT}, mir.Projection{Kind: mir.ProjDeref, Type: tableT},
+					mir.Projection{Kind: mir.ProjField, A: i, Type: fnT})
+			}
+		default:
 			tl := f.local(tableT)
 			f.assign(place(tl), use(mir.Const(tableT, table)), sp)
 			field = func(i uint32) mir.Place {
@@ -126,7 +168,7 @@ func buildDeadIoUnit(packs int, viaVar bool, tableKey types.Key, fc func(e *test
 		i, ok := byItem[item]
 		return i, ok
 	}
-	if viaVar {
+	if via != ioViaConst {
 		u.Globals = append(u.Globals, Global{Item: gVar, Pack: 0})
 	}
 	return e, u
@@ -148,21 +190,21 @@ func emitDeadIoPack(t *testing.T, e *testEnv, u *Unit, p int, target types.Targe
 	return res.Object
 }
 
+// varCopyPrefix names a var global's private copy of a pointee.
+const varCopyPrefix = "mk.v."
+
 func TestNativeDeadIoEntryObject(t *testing.T) {
 	t.Parallel()
-	for _, viaVar := range []bool{false, true} {
-		name := "const"
-		if viaVar {
-			name = "var"
-		}
+	for _, mode := range deadIoVias {
+		name, via := mode.name, mode.via
 		t.Run("COFF/"+name, func(t *testing.T) {
-			e, u := buildDeadIoUnit(1, viaVar, keyIoTableTest, nil)
+			e, u := buildDeadIoUnitVia(1, via, keyIoTableTest, nil)
 			f, err := pe.NewFile(bytes.NewReader(emitDeadIoPack(t, e, u, 0, types.X86_64Windows)))
 			if err != nil {
 				t.Fatalf("pe.NewFile: %v", err)
 			}
 			names := make([]string, len(f.COFFSymbols))
-			stub := ""
+			stub, copied := "", false
 			for i := 0; i < len(f.COFFSymbols); i++ {
 				s := &f.COFFSymbols[i]
 				n, err := s.FullName(f.StringTable)
@@ -170,6 +212,9 @@ func TestNativeDeadIoEntryObject(t *testing.T) {
 					t.Fatal(err)
 				}
 				names[i] = n
+				if strings.HasPrefix(n, varCopyPrefix) && s.SectionNumber > 0 && f.Sections[s.SectionNumber-1].Name == ".data" {
+					copied = true
+				}
 				if strings.HasPrefix(n, deadStubPrefix) {
 					if s.SectionNumber <= 0 {
 						t.Fatalf("stub %s is not defined (section %d)", n, s.SectionNumber)
@@ -205,9 +250,12 @@ func TestNativeDeadIoEntryObject(t *testing.T) {
 			if counts["mk.main.IoLive"] != 1 || counts[stub] != 2 {
 				t.Fatalf("data relocations %v: want IoLive once and %s twice", counts, stub)
 			}
+			if via == ioViaVarPtr && !copied {
+				t.Fatalf("no %s* copy of the table in .data; symbols %v", varCopyPrefix, names)
+			}
 		})
 		t.Run("ELF/"+name, func(t *testing.T) {
-			e, u := buildDeadIoUnit(1, viaVar, keyIoTableTest, nil)
+			e, u := buildDeadIoUnitVia(1, via, keyIoTableTest, nil)
 			f, err := elf.NewFile(bytes.NewReader(emitDeadIoPack(t, e, u, 0, types.X86_64Linux)))
 			if err != nil {
 				t.Fatalf("elf.NewFile: %v", err)
@@ -216,8 +264,12 @@ func TestNativeDeadIoEntryObject(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			stub := ""
+			stub, copied := "", false
 			for _, s := range syms {
+				if strings.HasPrefix(s.Name, varCopyPrefix) && s.Section != elf.SHN_UNDEF && s.Section < elf.SHN_LORESERVE &&
+					f.Sections[s.Section].Flags&elf.SHF_WRITE != 0 {
+					copied = true
+				}
 				if strings.HasPrefix(s.Name, deadStubPrefix) {
 					if s.Section == elf.SHN_UNDEF || elf.ST_TYPE(s.Info) != elf.STT_FUNC {
 						t.Fatalf("stub %s: section %v type %v, want a defined function", s.Name, s.Section, elf.ST_TYPE(s.Info))
@@ -259,6 +311,9 @@ func TestNativeDeadIoEntryObject(t *testing.T) {
 			}
 			if counts["mk.main.IoLive"] != 1 || counts[stub] != 2 {
 				t.Fatalf("data relocations %v: want mk.main.IoLive once and %s twice", counts, stub)
+			}
+			if via == ioViaVarPtr && !copied {
+				t.Fatalf("no %s* copy of the table in a writable section", varCopyPrefix)
 			}
 		})
 	}
@@ -350,14 +405,11 @@ func TestNativeDeadIoEntryWindows(t *testing.T) {
 		t.Skip("Windows COFF native execution test")
 	}
 	tl := needLLVM(t)
-	for _, viaVar := range []bool{false, true} {
-		name := "const"
-		if viaVar {
-			name = "var"
-		}
-		t.Run(name, func(t *testing.T) {
+	for _, mode := range deadIoVias {
+		via := mode.via
+		t.Run(mode.name, func(t *testing.T) {
 			t.Parallel()
-			e, u := buildDeadIoUnit(2, viaVar, keyIoTableTest, nil)
+			e, u := buildDeadIoUnitVia(2, via, keyIoTableTest, nil)
 			dir := t.TempDir()
 			var objs []string
 			for p := range 2 {
@@ -411,8 +463,8 @@ func TestNativeDeadIoEntryELFLink(t *testing.T) {
 	if tl.LDLLD == "" && tl.LLD == "" {
 		t.Skip("ld.lld not found")
 	}
-	for _, viaVar := range []bool{false, true} {
-		e, u := buildDeadIoUnit(2, viaVar, keyIoTableTest, nil)
+	for _, mode := range deadIoVias {
+		e, u := buildDeadIoUnitVia(2, mode.via, keyIoTableTest, nil)
 		dir := t.TempDir()
 		var objs []string
 		for p := range 2 {
