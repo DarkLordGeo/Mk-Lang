@@ -227,8 +227,8 @@ func (fg *fnGen) declareLocals() {
 		if g.reprOf(l.Type).kind == rZero || (fg.promoted != nil && fg.promoted[li] != 0) {
 			continue
 		}
-		a := fg.locals[li].v
-		if a.IsZero() || !a.Ty.IsPtr() {
+		a := fg.localAddr(mir.LocalID(li)).v
+		if !a.Ty.IsPtr() {
 			continue
 		}
 		scope := fg.dbgSP

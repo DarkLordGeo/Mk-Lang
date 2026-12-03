@@ -424,14 +424,15 @@ func (u *unit) variantPat(p ast.Pattern, name *ast.Ident, fields []*ast.PatField
 		fs[i] = f
 		fs[i].Type = u.c.subst(f.Type, ty.Args, types.NoType)
 	}
-	u.patFields(p, fields, fs, t, mode, false)
+	u.patFields(p, fields, fs, t, mode, nil)
 }
 
-// patFields matches named fields against declared ones.
-// foreign marks a struct of another module: a field it does not export is
-// E0204 at the field's name, as a destructure would be.
-func (u *unit) patFields(p ast.Pattern, fields []*ast.PatField, fs []types.FieldDecl, t types.TypeID, mode ast.RefMode, foreign bool) {
+// patFields matches named fields against declared ones. If owner is a
+// struct, an inaccessible field is E0204 at the field's name. Enum and
+// error payloads need no field access check.
+func (u *unit) patFields(p ast.Pattern, fields []*ast.PatField, fs []types.FieldDecl, t types.TypeID, mode ast.RefMode, owner *types.Item) {
 	in := u.c.cfg.Interner
+	from := u.accessFrom()
 	seen := make([]bool, len(fs))
 	for _, f := range fields {
 		if f == nil || f.Name == nil {
@@ -453,7 +454,7 @@ func (u *unit) patFields(p ast.Pattern, fields []*ast.PatField, fs []types.Field
 			continue
 		}
 		seen[k] = true
-		if foreign && !fs[k].Exported {
+		if owner != nil && u.c.canSeeField(from, owner, fs[k]) != accessAllowed {
 			nm := in.Str(fs[k].Name)
 			u.err(diag.E0204, f.Name.Span(), "field `"+nm+"` of `"+u.str(t)+"` is private to its module").In(diag.PhaseTypes).
 				Text("field", nm).Text("type", u.str(t))
@@ -553,7 +554,7 @@ func (u *unit) pathPat(p *ast.PathPattern, t types.TypeID, mode ast.RefMode) {
 				fs[i] = f
 				fs[i].Type = u.c.subst(f.Type, ty.Args, types.NoType)
 			}
-			u.patFields(p, p.Fields, fs, t, mode, it.Module != u.m.ID)
+			u.patFields(p, p.Fields, fs, t, mode, it)
 			return
 		}
 		u.notPattern(p, it.Kind.String())
@@ -658,7 +659,7 @@ func (u *unit) errorTest(p ast.Pattern, it *types.Item, fields []*ast.PatField, 
 		return
 	}
 	if d, ok := u.c.declOfItem(it).(*types.ErrorDecl); ok && hasFields {
-		u.patFields(p, fields, d.Fields, t, mode, false)
+		u.patFields(p, fields, d.Fields, t, mode, nil)
 	}
 }
 

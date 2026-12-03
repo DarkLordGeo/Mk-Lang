@@ -98,10 +98,11 @@ func (g *packGen) scopeErrors(t types.TypeID) types.ErrorSetID {
 func (fg *fnGen) scopePtr(s mir.LocalID) (llvm.Value, types.TypeID) {
 	g := fg.g
 	t := fg.b.Locals[s].Type
+	a := fg.localAddr(s)
 	if g.tt.Kind(t) == types.KRef {
-		return fg.loadScalar(fg.locals[s], g.reprOf(t), false), t
+		return fg.loadScalar(a, g.reprOf(t), false), t
 	}
-	return fg.locals[s].v, t
+	return a.v, t
 }
 
 // join lowers StJoin to std.task.Join(&s, cancel).

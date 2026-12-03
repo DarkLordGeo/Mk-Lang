@@ -71,7 +71,7 @@ export extern db_from_c(x: i32): i32 {
 
 export F(): i32 {
     unsafe "k_call is plain C" {
-        return k.k_call(Twice)
+        return k.k_call(some(Twice))
     }
 }
 

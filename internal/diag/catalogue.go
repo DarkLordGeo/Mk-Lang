@@ -192,7 +192,7 @@ var catalogue = [...]Entry{
 	{E0408, "not-plain", "Alternatives"},
 	{E0409, "move-out-of-reference", "Compiles: destructure"},
 	{E0410, "must-declare-kind", "Proven: add the words"},
-	{E0411, "moved-before-failure", "Alternatives: move after the last failure point, or split the function"},
+	{E0411, "moved-before-failure", "Alternatives: move after the last failure point, or split the function. At a call or fn value of a generic instance whose argument for a type parameter holds a cell of a value that is not plain, which the generic may borrow before it fails ([H77](memory.md#6-hard-cases)): pass the value by reference, or keep the cell's value plain"},
 	{E0412, "private-in-signature", "Alternatives"},
 	{E0501, "exclusive-conflict", "Alternatives; `from self.f` when the callee body shows it, proven for a private function and compiles for an exported one"},
 	{E0502, "write-while-borrowed", "Alternatives"},

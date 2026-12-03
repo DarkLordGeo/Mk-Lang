@@ -451,10 +451,11 @@ type program struct {
 }
 
 // Body is the MIR of fn. With generic arguments it is mono's instance body
-// (mono.Instantiate through monoEnv.instance), poisoned when the generic
-// body is. An item of a module that is done and failed or tainted is
-// poisoned; an item of the running module answers by its own body. A
-// body stage 7 rejected is stored poisoned (lowerBody).
+// (mono.InstantiateChecked through monoEnv.instanceReads), poisoned when
+// the generic body is, and BodySetMiss when mono refuses the instance. An
+// item of a module that is done and failed or tainted is poisoned; an item
+// of the running module answers by its own body. A body stage 7 rejected
+// is stored poisoned (lowerBody).
 func (p *program) Body(fn types.ItemID, args []types.GenericArg) eval.Body {
 	it := p.w.items.Get(fn)
 	m := p.s.module(it.Module)
@@ -469,10 +470,7 @@ func (p *program) Body(fn types.ItemID, args []types.GenericArg) eval.Body {
 		case e != nil && e.state == eval.BodyReady && e.mir != nil:
 			// An instance body has no TermOnerrGuard: mono resolved each
 			// through borrow's decision on the generic body.
-			if sv := p.s.monoEnv(p.w).instanceReads(fn, args); sv.b != nil {
-				return eval.Body{MIR: sv.b, State: eval.BodyReady, Reads: sv.reads}
-			}
-			return eval.Body{State: eval.BodyPoisoned}
+			return p.s.monoEnv(p.w).instanceReads(fn, args).evalBody()
 		case e != nil:
 			return eval.Body{State: e.state}
 		case m != nil && m.state.Load() == modDoneClean:
@@ -493,10 +491,7 @@ func (p *program) Body(fn types.ItemID, args []types.GenericArg) eval.Body {
 		// the slice the callee's instance takes. So eval runs mono's body of
 		// the non-generic caller, as codegen does, never the lowered one. Its
 		// guards are resolved, as in any instance body.
-		if sv := p.s.monoEnv(p.w).instanceReads(fn, nil); sv.b != nil {
-			return eval.Body{MIR: sv.b, State: eval.BodyReady, Reads: sv.reads}
-		}
-		return eval.Body{State: eval.BodyPoisoned}
+		return p.s.monoEnv(p.w).instanceReads(fn, nil).evalBody()
 	}
 	// Hash is not set. OnerrRuns: borrow's guard decisions (stage 7).
 	return eval.Body{MIR: e.mir, State: e.state, OnerrRuns: e.onerr}

@@ -188,7 +188,7 @@ On Linux a drive letter and `\` are ordinary bytes: `C:`, `C:\` and `C:a` are ea
 | Look for a value | `Has`, `Index` |
 | Sort and search | `Sort`, `SortStable`, `SortStableInPlace`, `Search` |
 | Cut into views | `SplitAt`, `GetPair`, `GetManyMut3`, `GetManyMut`, `Chunks`, `ChunksMut` |
-| Grow | `List[T].New(a)`, `HeapList[T].New(a)`, then `Push`, `Insert`, `Pop`, `Remove`, `Clear`; `List.Truncate`, `List.Resize`, `Extend` |
+| Grow | `List[T].New(a)`, `HeapList[T].New(a)`, then `Push`, `Insert`, `Pop`, `Remove`, `Clear`; `Truncate`, `Resize`, `Extend`, `HeapList.SwapRemove` |
 | Size the buffer | `List[T].WithCapacity(a, n)`, `HeapList[T].WithCapacity(a, n)`; `Cap`, `Reserve`, `ShrinkToFit` |
 | Exchange places | `Swap(a, b)`, `Replace(dst, x)` |
 
@@ -268,8 +268,9 @@ A `List[T]` is a growable array in an arena; `HeapList[T]` is its linear heap fo
 
 - `New` allocates nothing until the first `Push`. A growth takes the capacity to the largest of 4, twice the old capacity, and what is needed. In an arena it grows in place when the buffer is the arena's last block, and otherwise leaves the old buffer to the arena.
 - `Push` is amortized O(1). `Pop` is O(1). `Insert(i, x)` and `Remove(i)` are O(Len() - i) and panic (code 2) out of range; `Insert` checks before it grows.
-- `List.Truncate(n)` keeps the first `n` elements; an `n` at or above `Len()` changes nothing. It panics (code 2) for a negative `n`. `HeapList` has no `Truncate`.
-- `List.Resize(n, x)` makes the length `n`: it keeps the first `n` elements and appends copies of `x`, growing at most once. `T` must be plain (E0701 otherwise). It panics (code 2) for a negative `n`. It is how a body generic in a plain `T` fills a list with one value: there a second `Push(x)` of the same `x` is E0604, since it would store `x` through the copies already in the list, and a plain `T` may hold a `&Cell` that `Push`'s `x into self` lets it write.
+- `List.Truncate(n)` keeps the first `n` elements; an `n` at or above `Len()` changes nothing. It panics (code 2) for a negative `n`. `HeapList.Truncate(n)` does the same and panics (code 11) when it would drop a linear element, as `Clear` does.
+- `HeapList.SwapRemove(i)` removes and returns element `i` in O(1) by moving the last element into its place, so the order changes. It panics (code 2) out of range.
+- `List.Resize(n, x)` and `HeapList.Resize(a, n, x)` make the length `n`: each keeps the first `n` elements and appends copies of `x`, growing at most once. `T` must be plain (E0701 otherwise). It panics (code 2) for a negative `n`. It is how a body generic in a plain `T` fills a list with one value: there a second `Push(x)` of the same `x` is E0604, since it would store `x` through the copies already in the list, and a plain `T` may hold a `&Cell` that `Push`'s `x into self` lets it write.
 - `Clear` empties the list and keeps its capacity.
 - `WithCapacity(a, n)` makes an empty list with room for exactly `n` elements, and `Cap()` is the room the buffer has. `Reserve(n)` makes room for `n` more, so the next `n` pushes take no growth; a growth it needs is the one a push makes. `ShrinkToFit` makes `Cap() == Len()`: a `List` only when its buffer is the arena's last block, a `HeapList` in place or by moving the elements to a buffer of that size, keeping its own when the allocator refuses one. A negative `n` panics (code 2), and `OutOfMemory` leaves the list unchanged. `HeapList.Reserve(a, n)` and `HeapList.ShrinkToFit(a)` take the allocator, and check it (code 12) only when they allocate or free.
 - `List.Done()` ends the list and returns a `mut []T` that lives as long as the arena.
@@ -308,7 +309,8 @@ A `for` loop takes an iterator by value, never through `&` or `mut` (E0301; [ite
 |---|---|
 | Make | `New(a)`, or `NewKeyed(a, key)` for keys from untrusted input |
 | Store | `Set(k, v)`, `Replace(k, v)`, `Ensure(k, v)`; `Set.Add(x)` |
-| Look up | `Get`, `GetMut`, `Has`, `Len` |
+| Look up | `Get`, `GetMut`, `Has`, `Len`; `KeyHash` and `GetHashed` to hash once |
+| Get or insert | `Entry(&k)`, then `Found`, `Value` or `Insert` |
 | Delete | `Remove`, `Clear` |
 | Size the table | `WithCapacity(a, n)`, `Cap`, `Reserve`, `ShrinkToFit` |
 | Walk | `for (key, value) in m.Iter()`: `key` is `&K` and `value` is `&V`; `m.IterMut()` yields `(key: &K, value: mut V)` (`key: str` on `TextMap`) |
@@ -317,6 +319,8 @@ A `for` loop takes an iterator by value, never through `&` or `mut` (E0301; [ite
 - `Set` on a present key replaces the value. It keeps the stored key and drops the given key and the old value.
 - `Replace` stores the value and returns the old one, so on a `HeapMap` or `TextMap` `V` may be linear. An arena map holds no linear value ([releasing](#releasing-what-a-container-holds)).
 - `Ensure(k, v)` returns the value for `k` as `mut V`, inserting `v` first if the key is absent.
+- `Entry(&k)` hashes `k` once and finds its slot, or the slot it would take; the entry (`MapEntry`, `HeapMapEntry`, `TextMapEntry`) borrows the map `mut` while it lives, so nothing else reads or changes the map until it is done. `Found()` says whether the key is present, `Value()` returns its value as `?mut V`, and `Insert([a,] k, v)` stores an absent key without hashing it again and returns the new value as `mut V`. `Insert` panics (code 8) when the key is present or `k` is not the key the entry was made for. On an arena `Map`, an `Insert` of a linear `K` or `V` is E0701, as `Set` is. On `OutOfMemory` the caller keeps `k` and `v` and the entry is unchanged, so it may retry. `TextMap.Entry(k)` takes the key at once, and its `Insert(a, v)` takes no key.
+- `KeyHash(&k)` returns the hash the map uses for `k`, and `GetHashed(hash, &k)` looks `k` up with that hash in place of hashing it again. It still compares keys, so a hash that is not this map's hash of `k` may give `none` for a present key but never another key's value.
 - `Set.Add(x)` returns `false` when `x` was already a member.
 - `Remove` drops the stored key. In an arena map its memory stays in the arena, and a grown table leaves the old one there.
 - On a `HeapMap` or `TextMap`, `Set`, `Ensure` and `Replace` take the allocator and free what they displace with it ([releasing](#releasing-what-a-container-holds)). `TextMap.Remove(a, k)` frees its copy of the key, if it made one. A `TextMap`'s operations are O(1 + `k.Len()`).
@@ -459,7 +463,7 @@ So a linear value is never dropped behind your back: either the call refuses to 
 | Function | Needs |
 |---|---|
 | `Has`, `Index` | `T: Eq` |
-| `Fill`, `CopyFrom`, `HeapList.Extend`, `List.Extend`, `List.Resize` | `T: Plain` |
+| `Fill`, `CopyFrom`, `HeapList.Extend`, `HeapList.Resize`, `List.Extend`, `List.Resize` | `T: Plain` |
 | `Arena.Slice[T]`, `Arena.SliceAligned[T]` | A zero-valid `T`: its all-zero bytes are a value of it. Both fill their elements with zeros |
 | `Free`, `Set`, `Ensure`, `Replace`, `Remove` and others | The rules above |
 
@@ -2474,6 +2478,26 @@ else a growth checks that a is the list's allocator (code 12 otherwise),
 allocates from a, copies Len() elements when the buffer moves and frees
 the old one.
 
+### `HeapList.Resize`
+
+```
+export HeapList[T].Resize(mut self, a: &Alloc, n: int, x: T into self): OutOfMemory!void
+```
+
+- Errors: OutOfMemory
+
+Makes the length n: keeps the first n elements and appends copies of x
+up to n, growing at most once. The elements are copies, so T must be
+plain: a call with any other T is E0701. The call stores x once, so a
+body generic in T can fill a list with one value; there a second Push of
+the same value is E0604, since it would store it through the copies
+already in the list.
+Panics (code 2) when n < 0. OutOfMemory when the buffer cannot grow, and
+then the list is unchanged. O(n - Len()) for n above Len(), else O(1),
+plus a copy of Len() elements when it grows; a growth checks that a is
+the list's allocator (code 12), allocates from a and frees the old
+buffer. A Resize that does not grow does not look at a.
+
 ### `HeapList.ShrinkToFit`
 
 ```
@@ -2486,6 +2510,29 @@ empty list frees its buffer. When a cannot give the new buffer the list
 keeps its own, unchanged. A list that already fits does not look at a;
 otherwise a must be the list's allocator (code 12 otherwise). O(1) when
 it fits or shrinks in place, else a copy of Len() elements.
+
+### `HeapList.SwapRemove`
+
+```
+export HeapList[T].SwapRemove(mut self, i: int): T
+```
+
+- Flows: The result borrows what self refers to; self is free after the call.
+
+Removes and returns element i, moving the last element into its place,
+so the order of the rest is not kept. Panics (code 2) unless
+0 <= i < Len(). O(1); allocates nothing.
+
+### `HeapList.Truncate`
+
+```
+export HeapList[T].Truncate(mut self, n: int)
+```
+
+Keeps the first n elements and drops the rest, keeping the buffer; n at
+or above Len() changes nothing. Panics (code 2) when n < 0, and (code 11)
+when it would drop a linear element, as Clear does: take such elements
+out with Pop first. O(Len() - n); allocates nothing.
 
 ### `HeapList.WithCapacity`
 
@@ -2546,6 +2593,18 @@ present the given k and v are released with a; a call is E0701 when K or
 V is linear and not Free. OutOfMemory as Set. Expected O(1); growth
 allocates from a.
 
+### `HeapMap.Entry`
+
+```
+export HeapMap[K, V].Entry(mut self, k: &K): HeapMapEntry[K, V] from self, k
+```
+
+- Flows: The result borrows from self and k.
+
+The entry for k: its value when k is present, else the place k goes.
+Hashes k and probes once; Found, Value and Insert do neither again.
+Expected O(1); allocates nothing.
+
 ### `HeapMap.FreeEach`
 
 ```
@@ -2576,6 +2635,18 @@ export HeapMap[K, V].Get(&self, k: &K): ?&V
 
 The value stored for k, or none. Expected O(1); allocates nothing.
 
+### `HeapMap.GetHashed`
+
+```
+export HeapMap[K, V].GetHashed(&self, hash: u64, k: &K): ?&V
+```
+
+- Flows: The result borrows from self.
+
+The value stored for k, or none, probing with hash, which must be this
+map's KeyHash(k): another hash gives none or k's value, never another
+key's. Expected O(1); allocates nothing and does not hash.
+
 ### `HeapMap.GetMut`
 
 ```
@@ -2586,6 +2657,14 @@ export HeapMap[K, V].GetMut(mut self, k: &K): ?mut V
 
 The value stored for k, writable in place, or none. Expected O(1); allocates
 nothing.
+
+### `HeapMap.Has`
+
+```
+export HeapMap[K, V].Has(&self, k: &K): bool
+```
+
+Whether k is present. Expected O(1); allocates nothing.
 
 ### `HeapMap.Iter`
 
@@ -2609,6 +2688,16 @@ export HeapMap[K, V].IterMut(mut self): MapIterMut[K, V] from self
 A mutable iterator over the entries, in the map's unspecified order,
 yielding `(key: &K, value: mut V)` for each live entry once. O(1); a full
 walk is O(capacity).
+
+### `HeapMap.KeyHash`
+
+```
+export HeapMap[K, V].KeyHash(&self, k: &K): u64
+```
+
+The map's hash of k, for GetHashed. A map made by NewKeyed hashes under
+its own key, so the hash belongs to this map. Expected O(1) for a fixed
+size key, O(k's bytes) for text; allocates nothing.
 
 ### `HeapMap.Len`
 
@@ -2728,6 +2817,55 @@ no growth. It hashes as New's maps do. Panics (code 2) when n < 0.
 OutOfMemory when a cannot give the table, and then nothing is
 allocated. O(1); when n > 0 it allocates a table of the smallest
 power-of-two capacity from 8 whose seven eighths hold n.
+
+### `HeapMapEntry`
+
+```
+export view struct HeapMapEntry[K: Hash + Eq, V]
+```
+
+A slot of a HeapMap for one key, made by HeapMap.Entry: the key's value
+when it is present, or the place it goes. While it lives it borrows the
+map mutably and the key it was made with, so the map cannot change under
+it.
+
+### `HeapMapEntry.Found`
+
+```
+export HeapMapEntry[K, V].Found(&self): bool
+```
+
+Whether the entry's key is present. O(1).
+
+### `HeapMapEntry.Insert`
+
+```
+export HeapMapEntry[K, V].Insert(mut self, a: &Alloc, k: K into self, v: V into self): OutOfMemory!mut V from self
+```
+
+- Flows: The result borrows from self.
+- Errors: OutOfMemory
+
+Inserts k with v at the entry's place and returns the value, writable;
+the entry then finds it. k must equal the key the entry was made with,
+and that key must be absent: either is a panic (code 8). Nothing is
+released, so K and V may be linear. OutOfMemory when the table cannot
+grow, and then the caller still owns k and v and the entry is
+unchanged. k is not hashed again: one Eq with the entry's key. Expected
+O(1); growth is amortized O(1), checks that a is the map's allocator
+(code 12) and allocates from a.
+
+### `HeapMapEntry.Value`
+
+```
+export HeapMapEntry[K, V].Value(mut self): ?mut V from self
+```
+
+- Flows: The result borrows from self.
+
+The key's value, writable, or none when the key is absent; after an
+Insert, the inserted value. The value borrows the entry, and so the
+map. O(1); allocates nothing.
 
 ### `HeapText`
 
@@ -3199,6 +3337,18 @@ present the given k and v are dropped, so a call with a linear K or V is
 E0701. OutOfMemory as Set. Expected O(1); growth is amortized O(1) and
 allocates from the arena.
 
+### `Map.Entry`
+
+```
+export Map[K, V].Entry(mut self, k: &K): MapEntry[K, V] from self, k
+```
+
+- Flows: The result borrows from self and k.
+
+The entry for k: its value when k is present, else the place k goes.
+Hashes k and probes once; Found, Value and Insert do neither again.
+Expected O(1); allocates nothing.
+
 ### `Map.Get`
 
 ```
@@ -3208,6 +3358,18 @@ export Map[K, V].Get(&self, k: &K): ?&V
 - Flows: The result borrows from self.
 
 The value stored for k, or none. Expected O(1); allocates nothing.
+
+### `Map.GetHashed`
+
+```
+export Map[K, V].GetHashed(&self, hash: u64, k: &K): ?&V
+```
+
+- Flows: The result borrows from self.
+
+The value stored for k, or none, probing with hash, which must be this
+map's KeyHash(k): another hash gives none or k's value, never another
+key's. Expected O(1); allocates nothing and does not hash.
 
 ### `Map.GetMut`
 
@@ -3250,6 +3412,16 @@ export Map[K, V].IterMut(mut self): MapIterMut[K, V] from self
 A mutable iterator over the entries, in the map's unspecified order,
 yielding `(key: &K, value: mut V)` for each live entry once. O(1); a full
 walk is O(capacity).
+
+### `Map.KeyHash`
+
+```
+export Map[K, V].KeyHash(&self, k: &K): u64
+```
+
+The map's hash of k, for GetHashed. A map made by NewKeyed hashes under
+its own key, so the hash belongs to this map. Expected O(1) for a fixed
+size key, O(k's bytes) for text; allocates nothing.
 
 ### `Map.Len`
 
@@ -3371,6 +3543,54 @@ no growth. It hashes as New's maps do. Panics (code 2) when n < 0.
 OutOfMemory when the arena cannot give the table. O(1); when n > 0 it
 allocates a table of the smallest power-of-two capacity from 8 whose
 seven eighths hold n.
+
+### `MapEntry`
+
+```
+export view struct MapEntry[K: Hash + Eq, V]
+```
+
+A slot of a Map for one key, made by Map.Entry: the key's value when it
+is present, or the place it goes. While it lives it borrows the map
+mutably and the key it was made with, so the map cannot change under it.
+
+### `MapEntry.Found`
+
+```
+export MapEntry[K, V].Found(&self): bool
+```
+
+Whether the entry's key is present. O(1).
+
+### `MapEntry.Insert`
+
+```
+export MapEntry[K, V].Insert(mut self, k: K into self, v: V into self): OutOfMemory!mut V from self
+```
+
+- Flows: The result borrows from self.
+- Errors: OutOfMemory
+
+Inserts k with v at the entry's place and returns the value, writable;
+the entry then finds it. k must equal the key the entry was made with,
+and that key must be absent: either is a panic (code 8). The arena
+frees the entries unconsumed, so a call with a linear K or V is E0701.
+OutOfMemory when the table cannot grow, and then the caller still owns
+k and v and the entry is unchanged. k is not hashed again: one Eq with
+the entry's key. Expected O(1); growth is amortized O(1) and allocates
+from the arena.
+
+### `MapEntry.Value`
+
+```
+export MapEntry[K, V].Value(mut self): ?mut V from self
+```
+
+- Flows: The result borrows from self.
+
+The key's value, writable, or none when the key is absent; after an
+Insert, the inserted value. The value borrows the entry, and so the
+map. O(1); allocates nothing.
 
 ### `MapIter`
 
@@ -4745,6 +4965,18 @@ present the given v is released with a; a call is E0701 when V is linear
 and not Free. OutOfMemory as Set. Expected O(1 + k.Len()); a new key is
 copied, or kept in the table, as Set does.
 
+### `TextMap.Entry`
+
+```
+export TextMap[V].Entry(mut self, k: str): TextMapEntry[V] from self, k
+```
+
+- Flows: The result borrows from self and k.
+
+The entry for k: its value when k is present, else the place k goes.
+Hashes k and probes once; Found, Value and Insert do neither again.
+Expected O(1 + k.Len()); allocates nothing.
+
 ### `TextMap.FreeEach`
 
 ```
@@ -4776,6 +5008,19 @@ export TextMap[V].Get(&self, k: str): ?&V
 
 The value stored for k, or none. Expected O(1 + k.Len()); allocates nothing.
 
+### `TextMap.GetHashed`
+
+```
+export TextMap[V].GetHashed(&self, hash: u64, k: str): ?&V
+```
+
+- Flows: The result borrows from self.
+
+The value stored for k, or none, probing with hash, which must be this
+map's KeyHash(k): another hash gives none or k's value, never another
+key's. Expected O(1 + k.Len()) for the compare; allocates nothing and
+does not hash.
+
 ### `TextMap.GetMut`
 
 ```
@@ -4786,6 +5031,14 @@ export TextMap[V].GetMut(mut self, k: str): ?mut V
 
 The value stored for k, writable in place, or none. Expected O(1 + k.Len());
 allocates nothing.
+
+### `TextMap.Has`
+
+```
+export TextMap[V].Has(&self, k: str): bool
+```
+
+Whether k is present. Expected O(1 + k.Len()); allocates nothing.
 
 ### `TextMap.Iter`
 
@@ -4809,6 +5062,16 @@ export TextMap[V].IterMut(mut self): TextMapIterMut[V] from self
 A mutable iterator over the entries, in the map's unspecified order,
 yielding `(key: str, value: mut V)` for each live entry once. O(1); a full
 walk is O(capacity).
+
+### `TextMap.KeyHash`
+
+```
+export TextMap[V].KeyHash(&self, k: str): u64
+```
+
+The map's hash of k, for GetHashed. A map made by NewKeyed hashes under
+its own key, so the hash belongs to this map. O(k.Len()); allocates
+nothing.
 
 ### `TextMap.Len`
 
@@ -4924,6 +5187,54 @@ An empty map on a with room for n entries, as HeapMap.WithCapacity; the
 copies of long keys are allocated as Set makes them. Panics (code 2)
 when n < 0. OutOfMemory when a cannot give the table, and then nothing
 is allocated. O(1); allocates the table from a when n > 0.
+
+### `TextMapEntry`
+
+```
+export view struct TextMapEntry[V]
+```
+
+A slot of a TextMap for one key, made by TextMap.Entry: the key's value
+when it is present, or the place it goes. While it lives it borrows the
+map mutably and the key's text, so the map cannot change under it.
+
+### `TextMapEntry.Found`
+
+```
+export TextMapEntry[V].Found(&self): bool
+```
+
+Whether the entry's key is present. O(1).
+
+### `TextMapEntry.Insert`
+
+```
+export TextMapEntry[V].Insert(mut self, a: &Alloc, v: V into self): OutOfMemory!mut V from self
+```
+
+- Flows: The result borrows from self.
+- Errors: OutOfMemory
+
+Inserts the entry's key with v and returns the value, writable; the
+entry then finds it. The key must be absent, else a panic (code 8).
+OutOfMemory when copying the key or growing the table fails, and then
+the caller still owns v and the entry is unchanged. The key is not
+hashed again. Expected O(1 + the key's length); a key of 16 bytes or
+more is copied into memory from a, a shorter one is kept in the table,
+and a nonempty key or a growth checks that a is the map's allocator
+(code 12).
+
+### `TextMapEntry.Value`
+
+```
+export TextMapEntry[V].Value(mut self): ?mut V from self
+```
+
+- Flows: The result borrows from self.
+
+The key's value, writable, or none when the key is absent; after an
+Insert, the inserted value. The value borrows the entry, and so the
+map. O(1); allocates nothing.
 
 ### `TextMapIter`
 

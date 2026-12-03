@@ -139,8 +139,8 @@ func TestCImport_RedeclaredVarRuns(t *testing.T) {
 // TestCImport_FuncPtrNotCallable: a function pointer read from C (a struct
 // field, of type ?fn) cannot be called from safe code: reading it out of the
 // C import's struct is E1101 outside unsafe, whether it is called at once or
-// unwrapped first; an extern's function-pointer parameter still takes a Mk
-// function.
+// unwrapped first; an extern's function-pointer parameter, a ?fn, still
+// takes a Mk function as some(F).
 func TestCImport_FuncPtrNotCallable(t *testing.T) {
 	t.Parallel()
 	tools := needTools(t)
@@ -162,7 +162,7 @@ func TestCImport_FuncPtrNotCallable(t *testing.T) {
 			t.Errorf("unexpected %s:\n%s", d.Diag.Code, r.Report.Text(r.Sources))
 		}
 	}
-	r = check(t, Config{Root: writeTree(t, pkg("export Apply(): i32 {\n    unsafe \"k_apply is plain C\" {\n        return k.k_apply(Twice, 3)\n    }\n}\n")), Tools: tools, StdDir: std})
+	r = check(t, Config{Root: writeTree(t, pkg("export Apply(): i32 {\n    unsafe \"k_apply is plain C\" {\n        return k.k_apply(some(Twice), 3)\n    }\n}\n")), Tools: tools, StdDir: std})
 	if len(r.Report.Diags) > 0 {
 		t.Errorf("passing a Mk function to C:\n%s", r.Report.Text(r.Sources))
 	}

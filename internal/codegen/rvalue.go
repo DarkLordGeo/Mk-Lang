@@ -75,6 +75,13 @@ func (fg *fnGen) assign(p mir.Place, rv *mir.Rvalue) {
 	} else {
 		v = value{t: dt, kind: g.reprOf(dt).kind, v: fg.scalarRvalue(rv, dt)}
 	}
+	if p.Proj.Len == 0 && fg.isSSATemp(p.Local) {
+		if v.kind != rScalar || v.v.IsZero() || !fg.ssaVal[p.Local].IsZero() {
+			source.ICEf(fg.spanOf(fg.span), "codegen: invalid definition of SSA temporary _%d", p.Local)
+		}
+		fg.ssaVal[p.Local] = v.v
+		return
+	}
 	d, _ := fg.placeAddr(p)
 	fg.store(d, v)
 }

@@ -29,7 +29,7 @@ import (
 
 func TestSound_ErrKindsMatchTypes(t *testing.T) {
 	t.Parallel()
-	for k, w := range map[types.EvalErrorKind]string{types.EvalFuel: "fuel", types.EvalPanic: "panic", types.EvalRefused: "refused", types.EvalStage: "stage", types.EvalCycle: "cycle"} {
+	for k, w := range map[types.EvalErrorKind]string{types.EvalFuel: "fuel", types.EvalPanic: "panic", types.EvalRefused: "refused", types.EvalStage: "stage", types.EvalCycle: "cycle", types.EvalDataFile: "datafile", types.EvalSetParam: "setparam"} {
 		if int(k) >= len(evalErrKinds) || evalErrKinds[k] != w {
 			t.Errorf("EvalErrorKind %d spells %q, want %q", k, evalErrKinds[min(int(k), len(evalErrKinds)-1)], w)
 		}

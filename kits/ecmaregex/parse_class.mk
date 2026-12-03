@@ -627,6 +627,14 @@ Parser.ReadClassEscapeOrUnit(mut self, v_mode: bool): Error!u32 {
         }
         return val
     }
+    if e == u16(b'k') && !self.flags.IsUnicode() {
+        // As outside a class, \k is a plain k only in a pattern naming no
+        // group (ECMA-262 Annex B).
+        self.saw_k = true
+        if self.named_k {
+            fail InvalidPattern(reason: "invalid \\k escape inside character class", at: esc_pos)
+        }
+    }
     if v_mode {
         if IsVSyntaxChar(e) || IsClassSetPunctuator(e) {
             return u32(e)

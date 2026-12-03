@@ -9,7 +9,7 @@
 // generation, in parity.txt's order (R cases, then H), and is the
 // judged half of TestModelParity: a model unit that passes has the verdict
 // its file states, which TestModelParity (presence part) ties to
-// parity.txt's Go verdict. All 146 must match.
+// parity.txt's Go verdict. All 147 must match.
 
 package corpus
 

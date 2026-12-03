@@ -149,10 +149,10 @@ func (u *unit) calleeName(callee *types.Module, w, member string, isOwn bool, im
 		}
 		id = "i:" + it.Key.String()
 		switch {
+		case c.canSee(u.accessFrom(), it) != accessAllowed:
+			return id, w, "`" + w + "` is private to " + callee.Path
 		case it.Module == u.m.ID:
 			return id, w, u.hiddenHere(w, false)
-		case !it.Exported:
-			return id, w, "`" + w + "` is private to " + callee.Path
 		}
 		if b := u.bindingOf(it.Module); b != "" {
 			return id, b + "." + w, u.hiddenHere(b, false)
@@ -215,7 +215,7 @@ func (u *unit) importedMember(mid types.ModuleID, w, member string) (id, spell, 
 		u.x.rec.signature(it.Key)
 	}
 	id = "i:" + mk.String()
-	if !it.Exported && mid != u.m.ID {
+	if c.canSee(u.accessFrom(), it) != accessAllowed {
 		return id, w, "`" + w + "." + member + "` is private to " + mp
 	}
 	if mid == u.m.ID {
