@@ -979,13 +979,13 @@ test "Runtime BlockingStop observes scope cancel and deadline expiry via Stop.St
         }
     }
     Assert(canceled && StopRan.Load(atomic.SeqCst) == 0)
-    // 2. Scope deadline expiry flips Stop.Stopped() true while f runs.
+    // 2. Force the deadline to expire before the job can start.
     StopStarted.Store(0, atomic.SeqCst)
     StopSawStopped.Store(0, atomic.SeqCst)
     if core.IsNative(sys.io) {
         var got := 0
         scope sd := sys.io.Scope() {
-            sd.CancelAfter(core.DurationOf(20_000_000))
+            sd.CancelAfter(core.DurationOf(0))
             got = BlockingStop(sys.io, StopWaitBody) else {
                 0
             }

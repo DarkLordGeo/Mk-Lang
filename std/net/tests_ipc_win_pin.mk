@@ -126,14 +126,18 @@ test "WinPipeSecurity converts SDDL and refuses empty, oversized and malformed s
 
 // PushOne accepts one client on srv, pushes v with PushHandles and waits
 // for the client to hang up.
-PushOne(srv: mut WinPipeListener, io: Io, v: uint, err_out: mut int) {
+PushOne(srv: mut WinPipeListener, io: Io, v: uint, trust: bool, err_out: mut int) {
     var conn := srv.Accept(io) else {
         *err_out = 1
         return
     }
     defer conn.Close()
     var hs: [1]uint = [v]
-    conn.PushHandles(io, "push".AsBytes(), hs[..]) else {
+    // The untrusted reader rejects the header without draining the payload.
+    // A payload beyond the pipe buffer forces its close ahead of write completion.
+    large: [98304]u8 = [7; 98304]
+    payload := if trust { "push".AsBytes() } else { large[..] }
+    conn.PushHandles(io, payload, hs[..]) else {
         *err_out = 2
         return
     }
@@ -159,7 +163,7 @@ PushedRecv(sy: &System, tag: str, trust: bool): int {
     var push_err := 0
     var verdict := 0
     scope sc := io.Scope() {
-        sc.go PushOne(mut srv, io, shm.handle, mut push_err)
+        sc.go PushOne(mut srv, io, shm.handle, trust, mut push_err)
         var cli := DialWinPipe(io, pname).Must()
         defer cli.Close()
         if trust {

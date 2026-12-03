@@ -135,28 +135,31 @@ test "WinPipe.PushHandles never closes a handle the peer took when the payload w
     }
 }
 
-// ClaimSendThenWait accepts one client, sends v with SendHandles (or
-// PushHandles when push) and waits for the client to hang up.
-ClaimSendThenWait(srv: mut WinPipeListener, io: Io, v: uint, push: bool, err_out: mut int) {
+// ClaimSendThenWait sends one section and waits for the client to hang up.
+// It checks the frame's handles without counting unrelated runtime handles.
+ClaimSendThenWait(srv: mut WinPipeListener, io: Io, v: uint, take: bool, err_out: mut int) {
     var conn := srv.Accept(io) else {
         *err_out = 1
         return
     }
-    defer conn.Close()
     var hs: [1]uint = [v]
-    if push {
-        conn.PushHandles(io, "x".AsBytes(), hs[..]) else {
-            *err_out = 2
-            return
-        }
-    } else {
-        conn.SendHandles(io, "x".AsBytes(), hs[..]) else {
-            *err_out = 2
-            return
-        }
+    conn.SendHandles(io, "x".AsBytes(), hs[..]) else {
+        conn.Close()
+        *err_out = 2
+        return
     }
+    sent := conn.sent.Load()
+    Assert(sent.n == 1 && sent.k[0] == 1)
     var tail: [4]u8 = [0; 4]
     _ = conn.Read(io, mut tail[..]) else { 0 }
+    conn.Close()
+    Assert(!HandleLive(sent.p[0]))
+    // A same-process claim can reuse the closed numbers on the receive
+    // side, where the resulting handle remains live until the join.
+    if !take {
+        Assert(!HandleLive(sent.t[0]))
+        Assert(!HandleLive(sent.h[0]))
+    }
 }
 
 // ClaimRounds runs rounds connections, each sending one section handle;
@@ -183,7 +186,7 @@ ClaimRounds(sy: &System, tag: str, take: bool, rounds: int): int {
             before = ClaimCountLive()
         }
         scope sc := io.Scope() {
-            sc.go ClaimSendThenWait(mut srv, io, shm.handle, false, mut e)
+            sc.go ClaimSendThenWait(mut srv, io, shm.handle, take, mut e)
             var cli := DialWinPipe(io, pname).Must()
             var b: [1]u8 = [0; 1]
             if take {
