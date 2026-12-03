@@ -495,6 +495,72 @@ func TestSTDDYN_WarmCache(t *testing.T) {
 	}
 }
 
+func TestSTDDYN_GenSealPermission(t *testing.T) {
+	const emit = `/// Emits a function before and after requesting a seal.
+export WithSeal(g: mut Gen) {
+    g.Emit(quote {
+        export BeforeSeal(): int {
+            return 41
+        }
+    })
+    g.Seal()
+    g.Emit(quote {
+        export AfterSeal(): int {
+            return 1
+        }
+    })
+}
+`
+	const forward = `import std.dyn
+
+/// Calls another module's generator with the same handle.
+export Forward(g: mut Gen) {
+    dyn.WithSeal(g)
+}
+`
+	const app = `
+export Main(sys: &System) {
+    Assert(BeforeSeal() + AfterSeal() == 42)
+}
+`
+	r := newDynRoot(t, map[string]string{"dyn/seal_fixture.mk": emit})
+	r.write(t, "gens/gens.mk", emit)
+	r.write(t, "forward/forward.mk", forward)
+	for _, tc := range []struct {
+		name, grants, imp, call string
+		want                    bool
+	}{
+		{"ordinary", "", "gens", "gens.WithSeal", false},
+		{"invoking-module-granted", `"app"`, "gens", "gens.WithSeal", false},
+		{"generator-granted", `"gens"`, "gens", "gens.WithSeal", true},
+		{"std-generator", "", "std.dyn", "dyn.WithSeal", true},
+		{"ungranted-forwarder", "", "forward", "forward.Forward", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r.write(t, "pkg.mk", strings.Replace(dynPkg, "unsafe_modules: []", "unsafe_modules: ["+tc.grants+"]", 1))
+			src := "import " + tc.imp + "\n\ngen " + tc.call + "()\n"
+			if tc.want {
+				src += app
+			} else {
+				src += "\nexport Main(sys: &System) {\n}\n"
+			}
+			r.write(t, "app/app.mk", src)
+			out, status := r.mk(t, "check", "--no-cache", ".")
+			if tc.want {
+				if status != 0 {
+					t.Fatalf("authorized generator did not emit usable output, exit %d\n%s", status, out)
+				}
+				return
+			}
+			if status != 1 || !strings.Contains(out, "app/app.mk:3:1: E0903 ") ||
+				!strings.Contains(out, "Gen.Seal requires a standard library generator or an unsafe_modules grant") ||
+				!strings.Contains(out, "\n1 error\n") {
+				t.Fatalf("want one E0903 at the gen line, exit %d\n%s", status, out)
+			}
+		})
+	}
+}
+
 // TestSTDDYN_ErasedIsSealed: the parts of std.dyn's Ref a user module can
 // reach are its four exported methods (Of, Mut, Get, Is): Ref's fields are private (a
 // struct literal and a field read are refused), and a Ref is a view holding
