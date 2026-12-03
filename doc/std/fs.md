@@ -33,6 +33,7 @@ import std.fs
 | List one directory | `Dir.Open`, then `Dir.Next` until `none` |
 | Walk a tree | `Walk`, then `Walker.Next` until `none` |
 | Make and remove | `MakeDir`, `MakeDirAll`, `Remove`, `RemoveAll`, `Rename`, `Copy` |
+| Make a create, rename or remove durable | `SyncDir` (after `File.Sync`) |
 | Temporary files | `CreateTemp`, `TempDir` |
 | Links | `Symlink`, `ReadLink` |
 | Share a file between processes | `File.Lock`, `File.TryLock`, `File.Unlock` |
@@ -1267,6 +1268,27 @@ directory. Exists when something is at link. Unsupported on Windows
 without the privilege to make links (Developer Mode or an elevated
 process). Any other failure is the OS's, as its fs.Error member. One
 runtime call; allocates nothing.
+
+### `SyncDir`
+
+```
+export SyncDir(io: Io, p: str): Error!void
+```
+
+- Errors: Error (Canceled, Utf8Error, Denied, Exists, InvalidPath, IsDirectory, NoSpace, NotDirectory, NotFound, Os(code: i64), Unsupported)
+
+Makes the entries of the directory at p durable: a file created, renamed
+or removed in p survives a power cut once SyncDir returns (File.Sync
+makes a file's bytes durable, not its name). NotFound when nothing is at
+p, NotDirectory when p is a file, Canceled in a cancelled scope; any
+other failure is the OS's, as its fs.Error member. One runtime call;
+O(1) system calls besides the device's flush; allocates nothing.
+
+Linux and macOS fsync the directory (macOS with F_FULLFSYNC where the
+file system takes it); Windows calls FlushFileBuffers on a write handle
+of the directory, so a directory the caller may not write is Denied.
+Under std.sim, where a create, rename or remove is durable at once, it
+only checks that p names a directory.
 
 ### `TempDir`
 

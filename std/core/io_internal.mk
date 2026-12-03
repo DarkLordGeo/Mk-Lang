@@ -416,8 +416,14 @@ export const IoOpTryRecvFrom: u32 = 43
 /// cancelled wait fired after cancel (credit consumed); Unsupported outside
 /// Windows.
 export const IoOpObjectWait: u32 = 44
+/// IoOpDirSync: p a directory's path: the entries made, renamed or removed
+/// in it reach the device (Linux and macOS fsync of the directory, F_FULLFSYNC
+/// where the file system takes it; Windows FlushFileBuffers on a
+/// backup-semantics write handle). A Sim's namespace changes are durable at
+/// once, so it only checks that p names a directory.
+export const IoOpDirSync: u32 = 45
 /// The number of ops; an op at or past it is Unsupported everywhere.
-export const IoOpCount: u32 = 45
+export const IoOpCount: u32 = 46
 
 /// IoOpTermMode's b: set the saved mode p back.
 export const IoTermSaved: i64 = 0
