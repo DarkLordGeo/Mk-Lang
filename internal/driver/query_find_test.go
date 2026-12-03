@@ -16,6 +16,7 @@ import (
 	"debug/pe"
 	"encoding/hex"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -431,5 +432,118 @@ func TestLookupExactNeverFolds(t *testing.T) {
 	}
 	if it, ok := s.LookupExact("Out.Len"); !ok || it.Owner != "Out" || it.Name != "Len" {
 		t.Errorf("LookupExact(Out.Len) = %+v, %v", it, ok)
+	}
+}
+
+func TestImplKey_NativeCodeView(t *testing.T) {
+	const impl = `interface Visit[const N: int] {
+    Score(&self): int
+}
+
+struct X {
+    n: int
+}
+
+impl Visit[ARG] for X {
+    Score(&self): int {
+        return self.n
+    }
+}
+
+export Main(sys: &System): int {
+    x := X(n: 42)
+    return x.Score() - 42
+}
+`
+	const generic = `Score[const N: int](n: int): int {
+    return n + N
+}
+
+export Main(sys: &System): int {
+    return Score[ARG](32) - 42
+}
+`
+	const implKey = "main#impl(main.Visit[ARG] for main.X):Score"
+	// The aligned procedure record occupies at most 65536 bytes,
+	// including a 4-byte header, 35 fixed bytes and the name terminator.
+	const maxName = 65536 - 4 - 35 - 1
+	const atLimit = maxName - (len(implKey) - len("ARG")) - len("0xa")
+	tools := needTools(t)
+	readobj := filepath.Join(filepath.Dir(tools.Clang), "llvm-readobj"+filepath.Ext(tools.Clang))
+	if _, err := os.Stat(readobj); err != nil {
+		notRun(t, "llvm-readobj unavailable: %v", err)
+	}
+	for _, tc := range []struct {
+		name, src, symPrefix string
+		zeros                int
+		exact                bool
+	}{
+		{"short", impl, "mk.main#impl(", 0, true},
+		{"fits", impl, "mk.main#impl(", atLimit, true},
+		{"first_overflow", impl, "mk.main#impl(", atLimit + 1, false},
+		{"long_literal", impl, "mk.main#impl(", 65536, false},
+		{"plain_generic", generic, "mk.main.Score.", 65536, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			arg := "0x" + strings.Repeat("0", tc.zeros) + "a"
+			src := strings.Replace(tc.src, "ARG", arg, 1)
+			dir := t.TempDir()
+			file := filepath.Join(dir, "main.mk")
+			if err := os.WriteFile(file, []byte(src), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			cfg := Config{Root: file, Target: types.X86_64Windows, Profile: types.Dev, Backend: BackendNative, Tools: tools, NoCache: true, Jobs: 2}
+			_, _, objs := incBuild(t, cfg, filepath.Join(dir, "score.exe"))
+			for _, obj := range objs {
+				f, err := pe.NewFile(bytes.NewReader(obj))
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, sym := range f.Symbols {
+					if sym.SectionNumber <= 0 || !strings.HasPrefix(sym.Name, tc.symPrefix) {
+						continue
+					}
+					path := filepath.Join(dir, "score.obj")
+					if err := os.WriteFile(path, obj, 0o644); err != nil {
+						t.Fatal(err)
+					}
+					out, err := exec.Command(readobj, "--codeview", path).CombinedOutput()
+					if err != nil {
+						t.Fatalf("llvm-readobj --codeview: %v\n%s", err, out[max(0, len(out)-512):])
+					}
+					report := string(out)
+					// This compilation record identifies the direct emitter,
+					// so LLVM fallback cannot make the regression pass.
+					if !strings.Contains(report, "VersionName: mk\n") {
+						t.Fatal("Score was not emitted by the native backend")
+					}
+					var found bool
+					for _, entry := range strings.Split(report, "GlobalProcSym {")[1:] {
+						record, _, _ := strings.Cut(entry, "}\n")
+						if !strings.Contains(record, "LinkageName: "+sym.Name+"\n") {
+							continue
+						}
+						_, display, ok := strings.Cut(record, "DisplayName: ")
+						display, _, _ = strings.Cut(display, "\n")
+						if !ok || display == "" || len(display) > maxName {
+							t.Fatalf("Score has no bounded CodeView display name, got %d bytes", len(display))
+						}
+						if tc.exact {
+							want := strings.Replace(implKey, "ARG", arg, 1)
+							if display != want {
+								t.Fatalf("CodeView changed Score's exact %d-byte name", len(want))
+							}
+						}
+						found = true
+						break
+					}
+					if !found {
+						t.Fatal("CodeView is missing Score's procedure record")
+					}
+					return
+				}
+			}
+			t.Fatal("no object defines Score")
+		})
 	}
 }
