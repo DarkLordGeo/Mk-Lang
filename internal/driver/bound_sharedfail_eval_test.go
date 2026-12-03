@@ -1,7 +1,8 @@
 // Why: compile-time evaluation instantiates generics through mono and can
 // reach an impl whose Signature.SharedBeforeFail rejects a cell argument, or
 // smuggle a forbidden generic fn value into runtime code.
-// What: TestBoundSharedBeforeFail_EvalShapes and
+// What: TestBoundSharedBeforeFail_EvalShapes,
+// TestBoundSharedBeforeFail_EvalPolyRecursive and
 // TestBoundSharedBeforeFail_EvalCacheAndFlip.
 // How: checks and builds standalone and multi-module packages covering const
 // and var initializers, fields loops, Box.Free release dispatch, smuggled fn
@@ -488,6 +489,126 @@ export Main(sys: &System): WriteError!void {
 			t.Errorf("callee=%q type=%q, want Put / W", fact(gd, "callee"), fact(gd, "type"))
 		}
 	})
+}
+
+func TestBoundSharedBeforeFail_EvalPolyRecursive(t *testing.T) {
+	bins := `[pkg.Bin(name: "p", root: "src", link_script: "", cpu: "", subsystem: "console")]`
+
+	for _, tc := range []struct {
+		name         string
+		unsafeModule bool
+		src          string
+		want         string
+	}{
+		{
+			name: "phantom-poly-wrapper",
+			src: evalSharedBase + `
+struct Phantom[X] {
+    n: int
+}
+
+struct Poly[T] {
+    next: Phantom[Poly[?T]]
+}
+
+impl[T] Drainer for Poly[T] {
+    Drain(&self): int {
+        return self.next.n
+    }
+
+    Close(self): int {
+        return self.next.n
+    }
+}
+
+Go[Q: Putter](q: &Q, acc: mut int) {
+    q.Put(Poly[int](next: Phantom[Poly[?int]](n: 3)), acc)
+}
+
+Count(): int {
+    var acc := 0
+    p := P(n: 1)
+    Go(&p, mut acc)
+    return acc
+}
+
+const Spent: int = Count()
+
+export Main(sys: &System): WriteError!void {
+    try sys.Print("spent {n}\n", (n: Spent))
+}
+`,
+			want: "spent 6",
+		},
+		{
+			name:         "rawptr-poly-wrapper",
+			unsafeModule: true,
+			src: "import std.raw\n" + evalSharedBase + `
+struct Wrap[X] {
+    p: *X
+}
+
+struct Poly[T] {
+    next: Wrap[Poly[?T]]
+}
+
+impl[T] Drainer for Poly[T] {
+    Drain(&self): int {
+        if raw.IsNull(self.next.p) {
+            return 4
+        }
+        return 0
+    }
+
+    Close(self): int {
+        if raw.IsNull(self.next.p) {
+            return 5
+        }
+        return 0
+    }
+}
+
+Go[Q: Putter](q: &Q, acc: mut int) {
+    q.Put(Poly[int](next: Wrap[Poly[?int]](p: raw.Null[Poly[?int]]())), acc)
+}
+
+Count(): int {
+    var acc := 0
+    p := P(n: 1)
+    Go(&p, mut acc)
+    return acc
+}
+
+const Spent: int = Count()
+
+export Main(sys: &System): WriteError!void {
+    try sys.Print("spent {n}\n", (n: Spent))
+}
+`,
+			want: "spent 9",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var root string
+			if tc.unsafeModule {
+				root = writeTree(t, map[string]string{
+					"pkg.mk":      manifest(map[string]string{"bins": bins, "unsafe_modules": `["src"]`}),
+					"src/main.mk": tc.src,
+				})
+			} else {
+				const file = "main.mk"
+				root = filepath.Join(writeTree(t, map[string]string{file: tc.src}), file)
+			}
+			r := boundSharedSession(t, Config{Root: root, Jobs: 2}).Check()
+			if got := fileLineCodes(r); len(got) != 0 {
+				t.Fatalf("check diagnostics %q, want none\n%s", got, r.Report.Text(r.Sources))
+			}
+			out, status, _ := runDriverProgram(t, root, Config{Jobs: 2})
+			if status != 0 || !strings.Contains(out, tc.want) {
+				t.Fatalf("exit %d, stdout %q, want %q", status, out, tc.want)
+			}
+		})
+	}
 }
 
 func TestBoundSharedBeforeFail_EvalCacheAndFlip(t *testing.T) {

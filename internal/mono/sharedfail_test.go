@@ -2,8 +2,8 @@
 // closed generic instance can be reached, not only direct calls: function
 // values (RvFnRef), function relocations inside consts (RelocFn) and emitted
 // value roots (RootValue).
-// What: TestSharedBeforeFail_FnRef, TestSharedBeforeFail_ConstReloc and
-// TestSharedBeforeFail_ValueRoot.
+// What: TestSharedBeforeFail_FnRef, TestSharedBeforeFail_ConstReloc,
+// TestSharedBeforeFail_ValueRoot and TestSharedBeforeFail_RecordInlineCellReads.
 // How: builds small MIR worlds with a test SharedBeforeFailCellPredicate and
 // verifies that cell arguments emit E0411 without collecting the instance while
 // non-cell arguments collect cleanly.
@@ -258,4 +258,160 @@ func TestSharedBeforeFail_ValueRoot(t *testing.T) {
 			}
 		})
 	}
+}
+
+type sharedReadWorld struct {
+	*sharedWorld
+	fields map[types.ItemID]bool
+	shapes map[types.ItemID]bool
+}
+
+func newSharedReadWorld() *sharedReadWorld {
+	return &sharedReadWorld{
+		sharedWorld: &sharedWorld{world: newWorld(), bad: map[types.TypeID]bool{}},
+		fields:      map[types.ItemID]bool{},
+		shapes:      map[types.ItemID]bool{},
+	}
+}
+
+func (s *sharedReadWorld) ReadFields(item types.ItemID) { s.fields[item] = true }
+func (s *sharedReadWorld) ReadShape(item types.ItemID)  { s.shapes[item] = true }
+
+func (s *sharedReadWorld) structItem(name string) types.ItemID {
+	id := s.items.AddItem(&types.Item{
+		Module: s.mod,
+		Key:    types.ItemKey("m", name),
+		Name:   s.in.Intern(name),
+		Kind:   types.KindStruct,
+		Span:   s.span(),
+	})
+	s.items.Get(id).Decl = &types.StructDecl{}
+	return id
+}
+
+func TestSharedBeforeFail_RecordInlineCellReads(t *testing.T) {
+	t.Parallel()
+
+	t.Run("phantom-poly-recursion", func(t *testing.T) {
+		t.Parallel()
+		rw := newSharedReadWorld()
+		run := rw.sharedFn("Run")
+		p0 := rw.tab.Param(0)
+
+		phantomID := rw.structItem("Phantom")
+		rw.items.Get(phantomID).Decl.(*types.StructDecl).Fields = []types.FieldDecl{
+			{Name: rw.in.Intern("n"), Type: types.Int},
+		}
+
+		polyID := rw.structItem("Poly")
+		polyOpt := rw.tab.Named(polyID, []types.GenericArg{ty(rw.tab.Optional(p0))})
+		rw.items.Get(polyID).Decl.(*types.StructDecl).Fields = []types.FieldDecl{
+			{Name: rw.in.Intern("next"), Type: rw.tab.Named(phantomID, []types.GenericArg{ty(polyOpt)})},
+		}
+
+		polyInt := rw.tab.Named(polyID, []types.GenericArg{ty(types.Int)})
+		if m := CheckSharedBeforeFail(rw, rw.SharedBeforeFailCellPredicate(), run, []types.GenericArg{ty(polyInt)}, 1); m != nil {
+			t.Fatalf("unexpected miss: %+v", m)
+		}
+		for _, id := range []types.ItemID{polyID, phantomID} {
+			if !rw.fields[id] || !rw.shapes[id] {
+				t.Errorf("missing fields/shape read for %s (fields=%v shape=%v)", rw.items.Get(id).Key, rw.fields[id], rw.shapes[id])
+			}
+		}
+	})
+
+	t.Run("rawptr-poly-recursion", func(t *testing.T) {
+		t.Parallel()
+		rw := newSharedReadWorld()
+		run := rw.sharedFn("Run")
+		p0 := rw.tab.Param(0)
+
+		wrapID := rw.structItem("Wrap")
+		rw.items.Get(wrapID).Decl.(*types.StructDecl).Fields = []types.FieldDecl{
+			{Name: rw.in.Intern("p"), Type: rw.tab.RawPtr(p0)},
+		}
+
+		polyID := rw.structItem("Poly")
+		polyOpt := rw.tab.Named(polyID, []types.GenericArg{ty(rw.tab.Optional(p0))})
+		rw.items.Get(polyID).Decl.(*types.StructDecl).Fields = []types.FieldDecl{
+			{Name: rw.in.Intern("next"), Type: rw.tab.Named(wrapID, []types.GenericArg{ty(polyOpt)})},
+		}
+
+		polyInt := rw.tab.Named(polyID, []types.GenericArg{ty(types.Int)})
+		if m := CheckSharedBeforeFail(rw, rw.SharedBeforeFailCellPredicate(), run, []types.GenericArg{ty(polyInt)}, 1); m != nil {
+			t.Fatalf("unexpected miss: %+v", m)
+		}
+		for _, id := range []types.ItemID{polyID, wrapID} {
+			if !rw.fields[id] || !rw.shapes[id] {
+				t.Errorf("missing fields/shape read for %s (fields=%v shape=%v)", rw.items.Get(id).Key, rw.fields[id], rw.shapes[id])
+			}
+		}
+	})
+
+	t.Run("by-value-poly-cycle", func(t *testing.T) {
+		t.Parallel()
+		rw := newSharedReadWorld()
+		run := rw.sharedFn("Run")
+		p0 := rw.tab.Param(0)
+
+		cycleID := rw.structItem("Cycle")
+		rw.items.Get(cycleID).Decl.(*types.StructDecl).Fields = []types.FieldDecl{
+			{Name: rw.in.Intern("next"), Type: rw.tab.Named(cycleID, []types.GenericArg{ty(rw.tab.Optional(p0))})},
+		}
+
+		cycleInt := rw.tab.Named(cycleID, []types.GenericArg{ty(types.Int)})
+		if m := CheckSharedBeforeFail(rw, rw.SharedBeforeFailCellPredicate(), run, []types.GenericArg{ty(cycleInt)}, 1); m != nil {
+			t.Fatalf("unexpected miss: %+v", m)
+		}
+		if !rw.fields[cycleID] || !rw.shapes[cycleID] {
+			t.Errorf("missing fields/shape read for Cycle (fields=%v shape=%v)", rw.fields[cycleID], rw.shapes[cycleID])
+		}
+	})
+
+	t.Run("branching-by-value-poly-cycle", func(t *testing.T) {
+		t.Parallel()
+		rw := newSharedReadWorld()
+		run := rw.sharedFn("Run")
+		p0 := rw.tab.Param(0)
+		one := types.ConstArg{Kind: types.CAValue, Value: intConst(rw.consts, 1)}
+
+		branchID := rw.structItem("Branch")
+		rw.items.Get(branchID).Decl.(*types.StructDecl).Fields = []types.FieldDecl{
+			{Name: rw.in.Intern("a"), Type: rw.tab.Named(branchID, []types.GenericArg{ty(rw.tab.Optional(p0))})},
+			{Name: rw.in.Intern("b"), Type: rw.tab.Named(branchID, []types.GenericArg{ty(rw.tab.Array(one, p0))})},
+		}
+
+		branchInt := rw.tab.Named(branchID, []types.GenericArg{ty(types.Int)})
+		if m := CheckSharedBeforeFail(rw, rw.SharedBeforeFailCellPredicate(), run, []types.GenericArg{ty(branchInt)}, 1); m != nil {
+			t.Fatalf("unexpected miss: %+v", m)
+		}
+		if !rw.fields[branchID] || !rw.shapes[branchID] {
+			t.Errorf("missing fields/shape read for Branch (fields=%v shape=%v)", rw.fields[branchID], rw.shapes[branchID])
+		}
+	})
+
+	t.Run("nested-generic-inline-field", func(t *testing.T) {
+		t.Parallel()
+		rw := newSharedReadWorld()
+		run := rw.sharedFn("Run")
+		p0 := rw.tab.Param(0)
+
+		leafID := rw.structItem("Leaf")
+		boxedID := rw.structItem("Boxed")
+		rw.items.Get(boxedID).Decl.(*types.StructDecl).Fields = []types.FieldDecl{
+			{Name: rw.in.Intern("v"), Type: p0},
+		}
+
+		leafT := rw.tab.Named(leafID, nil)
+		inner := rw.tab.Named(boxedID, []types.GenericArg{ty(leafT)})
+		outer := rw.tab.Named(boxedID, []types.GenericArg{ty(inner)})
+		if m := CheckSharedBeforeFail(rw, rw.SharedBeforeFailCellPredicate(), run, []types.GenericArg{ty(outer)}, 1); m != nil {
+			t.Fatalf("unexpected miss: %+v", m)
+		}
+		for _, id := range []types.ItemID{boxedID, leafID} {
+			if !rw.fields[id] || !rw.shapes[id] {
+				t.Errorf("missing fields/shape read for %s (fields=%v shape=%v)", rw.items.Get(id).Key, rw.fields[id], rw.shapes[id])
+			}
+		}
+	})
 }
