@@ -180,7 +180,8 @@ export Type.Kind(&self): TypeKind
 /// only.
 export Type.Exported(&self): bool
 /// Whether the type is a mutable reference or mutable slice (`mut T` or
-/// `mut []T`). Compile time only.
+/// `mut []T`). O(1) kind lookup that allocates nothing for the result.
+/// Compile time only.
 export Type.IsMut(&self): bool
 /// Type identity. Two Opaque types are the same when they name the same not yet
 /// generated item; a resolved and an Opaque type never are. Compile time only.
@@ -189,28 +190,36 @@ export Type.Same(&self, other: Type): bool
 /// out. Compile time only.
 export Type.Args(&self): []Type
 /// The const integer generic arguments of a named type, in order. Non-integer
-/// or unresolved const arguments fail with E0901. Compile time only.
+/// or unresolved const arguments fail with E0901. O(a) in the generic arguments
+/// for the scan. For a nonempty result it allocates a slice of i64 values.
+/// Compile time only.
 export Type.ConstArgs(&self): []i64
 /// The element type of a reference, slice, array, optional or raw pointer, or
 /// the ok type of a fallible; any other kind is E0901. Compile time only.
 export Type.Elem(&self): Type
 /// The length of a fixed-length array `[N]T`; any other kind or a
-/// non-constant length is E0901. Compile time only.
+/// non-constant length is E0901. O(1) to read a resolved array length.
+/// The result allocates nothing. Compile time only.
 export Type.ArrayLen(&self): int
 /// The parameter types of a `fn` type (`TypeKind.Fn`), in order; `Param.Name`
-/// is `""` and `Param.Const` is `false`. Any other kind is E0901. Compile time
-/// only.
+/// is `""` and `Param.Const` is `false`. Any other kind is E0901. O(p) in
+/// the parameters. For a nonempty result it allocates a slice of handles.
+/// Compile time only.
 export Type.FnParams(&self): []Param
 /// The ok return type of a `fn` type (`TypeKind.Fn`), without its error set
-/// (`Void` for `fn(): E!void` or `fn()`). Any other kind is E0901. Compile
-/// time only.
+/// (`Void` for `fn(): E!void` or `fn()`). Any other kind is E0901. Amortized
+/// O(1) on a function type. Adds one type handle to the run. Compile time only.
 export Type.FnResult(&self): Type
 /// The error type of a `fn` type (`TypeKind.Fn`), or `none` when the `fn`
-/// type cannot fail. Any other kind is E0901. Compile time only.
+/// type cannot fail. Any other kind is E0901. Amortized O(1) on a function type.
+/// For `some` it interns the error set's type and adds one type handle to the
+/// run. Compile time only.
 export Type.FnError(&self): ?Type
 /// The declared type's doc comment: the /// lines directly above it, empty
-/// when there are none or for an unnamed type. Opaque is E0906. Compile time
-/// only.
+/// when there are none or for an unnamed type. Opaque is E0906. For a named
+/// type it builds a declaration view to find the span. The doc lookup is O(n)
+/// in source bytes scanned and copied, plus hashing each source file once per
+/// generator run. Allocates space for nonempty result text. Compile time only.
 export Type.Doc(&self): str
 /// The fields of a struct or error in declaration order, or of a record in
 /// canonical order, with an instance's arguments substituted. Only exported
@@ -241,10 +250,13 @@ export Variant.Name(&self): str
 /// The variant's payload fields, in order. Compile time only.
 export Variant.Fields(&self): []Field
 /// The variant's integer discriminant if known and representable as `i64`;
-/// none when it overflows `i64` or could not be resolved. Compile time only.
+/// none when it overflows `i64` or could not be resolved. O(1) lookup that
+/// allocates nothing. Compile time only.
 export Variant.Discr(&self): ?i64
 /// The variant's doc comment: the /// lines directly above it, empty when
-/// there are none. Compile time only.
+/// there are none. O(n) in source bytes scanned and copied, plus hashing each
+/// source file once per generator run. Allocates space for nonempty result
+/// text. Compile time only.
 export Variant.Doc(&self): str
 
 /// The method's name. Compile time only.
@@ -272,7 +284,9 @@ export Method.HasFlows(&self): bool
 /// and the flows left out. Compile time only.
 export Method.Signature(&self): Code
 /// The method's or function's doc comment: the /// lines directly above it,
-/// empty when there are none. Compile time only.
+/// empty when there are none. O(n) in source bytes scanned and copied, plus
+/// hashing each source file once per generator run. Allocates space for
+/// nonempty result text. Compile time only.
 export Method.Doc(&self): str
 
 /// The parameter's name. Compile time only.

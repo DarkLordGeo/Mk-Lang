@@ -26,12 +26,9 @@ func checkTree(t *testing.T, fixtures map[string]string, src string, args ...str
 	return mkCmd(t, root, stdDir, append(append([]string{"check", "--max-diagnostics", "0"}, args...), "main.mk")...)
 }
 
-// allModulesUses names one item of every user-importable module except
-// std.derive, so that no import is unused (E0208). std.derive is a generator
-// module: nothing outside a gen line can use it, and the driver checks it in
-// every build (the planted case below shows it). std.linux is left out too:
-// off x86_64-linux its import is E0202 target-selected, and this program is
-// checked for Windows as well (TestRt_LinuxOnlyOnX64Linux checks it).
+// allModulesUses names one item from each module used in Use's parameters.
+// The program uses std.codegen in the body and std.derive in a gen line.
+// It leaves out std.linux, which is target-selected and unavailable on Windows.
 var allModulesUses = map[string]string{
 	"std.fs":      "a: fs.Error",
 	"std.net":     "b: net.Error",
@@ -53,8 +50,14 @@ func allModulesProgram(t *testing.T) string {
 	t.Helper()
 	var imports, params []string
 	var usedCodegen bool
+	var deriveDecl string
 	for _, m := range userModules {
-		if m == "std.derive" || m == "std.linux" {
+		if m == "std.linux" {
+			continue
+		}
+		if m == "std.derive" {
+			imports = append(imports, "import std.derive")
+			deriveDecl = "\n\nstruct DeriveProbe {\n    value: int\n}\n\ngen derive.Eq(DeriveProbe)"
 			continue
 		}
 		if m == "std.codegen" {
@@ -76,12 +79,11 @@ func allModulesProgram(t *testing.T) string {
 	if usedCodegen {
 		body = "    if codegen.IsKeyword(\"if\") {\n        return math.Sqrt(g)\n    }\n    return math.Sqrt(g)\n"
 	}
-	return strings.Join(imports, "\n") + "\n\nUse(" + strings.Join(params, ", ") + "): f64 {\n" + body + "}\n\nexport Main(sys: &System) {\n}\n"
+	return strings.Join(imports, "\n") + deriveDecl + "\n\nUse(" + strings.Join(params, ", ") + "): f64 {\n" + body + "}\n\nexport Main(sys: &System) {\n}\n"
 }
 
-// TestStdChecksClean: mk check of every user-importable std module (and so
-// of std.core, std.raw, std.rt, std.sys and std.task, which they import)
-// reports nothing, for x86_64-windows and x86_64-linux.
+// TestStdChecksClean: mk check of userModules (except the target-selected
+// std.linux) and their dependencies reports nothing on Windows and Linux.
 // That covers the particular cases: no E0410 at AtomicInt, AtomicBool,
 // Mutex, Io, Alloc, Heap, no E0602 at str.Split, no
 // E0204 anywhere. mk check runs no clang, so the Linux target needs
