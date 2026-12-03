@@ -5,7 +5,8 @@
 // (checker.Body.PoisonReads) is dropped when that const accounts for it
 // (accounting), and that an untyped const typed in stage 5 that names an
 // early const (a repeat count, a const argument) gets that const's value
-// from the evaluator, as typeConsts runs after initEarly.
+// from the evaluator, as typeConsts runs after initEarly. The cache test
+// also checks a failed const used as a type argument inside a body.
 // How: case tables of small programs, checked and run cold and warm (the
 // front cache and the function cache) and across edits; each test is the
 // witness of one mechanism.
@@ -133,6 +134,60 @@ func TestCheckColdWarm(t *testing.T) {
 				if c.text != "" && !strings.Contains(r.Report.Text(r.Sources), c.text) {
 					t.Errorf("%s: report does not say %q\n%s", run, c.text, r.Report.Text(r.Sources))
 				}
+			}
+		})
+	}
+}
+
+// TestFailedTypeConstArgumentColdWarm checks that a failed type argument
+// has no secondary error, even when its dependency loads from cache and
+// the body with the failed argument is checked again.
+func TestFailedTypeConstArgumentColdWarm(t *testing.T) {
+	const fixture = "../../tests/conformance/codes/E0701_failed_type_const_arg"
+	const withError = `
+WithError() {
+    var b: Buf[Bad]
+    _ = b
+    var n: int = true
+    _ = n
+}
+`
+	for _, tc := range []struct {
+		name, extra string
+		want        []string
+	}{
+		{"const failure", "", []string{"main.mk:8:7:E0701"}},
+		{"independent type error", withError, []string{"main.mk:8:7:E0701", "main.mk:27:18:E0301"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			files := map[string]string{}
+			for _, path := range []string{"pkg.mk", "main.mk", "lib/lib.mk"} {
+				raw, err := os.ReadFile(filepath.Join(fixture, path))
+				if err != nil {
+					t.Fatal(err)
+				}
+				files[path] = string(raw)
+			}
+			files["main.mk"] += tc.extra
+			cfg := Config{Root: writeTree(t, files), CacheDir: t.TempDir()}
+			cold := frontCheck(t, cfg)
+			warm := frontCheck(t, cfg)
+			if !slices.Contains(cold.Trace.ModulesResolved, "lib") || !slices.Contains(cold.Trace.ModulesResolved, "main") {
+				t.Errorf("cold check resolved %q, want lib and main", cold.Trace.ModulesResolved)
+			}
+			if !slices.Contains(warm.Trace.ModulesFromCache, "lib") || !slices.Contains(warm.Trace.ModulesResolved, "main") {
+				t.Errorf("warm check loaded %q and resolved %q, want lib loaded and main resolved", warm.Trace.ModulesFromCache, warm.Trace.ModulesResolved)
+			}
+			for _, run := range []struct {
+				name string
+				res  Result
+			}{{"cold", cold}, {"warm", warm}} {
+				if got := baseLines(run.res); !slices.Equal(got, tc.want) {
+					t.Errorf("%s diagnostics = %q, want %q", run.name, got, tc.want)
+				}
+			}
+			if !bytes.Equal(jsonOf(t, cold), jsonOf(t, warm)) {
+				t.Error("cold and warm JSON reports differ")
 			}
 		})
 	}
