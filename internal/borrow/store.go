@@ -510,7 +510,7 @@ func (c *checker) storeAbstract(ctx *stmtCtx, t rootID, l loanID) {
 		}
 		d := c.errAt(diag.E0604, ctx.span, "this stores a loan of %s into %s, which the signature does not declare%s",
 			c.paramName(lo.param), c.paramName(p), c.viaText(t)).Fact("loan", c.loanFact(l))
-		c.storeFix(d, l, p)       // the clause to write, and its edit
+		c.storeFix(d, l, p, t)    // the clause to write, and its edit
 		c.ctxStateAlt(d, t, l, p) // state reached through a Ctx's field (ctxstore.go)
 		if ctx.term {
 			c.sigFact(d, ctx)
@@ -681,31 +681,42 @@ func makeFlowTargetKey(p types.ParamIndex, path []uint32) flowTargetKey {
 }
 
 func (c *checker) declaredIntoParam(p types.ParamIndex, l loanID) bool {
-	return c.declaredIntoTarget(p, nil, l, true)
+	return c.declaredIntoTarget(p, nil, l, true, nil)
 }
 
 // declaredInto reports whether loan l stored into abstract target t (at field
 // path written, or nil for whole parameter) is covered by a declared flow into
 // parameter p of the body's own signature.
 func (c *checker) declaredInto(p types.ParamIndex, t rootID, written []uint32, l loanID) bool {
-	w := written
-	if len(w) == 0 {
-		if idx := c.paramN2FieldIndex(p, t); idx >= 0 {
-			w = []uint32{uint32(idx)}
-		}
-	}
-	return c.declaredIntoTarget(p, w, l, false)
+	return c.declaredIntoTarget(p, c.storeWritten(p, t, written), l, false, nil)
 }
 
-func (c *checker) declaredIntoTarget(p types.ParamIndex, w []uint32, l loanID, anyField bool) bool {
+// storeWritten is the field path at which a store into abstract target t of
+// parameter p lands: written, or t's own field of p when written is empty.
+func (c *checker) storeWritten(p types.ParamIndex, t rootID, written []uint32) []uint32 {
+	if len(written) == 0 {
+		if idx := c.paramN2FieldIndex(p, t); idx >= 0 {
+			return []uint32{uint32(idx)}
+		}
+	}
+	return written
+}
+
+// flowNode is a parameter, at a field path, that a declared flow reaches.
+type flowNode struct {
+	param types.ParamIndex
+	path  []uint32
+}
+
+// declaredIntoTarget reports whether the signature's flows carry loan l into
+// parameter p at path w (at any path when anyField). offered, when not nil,
+// is one more clause read as if the signature declared it (an E0604's
+// clause, for dropImpliedClauses).
+func (c *checker) declaredIntoTarget(p types.ParamIndex, w []uint32, l loanID, anyField bool, offered *offeredClause) bool {
 	sig := c.env.Sig
 	lo := &c.loans[l]
 	if sig == nil || !lo.abstract {
 		return false
-	}
-	type flowNode struct {
-		param types.ParamIndex
-		path  []uint32
 	}
 	var work []flowNode
 	if x := lo.param; x != types.NoParam && int(x) <= len(sig.Params) {
@@ -720,6 +731,7 @@ func (c *checker) declaredIntoTarget(p types.ParamIndex, w []uint32, l loanID, a
 			}
 		}
 	}
+	work = offered.from(lo.param, lo.inner, work)
 	seen := make(map[flowTargetKey]bool)
 	for len(work) > 0 {
 		cur := work[len(work)-1]
@@ -743,6 +755,7 @@ func (c *checker) declaredIntoTarget(p types.ParamIndex, w []uint32, l loanID, a
 				work = append(work, flowNode{param: s.Into, path: fieldStepNums(s.IntoPath)})
 			}
 		}
+		work = offered.from(cur.param, true, work)
 	}
 	return false
 }

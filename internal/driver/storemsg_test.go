@@ -1,9 +1,10 @@
 // Why: a store that reaches a parameter through a local's held loan is hard
 // to understand unless E0604 and E0505 name the holder and the way out.
 // What: tests of E0604's and E0505's text for such a store (internal/borrow
-// store.go viaText), and of the alternative E0604 gives when no clause can
-// declare the store (storefix.go noClauseAlt), each named after the
-// dogfood program that found it.
+// store.go viaText), of the alternative E0604 gives when no clause can
+// declare the store (storefix.go noClauseAlt), and of the clause it offers
+// when one clause declares another (storefix.go dropImpliedClauses), each
+// named after the program that shows it.
 // How: checks small programs, compares the diagnostic text, then applies
 // the offered clause and checks the fixed program and its callers.
 
@@ -149,6 +150,50 @@ func TestE0604NamesArena(t *testing.T) {
 	const sysArena = "export Main(sys: &System): json.Error|WriteError!void {\n    v := try json.Parse(sys.arena, \"[\\\"a\\\", \\\"b\\\"]\")\n    xs := try Strs(sys.arena, &v)\n    try sys.Print(\"{n}\\n\", (n: xs.Len()))\n}\n"
 	if e := checkText(t, fmt.Sprintf(strs, " into a")+sysArena); !slices.Equal(codes(e), []string{"E0505"}) {
 		t.Errorf("the clause with `sys.arena`: codes %q, want [E0505]:\n%s", codes(e), diagLines(e))
+	}
+}
+
+// TestE0604OuterClauseCoversInner: strings read from the children of a
+// `match` on a `&Tree`, a local exported enum that reaches itself, and
+// pushed into a list in `a` store both the parameter's loan and the loans
+// of what it points at into `a`. The parameter's clause declares every
+// loan of the parameter into `a`, the inner ones among them, so E0604
+// offers it alone, for a function (`root: &Tree into a`) and for a
+// receiver (`&self into a`): `*root into a` and `*self into a`, which it
+// implies, are not listed. Applying the one fix clears the body.
+func TestE0604OuterClauseCoversInner(t *testing.T) {
+	t.Parallel()
+	const tree = "export enum Tree {\n    Leaf(s: str)\n    Branch(kids: List[Tree])\n}\n\n" +
+		"export Tree.Text(&self): ?str {\n    return match self {\n        .Leaf(s) { some(*s) }\n        _ { none }\n    }\n}\n\n"
+	const body = "    var out := List[str].New(a)\n    match %s {\n        .Branch(kids) {\n            for kid in &kids {\n                s := kid.Text() else { continue }\n                try out.Push(s)\n            }\n        }\n        .Leaf { }\n    }\n    return out\n}\n"
+	for _, tc := range []struct{ name, sig, subject, clause string }{
+		{"function", "Strs(a: &Arena, root: &Tree): OutOfMemory!List[str] from a, root {\n", "root", "root: &Tree into a"},
+		{"receiver", "Tree.Strs(&self, a: &Arena): OutOfMemory!List[str] from a, self {\n", "self", "&self into a"},
+	} {
+		src := tree + tc.sig + fmt.Sprintf(body, tc.subject)
+		r := checkText(t, src)
+		if len(r.Report.Diags) != 1 {
+			t.Errorf("%s: want one E0604:\n%s", tc.name, diagLines(r))
+			continue
+		}
+		d := r.Report.Diags[0].Diag
+		if d.Code.String() != "E0604" || !strings.HasSuffix(d.Message, "(`out` holds a loan of `a`, so the store reaches it); write `"+tc.clause+"`") {
+			t.Errorf("%s: got %v %q", tc.name, d.Code, d.Message)
+		}
+		if got := fact(d, "clause"); got != tc.clause {
+			t.Errorf("%s: clause fact %q, want %q", tc.name, got, tc.clause)
+		}
+		if len(d.Fixes) != 1 || len(d.Fixes[0].Edits) != 1 || d.Fixes[0].Edits[0].Text != " into a" {
+			t.Errorf("%s: want one fix writing ` into a`, got %+v", tc.name, d.Fixes)
+			continue
+		}
+		fixed := applyFixes(r, src)
+		if !strings.Contains(fixed, tc.clause) {
+			t.Errorf("%s: fixed text lacks %q:\n%s", tc.name, tc.clause, fixed)
+		}
+		if ok := checkText(t, fixed); len(ok.Report.Diags) != 0 {
+			t.Errorf("%s: the clause E0604 offers does not clear the body:\n%s", tc.name, diagLines(ok))
+		}
 	}
 }
 
