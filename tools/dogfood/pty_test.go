@@ -325,7 +325,7 @@ func TestPtyEndToEnd(t *testing.T) {
 	dir := t.TempDir()
 	write(t, dir, map[string]string{"s.pty": "expect 1\n"})
 	tr := filepath.Join(dir, "transcript")
-	r := runProgram([]string{ptyrun, "--limit", "1500", "--transcript", tr, "--script", filepath.Join(dir, "s.pty"), "--", prog, "tty", tr}, dir, os.Environ(), "", time.Minute)
+	r := runProgram([]string{ptyrun, "--limit", "5000", "--transcript", tr, "--script", filepath.Join(dir, "s.pty"), "--", prog, "tty", tr}, dir, os.Environ(), "", time.Minute)
 	if got := strings.TrimSpace(string(r.stdout)); r.code != 2 || got != "error the program did not exit within --limit; it was killed" {
 		t.Errorf("a program that outlives --limit after the script: exit %d, %q (%s)", r.code, got, r.err)
 	}

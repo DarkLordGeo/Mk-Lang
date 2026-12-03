@@ -5,13 +5,13 @@
 // What: test blocks of std.sys on Linux: the mapped bytes across many
 // detached threads (started one batch at a time, and all at once), and
 // across joined ones.
-// How: TeMapped sums /proc/self/maps and TeThreads reads the Threads line
-// of /proc/self/status; a block waits until every entry has run and the
-// thread count is back to its sample, starts one more thread (whose start
-// gives back what ended threads left), and compares the mapped bytes with
-// the sample, measuring again for up to 10 s (TeSettle). Run by `mk test
-// --std=std.sys --target x86_64-linux -run ThreadExit`
-// (std/sys-threadexit_test.go).
+// How: TeMapped sums accessible (non-PROT_NONE) mappings in /proc/self/maps
+// and TeThreads reads the Threads line of /proc/self/status; a block waits
+// until every entry has run and the thread count is back to its sample, starts
+// one more thread (whose start gives back what ended threads left), and
+// compares the mapped bytes with the sample, measuring again for up to 10 s
+// (TeSettle). Run by `mk test --std=std.sys --target x86_64-linux -run
+// ThreadExit` (std/sys-threadexit_test.go).
 
 import std.core
 import std.raw
@@ -72,7 +72,10 @@ TeSettle(before: u64, bound: u64): u64 {
     }
 }
 
-// TeMapped sums the sizes of the process's mappings in /proc/self/maps.
+// TeMapped sums the sizes of the process's accessible mappings (any of r/w/x
+// set) in /proc/self/maps, skipping PROT_NONE reservations such as guard pages
+// and uncommitted glibc malloc arena regions while counting every committed
+// thread stack, alternate signal stack, and join record.
 TeMapped(): u64 {
     o := OpenFile("/proc/self/maps", 0, false)
     if o.err != core.SysErr.None {
@@ -81,6 +84,7 @@ TeMapped(): u64 {
     var buf: [65536]u8 = [0; 65536]
     var total: u64 = 0
     var lo: u64 = 0
+    var hi: u64 = 0
     var cur: u64 = 0
     var field := 0
     var pos: i64 = 0
@@ -101,11 +105,19 @@ TeMapped(): u64 {
                 cur = 0
                 field = 1
             } else if field == 1 && c == 32 {
-                total += cur - lo
+                hi = cur
+                cur = 0
                 field = 2
             } else if field < 2 {
                 d: u64 = if c >= 97 { u64(c) - 87 } else { u64(c) - 48 }
                 cur = cur * 16 + d
+            } else if field < 5 {
+                if c != 45 {
+                    total += hi - lo
+                    field = 5
+                } else {
+                    field += 1
+                }
             }
         }
     }
@@ -174,20 +186,26 @@ test "ThreadExit 256 detached threads, 32 at a time, give back their stacks and 
     for _ in 0..8 {
         TeRound(32, 1 << 16)
     }
-    after := TeSettle(before, 2 << 20)
-    // A leak is 256 x (64 KiB stack + guard page + 64 KiB alternate stack),
-    // above 32 MiB; what one round leaves until the next start is at most
-    // one thread's.
-    Assert(after < before + (2 << 20))
+    // A leak is 256 x (64 KiB stack + 64 KiB alternate stack), at least 32 MiB
+    // committed (16 MiB for alternate stacks alone). Static mode leaves at most
+    // one thread's mapping; system-libc mode can also commit 132 KiB per
+    // contended glibc malloc arena.
+    bound: u64 = if LibcBuild() { 6 << 20 } else { 2 << 20 }
+    after := TeSettle(before, bound)
+    Assert(after < before + bound)
 }
 
 test "ThreadExit 256 detached threads at once give back their stacks and alternate stacks" {
     TeRound(8, 1 << 20)
     before := TeMapped()
     TeRound(256, 1 << 20)
-    after := TeSettle(before, 2 << 20)
-    // A leak is 256 x (1 MiB stack + guard page + 64 KiB alternate stack).
-    Assert(after < before + (2 << 20))
+    // A leak is 256 x (1 MiB stack + 64 KiB alternate stack), at least 272 MiB
+    // committed (16 MiB for alternate stacks alone). System-libc mode can also
+    // commit 132 KiB per contended glibc malloc arena across the 256-thread
+    // burst.
+    bound: u64 = if LibcBuild() { 12 << 20 } else { 2 << 20 }
+    after := TeSettle(before, bound)
+    Assert(after < before + bound)
 }
 
 test "ThreadExit 128 joined threads give back their stacks and alternate stacks" {
@@ -215,6 +233,9 @@ test "ThreadExit detached and joined threads mixed give back everything" {
         TeRound(8, 1 << 16)
         ThreadJoin(r.value)
     }
-    after := TeSettle(before, 2 << 20)
-    Assert(after < before + (2 << 20))
+    // A leak is 144 x (64 KiB stack + 64 KiB alternate stack), at least 18 MiB
+    // committed (9 MiB for alternate stacks alone).
+    bound: u64 = if LibcBuild() { 6 << 20 } else { 2 << 20 }
+    after := TeSettle(before, bound)
+    Assert(after < before + bound)
 }

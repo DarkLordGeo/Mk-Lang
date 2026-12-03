@@ -184,8 +184,11 @@ test "Runtime Atomic.Wait off a task is panic 16 [exit 101: suspend in callback]
     }
 }
 
+var SlowStarted: atomic.Atomic[i64] = atomic.Atomic[i64].New(0)
+
 // SlowBump holds a pool thread 100 ms, as a blocking foreign call would.
 SlowBump(x: int): int {
+    _ = SlowStarted.FetchAdd(1, atomic.Release)
     sys.SleepNanos(100_000_000)
     return x + 1
 }
@@ -200,6 +203,7 @@ SlowTask(io: Io, ran: &atomic.Atomic[i64], cut: &atomic.Atomic[i64]) {
 }
 
 test "Runtime a cancel takes a queued Blocking job out unrun, and one that runs finishes" (sys: &System) {
+    SlowStarted.Store(0, atomic.SeqCst)
     ran := atomic.Atomic[i64].New(0)
     cut := atomic.Atomic[i64].New(0)
     scope s := sys.io.Scope() {
@@ -207,7 +211,13 @@ test "Runtime a cancel takes a queued Blocking job out unrun, and one that runs 
         for _ in 0..160 {
             s.go SlowTask(sys.io, &ran, &cut)
         }
-        sys.io.Sleep(core.DurationOf(30_000_000)) else {}
+        // Wait until at least one job has entered the blocking pool before cancelling.
+        for _ in 0..5000 {
+            if SlowStarted.Load(atomic.Acquire) >= 1 {
+                break
+            }
+            sys.io.Sleep(core.DurationOf(1_000_000)) else {}
+        }
         s.Cancel()
     }
     Assert(ran.Load(atomic.SeqCst) + cut.Load(atomic.SeqCst) == 160)
