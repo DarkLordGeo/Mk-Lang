@@ -6,7 +6,7 @@ This page is for an agent that writes Mk with priors from Rust, Go or Zig. [Habi
 
 - **Read the whole diagnostic.** A diagnostic carries facts (`loan:`, `holder:`, `needs:`) and often a `fix (proven)`, `fix (compiles)` or `try:` line that names the spelling. For a code you have not met, `mk explain E0503` prints its trigger and its fix class, with a rejected and an accepted example where one exists. Do not guess from the code's number. [Diagnostics](tools.md#3-diagnostics), [`mk explain`](tools.md#mk-explain).
 - **Let `mk fix` write what it can prove.** `mk fix` applies `proven` fixes only, rechecks and repeats. `mk fix --canonical` then applies the [style](style.md) rewrites, and `mk fmt` lays the code out. A `compiles` fix changes what the program does, so you choose it. [Fix classes](tools.md#4-fix-classes).
-- **Run some of the tests.** Go has `go test -run` and Cargo takes a filter. Mk has `mk test --run "wire:"`, which runs the tests whose names contain the text. There is no `--filter` flag. A test is `test "name" { }` or `test "name" (sys: &System) { }`. Its name is a string, unique in its module, so a shared prefix in names selects a group. [`mk test`](tools.md#mk-test), [tests](reference.md#tests).
+- **Run some of the tests.** Go has `go test -run` and Cargo takes a filter. Mk has `mk test --run parse`, which runs the tests whose names contain the text. There is no `--filter` flag. A test is `test "name" { }` or `test "name" (sys: &System) { }`, and its name is a string, unique in its module. [`mk test`](tools.md#mk-test), [tests](reference.md#tests).
 - **Ask the compiler, not your memory.** `mk query sig F` prints a signature with its flows, error set and contracts. `members T` lists a type's members, and `find unwrap` finds the Mk name for a word from another language. `panics F` lists the panic sites `F` reaches, and `perimeter` lists each package's unsafe code and C. `kind T` says whether a type is plain, unique or linear, and why. `why-live F line` names what keeps a loan alive. [Query API](tools.md#5-query-api).
 - **Grep the reference instead of reading it.** `reference.md` is about 15,000 lines. Grep it for an error code (`grep -n E0506 doc/*.md`), a heading, or a signature in [the library surface](reference.md#183-signatures) (`grep -n "^Guard\[T\]\." doc/reference.md`). Each section ends with a table of its error codes.
 
@@ -16,7 +16,7 @@ This page is for an agent that writes Mk with priors from Rust, Go or Zig. [Habi
 - **`IsErr()` and `IsOk()`.** They do not exist. `F().IsErr()` is E0802, because the result is used before its error is handled. Handle the error with `try`, `else` or `match`. [Results](reference.md#results-et).
 - **`return F()` does not pass an error on.** In a function with the same result type as `F`, `return F()` is E0802. Write `return try F()`.
 - **`_ =` does not drop an error.** `_ = F()` on an `E!T` is E0802. Write `_ = F() else { 0 }`, or `F() else {}` for an `E!void`. `_ =` drops a value that is neither linear nor an error, such as the `?E` a release call returns. [Expression statements](reference.md#expression-statements).
-- **`onerr` takes a statement or a block.** `onerr _ = F()` is E0101, because `onerr` takes an expression or a block and `_ = e` is a statement. Write `onerr { _ = F() }`. A bare `onerr F()` whose result is not `void` is E0209. A fallible call with nothing linear to release is `onerr F() else {}`. [`onerr`](reference.md#cleanup-on-the-error-path-onerr).
+- **`onerr` takes an expression or a block.** `onerr _ = F()` is E0101, because `onerr` takes an expression or a block and `_ = e` is a statement. Write `onerr { _ = F() }`. A bare `onerr F()` whose result is not `void` is E0209. A fallible call with nothing linear to release is `onerr F() else {}`. [`onerr`](reference.md#cleanup-on-the-error-path-onerr).
 
 ```mk
 // verdict: ok
@@ -91,7 +91,7 @@ test "Decode rejects one byte as Short" {
 
 ## 3. Borrowing shapes that compile
 
-Mk keeps one set of loans per value and has no lifetime parameters ([why](rationale.md#why-no-lifetime-parameters)). Some shapes that a Rust programmer writes with a lifetime parameter are rejected, and the fix is usually a different shape, not an annotation.
+Mk tracks loans on values and has no lifetime parameters ([why](rationale.md#why-no-lifetime-parameters)). Some shapes that a Rust programmer writes with a lifetime parameter are rejected, and the fix is usually a different shape, not an annotation.
 
 - **Pass a reference to the call that needs it.** Rust code stores `&T` through a setter. In Mk, a struct that already holds a loan from a parameter cannot take a local's loan through an `into self` setter: the loan checker treats the store as reaching the caller's memory (E0505). Pass the reference as a parameter of the method that uses it, or build the struct with both loans at once: `Pool.New(a: &Arena, log: &Log): Pool from a, log`. A struct that holds no other loan can take the setter. [`into`](memory.md#r11-into-and-q-into-p).
 
@@ -185,8 +185,8 @@ Run(): int {
 }
 ```
 
-- **Drop a stack, do not take it apart.** A part moved out of a struct keeps every loan the struct held, since a value has one set of loans. An inner layer taken out of an outer one that borrows `pool` still borrows `pool` (E0502 at the next write to it). Let the stack die and build a new one over the same state. [Values hold loans](memory.md#r7-values-hold-loans).
-- **A value moved out through a lock guard keeps the lock's loan.** `full := Replace(g.Mut(), fresh)` under `Mutex.Lock` gives a `full` that still borrows the struct that holds the mutex, so freeing or moving that struct while `full` lives is E0503. This is a current limitation of the loan checker, not a rule to design around. The same `Replace` on a plain field compiles. Until it is lifted, keep the buffers where they are: work on them under the guard, or keep two in the shared struct and switch an index between them. [Mutexes](reference.md#mutexes).
+- **Drop a stack, do not take it apart.** Once a stack has been used through `mut`, a layer taken out of it, by an `Into(self)` method or by a destructure, still borrows what the whole stack borrowed. An inner sink taken out of a layer over `pool` still borrows `pool` (E0502 at the next write to `pool`). Let the stack die and build a new one over the same state. [Values hold loans](memory.md#r7-values-hold-loans).
+- **A value moved out through a lock guard keeps the lock's loan.** `full := Replace(g.Mut(), fresh)` under `Mutex.Lock` gives a `full` that still borrows the struct that holds the mutex, so freeing or moving that struct while `full` lives is E0503. This is a current limitation of the loan checker, not a language rule. The same `Replace` on a plain field compiles. Until it is lifted, keep the buffers where they are: work on them under the guard, or keep two in the shared struct and switch an index between them. [Mutexes](reference.md#mutexes).
 
 ## 4. Literals and constants
 
