@@ -562,6 +562,21 @@ export Main(sys: &System) {
 	}
 }
 
+func TestGen_MultilineProvenanceTestIsSelectable(t *testing.T) {
+	const name = "TestGen_MultilineOutputProvenance"
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.CommandContext(t.Context(), exe, "-test.list", "^"+name+"$").CombinedOutput()
+	if err != nil {
+		t.Fatalf("list tests: %v\n%s", err, out)
+	}
+	if got := strings.TrimSpace(string(out)); got != name {
+		t.Errorf("multiline output provenance test is listed as %q, want %q", got, name)
+	}
+}
+
 func TestGen_SealReviewMultiline(t *testing.T) {
 	r := newDynRoot(t, nil)
 	r.write(t, "pkg.mk", strings.Replace(dynPkg, "unsafe_modules: []", `unsafe_modules: ["gens"]`, 1))
