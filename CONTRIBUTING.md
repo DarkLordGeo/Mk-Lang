@@ -48,6 +48,48 @@ go run ./cmd/mk corpus --all   # the same, plus the units in tests/conformance
 
 `go test ./std` builds and runs many Mk programs and takes a long time. While you work on one package, test that package: `go test ./internal/borrow`. To judge one document, run `go run ./cmd/mk corpus --only "doc/memory.md:*"`.
 
+### Running tests in batches
+
+Tests run at three levels. Each check has one home, so nothing waits on a suite that another level already runs.
+
+| Level | When | What runs |
+|---|---|---|
+| Inner loop | While you change code | Only the tests that cover the change |
+| Merge check | Before a change merges; several ready changes share one check | Build, archtest, test compilation, the batch's new and changed tests, the strict corpus |
+| Rolling gate | In the background on the integration branch, never blocking a merge | Whole-package suites, the full corpus, the soundness mutants, the Linux tests |
+
+The inner loop:
+
+- Name the tests: `go test -p 2 -run '^(TestA|TestB)$' ./internal/driver`, `mk test --run "<name>" --std std.http`, `mk corpus --only "doc/memory.md:*"`.
+- Put flags before the package or path. `mk test --std std.http --run X` ignores `--run` and runs nothing.
+
+The merge check:
+
+- `go build -o mk.exe ./cmd/mk`, then `gofmt -l` and `go vet` over the changed packages.
+- `go test -p 2 ./internal/archtest`.
+- `go test -p 2 -run '^$' ./...` compiles every test binary and runs none. It catches a change that breaks another package's tests, in minutes.
+- The new and changed tests of every change in the batch: one `go test` per package, with their names joined into one `-run` alternation.
+- `mk corpus --all --strict`.
+- A stress run (`-count 20`) belongs to the change that needs it, once. A merge runs each named test once.
+
+The rolling gate:
+
+- It runs one pass at a time, always on the newest commit of the integration branch.
+- Each pass runs `go test -p 2 -short -json` over the packages changed since the last pass, plus `./internal/driver`. It compares the failing test names with the last pass.
+- A new failure first runs again alone, because load flakes exist. If it is still red, the first-parent merges between the two passes name the change that caused it. That change is fixed or reverted.
+- `./...`, `./std` and the `MK_SOUND=1` mutants run once more on the exact commit that is released. That last pass is the release gate.
+
+Batching rules everywhere:
+
+- Run one `go test` per package, with a combined `-run`, never one per test.
+- `-p 2` runs two packages at once.
+- Go's test cache skips packages whose inputs did not change, so pass `-count=1` only to run a test again.
+- `GOOS=linux go vet ./...` and `GOOS=linux go test -run '^$' ./...` check the Linux build without WSL, at any time.
+- The WSL tests stay serialized (see [Linux tests and WSL](#linux-tests-and-wsl)), but they are batched too: one `go test -p 1` per package group, with a combined `-run`. Start them when most of the work has merged, then run only the later merges and the packages they touched.
+- Timing tests (`MK_TIMING=1`) never join a batch.
+
+A test that fails before your change is not yours. Run it at the base commit before you blame the change. Tests known to fail are listed with their owner.
+
 ### The evidence directory
 
 Some tests check Mk against outside data that is too large for the repository or under its own licence. They read it from the evidence directory: `$MK_EVIDENCE`, and in most tests, when it is unset, `Mk-evidence` beside the repository (the driver itself reads `$MK_EVIDENCE` only). It is not part of the repository, and the tests that need it skip without it, naming `MK_EVIDENCE`. Its parts:
@@ -157,6 +199,24 @@ From `editors/vscode`, after `npm ci`:
 [doc/editors.md](doc/editors.md#vs-code) is the extension's user documentation.
 
 ## Rules
+
+### Review findings, scope and technical debt
+
+Every finding from a review, a verifier or a failing check gets one severity:
+
+| Severity | What it is |
+|---|---|
+| Critical | A soundness hole, a use after free or double free, a data race, a miscompilation, undefined behaviour in the LLVM IR, a security bypass |
+| High | The bug still reachable through a variant; a crash or ICE on any input; wrong output; a stale cache; nondeterminism; a leak; a test that passes without its fix; another test broken |
+| Medium | Part of the task left undone; a broken repository rule (archtest, file headers, documentation); valid code rejected; a performance regression |
+| Low | Style and clarity |
+
+- Only Critical and High findings block a merge. The change that found them fixes them, with a test that fails without the fix.
+- Medium and Low findings never block, and the change that found them does not fix them. Add each one to [TECH-DEBT.md](TECH-DEBT.md) and merge.
+  - Reviews always find more Medium and Low findings, so letting them block means the work never lands.
+- One review per change. A fix for a Critical or High finding is proven by its test, not by another review. A verifier asks only two things: are the Critical and High findings fixed, and is there a new one?
+- A change does what its task says. Anything found outside it is recorded, not fixed in place: in TECH-DEBT.md, or as a new task if it is Critical or High.
+- Technical debt is paid in batches of its own, grouped by area, between milestones, never mixed into feature work. An item that turns out to be Critical or High moves out of TECH-DEBT.md and becomes a task.
 
 ### Dependencies
 
