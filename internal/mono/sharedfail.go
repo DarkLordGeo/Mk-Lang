@@ -76,11 +76,22 @@ func CheckSharedBeforeFail(env Env, pred func(types.TypeID) bool, item types.Ite
 	return miss
 }
 
+// maxInlineCellRecur bounds how deep one constructor may nest inside itself
+// on a single walk path; maxInlineCellInstances caps how many nested instances
+// of one constructor recordInlineCellReads enters across the whole walk.
+const (
+	maxInlineCellRecur     = 64
+	maxInlineCellInstances = 4096
+)
+
 // recordInlineCellReads walks the types held inline inside t and reports every
 // struct, enum or error declaration it reaches to fr and sr.
 func recordInlineCellReads(items *types.Items, tab *types.Table, t types.TypeID, fr FieldsReader, sr ShapeReader) {
 	seen := map[types.TypeID]bool{}
+	seenItem := map[types.ItemID]bool{}
 	seenErr := map[types.ItemID]bool{}
+	onPath := map[types.ItemID]int{}
+	met := map[types.ItemID]int{}
 	var walk func(types.TypeID)
 	walk = func(cur types.TypeID) {
 		if cur == types.NoType || seen[cur] {
@@ -112,36 +123,40 @@ func recordInlineCellReads(items *types.Items, tab *types.Table, t types.TypeID,
 				walk(f.Type)
 			}
 		case types.KNamed:
-			for _, a := range ty.Args {
-				if !a.IsConst {
-					walk(a.Type)
+			it := items.Get(ty.Item)
+			sd, isStruct := it.Decl.(*types.StructDecl)
+			ed, isEnum := it.Decl.(*types.EnumDecl)
+			if !isStruct && !isEnum {
+				return
+			}
+			if !seenItem[ty.Item] {
+				seenItem[ty.Item] = true
+				if fr != nil {
+					fr.ReadFields(ty.Item)
+				}
+				if sr != nil {
+					sr.ReadShape(ty.Item)
 				}
 			}
-			it := items.Get(ty.Item)
-			switch d := it.Decl.(type) {
-			case *types.StructDecl:
-				if fr != nil {
-					fr.ReadFields(ty.Item)
+			if onPath[ty.Item] > 0 {
+				met[ty.Item]++
+				if onPath[ty.Item] >= maxInlineCellRecur || met[ty.Item] > maxInlineCellInstances {
+					return
 				}
-				if sr != nil {
-					sr.ReadShape(ty.Item)
-				}
-				for _, f := range d.Fields {
+			}
+			onPath[ty.Item]++
+			if isStruct {
+				for _, f := range sd.Fields {
 					walk(Subst(tab, f.Type, ty.Args))
 				}
-			case *types.EnumDecl:
-				if fr != nil {
-					fr.ReadFields(ty.Item)
-				}
-				if sr != nil {
-					sr.ReadShape(ty.Item)
-				}
-				for _, v := range d.Variants {
+			} else {
+				for _, v := range ed.Variants {
 					for _, f := range v.Fields {
 						walk(Subst(tab, f.Type, ty.Args))
 					}
 				}
 			}
+			onPath[ty.Item]--
 		}
 	}
 	walk(t)
