@@ -4,6 +4,7 @@ Every user-visible change to Mk, newest first. The format follows [Keep a Change
 
 ## Unreleased
 
+- Fixed an internal compiler error (`check.Layout: std.core.Slice has no struct or enum declaration`) when compile-time evaluation, in a `const` or under `mk test --prop`, reached a `Slice[T]` function that passes its `mut self` on as `&self`, such as `GetMut`.
 - Bumped compiler interface cache schema to `FormatVersion = 4` (`mk.*.v4` domains).
 - Added indirect-call value-profile histograms (`VPTarget`, `VPSite`, `Record.VP`) to `.mkprof` PGO profiles while preserving v1 format compatibility.
 - Extended AST and type/interface representations for multi-target/pathed `into` flows, multi-scrutinee and guarded `match` arms, the built-in `Freeze` bound, explicit integer tags on payload enums, and private algebraic lifetime summaries (`BoundarySummary`).
