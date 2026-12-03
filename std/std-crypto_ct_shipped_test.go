@@ -1,12 +1,15 @@
-// Why: the constant-time tests read a --debug build (symbols kept, no leaf
-// inlining), which is not the code a release build ships.
-// What: TestSTDCRYPTO_ReadBodiesAreShipped, across all eleven builds.
+// Why: the constant-time tests read a --release --symbols build (symbols kept),
+// and must verify its machine code matches the stripped shipped release build.
+// What: TestSTDCRYPTO_ReadBodiesAreShipped, across all eleven builds, plus
+// ctInlinedInto and ctInlined for reading DWARF inlined-subroutine records.
 // How: every read function's body, addresses masked, must appear as a run of
 // consecutive instructions in the stripped shipped .text.
 
 package std
 
 import (
+	"debug/dwarf"
+	"debug/elf"
 	"fmt"
 	"os"
 	"os/exec"
@@ -16,6 +19,103 @@ import (
 	"strings"
 	"testing"
 )
+
+// ctInlinedInto maps a function, by name with its instance hash stripped,
+// to the out-of-line functions of a build that hold an inlined copy of it,
+// by their symbol names.
+type ctInlinedInto map[string]map[string]bool
+
+var ctGenericArgsRe = regexp.MustCompile(`\[[^\]]*\]`)
+
+// ctInlined reads an ELF's DWARF: for each inlined subroutine, the
+// outermost subprogram (the out-of-line function) whose body holds it.
+func ctInlined(t *testing.T, exe string) ctInlinedInto {
+	t.Helper()
+	f, err := elf.Open(exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	d, err := f.DWARF()
+	if err != nil {
+		t.Fatalf("%s: DWARF: %v", exe, err)
+	}
+	symAt := map[uint64]string{}
+	if syms, err := f.Symbols(); err == nil {
+		for _, s := range syms {
+			if elf.ST_TYPE(s.Info) == elf.STT_FUNC && s.Value != 0 && strings.HasPrefix(s.Name, "mk.") {
+				symAt[s.Value] = s.Name
+			}
+		}
+	}
+	name := func(e *dwarf.Entry) string {
+		if n, ok := e.Val(dwarf.AttrLinkageName).(string); ok {
+			return n
+		}
+		n, _ := e.Val(dwarf.AttrName).(string)
+		if n != "" && !strings.HasPrefix(n, "mk.") {
+			n = "mk." + ctGenericArgsRe.ReplaceAllString(n, "")
+		}
+		return n
+	}
+	// Names by offset first: an abstract origin can come later in a unit.
+	names := map[dwarf.Offset]string{}
+	for r := d.Reader(); ; {
+		e, err := r.Next()
+		if err != nil {
+			t.Fatalf("%s: DWARF: %v", exe, err)
+		}
+		if e == nil {
+			break
+		}
+		if e.Tag == dwarf.TagSubprogram || e.Tag == dwarf.TagInlinedSubroutine {
+			names[e.Offset] = name(e)
+		}
+	}
+	of := func(e *dwarf.Entry) string {
+		if o, ok := e.Val(dwarf.AttrAbstractOrigin).(dwarf.Offset); ok {
+			return names[o]
+		}
+		return name(e)
+	}
+	into := ctInlinedInto{}
+	// outer[i] is the out-of-line function open at depth i, "" if none.
+	var outer []string
+	for r := d.Reader(); ; {
+		e, _ := r.Next()
+		if e == nil {
+			break
+		}
+		if e.Tag == 0 {
+			if len(outer) > 0 {
+				outer = outer[:len(outer)-1]
+			}
+			continue
+		}
+		cur := ""
+		if len(outer) > 0 {
+			cur = outer[len(outer)-1]
+		}
+		switch {
+		case e.Tag == dwarf.TagSubprogram && cur == "" && e.Val(dwarf.AttrLowpc) != nil:
+			if pc, ok := e.Val(dwarf.AttrLowpc).(uint64); ok && symAt[pc] != "" {
+				cur = symAt[pc]
+			} else {
+				cur = of(e)
+			}
+		case e.Tag == dwarf.TagInlinedSubroutine && cur != "":
+			fn := cr2CtInstance.ReplaceAllString(of(e), "")
+			if into[fn] == nil {
+				into[fn] = map[string]bool{}
+			}
+			into[fn][cur] = true
+		}
+		if e.Children {
+			outer = append(outer, cur)
+		}
+	}
+	return into
+}
 
 // ctMaskRe matches what a relink can move: a number in hex (an address, a
 // displacement, a rip-relative offset) and a symbol in angle brackets.
@@ -76,7 +176,7 @@ func ctPad(s string) bool {
 }
 
 // ctShippedBodies returns a note for each function read (by checked) in
-// the --debug disassembly ins whose masked body is not a run of shipped.
+// the --symbols disassembly ins whose masked body is not a run of shipped.
 func ctShippedBodies(ins []ctInsn, shipped []string, checked func(string) bool) []ctBodyNote {
 	bodies := map[string][]string{}
 	var order []string
@@ -151,14 +251,12 @@ func ctDis(t *testing.T, objdump, root, stdDir, name string, flags ...string) st
 }
 
 // TestSTDCRYPTO_ReadBodiesAreShipped: the constant-time tests read a
-// --debug build, since a release ELF link without --debug passes
-// --strip-all and the disassembly is read by symbol; and --debug turns off
-// the leaf inliner, so a --debug build is not the shipped code. This test
-// checks that every function the four tests read has, addresses masked,
-// the same instructions in the shipped build (no --debug, symbols
-// stripped), in all eleven builds, PGO included. The shipped .text is one
-// unnamed stream, so each read body is looked for in it as a run of
-// consecutive instructions.
+// --release --symbols build (keeping the symbol table and DWARF line/inline
+// tables instead of passing --strip-all). This test checks that every
+// function the four tests read has, addresses masked, the same instructions
+// in the stripped shipped build (no --symbols), in all eleven builds, PGO
+// included. The shipped .text is one unnamed stream, so each read body is
+// looked for in it as a run of consecutive instructions.
 func TestSTDCRYPTO_ReadBodiesAreShipped(t *testing.T) {
 	objdump := cryptoObjdump()
 	if objdump == "" {
@@ -195,7 +293,7 @@ func TestSTDCRYPTO_ReadBodiesAreShipped(t *testing.T) {
 			if p.pgo {
 				pgo = "--pgo=" + h2CtProfile(t, root, stdDir)
 			}
-			ins := ctParse(ctDis(t, objdump, root, stdDir, "debug.elf", "--debug", pgo))
+			ins := ctParse(ctDis(t, objdump, root, stdDir, "symbols.elf", "--symbols", pgo))
 			shipped := ctStream(ctDis(t, objdump, root, stdDir, "shipped.elf", pgo))
 			fns := map[string]bool{}
 			for _, x := range ins {
@@ -205,14 +303,14 @@ func TestSTDCRYPTO_ReadBodiesAreShipped(t *testing.T) {
 			}
 			read := len(fns)
 			if read == 0 {
-				t.Fatal("the --debug build holds no function the test reads")
+				t.Fatal("the --symbols build holds no function the test reads")
 			}
 			for _, n := range ctShippedBodies(ins, shipped, p.checked) {
 				if n.same {
 					t.Logf("%s: %s, so its reading holds for the shipped code", n.fn, n.detail)
 					continue
 				}
-				t.Errorf("%s: %s, so the constant-time reading of the --debug body does not cover the shipped code: read the shipped copy", n.fn, n.detail)
+				t.Errorf("%s: %s, so the constant-time reading of the --symbols body does not cover the shipped code: read the shipped copy", n.fn, n.detail)
 			}
 			t.Logf("%d read functions, %d shipped instructions", read, len(shipped))
 		})

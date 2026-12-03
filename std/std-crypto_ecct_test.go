@@ -108,22 +108,20 @@ var cr2EcCtAllow = map[string]int{
 	// The identity branch cannot be taken for a valid secret.
 	"mk.std.crypto.EcSecret:Public": 2,
 	// Main: the error tags of the probe's tries (FromBytes's too under PGO;
-	// in release FromBytes is inlined, and Main tests its two public range
-	// answers, EcP256Valid's and P256nDecode's: BadKey), Print's write
-	// error tags (13, 7 in release) and seven inlined Writer.Bytes pairs:
-	// the remaining capacity and the empty buffer, which move only with
-	// the text already printed.
-	"mk.main.Main": 37,
+	// in release FromBytes, ParseSign, and EcSecret:Wipe are inlined, adding
+	// their public range checks, key-kind dispatch, and Wipe alignment/length
+	// tests), Print's write error tags, and inlined Writer.Bytes remaining-
+	// capacity and empty-buffer tests.
+	"mk.main.Main": 90,
 	// ParseSign, the probe's: ParsePrivateKey's error tag, the match on the
-	// parsed key's kind (the DER's, public) and EcdsaSign's error tag; in
-	// release the inlined Wipe of t (EcSecret:Wipe): the head's count from
-	// the stack address and the tail's tests of i against the length 32.
-	"mk.main.ParseSign": 7,
-	// Generate: the curve, Random's try edge, and the inlined Wipe of b
-	// (the unrolled head's tests of constants, andl $7, cmpq of the
-	// length). The draw's range check (js, ptest) is the rejection loop's
-	// back edge: it shows only whether a discarded draw was out of range.
-	"mk.std.crypto.EcSecret:Generate": 13,
+	// parsed key's kind (the DER's, public) and EcdsaSign's error tag (inlined
+	// into Main in release; out of line at 3 in release-pgo).
+	"mk.main.ParseSign": 3,
+	// Generate: the curve, Random's try edges, and the inlined Wipe of b
+	// (the unrolled alignment head, andl $7, cmpq of the 32-byte length).
+	// The draw's range check (js, ptest) is the rejection loop's back edge:
+	// it shows only whether a discarded draw was out of range.
+	"mk.std.crypto.EcSecret:Generate": 15,
 	"mk.std.crypto.Random":            0,
 	// The DER structure, all public: tags, classes, the constructed bit,
 	// lengths, the version INTEGER's bytes, the OIDs' bytes (KeySame and
@@ -146,14 +144,14 @@ var cr2EcCtAllow = map[string]int{
 	// element's constructed byte (cmpb $0x0 after its tag against 0x10),
 	// public, which the classifier does not take for a check.
 	"mk.std.crypto.ParsePrivateKey": 38,
-	"mk.std.crypto.KeyAlgorithm":    51,
-	"mk.std.crypto.KeyEc":           55,
+	"mk.std.crypto.KeyAlgorithm":    48,
+	"mk.std.crypto.KeyEc":           71,
 	"mk.std.crypto.KeyUint":         11, // DER INTEGER type, length, sign and leading zero encoding
 	"mk.std.crypto.KeySame":         0,
 	"mk.std.crypto.KeyIs":           0, // inlined in every build (cr2EcCtAbsent), read in KeyEc and its other callers (read at 2 out of line)
 	"mk.std.crypto.KeyBits":         0,
-	// The inlined Wipe of d's 32 bytes.
-	"mk.std.crypto.EcSecret:Wipe": 12,
+	// The inlined Wipe of d's 32 bytes (inlined into Main in release; out of line at 4 in release-pgo).
+	"mk.std.crypto.EcSecret:Wipe": 4,
 	// Crypto's Wipe wrapper is inlined in both builds. The kernel's
 	// out-of-line body tests the buffer length, alignment of the address,
 	// and the word and byte loop counters.
@@ -258,20 +256,18 @@ var cr2EcCtAllow = map[string]int{
 // whose two builds read different counts, at the count each build has (from
 // the test's -v log), every one at or below the reading above.
 var cr2EcCtByBuild = ctByBuild{
-	"mk.main.Main":                    {"release": 32},
-	"mk.main.ParseSign":               {"release-pgo": 3},
+	"mk.main.Main":                    {"release-pgo": 37},
 	"mk.std.crypto.Drbg:New":          {"release-pgo": 4},
 	"mk.std.crypto.Drbg:Next":         {"release-pgo": 4},
 	"mk.std.crypto.EcSecret:Generate": {"release-pgo": 2},
-	"mk.std.crypto.EcSecret:Wipe":     {"release-pgo": 4},
 	"mk.std.crypto.EcdhShared":        {"release-pgo": 6},
-	"mk.std.crypto.EcdsaSign":         {"release-pgo": 21},
-	"mk.std.crypto.KeyAlgorithm":      {"release-pgo": 23},
-	"mk.std.crypto.KeyEc":             {"release": 20},
+	"mk.std.crypto.EcdsaSign":         {"release-pgo": 25},
+	"mk.std.crypto.KeyAlgorithm":      {"release-pgo": 22},
+	"mk.std.crypto.KeyEc":             {"release-pgo": 55},
 	"mk.std.crypto.P256PtFromBytes":   {"release-pgo": 5},
 	"mk.std.crypto.P256PtXBytes":      {"release": 0},
-	"mk.std.crypto.KeyUint":           {"release-pgo": 8},
-	"mk.std.crypto.ParsePrivateKey":   {"release": 12},
+	"mk.std.crypto.KeyUint":           {"release-pgo": 9},
+	"mk.std.crypto.ParsePrivateKey":   {"release": 17},
 	"mk.std.crypto.SigEncode":         {"release-pgo": 0},
 	"mk.std.simd.kernel.Wipe":         {"release": 12},
 }
@@ -280,17 +276,18 @@ var cr2EcCtByBuild = ctByBuild{
 // non-induction back edges (ctClassifyBack [2]), each read as public or
 // rejection-sampling outcome (never secret).
 var cr2EcCtBack = ctBackTable{
-	"mk.main.Main":                    {"release": 6},                     // try error-tag jumps to Main's shared error block
+	"mk.main.Main":                    {"release": 2},                     // try error-tag jumps to Main's shared error block
 	"mk.std.crypto.DerIntLen":         {"release-pgo": 1},                 // leading zero-byte skip on public signature (r, s)
 	"mk.std.crypto.Drbg:New":          {"release-pgo": 6},                 // inlined Wipe: 5 alignment-head tests (addr & 7), 1 tail length test
 	"mk.std.crypto.Drbg:Next":         {"release-pgo": 6},                 // inlined Wipe: 5 alignment-head tests (addr & 7), 1 tail length test
-	"mk.std.crypto.EcSecret:Generate": {"release": 3, "release-pgo": 1},   // Random error tag and rejection loop (b >= n, b == 0; public outcome)
+	"mk.std.crypto.EcSecret:Generate": {"release": 2, "release-pgo": 1},   // Random error tag and rejection loop (b >= n, b == 0; public outcome)
 	"mk.std.crypto.EcSecret:Wipe":     {"release-pgo": 6},                 // inlined Wipe: 5 alignment-head tests (addr & 7), 1 tail length test
-	"mk.std.crypto.EcdsaSign":         {"release": 4, "release-pgo": 22},  // 4 rejection-loop checks (k, r, s; public outcome); PGO adds 3 inlined Wipes (18)
-	"mk.std.crypto.KeyAlgorithm":      {"release": 4, "release-pgo": 30},  // public DER AlgorithmIdentifier OID bytes, tags, and parameter presence
-	"mk.std.crypto.KeyEc":             {"release": 51, "release-pgo": 3},  // public DER structure, OIDs, curve, and single post-loop pad != 0 error test
-	"mk.std.crypto.KeyUint":           {"release-pgo": 2},                 // public DER INTEGER minimal encoding and sign checks
-	"mk.std.crypto.ParsePrivateKey":   {"release": 34, "release-pgo": 11}, // public DER TLV parsing, version, OIDs, and algorithm dispatch
+	"mk.std.crypto.EcdsaSign":         {"release": 4, "release-pgo": 18},  // 4 rejection-loop checks (k, r, s; public outcome); PGO adds inlined Wipe loops
+	"mk.std.crypto.HmacPad":           {"release-pgo": 1},                 // key/block length test on public block size (64 or 128)
+	"mk.std.crypto.KeyAlgorithm":      {"release": 1, "release-pgo": 26},  // public DER AlgorithmIdentifier OID bytes, tags, and parameter presence
+	"mk.std.crypto.KeyEc":             {"release": 5, "release-pgo": 3},   // public DER structure, OIDs, curve, and post-loop pad != 0 error test
+	"mk.std.crypto.KeyUint":           {"release": 1, "release-pgo": 4},   // public DER INTEGER minimal encoding and sign checks
+	"mk.std.crypto.ParsePrivateKey":   {"release": 31, "release-pgo": 11}, // public DER TLV parsing, version, OIDs, and algorithm dispatch
 	"mk.std.crypto.PutDerInt":         {"release-pgo": 2},                 // leading zero-byte skips on public signature (r, s)
 	"mk.std.simd.kernel.Wipe":         {"release": 1, "release-pgo": 1},   // word loop i + 8 <= n on buffer length
 }
@@ -301,9 +298,11 @@ var cr2EcCtBack = ctBackTable{
 // crypto.Wipe is among them: its callers call kernel.Wipe, which the test
 // reads.
 var cr2EcCtAbsent = map[string][]string{
+	"mk.main.ParseSign":            {"release"}, // Main
 	"mk.std.crypto.Be64":           {"*"},
 	"mk.std.crypto.DerIntLen":      {"release"},
 	"mk.std.crypto.EcP256Valid":    {"release"},
+	"mk.std.crypto.EcSecret:Wipe":  {"release"}, // Main
 	"mk.std.crypto.FiatAdd64":      {"*"},
 	"mk.std.crypto.FiatSub64":      {"*"},
 	"mk.std.crypto.FiatSubBorrow":  {"*"},
@@ -446,7 +445,7 @@ func cr2CtBuildSrc(t *testing.T, objdump, src string, forces []sdForce, pgo bool
 	if err := os.WriteFile(filepath.Join(root, "main.mk"), []byte(src), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	flags := []string{"build", "--release", "--debug", "-target", "x86_64-linux"}
+	flags := []string{"build", "--release", "--symbols", "-target", "x86_64-linux"}
 	if pgo {
 		flags = append(flags, "--pgo="+h2CtProfile(t, root, stdDir))
 	} else {

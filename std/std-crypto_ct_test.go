@@ -10,8 +10,6 @@
 package std
 
 import (
-	"debug/dwarf"
-	"debug/elf"
 	"fmt"
 	"maps"
 	"os"
@@ -71,10 +69,10 @@ export Main(sys: &System): WriteError|crypto.Error!void {
 // (Sha256Compress, with the SHA-NI kernel's guard) is read by
 // std-hash_ct_test.go on its four builds, so it is not listed here.
 var ctAllow = map[string]int{
-	// Main: Open's error tag and the probe's own Print. The other
-	// branches concern the formatted bools and bytes it writes out or
-	// Writer.Bytes' remaining capacity and empty-buffer tests.
-	"mk.main.Main": 14,
+	// Main: Open's error tag and the probe's own Print: formatting the
+	// printed bools and decimal u8 digits (<= 99, <= 9), and inlined
+	// Writer.Bytes remaining-capacity, empty-slice, and flush checks.
+	"mk.main.Main": 44,
 
 	"mk.std.crypto.AeadTag":               2,  // aad and ciphertext lengths mod 16; no build reads more than 2
 	"mk.std.crypto.ChaXor":                13, // 13 with frame pointers on (the default; rbp is not free, so register allocation and block layout change), read on the release disassembly: each flag-setter is an index, a length or a constant, among them the 256-byte four-block loop's length test (i against n) and the loop-versioning guards (an index, a length or their difference against another of them or a constant: 0x100, 0x3f, 3, 0x20, a length's low bits); none tests a key or data byte
@@ -118,13 +116,13 @@ var ctAllow = map[string]int{
 // ctBack is this test's ctBackTable: exact per-build counts of non-induction
 // back edges (ctClassifyBack [2]), each read as public or non-secret.
 var ctBack = ctBackTable{
-	"mk.main.Main":                  {"release": 12}, // 11 backward jumps to the shared error-return block on Print/Open tags, 1 Writer.Bytes capacity test
-	"mk.std.crypto.ChaBlock":        {"release": 1},  // fixed 10 double rounds (spilled loop counter decq -0x8(%rsp))
-	"mk.std.crypto.ChaXor":          {"release": 1},  // 256-byte block loop (public src.Len())
-	"mk.std.crypto.X25519":          {"release": 1},  // fixed 255-step Montgomery ladder counter reloaded across field calls
-	"mk.std.hash.Sha256State:Bytes": {"release": 1},  // tail CopyBytes branch on public length
-	"mk.std.hash.Sha512Blocks":      {"release": 2},  // CPU feature test (avx2/bmi2) and 128-byte block loop on public length
-	"mk.std.hash.Sha512State:Bytes": {"release": 1},  // tail CopyBytes branch on public length
+	"mk.main.Main":                  {"release": 4}, // backward jumps in Print/Open error-return and Writer.Bytes flush paths
+	"mk.std.crypto.ChaBlock":        {"release": 1}, // fixed 10 double rounds (spilled loop counter decq -0x8(%rsp))
+	"mk.std.crypto.ChaXor":          {"release": 1}, // 256-byte block loop (public src.Len())
+	"mk.std.crypto.X25519":          {"release": 1}, // fixed 255-step Montgomery ladder counter reloaded across field calls
+	"mk.std.hash.Sha256State:Bytes": {"release": 1}, // tail CopyBytes branch on public length
+	"mk.std.hash.Sha512Blocks":      {"release": 2}, // CPU feature test (avx2/bmi2) and 128-byte block loop on public length
+	"mk.std.hash.Sha512State:Bytes": {"release": 1}, // tail CopyBytes branch on public length
 }
 
 // ctPublic are std.crypto's functions that see public data only (Verify's
@@ -234,85 +232,7 @@ func ctPresence(table, build string, allow map[string]int, seen map[string]bool,
 	return problems, notes
 }
 
-// ctInlinedInto maps a function, by name with its instance hash stripped,
-// to the out-of-line functions of a build that hold an inlined copy of it,
-// by their symbol names.
-type ctInlinedInto map[string]map[string]bool
-
-// ctInlined reads a --debug ELF's DWARF: for each inlined subroutine, the
-// outermost subprogram (the out-of-line function) whose body holds it.
-func ctInlined(t *testing.T, exe string) ctInlinedInto {
-	t.Helper()
-	f, err := elf.Open(exe)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer f.Close()
-	d, err := f.DWARF()
-	if err != nil {
-		t.Fatalf("%s: DWARF: %v", exe, err)
-	}
-	name := func(e *dwarf.Entry) string {
-		if n, ok := e.Val(dwarf.AttrLinkageName).(string); ok {
-			return n
-		}
-		n, _ := e.Val(dwarf.AttrName).(string)
-		return n
-	}
-	// Names by offset first: an abstract origin can come later in a unit.
-	names := map[dwarf.Offset]string{}
-	for r := d.Reader(); ; {
-		e, err := r.Next()
-		if err != nil {
-			t.Fatalf("%s: DWARF: %v", exe, err)
-		}
-		if e == nil {
-			break
-		}
-		if e.Tag == dwarf.TagSubprogram || e.Tag == dwarf.TagInlinedSubroutine {
-			names[e.Offset] = name(e)
-		}
-	}
-	of := func(e *dwarf.Entry) string {
-		if o, ok := e.Val(dwarf.AttrAbstractOrigin).(dwarf.Offset); ok {
-			return names[o]
-		}
-		return name(e)
-	}
-	into := ctInlinedInto{}
-	// outer[i] is the out-of-line function open at depth i, "" if none.
-	var outer []string
-	for r := d.Reader(); ; {
-		e, _ := r.Next()
-		if e == nil {
-			break
-		}
-		if e.Tag == 0 {
-			if len(outer) > 0 {
-				outer = outer[:len(outer)-1]
-			}
-			continue
-		}
-		cur := ""
-		if len(outer) > 0 {
-			cur = outer[len(outer)-1]
-		}
-		switch {
-		case e.Tag == dwarf.TagSubprogram && cur == "" && e.Val(dwarf.AttrLowpc) != nil:
-			cur = of(e)
-		case e.Tag == dwarf.TagInlinedSubroutine && cur != "":
-			fn := cr2CtInstance.ReplaceAllString(of(e), "")
-			if into[fn] == nil {
-				into[fn] = map[string]bool{}
-			}
-			into[fn][cur] = true
-		}
-		if e.Children {
-			outer = append(outer, cur)
-		}
-	}
-	return into
-}
+// ctInlinedInto and ctInlined live in std-crypto_ct_shipped_test.go.
 
 // ctChecked reports whether TestSTDCRYPTO_ConstantTimeDisassembly reads
 // fn: a function ctAllow lists, any of std.crypto's, or one of the
@@ -877,19 +797,17 @@ func TestSTDCRYPTO_ConstantTimeDisassembly(t *testing.T) {
 	if objdump == "" {
 		t.Skip("needs llvm-objdump (LLVM 21)")
 	}
-	// --debug keeps the symbol table: a release ELF link without it passes
-	// --strip-all, and the disassembly is read by symbol. But --debug turns
-	// off the leaf inliner (lower.InlineLeaves), so a
-	// --debug build can differ from the shipped code.
-	// TestSTDCRYPTO_ReadBodiesAreShipped compares the bodies across all
-	// eleven builds and requires matching conditional jumps if the masked
-	// instructions differ.
-	exe, out, status := cryptoTry(t, cryptoCTProbe, "--release", "--debug", "-target", "x86_64-linux")
+	// --symbols keeps the symbol table and DWARF line/inline tables without
+	// changing the shipped release code (unlike --debug, which disables
+	// internal ABI, PackFacts, leaf inlining, and SSA temporaries).
+	// TestSTDCRYPTO_ReadBodiesAreShipped verifies that every read body
+	// matches the stripped shipped release .text across all eleven builds.
+	exe, out, status := cryptoTry(t, cryptoCTProbe, "--release", "--symbols", "-target", "x86_64-linux")
 	if status != 0 {
 		if strings.Contains(out, "no usable LLVM") {
 			t.Skipf("needs the LLVM toolchain: %s", out)
 		}
-		t.Fatalf("mk build --release --debug -target x86_64-linux: exit %d\n%s", status, out)
+		t.Fatalf("mk build --release --symbols -target x86_64-linux: exit %d\n%s", status, out)
 	}
 	dis, err := exec.Command(objdump, "-d", "--no-show-raw-insn", exe).Output()
 	if err != nil {

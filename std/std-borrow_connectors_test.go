@@ -116,12 +116,12 @@ Over(k: mut Keep[Cut], inner: &Cell[?&Mutex[int]] into k, count: &Mutex[int] int
     Put(k, Cut(inner: inner, count: count))
 }
 `, []string{"34:5: E0604"}, "a loan of count into inner"},
-		{"a callee writes one held loan through another without a clause", `struct Deep {
-    a: &i32
-    b: mut &i32
+		{"a callee writes one held loan through another without a clause", `export struct Deep {
+    export a: &i32
+    export b: mut &i32
 }
 
-Deep.Mix(mut self) {
+export Deep.Mix(mut self) {
     *self.b = self.a
 }
 `, []string{"7:5: E0604"}, "write `*self into self`"},

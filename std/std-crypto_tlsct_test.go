@@ -65,13 +65,13 @@ export Main(sys: &System): WriteError|crypto.Error!void {
 // (lower.VersionLoops) adds jumps to AesGcm:Ctr, HmacPad and CtrNi, and
 // their comments say which.
 var cr2CtAllow = map[string]int{
-	// Main: the probe's try edges (nine, or eight in masked without PGO),
-	// 13 write error tags, and seven inlined Writer.Bytes pairs of tests
-	// on remaining capacity and whether the buffer is empty. Under PGO the
-	// five u8 values' FmtU64 is inlined too: v >= 100 and v >= 10 on the
-	// printed byte, and its Writer.Bytes pair (56). The buffer's fill moves
-	// only with the text already printed, which the probe writes out.
-	"mk.main.Main": 56,
+	// Main: the probe's try edges, inlined AesGcm:Seal/Wipe (and AesGcm:New
+	// in masked) and crypto.Wipe in non-PGO builds (nr == 0, length checks,
+	// and Wipe's alignment-head and word-loop checks), plus Print's write
+	// error tags, decimal u8 formatting (v >= 100, v <= 9), and inlined
+	// Writer.Bytes / stdout stream mutex lock and buffer-capacity checks
+	// (58 in kernel, 56 in masked, 141 in PGO builds).
+	"mk.main.Main": 141,
 
 	// aes_ct64 and the key schedule: the round count (nr, from the key's
 	// length) and the schedule's word counters (j == 0, j == 4 for 256-bit
@@ -88,7 +88,7 @@ var cr2CtAllow = map[string]int{
 	"mk.std.crypto.AesMixColumns":    0,
 	"mk.std.crypto.AesOrtho":         0,
 	"mk.std.crypto.AesSbox":          0,
-	"mk.std.crypto.AesSchedule":      6,
+	"mk.std.crypto.AesSchedule":      5,
 	"mk.std.crypto.AesShiftRows":     0,
 	"mk.std.crypto.AesSubWord":       0,
 	// GHASH, portable: the block loop's entry on the length.
@@ -174,11 +174,11 @@ var cr2CtAllow = map[string]int{
 	"mk.std.crypto.PutBe64":           0,
 	"mk.std.crypto.PutLe32":           0,
 	"mk.std.crypto.PutLe64":           0,
-	// Wipe (the kernel's loop inlined into crypto.Wipe, or out of line
-	// under PGO): the length zero, the head's byte count to an 8-byte
-	// boundary (from the buffer's address, unrolled to 6 compares), the
-	// word loop and the tail; nothing reads the bytes.
-	"mk.std.crypto.Wipe":        12,
+	// Wipe (inlined into Main in kernel/masked, or a wrapper calling
+	// kernel.Wipe under PGO): the length zero, the head's byte count to an
+	// 8-byte boundary (from the buffer's address, unrolled), the word loop
+	// and the tail; nothing reads the bytes.
+	"mk.std.crypto.Wipe":        0,
 	"mk.std.simd.kernel.Wipe":   8, // out of line under PGO
 	"mk.std.simd.kernel.Rounds": 0,
 	// The AES and GHASH kernels: each guard's simd.Cpu() cache test and
@@ -222,24 +222,24 @@ var cr2CtAllow = map[string]int{
 // non-induction back edges (ctClassifyBack [2]), each read as public (lengths,
 // round counts, CPU feature flags, or Wipe's buffer length/alignment).
 var cr2CtBack = ctBackTable{
-	"mk.std.crypto.AesEncrypt4":           {"kernel-pgo": 1, "masked-pgo": 1},                           // round loop 1..nr (public key length)
-	"mk.std.crypto.AesGcm:Ctr":            {"kernel": 1, "kernel-pgo": 5, "masked": 1, "masked-pgo": 4}, // block/tail loops on public length n; masked-pgo adds inlined AesEncrypt4 round loop
-	"mk.std.crypto.AesGcm:Ghash":          {"kernel": 6},                                                // whole == data.Len() and inlined GhashBlocks CPU feature tests (pclmul, aes)
-	"mk.std.crypto.AesGcm:New":            {"kernel": 2},                                                // inlined GhashKey CPU feature tests (pclmul, aes)
-	"mk.std.crypto.AesGcm:Tag":            {"kernel": 2, "kernel-pgo": 4, "masked-pgo": 5},              // ghni/GhashBlocks CPU feature tests and whole == data.Len() length checks
-	"mk.std.crypto.AesSchedule":           {"kernel-pgo": 1, "masked-pgo": 1},                           // key-word loop 0..nk (public key length)
-	"mk.std.crypto.Expand256":             {"kernel": 1, "kernel-pgo": 1, "masked": 1, "masked-pgo": 1}, // output-length loop i < out.Len()
-	"mk.std.crypto.Expand384":             {"kernel": 1, "kernel-pgo": 1, "masked": 1, "masked-pgo": 1}, // output-length loop i < out.Len()
-	"mk.std.crypto.Expand512":             {"kernel": 1, "kernel-pgo": 1, "masked": 1, "masked-pgo": 1}, // output-length loop i < out.Len()
-	"mk.std.crypto.GhashPortable":         {"kernel": 1, "kernel-pgo": 1, "masked": 1, "masked-pgo": 1}, // block loop on public data length
-	"mk.std.crypto.HmacPad":               {"kernel-pgo": 2, "masked-pgo": 2},                           // pad loop 0..b (public block size 64 or 128)
-	"mk.std.crypto.Wipe":                  {"kernel": 1, "masked": 1},                                   // inlined Wipe word loop i + 8 <= n (buffer length)
-	"mk.std.simd.kernel.AesCtr":           {"kernel": 1},                                                // simd.Cpu().Has("aes") feature test
-	"mk.std.simd.kernel.AesEncryptBlocks": {"kernel": 1},                                                // simd.Cpu().Has("aes") feature test
-	"mk.std.simd.kernel.BlocksNi":         {"kernel": 1, "kernel-pgo": 1},                               // 8-block loop i + 128 <= n on public length
-	"mk.std.simd.kernel.CtrNi":            {"kernel": 3, "kernel-pgo": 2},                               // 8-block, 1-block, and tail loops on public length
-	"mk.std.simd.kernel.GhashNi":          {"kernel": 1, "kernel-pgo": 1},                               // 4-block loop i + 64 <= n on public length
-	"mk.std.simd.kernel.Wipe":             {"kernel-pgo": 2, "masked-pgo": 2},                           // alignment head and word loop i + 8 <= n
+	"mk.main.Main":                        {"kernel": 1, "kernel-pgo": 43, "masked": 1, "masked-pgo": 43}, // non-PGO: inlined Wipe word loop i + 8 <= n; PGO: inlined Print Writer.Bytes / StreamWriteTable lock & flush paths
+	"mk.std.crypto.AesEncrypt4":           {"kernel-pgo": 1, "masked-pgo": 1},                             // round loop 1..nr (public key length)
+	"mk.std.crypto.AesGcm:Ctr":            {"kernel": 1, "kernel-pgo": 5, "masked": 1, "masked-pgo": 4},   // block/tail loops on public length n; masked-pgo adds inlined AesEncrypt4 round loop
+	"mk.std.crypto.AesGcm:Ghash":          {"kernel": 6},                                                  // whole == data.Len() and inlined GhashBlocks CPU feature tests (pclmul, aes)
+	"mk.std.crypto.AesGcm:New":            {"kernel": 2},                                                  // inlined GhashKey CPU feature tests (pclmul, aes)
+	"mk.std.crypto.AesGcm:Tag":            {"kernel": 2, "kernel-pgo": 4, "masked-pgo": 5},                // ghni/GhashBlocks CPU feature tests and whole == data.Len() length checks
+	"mk.std.crypto.AesSchedule":           {"kernel-pgo": 1, "masked-pgo": 1},                             // key-word loop 0..nk (public key length)
+	"mk.std.crypto.Expand256":             {"kernel": 1, "kernel-pgo": 1, "masked": 1, "masked-pgo": 1},   // output-length loop i < out.Len()
+	"mk.std.crypto.Expand384":             {"kernel": 1, "kernel-pgo": 1, "masked": 1, "masked-pgo": 1},   // output-length loop i < out.Len()
+	"mk.std.crypto.Expand512":             {"kernel": 1, "kernel-pgo": 1, "masked": 1, "masked-pgo": 1},   // output-length loop i < out.Len()
+	"mk.std.crypto.GhashPortable":         {"kernel": 1, "kernel-pgo": 1, "masked": 1, "masked-pgo": 1},   // block loop on public data length
+	"mk.std.crypto.HmacPad":               {"kernel-pgo": 2, "masked-pgo": 2},                             // pad loop 0..b (public block size 64 or 128)
+	"mk.std.simd.kernel.AesCtr":           {"kernel": 1},                                                  // simd.Cpu().Has("aes") feature test
+	"mk.std.simd.kernel.AesEncryptBlocks": {"kernel": 1},                                                  // simd.Cpu().Has("aes") feature test
+	"mk.std.simd.kernel.BlocksNi":         {"kernel": 1, "kernel-pgo": 1},                                 // 8-block loop i + 128 <= n on public length
+	"mk.std.simd.kernel.CtrNi":            {"kernel": 3, "kernel-pgo": 2},                                 // 8-block, 1-block, and tail loops on public length
+	"mk.std.simd.kernel.GhashNi":          {"kernel": 1, "kernel-pgo": 1},                                 // 4-block loop i + 64 <= n on public length
+	"mk.std.simd.kernel.Wipe":             {"kernel-pgo": 2, "masked-pgo": 2},                             // alignment head and word loop i + 8 <= n
 }
 
 // cr2CtNi are the instruction path's bodies: every unmasked build holds
@@ -250,16 +250,14 @@ var cr2CtBack = ctBackTable{
 // whose four builds read different counts, at the count each build has (from
 // the test's -v log; Ctr under masked-pgo includes the (n & 63) - 1 == 0
 // tail test, read), every one at or below the reading above. CtrNi's three instances
-// differ under kernel-pgo (8, 8 and 4); the name without its hash
+// read 8 in kernel and 8, 8, 4 under kernel-pgo; the name without its hash
 // takes the most. A build not named keeps the table's count.
 var cr2CtByBuild = ctByBuild{
-	"mk.main.Main":                {"kernel": 36, "masked": 35},
+	"mk.main.Main":                {"kernel": 58, "masked": 56},
 	"mk.std.crypto.AesGcm:Ctr":    {"masked": 10, "kernel-pgo": 7, "masked-pgo": 7},
-	"mk.std.crypto.AesGcm:New":    {"kernel-pgo": 2, "masked": 2, "masked-pgo": 2},
+	"mk.std.crypto.AesGcm:New":    {"kernel-pgo": 2, "masked-pgo": 2},
 	"mk.std.crypto.AesGcm:Tag":    {"kernel": 6, "masked": 2, "masked-pgo": 9},
-	"mk.std.crypto.Wipe":          {"kernel-pgo": 0, "masked-pgo": 0},
 	"mk.std.simd.kernel.Wipe":     {"kernel": 0, "masked": 0},
-	"mk.std.simd.kernel.CtrNi":    {"kernel": 7},
 	"mk.std.simd.kernel.GhashKey": {"masked-pgo": 0},
 	// kernel-pgo 2 with frame pointers on (the default; read on the
 	// release disassembly): cmpq $0x40, %rcx (the block count
@@ -283,6 +281,9 @@ var cr2CtAbsent = map[string][]string{
 	"mk.std.crypto.AesGcm:Block":          {"*"},
 	"mk.std.crypto.AesAddRoundKey":        {"masked-pgo"}, // AesEncrypt4, AesGcm:Ctr
 	"mk.std.crypto.AesGcm:Ghash":          {"kernel-pgo", "masked", "masked-pgo"},
+	"mk.std.crypto.AesGcm:New":            {"masked"},           // Main
+	"mk.std.crypto.AesGcm:Seal":           {"kernel", "masked"}, // Main
+	"mk.std.crypto.AesGcm:Wipe":           {"kernel", "masked"}, // Main
 	"mk.std.crypto.AesInterleaveIn":       {"*"},
 	"mk.std.crypto.AesInterleaveOut":      {"*"},
 	"mk.std.crypto.AesMixColumns":         {"*"},
@@ -308,6 +309,7 @@ var cr2CtAbsent = map[string][]string{
 	"mk.std.crypto.PutBe64":               {"*"},
 	"mk.std.crypto.PutLe32":               {"*"},
 	"mk.std.crypto.PutLe64":               {"kernel", "masked", "masked-pgo"},
+	"mk.std.crypto.Wipe":                  {"kernel", "masked"}, // Main
 	"mk.std.simd.kernel.AesCtr":           {"kernel-pgo", "masked", "masked-pgo"},
 	"mk.std.simd.kernel.AesEncryptBlocks": {"kernel-pgo", "masked", "masked-pgo"},
 	"mk.std.simd.kernel.BlocksNi":         {"masked", "masked-pgo"},
@@ -449,7 +451,7 @@ func cr2CtBuild(t *testing.T, objdump string, forces []sdForce, pgo bool) ([]ctI
 	if err := os.WriteFile(filepath.Join(root, "main.mk"), []byte(cr2CtProbe), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	flags := []string{"build", "--release", "--debug", "-target", "x86_64-linux"}
+	flags := []string{"build", "--release", "--symbols", "-target", "x86_64-linux"}
 	if pgo {
 		flags = append(flags, "--pgo="+h2CtProfile(t, root, stdDir))
 	} else {
@@ -482,14 +484,17 @@ func cr2CtBuild(t *testing.T, objdump string, forces []sdForce, pgo bool) ([]ctI
 // inline DIE. Its only source caller is AesEncrypt4, which applies the
 // straight-line transform in every non-final round. cr2CtMust requires
 // that caller's emitted body, and its jump allowance covers the loop;
-// under masked-pgo the DWARF records its copy in AesGcm:Ctr.
+// under masked-pgo the DWARF records its copy in AesGcm:Ctr. In kernel,
+// Encrypt and Encrypt8 are straight-line fixed-round AES-NI helpers inlined
+// by the MIR leaf inliner into BlocksNi and CtrNi (both read out of line)
+// with no separate inline DIE.
 var cr2CtUnrecorded = map[string][]string{
 	"mk.std.crypto.AesMixColumns":    {"kernel-pgo"},
 	"mk.std.simd.kernel.BlocksNi":    {"masked", "masked-pgo"},
 	"mk.std.simd.kernel.Counter":     {"masked", "masked-pgo"},
 	"mk.std.simd.kernel.CtrNi":       {"masked", "masked-pgo"},
-	"mk.std.simd.kernel.Encrypt":     {"masked", "masked-pgo"},
-	"mk.std.simd.kernel.Encrypt8":    {"masked", "masked-pgo"},
+	"mk.std.simd.kernel.Encrypt":     {"kernel", "masked", "masked-pgo"},
+	"mk.std.simd.kernel.Encrypt8":    {"kernel", "masked", "masked-pgo"},
 	"mk.std.simd.kernel.GhashBlocks": {"masked"},
 	"mk.std.simd.kernel.GhashKey":    {"masked"},
 	"mk.std.simd.kernel.GhashNi":     {"masked", "masked-pgo"},

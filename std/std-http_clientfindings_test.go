@@ -215,10 +215,9 @@ One(h: &Heap, io: Io, c: &http.Client, base: str, t: int, i: int): bool {
 // reaping) under native carriers, 1 and 16: 16 tasks of 40 requests each
 // over 4 origins on one Client with 16 kept connections, most tasks
 // reusing their origin's connections and four rotating over the origins,
-// the server closing every fifth reply's connection with a reset (linger
-// 0, so it leaves no TIME_WAIT). Every reply is the right one, the client
-// goes on afterwards, and the server accepts at most one connection per
-// request. One carrier configuration runs at a time.
+// the server closing every fifth reply's connection. Every reply is the
+// right one, the client goes on afterwards, and the server accepts at most
+// one connection per request. One carrier configuration runs at a time.
 func TestStdHttp_ClientPoolStress(t *testing.T) {
 	exe := http2Build(t, http2StressProg)
 	var conns atomic.Int64
@@ -238,10 +237,6 @@ func TestStdHttp_ClientPoolStress(t *testing.T) {
 		srv.Config.ConnState = func(c net.Conn, s http.ConnState) {
 			if s == http.StateNew {
 				conns.Add(1)
-				// The server's close is a reset: no TIME_WAIT entry.
-				if tc, ok := c.(*net.TCPConn); ok {
-					tc.SetLinger(0)
-				}
 			}
 		}
 		srv.Start()

@@ -105,9 +105,9 @@ HexDigit(v: u8): u8 {
 
 /// The directory for temporary files, in a. On Linux it is TMPDIR, else
 /// /tmp. On Windows it is the first of TMP, TEMP, USERPROFILE and
-/// SystemRoot that is set (GetTempPath2W's order), without a trailing
-/// separator unless that separator follows the drive. The directory is
-/// not checked to exist.
+/// SystemRoot that is set (GetTempPath2W's order), with `/` normalized
+/// to `\` and without a trailing separator unless that separator follows
+/// the drive. The directory is not checked to exist.
 ///
 /// NotFound on Windows when none of the variables is set; OutOfMemory when
 /// a cannot hold the path. O(environment) for the lookups; allocates the
@@ -126,17 +126,36 @@ export TempDir(a: &Arena, io: Io): Error|OutOfMemory!str from a {
         return if t.Len() > 0 { t } else { "/tmp" }
     }
     for name in ["TMP", "TEMP", "USERPROFILE", "SystemRoot"] {
-        v := try EnvIn(a, name)
+        v := try EnvWinDir(a, name)
         if v.Len() > 0 {
-            b := v.AsBytes()
-            var n := b.Len()
-            if n > 1 && IsSep(b[n - 1], true) && b[n - 2] != 0x3A {
-                n -= 1
-            }
-            return v[0..n]
+            return v
         }
     }
     fail NotFound
+}
+
+// EnvWinDir is the process's variable name copied into a with `/` normalized
+// to `\` and trailing separators past a drive removed, or "" when unset.
+EnvWinDir(a: &Arena, name: str): Error|OutOfMemory!str from a {
+    sys := core.NewSystem(rt.Args(), rt.NativeIo(), a, rt.ProcessHeap(), rt.Proc())
+    v := sys.Env(name) else {
+        return ""
+    }
+    b := v.AsBytes()
+    var n := b.Len()
+    if n == 0 {
+        return ""
+    }
+    for n > 1 && IsSep(b[n - 1], true) && b[n - 2] != 0x3A {
+        n -= 1
+    }
+    out := try a.Slice[u8](n)
+    for i in 0..n {
+        out[i] = if b[i] == 0x2F { 0x5C } else { b[i] }
+    }
+    return rt.StrFrom(out[..]) else {
+        fail Utf8Error
+    }
 }
 
 // EnvIn is the process's variable name copied into a, or "" when unset.
