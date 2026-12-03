@@ -139,6 +139,9 @@ func early(verdict string) bool {
 var typesGroup = map[string]bool{
 	"codes/E0203": true, "codes/E0204_field": true, "codes/E0207_member": true, "codes/E1202": true,
 	"codes/E1204_await": true, "memory/X09": true, "rules/EV533_reject_other_module": true,
+	// A sealed field read: its generator calls std's Gen.Ident and Gen.Seal,
+	// which this harness's fake std lacks, so mk corpus judges it.
+	"codes/E0204_sealed": true,
 	// check reports an index form on an iterator, and the iterator is
 	// std's str.Lines, which this harness's fake std lacks.
 	"codes/E0101_for_index_iterator": true,
