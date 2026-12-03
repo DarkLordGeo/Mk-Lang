@@ -290,11 +290,20 @@ ClipboardHeld(w: &Window, e: Error): bool {
     return false
 }
 
-// A false result lets the fixture skip a clipboard held by another thread.
+// A confirmed holder lets the fixture skip. If access was denied but the
+// clipboard is free now, one retry distinguishes a vanished lock from a
+// persistent access error.
 ClipboardRetry(w: &Window, e: Error, retried: bool): Error!bool {
-    _ = retried
     if ClipboardHeld(w, e) {
         return false
+    }
+    match e {
+        Os(code) {
+            if code == 5 && !retried {
+                return true
+            }
+        }
+        _ {}
     }
     fail e
 }

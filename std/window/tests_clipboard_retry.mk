@@ -26,6 +26,9 @@ ClipboardBusyError(w: &Window, a: &Alloc, io: Io, read: bool): Error!?Error {
     }
     defer ClipboardCloseHeld()
     if read {
+        if ClipboardReplaced(w) {
+            return none
+        }
         _ = w.GetClipboard(a, io) else err { return try ClipboardStillHeld(w, err) }
         Panic("clipboard read succeeded through another thread's lock")
     }

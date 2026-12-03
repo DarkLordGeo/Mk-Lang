@@ -13,8 +13,8 @@
 //
 // How: a server task and the test's own dial talk over a per-PID pipe
 // name; a payload larger than the pipe's 64 KiB buffer makes the sender's
-// write fail once the receiver hangs up; ClaimCountLive counts this
-// process's open handles before and after a run of connections.
+// write fail once the receiver hangs up. ClaimRounds probes each frame's
+// own handles; other rows compare process-wide counts with ClaimCountLive.
 
 import std.core
 import std.sys
@@ -164,9 +164,9 @@ ClaimHandleOpen(h: uint): bool {
 
 // ClaimRounds runs rounds connections, each sending one section handle;
 // the test's dial takes it with RecvHandles when take, else reads the
-// frame's 33 bytes raw (so the send completes) and hangs up. It returns
-// how many more handles are open after the rounds than before.
-ClaimRounds(sy: &System, tag: str, take: bool, rounds: int): int {
+// frame's 33 bytes raw (so the send completes) and hangs up. It checks that
+// the frame's claim token and staged copies close while unrelated tokens stay live.
+ClaimRounds(sy: &System, tag: str, take: bool, rounds: int) {
     io := sy.io
     a := sy.heap.Alloc()
     var nbuf: [96]u8 = [0; 96]
@@ -186,11 +186,8 @@ ClaimRounds(sy: &System, tag: str, take: bool, rounds: int): int {
             }
         }
     }
-    var before := 0
-    // One warm-up round, so the runtime's own handles are already open.
     for r in 0..rounds + 1 {
         if r == 1 {
-            before = ClaimCountLive()
             // Other work in the same process can open handles during these rounds.
             for i in 0..unrelated.Len() {
                 unrelated[i] = Trunc[uint](CheckSys(sys.WinClaimNew()).Must())
@@ -232,21 +229,20 @@ ClaimRounds(sy: &System, tag: str, take: bool, rounds: int): int {
     for h in unrelated {
         Assert(ClaimHandleOpen(h))
     }
-    return ClaimCountLive() - before
 }
 
 test "WinPipe staged copies a peer never takes are closed once it hangs up" (sy: &System) {
     if Target.os != core.Os.Windows {
         return
     }
-    Assert(ClaimRounds(sy, "claim-never", false, 32) < 8)
+    ClaimRounds(sy, "claim-never", false, 32)
 }
 
 test "WinPipe staged copies a peer takes leave no handle behind" (sy: &System) {
     if Target.os != core.Os.Windows {
         return
     }
-    Assert(ClaimRounds(sy, "claim-taken", true, 32) < 8)
+    ClaimRounds(sy, "claim-taken", true, 32)
 }
 
 test "WinPipe sends that write no byte close every copy they made" (sy: &System) {
