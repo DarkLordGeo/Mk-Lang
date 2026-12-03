@@ -12,7 +12,8 @@
 // TestSetParamArgumentEvalWarm (cache-backed edit cycles of the generic's
 // body and of the struct fields that name the parameter in a set, for
 // consts and a gen line) and TestSetParamArgumentCheckWarm (the field
-// edits that invalidate a written type argument's check).
+// edits that invalidate a written type argument's check) and
+// TestSetParamArgumentNarrowingWarm (field reads during generic narrowing).
 // How: one package per case on disk, checked by Session.Check; each case
 // pins every diagnostic as path:line:col:code.
 
@@ -472,6 +473,107 @@ struct Other {
 						}
 					}
 				})
+			}
+		})
+	}
+}
+
+// TestSetParamArgumentNarrowingWarm checks that an imported private field
+// can change whether the branch narrows, and whether E0701 lands on the
+// narrowing or on a type argument inside the branch.
+func TestSetParamArgumentNarrowingWarm(t *testing.T) {
+	t.Parallel()
+	const lib = `/// Holds a callback parameterized by E.
+export struct W[E] {
+    f: fn(): E!int
+}
+
+struct Other {
+    unused: int
+}
+`
+	const badArgument = `struct Bad[T] {
+    f: fn(): T!int
+}
+
+F[E](w: &lib.W[E]): int {
+    if E is int {
+        bad: ?Bad[E] = none
+        _ = bad
+    }
+    return 0
+}
+`
+	const plainBranch = `F[E](w: &lib.W[E]): int {
+    if E is int {
+        return 1
+    }
+    return 0
+}
+`
+	const chained = `F[T, E](): int {
+    if T is &lib.W[E] {
+        if E is int {
+            return 1
+        }
+    }
+    return 0
+}
+`
+	const sibling = "\nSibling(): int {\n    return 1\n}\n"
+	const atArgument = "src/main.mk:9:15:E0701"
+	const atNarrowing = "src/main.mk:8:10:E0701"
+	const atPlain = "src/main.mk:4:10:E0701"
+	const atChained = "src/main.mk:5:14:E0701"
+	for _, c := range []struct {
+		name, main, before, after string
+		startSet, functionCache   bool
+	}{
+		{"moves to narrowing", badArgument, atArgument, atNarrowing, false, false},
+		{"moves to argument", badArgument, atNarrowing, atArgument, true, false},
+		{"appears", plainBranch, "", atPlain, false, false},
+		{"clears", plainBranch, atPlain, "", true, false},
+		{"chained narrowing", chained, "", atChained, false, false},
+		{"function cache", badArgument, atArgument, atNarrowing, false, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			cache := t.TempDir()
+			main := "import src.lib\n\n" + c.main + setEvalMain
+			before, after := strings.Replace(lib, "fn(): E!int", "fn(): ?E", 1), lib
+			if c.startSet {
+				before, after = after, before
+			}
+			dir := writeTree(t, pkgFiles(map[string]string{
+				"src/lib/lib.mk": before,
+				"src/main.mk":    main + sibling,
+			}))
+			for i, s := range []struct{ lib, diagnostic string }{
+				{before, c.before},
+				{strings.Replace(before, "unused: int", "spare: int", 1), c.before},
+				{strings.Replace(after, "unused: int", "spare: int", 1), c.after},
+			} {
+				writeFileAt(t, dir, "src/lib/lib.mk", s.lib)
+				if i == 2 && c.functionCache {
+					writeFileAt(t, dir, "src/main.mk", main+strings.Replace(sibling, "return 1", "return 2", 1))
+				}
+				var want []string
+				if s.diagnostic != "" {
+					want = []string{s.diagnostic}
+				}
+				cold := check(t, Config{Root: dir, NoCache: true, Jobs: 2})
+				if got := lines(cold); !slices.Equal(got, want) {
+					t.Fatalf("step %d: cold %q, want %q:\n%s", i, got, want, cold.Report.Text(cold.Sources))
+				}
+				warm := check(t, Config{Root: dir, CacheDir: cache, Jobs: 2})
+				if got := lines(warm); !slices.Equal(got, want) {
+					t.Errorf("step %d: warm %q, cold %q (modules from cache %q)", i, got, want, warm.Trace.ModulesFromCache)
+				}
+				if hit := slices.Contains(warm.Trace.ModulesFromCache, "src"); hit != (i == 1) {
+					t.Errorf("step %d: importer cache hit %v, want %v", i, hit, i == 1)
+				}
+				if i == 2 && c.functionCache && !slices.Contains(warm.Trace.ItemsChecked, types.ItemKey("src", "F")) {
+					t.Errorf("step %d: did not recheck src.F (items from cache %v)", i, warm.Trace.ItemsFromCache)
+				}
 			}
 		})
 	}
