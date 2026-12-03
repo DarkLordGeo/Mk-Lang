@@ -383,13 +383,26 @@ func (fe *fnEmit) emitTerm(t *mir.Terminator) error {
 			a.ud2()
 			return nil
 		}
-		if t.HasMsg {
+		if !t.HasMsg {
+			fe.emitPanicCall(t.Panic, RegNone, 0, false, false)
+			return nil
+		}
+		mt := fe.operandType(t.Msg)
+		if fe.pe.tt.Kind(mt) == types.KStr {
 			tmp := fe.allocTemp(16, 8)
 			fe.storeOperandToSlot(t.Msg, RBP, -tmp)
 			fe.emitPanicCall(t.Panic, RBP, -tmp, true, false)
-		} else {
-			fe.emitPanicCall(t.Panic, RegNone, 0, false, false)
+			return nil
 		}
+		// Must's message is an error-set value: PanicErr takes its u32
+		// code, the tag, as codegen's panicCall passes it.
+		r, l := fe.pe.reprOf(mt), fe.pe.layout(mt)
+		if r.kind != rAgg || !l.HasTag || l.Tag.Size != 4 {
+			source.ICEf(fe.spanOf(t.Span), "native: panic message of type %s is neither a str nor an error set", fe.pe.tt.TypeString(mt, nil))
+		}
+		tmp := fe.allocTemp(r.size, r.align)
+		fe.storeOperandToSlot(t.Msg, RBP, -tmp)
+		fe.emitPanicCall(t.Panic, RBP, -tmp+int32(l.Tag.Offset), false, true)
 		return nil
 	case mir.TermUnreachable:
 		fe.emitPanicCall(types.PanicUnreachable, RegNone, 0, false, false)
