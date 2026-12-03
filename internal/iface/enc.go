@@ -26,38 +26,38 @@ import (
 )
 
 // FormatVersion is written into every store-form header; every domain string
-// ends in "v6" for it (DomPGO, DomData and DomDataFail, which mirror other
+// ends in "v7" for it (DomPGO, DomData and DomDataFail, which mirror other
 // packages' domains, excepted). A change to any encoding bumps it (and the
 // build ID changes anyway, because the encoder is in the binary).
-const FormatVersion = 6
+const FormatVersion = 7
 
 // Domains, frozen per FormatVersion.
 const (
-	DomType     = "mk.ty.v6"
-	DomErrSet   = "mk.errset.v6"
-	DomConst    = "mk.const.v6"
-	DomFn       = "mk.fn.v6"
-	DomArgs     = "mk.args.v6"
-	DomSig      = "mk.sig.v6"
-	DomDecl     = "mk.decl.v6"
-	DomFields   = "mk.fields.v6"
-	DomShape    = "mk.shape.v6"
-	DomLayout   = "mk.layout.v6"
-	DomBody     = "mk.body.v6"
-	DomInstance = "mk.instance.v6"
-	DomInstName = "mk.instname.v6"
+	DomType     = "mk.ty.v7"
+	DomErrSet   = "mk.errset.v7"
+	DomConst    = "mk.const.v7"
+	DomFn       = "mk.fn.v7"
+	DomArgs     = "mk.args.v7"
+	DomSig      = "mk.sig.v7"
+	DomDecl     = "mk.decl.v7"
+	DomFields   = "mk.fields.v7"
+	DomShape    = "mk.shape.v7"
+	DomLayout   = "mk.layout.v7"
+	DomBody     = "mk.body.v7"
+	DomInstance = "mk.instance.v7"
+	DomInstName = "mk.instname.v7"
 	// DomInstNameCPU is InstanceNameCPU's domain for a non-empty feature
 	// set; an empty set is InstanceName itself.
-	DomInstNameCPU = "mk.instname.cpu.v6"
-	DomAPI         = "mk.api.v6"
-	DomShapes      = "mk.shapes.v6"
-	DomImpl        = "mk.impl.v6"
-	DomNames       = "mk.names.v6"
-	DomTokens      = "mk.tokens.v6"
-	DomImports     = "mk.imports.v6"
-	DomKey         = "mk.cachekey.v6" // every cache key, with the entry family as first write
-	DomBuild       = "mk.build.v6"
-	DomTarget      = "mk.target.v6" // ReadTarget values
+	DomInstNameCPU = "mk.instname.cpu.v7"
+	DomAPI         = "mk.api.v7"
+	DomShapes      = "mk.shapes.v7"
+	DomImpl        = "mk.impl.v7"
+	DomNames       = "mk.names.v7"
+	DomTokens      = "mk.tokens.v7"
+	DomImports     = "mk.imports.v7"
+	DomKey         = "mk.cachekey.v7" // every cache key, with the entry family as first write
+	DomBuild       = "mk.build.v7"
+	DomTarget      = "mk.target.v7" // ReadTarget values
 	// DomPGO is pgo.HashDomain, the domain of a profile's hash in a pack
 	// key; registered here so no iface domain reuses it. pgo declares its
 	// own copy (iface is not among its imports); driver's

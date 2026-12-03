@@ -8400,6 +8400,7 @@ These types are in the prelude, so a generator module needs no import for them. 
 | Method | Gives |
 |---|---|
 | `g.Emit(c)` | Appends the items of `c` to the output. They may not include `gen` or `import` (E0905) |
+| `g.Seal()` | Seals the whole run's output, including items already emitted. A declaration made by more than one run is not sealed. The generator's defining module must be part of the standard library or listed in its package's `unsafe_modules`. Otherwise reports E0903 at the `gen` line and discards the run's output |
 | `g.Block()` | An empty `Block`; `b.Add(c)` appends a statement |
 | `g.Str(s)`, `g.Ident(s)` | `s` as a string literal, or as an identifier (a keyword or non-identifier is E0901) |
 | `g.Fresh(base)` | An identifier unique in the module, built from `base` |
@@ -8555,7 +8556,7 @@ See also: [`std.derive`](std/derive.md), [`std.build`](std/build.md) for embedde
 | E0711 | cannot-infer | `[]` with no expected array type |
 | E0901 | const-failed | A panic or a refused operation during an evaluation ([what an evaluation may do](#what-an-evaluation-may-do)) |
 | E0902 | fuel-exhausted | An evaluation out of fuel ([fuel](#fuel)) |
-| E0903 | generator-error | A generator's `Fail` ([the generator API](#the-generator-api)) |
+| E0903 | generator-error | A generator reports a failure or requests `Seal` without permission ([the generator API](#the-generator-api)) |
 | E0904 | generated-edited | A hand edit to a file under `gen/` |
 | E0905 | generated-invalid | Generated code that does not compile ([errors in generated code](#errors-in-generated-code)) |
 | E0906 | forbidden-input | A generator that reads the structure of a generated type ([what a generator sees](#what-a-generator-sees)) |
