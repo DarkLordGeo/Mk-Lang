@@ -125,3 +125,73 @@ replace \tif mid := w.items.Get(ty.Item).Module; mid == types.NoModule || !w.ite
 note a type is a cell only where pkg.mk lists its declaring module in unsafe_modules: a by-value Locked[Tok] from a safe module, an atomic word beside an inline ?Tok, borrowed shared before a failure is no change, though its own declaration makes it a cell, and the verdict hangs on a permission no read records
 witness WT-e0411-cell-safe-module
 end
+
+mutant M-e0411-generic-call
+rule R2
+class R
+file internal/borrow/sharedfail.go
+anchor \tif c.w.holdsMutexNonPlain(a) {\n
+replace \tif false {\n
+note an instance is never judged: a generic whose body borrows its by-value T shared before a failure names T in its SharedBeforeFail, but the call (or fn value) with T = a struct whose Spin holds a Tok is no error, and neither is a fallible interface call that passes such a struct by value for the interface's T or the method's own, so the instance changes the cell, fails, and the caller spends the Tok again
+witness WT-e0411-generic-cell.mk WT-e0411-generic-cell-chain.mk WT-e0411-generic-cell-iface.mk WT-e0411-generic-cell-iface-param.mk WT-e0411-generic-cell-iface-own.mk
+end
+
+mutant M-e0411-generic-site
+rule R2
+class R
+file internal/borrow/loans.go
+anchor \t\t} else if c.e0411Param(root) {\n\t\t\tc.openSite(st, ctx, root, c.w.openCells(pi.typ()))\n\t\t}\n
+replace \t\t}\n
+note a shared borrow of a by-value parameter whose type holds a type parameter is no change: the generic body that borrows x: T before it fails names nothing, so its instance with T = a struct whose Spin holds a Tok changes the cell, fails, and the caller spends the Tok again
+witness WT-e0411-generic-cell.mk WT-e0411-generic-cell-chain.mk
+end
+
+mutant M-e0411-generic-pass
+rule R2
+class R
+file internal/borrow/sharedfail.go
+anchor \tc.shared = unionU32(c.shared, c.w.openCells(a))\n
+replace \t_ = a\n
+note a generic body that hands its own T to a generic that names it does not name its T in turn: a forwarder, a body that takes the value back on the error edge, and a recursive pair each reach the changing instance with T = a struct whose Spin holds a Tok unjudged
+witness WT-e0411-generic-cell-chain.mk WT-e0411-generic-cell-scc.mk
+end
+
+mutant M-e0411-generic-scc
+rule R2
+class R
+file internal/borrow/sharedfail.go
+anchor \tif c.env.SharedBeforeFail != nil {\n\t\treturn c.env.SharedBeforeFail(item)\n\t}\n
+replace \t_ = item\n
+note a member of a recursive group reads the other members' published values instead of their working ones, which are empty until the group's check ends: Ping, which only forwards its T to Pong, names nothing, so Ping with T = a struct whose Spin holds a Tok reaches Pong's change unjudged
+witness WT-e0411-generic-cell-scc.mk
+end
+
+mutant M-e0411-generic-iface
+rule R2
+class R
+file internal/borrow/sharedfail.go
+anchor \tif c.report {\n\t\tc.shared = unionU32(c.shared, c.w.openCells(t))\n\t}\n
+replace \t_ = t\n
+note a fallible interface call that takes a by-value argument back on its error edge names nothing: Through[R] hands r to Go, whose impl for R = a generic struct of a Spin holding a Tok borrows its self shared and fails, so the call with that R changes the cell unjudged and the caller spends the Tok again
+witness WT-e0411-generic-cell-iface.mk
+end
+
+mutant M-e0411-generic-iface-param
+rule R2
+class R
+file internal/borrow/sharedfail.go
+anchor \t\tcase j < 0:\n\t\t\t// The interface's: b, from the argument.\n
+replace \t\tcase j < 0:\n\t\t\treturn\n
+note a fallible interface call judges no argument for the interface's own type parameters: Go hands a struct whose Spin holds a Tok to Sink[W]'s Put, and GoWrap a Wrap of one to PutWrap, whose impls for Bag[W] borrow it shared and fail, so each call changes the cell unjudged and its caller's onerr spends the Tok again
+witness WT-e0411-generic-cell-iface-param.mk
+end
+
+mutant M-e0411-generic-iface-own
+rule R2
+class R
+file internal/borrow/sharedfail.go
+anchor \t\t\tb = own[j].Type // the method's own: the call's type argument\n
+replace \t\t\treturn\n
+note a fallible interface call judges no type argument of the method's own: Go hands a struct whose Spin holds a Tok to Putter's Put[T], whose impl borrows it shared and fails, so the call with T = that struct changes the cell unjudged and Go's onerr spends the Tok again
+witness WT-e0411-generic-cell-iface-own.mk
+end
