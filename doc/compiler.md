@@ -142,7 +142,7 @@ The cache is a content-addressed store. It lives in `MK_CACHE` if set, else in o
 
 Instances are grouped into object packs by owning module, split by size, so a body edit recompiles one pack. Entries are written to a temporary name and renamed, so concurrent `mk` processes and a crash never leave a torn entry. A module that read only the pointer size shares its interface across 64-bit targets.
 
-File metadata is a hint, never part of a cache key. Linux and macOS can skip rehashing when size, modification time, ctime and inode all match and the stamp is outside the racy window. Windows verifies source contents by hash even when size and modification time match. Files without a strong change identity are rehashed.
+File metadata is a hint, never part of a cache key. Linux and macOS can skip rehashing when size, modification time, ctime and inode all match and the stamp is outside the racy window. Files without a strong change identity are rehashed. On Windows the build cache hashes source contents even when size and modification time match, the language server compares the text of mutable disk files before reusing scans, and toolchain discovery runs Clang's version probe instead of trusting a stat match.
 
 Set `MK_CACHE_VERIFY=1` to recompute every cache hit and compare it with the stored entry. Use it when you change what a key covers.
 

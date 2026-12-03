@@ -393,9 +393,17 @@ var (
 	versionCache   = map[versionCacheKey]string{}
 )
 
-// clangVersionLine runs `clang --version` through the process runner,
-// memoized per (path, size, mtime) within the process.
+// clangVersionLine runs `clang --version` through the process runner.
+// On Windows a changed executable can keep its size and timestamps, so
+// do not use the process's stat memo there.
 func clangVersionLine(clang string, e processEvent) (string, error) {
+	run := func() (string, error) {
+		out, err := e.run(context.Background(), NameClang, clang, []string{"--version"}, "")
+		return string(out), err
+	}
+	if runtime.GOOS == "windows" {
+		return run()
+	}
 	if fi, err := os.Stat(clang); err == nil && fi.Mode().IsRegular() {
 		key := versionCacheKey{path: clang, size: fi.Size(), mtime: fi.ModTime().UnixNano()}
 		versionCacheMu.Lock()
@@ -404,18 +412,16 @@ func clangVersionLine(clang string, e processEvent) (string, error) {
 		if ok {
 			return cached, nil
 		}
-		out, err := e.run(context.Background(), NameClang, clang, []string{"--version"}, "")
+		out, err := run()
 		if err != nil {
-			return string(out), err
+			return out, err
 		}
-		s := string(out)
 		versionCacheMu.Lock()
-		versionCache[key] = s
+		versionCache[key] = out
 		versionCacheMu.Unlock()
-		return s, nil
+		return out, nil
 	}
-	out, err := e.run(context.Background(), NameClang, clang, []string{"--version"}, "")
-	return string(out), err
+	return run()
 }
 
 // Identity is the hash of the rule that chose the directory, the pinned MSVC

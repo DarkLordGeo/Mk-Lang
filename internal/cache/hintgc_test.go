@@ -38,8 +38,8 @@ func TestHintSymlinkNeverHits(t *testing.T) {
 
 	// Every system: the rule, on a stat that says symlink.
 	h.Record("a.mk", regular, clk.Now(), testKey(1))
-	if _, ok := h.Lookup("a.mk", regular); !ok {
-		t.Fatal("a regular file's old record missed")
+	if got, ok := h.Lookup("a.mk", regular); ok != hostChangeIdentity() || ok && got != testKey(1) {
+		t.Fatalf("regular file: hash %v, hit %v, want hit %v", got, ok, hostChangeIdentity())
 	}
 	if _, ok := h.Lookup("a.mk", link); ok {
 		t.Error("a symlink's stat hit a record with equal fields")
@@ -117,11 +117,11 @@ func TestHintRacyAnchoredAtStat(t *testing.T) {
 	if _, ok := s.LoadHints(src).Lookup("a.mk", fi); ok {
 		t.Error("a saved racy record hit")
 	}
-	// The same file stat-ed 2.5 s after its mtime is trusted: the rule is
-	// anchored, not always racy.
+	// With a strong change identity, the same stat taken 2.5 s after its
+	// mtime is trusted: the rule is anchored, not always racy.
 	h.Record("a.mk", fi, clk.Now(), testKey(1))
-	if got, ok := h.Lookup("a.mk", fi); !ok || got != testKey(1) {
-		t.Error("a record of a stat taken outside the racy window missed")
+	if got, ok := h.Lookup("a.mk", fi); ok != hostChangeIdentity() || ok && got != testKey(1) {
+		t.Errorf("stat outside the racy window: hash %v, hit %v, want hit %v", got, ok, hostChangeIdentity())
 	}
 	// A statAt ahead of the store's clock is clamped to it.
 	clk.Add(-1500 * time.Millisecond) // the clock reads T+1s

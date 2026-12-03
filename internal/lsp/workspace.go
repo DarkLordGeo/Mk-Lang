@@ -602,8 +602,8 @@ func factSpans(f diag.Fact) []source.Span {
 	return nil
 }
 
-// fileCache holds the scans of the root's files on disk, by path key, keyed
-// again by size and modification time.
+// fileCache holds scans of disk files by path. On Windows mutable files
+// must still match the scanned text, since an edit can keep the same stat.
 type fileCache struct {
 	m map[string]*scanned
 }
@@ -626,8 +626,8 @@ type srcFile struct {
 	decls []decl
 }
 
-// globalStdFiles shares immutable scanned std files across Server instances
-// in the same process, verified by size and mtime.
+// globalStdFiles shares scans of std files across Server instances in the
+// same process. Reuse follows the same checks as the per-server cache.
 var globalStdFiles sync.Map
 
 // fileOf is a file's current text and scans: the open buffer, else disk.
@@ -646,24 +646,45 @@ func (s *Server) fileOf(path string) (srcFile, bool) {
 	if err != nil || fi.IsDir() {
 		return srcFile{}, false
 	}
-	if c := s.files.m[k]; c != nil && c.size == fi.Size() && c.mod.Equal(fi.ModTime()) {
+	verifyText := runtime.GOOS == "windows"
+	var text string
+	if verifyText {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return srcFile{}, false
+		}
+		text = source.Normalize(raw)
+	}
+	matches := func(c *scanned) bool {
+		if c == nil {
+			return false
+		}
+		if verifyText {
+			return c.text.s == text
+		}
+		return c.size == fi.Size() && c.mod.Equal(fi.ModTime())
+	}
+	if c := s.files.m[k]; matches(c) {
 		return srcFile{path: path, text: c.text, toks: c.toks, decls: c.decls}, true
 	}
 	inStd := s.stdDisk() != "" && within(path, s.stdDisk())
 	if inStd {
 		if v, ok := globalStdFiles.Load(k); ok {
 			c := v.(*scanned)
-			if c.size == fi.Size() && c.mod.Equal(fi.ModTime()) {
+			if matches(c) {
 				s.files.m[k] = c
 				return srcFile{path: path, text: c.text, toks: c.toks, decls: c.decls}, true
 			}
 		}
 	}
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return srcFile{}, false
+	if !verifyText {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return srcFile{}, false
+		}
+		text = source.Normalize(raw)
 	}
-	l := newLines(source.Normalize(raw))
+	l := newLines(text)
 	toks := scan(l.s)
 	c := &scanned{size: fi.Size(), mod: fi.ModTime(), text: l, toks: toks, decls: decls(l.s, toks)}
 	s.files.m[k] = c

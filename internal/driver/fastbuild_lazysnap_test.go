@@ -1,19 +1,17 @@
-// Why: a source file whose stat matched the stat manifest is never read by the
-// front end (SourceMap.AddLazy): the build uses the cached results of the text
-// the manifest's hash names. The whole-build fast-path snapshot must compare
-// the disk with that hash, so a file rewritten after the front end trusted its
-// stat and before the snapshot captured its inputs is never recorded as the
-// input of an executable built from its old text.
+// Why: the whole-build fast-path snapshot must compare the disk with the hash
+// the front end saw, whether the front end read the source or used the cache.
+// A rewrite between check and snapshot cannot be the input of an executable
+// built from the old text.
 //
 // What: TestFastSnapshot_StatHitSourceRewrittenAfterCheck.
 //
 // How: builds a back-dated two-module package twice with the front end
 // released as mk build does (records, stat manifests and stat hints in
 // place), edits the root module, then drives one build's steps up to the
-// snapshot by hand: Check (lib.mk is a stat hit and stays unread), rewrite
-// lib.mk, start the snapshot and wait for it. A changed text must leave the
-// snapshot unusable; an unchanged file, or one whose bytes only changed line
-// ends and byte-order mark, must not.
+// snapshot by hand: Check (lib.mk stays unread on a stat hit and is read on
+// Windows), rewrite lib.mk, start the snapshot and wait for it. A changed text
+// leaves the snapshot unusable. An unchanged file or one with only encoding
+// changes does not.
 
 package driver
 
@@ -21,6 +19,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -47,8 +46,7 @@ func TestFastSnapshot_StatHitSourceRewrittenAfterCheck(t *testing.T) {
 		{name: "edited", apply: func(t *testing.T, p string, crlf, bom bool, _ time.Time) {
 			writeLib(t, p, strings.Replace(libText, "x + 1", "x + 100", 1), crlf, bom)
 		}},
-		// Same size, mtime put back: the stat hint still matches, so only
-		// the bytes read again can tell.
+		// Same size, mtime put back: the snapshot must still reject the edit.
 		{name: "edited_stat_restored", apply: func(t *testing.T, p string, crlf, bom bool, old time.Time) {
 			writeLib(t, p, strings.Replace(libText, "x + 1", "x + 2", 1), crlf, bom)
 			if err := os.Chtimes(p, old, old); err != nil {
@@ -128,8 +126,9 @@ func TestFastSnapshot_StatHitSourceRewrittenAfterCheck(t *testing.T) {
 				if lib == nil || lib.src == nil {
 					t.Fatal("lib.mk is not a file of the build")
 				}
-				if !lib.statHit || lib.src.Loaded() {
-					t.Fatalf("lib.mk: statHit=%v loaded=%v, want a stat hit left unread", lib.statHit, lib.src.Loaded())
+				wantHit := runtime.GOOS != "windows"
+				if wantLoaded := !wantHit; lib.statHit != wantHit || lib.src.Loaded() != wantLoaded {
+					t.Fatalf("lib.mk: statHit=%v loaded=%v, want statHit=%v loaded=%v", lib.statHit, lib.src.Loaded(), wantHit, wantLoaded)
 				}
 
 				if rw.apply != nil {

@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -244,8 +245,8 @@ func TestCImport_HeaderMissing(t *testing.T) {
 	}
 }
 
-// TestDepHasher: a dependency whose stat is unchanged and not racy
-// is not read again; an edit is read and gives the new hash.
+// TestDepHasher: a dependency with an unchanged strong stamp is not read
+// again. Without a strong stamp, it is always read. An edit gives a new hash.
 func TestDepHasher(t *testing.T) {
 	t.Parallel()
 	st, err := cache.Open(t.TempDir(), cache.Options{})
@@ -271,12 +272,25 @@ func TestDepHasher(t *testing.T) {
 	}
 	d.Save()
 	d2 := NewDepHasher(st)
-	if h, ok := d2.Hash(p); !ok || h != h1 || d2.reads != 0 {
-		t.Errorf("memo hash: ok %v, same %v, reads %d; want a hit with no read", ok, h == h1, d2.reads)
+	wantReads := 0
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		wantReads = 1
+	}
+	if h, ok := d2.Hash(p); !ok || h != h1 || d2.reads != wantReads {
+		t.Errorf("unchanged hash: ok %v, same %v, reads %d; want %d reads", ok, h == h1, d2.reads, wantReads)
 	}
 	write("int ab;\n")
-	if h, ok := d2.Hash(p); !ok || h == h1 || d2.reads != 1 {
-		t.Errorf("after an edit: ok %v, changed %v, reads %d", ok, h != h1, d2.reads)
+	wantReads++
+	h2, ok := d2.Hash(p)
+	if !ok || h2 == h1 || d2.reads != wantReads {
+		t.Errorf("after an edit: ok %v, changed %v, reads %d; want %d reads", ok, h2 != h1, d2.reads, wantReads)
+	}
+	if runtime.GOOS == "windows" {
+		write("int ac;\n")
+		wantReads++
+		if h, ok := d2.Hash(p); !ok || h == h2 || d2.reads != wantReads {
+			t.Errorf("after a same-size edit: ok %v, changed %v, reads %d; want %d reads", ok, h != h2, d2.reads, wantReads)
+		}
 	}
 }
 
