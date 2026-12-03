@@ -40,6 +40,9 @@ import (
 //     other packs), and its rows: the
 //     position (path, line, column) of its item and of every span of its
 //     body, which check.go's site rows and debug.go's line table print;
+//   - whether a member gets a C-entry thunk (exports.go), and, for packs
+//     that call or spawn a user extern directly, whether the unit has
+//     SystemStack (sysstack.go);
 //   - per direct call, in every profile, the parameters the callee's body
 //     passes on through a tail call (immutarg.go tailForwards), which
 //     drop the readonly mark from the call's attributes; and the same
@@ -75,7 +78,7 @@ func PackFacts(u *Unit, p int, env Env, cfg Config, h *source.Hasher) bool {
 	if cfg.Debug || cfg.PGO != nil || cfg.PGOGen || p < 0 || p >= len(u.Packs) {
 		return false
 	}
-	h.String("mk.codegen.packfacts.v2")
+	h.String("mk.codegen.packfacts.v3")
 	h.String(cfg.Target.Name)
 	h.String(cfg.Target.LLVMTriple)
 	h.Uvarint(uint64(cfg.Profile))
@@ -110,6 +113,7 @@ func PackFacts(u *Unit, p int, env Env, cfg Config, h *source.Hasher) bool {
 	}
 	var dg *fnGen                          // the tail-forward reader, in every profile
 	ag := newPackGen(u, p, env, &cfg, nil) // the internal-ABI reader (sig.go), in every profile
+	needsSystemStack := false
 	h.Uvarint(uint64(len(u.Packs[p])))
 	for _, fi := range u.Packs[p] {
 		f := &u.Funcs[fi]
@@ -125,6 +129,7 @@ func PackFacts(u *Unit, p int, env Env, cfg Config, h *source.Hasher) bool {
 		h.Bool(ag.internalABI(fi))    // its own lowering, which other packs' consts and fn values move
 		ag.hashSharedPtrFacts(fi, h)  // pointee bounds intersected across Alias siblings (sig.go)
 		h.Bool(ag.wrappedMain(f))     // whether RootModule.Main is wrapped by Config.Main
+		h.Bool(ag.thunked(fi))        // whether the C export enters through a task (exports.go)
 		h.Bool(sc != nil && sc.outside[f.Item])
 		h.Bool(sg != nil && sg.smallFn(fi))
 		h.Bool(sg != nil && sg.crossSole(fi))
@@ -154,6 +159,11 @@ func PackFacts(u *Unit, p int, env Env, cfg Config, h *source.Hasher) bool {
 					}
 					dg.f, dg.fi, dg.b = f, fi, b
 					j := dg.callIndex(t)
+					// Only ordinary direct calls and direct spawn thunks
+					// can switch stacks. Tail calls and fn values do not.
+					if t.Kind == mir.TermCall && ag.externOutsideStd(&u.Funcs[j]) {
+						needsSystemStack = true
+					}
 					h.Uvarint(tailForwards(u.Funcs[j].Body))
 					// Whether the callee has the internal ABI (sig.go),
 					// which reads its tailItems bit: a `become` in
@@ -179,6 +189,11 @@ func PackFacts(u *Unit, p int, env Env, cfg Config, h *source.Hasher) bool {
 				h.Bool(sg.smallLoops(j))
 			}
 		}
+	}
+	if needsSystemStack {
+		h.String("system-stack")
+		_, present := ag.systemStackItem()
+		h.Bool(present)
 	}
 	// The tail-forward bits of every function a const or an asm operand of
 	// the pack names: its declaration's readonly marks (immutarg.go).
