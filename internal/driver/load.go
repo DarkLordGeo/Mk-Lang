@@ -149,7 +149,7 @@ func outsideWalk(dir string, selected []string) bool {
 // a .mk file besides pkg.mk. Reserved directories are listed; the caller
 // refuses them.
 func packageDirs(t *srcTree, man *Manifest) (dirs []string, byDir map[string][]string, err error) {
-	selected := man.walkSkipped()
+	selected := man.WalkSkipped()
 	files, err := t.mkFiles("", false, func(rel, name string) bool {
 		return walkSkips(name) || slices.Contains(selected, rel)
 	})
@@ -251,7 +251,7 @@ func (b *build) listStd(t *srcTree, man *Manifest) error {
 	}
 	if man != nil {
 		for _, sel := range man.Targets {
-			if !sel.matches(b.w.cfg.Target) {
+			if !sel.Matches(b.w.cfg.Target) {
 				continue
 			}
 			for _, ms := range sel.Modules {
@@ -357,7 +357,7 @@ func (b *build) listTree(t *srcTree, man *Manifest, rootName string) error {
 	}
 	if man != nil {
 		for _, sel := range man.Targets {
-			if !sel.matches(b.w.cfg.Target) {
+			if !sel.Matches(b.w.cfg.Target) {
 				continue
 			}
 			for _, ms := range sel.Modules {

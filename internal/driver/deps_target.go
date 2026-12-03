@@ -59,12 +59,12 @@ func localNamesFor(t types.Target, man *Manifest, local map[string]*depPkg) map[
 		named, covered := false, false
 		for _, d := range man.Deps {
 			if d.Name == name {
-				named, covered = true, covered || d.covers(t)
+				named, covered = true, covered || d.Covers(t)
 			}
 		}
 		for _, d := range man.TestDeps {
 			if d.Name == name {
-				named, covered = true, covered || d.covers(t)
+				named, covered = true, covered || d.Covers(t)
 			}
 		}
 		if !named || covered {

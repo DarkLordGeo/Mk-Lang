@@ -112,7 +112,7 @@ func (ms *manifestStep) tooOld(m *Manifest) *diag.Diagnostic {
 	if !ok || compareVersions(need, have) <= 0 {
 		return nil
 	}
-	return mkTooOld(m.spanOf("mk"), m.Mk)
+	return mkTooOld(m.SpanOf("mk"), m.Mk)
 }
 
 // unparen strips parentheses around e.

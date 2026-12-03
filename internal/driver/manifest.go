@@ -2,10 +2,8 @@
 // be checked and evaluated by the compiler itself before the build knows
 // its modules, dependencies or bins, and its errors must be reported alone.
 //
-// What: Manifest and its parts (Bin, TargetSel, CImport, Link, Collection), the field
-// tables (manifestFields, manifestFieldsExt), and the manifest step
-// (manifestStep, newManifestStep, load, checkPkg, round, decode with its
-// readers for fields, strings, slices, bins, deps, collections and links).
+// What: the manifest step (manifestStep, newManifestStep, load, checkPkg,
+// round and decode), including the readers for each field of pkg.Package.
 //
 // How: std.pkg is checked once per session, alone; std/pkg.mk and pkg.mk
 // are one-file modules whose only binding is the implicit `pkg` for
@@ -21,132 +19,17 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
 
 	"mk/internal/ast"
 	"mk/internal/diag"
+	pkgmanifest "mk/internal/manifest"
 	"mk/internal/resolve"
 	"mk/internal/source"
 	"mk/internal/types"
 )
-
-// Manifest is a decoded pkg.mk.
-type Manifest struct {
-	Name          string
-	Bins          []Bin       // name order
-	UnsafeModules []string    // package-relative directories, "/" separators
-	Targets       []TargetSel // the targets field: per-OS module directories
-	// Deps are the pkg.Dep values, in the list's order; deps.go walks
-	// them.
-	Deps []Dep
-	// CImports, CSources and AsmSources are the C fields, in the lists'
-	// order; cimport.go reads them.
-	CImports   []CImport
-	CSources   []CSource
-	AsmSources []AsmSource
-	// Links are the pkg.Link values, in the list's order; empty when the
-	// field is `links: []` or this std.pkg has no such field. links.go
-	// reads them.
-	Links []Link
-	// Mk, TestDeps, UnsafeDeps, Members and Replace are the newest fields
-	// at the end of pkg.Package (doc/packages.md), each read by name, so a
-	// std.pkg without one decodes it empty: the oldest mk that builds the
-	// package ("" for none), the test-only dependencies, the fetched
-	// packages granted unsafe code, the workspace's member directories and
-	// the sources replaced in the whole build. Members and Replace are
-	// read in the root manifest only.
-	Mk          string
-	TestDeps    []Dep
-	UnsafeDeps  []string
-	Members     []string
-	Replace     []Dep
-	Collections []Collection
-	// Deferred are the fields with a non-empty value that this build does
-	// not support; each draws E0202. No field is deferred.
-	Deferred []string
-	// Fields maps a field path to the hash of its value's canonical text
-	// (ReadPkg); read by key only.
-	Fields map[string]source.Hash
-	Span   source.Span // the const Package item
-	// spans holds the source span of every field path the initializer writes
-	// as a literal (a named argument, an array element), for the validation
-	// diagnostics; spanOf falls back to the nearest enclosing path, then to
-	// Span.
-	spans map[string]source.Span
-	// binSrc is each bin's index in the value's list, parallel to Bins
-	// (which is in name order), so a bin's field path is bins[<index>].
-	binSrc []int
-	// extraSkip are the package-relative directories of resolved kit,
-	// collection and path packages that lie inside this package (deps_walk.go),
-	// where the module walk forms no module, as for inTreeDeps.
-	extraSkip []string
-}
-
-// Bin is one pkg.Bin. LinkScript and CPU are its link_script and cpu fields: ""
-// when the manifest's std.pkg has no such field yet (free.go). Subsystem is
-// "console" (or "") or "windows". Kind, ABI and Runtime are the library outputs:
-// "" (an executable), "dynamic" or "static", the ABI number ("" is "1"), and
-// "" (the Mk runtime) or "none" (sans-runtime C-ABI); libout.go gives them meaning.
-type Bin struct{ Name, Root, LinkScript, CPU, Subsystem, Kind, ABI, Runtime string }
-
-// TargetSel is one pkg.Select: the module directories of the targets with
-// one OS and, when Arch is not "", one architecture (select_target.go).
-type TargetSel struct {
-	OS      string
-	Arch    string
-	Modules []ModuleSel
-}
-
-// ModuleSel is one pkg.Module: an import name and its directory.
-type ModuleSel struct{ Name, Dir string }
-
-// CImport is one pkg.CImport (its import path and macros); Field is its
-// field path, c_imports[<index>]. IncludeDirs are package-relative, as
-// written.
-type CImport struct {
-	Name                     string
-	Headers, Defines, Macros []string
-	Vendor                   bool
-	IncludeDirs              []string
-	SDK                      bool // the headers are read with the host's SDK (hostsdk.go)
-	Field                    string
-}
-
-// CSource is one pkg.CSource: a package-relative .c file and its flags.
-type CSource struct {
-	Path  string
-	Flags []string
-	Field string
-}
-
-// AsmSource is one pkg.AsmSource: a package-relative .s or .S file and the
-// target it is assembled for ("" for every target).
-type AsmSource struct {
-	Path, Target, Field string
-}
-
-// Link is one pkg.Link: a library the package's extern functions
-// resolve to, for one target. Field is its field path, links[<index>].
-type Link struct{ Name, Kind, Path, Target, Field string }
-
-// Dep is one pkg.Dep: exactly one of Path, URL, Source, Kit and Collection
-// set, Hash with URL, Version exactly with Source (validateDeps). Field is its
-// field path, deps[<index>] (or test_deps[<index>], replace[<index>]). OS
-// and Arch name the targets whose build it joins, "" for every one
-// (deps_target.go).
-type Dep struct{ Name, Path, URL, Hash, Source, Version, Kit, Collection, OS, Arch, Field string }
-
-// Collection is one pkg.Collection: a named directory holding packages.
-type Collection struct{ Name, Path, Field string }
-
-// manifestFields is every field of pkg.Package, in the reference's order;
-// each is required. links is read by name (hasField), so a std.pkg
-// without it decodes as `links: []`.
-var manifestFields = []string{"name", "bins", "deps", "c_sources", "c_imports", "asm_sources", "targets",
-	"unsafe_modules", "links"}
 
 // manifestFieldsExt are the newest fields at the end of pkg.Package, read
 // by name (hasField) like links.
@@ -155,13 +38,6 @@ var manifestFieldsExt = []string{"mk", "test_deps", "unsafe_deps", "members", "r
 // emptyListCanon is canon's text of an empty list, the field hash input of
 // a links field this std.pkg lacks.
 const emptyListCanon = "[]"
-
-// pkgModule is std.pkg's import path and directory (stdLayout.NotModules:
-// the std load never forms it).
-const (
-	pkgModule = "std.pkg"
-	pkgDir    = "pkg"
-)
 
 // manifestStep is the manifest step for one session (or one corpus session):
 // its own tables (mw), so the manifest's types, items and module IDs never
@@ -256,7 +132,7 @@ func (ms *manifestStep) load(t *srcTree, rel, rootName string) (*Manifest, []*di
 	if len(ds) > 0 {
 		return nil, ds
 	}
-	man.cleanDirs()
+	man.CleanDirs()
 	if d := ms.tooOld(man); d != nil {
 		return nil, []*diag.Diagnostic{d} // a computed mk the pre-check could not read
 	}
@@ -388,16 +264,16 @@ func (ms *manifestStep) decode(m *modNode) (*Manifest, []*diag.Diagnostic) {
 	if !d.HasValue {
 		return nil, fail(it.Span, "`Package` has no value") // an evaluation failure is reported before this
 	}
-	man := &Manifest{Span: it.Span, Fields: map[string]source.Hash{}, spans: map[string]source.Span{"": it.Span}}
+	man := &Manifest{Span: it.Span, Fields: map[string]source.Hash{}, Spans: map[string]source.Span{"": it.Span}}
 	for _, x := range file.ast.Items {
 		if c, ok := x.(*ast.ConstDecl); ok && c.Name != nil && mw.in.Str(c.Name.Name) == "Package" {
-			manifestSpans(c.Value, "", man.spans, mw.in)
+			pkgmanifest.CollectSpans(c.Value, "", man.Spans, mw.in)
 		}
 	}
 	dec := &manDecoder{w: mw, man: man, ptr: uint64(mw.cfg.Target.PointerBytes)}
 	var out []*diag.Diagnostic
 	if ie := source.Guard("decode "+m.path, it.Span, func() {
-		dec.pkg(cview{v: *mw.tab.Consts().Get(d.Value)}, d.Type)
+		dec.pkg(cview{Value: *mw.tab.Consts().Get(d.Value)}, d.Type)
 	}); ie != nil {
 		return nil, []*diag.Diagnostic{diag.FromInternal(ie)}
 	}
@@ -405,78 +281,8 @@ func (ms *manifestStep) decode(m *modNode) (*Manifest, []*diag.Diagnostic) {
 	if len(out) > 0 {
 		return nil, out
 	}
-	man.sortBins()
+	man.SortBins()
 	return man, nil
-}
-
-// manifestSpans records the span of every field path the initializer e
-// writes out: each named argument of a call (`bins`, `bins[0].root`) and
-// each element of an array literal (`unsafe_modules[1]`). A computed
-// value has the span of the expression that computes it.
-func manifestSpans(e ast.Expr, path string, out map[string]source.Span, in *source.Interner) {
-	switch x := e.(type) {
-	case *ast.ParenExpr:
-		manifestSpans(x.X, path, out, in)
-	case *ast.CallExpr:
-		for _, a := range x.Args {
-			if a == nil || a.Name == nil || a.Value == nil || a.Span().IsEmpty() {
-				// An argument the step supplied (an omitted field) has no text:
-				// its field's diagnostics go to the call that left it out.
-				continue
-			}
-			p := in.Str(a.Name.Name)
-			if path != "" {
-				p = path + "." + p
-			}
-			out[p] = a.Value.Span()
-			manifestSpans(a.Value, p, out, in)
-		}
-	case *ast.ArrayLit:
-		for i, el := range x.Elems {
-			p := path + "[" + strconv.Itoa(i) + "]"
-			out[p] = el.Span()
-			manifestSpans(el, p, out, in)
-		}
-	}
-}
-
-// spanOf is the span of field path p, or of the nearest enclosing path the
-// source writes out.
-func (m *Manifest) spanOf(p string) source.Span {
-	for {
-		if sp, ok := m.spans[p]; ok {
-			return sp
-		}
-		i := strings.LastIndexAny(p, ".[")
-		if i < 0 {
-			return m.Span
-		}
-		p = p[:i]
-	}
-}
-
-// sortBins puts Bins in name order, keeping binSrc parallel.
-func (m *Manifest) sortBins() {
-	order := make([]int, len(m.Bins))
-	for i := range order {
-		order[i] = i
-	}
-	slices.SortStableFunc(order, func(a, b int) int { return strings.Compare(m.Bins[a].Name, m.Bins[b].Name) })
-	bins, src := make([]Bin, len(order)), make([]int, len(order))
-	for k, i := range order {
-		bins[k], src[k] = m.Bins[i], m.binSrc[i]
-	}
-	m.Bins, m.binSrc = bins, src
-}
-
-// binField is the field path of Bins[k] in the value.
-func (m *Manifest) binField(k int) string { return "bins[" + strconv.Itoa(m.binSrc[k]) + "]" }
-
-// cview is a value inside an interned const: the const and the offset of
-// the value in its bytes (an element of a [N]T pointee).
-type cview struct {
-	v    types.ConstValue
-	base uint64
 }
 
 // manDecoder reads a pkg.Package value (decode).
@@ -488,7 +294,7 @@ type manDecoder struct {
 }
 
 func (d *manDecoder) fail(path, reason, format string, args ...any) {
-	d.diags = append(d.diags, diag.New(diag.E0202, d.man.spanOf(path), fmt.Sprintf(format, args...)).
+	d.diags = append(d.diags, diag.New(diag.E0202, d.man.SpanOf(path), fmt.Sprintf(format, args...)).
 		Text("manifest", path).Text("reason", reason))
 }
 
@@ -529,8 +335,8 @@ func (d *manDecoder) hasField(t types.TypeID, name string) (uint64, bool) {
 
 // pointee is the const a pointer word at off points at.
 func (d *manDecoder) pointee(c cview, off uint64) (types.ConstValue, bool) {
-	at := uint32(c.base + off)
-	for _, r := range c.v.Relocs {
+	at := uint32(c.Base + off)
+	for _, r := range c.Value.Relocs {
 		if r.Offset == at && r.Kind == types.RelocData {
 			return *d.w.tab.Consts().Get(r.Data), true
 		}
@@ -540,7 +346,7 @@ func (d *manDecoder) pointee(c cview, off uint64) (types.ConstValue, bool) {
 
 // words are a str's or slice's data pointee and length at off.
 func (d *manDecoder) words(c cview, off uint64) (types.ConstValue, uint64) {
-	n := types.LoadUint(c.v.Bytes[c.base+off+d.ptr:], int(d.ptr))
+	n := types.LoadUint(c.Value.Bytes[c.Base+off+d.ptr:], int(d.ptr))
 	if n == 0 {
 		return types.ConstValue{}, 0
 	}
@@ -563,7 +369,7 @@ func (d *manDecoder) slice(c cview, off uint64, st types.TypeID) []cview {
 	size := d.w.sem5.chk.Layout(d.w.tab.Get(st).Elem).Shape.Size
 	out := make([]cview, n)
 	for i := range out {
-		out[i] = cview{v: p, base: uint64(i) * size}
+		out[i] = cview{Value: p, Base: uint64(i) * size}
 	}
 	return out
 }
@@ -593,7 +399,7 @@ func (d *manDecoder) strs(c cview, t types.TypeID, name string) []string {
 func (d *manDecoder) pkg(c cview, t types.TypeID) {
 	m := d.man
 	d.fieldsExt(c, t)
-	for _, name := range manifestFields {
+	for _, name := range pkgmanifest.PackageFields() {
 		if name == "links" {
 			d.links(c, t)
 			continue
@@ -649,7 +455,7 @@ func (d *manDecoder) pkg(c cview, t types.TypeID) {
 					}
 				}
 				m.Bins = append(m.Bins, bin)
-				m.binSrc = append(m.binSrc, i)
+				m.BinSrc = append(m.BinSrc, i)
 			}
 		case "unsafe_modules":
 			for i, e := range d.slice(c, off, ft) {
@@ -690,9 +496,9 @@ func (d *manDecoder) pkg(c cview, t types.TypeID) {
 				ci.Macros = d.strs(e, et, "macros")
 				ci.IncludeDirs = d.strs(e, et, "include_dirs")
 				vo, _ := d.field(et, "vendor")
-				ci.Vendor = e.v.Bytes[e.base+vo] != 0
+				ci.Vendor = e.Value.Bytes[e.Base+vo] != 0
 				if so, ok := d.hasField(et, "sdk"); ok {
-					ci.SDK = e.v.Bytes[e.base+so] != 0
+					ci.SDK = e.Value.Bytes[e.Base+so] != 0
 				}
 				m.CImports = append(m.CImports, ci)
 			}
@@ -836,7 +642,7 @@ func (d *manDecoder) canon(c cview, off uint64, t types.TypeID) string {
 	case types.KStr:
 		return strconv.Quote(d.str(c, off))
 	case types.KBool:
-		return strconv.FormatBool(c.v.Bytes[c.base+off] != 0)
+		return strconv.FormatBool(c.Value.Bytes[c.Base+off] != 0)
 	case types.KSlice:
 		var parts []string
 		for _, e := range d.slice(c, off, t) {

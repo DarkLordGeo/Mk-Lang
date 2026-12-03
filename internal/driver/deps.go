@@ -4,7 +4,7 @@
 //
 // What: the per-manifest Dep rules, for a path, url, source, kit or collection
 // Dep (validateDeps, validateDepSource,
-// validDepName, sameDep, depFail), moduleFirsts, inTreeDeps, and the link
+// validDepName, sameDep, depFail), moduleFirsts, and the link
 // sets linkedMods and binMods.
 //
 // How: each Dep is validated where it is written; every fault is E0202 at
@@ -29,7 +29,7 @@ import (
 
 // depFail is E0202 at a Dep of m, with its field path and reason.
 func depFail(m *Manifest, field, reason, format string, args ...any) *diag.Diagnostic {
-	return diag.New(diag.E0202, m.spanOf(field), fmt.Sprintf(format, args...)).
+	return diag.New(diag.E0202, m.SpanOf(field), fmt.Sprintf(format, args...)).
 		Text("manifest", field).Text("reason", reason)
 }
 
@@ -220,37 +220,6 @@ func moduleFirsts(t *srcTree, m *Manifest, rootName string) map[string]string {
 func hasManifest(dir string) bool {
 	fi, err := os.Stat(filepath.Join(dir, "pkg.mk"))
 	return err == nil && fi.Mode().IsRegular()
-}
-
-// inTreeDeps are the package-relative directories of m's path
-// dependencies that lie inside the package tree: the walk forms no module
-// there (their files are the dependency's).
-func (m *Manifest) inTreeDeps() []string {
-	if m == nil {
-		return nil
-	}
-	var out []string
-	for _, d := range m.Deps {
-		if d.Collection != "" {
-			// A collection declared in this manifest below the package root.
-			for _, c := range m.Collections {
-				if c.Name != d.Collection || filepath.IsAbs(c.Path) {
-					continue
-				}
-				if r := relDir(path.Join(filepath.ToSlash(c.Path), collectionSubpath(d))); r != "" && r != ".." && !strings.HasPrefix(r, "../") {
-					out = append(out, r)
-				}
-			}
-			continue
-		}
-		if d.Path == "" || filepath.IsAbs(d.Path) {
-			continue
-		}
-		if r := relDir(filepath.ToSlash(d.Path)); r != "" && r != ".." && !strings.HasPrefix(r, "../") {
-			out = append(out, r)
-		}
-	}
-	return out
 }
 
 // linkedMods are the modules whose exported externs a bin links: the

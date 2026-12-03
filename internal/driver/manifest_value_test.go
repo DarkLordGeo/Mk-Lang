@@ -31,7 +31,7 @@ const Package = pkg.Package(
 		t.Fatalf("bins = %v, want %v", m.Bins, wantBins)
 	}
 	for i, want := range []string{"bins[1]", "bins[0]", "bins[2]"} {
-		if got := m.binField(i); got != want {
+		if got := m.BinField(i); got != want {
 			t.Errorf("bin %d field = %q, want %q", i, got, want)
 		}
 	}
@@ -42,11 +42,11 @@ const Package = pkg.Package(
 		{"bins[2].cpu", `pkg.Bin(name: "zed", root: "src/")`},
 		{"bins[2].root[0]", `"src/"`},
 	} {
-		if got := sm.Text(m.spanOf(tc.field)); got != tc.want {
+		if got := sm.Text(m.SpanOf(tc.field)); got != tc.want {
 			t.Errorf("%s span = %q, want %q", tc.field, got, tc.want)
 		}
 	}
-	if got := m.spanOf("links[0].name"); got != m.Span {
+	if got := m.SpanOf("links[0].name"); got != m.Span {
 		t.Errorf("omitted links span = %v, want package span %v", got, m.Span)
 	}
 	const zed = `pkg.Bin(name:"zed",root:"./src",link_script:"",cpu:"",subsystem:"",kind:"",abi:"",runtime:"")`
@@ -63,7 +63,7 @@ const Package = pkg.Package(
 }
 
 func TestManifest_DirectoryLayout(t *testing.T) {
-	if got := (*Manifest)(nil).walkSkipped(); got != nil {
+	if got := (*Manifest)(nil).WalkSkipped(); got != nil {
 		t.Fatalf("nil manifest skips %v", got)
 	}
 	abs := t.TempDir()
@@ -84,9 +84,9 @@ func TestManifest_DirectoryLayout(t *testing.T) {
 		Collections: []Collection{
 			{Name: "in", Path: "vendorless/team"}, {Name: "out", Path: "../external"}, {Name: "abs", Path: abs},
 		},
-		extraSkip: []string{"kits/resolved"},
+		ExtraSkip: []string{"kits/resolved"},
 	}
-	m.cleanDirs()
+	m.CleanDirs()
 	if got := []string{m.Bins[0].Root, m.Bins[1].Root}; !slices.Equal(got, []string{"", "src"}) {
 		t.Errorf("normalized bin roots = %v", got)
 	}
@@ -94,7 +94,7 @@ func TestManifest_DirectoryLayout(t *testing.T) {
 		t.Errorf("normalized unsafe modules = %v", m.UnsafeModules)
 	}
 	want := []string{"os/windows", "os/linux/aarch64", "vendor", "local", "vendorless/team/defaulted", "vendorless/team/explicit", "kits/resolved"}
-	if got := m.walkSkipped(); !slices.Equal(got, want) {
+	if got := m.WalkSkipped(); !slices.Equal(got, want) {
 		t.Errorf("walk skipped = %q, want %q", got, want)
 	}
 }
@@ -126,14 +126,14 @@ func TestManifest_TargetSelectors(t *testing.T) {
 		{label: "nutshell", os: "nutshell", exact: []types.Target{types.X86_64Nutshell, types.Aarch64Nutshell}},
 	} {
 		sel, dep := TargetSel{OS: tc.os, Arch: tc.arch}, Dep{OS: tc.os, Arch: tc.arch}
-		if got := sel.label(); got != tc.label {
+		if got := sel.Label(); got != tc.label {
 			t.Errorf("label = %q, want %q", got, tc.label)
 		}
 		for _, target := range types.AllTargets() {
 			want := tc.exact == nil || slices.ContainsFunc(tc.exact, func(t types.Target) bool { return t.Name == target.Name })
-			if sel.matches(target) != want || dep.covers(target) != want {
+			if sel.Matches(target) != want || dep.Covers(target) != want {
 				t.Errorf("os %q arch %q target %s: selection %t, dependency %t, want %t",
-					tc.os, tc.arch, target.Name, sel.matches(target), dep.covers(target), want)
+					tc.os, tc.arch, target.Name, sel.Matches(target), dep.Covers(target), want)
 			}
 		}
 	}

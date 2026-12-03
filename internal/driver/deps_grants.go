@@ -147,7 +147,7 @@ func (dw *depWalk) checkGrants(root *Manifest, grants map[string]bool) {
 		}
 		line := grantLine(root, src)
 		what := p.display(p.localName()) // "toml (github.com/someone/toml v1.0.0)"
-		d := diag.New(diag.E0215, man.spanOf(field),
+		d := diag.New(diag.E0215, man.SpanOf(field),
 			fmt.Sprintf("dependency %s asks for %s, and the root manifest's unsafe_deps does not grant it; to grant it, %s",
 				what, strings.Join(a.lines(), ", "), line)).
 			Text("package", p.localName()).Text("source", redactURL(p.grantSource())).Alt(line)

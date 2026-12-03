@@ -4,10 +4,9 @@
 // architecture must be an error, never a selection that silently matches
 // nothing, and two selections must never both cover one target.
 //
-// What: targetArch, knownTargetOS, knownTargetArch, covers, coveredTargets,
-// TargetSel.matches and TargetSel.label, Dep.covers, Session.narrowDeps
-// (the build's dependencies for its target), and the manifest decoder's
-// checks of these fields (checkTargetPair, checkSelections).
+// What: targetArch, knownTargetOS, knownTargetArch, coveredTargets,
+// Session.narrowDeps, and the decoder's checks (checkTargetPair,
+// checkSelections).
 //
 // How: the OS and architecture names are the two halves of mk's target
 // names (types.AllTargets), so a new target extends both sets with no
@@ -53,38 +52,18 @@ func knownTargetArch(arch string) bool {
 	return false
 }
 
-// covers reports whether a selector of os and arch, each "" for every one,
-// covers the target t.
-func covers(os, arch string, t types.Target) bool {
-	return (os == "" || os == targetOS(t)) && (arch == "" || arch == targetArch(t))
-}
-
 // coveredTargets is the supported targets os and arch cover, in
 // types.AllTargets order.
 func coveredTargets(os, arch string) []types.Target {
 	var out []types.Target
+	sel := TargetSel{OS: os, Arch: arch}
 	for _, t := range types.AllTargets() {
-		if covers(os, arch, t) {
+		if sel.Matches(t) {
 			out = append(out, t)
 		}
 	}
 	return out
 }
-
-// matches reports whether the selection applies to the build for t.
-func (s TargetSel) matches(t types.Target) bool { return covers(s.OS, s.Arch, t) }
-
-// label names the selection in messages: its OS, or the target name its
-// architecture and OS spell ("aarch64-linux").
-func (s TargetSel) label() string {
-	if s.Arch == "" {
-		return s.OS
-	}
-	return s.Arch + "-" + s.OS
-}
-
-// covers reports whether the dependency joins the build for t.
-func (d Dep) covers(t types.Target) bool { return covers(d.OS, d.Arch, t) }
 
 // narrowDeps narrows the resolved dependencies (s.deps, s.depRoot) to the
 // build for the session's target (targetDeps): a package that no Dep
@@ -161,12 +140,12 @@ func (d *manDecoder) checkSelections(sels []TargetSel, name string) {
 			case a.Arch == "" && b.Arch == "":
 				d.fail(p+".os", "invalid", "target os %s is selected twice", b.OS)
 			default:
-				both := b.label() // the narrower selection names the targets both cover
+				both := b.Label() // the narrower selection names the targets both cover
 				if b.Arch == "" {
-					both = a.label()
+					both = a.Label()
 				}
 				d.fail(p+".arch", "invalid", "%s (%s) and %s[%d] (%s) both select for %s; "+
-					"one selection at most may cover a target", p, b.label(), name, i, a.label(), both)
+					"one selection at most may cover a target", p, b.Label(), name, i, a.Label(), both)
 			}
 			break
 		}

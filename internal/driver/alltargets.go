@@ -32,7 +32,7 @@ func (s *Session) checkAllTargetsSelect() []*diag.Diagnostic {
 	if !s.cfg.AllTargets || man == nil || len(man.Targets) == 0 || s.root.kind != rootPackage {
 		return nil
 	}
-	at := man.spanOf("targets")
+	at := man.SpanOf("targets")
 	selectedMods := map[string]bool{}
 	for _, ts := range man.Targets {
 		for _, ms := range ts.Modules {
@@ -43,7 +43,7 @@ func (s *Session) checkAllTargetsSelect() []*diag.Diagnostic {
 		return nil
 	}
 	selected := func(t types.Target) bool {
-		return slices.ContainsFunc(man.Targets, func(ts TargetSel) bool { return ts.matches(t) })
+		return slices.ContainsFunc(man.Targets, func(ts TargetSel) bool { return ts.Matches(t) })
 	}
 
 	// The targets the package declares: the build's own and every target a
@@ -69,14 +69,14 @@ func (s *Session) checkAllTargetsSelect() []*diag.Diagnostic {
 	// selectionTarget picks, each checked once, in name order.
 	var checkNames []string
 	for _, ts := range man.Targets {
-		if ts.matches(s.cfg.Target) {
+		if ts.Matches(s.cfg.Target) {
 			continue
 		}
 		tgt, ok := selectionTarget(ts)
 		if !ok {
 			diags = append(diags, diag.New(diag.E0213, at,
-				fmt.Sprintf("--all-targets: pkg.Select %q matches no supported target", ts.label())).
-				In(diag.PhaseTypes).Text("target", ts.label()).Text("reason", "unknown-target"))
+				fmt.Sprintf("--all-targets: pkg.Select %q matches no supported target", ts.Label())).
+				In(diag.PhaseTypes).Text("target", ts.Label()).Text("reason", "unknown-target"))
 			continue
 		}
 		checkNames = append(checkNames, tgt.Name)

@@ -53,7 +53,7 @@ func manifest(over map[string]string) string {
 	}
 	var b strings.Builder
 	b.WriteString("const Package = pkg.Package(\n")
-	for _, f := range manifestFields {
+	for _, f := range ManifestFields() {
 		fmt.Fprintf(&b, "    %s: %s,\n", f, vals[f])
 	}
 	b.WriteString(")\n")

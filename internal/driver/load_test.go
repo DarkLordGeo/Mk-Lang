@@ -286,7 +286,7 @@ const Package = pkg.Package(
 		m.Targets[1].Modules[0] != (ModuleSel{"os.native", "src/os/linux"}) {
 		t.Errorf("targets %v", m.Targets)
 	}
-	if want := len(manifestFields) + len(manifestFieldsExt); len(m.Fields) != want {
+	if want := len(ManifestFields()) + len(manifestFieldsExt); len(m.Fields) != want {
 		t.Errorf("field hashes %d, want %d", len(m.Fields), want)
 	}
 	if want := []string{"pkg.mk", "std.pkg", "std/pkg.mk"}; !slices.Equal(r.Trace.ManifestChecked, want) {

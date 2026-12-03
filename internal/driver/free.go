@@ -131,8 +131,8 @@ func generalRegsOnly(t types.Target, cpu string) bool {
 func validateBins(m *Manifest, t *srcTree, tg types.Target) []*diag.Diagnostic {
 	var out []*diag.Diagnostic
 	fail := func(k int, field, value, format string, args ...any) {
-		path := m.binField(k) + "." + field
-		out = append(out, diag.New(diag.E0202, m.spanOf(path), fmt.Sprintf(format, args...)).
+		path := m.BinField(k) + "." + field
+		out = append(out, diag.New(diag.E0202, m.SpanOf(path), fmt.Sprintf(format, args...)).
 			Text("manifest", path).Text("reason", "invalid").Text("field", field).Text("value", value).
 			Text("target", tg.Name))
 	}

@@ -63,7 +63,7 @@ func (s *Session) sysrootOf(target string, man *Manifest) ([]string, *diag.Diagn
 	if len(h.Dirs) == 0 && !allVendored(man) {
 		at := source.Span{}
 		if len(man.CImports) > 0 {
-			at = man.spanOf(man.CImports[0].Field)
+			at = man.SpanOf(man.CImports[0].Field)
 		}
 		return nil, diag.New(diag.E0213, at, "sdk: true: no SDK for "+target+" on this machine: set MK_SYSROOT_"+target+
 			", install the SDK (mk sdk shows where mk looks), or vendor the C imports (vendor: true)").

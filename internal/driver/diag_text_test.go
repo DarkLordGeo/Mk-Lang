@@ -544,7 +544,7 @@ func TestBinSubsystem(t *testing.T) {
 		{types.X86_64Linux, "windows", "invalid"},
 		{types.X86_64Windows, "windows", ""},
 	} {
-		m := &Manifest{Bins: []Bin{{Name: "k", Root: "src", Subsystem: c.sub}}, binSrc: []int{0}}
+		m := &Manifest{Bins: []Bin{{Name: "k", Root: "src", Subsystem: c.sub}}, BinSrc: []int{0}}
 		ds := validateBins(m, tree, c.target)
 		switch {
 		case c.reason == "" && len(ds) > 0:

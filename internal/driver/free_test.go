@@ -178,7 +178,7 @@ func TestHostedBinFields(t *testing.T) {
 		{types.X86_64Freestanding, "", "../k.ld", "link_script"},
 	}
 	for _, c := range cases {
-		m := &Manifest{Bins: []Bin{{Name: "k", Root: "src", CPU: c.cpu, LinkScript: c.script}}, binSrc: []int{0}}
+		m := &Manifest{Bins: []Bin{{Name: "k", Root: "src", CPU: c.cpu, LinkScript: c.script}}, BinSrc: []int{0}}
 		ds := validateBins(m, tree, c.target)
 		switch {
 		case c.field == "" && len(ds) > 0:
