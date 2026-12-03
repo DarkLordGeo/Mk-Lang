@@ -3653,7 +3653,9 @@ export Method.Doc(&self): str
 ```
 
 The method's or function's doc comment: the /// lines directly above it,
-empty when there are none. Compile time only.
+empty when there are none. O(n) in source bytes scanned and copied, plus
+hashing each source file once per generator run. Allocates space for
+nonempty result text. Compile time only.
 
 ### `Method.Flows`
 
@@ -5308,7 +5310,8 @@ export Type.ArrayLen(&self): int
 ```
 
 The length of a fixed-length array `[N]T`; any other kind or a
-non-constant length is E0901. Compile time only.
+non-constant length is E0901. O(1) to read a resolved array length.
+The result allocates nothing. Compile time only.
 
 ### `Type.ConstArgs`
 
@@ -5317,7 +5320,9 @@ export Type.ConstArgs(&self): []i64
 ```
 
 The const integer generic arguments of a named type, in order. Non-integer
-or unresolved const arguments fail with E0901. Compile time only.
+or unresolved const arguments fail with E0901. O(a) in the generic arguments
+for the scan. For a nonempty result it allocates a slice of i64 values.
+Compile time only.
 
 ### `Type.Doc`
 
@@ -5326,8 +5331,13 @@ export Type.Doc(&self): str
 ```
 
 The declared type's doc comment: the /// lines directly above it, empty
-when there are none or for an unnamed type. Opaque is E0906. Compile time
-only.
+when there are none or for an unnamed type. Opaque is E0906. For a named
+type it allocates and builds a temporary declaration view on every call,
+even without doc text. This takes O(d) in the declaration metadata visited
+(fields, variants and their payloads, and interface method signatures).
+The lookup takes O(n) in source bytes scanned and copied, plus O(f) in file
+bytes for hashing on the first doc read of each file, once per generator
+run. Allocates space for nonempty result text. Compile time only.
 
 ### `Type.Elem`
 
@@ -5365,7 +5375,11 @@ export Type.FnError(&self): ?Type
 ```
 
 The error type of a `fn` type (`TypeKind.Fn`), or `none` when the `fn`
-type cannot fail. Any other kind is E0901. Compile time only.
+type cannot fail. Any other kind is E0901. O(1) with no allocation for
+`none`. For `some`, amortized O(1) including interning the error set's
+type, or O(t) if the type handle table grows and copies its t existing
+entries into a new allocation. The run retains one type handle for `some`.
+Compile time only.
 
 ### `Type.FnParams`
 
@@ -5374,8 +5388,12 @@ export Type.FnParams(&self): []Param
 ```
 
 The parameter types of a `fn` type (`TypeKind.Fn`), in order; `Param.Name`
-is `""` and `Param.Const` is `false`. Any other kind is E0901. Compile time
-only.
+is `""` and `Param.Const` is `false`. Any other kind is E0901.
+Amortized O(p) for p parameters. Growing either handle table allocates a
+larger table and copies its existing entries, for O(p + h + t) worst case
+when both grow (h parameter handles and t type handles already held).
+A nonempty result allocates a slice and retains one parameter handle and
+one type handle per parameter for the run. Compile time only.
 
 ### `Type.FnResult`
 
@@ -5384,8 +5402,10 @@ export Type.FnResult(&self): Type
 ```
 
 The ok return type of a `fn` type (`TypeKind.Fn`), without its error set
-(`Void` for `fn(): E!void` or `fn()`). Any other kind is E0901. Compile
-time only.
+(`Void` for `fn(): E!void` or `fn()`). Any other kind is E0901.
+Amortized O(1). If the type handle table grows, it allocates a larger table
+and takes O(t) to copy its t existing entries. Retains one type handle for
+the run. Compile time only.
 
 ### `Type.IsMut`
 
@@ -5394,7 +5414,8 @@ export Type.IsMut(&self): bool
 ```
 
 Whether the type is a mutable reference or mutable slice (`mut T` or
-`mut []T`). Compile time only.
+`mut []T`). O(1) kind lookup that allocates nothing for the result.
+Compile time only.
 
 ### `Type.Kind`
 
@@ -5503,7 +5524,8 @@ export Variant.Discr(&self): ?i64
 ```
 
 The variant's integer discriminant if known and representable as `i64`;
-none when it overflows `i64` or could not be resolved. Compile time only.
+none when it overflows `i64` or could not be resolved. O(1) lookup that
+allocates nothing. Compile time only.
 
 ### `Variant.Doc`
 
@@ -5512,7 +5534,9 @@ export Variant.Doc(&self): str
 ```
 
 The variant's doc comment: the /// lines directly above it, empty when
-there are none. Compile time only.
+there are none. O(n) in source bytes scanned and copied, plus hashing each
+source file once per generator run. Allocates space for nonempty result
+text. Compile time only.
 
 ### `Variant.Fields`
 
