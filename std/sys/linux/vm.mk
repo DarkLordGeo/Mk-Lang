@@ -292,18 +292,24 @@ struct LinUnwState {
 var LinUnw: LinUnwState = LinUnwState(mu: raw.Atomic[u32].New(0), head: raw.Atomic[uint].New(0), unreg: raw.Atomic[u64].New(0), dereg_fn: raw.Atomic[u64].New(0))
 
 LinUnwLock() {
+    // Edge: seq_cst acquire of LinUnw.mu; pairs with LinUnwUnlock's release
+    // store so prior chunk-list mutations are visible.
     for !LinUnw.mu.Cas(0, 1) {
         ThreadYield()
     }
 }
 
 LinUnwUnlock() {
+    // Edge: release store (order 2) on LinUnw.mu; publishes chunk-list and
+    // entry mutations to the next LinUnwLock Cas.
     LinUnw.mu.StoreOrd(0, 2)
 }
 
 LinUnwUnregAll(x_base: uint) {
     LinUnwLock()
     defer LinUnwUnlock()
+    // Edge: seq_cst; dereg_fn is stored before LinUnwInstallUnreg publishes
+    // unreg, and head is serialized by LinUnw.mu (acquired by LinUnwLock).
     df := LinUnw.dereg_fn.Load()
     var cur := LinUnw.head.Load()
     for cur != 0 {
@@ -331,6 +337,8 @@ LinUnwUnregAll(x_base: uint) {
 LinUnwInstallUnreg() {
     var f: fn(uint) = LinUnwUnregAll
     unsafe "f's bytes are a function pointer written before the atomic hook stores it" {
+        // Edge: seq_cst release publication of LinUnwUnregAll and prior
+        // dereg_fn store; pairs with VmCodeUnregisterUnwind's unreg.Load.
         LinUnw.unreg.Store(raw.Read(raw.PtrCast[fn(uint), u64](raw.Of(&f))))
     }
 }
@@ -363,6 +371,8 @@ export VmCodeRegisterUnwind(x_base: uint, x_total: int, offset: int, len: int): 
             return 0
         }
         if !raw.IsNull(df) {
+            // Edge: seq_cst; stored before LinUnwInstallUnreg publishes unreg,
+            // and every dlsym resolves the same __deregister_frame symbol.
             LinUnw.dereg_fn.Store(u64(raw.Addr(df)))
         }
         LinUnwInstallUnreg()
@@ -370,6 +380,8 @@ export VmCodeRegisterUnwind(x_base: uint, x_total: int, offset: int, len: int): 
         defer LinUnwUnlock()
         var free_chunk: uint = 0
         var free_idx: int = -1
+        // Edge: serialized by LinUnw.mu (acquired in LinUnwLock); reads head
+        // published before the previous LinUnwUnlock.
         var cur := LinUnw.head.Load()
         var prev: uint = 0
         for cur != 0 {
@@ -405,6 +417,8 @@ export VmCodeRegisterUnwind(x_base: uint, x_total: int, offset: int, len: int): 
             free_chunk = raw.Addr(p)
             free_idx = 0
             if prev == 0 {
+                // Edge: serialized by LinUnw.mu; publishes the zero-committed
+                // first chunk before LinUnwUnlock's release store.
                 LinUnw.head.Store(free_chunk)
             } else {
                 (*raw.PtrCast[u8, LinUnwChunk](raw.FromAddr[u8](prev))).next = free_chunk
@@ -420,6 +434,8 @@ export VmCodeRegisterUnwind(x_base: uint, x_total: int, offset: int, len: int): 
 
 /// VmCodeUnregisterUnwind deregisters OS `.eh_frame` entries for region x_base.
 export VmCodeUnregisterUnwind(x_base: uint) {
+    // Edge: seq_cst acquire pairing with LinUnwInstallUnreg's unreg.Store so
+    // dereg_fn and the unregister function pointer are visible.
     w := LinUnw.unreg.Load()
     if w == 0 {
         return

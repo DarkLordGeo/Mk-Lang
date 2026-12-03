@@ -166,6 +166,8 @@ ChanLockNoIo[T](st: *ChanState[T]) {
 // task at depth 0 between a root scope's Join and EndRoot, a window that
 // makes no channel call.)
 ChanOffTask(): bool {
+    // Edge: seq_cst; NativeInit stores Native.tab once before any task starts,
+    // so a nonzero load observes the registered runtime and CoopInit state.
     if Native.tab.Load() == 0 {
         return false
     }

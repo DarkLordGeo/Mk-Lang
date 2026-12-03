@@ -513,6 +513,8 @@ ChanCoopHit(): bool {
         if c == 0 {
             return false
         }
+        // Edge: seq_cst cooperative yield hint; carrier code stores 1 to ask
+        // the current task to yield, ordering no payload beyond the flag.
         if (*raw.FromAddr[raw.Atomic[u32]](Trunc[uint](c + CoopYieldOff()))).Load() != 0 {
             return true
         }
