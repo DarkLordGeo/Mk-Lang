@@ -6,17 +6,18 @@
 // interface, Error, ParseTriple, SearchDirs and Translate, which runs the
 // Clang steps and maps their output; also the -MD dependency file parser.
 //
-// How: Translate runs the four Clang steps listed in the package comment,
-// the AST dump beside the macro chain, so the critical path is the longer
-// of the two; the results are mapped into one Mk module per import.
+// How: Translate runs the five Clang steps listed in the package comment,
+// the AST dump beside the macro chain and the record layouts after both,
+// so the critical path is the longer of those two plus the layouts; the
+// results are mapped into one Mk module per import.
 
 // Package cimport implements `import c.<name>`: Clang as a process reads every
 // C import of a package as one translation unit for one target, and the
 // declarations become one Mk module per import, written as readable Mk source
 // the front end checks like any module.
 //
-// The steps, each one Clang run (parse, macros, layout);
-// step 2 runs beside steps 1, 3 and 4:
+// The steps, each one Clang run (parse, macros, values, layout);
+// step 2 runs beside steps 1, 3 and 4, and step 5 follows them:
 //  1. `-E -dD` over the translation unit: the macros, by import, and the
 //     -MD dependency list (the cache key's header hashes);
 //  2. `-fsyntax-only -Xclang -ast-dump=json` over the unit: the
@@ -25,8 +26,12 @@
 //     unit plus a probe line per object-like macro and per initialized
 //     variable, a variable a macro hides with the macro set aside around
 //     it): the type of each; Clang's errors name those that are no constant;
-//  4. `-S -emit-llvm -Xclang -fdump-record-layouts-complete` over the probe
-//     without those lines: each macro's value, and every record's layout.
+//  4. `-S -emit-llvm` over the probe without those lines: each macro's
+//     value;
+//  5. `-fsyntax-only -Xclang -fdump-record-layouts` over the unit and a
+//     trailer that takes the size of every complete record step 2 read:
+//     every record's layout, computed once the whole unit is read
+//     (recordlayouts.go).
 package cimport
 
 import (
@@ -178,8 +183,9 @@ type Step struct {
 // Translate runs the Clang steps of the package comment and maps the
 // result. resourceDir is Clang's (toolchain.Tools.ResourceDir). The AST of
 // the unit (step 2) runs beside the macro chain (steps 1, 3 and 4), which
-// is the unit parsed three more times but each run small: the critical
-// path is the longer of the two.
+// is the unit parsed three more times but each run small; the record
+// layouts (step 5) need the AST's records and follow both, so the critical
+// path is the longer of the two plus one more parse of the unit.
 func Translate(ctx context.Context, cl Clang, resourceDir string, r Request) (*Result, error) {
 	t0 := time.Now()
 	var steps []Step
@@ -290,7 +296,7 @@ func Translate(ctx context.Context, cl Clang, resourceDir string, r Request) (*R
 	}
 	mark("probe", start)
 
-	// Step 4: values and layouts.
+	// Step 4: the macros' values.
 	start = time.Now()
 	lines := strings.Split(probe.String(), "\n")
 	for _, m := range objs {
@@ -304,8 +310,8 @@ func Translate(ctx context.Context, cl Clang, resourceDir string, r Request) (*R
 		return nil, err
 	}
 	llPath := filepath.Join(r.WorkDir, "probe.ll")
-	args = append(append([]string{}, base...), "-S", "-emit-llvm", "-O0", "-o", llPath, "-Xclang", "-fdump-record-layouts-complete", "probe.c")
-	dump, stderr, err := cl.RunClang(ctx, args, r.WorkDir)
+	args = append(append([]string{}, base...), "-S", "-emit-llvm", "-O0", "-o", llPath, "probe.c")
+	_, stderr, err = cl.RunClang(ctx, args, r.WorkDir)
 	if err != nil {
 		cancel()
 		if a := waitAST(); a.err != nil {
@@ -333,8 +339,16 @@ func Translate(ctx context.Context, cl Clang, resourceDir string, r Request) (*R
 	u.probes = probes
 	steps = append(steps, Step{"ast", a.took})
 
+	// Step 5: the layout of every record, once the unit's records are known.
 	start = time.Now()
-	e := &emitter{u: u, lay: parseLayouts(string(dump)), long64: !strings.Contains(r.Triple, "windows"), win: strings.Contains(r.Triple, "windows"), imports: r.Imports,
+	lay, err := recordLayouts(ctx, cl, base, r.WorkDir, tu, u)
+	if err != nil {
+		return nil, err
+	}
+	mark("layout", start)
+
+	start = time.Now()
+	e := &emitter{u: u, lay: lay, long64: !strings.Contains(r.Triple, "windows"), win: strings.Contains(r.Triple, "windows"), imports: r.Imports,
 		mkName: map[*decl]string{}, skip: map[*decl]string{}, emitted: map[*decl]bool{},
 		ptrOnly: map[*decl]string{}, sseRec: map[*decl]string{},
 		structFields: map[*decl][]mkField{}, constVals: map[string]constScalar{}, constValsByName: map[string]constScalar{}}

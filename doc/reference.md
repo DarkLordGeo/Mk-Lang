@@ -10262,7 +10262,7 @@ export Main(sys: &System): WriteError!void {
 | `float`, `double` | `f32`, `f64` |
 | `_Bool`, `bool` | `bool` |
 | `T *`, `const T *`, `void *` | `*T`, `*T`, `*void` |
-| A pointer to a function | `fn(...)`; in a C import, `?fn(...)` for a pointer that may be null |
+| A pointer to a function | `fn(...)`; in a C import, `?fn(...)`, whose `none` is NULL |
 | A struct | A struct with the same fields in the same order: every Mk struct has C layout ([layout](#layout)) |
 
 ```mk
@@ -10417,6 +10417,9 @@ How C declarations appear in Mk:
 | A `static inline` function | An `extern` that a generated shim defines in the same build, if the program uses it |
 | A function-like macro | Bound only when `macros` declares its prototype, also through a shim |
 | A function-pointer field | `?fn(...)`. Reading it needs `unsafe` (E1101): calling it runs C code. A pattern or destructure that binds it, or matches it with anything but `_`, and a `fields` loop over the struct read it too. Such a struct meets no `Fields[B]` (E0701), since a generic `fields` loop cannot tell it holds C code |
+| A function-pointer parameter | `?fn(...)`: pass a function as `some(F)`, and `none` for NULL |
+| A record aligned over 8 bytes (`_Alignas(16)` on a member, `__attribute__((aligned(32)))` on the record before or after its braces) | An `align(n) struct` with its fields, or one of bytes with accessors when a member's alignment moves it. It crosses a call only behind a pointer: a function that takes or returns one by value is not bound |
+| A typedef whose aligned attribute gives it another alignment than its type's (`typedef struct S4 V4T __attribute__((aligned(16)))`, or `typedef int UI __attribute__((aligned(1)))`, which lowers it on every target) | A struct of that alignment holding the type as `value`: `align(16) struct V4t { value: S4 }`, read as `v.value.a`, or `packed struct Ui { value: i32 }`. A record the typedef declares takes the typedef's name with its kind (`V6tStruct`). One aligned over its size or over 65,536 (`typedef int I16 __attribute__((aligned(16)))`) is not bound, and a member of a record declared with it is read as its type; the record's layout is C's either way. It crosses a call only behind a pointer, and no `const` of it is bound |
 
 - Types and constants become PascalCase, and fields snake_case. Functions keep their C names. Each declaration's C form is in a comment above it.
 - A COM-style struct (whose first field is `lp_vtbl: *Vtbl`, where `Vtbl` holds function pointers whose first parameter is `*Self`) emits one `&self` method per vtable slot (`(*device).GetNodeCount()`). Because safe code could forge `lp_vtbl`, calling or naming the method outside `unsafe` is E1101.
@@ -10481,7 +10484,8 @@ The manifest builds C and assembly files with the package:
 
 - C sources link against `std.libc`, the C library written in Mk, and the bin's links. They get no other C runtime. Without a sysroot, only `std.libc`'s functions are declared in the headers they see: a call to anything else fails to compile, or to link, with E0001. [std.libc](std/libc.md) lists the functions, the include path and the system-libc mode of Linux.
 - A C source is compiled with the package root on its include path, so `#include "c/geom.h"` works, and then the C imports' `include_dirs`.
-- A relative `-I` in `flags` names a directory under the build's own directory, not the package's. Include headers by their path from the package root, or list their directory in a C import's `include_dirs`, instead.
+- Clang runs in the package root, so a relative path in `flags` names a path of the package: `flags: ["-Iinc"]` searches `<package>/inc`. For a dependency's C source it is the dependency's root. A flag that writes files in the working directory, such as `-save-temps`, writes them there.
+- The package's C and assembly sources compile in parallel. A C source with a flag other than a search path (`-I`, `-iquote`, `-isystem`, `-idirafter`) or a plain flag (`-D`, `-U`, `-std=`, `-W`, `-w`, `-pedantic`, `-O`, `-g`, `-m` but `-mllvm`, and `-f` without a value and naming no modules, profile or API notes) compiles by itself, after the others, since such a flag may write files in the package root named after the source: two sources named `x.c` with `-save-temps` both write `x.i`.
 
 **Stubs that use no stack.** A direct call of an assembly symbol's `extern` from a task switches to the system stack, as any `extern` call does ([the C stack](#functions-c-can-call-export-extern)): three runtime calls and a stack switch around a stub of one instruction. A stub that uses no stack beyond its return address and calls nothing, such as a load, a store or a `lock`-prefixed instruction followed by `ret`, can be called through a `fn` value instead. The call is then an ordinary call on the task's stack. Pass the value to an ordinary parameter, never a `const` one, whose call of an `extern` is direct and switches. When the value is named in the calling function, as below, `--release` compiles it to a direct `call` or jump to the stub. A value loaded from a table, a field or a global may stay an indirect call, still on the task's stack. Naming the `extern` as a value needs `unsafe`, and its reason is your claim that the stub uses no stack, never calls back into Mk or C, faults only where a Mk load or store of the same address would, and has the C ABI of the `fn` type. For one instruction, inline [`asm`](#inline-assembly) needs no call at all.
 
