@@ -2154,6 +2154,16 @@ reached through no link; the file is at most 64 MiB. Any other path is
 E0910. The gen line runs again when the file changes. O(n) in the file's
 bytes. Compile time only.
 
+### `Gen.Seal`
+
+```
+export Gen.Seal(mut self)
+```
+
+Seals this run's whole output, including items already emitted. Only a
+standard library generator or one in an unsafe-permitted module may seal
+(E0903 otherwise). O(1); allocates nothing on success. Compile time only.
+
 ### `Gen.Str`
 
 ```
