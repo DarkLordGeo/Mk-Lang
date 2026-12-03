@@ -13,8 +13,8 @@
 //
 // How: a server task and the test's own dial talk over a per-PID pipe
 // name; a payload larger than the pipe's 64 KiB buffer makes the sender's
-// write fail once the receiver hangs up; ClaimCountLive counts this
-// process's open handles before and after a run of connections.
+// write fail once the receiver hangs up. ClaimRounds probes each frame's
+// own handles; other rows compare process-wide counts with ClaimCountLive.
 
 import std.core
 import std.sys
@@ -135,35 +135,38 @@ test "WinPipe.PushHandles never closes a handle the peer took when the payload w
     }
 }
 
-// ClaimSendThenWait accepts one client, sends v with SendHandles (or
-// PushHandles when push) and waits for the client to hang up.
-ClaimSendThenWait(srv: mut WinPipeListener, io: Io, v: uint, push: bool, err_out: mut int) {
+// ClaimSendThenWait records the frame's handles before waiting for the
+// client to hang up. The caller checks them after closing both pipe ends.
+ClaimSendThenWait(srv: mut WinPipeListener, io: Io, v: uint, handles: mut [3]uint) {
     var conn := srv.Accept(io) else {
-        *err_out = 1
+        Assert(false)
         return
     }
     defer conn.Close()
     var hs: [1]uint = [v]
-    if push {
-        conn.PushHandles(io, "x".AsBytes(), hs[..]) else {
-            *err_out = 2
-            return
-        }
-    } else {
-        conn.SendHandles(io, "x".AsBytes(), hs[..]) else {
-            *err_out = 2
-            return
-        }
-    }
+    conn.SendHandles(io, "x".AsBytes(), hs[..]).Must()
+    sent := conn.sent.Load()
+    Assert(sent.n == 1 && sent.k[0] == 1)
+    *handles = [sent.p[0], sent.t[0], sent.h[0]]
     var tail: [4]u8 = [0; 4]
     _ = conn.Read(io, mut tail[..]) else { 0 }
 }
 
+// Probe without first opening a process handle, which could reuse h.
+ClaimHandleOpen(h: uint): bool {
+    copy := sys.WinStageHandle(h)
+    if copy.err != core.SysErr.None {
+        return false
+    }
+    sys.WinCloseHandle(Trunc[uint](copy.value))
+    return true
+}
+
 // ClaimRounds runs rounds connections, each sending one section handle;
 // the test's dial takes it with RecvHandles when take, else reads the
-// frame's 33 bytes raw (so the send completes) and hangs up. It returns
-// how many more handles are open after the rounds than before.
-ClaimRounds(sy: &System, tag: str, take: bool, rounds: int): int {
+// frame's 33 bytes raw (so the send completes) and hangs up. It checks that
+// the frame's claim token and staged copies close while unrelated tokens stay live.
+ClaimRounds(sy: &System, tag: str, take: bool, rounds: int) {
     io := sy.io
     a := sy.heap.Alloc()
     var nbuf: [96]u8 = [0; 96]
@@ -175,19 +178,30 @@ ClaimRounds(sy: &System, tag: str, take: bool, rounds: int): int {
     defer sys.VmShmClose(shm.base, shm.size, shm.handle)
     var got := HeapList[uint].New(a)
     defer got.Free(a)
-    var e := 0
-    var before := 0
-    // One warm-up round, so the runtime's own handles are already open.
+    var unrelated: [12]uint = [0; 12]
+    defer {
+        for h in unrelated {
+            if h != 0 {
+                sys.WinCloseHandle(h)
+            }
+        }
+    }
     for r in 0..rounds + 1 {
         if r == 1 {
-            before = ClaimCountLive()
+            // Other work in the same process can open handles during these rounds.
+            for i in 0..unrelated.Len() {
+                unrelated[i] = Trunc[uint](CheckSys(sys.WinClaimNew()).Must())
+            }
         }
+        var handles: [3]uint = [0; 3]
         scope sc := io.Scope() {
-            sc.go ClaimSendThenWait(mut srv, io, shm.handle, false, mut e)
+            sc.go ClaimSendThenWait(mut srv, io, shm.handle, mut handles)
             var cli := DialWinPipe(io, pname).Must()
+            defer cli.Close()
             var b: [1]u8 = [0; 1]
             if take {
-                _ = cli.RecvHandles(a, io, mut b[..], mut got) else { 0 }
+                Assert(cli.RecvHandles(a, io, mut b[..], mut got).Must() == 1)
+                Assert(got.Len() == 1)
             } else {
                 var raw: [33]u8 = [0; 33]
                 var off := 0
@@ -198,31 +212,37 @@ ClaimRounds(sy: &System, tag: str, take: bool, rounds: int): int {
                     }
                     off += n
                 }
+                Assert(off == 33)
             }
-            cli.Close()
         }
         for h in got.Items() {
             sys.WinCloseHandle(h)
         }
         got.Clear()
+        // A same-process claim can reuse a staged handle number for the
+        // receiver's copy. Check only after closing that copy as well.
+        for h in handles {
+            Assert(h != 0 && !ClaimHandleOpen(h))
+        }
     }
-    Assert(e == 0)
     Assert(HandleLive(shm.handle))
-    return ClaimCountLive() - before
+    for h in unrelated {
+        Assert(ClaimHandleOpen(h))
+    }
 }
 
 test "WinPipe staged copies a peer never takes are closed once it hangs up" (sy: &System) {
     if Target.os != core.Os.Windows {
         return
     }
-    Assert(ClaimRounds(sy, "claim-never", false, 32) < 8)
+    ClaimRounds(sy, "claim-never", false, 32)
 }
 
 test "WinPipe staged copies a peer takes leave no handle behind" (sy: &System) {
     if Target.os != core.Os.Windows {
         return
     }
-    Assert(ClaimRounds(sy, "claim-taken", true, 32) < 8)
+    ClaimRounds(sy, "claim-taken", true, 32)
 }
 
 test "WinPipe sends that write no byte close every copy they made" (sy: &System) {

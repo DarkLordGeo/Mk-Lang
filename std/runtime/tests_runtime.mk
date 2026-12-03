@@ -961,36 +961,56 @@ var StopRan: atomic.Atomic[u32] = atomic.Atomic[u32].New(0)
 StopWaitBody(stop: &Stop): int {
     _ = StopRan.FetchAdd(1, atomic.SeqCst)
     StopStarted.Store(1, atomic.SeqCst)
+    StopStarted.Wake(true)
     for !stop.Stopped() {
-        sys.SleepNanos(1_000_000)
+        sys.ThreadYield()
     }
     StopSawStopped.Store(1, atomic.SeqCst)
     return 77
 }
 
-test "Runtime BlockingStop observes scope cancel and deadline expiry via Stop.Stopped, and cancelled entry fails Canceled" (sys: &System) {
-    // 1. Pre-cancelled scope: Canceled before callback runs.
-    StopRan.Store(0, atomic.SeqCst)
-    var canceled := false
-    scope sc := sys.io.Scope() {
-        sc.Cancel()
-        _ = BlockingStop(sys.io, StopWaitBody) else {
-            canceled = true
+StopBeforeEntry(io: Io, deadline: bool): bool {
+    scope sc := io.Scope() {
+        if deadline {
+            sc.CancelAfter(core.DurationOf(0))
+        } else {
+            sc.Cancel()
+        }
+        _ = BlockingStop(io, StopWaitBody) else {
+            return sc.Expired() == deadline
         }
     }
-    Assert(canceled && StopRan.Load(atomic.SeqCst) == 0)
-    // 2. Scope deadline expiry flips Stop.Stopped() true while f runs.
-    StopStarted.Store(0, atomic.SeqCst)
-    StopSawStopped.Store(0, atomic.SeqCst)
-    if core.IsNative(sys.io) {
-        var got := 0
-        scope sd := sys.io.Scope() {
-            sd.CancelAfter(core.DurationOf(20_000_000))
-            got = BlockingStop(sys.io, StopWaitBody) else {
-                0
-            }
+    return false
+}
+
+StopAfterStart(sc: &Scope, io: Io, deadline: bool) {
+    for StopStarted.Load(atomic.SeqCst) == 0 {
+        StopStarted.Wait(io, 0) else { return }
+    }
+    if deadline {
+        sc.CancelAfter(core.DurationOf(1_000_000))
+    } else {
+        sc.Cancel()
+    }
+}
+
+test "Runtime BlockingStop observes scope cancel and deadline expiry via Stop.Stopped, and cancelled entry fails Canceled" (sys: &System) {
+    for deadline in [false, true] {
+        StopRan.Store(0, atomic.SeqCst)
+        Assert(StopBeforeEntry(sys.io, deadline))
+        Assert(StopRan.Load(atomic.SeqCst) == 0)
+        if !core.IsNative(sys.io) {
+            continue
         }
-        Assert(got == 77 && StopSawStopped.Load(atomic.SeqCst) == 1)
+        StopStarted.Store(0, atomic.SeqCst)
+        StopSawStopped.Store(0, atomic.SeqCst)
+        scope sc := sys.io.Scope() {
+            sc.go StopAfterStart(&sc, sys.io, deadline)
+            got := BlockingStop(sys.io, StopWaitBody).Must()
+            Assert(got == 77 && sc.Expired() == deadline)
+        }
+        Assert(StopRan.Load(atomic.SeqCst) == 1)
+        Assert(StopSawStopped.Load(atomic.SeqCst) == 1)
     }
 }
 

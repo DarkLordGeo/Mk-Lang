@@ -124,25 +124,8 @@ test "WinPipeSecurity converts SDDL and refuses empty, oversized and malformed s
     Assert(sys.WinPipeSecurity(str.From(long[..]).Must()).err == core.SysErr.InvalidAddress)
 }
 
-// PushOne accepts one client on srv, pushes v with PushHandles and waits
-// for the client to hang up.
-PushOne(srv: mut WinPipeListener, io: Io, v: uint, err_out: mut int) {
-    var conn := srv.Accept(io) else {
-        *err_out = 1
-        return
-    }
-    defer conn.Close()
-    var hs: [1]uint = [v]
-    conn.PushHandles(io, "push".AsBytes(), hs[..]) else {
-        *err_out = 2
-        return
-    }
-    var tail: [4]u8 = [0; 4]
-    _ = conn.Read(io, mut tail[..]) else { 0 }
-}
-
-// PushedRecv pushes a section from a server task to the test's dial,
-// which trusts pushed handles when trust; 0 when the outcome matches:
+// PushedRecv pushes a section into a dialed pipe, which trusts pushed
+// handles when trust. Returns 0 when the outcome matches:
 // trusted, one new handle to the section; untrusted, Reset and nothing.
 PushedRecv(sy: &System, tag: str, trust: bool): int {
     io := sy.io
@@ -156,42 +139,40 @@ PushedRecv(sy: &System, tag: str, trust: bool): int {
     defer sys.VmShmClose(shm.base, shm.size, shm.handle)
     var got := HeapList[uint].New(a)
     defer got.Free(a)
-    var push_err := 0
-    var verdict := 0
-    scope sc := io.Scope() {
-        sc.go PushOne(mut srv, io, shm.handle, mut push_err)
-        var cli := DialWinPipe(io, pname).Must()
-        defer cli.Close()
-        if trust {
-            cli.TrustPushedHandles()
-        }
-        var buf: [8]u8 = [0; 8]
-        n := cli.RecvHandles(a, io, mut buf[..], mut got) else e {
-            if trust || !IsReset(e) {
-                verdict = 1
-            }
-            -1
-        }
-        if trust {
-            if n != 4 || got.Len() != 1 || got[0] == shm.handle {
-                verdict = 2
-            } else {
-                adopted := sys.VmShmAdopt(got[0])
-                if adopted.err != 0 {
-                    verdict = 3
-                } else {
-                    sys.VmShmClose(adopted.base, adopted.size, adopted.handle)
-                }
-            }
-        } else if got.Len() != 0 {
-            verdict = 4
-        }
+    var cli := DialWinPipe(io, pname).Must()
+    defer cli.Close()
+    var conn := srv.Accept(io).Must()
+    defer conn.Close()
+    // The whole frame fits in the pipe buffer. Send it before receiving:
+    // an untrusted reader can reject the header without reading the payload.
+    hs := [shm.handle]
+    conn.PushHandles(io, "push".AsBytes(), hs[..]).Must()
+    if trust {
+        cli.TrustPushedHandles()
     }
-    Assert(push_err == 0)
+    var buf: [8]u8 = [0; 8]
+    n := cli.RecvHandles(a, io, mut buf[..], mut got) else e {
+        if trust || !IsReset(e) {
+            return 1
+        }
+        -1
+    }
+    if trust {
+        if n != 4 || str.From(buf[..4]).Must() != "push" || got.Len() != 1 || got[0] == shm.handle {
+            return 2
+        }
+        adopted := sys.VmShmAdopt(got[0])
+        if adopted.err != 0 {
+            return 3
+        }
+        sys.VmShmClose(adopted.base, adopted.size, adopted.handle)
+    } else if n != -1 || got.Len() != 0 {
+        return 4
+    }
     if !HandleLive(shm.handle) {
         return 5
     }
-    return verdict
+    return 0
 }
 
 test "WinPipe.PushHandles reaches a receiver that trusts pushed handles" (sy: &System) {
