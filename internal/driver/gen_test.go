@@ -41,6 +41,87 @@ func TestGenExportUsedByImporter(t *testing.T) {
 	clean(t, r)
 }
 
+func TestGen_SealAccess(t *testing.T) {
+	const gens = `export Make(g: mut Gen, make_type: bool) {
+    slot := g.Ident("Slot")
+    g.Seal()
+    if make_type {
+        g.Emit(quote {
+            export struct $(slot) {
+                table: int
+            }
+
+            export Pack(): $(slot) {
+                return $(slot)(table: 42)
+            }
+
+            $(slot).Hidden(&self): int {
+                return self.table
+            }
+
+            impl $(g.Ident("Inspect")) for $(slot) {
+                Read(&self): int {
+                    return self.Hidden()
+                }
+            }
+        })
+    } else {
+        g.Emit(quote {
+            export $(slot).Other(&self): int {
+                return self.Hidden()
+            }
+        })
+    }
+}
+`
+	const app = `import gens
+
+interface Inspect {
+    Read(&self): int
+}
+
+gen gens.Make(true)
+
+export Read(): int {
+    s := Pack()
+    return s.Read()
+}
+`
+	for _, tc := range []struct {
+		name, extra, want string
+	}{
+		{"same run impl", "", ""},
+		{"other invocation", "\ngen gens.Make(false)\n", "app/app.mk:14:1:E0204"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := writeTree(t, map[string]string{
+				"pkg.mk":       `const Package = pkg.Package(name: "p", unsafe_modules: ["gens"])`,
+				"gens/gens.mk": gens,
+				"app/app.mk":   app + tc.extra,
+			})
+			cfg := Config{Root: dir, CacheDir: t.TempDir()}
+			cold := frontCheck(t, cfg)
+			if tc.want == "" {
+				clean(t, cold)
+				warm := frontCheck(t, cfg)
+				clean(t, warm)
+				if !slices.Contains(warm.Trace.ModulesFromCache, "app") {
+					t.Fatalf("generated module did not come from cache: %v", warm.Trace.ModulesFromCache)
+				}
+				return
+			}
+			expectLines(t, cold, tc.want)
+			if len(cold.Report.Diags) != 1 {
+				return
+			}
+			f, _ := cold.Report.Diags[0].Diag.FactValue("gen_line")
+			if got := diag.Location(cold.Sources, f.At); got != "app/app.mk:7:1" {
+				t.Errorf("sealing line = %s, want app/app.mk:7:1", got)
+			}
+		})
+	}
+}
+
 // TestGenDeriveEqChecks: std's derive.Eq over a struct of another module's
 // importer, used through the generated impl; with the module cache on, a
 // warm check equals the cold one, and the module with gen output is stored

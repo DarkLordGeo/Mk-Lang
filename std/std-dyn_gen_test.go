@@ -484,16 +484,78 @@ func TestSTDDYN_Refusals(t *testing.T) {
 // `dyn.Ref`, the module's own name, which survives a cache load).
 func TestSTDDYN_WarmCache(t *testing.T) {
 	t.Parallel()
-	r := newDynRoot(t, nil)
-	r.write(t, "main.mk", kernelDevice+"\nexport Main(sys: &System) {\n}\n")
-	if out, status := r.mk(t, "check", "main.mk"); status != 0 {
-		t.Fatalf("cold mk check: exit %d\n%s", status, out)
-	}
-	r.write(t, "main.mk", kernelDevice+"\nexport Main(sys: &System) {\n    _ = 1\n}\n")
-	out, status := r.mk(t, "check", "main.mk")
-	if status != 0 {
-		t.Fatalf("warm mk check: exit %d\n%s", status, out)
-	}
+	t.Run("dyn", func(t *testing.T) {
+		r := newDynRoot(t, nil)
+		r.write(t, "main.mk", kernelDevice+"\nexport Main(sys: &System) {\n}\n")
+		if out, status := r.mk(t, "check", "main.mk"); status != 0 {
+			t.Fatalf("cold mk check: exit %d\n%s", status, out)
+		}
+		r.write(t, "main.mk", kernelDevice+"\nexport Main(sys: &System) {\n    _ = 1\n}\n")
+		out, status := r.mk(t, "check", "main.mk")
+		if status != 0 {
+			t.Fatalf("warm mk check: exit %d\n%s", status, out)
+		}
+	})
+	t.Run("sealed output", func(t *testing.T) {
+		const emit = `export Make(g: mut Gen, seal: bool) {
+    if seal {
+        g.Seal()
+    }
+    slot := g.Ident("Slot")
+    g.Emit(quote {
+        export plain view struct $(slot) {
+            table: &int
+        }
+
+        export $(slot).Read(&self): &int from self.table {
+            return self.table
+        }
+    })
+}
+`
+		for _, foreign := range []bool{false, true} {
+			name := "local"
+			if foreign {
+				name = "importer"
+			}
+			t.Run(name, func(t *testing.T) {
+				r := newDynRoot(t, nil)
+				r.write(t, "pkg.mk", strings.Replace(dynPkg, "unsafe_modules: []", `unsafe_modules: ["gens"]`, 1))
+				r.write(t, "gens/gens.mk", emit)
+				from, slot := "app", "Slot"
+				app := "export Main(sys: &System) {\n}\n\n"
+				if foreign {
+					from, slot = "lib", "lib.Slot"
+					app = "import lib\n\n" + app
+				}
+				probe := "Probe(s: &" + slot + "): &int from s.table {\n    return s.Read()\n}\n"
+				if !foreign {
+					// A body read must be rechecked, not just its signature.
+					probe = "Probe(s: &Slot): int {\n    return *s.table\n}\n"
+				}
+				r.write(t, "app/app.mk", app+probe)
+				writeGen := func(seal string) {
+					r.write(t, from+"/emit.mk", "import gens\n\ngen gens.Make("+seal+")\n")
+				}
+				writeGen("false")
+				if out, status := r.mk(t, "check", "--json", "."); status != 0 {
+					t.Fatalf("unsealed check: exit %d\n%s", status, out)
+				}
+				writeGen("true")
+				cold, coldStatus := r.mk(t, "check", "--no-cache", "--json", ".")
+				for _, phase := range []string{"seal edit", "repeat"} {
+					warm, status := r.mk(t, "check", "--json", ".")
+					if status != coldStatus || warm != cold {
+						t.Errorf("%s: warm exit %d\n%s\ncold exit %d\n%s", phase, status, warm, coldStatus, cold)
+					}
+				}
+				if coldStatus != 1 || strings.Count(cold, `"code":"E0204"`) != 1 ||
+					!strings.Contains(cold, `"gen_line":"`+from+`/emit.mk:3:1"`) {
+					t.Fatalf("sealed check: want one E0204 citing the gen line, exit %d\n%s", coldStatus, cold)
+				}
+			})
+		}
+	})
 }
 
 func TestSTDDYN_GenSealPermission(t *testing.T) {
