@@ -86,7 +86,7 @@ func TestRt_CallOracle(t *testing.T) {
 			found = true
 			r := rtsRun(t, exe, b.index, 60*time.Second, "MK_RT8_ORACLE="+dir)
 			rtsJudge(t, b, r, "")
-			rt8CheckOracle(t, profile, rt8LocalFacts(dir, filepath.Dir(exe)), r.stderr)
+			rt8CheckOracle(t, profile, rt8LocalFacts(dir, r.dir), r.stderr)
 		}
 		if !found {
 			t.Fatal("no RT8-Oracle-Calls block")

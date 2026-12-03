@@ -355,6 +355,7 @@ func rtsBuildWith(t *testing.T, profile, plant string) (string, []rtsBlock) {
 type rtsResult struct {
 	code    int
 	stderr  string
+	dir     string
 	took    time.Duration
 	timeout bool
 }
@@ -382,7 +383,7 @@ func rtsRun(t *testing.T, exe string, i int, limit time.Duration, env ...string)
 	start := time.Now()
 	err := cmd.Run()
 	pr.Close()
-	r := rtsResult{stderr: errb.String(), took: time.Since(start)}
+	r := rtsResult{stderr: errb.String(), dir: cmd.Dir, took: time.Since(start)}
 	if ctx.Err() != nil {
 		r.timeout = true
 		r.code = -1
