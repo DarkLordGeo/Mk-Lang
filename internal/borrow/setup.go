@@ -119,10 +119,6 @@ type loan struct {
 	static    bool
 	rawOrigin bool
 	slot      bool
-	// deep marks a whole-place loan's deep twin (deep.go): the same borrow,
-	// read whole behind it, never narrowed to a field, and no conflict of
-	// its own.
-	deep bool
 }
 
 // paramInfo is a carrier parameter's abstract part. nA is p#A, the
@@ -255,7 +251,6 @@ func (c *checker) setup() {
 			c.markEndsForms(mir.BlockID(bi))
 		}
 	}
-	c.addDeepTwins()
 	c.splitInfo()
 }
 

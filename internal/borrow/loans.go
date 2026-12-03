@@ -91,7 +91,7 @@ func (c *checker) borrow(st *state, ctx *stmtCtx, s *mir.Statement, p pathID, ex
 		if k == 1 {
 			return h
 		}
-		return c.behindTagged(st, h, p)
+		return c.tag(c.behind(st, h), p)
 	}
 	// The last reference crossed is exclusive: a new loan with no target,
 	// holding everything on the path.
@@ -209,8 +209,7 @@ func (c *checker) subSliceBase(ctx *stmtCtx, local mir.LocalID) pathID {
 
 // pathHeld is H(root) ∪ B(H(root)) ∪ … with one more B per deref after the
 // first, reading split field f on a split local when path p names field f and
-// tagging layer 1 behind a deref when p steps through a field before a deref,
-// by the level rule (tagBehind).
+// tagging layer 1 behind a deref when p steps through a field before a deref.
 func (c *checker) fieldOrHeld(st *state, root rootID, p pathID) setID {
 	if int(root) < len(c.roots) && c.roots[root].nfields > 0 && st.get(root).fv != 0 {
 		pi := c.paths.get(p)
@@ -227,11 +226,9 @@ func (c *checker) pathHeldTagged(st *state, root rootID, derefs int, p pathID) s
 	cur := c.fieldOrHeld(st, root, p)
 	acc := cur
 	for i := 1; i < derefs; i++ {
-		if i > 1 {
-			cur = c.behind(st, cur)
-		} else {
-			// Layer 1 behind the first deref: the level rule's tags.
-			cur = c.behindTagged(st, cur, p)
+		cur = c.behind(st, cur)
+		if i == 1 {
+			cur = c.tag(cur, p)
 			if int(root) < len(c.roots) {
 				if ri := &c.roots[root]; ri.kind == rkParam && ri.param != types.NoParam {
 					if outer := c.params[ri.param].outer; outer != noLoan && c.sets.has(acc, uint32(outer)) && c.hasIsolatedFieldTarget(ri.param, cur) {

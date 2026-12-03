@@ -610,11 +610,7 @@ func (c *checker) storeArg(st *state, ctx *stmtCtx, argH, argSh, own []setID, ro
 	return c.storeArgTarget(st, ctx, emptySet, argH, argSh, own, round, p, S, sh, endsRoots, stored, drop, dropAt)
 }
 
-// storeArgPath is storeArg at field path of p's referent (storeArgTarget's
-// pathed walk when path is not empty). The value stored is one the callee
-// made from its arguments, read as a call's value (deepMarked).
 func (c *checker) storeArgPath(st *state, ctx *stmtCtx, path []uint32, argH, argSh, own []setID, round, p int, S, sh setID, endsRoots []rootID, stored []setID, drop setID, dropAt rootID) bool {
-	S, sh = c.deepMarked(S, sh)
 	if len(path) == 0 {
 		return c.storeArgTarget(st, ctx, emptySet, argH, argSh, own, round, p, S, sh, endsRoots, stored, drop, dropAt)
 	}

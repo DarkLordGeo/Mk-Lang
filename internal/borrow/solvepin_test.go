@@ -115,11 +115,11 @@ func TestSolvePinned(t *testing.T) {
 
 // solvePins are the digests TestSolvePinned compares with.
 var solvePins = map[string]string{
-	"arena read":           "5f7a5c45d7176654",
-	"arena read, write":    "0049adaf68296fdd",
-	"arena read x4":        "ee9cdba239aba4a3",
-	"arena walk":           "af8330a9e57f7a62",
-	"arena walk x3":        "0f39bb572f2bc840",
+	"arena read":           "25cf7cb5b3079420",
+	"arena read, write":    "cc9199e6b19dd8ea",
+	"arena read x4":        "965aa4aaa78a2f6c",
+	"arena walk":           "8080a1033d48ff9c",
+	"arena walk x3":        "36f36bebbb6112af",
 	"flow index":           "c5913ff1ebddfa23",
 	"flow index, write":    "67c93f9b60dbb3e4",
 	"flow grows":           "949ced37d2d3a98b",

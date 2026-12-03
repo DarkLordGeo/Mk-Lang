@@ -21,10 +21,7 @@
 // path[0] (a split holds top-level fields only), and the loan of a reference
 // parameter's own referent re-tags its inner loan with the whole path, as a
 // read of that path in the body does. Every other loan keeps behindKeep's
-// set, with its allocator and global keeps. Every share is read as a call's
-// value (deepOf, deep.go): the callee may have read below the place a share
-// names (the node two below through nx), so a field read behind the result
-// is read whole there.
+// set, with its allocator and global keeps.
 
 package borrow
 
@@ -34,17 +31,15 @@ import (
 )
 
 // behindOrigin is the caller's set for B(i, path) of an argument with loans
-// src whose referent has type base (argReferent; NoType narrows nothing),
-// read as a call's value (deepOf): the callee may have read it below the
-// place a share is narrowed to.
+// src whose referent has type base (argReferent; NoType narrows nothing).
 func (c *checker) behindOrigin(st *state, src setID, path []uint32, alloc bool, base types.TypeID) setID {
 	if len(path) == 0 {
-		return c.deepOf(c.behindKeep(st, src, alloc))
+		return c.behindKeep(st, src, alloc)
 	}
 	if narrowed := c.fieldBehindPath(st, src, path, alloc, base); narrowed != emptySet {
-		return c.deepOf(narrowed)
+		return narrowed
 	}
-	return c.deepOf(c.behindKeep(st, src, alloc))
+	return c.behindKeep(st, src, alloc)
 }
 
 // fieldBehindPath is the union over src's loans of loanBehindPath: a subset

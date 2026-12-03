@@ -11108,148 +11108,6 @@ body m.UseMut generics=1 params=1 {
     return normal
 }
 == memory.md, ok block 16
-body m.Narrow generics=0 params=0 {
-  let _0: void // return
-  let _1: i32 // x
-  let _2: &i32 // var keep
-  let _3: bool // temp
-  let _4: i32 // y
-  let _5: &i32 // temp
-  let _6: &i32 // temp
-  let _7: Pair // p
-  let _8: &Pair // temp
-  let _9: &Pair // temp
-  let _10: void // temp
-  bb0:
-    _1 = i32 1
-    _2 = &_1
-    _3 = call m.Cond() -> bb1
-  bb1:
-    switch copy _3 [0: bb3, _: bb2]
-  bb2:
-    _4 = i32 2
-    _5 = &_1
-    _6 = &_4
-    _7 = m.Pair(copy _5, copy _6)
-    scope_end _6
-    scope_end _5
-    _8 = &_7
-    _9 = call m.Pick(copy _8) -> bb5
-  bb3:
-    goto bb4
-  bb4:
-    scope_end _3
-    _10 = call m.Use[i32](copy _2) -> bb6
-  bb5:
-    _2 = copy (*_9).0
-    scope_end _9
-    scope_end _8
-    scope_end _7
-    scope_end _4
-    goto bb4
-  bb6:
-    scope_end _10
-    scope_end _2
-    scope_end _1
-    return normal
-}
-body m.Pick generics=0 params=1 {
-  let _0: &Pair // return
-  let _1: &Pair // param 1 p
-  bb0:
-    _0 = copy _1
-    return normal
-}
-body m.Use generics=1 params=1 {
-  let _0: void // return
-  let _1: &$0 // param 1 x
-  bb0:
-    return normal
-}
-body m.UseMut generics=1 params=1 {
-  let _0: void // return
-  let _1: mut $0 // param 1 x
-  bb0:
-    return normal
-}
-== memory.md, ok block 17
-body m.Direct generics=0 params=0 {
-  let _0: void // return
-  let _1: i32 // x
-  let _2: &i32 // var keep
-  let _3: bool // temp
-  let _4: i32 // y
-  let _5: ?&Node // temp
-  let _6: &i32 // temp
-  let _7: Node // tail
-  let _8: &Node // temp
-  let _9: ?&Node // temp
-  let _10: &i32 // temp
-  let _11: Node // head
-  let _12: &Node // temp
-  let _13: &i32 // temp
-  let _14: void // temp
-  bb0:
-    _1 = i32 1
-    _2 = &_1
-    _3 = call m.Cond() -> bb1
-  bb1:
-    switch copy _3 [0: bb3, _: bb2]
-  bb2:
-    _4 = i32 2
-    _5 = none()
-    _6 = &_4
-    _7 = m.Node(copy _6, copy _5)
-    scope_end _6
-    scope_end _5
-    _8 = &_7
-    _9 = some(copy _8)
-    _10 = &_1
-    _11 = m.Node(copy _10, copy _9)
-    scope_end _10
-    scope_end _9
-    scope_end _8
-    _12 = &_11
-    _13 = call m.Val(copy _12) -> bb5
-  bb3:
-    goto bb4
-  bb4:
-    scope_end _3
-    _14 = call m.Use[i32](copy _2) -> bb6
-  bb5:
-    _2 = copy _13
-    scope_end _13
-    scope_end _12
-    scope_end _11
-    scope_end _7
-    scope_end _4
-    goto bb4
-  bb6:
-    scope_end _14
-    scope_end _2
-    scope_end _1
-    return normal
-}
-body m.Use generics=1 params=1 {
-  let _0: void // return
-  let _1: &$0 // param 1 x
-  bb0:
-    return normal
-}
-body m.UseMut generics=1 params=1 {
-  let _0: void // return
-  let _1: mut $0 // param 1 x
-  bb0:
-    return normal
-}
-body m.Val generics=0 params=1 {
-  let _0: &i32 // return
-  let _1: &Node // param 1 n
-  bb0:
-    _0 = copy (*_1).0
-    return normal
-}
-== memory.md, ok block 18
 body m.At generics=0 params=2 {
   let _0: &i32 // return
   let _1: []i32 // param 1 xs
@@ -11360,7 +11218,7 @@ body m.UseMut generics=1 params=1 {
   bb0:
     return normal
 }
-== memory.md, ok block 19
+== memory.md, ok block 17
 body m.Name generics=0 params=2 {
   let _0: OutOfMemory!str // return
   let _1: &System // param 1 sys
@@ -11592,7 +11450,7 @@ body m.UseMut generics=1 params=1 {
   bb0:
     return normal
 }
-== memory.md, ok block 20
+== memory.md, ok block 18
 body m.Lexer:Next generics=0 params=1 {
   let _0: ?str // return
   let _1: mut Lexer // param 1 self
@@ -11680,7 +11538,7 @@ body m.UseMut generics=1 params=1 {
   bb0:
     return normal
 }
-== memory.md, ok block 21
+== memory.md, ok block 19
 body m.Index:First generics=0 params=1 {
   let _0: str // return
   let _1: &Index // param 1 self
@@ -11796,7 +11654,7 @@ body m.Words2:Next generics=0 params=1 {
     scope_end _2
     return normal
 }
-== memory.md, ok block 22
+== memory.md, ok block 20
 body m.Deep:Mix generics=0 params=1 {
   let _0: void // return
   let _1: mut Deep // param 1 self
@@ -11850,7 +11708,7 @@ body m.UseMut generics=1 params=1 {
   bb0:
     return normal
 }
-== memory.md, ok block 23
+== memory.md, ok block 21
 body m.ClearTarget generics=0 params=1 {
   let _0: void // return
   let _1: bool // param 1 cond
@@ -11968,7 +11826,7 @@ body m.UseMut generics=1 params=1 {
   bb0:
     return normal
 }
-== memory.md, ok block 24
+== memory.md, ok block 22
 body m.Names:Keys generics=0 params=2 {
   let _0: OutOfMemory!List[str] // return
   let _1: &Names // param 1 self
@@ -12059,7 +11917,7 @@ body m.UseMut generics=1 params=1 {
   bb0:
     return normal
 }
-== memory.md, ok block 25
+== memory.md, ok block 23
 body m.BumpFirst generics=0 params=1 {
   let _0: void // return
   let _1: mut Counters // param 1 c
@@ -12129,7 +11987,7 @@ body m.UseMut generics=1 params=1 {
   bb0:
     return normal
 }
-== memory.md, ok block 26
+== memory.md, ok block 24
 body m.Shelf:Put generics=0 params=2 {
   let _0: void // return
   let _1: mut Shelf // param 1 self
@@ -12170,7 +12028,7 @@ body m.UseMut generics=1 params=1 {
   bb0:
     return normal
 }
-== memory.md, ok block 27
+== memory.md, ok block 25
 body m.CopyAll generics=0 params=2 {
   let _0: OutOfMemory!List[str] // return
   let _1: &Arena // param 1 a
@@ -12270,7 +12128,7 @@ body m.UseMut generics=1 params=1 {
   bb0:
     return normal
 }
-== memory.md, ok block 28
+== memory.md, ok block 26
 body m.B1 generics=0 params=1 {
   let _0: void // return
   let _1: &Arena // param 1 a
@@ -12352,7 +12210,7 @@ body m.UseMut generics=1 params=1 {
   bb0:
     return normal
 }
-== memory.md, ok block 29
+== memory.md, ok block 27
 body m.Load generics=0 params=1 {
   let _0: OutOfMemory!str // return
   let _1: &Arena // param 1 a
@@ -12431,7 +12289,7 @@ body m.UseMut generics=1 params=1 {
   bb0:
     return normal
 }
-== memory.md, ok block 30
+== memory.md, ok block 28
 body m.CopyPlainStrict generics=0 params=1 {
   let _0: OutOfMemory!(n: int, tag: str) // return
   let _1: &Heap // param 1 heap
@@ -12720,7 +12578,7 @@ body m.UseMut generics=1 params=1 {
   bb0:
     return normal
 }
-== memory.md, ok block 31
+== memory.md, ok block 29
 body m.Twice generics=0 params=1 {
   let _0: void // return
   let _1: mut i32 // param 1 r
@@ -12747,7 +12605,7 @@ body m.UseMut generics=1 params=1 {
   bb0:
     return normal
 }
-== memory.md, ok block 32
+== memory.md, ok block 30
 body m.Grow generics=0 params=1 {
   let _0: OutOfMemory!void // return
   let _1: mut List[int] // param 1 list
@@ -12787,7 +12645,7 @@ body m.UseMut generics=1 params=1 {
   bb0:
     return normal
 }
-== memory.md, ok block 33
+== memory.md, ok block 31
 body m.CountSorted generics=0 params=1 {
   let _0: int // return
   let _1: mut []i32 // param 1 xs
@@ -12836,7 +12694,7 @@ body m.UseMut generics=1 params=1 {
   bb0:
     return normal
 }
-== memory.md, ok block 34
+== memory.md, ok block 32
 body m.Passes generics=0 params=0 {
   let _0: void // return
   let _1: Point // temp
@@ -12865,7 +12723,7 @@ body m.UseMut generics=1 params=1 {
   bb0:
     return normal
 }
-== memory.md, ok block 35
+== memory.md, ok block 33
 body m.Last generics=0 params=1 {
   let _0: mut Node // return
   let _1: mut Node // param 1 head
@@ -12950,7 +12808,7 @@ body m.UseMut generics=1 params=1 {
   bb0:
     return normal
 }
-== memory.md, ok block 36
+== memory.md, ok block 34
 body m.Limit generics=0 params=0 {
   let _0: i32 // return
   bb0:
@@ -12978,7 +12836,7 @@ body m.UseMut generics=1 params=1 {
   bb0:
     return normal
 }
-== memory.md, ok block 37
+== memory.md, ok block 35
 body m.Apply generics=2 params=2 {
   let _0: $1 // return
   let _1: &$0 // param 1 x
@@ -13108,7 +12966,7 @@ body m.UseMut generics=1 params=1 {
   bb0:
     return normal
 }
-== memory.md, ok block 38
+== memory.md, ok block 36
 body m.Parallel generics=0 params=3 {
   let _0: i64 // return
   let _1: Io // param 1 io
@@ -13192,7 +13050,7 @@ body m.UseMut generics=1 params=1 {
   bb0:
     return normal
 }
-== memory.md, ok block 39
+== memory.md, ok block 37
 body m.Late generics=0 params=4 {
   let _0: OutOfMemory!void // return
   let _1: Io // param 1 io
@@ -13295,7 +13153,7 @@ body m.UseMut generics=1 params=1 {
   bb0:
     return normal
 }
-== memory.md, ok block 40
+== memory.md, ok block 38
 body m.Reuse generics=0 params=1 {
   let _0: OutOfMemory!int // return
   let _1: &Heap // param 1 h
@@ -13409,7 +13267,7 @@ body m.UseMut generics=1 params=1 {
   bb0:
     return normal
 }
-== memory.md, ok block 41
+== memory.md, ok block 39
 body m.Peek generics=0 params=1 {
   let _0: i32 // return
   let _1: *i32 // param 1 p
@@ -13429,7 +13287,7 @@ body m.UseMut generics=1 params=1 {
   bb0:
     return normal
 }
-== memory.md, ok block 42
+== memory.md, ok block 40
 body m.All generics=0 params=2 {
   let _0: void // return
   let _1: Io // param 1 io
@@ -13488,7 +13346,7 @@ body m.UseMut generics=1 params=1 {
   bb0:
     return normal
 }
-== memory.md, ok block 43
+== memory.md, ok block 41
 body m.Build generics=0 params=1 {
   let _0: OutOfMemory!Arena // return
   let _1: &Heap // param 1 h
@@ -13546,7 +13404,7 @@ body m.UseMut generics=1 params=1 {
   bb0:
     return normal
 }
-== memory.md, ok block 44
+== memory.md, ok block 42
 body m.Get generics=0 params=1 {
   let _0: mut ?&i32 // return
   let _1: mut S // param 1 s
