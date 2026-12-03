@@ -108,3 +108,22 @@ func TestWorkspaceMemberJobs_DLLCopyWrites(t *testing.T) {
 		})
 	}
 }
+
+func TestWorkspaceMemberJobs_CViewWrites(t *testing.T) {
+	root := t.TempDir()
+	target := types.X86_64Windows
+	m := &Manifest{CImports: []CImport{{Name: "api"}}}
+	for _, all := range []bool{false, true} {
+		t.Run(fmt.Sprintf("all targets %t", all), func(t *testing.T) {
+			got, ok := workspaceBuildIO(Config{Target: target, AllTargets: all}, root, root, m)
+			if !ok {
+				t.Fatal("C view writes are not planned")
+			}
+			host := pathKey(filepath.Join(root, "gen", target.Name, "c", "api.mk"))
+			other := pathKey(filepath.Join(root, "gen", types.X86_64Linux.Name, "c", "api.mk"))
+			if !slices.Contains(got.early.files, host) || slices.Contains(got.early.files, other) != all {
+				t.Errorf("C view writes = %v, want the host and only requested targets", got.early.files)
+			}
+		})
+	}
+}
