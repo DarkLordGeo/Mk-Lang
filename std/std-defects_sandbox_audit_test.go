@@ -41,7 +41,7 @@ func TestSandboxAudit_RealConfinedChild(t *testing.T) {
 		t.Skip("Windows-specific Job/Token/Win32k confinement check; Linux uses Landlock/seccomp unit tests")
 	}
 	root := sandboxRepoRoot(t)
-	mkBin := filepath.Join(root, "mk.exe")
+	mkBin := mkExe(t)
 	tmp := t.TempDir()
 	pkgDir := filepath.Join(tmp, "pkg")
 	if err := os.MkdirAll(filepath.Join(pkgDir, "src", "main"), 0o755); err != nil {
@@ -165,11 +165,11 @@ import src.probe
 import std.fs
 import std.proc
 
-CloseJob(j: &sandbox.WinJob, io: Io) {
+CloseJob(j: sandbox.WinJob, io: Io) {
     _ = j.Close(io)
 }
 
-CloseTok(t: &sandbox.WinRestrictedToken, io: Io) {
+CloseTok(t: sandbox.WinRestrictedToken, io: Io) {
     _ = t.Close(io)
 }
 
@@ -201,7 +201,7 @@ export Main(sys: &System): WriteError|OutOfMemory!int {
             try Print(mut out, "create-job-err\n")
             return 1
         }
-        defer CloseJob(&job, io)
+        defer CloseJob(job, io)
         job.AssignCurrentProcess(io) else {
             try Print(mut out, "assign-err\n")
             return 2
@@ -259,7 +259,7 @@ export Main(sys: &System): WriteError|OutOfMemory!int {
             try out.Flush()
             return 8
         }
-        defer CloseTok(&tok, io)
+        defer CloseTok(tok, io)
         Assert(tok.is_restricted && tok.integrity_rid == sandbox.IntegrityLow)
         blocked_file := sys.args[2]
         allowed_file := sys.args[3]
