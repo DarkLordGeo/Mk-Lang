@@ -18,6 +18,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -224,50 +225,100 @@ func (r *Runner) runOnce(c ProgramCase, target, exe string) (RunResult, bool, er
 		r.RunSlots <- struct{}{}
 		defer func() { <-r.RunSlots }()
 	}
+	outFile, err := os.CreateTemp("", "mk-run-out-*")
+	if err != nil {
+		return RunResult{}, wsl, err
+	}
+	defer func() {
+		_ = outFile.Close()
+		_ = os.Remove(outFile.Name())
+	}()
+	errFile, err := os.CreateTemp("", "mk-run-err-*")
+	if err != nil {
+		return RunResult{}, wsl, err
+	}
+	defer func() {
+		_ = errFile.Close()
+		_ = os.Remove(errFile.Name())
+	}()
 	limit := c.Timeout
 	if wsl {
 		limit += wslGrace
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), limit)
 	defer cancel()
-	var out, errOut bytes.Buffer
 	var start time.Time
+	var runErr error
 	for try := 0; ; try++ {
+		if try > 0 {
+			for _, f := range []*os.File{outFile, errFile} {
+				if err := f.Truncate(0); err != nil {
+					return RunResult{}, wsl, err
+				}
+				if _, err := f.Seek(0, io.SeekStart); err != nil {
+					return RunResult{}, wsl, err
+				}
+			}
+		}
 		cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 		cmd.Dir = run
 		// A killed client may leave its pipes open in a grandchild; Wait must
-		// not hang on them.
+		// not hang on them. Redirecting stdout and stderr to temp files avoids
+		// anonymous pipes and their copy goroutines (which can hit WaitDelay
+		// on Windows under parallel spawns), and empty stdin stays nil.
 		cmd.WaitDelay = 5 * time.Second
-		out.Reset()
-		errOut.Reset()
-		cmd.Stdin, cmd.Stdout, cmd.Stderr = bytes.NewReader(stdin), &out, &errOut
+		if len(stdin) > 0 {
+			cmd.Stdin = bytes.NewReader(stdin)
+		}
+		cmd.Stdout, cmd.Stderr = outFile, errFile
 		start = time.Now()
-		err = cmd.Run()
+		runErr = cmd.Run()
 		// On Linux, exec of the copy fails with ETXTBSY while a process
 		// forked by another goroutine still holds the copy's write
 		// descriptor between its fork and its exec. That window is short:
 		// try again.
-		if !errors.Is(err, syscall.ETXTBSY) || try == 20 {
+		if !errors.Is(runErr, syscall.ETXTBSY) || try == 20 {
 			break
 		}
 		time.Sleep(time.Duration(try+1) * 10 * time.Millisecond)
 	}
 	ran := time.Since(start)
-	res := RunResult{Stdout: out.Bytes(), Stderr: DropBacktrace(errOut.Bytes())}
+	outBytes, err := readTempOutput(outFile)
+	if err != nil {
+		return RunResult{}, wsl, err
+	}
+	errBytes, err := readTempOutput(errFile)
+	if err != nil {
+		return RunResult{}, wsl, err
+	}
+	res := RunResult{Stdout: outBytes, Stderr: DropBacktrace(errBytes)}
 	var ee *exec.ExitError
 	switch {
 	case ctx.Err() == context.DeadlineExceeded:
 		res.Exit, res.TimedOut = -1, true
-	case err == nil:
-	case errors.As(err, &ee):
+	case runErr == nil:
+	case errors.As(runErr, &ee):
 		res.Exit = shellExit(ee.ProcessState)
 		if wsl && wslKilled(res.Exit, ran, c.Timeout) {
 			res.Exit, res.TimedOut = -1, true
 		}
 	default:
-		return res, wsl, err
+		return res, wsl, runErr
 	}
 	return res, wsl, nil
+}
+
+// readTempOutput rewinds f and reads all bytes written by the child process,
+// returning nil for an empty file to match bytes.Buffer.Bytes().
+func readTempOutput(f *os.File) ([]byte, error) {
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return nil, err
+	}
+	b, err := io.ReadAll(f)
+	if err != nil || len(b) == 0 {
+		return nil, err
+	}
+	return b, nil
 }
 
 // runArgv is the command line that runs the executable exe, inside the

@@ -14,6 +14,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"mk/internal/types"
 )
 
 // shimBuild builds the package at dir for the host with cache, runs it,
@@ -171,7 +173,15 @@ func TestCImport_ShimInitGuid(t *testing.T) {
 		"#ifdef INITGUID\n#define K_DEFINE_GUID(name, l, w) extern const K_GUID K_COALESCIBLE name = { l, w }\n" +
 		"#else\n#define K_DEFINE_GUID(name, l, w) extern const K_GUID name\n#endif\n" +
 		"K_DEFINE_GUID(IID_K, 42, 7);\nstatic inline int k_unused(void) { return 1; }\n"
-	files := cBin("sig", h, "", cMain("", "        d := k.IidK.data1\n", "{d}", "d: d"))
+	// On Windows, __declspec(selectany) folds as a compile-time constant
+	// (export const IidK); on non-Windows, __attribute__((weak)) is not folded
+	// because another object may override it at link time, so cimport emits
+	// export extern var IID_K (accessed inside cMain's unsafe block).
+	stmt := "        d := k.IidK.data1\n"
+	if HostTarget().OS != types.OSWindows {
+		stmt = "        d := k.IID_K.data1\n"
+	}
+	files := cBin("sig", h, "", cMain("", stmt, "{d}", "d: d"))
 	files["pkg.mk"] = strings.Replace(files["pkg.mk"], "defines: []", `defines: ["INITGUID"]`, 1)
 	dir := writeTree(t, files)
 	out, ci := shimBuild(t, dir, t.TempDir())

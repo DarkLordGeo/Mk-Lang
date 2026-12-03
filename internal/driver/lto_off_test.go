@@ -19,12 +19,12 @@ import (
 
 	"mk/internal/source"
 	"mk/internal/toolchain"
-	"mk/internal/types"
 )
 
 func TestReleaseLTOOff(t *testing.T) {
 	t.Parallel()
 	tools := needTools(t)
+	target := HostTarget()
 	root := writeTree(t, map[string]string{
 		"pkg.mk": manifest(map[string]string{"bins": `[pkg.Bin(name: "app", root: ".", link_script: "", cpu: "", subsystem: "console")]`}),
 		"main.mk": `export SumN(n: int): int {
@@ -53,7 +53,7 @@ export Main(sys: &System): int {
 	var relMu sync.Mutex
 	relCfg := Config{
 		Root:         root,
-		Target:       types.X86_64Windows,
+		Target:       target,
 		Profile:      ProfileRelease,
 		Tools:        tools,
 		CacheDir:     cacheDir,
@@ -72,7 +72,7 @@ export Main(sys: &System): int {
 	if err != nil {
 		t.Fatal(err)
 	}
-	relOut := filepath.Join(t.TempDir(), "rel.exe")
+	relOut := filepath.Join(t.TempDir(), "rel"+exeSuffix(target))
 	res1, paths1, err := s1.Build(relOut)
 	if err != nil {
 		t.Fatalf("--release build error: %v\n%s", err, res1.Report.Text(res1.Sources))
@@ -103,7 +103,7 @@ export Main(sys: &System): int {
 	if err != nil {
 		t.Fatal(err)
 	}
-	noLTOOut := filepath.Join(t.TempDir(), "rel-nolto.exe")
+	noLTOOut := filepath.Join(t.TempDir(), "rel-nolto"+exeSuffix(target))
 	res2, paths2, err := s2.Build(noLTOOut)
 	if err != nil {
 		t.Fatalf("--release --lto=off build error: %v\n%s", err, res2.Report.Text(res2.Sources))
@@ -149,7 +149,7 @@ export Main(sys: &System): int {
 	if err != nil {
 		t.Fatal(err)
 	}
-	res3, _, err := s3.Build(filepath.Join(t.TempDir(), "rel-nolto-warm.exe"))
+	res3, _, err := s3.Build(filepath.Join(t.TempDir(), "rel-nolto-warm"+exeSuffix(target)))
 	if err != nil {
 		t.Fatalf("warm --lto=off build error: %v", err)
 	}
@@ -170,7 +170,7 @@ export Main(sys: &System): int {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resV, _, err := sv.Build(filepath.Join(t.TempDir(), "rel-nolto-verify.exe"))
+	resV, _, err := sv.Build(filepath.Join(t.TempDir(), "rel-nolto-verify"+exeSuffix(target)))
 	if err != nil {
 		t.Fatalf("verify --lto=off build error: %v", err)
 	}

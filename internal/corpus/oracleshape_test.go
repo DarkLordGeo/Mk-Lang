@@ -30,6 +30,7 @@ import (
 	"testing"
 
 	"mk/internal/driver"
+	"mk/internal/types"
 )
 
 // shapeFormChecks describes each form: the program text holds it when every
@@ -387,9 +388,11 @@ func TestOracleShape_Planted(t *testing.T) {
 }
 
 // TestOracleShape_PnoneRelease: a release build of the pnone programs of
-// two seeds emits a preserve_nonecc body for every handler of the 10 and
-// 11 argument tables and of the direct cycle, so the shape reaches the
-// path it is written for.
+// two seeds emits a preserve_nonecc body for every handler of the 10
+// argument table on every target, and for the 11 argument table and
+// direct cycle on targets whose preserve_nonecc GP budget fits 11 slots
+// (Win64 and ARM64; System V x86_64 caps preserve_nonecc bodies at 10 GP
+// slots because r11 is scratch for inline stack probes).
 func TestOracleShape_PnoneRelease(t *testing.T) {
 	t.Parallel()
 	tools := needLLVM(t)
@@ -413,16 +416,26 @@ func TestOracleShape_PnoneRelease(t *testing.T) {
 		ll.WriteString(text)
 	}
 	r := OracleSideRunner(dir, cfg, filepath.Join(dir, "exe"), SideRelease)
-	target := driver.HostTarget().Name
-	if _, err := r.Build("b0", target, "release"); err != nil {
+	tg := driver.HostTarget()
+	if _, err := r.Build("b0", tg.Name, "release"); err != nil {
 		t.Fatal(err)
 	}
 	text := ll.String()
+	want11 := tg.Arch != types.ArchX64 || tg.OS == types.OSWindows
 	for i := range progs {
-		for _, h := range []string{"PnA10", "PnB10", "PnC10", "PnA11", "PnB11", "PnC11", "PnD", "PnE"} {
+		for _, h := range []string{"PnA10", "PnB10", "PnC10"} {
 			sym := fmt.Sprintf("%s.%s$pnone(", oracleModule(i), h)
 			if !strings.Contains(text, "preserve_nonecc") || !strings.Contains(text, sym) {
 				t.Errorf("program %d: the release IR defines no %s", i, sym)
+			}
+		}
+		for _, h := range []string{"PnA11", "PnB11", "PnC11", "PnD", "PnE"} {
+			sym := fmt.Sprintf("%s.%s$pnone(", oracleModule(i), h)
+			has := strings.Contains(text, "preserve_nonecc") && strings.Contains(text, sym)
+			if want11 && !has {
+				t.Errorf("program %d: the release IR defines no %s", i, sym)
+			} else if !want11 && strings.Contains(text, sym) {
+				t.Errorf("program %d: the release IR on %s unexpectedly defines %s", i, tg.Name, sym)
 			}
 		}
 	}

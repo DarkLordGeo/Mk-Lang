@@ -167,19 +167,20 @@ func TestTestOnlyLink_BuildLeavesThemOut(t *testing.T) {
 		{"release", types.Release, BackendLLVM},
 		{"native", types.Dev, BackendNative},
 	}
+	target := HostTarget()
 	for _, fx := range fixtures {
 		for _, md := range modes {
 			t.Run(fx.name+"/"+md.name, func(t *testing.T) {
 				app := filepath.Join(writeTree(t, fx.files), "app")
-				s, err := NewSession(Config{Root: app, Tools: tools, CacheDir: cache, Target: types.X86_64Windows, Profile: md.profile, Backend: md.backend})
+				s, err := NewSession(Config{Root: app, Tools: tools, CacheDir: cache, Target: target, Profile: md.profile, Backend: md.backend})
 				if err != nil {
 					t.Fatal(err)
 				}
-				r, paths, err := s.Build(filepath.Join(t.TempDir(), "app"+exeSuffix(types.X86_64Windows)))
+				r, paths, err := s.Build(filepath.Join(t.TempDir(), "app"+exeSuffix(target)))
 				if err != nil || len(r.Report.Diags) > 0 || len(paths) != 1 {
 					t.Fatalf("mk build: %v\n%s", err, r.Report.Text(r.Sources))
 				}
-				if out, errOut, code := runExe(t, types.X86_64Windows, paths[0], ""); code != 0 || out != "ok\n" {
+				if out, errOut, code := runExe(t, target, paths[0], ""); code != 0 || out != "ok\n" {
 					t.Errorf("run: exit %d, %q %q", code, out, errOut)
 				}
 			})
@@ -192,6 +193,7 @@ func TestTestOnlyLink_BuildLeavesThemOut(t *testing.T) {
 // a dependency's own test dependency stays out of mk test's link too.
 func TestTestOnlyLink_TestLinksRootTestDeps(t *testing.T) {
 	tools := needTools(t)
+	target := HostTarget()
 	cache := t.TempDir()
 	for _, fx := range []struct {
 		name  string
@@ -202,7 +204,7 @@ func TestTestOnlyLink_TestLinksRootTestDeps(t *testing.T) {
 	} {
 		t.Run(fx.name, func(t *testing.T) {
 			app := filepath.Join(writeTree(t, fx.files), "app")
-			s, err := NewSession(Config{Root: app, Tools: tools, CacheDir: cache, Target: types.X86_64Windows})
+			s, err := NewSession(Config{Root: app, Tools: tools, CacheDir: cache, Target: target})
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -217,14 +217,42 @@ func TestTestOnlySysView_SharedWantKeepsEntry(t *testing.T) {
 }
 
 // mk test links the root's test-only dependency, so the view function it
-// calls binds through the view's entry and its test runs.
+// calls binds through the view's entry and its test runs on Windows hosts
+// (and cross-links with the user32.dll import on non-Windows hosts).
 func TestTestOnlySysView_TestBindsRootTestDep(t *testing.T) {
 	tsvNoSystem32(t)
 	views := tsvArchives(t)
 	s := tsvSession(t, tsvRootTestDep(tsvEager, false), views, BackendLLVM)
-	r, rep, err := s.Test(TestOptions{})
-	if err != nil || rep == nil || rep.Passed != 1 || rep.Failed != 0 {
-		t.Fatalf("mk test: %v %+v\n%s", err, rep, r.Report.Text(r.Sources))
+	if HostTarget() == types.X86_64Windows {
+		r, rep, err := s.Test(TestOptions{})
+		if err != nil || rep == nil || rep.Passed != 1 || rep.Failed != 0 {
+			t.Fatalf("mk test: %v %+v\n%s", err, rep, r.Report.Text(r.Sources))
+		}
+	} else {
+		s.cfg.Profile = types.TestProfile
+		s.testing = true
+		s.startTools()
+		defer s.joinTools()
+		r := s.runCheck()
+		defer s.w.maybeGC()
+		if len(r.Report.Diags) > 0 {
+			t.Fatalf("mk test check:\n%s", r.Report.Text(r.Sources))
+		}
+		all := s.w.packageTests(s.testModules())
+		if len(all) != 1 {
+			t.Fatalf("mk test found %d tests, want 1", len(all))
+		}
+		s.w.testMain(s.runner, all)
+		place, keyed := s.runPlacement("mk-test")
+		exe, ds := s.native(binTarget{name: "mk-test", mod: s.runner}, place, keyed)
+		if len(ds) > 0 {
+			s.p.diags = append(s.p.diags, ds...)
+			res := s.p.result(s.w, s.cfg.MaxDiags)
+			t.Fatalf("mk test link:\n%s", res.Report.Text(res.Sources))
+		}
+		if dlls := importedDLLs(t, exe); !slices.Contains(dlls, "user32.dll") {
+			t.Errorf("test runner PE imports %v, want user32.dll", dlls)
+		}
 	}
 	if lk := s.w.sysviews.links[tsvEager.fn]; !strings.EqualFold(lk.Lib, "user32.dll") {
 		t.Errorf("the link entry of %s is %+v, want user32.dll", tsvEager.fn, lk)

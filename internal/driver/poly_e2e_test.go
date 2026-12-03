@@ -35,6 +35,7 @@ func countDefinesContaining(lls []string, needle string) int {
 func TestPolyE2E_NonDebugSharesAndDebugSplits(t *testing.T) {
 	t.Parallel()
 	tools := needTools(t)
+	target := HostTarget()
 	src := `import std.dyn.erased
 
 Phantom[T](x: int): int {
@@ -85,7 +86,7 @@ export Main(sys: &System): int {
 		var lls []string
 		cfg := Config{
 			Root:    root,
-			Target:  types.X86_64Windows,
+			Target:  target,
 			Profile: types.Dev,
 			Debug:   debug,
 			Tools:   tools,
@@ -117,7 +118,7 @@ export Main(sys: &System): int {
 		return lls
 	}
 
-	nonDbgLL := runMode(false, filepath.Join(t.TempDir(), "app-nodbg.exe"))
+	nonDbgLL := runMode(false, filepath.Join(t.TempDir(), "app-nodbg"+exeSuffix(target)))
 	if got := countDefinesContaining(nonDbgLL, "Phantom"); got != 1 {
 		t.Errorf("non-debug emitted %d Phantom definitions, want 1", got)
 	}
@@ -131,7 +132,7 @@ export Main(sys: &System): int {
 		t.Errorf("non-debug emitted %d MatchType definitions, want 2", got)
 	}
 
-	dbgLL := runMode(true, filepath.Join(t.TempDir(), "app-dbg.exe"))
+	dbgLL := runMode(true, filepath.Join(t.TempDir(), "app-dbg"+exeSuffix(target)))
 	if got := countDefinesContaining(dbgLL, "Phantom"); got != 3 {
 		t.Errorf("--debug emitted %d Phantom definitions, want 3", got)
 	}

@@ -53,7 +53,7 @@ func tdRestricted(name, guard, good, bad, value string) map[string]string {
 func tdFiles() map[string]string {
 	files := map[string]string{}
 	for k, v := range tdRestricted("u", "defined(_WIN32)",
-		`pkg.Link(name: "user32.dll", kind: "dynamic", path: "", target: "x86_64-windows")`,
+		`pkg.Link(name: "user32.dll", kind: "dynamic", path: "lib/user32.def", target: "x86_64-windows")`,
 		`pkg.Link(name: "ubad", kind: "static", path: "lib/bad.a", target: "x86_64-linux")`, "5") {
 		files[k] = v
 	}
@@ -63,6 +63,7 @@ func tdFiles() map[string]string {
 		files[k] = v
 	}
 	files["u/lib/bad.a"] = files["u/lib/bad.bin"]
+	files["u/lib/user32.def"] = "MessageBeep\n"
 	files["n/lib/bad.lib"] = files["n/lib/bad.bin"]
 	files["n/lib/nz.a"] = "!<arch>\n"
 	files["v/pkg.mk"] = "const Package = pkg.Package(\n    name: \"v\",\n)\n"
