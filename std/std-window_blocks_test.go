@@ -95,7 +95,7 @@ export Main(sys: &System) {
     var simw := sim.Sim.New(sys.arena, 1) else { return }
     defer simw.Free()
     sio := simw.Io()
-    match window.Open(sys.heap, sio, window.DefaultWindowOptions) {
+    match window.Open(sio, window.DefaultWindowOptions) {
         ok(sw) {
             sw.Close()
             Panic("window.Open succeeded under Sim")
@@ -113,7 +113,7 @@ export Main(sys: &System) {
     opts.fullscreen = window.Fullscreen.Windowed
     opts.visible = false
     opts.events = 64
-    w := window.Open(sys.heap, sys.io, opts) else { return }
+    var w := window.Open(sys.io, opts) else { return }
     defer w.Close()
 
     _ = w.SetImeRect(10, 20, 4, 16) else {}

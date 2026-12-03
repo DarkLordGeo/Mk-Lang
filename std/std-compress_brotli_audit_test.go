@@ -52,10 +52,7 @@ func buildBrAuditExe(tb testing.TB) string {
 			return existing
 		}
 	}
-	dir, err := os.MkdirTemp("", "brfuzz-bin-*")
-	if err != nil {
-		tb.Fatal(err)
-	}
+	dir := tb.TempDir()
 	tb.Cleanup(func() {
 		brAuditWorker.mu.Lock()
 		if brAuditWorker.client != nil {
@@ -63,7 +60,6 @@ func buildBrAuditExe(tb testing.TB) string {
 			brAuditWorker.client = nil
 		}
 		brAuditWorker.mu.Unlock()
-		_ = os.RemoveAll(dir)
 	})
 	root := imgKitRoot(tb)
 	stdDir := filepath.Join(dir, "std")
