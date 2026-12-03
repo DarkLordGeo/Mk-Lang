@@ -10,6 +10,7 @@ package std
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -558,6 +559,131 @@ export Main(sys: &System) {
 				t.Fatalf("want one E0903 at the gen line, exit %d\n%s", status, out)
 			}
 		})
+	}
+}
+
+func TestGen_SealReviewMultiline(t *testing.T) {
+	r := newDynRoot(t, nil)
+	r.write(t, "pkg.mk", strings.Replace(dynPkg, "unsafe_modules: []", `unsafe_modules: ["gens"]`, 1))
+	r.write(t, "gens/gens.mk", `export Make(g: mut Gen) {
+    g.Emit(quote {
+        export
+        struct Split {
+            secret: int
+        }
+
+        export const Sum: int =
+            40 + 2
+
+        export struct Box {
+            n: int
+        }
+
+        export Box.Get(&self): int
+            requires self.n >=
+                0
+        {
+            return self.n
+        }
+    })
+    g.Seal()
+    g.Emit(quote { export })
+    g.Emit(quote {
+        struct AcrossEmits {
+            secret: int
+        }
+    })
+}
+
+export EmitUnsealed(g: mut Gen) {
+    g.Emit(quote {
+        export
+        struct Unsealed {
+            n: int
+        }
+    })
+}
+`)
+	r.write(t, "app/app.mk", `import gens
+
+gen gens.Make()
+gen gens.EmitUnsealed()
+
+export Main(sys: &System) {
+}
+`)
+	out, status := r.mk(t, "query", "sig", "--member", "p", "--json", "--no-cache")
+	if status != 0 {
+		t.Fatalf("cold query: exit %d\n%s", status, out)
+	}
+	type entry struct {
+		Name, Module, Gen string
+		Generated         bool
+	}
+	var sigs struct {
+		Items, Functions []entry
+	}
+	if err := json.Unmarshal([]byte(out), &sigs); err != nil {
+		t.Fatalf("decode signatures: %v\n%s", err, out)
+	}
+	got := make(map[string]entry)
+	for _, e := range append(sigs.Items, sigs.Functions...) {
+		if e.Module == "app" {
+			got[e.Name] = e
+		}
+	}
+	for _, tc := range []struct{ name, gen string }{
+		{"Box", "app/app.mk:3:1"},
+		{"Split", "app/app.mk:3:1"},
+		{"Sum", "app/app.mk:3:1"},
+		{"Box.Get", "app/app.mk:3:1"},
+		{"AcrossEmits", "app/app.mk:3:1"},
+		{"Unsealed", "app/app.mk:4:1"},
+	} {
+		if e := got[tc.name]; !e.Generated || e.Gen != tc.gen {
+			t.Errorf("%s: generated=%t gen=%q, want generated at %s", tc.name, e.Generated, e.Gen, tc.gen)
+		}
+	}
+}
+
+func TestGen_SealGrantRevoked(t *testing.T) {
+	r := newDynRoot(t, nil)
+	r.write(t, "pkg.mk", strings.Replace(dynPkg, "unsafe_modules: []", `unsafe_modules: ["gens"]`, 1))
+	r.write(t, "gens/gens.mk", `export Make(g: mut Gen) {
+    g.Seal()
+    g.Emit(quote {
+        export struct Slot {
+            value: int
+        }
+    })
+}
+`)
+	r.write(t, "app/app.mk", `import gens
+
+gen gens.Make()
+
+export Main(sys: &System) {
+}
+`)
+	for _, phase := range []string{"populate", "warm with grant"} {
+		if out, status := r.mk(t, "check", "."); status != 0 {
+			t.Fatalf("%s: exit %d\n%s", phase, status, out)
+		}
+	}
+	r.write(t, "pkg.mk", dynPkg)
+	for _, tc := range []struct {
+		name string
+		args []string
+	}{
+		{"cold", []string{"check", "--no-cache", "."}},
+		{"warm", []string{"check", "."}},
+	} {
+		out, status := r.mk(t, tc.args...)
+		if status != 1 || !strings.Contains(out, "app/app.mk:3:1: E0903 ") ||
+			!strings.Contains(out, "Gen.Seal requires a standard library generator or an unsafe_modules grant") ||
+			!strings.Contains(out, "\n1 error\n") {
+			t.Errorf("%s after revocation: want only E0903 at the gen line, exit %d\n%s", tc.name, status, out)
+		}
 	}
 }
 
