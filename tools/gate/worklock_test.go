@@ -27,8 +27,8 @@ func TestLockIgnoresWork(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if g.work != b || g.lockPath != want {
-			t.Errorf("%q: work %q lock %q, want work %q lock %q", args, g.work, g.lockPath, b, want)
+		if g.work != filepath.Clean(b) || g.lockPath != want {
+			t.Errorf("%q: work %q lock %q, want work %q lock %q", args, g.work, g.lockPath, filepath.Clean(b), want)
 		}
 		if g.lockPath != machinelock.DefaultPath() {
 			t.Errorf("%q: lock %q is not DefaultPath %q", args, g.lockPath, machinelock.DefaultPath())

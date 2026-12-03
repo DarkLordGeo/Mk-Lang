@@ -41,15 +41,17 @@ RunEndpointOne(ep: &Endpoint, nc: Io, rkey: &RetryTokenKey, data: []u8, from: ne
     DispatchWithEp(&ep.core, nc, data, from)
     ep_ref := ep.core.Ref()
     h := ep_ref.h
-    a := h.Alloc()
     for {
-        var expired := HeapList[QueuedConn].New(a)
-        res := ep_ref.PopAcceptLocked(nc, mut expired)
-        AbandonExpiredList(h, expired)
-        (picked, closed: _) := res
+        res := ep_ref.PopAcceptLocked(nc)
+        (picked, closed: _, expired) := res
+        var swept := false
+        if x := expired {
+            x.Unpack(h).MuxAbandon()
+            swept = true
+        }
         if raw_qc := picked {
             raw_qc.Unpack(h).MuxAbandon()
-        } else {
+        } else if !swept {
             break
         }
     }
@@ -59,45 +61,32 @@ RunEndpointOne(ep: &Endpoint, nc: Io, rkey: &RetryTokenKey, data: []u8, from: ne
         var rst: [128]u8 = [0; 128]
         var tok: [16]u8 = [0; 16]
         (mut tok[..]).CopyFrom(data[0..16])
-        n := data.Len()
+        var n := data.Len()
         if n > 128 {
             n = 128
         }
-        _ = WriteStatelessReset(mut rst[..], n, tok)
+        _ = WriteStatelessReset(nc, mut rst[..], &tok, n)
     }
-    var lim := ResetLimiter.New(now)
+    var lim := ResetLimiter.New()
     _ = lim.Allow(now)
     var cs := CloseState.New()
     cs.Close(0x0a, false, 0, now, time.Millis(100))
-    _ = cs.OnPacket(now, from, i64(data.Len()), false)
+    _ = cs.Answer(&from, data.Len(), 64)
     return "ok"
 }
 
-/// Serves endpoint fuzz inputs on standard input until EOF.
-export QuicEndFuzzMain(sys: &System): net.Error|WriteError|OutOfMemory|ReadError|Utf8Error|ParseError!void {
-    var inp := sys.Stdin()
-    var out := sys.Stdout()
-    data := try sys.arena.Slice[u8](1 << 16)
-    var head: [32]u8 = [0; 32]
-    h := sys.heap
-    a := sys.arena
-
-    var s := try sim.Sim.New(a, 1)
+RunEndpointBatch(h: &Heap, a: &Arena, inp: mut Reader, out: mut Writer, data: mut []u8, head: mut []u8, cfg: &Config, seed: u64): net.Error|WriteError|OutOfMemory|ReadError|Utf8Error|ParseError!bool {
+    var s := try sim.Sim.New(a, seed)
     defer s.Free()
     io := s.Io()
     nc := io.NoCancel()
-    var tls_srv := tls.DefaultConfig
-    var cfg := DefaultConfig
-    cfg.tls = some(&tls_srv)
-    var ep := try Endpoint.Listen(h, io, &cfg, "127.0.0.1:0", "h3")
+    var ep := try Endpoint.Listen(h, io, cfg, "127.0.0.1:0", "h3")
     defer ep.EpAbandon()
     rkey := RetryTokenKey.New(nc).Must()
-    var count := 0
-
-    for {
-        k := try inp.Until(0x0A, mut head[..])
+    for _ in 0..128 {
+        k := try inp.Until(0x0A, head)
         if k == 0 {
-            return
+            return true
         }
         line := try str.From(head[0..k - 1])
         n := Cast[int](try line.ParseInt())
@@ -110,23 +99,33 @@ export QuicEndFuzzMain(sys: &System): net.Error|WriteError|OutOfMemory|ReadError
         }
         from := net.Addr(ip: [127, 0, 0, last_oct, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], port: port, v6: false)
         ans := RunEndpointOne(&ep, nc, &rkey, data[0..got], from, time.Now(nc))
-        count += 1
-        if count % 128 == 0 {
-            // Periodically reset endpoint + sim state to keep fuzz runs bounded in memory.
-            ep_ref := ep.core.Ref()
-            var drained := HeapList[QueuedConn].New(h.Alloc())
-            ep_ref.DrainAcceptLocked(nc, mut drained)
-            AbandonExpiredList(h, drained)
-            ep.EpAbandon()
-            s.Free()
-            s = try sim.Sim.New(a, Trunc[u64](count + 1))
-            io = s.Io()
-            nc = io.NoCancel()
-            ep = try Endpoint.Listen(h, io, &cfg, "127.0.0.1:0", "h3")
-        }
         try out.Str(ans)
         try out.Str("\n")
         try out.Flush()
+    }
+    return false
+}
+
+/// Serves endpoint fuzz inputs on standard input until EOF.
+export QuicEndFuzzMain(sys: &System): net.Error|WriteError|OutOfMemory|ReadError|Utf8Error|ParseError!void {
+    var inp := sys.Stdin()
+    var out := sys.Stdout()
+    data := try sys.arena.Slice[u8](1 << 16)
+    var head: [32]u8 = [0; 32]
+    h := sys.heap
+    var w := try sys.arena.Sub()
+    defer w.Free()
+    var tls_srv := tls.DefaultConfig
+    var cfg := DefaultConfig
+    cfg.tls = some(&tls_srv)
+    var batch: u64 = 1
+    for {
+        eof := try RunEndpointBatch(h, &w, mut inp, mut out, mut data[..], mut head[..], &cfg, batch)
+        w.Reset()
+        if eof {
+            return
+        }
+        batch += 1
     }
 }
 `

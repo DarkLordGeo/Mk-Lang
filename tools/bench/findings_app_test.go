@@ -720,7 +720,7 @@ func TestAppCargo(t *testing.T) {
 		if v, _ := envValue(cmd.Env, "CARGO_ENCODED_RUSTFLAGS"); v != "-Ctarget-cpu=x86-64-v2\x1f-Ctarget-feature=+crt-static" {
 			t.Errorf("%s: rustflags %q", col, v)
 		}
-		if v, _ := envValue(cmd.Env, "CARGO_TARGET_DIR"); !strings.HasPrefix(v, work) || !strings.HasSuffix(v, col) {
+		if v, _ := envValue(cmd.Env, "CARGO_TARGET_DIR"); !strings.HasPrefix(v, filepath.Clean(work)) || !strings.HasSuffix(v, col) {
 			t.Errorf("%s: target dir %q", col, v)
 		}
 		if !slices.Contains(cmd.Unset, "RUSTFLAGS") || !slices.Contains(cmd.Unset, "RUSTC_WRAPPER") {

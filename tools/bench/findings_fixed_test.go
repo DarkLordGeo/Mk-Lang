@@ -186,7 +186,7 @@ func TestVendor(t *testing.T) {
 	}
 	copyDir := cmd.Args[len(cmd.Args)-1]
 	for _, f := range []string{"pkg.mk", "x.c", "x.h"} {
-		if _, err := os.Stat(filepath.Join(copyDir, f)); err != nil || !strings.HasPrefix(copyDir, tc.Work) {
+		if _, err := os.Stat(filepath.Join(copyDir, f)); err != nil || !strings.HasPrefix(copyDir, filepath.Clean(tc.Work)) {
 			t.Fatalf("build copy %s lacks %s: %v", copyDir, f, err)
 		}
 	}

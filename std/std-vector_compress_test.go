@@ -1,9 +1,9 @@
-// Why: Common, deflate's match length, compares 8 bytes per step, and a
+// Why: CommonRaw, deflate's match length, compares 8 bytes per step, and a
 // word-at-a-time scan is easy to get wrong at the edges.
-// What: TestSTDVECTOR_CompressCommonDiff, Common against a byte loop.
+// What: TestSTDVECTOR_CompressCommonDiff, CommonRaw against a byte loop.
 // How: every common-prefix length 0 to 300 at every alignment of a and b
 // (the first difference planted at each position and byte distance) and runs
-// up to 70,000 bytes (MatchLong's range). TestSTDCOMPRESS_* cover Deflate.
+// up to 70,000 bytes (DefMaxLong's range). TestSTDCOMPRESS_* cover Deflate.
 
 package std
 
@@ -13,8 +13,20 @@ import (
 	"testing"
 )
 
-const svCompressFixture = `// Test fixture (std/std-vector_compress_test.go): Common against a byte
+const svCompressKernelFixture = `// Test fixture (std/std-vector_compress_test.go): expose CommonRaw to
+// std.compress's differential harness.
+import std.raw
+
+export SvCommonRaw(data: []u8, a: int, b: int, max: int): int {
+    unsafe "caller guarantees 0 <= a < b and b + max <= data.Len()" {
+        return CommonRaw(raw.Data(data), a, b, max)
+    }
+}
+`
+
+const svCompressFixture = `// Test fixture (std/std-vector_compress_test.go): CommonRaw against a byte
 // loop.
+import std.simd.kernel
 ` + svRngMk + `
 SvCommonScalar(data: []u8, a: int, b: int, max: int): int {
     var k := 0
@@ -56,7 +68,7 @@ export SvCompressRun(sys: &System, seed: u64): OutOfMemory|WriteError!void {
         for max in [l, l + 1, l + 2, l / 2, 300] {
             if b + max <= d.Len() {
                 cases += 1
-                if Common(d[..], a, b, max) != SvCommonScalar(d[..], a, b, max) {
+                if kernel.SvCommonRaw(d[..], a, b, max) != SvCommonScalar(d[..], a, b, max) {
                     bad += 1
                 }
             }
@@ -74,11 +86,14 @@ export Main(sys: &System): OutOfMemory|WriteError!void {
 }
 `
 
-// TestSTDVECTOR_CompressCommonDiff is Common against a byte loop, dev and
+// TestSTDVECTOR_CompressCommonDiff is CommonRaw against a byte loop, dev and
 // release.
 func TestSTDVECTOR_CompressCommonDiff(t *testing.T) {
 	t.Parallel()
-	fx := map[string]string{"compress/zz_vectest.mk": svCompressFixture}
+	fx := map[string]string{
+		"simd/kernel/zz_vectest_common.mk": svCompressKernelFixture,
+		"compress/zz_vectest.mk":           svCompressFixture,
+	}
 	for _, flags := range c2Flags {
 		t.Run(c2FlagName(flags), func(t *testing.T) {
 			t.Parallel()
