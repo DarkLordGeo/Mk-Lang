@@ -212,6 +212,14 @@ func (c *Checker) renderEval(err *types.EvalError, req *types.EvalRequest) *diag
 		return diag.New(diag.E0701, site, err.Instance+" puts `"+err.Arg+"` where its body has an error set").
 			Text("type", err.Arg).Text("instance", err.Instance).
 			Alt("give the parameter an error set").Fact("trace", trace(true))
+	case types.EvalSharedBeforeFail:
+		// eval.SharedBeforeFailDiag: an instance the evaluation needs violates
+		// Signature.SharedBeforeFail.
+		return diag.New(diag.E0411, site,
+			err.Callee+" is used with "+err.Param+" = "+err.Arg+", which holds a cell of a value that is not plain, and the instance may change that cell through a shared borrow before an error edge returns the value").
+			Text("callee", err.Callee).Text("type", err.Arg).Text("instance", err.Instance).
+			Alt("pass the value by reference, or keep the cell's value plain (a Box of it, or an index)").
+			Fact("trace", trace(true))
 	}
 	source.ICEf(site, "check: evaluation error kind %d", err.Kind)
 	return nil

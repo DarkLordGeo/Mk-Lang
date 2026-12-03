@@ -294,6 +294,9 @@ func TestCorpusRejectBlocksCheckCodes(t *testing.T) {
 	// E1221 is mostly the parser's (macros, `dyn I`) and resolve's (names);
 	// check's member form has its own tests.
 	delete(own, diag.E1221)
+	// E0411 is borrow's (and mono's); check emits it only when rendering
+	// EvalSharedBeforeFail from the evaluator, which this harness has not.
+	delete(own, diag.E0411)
 	prelude := testPrelude(t)
 	core := corpusPrelude(t)
 	keys, texts := rejectUnits(t)

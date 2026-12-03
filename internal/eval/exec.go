@@ -876,6 +876,22 @@ func (m *Machine) bodyState(item types.ItemID, b *Body) {
 		m.bodyReads(m.items().Get(item).Key, b)
 		panic(&stop{err: &types.EvalError{Kind: types.EvalSetParam, Instance: b.Instance, Arg: m.tab().TypeString(b.SetArg, nil)},
 			entered: item, enteredAt: m.enteringAt})
+	case BodySharedBeforeFail:
+		// Record the reads from judging SharedBeforeFail (including signature,
+		// layout, field and shape reads) so an edit that flips the verdict
+		// invalidates a cached evaluation.
+		m.bodyReads(m.items().Get(item).Key, b)
+		panic(&stop{
+			err: &types.EvalError{
+				Kind:     types.EvalSharedBeforeFail,
+				Instance: b.Instance,
+				Callee:   b.Callee,
+				Param:    b.Param,
+				Arg:      b.SharedArg,
+			},
+			entered:   item,
+			enteredAt: m.enteringAt,
+		})
 	case BodyNotLowered:
 		source.ICEf(m.items().Get(item).Span, "eval: body of %s is not lowered", m.items().Get(item).Key)
 	default:

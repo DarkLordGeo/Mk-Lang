@@ -135,6 +135,11 @@ func EncodeEvalRecord(env *Env, h *Hasher, r *EvalRecord) []byte {
 		case types.EvalSetParam:
 			e.String(x.Instance)
 			e.String(x.Arg)
+		case types.EvalSharedBeforeFail:
+			e.String(x.Instance)
+			e.String(x.Callee)
+			e.String(x.Param)
+			e.String(x.Arg)
 		}
 	}
 	writeReads(&e, r.Reads.Sorted())
@@ -152,7 +157,7 @@ func DecodeEvalRecord(env *Env, b []byte) (*EvalRecord, error) {
 		if d.Bool() {
 			x := &types.EvalError{Kind: types.EvalErrorKind(d.U8()), Steps: d.Uvarint(), Panic: types.PanicCode(d.U32()),
 				Message: d.String(), Refusal: types.Refusal(d.U8())}
-			if d.Err == nil && (x.Kind < types.EvalFuel || x.Kind > types.EvalSetParam) {
+			if d.Err == nil && (x.Kind < types.EvalFuel || x.Kind > types.EvalSharedBeforeFail) {
 				d.Failf("eval error kind %d", x.Kind)
 			}
 			x.At = r.span(d)
@@ -172,6 +177,11 @@ func DecodeEvalRecord(env *Env, b []byte) (*EvalRecord, error) {
 				}
 			case types.EvalSetParam:
 				x.Instance = d.String()
+				x.Arg = d.String()
+			case types.EvalSharedBeforeFail:
+				x.Instance = d.String()
+				x.Callee = d.String()
+				x.Param = d.String()
 				x.Arg = d.String()
 			}
 			out.Err = x

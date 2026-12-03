@@ -427,7 +427,13 @@ func (b *build) declEvals(m *modNode, cm *checker.Module, units []types.ItemID, 
 				m.readsMu.Unlock()
 			}
 			vals[i] = v
-			m.cdiags = append(m.cdiags, ds...)
+			for _, d := range ds {
+				if d.Phase == diag.PhaseFlow {
+					m.fdiags = append(m.fdiags, d)
+				} else {
+					m.cdiags = append(m.cdiags, d)
+				}
+			}
 			failed[id] = failed[id] || len(ds) > 0
 		}); ie != nil {
 			m.cdiags = append(m.cdiags, diag.FromInternal(ie))

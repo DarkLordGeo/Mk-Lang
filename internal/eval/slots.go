@@ -36,8 +36,9 @@ type slot struct {
 }
 
 // outcome is a stored result: a value, the const's own failure (EvalPanic,
-// EvalFuel, EvalRefused, EvalCycle, EvalDataFile, EvalSetParam), a stage
-// stop (EvalStage, at StageSignatures only) or poison.
+// EvalFuel, EvalRefused, EvalCycle, EvalDataFile, EvalSetParam,
+// EvalSharedBeforeFail), a stage stop (EvalStage, at StageSignatures only) or
+// poison.
 type outcome struct {
 	value   types.ConstID
 	err     *types.EvalError

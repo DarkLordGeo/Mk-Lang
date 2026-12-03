@@ -146,6 +146,13 @@ type FieldsReader interface {
 	ReadFields(item types.ItemID)
 }
 
+// ShapeReader is an Env that records the type shapes an instance judgement
+// depends on beyond its own generic body, so a cached evaluation invalidates
+// when an inline type's kind or shape changes.
+type ShapeReader interface {
+	ReadShape(item types.ItemID)
+}
+
 // immConst interns the scalar immediate bits of type t as a const of its
 // layout's size, as the collector keys a const argument.
 func (bl *builder) immConst(t types.TypeID, bits uint64) types.ConstID {

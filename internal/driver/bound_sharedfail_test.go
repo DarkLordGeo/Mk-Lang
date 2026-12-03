@@ -210,10 +210,11 @@ func TestBoundSharedBeforeFail_ImportedImpl(t *testing.T) {
 	lib, _, _ := strings.Cut(src, "export Main(")
 	lib += "export Launch() {\n    Go(&P[int](n: 1))\n}\n"
 	const file = "lib.mk"
-	root := writeTree(t, pkgFiles(map[string]string{
+	root := writeTree(t, map[string]string{
+		"pkg.mk":      manifest(map[string]string{"bins": `[pkg.Bin(name: "app", root: ".", link_script: "", cpu: "", subsystem: "console")]`}),
 		"lib/" + file: lib,
 		"main.mk":     "import lib\n\nexport Main(sys: &System) {\n    lib.Launch()\n}\n",
-	}))
+	})
 	cfg := Config{Root: root, Jobs: 2, CacheDir: t.TempDir()}
 	want := []string{boundSharedLine(t, file, lib, "// <- E0411", "E0411")}
 	for _, pass := range []string{"cold", "warm"} {
@@ -221,4 +222,11 @@ func TestBoundSharedBeforeFail_ImportedImpl(t *testing.T) {
 			boundSharedDiags(t, boundSharedBuild(t, cfg), want, "lib.Go[", "Put")
 		})
 	}
+	t.Run("warm-flip-plain-and-back", func(t *testing.T) {
+		libPlain := strings.Replace(lib, "q.Put(MakeW())", "q.Put(MakeN())", 1)
+		writeFileAt(t, root, "lib/"+file, libPlain)
+		clean(t, boundSharedBuild(t, cfg))
+		writeFileAt(t, root, "lib/"+file, lib)
+		boundSharedDiags(t, boundSharedBuild(t, cfg), want, "lib.Go[", "Put")
+	})
 }

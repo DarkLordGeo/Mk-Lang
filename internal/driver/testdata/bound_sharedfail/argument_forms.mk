@@ -122,5 +122,5 @@ GoConcrete[Q: Sink[W]](q: &Q, room: bool): Full!void {
 export Main(sys: &System): Full!void {
     b := Bag[W](n: 1)
     GoConcrete(&b, false) else {}
-    sys.Print("spent {n}\n", (n: Spent.Load())) else {}
+    sys.Print("one Tok made, spent {n} times\n", (n: Spent.Load())) else {}
 }

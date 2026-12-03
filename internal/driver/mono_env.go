@@ -135,16 +135,29 @@ type served struct {
 	// generic's body writes a parameter as an error that the arguments
 	// give a type that is no set.
 	miss *mono.SetMiss
+	// shared is mono's refusal of the instance (mono.SharedBeforeFailMiss),
+	// b nil: an argument for a type parameter in Signature.SharedBeforeFail
+	// holds a cell of a non-plain value.
+	shared *mono.SharedBeforeFailMiss
 }
 
-// evalBody is sv as eval's body: ready, refused (BodySetMiss, which the
-// evaluation reports as E0701) or, with no body at all, poisoned.
+// evalBody is sv as eval's body: ready, refused (BodySetMiss or
+// BodySharedBeforeFail) or, with no body at all, poisoned.
 func (sv served) evalBody() eval.Body {
 	switch {
 	case sv.b != nil:
 		return eval.Body{MIR: sv.b, State: eval.BodyReady, Reads: sv.reads}
 	case sv.miss != nil:
 		return eval.Body{State: eval.BodySetMiss, Reads: sv.reads, Instance: sv.miss.Instance, SetArg: sv.miss.Arg}
+	case sv.shared != nil:
+		return eval.Body{
+			State:     eval.BodySharedBeforeFail,
+			Reads:     sv.reads,
+			Instance:  sv.shared.Instance,
+			Callee:    sv.shared.Callee,
+			Param:     sv.shared.Param,
+			SharedArg: sv.shared.Arg,
+		}
 	}
 	return eval.Body{State: eval.BodyPoisoned}
 }
@@ -174,6 +187,13 @@ func (r *readingEnv) ReadBody(item types.ItemID) {
 // when one of those fields changes.
 func (r *readingEnv) ReadFields(item types.ItemID) {
 	r.reads.Add(types.Read{Kind: types.ReadFields, Key: r.w.items.Get(item).Key, Name: "all"})
+}
+
+// ReadShape (mono.ShapeReader) records ReadShape of a struct or enum whose
+// shape a closed SharedBeforeFail judgement depends on, so a warm build
+// invalidates when an inline type flips between plain and non-plain.
+func (r *readingEnv) ReadShape(item types.ItemID) {
+	r.reads.Add(types.Read{Kind: types.ReadShape, Key: r.w.items.Get(item).Key})
 }
 
 // ReadLayout (mono.LayoutReader) records ReadLayout for every named or error
@@ -330,10 +350,11 @@ func (e *monoEnv) instance(fn types.ItemID, args []types.GenericArg) *mir.Body {
 }
 
 // instanceReads is instance with the reads the instantiation made, for
-// eval.Body.Reads, and mono's refusal (served.miss).
+// eval.Body.Reads, and mono's refusal (served.miss or served.shared).
 func (e *monoEnv) instanceReads(fn types.ItemID, args []types.GenericArg) served {
 	w := e.w
-	if e.Body(fn) == nil {
+	gb := e.Body(fn)
+	if gb == nil {
 		return served{}
 	}
 	key := w.sem5.hash.InstanceName(w.items.Get(fn).Key, args)
@@ -344,7 +365,12 @@ func (e *monoEnv) instanceReads(fn types.ItemID, args []types.GenericArg) served
 		return sv
 	}
 	re := &readingEnv{monoEnv: e}
-	sv.b, sv.miss = mono.InstantiateChecked(re, fn, args, w.monoOptions())
+	if len(args) > 0 {
+		sv.shared = e.checkSharedBeforeFail(re, fn, args, mono.VisibleGenerics(gb))
+	}
+	if sv.shared == nil {
+		sv.b, sv.miss = mono.InstantiateChecked(re, fn, args, w.monoOptions())
+	}
 	sv.reads = re.reads.Sorted()
 	e.mu.Lock()
 	if prev, ok := e.insts[key]; ok {
