@@ -519,3 +519,242 @@ func mustAt(t *testing.T, d *diag.Diagnostic, key string) source.Span {
 	}
 	return f.At
 }
+
+// TestGen_SealOrigins checks stage-4b output alongside sealed and unsealed
+// stage-4a output, then checks the same origins after cache reload.
+func TestGen_SealOrigins(t *testing.T) {
+	t.Parallel()
+	dir := writeTree(t, map[string]string{
+		"pkg.mk": manifest(map[string]string{"unsafe_modules": "[\"gens\"]"}),
+		"gens/gens.mk": `export Make(g: mut Gen) {
+    g.Emit(quote {
+        export struct Slot {
+            n: int
+        }
+    })
+    g.Seal()
+    g.Emit(quote {
+        export const After: int = 1
+    })
+}
+
+export UnsealedRun(g: mut Gen) {
+    g.Emit(quote {
+        export const Unsealed: int = 2
+    })
+}
+
+export Derive(g: mut Gen, t: Type) {
+    n := t.Fields().Len()
+    g.Seal()
+    g.Emit(quote {
+        export const Deferred: int = $n
+    })
+}
+`,
+		"a/a.mk": "import gens\n\ngen gens.Derive(Slot)\ngen gens.UnsealedRun()\ngen gens.Make()\n",
+	})
+	cfg := Config{Root: dir, CacheDir: t.TempDir(), Target: types.X86_64Windows, LazyStd: true}
+	for _, warm := range []bool{false, true} {
+		s, err := NewSession(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := s.Check()
+		clean(t, r)
+		if hit := slices.Contains(r.Trace.ModulesFromCache, "a"); hit != warm {
+			t.Fatalf("warm=%v: a cache hit=%v, want %v (not stored: %q)", warm, hit, warm, r.Trace.NotStored)
+		}
+		for _, want := range []struct {
+			name, line string
+			sealed     bool
+		}{
+			{"Slot", "a/a.mk:5:1", true},
+			{"After", "a/a.mk:5:1", true},
+			{"Unsealed", "a/a.mk:4:1", false},
+			{"Deferred", "a/a.mk:3:1", true},
+		} {
+			id, ok := s.w.items.ByKey(types.ItemKey("a", want.name))
+			if !ok {
+				t.Fatalf("warm=%v: no generated item %s", warm, want.name)
+			}
+			o := s.w.items.Get(id).Origin
+			if o == nil || o.Sealed != want.sealed || o.GenModule != types.ModuleKey("gens") ||
+				diag.Location(r.Sources, o.Gen) != want.line {
+				t.Errorf("warm=%v: %s origin = %+v, want sealed=%v, generator gens, gen line %s", warm, want.name, o, want.sealed, want.line)
+			}
+		}
+	}
+}
+
+func TestGen_SealGrantRevoked(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []string{"check", "build"} {
+		t.Run(mode, func(t *testing.T) {
+			over := map[string]string{
+				"unsafe_modules": `["gens"]`,
+				"bins":           `[pkg.Bin(name: "app", root: "a", link_script: "", cpu: "", subsystem: "console")]`,
+			}
+			dir := writeTree(t, map[string]string{
+				"pkg.mk": manifest(over),
+				"gens/gens.mk": `export Make(g: mut Gen) {
+    g.Seal()
+    g.Emit(quote {
+        export const Made: int = 1
+    })
+}
+`,
+				"a/a.mk": `import gens
+
+gen gens.Make()
+
+export Main(sys: &System) {
+}
+`,
+			})
+			cfg := Config{Root: dir, CacheDir: t.TempDir(), Target: types.X86_64Windows, LazyStd: true}
+			if mode == "build" {
+				cfg.Tools = needTools(t)
+			}
+			run := func(runCfg Config) (*Session, Result, []string) {
+				t.Helper()
+				s, err := NewSession(runCfg)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if mode == "check" {
+					return s, s.Check(), nil
+				}
+				r, paths, err := s.Build(filepath.Join(t.TempDir(), "out.exe"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				return s, r, paths
+			}
+			_, granted, paths := run(cfg)
+			clean(t, granted)
+			if mode == "build" && len(paths) != 1 {
+				t.Fatalf("grant produced no executable: %q", paths)
+			}
+			if warm := frontCheck(t, cfg); !slices.Contains(warm.Trace.ModulesFromCache, "a") {
+				t.Fatalf("a did not come from the cache: %v", warm.Trace.NotStored)
+			}
+			delete(over, "unsafe_modules")
+			if err := os.WriteFile(filepath.Join(dir, "pkg.mk"), []byte(manifest(over)), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			s, warm, paths := run(cfg)
+			fresh := cfg
+			fresh.CacheDir = t.TempDir()
+			_, cold, _ := run(fresh)
+			expectLines(t, cold, "a/a.mk:3:1:E0903")
+			expectLines(t, warm, "a/a.mk:3:1:E0903")
+			if len(paths) != 0 || slices.Contains(warm.Trace.ModulesFromCache, "a") ||
+				!slices.Contains(warm.Trace.GeneratorRuns, types.GenKey("a", 0)) {
+				t.Errorf("revocation reused a: outputs %q, cache hits %q, generator runs %q",
+					paths, warm.Trace.ModulesFromCache, warm.Trace.GeneratorRuns)
+			}
+			if s.w != nil {
+				if _, ok := s.w.items.ByKey(types.ItemKey("a", "Made")); ok {
+					t.Error("generated item survived revocation")
+				}
+			}
+		})
+	}
+}
+
+// TestGen_SealFragmentProvenance checks complete provenance on cold output.
+// Two different runs cannot jointly seal a declaration, even if both runs
+// call Seal and belong to the same module.
+func TestGen_SealFragmentProvenance(t *testing.T) {
+	dir := writeTree(t, map[string]string{
+		"pkg.mk": manifest(map[string]string{"unsafe_modules": `["gens"]`}),
+		"gens/gens.mk": `export Make(g: mut Gen) {
+    g.Emit(quote {
+        export
+        struct Split {
+            secret: int
+        }
+
+        export const Sum: int =
+            40 + 2
+
+        export struct Box {
+            n: int
+        }
+
+        export Box.Get(&self): int
+            requires self.n >=
+                0
+        {
+            return self.n
+        }
+    })
+    g.Seal()
+    g.Emit(quote { export })
+    g.Emit(quote {
+        struct AcrossEmits {
+            secret: int
+        }
+    })
+}
+
+export StartExport(g: mut Gen) {
+    g.Seal()
+    g.Emit(quote { export })
+}
+
+export FinishExport(g: mut Gen, seal: bool, name: str) {
+    if seal {
+        g.Seal()
+    }
+    ident := g.Ident(name)
+    g.Emit(quote {
+        struct $ident {
+            n: int
+        }
+    })
+}
+`,
+		"a/a.mk": `import gens
+
+gen gens.Make()
+gen gens.StartExport()
+gen gens.FinishExport(true, "BothSealed")
+gen gens.StartExport()
+gen gens.FinishExport(false, "FirstSealed")
+`,
+	})
+	s, err := NewSession(Config{Root: dir, Target: types.X86_64Windows, NoCache: true, LazyStd: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := s.Check()
+	clean(t, r)
+	for _, tc := range []struct {
+		item   types.Key
+		sealed bool
+		gen    string
+	}{
+		{types.ItemKey("a", "Split"), true, "a/a.mk:3:1"},
+		{types.ItemKey("a", "Sum"), true, "a/a.mk:3:1"},
+		{types.MemberKey("a", "Box", "Get"), true, "a/a.mk:3:1"},
+		{types.ItemKey("a", "AcrossEmits"), true, "a/a.mk:3:1"},
+		{types.ItemKey("a", "BothSealed"), false, "a/a.mk:4:1"},
+		{types.ItemKey("a", "FirstSealed"), false, "a/a.mk:6:1"},
+	} {
+		id, ok := s.w.items.ByKey(tc.item)
+		if !ok {
+			t.Errorf("no generated item %s", tc.item)
+			continue
+		}
+		provider := types.Key{}
+		if tc.sealed {
+			provider = types.ModuleKey("gens")
+		}
+		o := s.w.items.Get(id).Origin
+		if o == nil || o.Sealed != tc.sealed || o.GenModule != provider || diag.Location(r.Sources, o.Gen) != tc.gen {
+			t.Errorf("%s origin = %+v, want sealed=%t, generator module %q and gen line %s", tc.item, o, tc.sealed, provider, tc.gen)
+		}
+	}
+}
