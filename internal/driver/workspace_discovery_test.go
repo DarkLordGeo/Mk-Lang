@@ -6,11 +6,16 @@
 package driver
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
+	"strings"
 	"testing"
+
+	"mk/internal/types"
 )
 
 func workspaceScheduleLLVMDir(t *testing.T) string {
@@ -32,14 +37,7 @@ func TestWorkspaceMemberJobs_DiscoveryIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 	alias := filepath.Join(t.TempDir(), "junction")
-	if out, err := exec.Command("cmd.exe", "/d", "/c", "mklink", "/J", alias, real).CombinedOutput(); err != nil {
-		t.Fatalf("create directory junction: %v\n%s", err, out)
-	}
-	t.Cleanup(func() {
-		if err := os.Remove(alias); err != nil {
-			t.Errorf("remove junction: %v", err)
-		}
-	})
+	workspaceDiscoveryJunction(t, alias, real)
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -54,4 +52,68 @@ func TestWorkspaceMemberJobs_DiscoveryIsolation(t *testing.T) {
 			}
 		})
 	}
+}
+
+func workspaceDiscoveryJunction(t *testing.T, alias, target string) {
+	t.Helper()
+	if out, err := exec.Command("cmd.exe", "/d", "/c", "mklink", "/J", filepath.Clean(alias), filepath.Clean(target)).CombinedOutput(); err != nil {
+		if strings.Contains(strings.ToLower(string(out)), "privilege") {
+			t.Skipf("cannot create a directory junction without privilege: %v\n%s", err, out)
+		}
+		t.Fatalf("create directory junction: %v\n%s", err, out)
+	}
+	t.Cleanup(func() {
+		if err := os.Remove(alias); err != nil {
+			t.Errorf("remove junction: %v", err)
+		}
+	})
+}
+
+func TestWorkspaceMemberJobs_DiscoveryPlan(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("requires a Windows directory junction")
+	}
+	names := []string{"producer", "consumer", "independent"}
+	files := map[string]string{
+		"pkg.mk": "const Package = pkg.Package(\n    name: \"workspace\",\n    members: [\"producer\", \"consumer\", \"independent\"],\n)\n",
+	}
+	for _, name := range names {
+		files[name+"/pkg.mk"] = fmt.Sprintf("const Package = pkg.Package(\n    name: %q,\n)\n", name)
+		files[name+"/main.mk"] = "export Value(): int {\n    return 0\n}\n"
+	}
+	ws := writeTree(t, files)
+	var roots []string
+	for _, name := range names {
+		roots = append(roots, filepath.Join(ws, name))
+	}
+	dir, cwd := t.TempDir(), t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "System32"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(t.TempDir(), "tool-junction")
+	inside := filepath.Join(t.TempDir(), "producer-junction")
+	workspaceDiscoveryJunction(t, alias, dir)
+	workspaceDiscoveryJunction(t, inside, roots[0])
+	t.Chdir(cwd)
+	t.Setenv("MK_LLVM", "")
+	t.Setenv("PATH", dir)
+	t.Setenv("LIB", "")
+	t.Setenv("SystemRoot", dir)
+	cfg := Config{Target: types.X86_64Windows, Jobs: 8, GenView: true}
+	for _, env := range []string{"MK_LLVM", "PATH", "LIB", "SystemRoot"} {
+		t.Run(env, func(t *testing.T) {
+			t.Setenv(env, alias)
+			want := make([][]int, len(roots))
+			if got := workspaceBuildOrder(cfg, roots); !slices.EqualFunc(got, want, slices.Equal) {
+				t.Fatalf("unrelated %s junction: after=%v, want %v", env, got, want)
+			}
+		})
+	}
+	t.Run("writes inside resolved directory", func(t *testing.T) {
+		t.Setenv("MK_LLVM", inside)
+		want := [][]int{nil, {0}, {0}}
+		if got := workspaceBuildOrder(cfg, roots); !slices.EqualFunc(got, want, slices.Equal) {
+			t.Fatalf("producer view inside LLVM directory: after=%v, want %v", got, want)
+		}
+	})
 }

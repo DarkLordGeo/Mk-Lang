@@ -18,7 +18,25 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"mk/internal/driver"
+	"mk/internal/toolchain"
 )
+
+func workspaceJunction(t *testing.T, alias, target string) {
+	t.Helper()
+	if out, err := exec.Command("cmd.exe", "/d", "/c", "mklink", "/J", filepath.Clean(alias), filepath.Clean(target)).CombinedOutput(); err != nil {
+		if strings.Contains(strings.ToLower(string(out)), "privilege") {
+			t.Skipf("cannot create a directory junction without privilege: %v\n%s", err, out)
+		}
+		t.Fatalf("create directory junction: %v\n%s", err, out)
+	}
+	t.Cleanup(func() {
+		if err := os.Remove(alias); err != nil {
+			t.Errorf("remove junction: %v", err)
+		}
+	})
+}
 
 func TestWorkspace_JunctionLinkInput(t *testing.T) {
 	if runtime.GOOS != "windows" {
@@ -71,14 +89,7 @@ export Main(sys: &System): int {
 			case "input through junction":
 				alias, target = filepath.Join(consumer, "j"), cwd
 			}
-			if out, err := exec.Command("cmd.exe", "/d", "/c", "mklink", "/J", alias, target).CombinedOutput(); err != nil {
-				t.Skipf("cannot create a directory junction: %v\n%s", err, out)
-			}
-			t.Cleanup(func() {
-				if err := os.Remove(alias); err != nil {
-					t.Errorf("remove junction: %v", err)
-				}
-			})
+			workspaceJunction(t, alias, target)
 			t.Chdir(cwd)
 
 			producer := filepath.Join(ws, "producer")
@@ -457,6 +468,39 @@ func TestWorkspace_OrderedOutput(t *testing.T) {
 }
 
 func TestWorkspace_CLIOverlapsMembers(t *testing.T) {
+	llvm := workspaceTestLLVM(t)
+	for _, env := range []string{"pinned", "MK_LLVM", "PATH"} {
+		t.Run(env, func(t *testing.T) {
+			t.Setenv("LIB", "")
+			if env == "pinned" {
+				t.Setenv("PATH", llvm)
+				workspaceTestOverlap(t, "--llvm", llvm)
+				return
+			}
+			if runtime.GOOS != "windows" {
+				t.Skip("requires a Windows directory junction")
+			}
+			alias := filepath.Join(t.TempDir(), "junction")
+			workspaceJunction(t, alias, llvm)
+			t.Setenv("MK_LLVM", "")
+			t.Setenv("PATH", llvm)
+			t.Setenv(env, alias)
+			workspaceTestOverlap(t)
+		})
+	}
+}
+
+func workspaceTestLLVM(t *testing.T) string {
+	t.Helper()
+	tools, err := toolchain.Discover(toolchain.Options{})
+	if err != nil {
+		t.Fatalf("discover LLVM: %v", err)
+	}
+	return tools.Dir
+}
+
+func workspaceTestOverlap(t *testing.T, flags ...string) {
+	t.Helper()
 	dir := filepath.ToSlash(t.TempDir())
 	started, release := dir+"/started", dir+"/release"
 	const wait = `import std.fs
@@ -492,11 +536,70 @@ test "releasing member" (sys: &System) {
 	})
 	// With two worker slots, the releaser cannot start until the second
 	// member finishes, and the first cannot finish until it is released.
-	st, out, errOut := mk("test", ws+"/...", "-j", "4", "--timeout", "30s")
+	st, out, errOut := mk(append([]string{"test", ws + "/...", "-j", "4", "--timeout", "30s"}, flags...)...)
 	if st != 0 || errOut != "" {
 		t.Fatalf("workspace members did not complete the barrier: %d, stdout %q, stderr %q", st, out, errOut)
 	}
 	memberSentinels(t, out, `PASS main "held member"`, `PASS main "overlapping member"`, `PASS main "releasing member"`)
+}
+
+func TestWorkspace_TestReadsEarlierGeneratedView(t *testing.T) {
+	llvm := workspaceTestLLVM(t)
+	t.Setenv("PATH", llvm)
+	t.Setenv("LIB", "")
+	target := driver.HostTarget().Name
+	const gen = `export Make(g: mut Gen) {
+    var s := 0
+    for i in 0..250000 {
+        s = (s + i) % 1000003
+    }
+    g.Emit(quote {
+        export const Helper: int = $(s)
+    })
+}
+`
+	type report struct {
+		status         int
+		stdout, stderr string
+	}
+	run := func(jobs string) report {
+		files := map[string]string{
+			"pkg.mk":          "const Package = pkg.Package(\n    name: \"workspace\",\n    members: [\"producer\", \"reader\"],\n)\n",
+			"producer/pkg.mk": "const Package = pkg.Package(\n    name: \"producer\",\n)\n",
+			"producer/g/g.mk": gen,
+			"producer/a/a.mk": "import g\n\ngen g.Make()\n",
+			"reader/pkg.mk":   "const Package = pkg.Package(\n    name: \"reader\",\n)\n",
+		}
+		var load strings.Builder
+		for i := range 3000 {
+			fmt.Fprintf(&load, "export F%d(x: int): int {\n    return x + %d\n}\n\n", i, i)
+		}
+		files["producer/g/load.mk"] = load.String()
+		for i := range 400 {
+			files[fmt.Sprintf("producer/b%d/b.mk", i)] = files["producer/a/a.mk"]
+		}
+		ws := writeFiles(t, files)
+		view := filepath.ToSlash(filepath.Join(ws, "producer", "a", "gen", target, "gen.mk"))
+		reader := fmt.Sprintf(`import std.fs
+
+test "read earlier view" (sys: &System) {
+    text := try fs.ReadText(sys.arena, sys.io, %q)
+    Assert(text.Len() > 0)
+}
+`, view)
+		if err := os.WriteFile(filepath.Join(ws, "reader", "t.mk"), []byte(reader), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		st, out, errOut := mk("test", "--llvm", llvm, "--target", target, "-j", jobs, ws+"/...")
+		return report{st, out, errOut}
+	}
+	parallel, serial := run("8"), run("1")
+	if serial.status != 0 || !strings.Contains(serial.stdout, `PASS main "read earlier view"`) {
+		t.Fatalf("-j 1 did not read the generated view: %+v", serial)
+	}
+	if parallel != serial {
+		t.Fatalf("-j 8 differs from -j 1:\nparallel: %+v\nserial: %+v", parallel, serial)
+	}
 }
 
 func TestWorkspace_BuildOutputs(t *testing.T) {
