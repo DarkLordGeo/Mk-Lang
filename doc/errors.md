@@ -149,7 +149,7 @@ For the borrow and flow codes, [the memory model](memory.md) explains the rules 
 | E0902 | fuel-exhausted | Compile-time evaluation ran out of fuel at this site. A `var` global cannot state `fuel`, so on one the alternative is a `const` with the raised `fuel` that the global is initialized from | Compiles: raise `fuel` |
 | E0903 | generator-error | A generator reported an error at a location in your code. Each generator's page lists what it refuses: doc/std/dyn.md and doc/std/derive.md | Alternatives |
 | E0904 | generated-edited | A file under `gen/` differs from the hash it was generated with | Proven: regenerate |
-| E0905 | generated-invalid | Generated code fails to check. The report cites the generated line, the generator and the `gen` line | Alternatives |
+| E0905 | generated-invalid | Generated code fails to check, or a declaration joins a sealed run's output with another `gen` line's. The report cites the generated line, the generator and the `gen` line | Alternatives |
 | E0906 | forbidden-input | A generator used an input it did not declare, or read the structure of a type that only generated code defines | Alternatives |
 | E0907 | layout-cycle | A type's size depends on itself | Alternatives |
 | E0908 | stage-violation | A compile-time evaluation in a type, a `const` argument, a `requires`, a `gen` argument or a const named in a match pattern needs a function body or a type layout from the same module. The report gives the trace | Compiles: move the helper to a submodule |

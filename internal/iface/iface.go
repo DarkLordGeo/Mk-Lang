@@ -232,6 +232,9 @@ func EncodeInterface(env *Env, h *Hasher, m *Interface) []byte {
 			w.span(it.Origin.Output)
 			w.span(it.Origin.Emitter)
 			w.span(it.Origin.Gen)
+			w.key(it.Origin.GenModule)
+			w.key(it.Origin.GenRun)
+			e.Bool(it.Origin.Sealed)
 		}
 		w.writeDecl(it.Decl)
 		w.typ(it.OwnerPrim)
@@ -359,7 +362,8 @@ func decodeInterface(env *Env, b []byte, into *types.Module) (*Interface, error)
 			span := r.span(d)
 			var origin *types.GenOrigin
 			if d.Bool() {
-				origin = &types.GenOrigin{Output: r.span(d), Emitter: r.span(d), Gen: r.span(d)}
+				origin = &types.GenOrigin{Output: r.span(d), Emitter: r.span(d), Gen: r.span(d),
+					GenModule: r.key(d), GenRun: r.key(d), Sealed: d.Bool()}
 			}
 			decl := r.readDecl(d)
 			prim := r.typ(d, 0)

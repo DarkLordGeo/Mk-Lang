@@ -665,6 +665,8 @@ func (u *unit) genericValue(e *ast.IndexExpr, want types.TypeID) types.TypeID {
 	if !ok || sigHasPoison(&d.Sig) {
 		return types.Poison // a value item whose declaration failed reported there
 	}
+	u.x.rec.signature(it.Key)
+	u.checkSealedFunc(e.X.Span(), it)
 	u.setType(e.X, types.Poison)
 	s := &d.Sig
 	in := u.newInfer(s.Generics, types.NoType)

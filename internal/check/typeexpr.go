@@ -624,6 +624,10 @@ func (x *tctx) errorMembers(n ast.Node, ms *[]types.ErrorMember) bool {
 func (x *tctx) fnType(n *ast.FnType) types.TypeID {
 	tab := x.tab()
 	sig := &types.Signature{Span: n.Span(), Generics: x.gens, Exported: x.item != nil && x.item.Exported}
+	requester := types.NoItem
+	if x.item != nil {
+		requester = x.item.ID
+	}
 	bad := false
 	var into [][]intoClause
 	for _, fp := range n.Params {
@@ -649,7 +653,8 @@ func (x *tctx) fnType(n *ast.FnType) types.TypeID {
 	sig.Result, sig.Errors = res, errs
 	cl := x.clauses(n.Flows, sig)
 	cl.into = into
-	fl, ds := x.m.c.signatureFlows(flowFn{sig: sig, mod: x.m.ID, env: x.m.c.NewEnv(x.gens), at: n.Span()}, cl)
+	fn := flowFn{sig: sig, mod: x.m.ID, requester: requester, env: x.m.c.NewEnv(x.gens), at: n.Span()}
+	fl, ds := x.m.c.signatureFlows(fn, cl)
 	x.emit(ds...)
 	ps := make([]types.FnParam, len(sig.Params))
 	for i, p := range sig.Params {

@@ -88,7 +88,8 @@ func TestStdSurfaceInSync(t *testing.T) {
 			t.Errorf("gen's host implements %s, which std/core/core_gen.mk does not declare", k)
 		}
 	}
-	want := 36 + 1 + flowMethods + 10 // the 36 base methods, Field.Doc, 1.3's six flow methods, plus 10 reflection methods
+	// The base methods, Field.Doc, flow and reflection methods, and Gen.Seal.
+	want := 36 + 1 + flowMethods + 10 + 1
 	for k := range hostedAhead {
 		if slices.Contains(declared, k) {
 			want++

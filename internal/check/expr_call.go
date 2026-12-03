@@ -106,6 +106,7 @@ func (u *unit) callName(e *ast.CallExpr, name ast.Expr, r resolve.Ref, idx *ast.
 		switch d := c.declOfItem(it).(type) {
 		case *types.FuncDecl:
 			u.x.rec.signature(it.Key)
+			u.checkSealedFunc(name.Span(), it)
 			u.unsafeCall(e, it.ID, d)
 			if idx != nil {
 				u.setType(idx, types.Poison)

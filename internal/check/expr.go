@@ -728,6 +728,7 @@ func (u *unit) name(e ast.Expr, want types.TypeID) types.TypeID {
 			// needs inference from the expected type.
 			*u.b.use(e.ID()) = Use{Kind: UseItem, Item: it.ID}
 			u.x.rec.signature(it.Key)
+			u.checkSealedFunc(e.Span(), it)
 			u.genUse(e, &d.Sig, "fn value")
 			u.cpuUse(e, &d.Sig, true) // cpu-value
 			u.rawNeedsSSE(e, it.ID)   // E1106

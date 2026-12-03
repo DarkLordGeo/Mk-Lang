@@ -222,10 +222,14 @@ func (u *unit) structPat(path *ast.Path, p *ast.RecordPat, t types.TypeID) ([]ty
 	u.x.rec.fields(it.Key, true)
 	from := u.accessFrom()
 	for _, f := range d.Fields {
-		if u.c.canSeeField(from, it, f) != accessAllowed {
+		if access := u.c.canSeeField(from, it, f); access != accessAllowed {
 			fn := u.c.cfg.Interner.Str(f.Name)
-			u.err(diag.E0204, p.Span(), "`"+u.str(t)+"` has private fields and is destructured only in its module").In(diag.PhaseTypes).
-				Text("field", fn).Text("type", u.str(t))
+			if access == accessSealed {
+				u.b.Diags = append(u.b.Diags, sealedField(p.Span(), it, fn, u.str(t)))
+			} else {
+				u.err(diag.E0204, p.Span(), "`"+u.str(t)+"` has private fields and is destructured only in its module").In(diag.PhaseTypes).
+					Text("field", fn).Text("type", u.str(t))
+			}
 			return nil, false
 		}
 	}

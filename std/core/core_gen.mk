@@ -130,6 +130,10 @@ export enum FlowKind {
 /// Appends the items of c to this run's output; c must parse as top-level
 /// items, with no gen or import (E0905). Compile time only.
 export Gen.Emit(mut self, c: Code)
+/// Seals this run's whole output, including items already emitted. Only a
+/// standard library generator or one in an unsafe-permitted module may seal
+/// (E0903 otherwise). O(1); allocates nothing on success. Compile time only.
+export Gen.Seal(mut self)
 /// A fresh empty builder of statements. It holds no loan on the Gen, so Emit
 /// may follow while it lives. Compile time only.
 export Gen.Block(&self): Block

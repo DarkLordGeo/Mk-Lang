@@ -260,11 +260,20 @@ func (r *reader) readDecl(d *Decoder) types.Decl {
 // flag and section when it has either, funcDeclExtra). It includes the item's
 // kind and Exported flag, so a private item becoming exported changes it
 // (an E0204 reader rechecks). A struct's fields are not in it (they are
-// mk.fields); an enum's variants are, with their fields. An item with no
-// Decl yet is an ICE.
+// mk.fields); an enum's variants are, with their fields. Sealed private
+// functions and sealed structs also record their generator invocation.
+// An item with no Decl yet is an ICE.
 func (h *Hasher) Decl(it *types.Item) source.Hash {
 	if fd, ok := it.Decl.(*types.FuncDecl); ok {
-		return h.funcDeclExtra(fd)
+		sig := h.funcDeclExtra(fd)
+		if it.Exported || it.Origin == nil || !it.Origin.Sealed {
+			return sig
+		}
+		var e Encoder
+		e.Uvarint(uint64(it.Kind))
+		e.Hash(sig)
+		e.String(it.Origin.GenRun.String())
+		return e.sum(DomDecl)
 	}
 	var e Encoder
 	w := walker{e: &e, h: h}
@@ -285,6 +294,7 @@ func (h *Hasher) Decl(it *types.Item) source.Hash {
 		// zero-valid), which a foreign judgement reads through this part
 		// (check's zeroValid records ReadSignature).
 		w.writeItems(d.Invariants)
+		writeSealedRun(&e, it)
 	case *types.EnumDecl:
 		e.Uvarint(declEnum)
 		w.writeGenerics(d.Generics)
@@ -354,6 +364,7 @@ func (h *Hasher) Decl(it *types.Item) source.Hash {
 // fields" bit. A foreign reader (all false) sees the exported fields only
 // plus that bit, because construction names every field and a
 // private field cannot be named from outside; all is the same module's view.
+// When the private fields are sealed, both views record the invocation.
 // ok is false for an item with no fields part.
 func (h *Hasher) Fields(it *types.Item, all bool) (source.Hash, bool) {
 	var fs []types.FieldDecl
@@ -385,7 +396,16 @@ func (h *Hasher) Fields(it *types.Item, all bool) (source.Hash, bool) {
 	}
 	w.writeFields(vis)
 	e.Bool(private)
+	if private && it.Kind == types.KindStruct {
+		writeSealedRun(&e, it)
+	}
 	return e.sum(DomFields), true
+}
+
+func writeSealedRun(e *Encoder, it *types.Item) {
+	if origin := it.Origin; origin != nil && origin.Sealed {
+		e.String(origin.GenRun.String())
+	}
 }
 
 // Impl is the mk.impl hash of an impl item: its mk.decl hash, then

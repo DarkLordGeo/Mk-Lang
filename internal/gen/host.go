@@ -90,6 +90,7 @@ type run struct {
 	codes     [][]tok
 	blocks    [][]tok
 	emits     []emit
+	sealed    bool
 	fails     []*diag.Diagnostic
 	fresh     int
 	// docHash memoizes, per file, the content hash of Field.Doc's ReadFile
@@ -133,10 +134,21 @@ func newRun(c *Context, l *Line) *run {
 	return r
 }
 
+// LineProvenance returns the generator module's stable key and seal bit for
+// line i, using the same order as Lines. An unbound line has no provenance.
+func (p *Pass) LineProvenance(i int) (types.Key, bool) {
+	r := p.slots[i].run
+	if r == nil || r.genModule == types.NoModule {
+		return types.Key{}, false
+	}
+	return types.ModuleKey(r.c.Items.Module(r.genModule).Path), r.sealed
+}
+
 // hostKeys maps each API intrinsic's std key to its implementation.
 var hostKeys = map[string]func(*run, *eval.Machine, *eval.Call) *types.EvalError{
 	"#quote":                    (*run).quote,
 	"std.core.Gen:Emit":         (*run).genEmit,
+	"std.core.Gen:Seal":         (*run).genSeal,
 	"std.core.Gen:Block":        (*run).genBlock,
 	"std.core.Gen:Arena":        (*run).genArena,
 	"std.core.Gen:Fail":         (*run).genFail,
@@ -300,6 +312,21 @@ func (r *run) genEmit(m *eval.Machine, c *eval.Call) *types.EvalError {
 	return nil
 }
 
+func (r *run) genSeal(m *eval.Machine, c *eval.Call) *types.EvalError {
+	if _, err := r.arg(m, c, 0, 2, "Gen"); err != nil {
+		return err
+	}
+	// Authority belongs to the generator of the gen line, not the caller
+	// of the intrinsic or the module into which the run emits its code.
+	mod := r.c.Items.Module(r.genModule)
+	if !mod.Std && !mod.UnsafePermitted {
+		r.recordFailure(r.line.Span, "Gen.Seal requires a standard library generator or an unsafe_modules grant")
+		return nil
+	}
+	r.sealed = true
+	return nil
+}
+
 func (r *run) genBlock(m *eval.Machine, c *eval.Call) *types.EvalError {
 	if _, err := r.arg(m, c, 0, 2, "Gen"); err != nil {
 		return err
@@ -324,9 +351,13 @@ func (r *run) failAt(m *eval.Machine, c *eval.Call, i int, at source.Span) *type
 	if err != nil {
 		return err
 	}
+	r.recordFailure(at, msg)
+	return nil
+}
+
+func (r *run) recordFailure(at source.Span, msg string) {
 	d := diag.New(diag.E0903, at, msg).Text("generator", r.line.Path).Loc("gen", r.line.Span)
 	r.fails = append(r.fails, d)
-	return nil
 }
 
 func (r *run) genFail(m *eval.Machine, c *eval.Call) *types.EvalError {

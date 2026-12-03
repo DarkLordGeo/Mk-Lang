@@ -4,8 +4,9 @@
 //
 // What: merge (every run's Emits in Index order, printed into one file),
 // virtualPath and addFile (the file's path "<module dir>/gen/<target>/gen.mk"),
-// parse (E0905 for parse errors and for a gen or import in the output),
-// OriginOf, Wrap (re-anchoring diagnostics) and Finish (E0906).
+// parse (E0905 for parse errors, for a gen or import in the output, and for
+// a declaration a sealed run shares with another line, sealJoin), OriginOf,
+// Wrap (re-anchoring diagnostics) and Finish (E0906).
 //
 // How: the printer records an ItemOrigin per item; Wrap finds the item that
 // holds a diagnostic's offset and turns the diagnostic into an E0905 at its
@@ -100,8 +101,13 @@ func (c *Context) merge(out *Output, lines []Line, slots []slot) {
 
 func (c *Context) mergeOrdered(out *Output, lines []Line, slots []slot, order []int, preview bool) {
 	var items []*printItem
+	// sealed holds the Index of every line whose run sealed its output.
+	sealed := make(map[int]bool)
 	for _, idx := range order {
 		l, s := &lines[idx], &slots[idx]
+		if s.run != nil && s.run.sealed {
+			sealed[l.Index] = true
+		}
 		trace := "gen " + l.Path
 		forText := ""
 		// A line with emits was bound in full, so its first type or
@@ -135,14 +141,19 @@ func (c *Context) mergeOrdered(out *Output, lines []Line, slots []slot, order []
 		p.items[i].Output.File = out.File.ID
 	}
 	out.Origins, out.Items = p.origins, p.items
-	c.parseFiltered(out, !preview)
+	c.parseFiltered(out, !preview, sealed)
 }
 
 // parse parses the output: parse diagnostics and a gen or import item become
 // E0905 through Wrap, and the bad items leave Output.AST.
-func (c *Context) parse(out *Output) { c.parseFiltered(out, true) }
+func (c *Context) parse(out *Output) { c.parseFiltered(out, true, nil) }
 
-func (c *Context) parseFiltered(out *Output, recordDiags bool) {
+// parseFiltered parses the output and drops the items later stages must not
+// see. sealed holds the Index of every line whose run sealed its output: a
+// declaration whose text comes from such a run and from another line is
+// dropped too, so another line can neither change a sealed declaration (an
+// `export` in front of it) nor take a sealed run's text into its own.
+func (c *Context) parseFiltered(out *Output, recordDiags bool, sealed map[int]bool) {
 	f, ds := syntax.ParseFile(out.File, c.Interner, syntax.Options{})
 	var bad []source.Span
 	for _, d := range ds {
@@ -152,6 +163,9 @@ func (c *Context) parseFiltered(out *Output, recordDiags bool) {
 		bad = append(bad, d.At)
 	}
 	kept := f.Items[:0:0]
+	// frags starts at the first printed item that may overlap the parsed
+	// item: both lists are in file order.
+	frags := out.Items
 	for _, it := range f.Items {
 		sp := it.Span()
 		drop := false
@@ -170,12 +184,54 @@ func (c *Context) parseFiltered(out *Output, recordDiags bool) {
 				drop = true
 			}
 		}
+		for len(frags) > 0 && frags[0].Output.End <= sp.Start {
+			frags = frags[1:]
+		}
+		// An item dropped above already has its E0905.
+		if join, seal, ok := sealJoin(frags, sp, sealed); ok && !drop {
+			if recordDiags {
+				inner := diag.New(diag.E0101, join.Output, "this declaration joins the text of a sealed run with another gen line's; "+
+					"a sealed run's declarations are its own")
+				out.Diags = append(out.Diags, Wrap(inner, out).Loc("sealed_gen", seal.Gen))
+			}
+			drop = true
+		}
 		if !drop {
 			kept = append(kept, it)
 		}
 	}
 	f.Items = kept
 	out.AST = f
+}
+
+// sealJoin looks at the printed items of the parsed item at sp; frags starts
+// at the first one that may overlap it. When they come from more than one
+// gen line and one of those lines sealed its run, it returns the first
+// printed item of a line other than the first sealed one's (the text that
+// joins), and that sealed item.
+func sealJoin(frags []ItemOrigin, sp source.Span, sealed map[int]bool) (join, seal ItemOrigin, ok bool) {
+	found := false
+	for _, f := range frags {
+		if f.Output.Start >= sp.End {
+			break
+		}
+		if sealed[f.Line] {
+			seal, found = f, true
+			break
+		}
+	}
+	if !found {
+		return ItemOrigin{}, ItemOrigin{}, false
+	}
+	for _, f := range frags {
+		if f.Output.Start >= sp.End {
+			break
+		}
+		if f.Line != seal.Line {
+			return f, seal, true
+		}
+	}
+	return ItemOrigin{}, ItemOrigin{}, false
 }
 
 // OriginOf is the ItemOrigin of a top-level item of Output.AST, matched by

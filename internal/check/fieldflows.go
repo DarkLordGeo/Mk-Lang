@@ -34,7 +34,7 @@ type splitShape struct {
 }
 
 func (fn flowFn) accessFrom() accessFrom {
-	return accessFrom{module: fn.mod, item: fn.sig.Item}
+	return accessFrom{module: fn.mod, item: fn.requester}
 }
 
 func (c *Checker) splitShapeOf(r types.TypeID) (splitShape, bool) {
@@ -92,7 +92,7 @@ func (c *Checker) perFieldFlows(fn flowFn, p *preds, fields []fieldSrcClause, fl
 		if sh.owner == nil {
 			return true
 		}
-		return (sh.owner.Module == from.module || f.Exported) && c.sealFieldOK(from, sh.owner, f)
+		return (sh.owner.Module == from.module || f.Exported) && c.canSeeField(from, sh.owner, f) != accessSealed
 	}
 	var names []string // the fields this module may name
 	for _, f := range sh.fields {
@@ -105,6 +105,11 @@ func (c *Checker) perFieldFlows(fn flowFn, p *preds, fields []fieldSrcClause, fl
 	for _, f := range fields {
 		name := in.Str(f.name)
 		idx := slices.IndexFunc(sh.fields, func(fd types.FieldDecl) bool { return fd.Name == f.name })
+		if idx >= 0 && sh.owner != nil && c.canSeeField(from, sh.owner, sh.fields[idx]) == accessSealed {
+			ds = append(ds, sealedField(f.at, sh.owner, name, tab.TypeString(sh.t, sig.Generics)))
+			fl.ClauseError = true
+			continue
+		}
 		if idx < 0 || !visible(sh.fields[idx]) {
 			ds = append(ds, diag.New(diag.E0203, f.at, "no field `"+name+"` in "+tab.TypeString(sh.t, sig.Generics)).
 				Text("type", tab.TypeString(sh.t, sig.Generics)).Fact("members", diag.TextList(names...)))
@@ -216,14 +221,17 @@ func (c *Checker) fromSource(fn flowFn, fc fromClause) (types.Source, *diag.Diag
 		fname := c.cfg.Interner.Str(st.name)
 		// A source path consults sealing only. Ordinary field privacy does
 		// not hide a field from a source path.
-		idx, ft, owner, ok := c.fieldOf(cur, st.name, from)
+		idx, ft, owner, access, ok := c.fieldOf(cur, st.name, from)
 		if !ok {
 			return types.Source{}, diag.New(diag.E0203, st.at, "no field `"+fname+"` in "+tab.TypeString(cur, nil)).
 				Text("type", tab.TypeString(cur, nil)).Fact("members", diag.TextList(c.fieldNames(cur, from)...))
 		}
+		if access == accessSealed {
+			return types.Source{}, sealedField(st.at, owner, fname, tab.TypeString(cur, sig.Generics))
+		}
 		last := si == len(fc.steps)-1
 		view := false
-		if d, ok := c.cfg.Items.Get(owner).Decl.(*types.StructDecl); ok {
+		if d, ok := owner.Decl.(*types.StructDecl); ok {
 			view = d.View
 		}
 		if reason := c.sourceFieldReason(ft, view); last && reason != "" {
@@ -240,22 +248,22 @@ func (c *Checker) fromSource(fn flowFn, fc fromClause) (types.Source, *diag.Diag
 }
 
 // fieldOf finds a source-path field of a struct instance.
-func (c *Checker) fieldOf(t types.TypeID, name source.Symbol, from accessFrom) (int, types.TypeID, types.ItemID, bool) {
+func (c *Checker) fieldOf(t types.TypeID, name source.Symbol, from accessFrom) (int, types.TypeID, *types.Item, accessReason, bool) {
 	ty := c.cfg.Types.Get(t)
 	if ty.Kind != types.KNamed {
-		return 0, types.NoType, types.NoItem, false
+		return 0, types.NoType, nil, accessAllowed, false
 	}
 	it := c.cfg.Items.Get(ty.Item)
 	d, ok := it.Decl.(*types.StructDecl)
 	if !ok {
-		return 0, types.NoType, types.NoItem, false
+		return 0, types.NoType, nil, accessAllowed, false
 	}
 	for i, f := range d.Fields {
-		if f.Name == name && c.sealFieldOK(from, it, f) {
-			return i, c.subst(f.Type, ty.Args, types.NoType), ty.Item, true
+		if f.Name == name {
+			return i, c.subst(f.Type, ty.Args, types.NoType), it, c.canSeeField(from, it, f), true
 		}
 	}
-	return 0, types.NoType, types.NoItem, false
+	return 0, types.NoType, nil, accessAllowed, false
 }
 
 func (c *Checker) fieldNames(t types.TypeID, from accessFrom) []string {
@@ -265,7 +273,7 @@ func (c *Checker) fieldNames(t types.TypeID, from accessFrom) []string {
 		it := c.cfg.Items.Get(ty.Item)
 		if d, ok := it.Decl.(*types.StructDecl); ok {
 			for _, f := range d.Fields {
-				if c.sealFieldOK(from, it, f) {
+				if c.canSeeField(from, it, f) != accessSealed {
 					out = append(out, c.cfg.Interner.Str(f.Name))
 				}
 			}
@@ -325,7 +333,10 @@ func (c *Checker) resolveTargetPath(fn flowFn, target types.ParamIndex, steps []
 	for si, st := range steps {
 		fname := in.Str(st.name)
 		pathText += "." + fname
-		idx, ft, members, ok := c.fieldVisibleOf(cur, st.name, from)
+		idx, ft, sealed, members, ok := c.fieldVisibleOf(cur, st.name, from)
+		if sealed != nil {
+			return nil, sealedField(st.at, sealed, fname, tab.TypeString(cur, sig.Generics))
+		}
 		if !ok {
 			return nil, diag.New(diag.E0203, st.at, "no field `"+fname+"` in "+tab.TypeString(cur, sig.Generics)).
 				Text("type", tab.TypeString(cur, sig.Generics)).Fact("members", diag.TextList(members...))
@@ -364,7 +375,7 @@ func (c *Checker) isPlainViewStruct(t types.TypeID) bool {
 	return ok && d.PlainView
 }
 
-func (c *Checker) fieldVisibleOf(t types.TypeID, name source.Symbol, from accessFrom) (int, types.TypeID, []string, bool) {
+func (c *Checker) fieldVisibleOf(t types.TypeID, name source.Symbol, from accessFrom) (int, types.TypeID, *types.Item, []string, bool) {
 	tab := c.cfg.Types
 	in := c.cfg.Interner
 	ty := tab.Get(t)
@@ -373,13 +384,17 @@ func (c *Checker) fieldVisibleOf(t types.TypeID, name source.Symbol, from access
 		it := c.cfg.Items.Get(ty.Item)
 		d, ok := it.Decl.(*types.StructDecl)
 		if !ok {
-			return 0, types.NoType, nil, false
+			return 0, types.NoType, nil, nil, false
 		}
 		members := make([]string, 0, len(d.Fields))
 		found := -1
 		var ft types.TypeID
 		for i, f := range d.Fields {
-			if c.canSeeField(from, it, f) == accessAllowed {
+			access := c.canSeeField(from, it, f)
+			if access == accessSealed && f.Name == name {
+				return 0, types.NoType, it, nil, false
+			}
+			if access == accessAllowed {
 				members = append(members, in.Str(f.Name))
 				if f.Name == name {
 					found = i
@@ -388,9 +403,9 @@ func (c *Checker) fieldVisibleOf(t types.TypeID, name source.Symbol, from access
 			}
 		}
 		if found >= 0 {
-			return found, ft, members, true
+			return found, ft, nil, members, true
 		}
-		return 0, types.NoType, members, false
+		return 0, types.NoType, nil, members, false
 	case types.KRecord:
 		members := make([]string, 0, len(ty.Fields))
 		found := -1
@@ -403,11 +418,11 @@ func (c *Checker) fieldVisibleOf(t types.TypeID, name source.Symbol, from access
 			}
 		}
 		if found >= 0 {
-			return found, ft, members, true
+			return found, ft, nil, members, true
 		}
-		return 0, types.NoType, members, false
+		return 0, types.NoType, nil, members, false
 	}
-	return 0, types.NoType, nil, false
+	return 0, types.NoType, nil, nil, false
 }
 
 func cloneIntoTargets(ts []types.IntoTarget) []types.IntoTarget {

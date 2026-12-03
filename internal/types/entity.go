@@ -149,12 +149,15 @@ func (k ItemKind) String() string {
 	return "itemkind(" + strconv.Itoa(int(k)) + ")"
 }
 
-// GenOrigin locates generated code (for a generator's trace): the output, the
-// emitting quote and the gen line.
+// GenOrigin records where generated code came from and whether its run is
+// sealed.
 type GenOrigin struct {
-	Output  source.Span
-	Emitter source.Span
-	Gen     source.Span
+	Output    source.Span
+	Emitter   source.Span
+	Gen       source.Span
+	GenModule Key // the module that defines the generator, not the output's module
+	GenRun    Key // the gen item's key, for hashing a sealed declaration's access rule
+	Sealed    bool
 }
 
 // Item is one entity of a module. The resolver creates it with ID, Module,

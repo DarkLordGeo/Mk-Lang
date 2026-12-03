@@ -76,13 +76,15 @@ type storeClause struct {
 	at, fromAt source.Span
 }
 
-// flowFn is the function whose flows are computed: its module (for visible
-// fields), its generic environment and where E0601 is anchored.
+// flowFn is the signature whose flows are computed. Its module and the
+// requesting item decide field visibility, even if the signature has no
+// item of its own.
 type flowFn struct {
-	sig *types.Signature
-	mod types.ModuleID
-	env *Env
-	at  source.Span
+	sig       *types.Signature
+	mod       types.ModuleID
+	requester types.ItemID
+	env       *Env
+	at        source.Span
 	// fix is where E0601's `from` fix goes (fromfix.go); nil for a fn type,
 	// a literal, or a signature with other clauses written.
 	fix *fromFix

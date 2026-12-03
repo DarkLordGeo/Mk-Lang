@@ -10,6 +10,7 @@ package std
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -483,15 +484,283 @@ func TestSTDDYN_Refusals(t *testing.T) {
 // `dyn.Ref`, the module's own name, which survives a cache load).
 func TestSTDDYN_WarmCache(t *testing.T) {
 	t.Parallel()
-	r := newDynRoot(t, nil)
-	r.write(t, "main.mk", kernelDevice+"\nexport Main(sys: &System) {\n}\n")
-	if out, status := r.mk(t, "check", "main.mk"); status != 0 {
-		t.Fatalf("cold mk check: exit %d\n%s", status, out)
+	t.Run("dyn", func(t *testing.T) {
+		r := newDynRoot(t, nil)
+		r.write(t, "main.mk", kernelDevice+"\nexport Main(sys: &System) {\n}\n")
+		if out, status := r.mk(t, "check", "main.mk"); status != 0 {
+			t.Fatalf("cold mk check: exit %d\n%s", status, out)
+		}
+		r.write(t, "main.mk", kernelDevice+"\nexport Main(sys: &System) {\n    _ = 1\n}\n")
+		out, status := r.mk(t, "check", "main.mk")
+		if status != 0 {
+			t.Fatalf("warm mk check: exit %d\n%s", status, out)
+		}
+	})
+	t.Run("sealed output", func(t *testing.T) {
+		const emit = `export Make(g: mut Gen, seal: bool) {
+    if seal {
+        g.Seal()
+    }
+    slot := g.Ident("Slot")
+    g.Emit(quote {
+        export plain view struct $(slot) {
+            table: &int
+        }
+
+        export $(slot).Read(&self): &int from self.table {
+            return self.table
+        }
+    })
+}
+`
+		for _, foreign := range []bool{false, true} {
+			name := "local"
+			if foreign {
+				name = "importer"
+			}
+			t.Run(name, func(t *testing.T) {
+				r := newDynRoot(t, nil)
+				r.write(t, "pkg.mk", strings.Replace(dynPkg, "unsafe_modules: []", `unsafe_modules: ["gens"]`, 1))
+				r.write(t, "gens/gens.mk", emit)
+				from, slot := "app", "Slot"
+				app := "export Main(sys: &System) {\n}\n\n"
+				if foreign {
+					from, slot = "lib", "lib.Slot"
+					app = "import lib\n\n" + app
+				}
+				probe := "Probe(s: &" + slot + "): &int from s.table {\n    return s.Read()\n}\n"
+				if !foreign {
+					// A body read must be rechecked, not just its signature.
+					probe = "Probe(s: &Slot): int {\n    return *s.table\n}\n"
+				}
+				r.write(t, "app/app.mk", app+probe)
+				writeGen := func(seal string) {
+					r.write(t, from+"/emit.mk", "import gens\n\ngen gens.Make("+seal+")\n")
+				}
+				writeGen("false")
+				if out, status := r.mk(t, "check", "--json", "."); status != 0 {
+					t.Fatalf("unsealed check: exit %d\n%s", status, out)
+				}
+				writeGen("true")
+				cold, coldStatus := r.mk(t, "check", "--no-cache", "--json", ".")
+				for _, phase := range []string{"seal edit", "repeat"} {
+					warm, status := r.mk(t, "check", "--json", ".")
+					if status != coldStatus || warm != cold {
+						t.Errorf("%s: warm exit %d\n%s\ncold exit %d\n%s", phase, status, warm, coldStatus, cold)
+					}
+				}
+				if coldStatus != 1 || strings.Count(cold, `"code":"E0204"`) != 1 ||
+					!strings.Contains(cold, `"gen_line":"`+from+`/emit.mk:3:1"`) {
+					t.Fatalf("sealed check: want one E0204 citing the gen line, exit %d\n%s", coldStatus, cold)
+				}
+			})
+		}
+	})
+}
+
+func TestSTDDYN_GenSealPermission(t *testing.T) {
+	const emit = `/// Emits a function before and after requesting a seal.
+export WithSeal(g: mut Gen) {
+    g.Emit(quote {
+        export BeforeSeal(): int {
+            return 41
+        }
+    })
+    g.Seal()
+    g.Emit(quote {
+        export AfterSeal(): int {
+            return 1
+        }
+    })
+}
+`
+	const forward = `import std.dyn
+
+/// Calls another module's generator with the same handle.
+export Forward(g: mut Gen) {
+    dyn.WithSeal(g)
+}
+`
+	const app = `
+export Main(sys: &System) {
+    Assert(BeforeSeal() + AfterSeal() == 42)
+}
+`
+	r := newDynRoot(t, map[string]string{"dyn/seal_fixture.mk": emit})
+	r.write(t, "gens/gens.mk", emit)
+	r.write(t, "forward/forward.mk", forward)
+	for _, tc := range []struct {
+		name, grants, imp, call string
+		want                    bool
+	}{
+		{"ordinary", "", "gens", "gens.WithSeal", false},
+		{"invoking-module-granted", `"app"`, "gens", "gens.WithSeal", false},
+		{"generator-granted", `"gens"`, "gens", "gens.WithSeal", true},
+		{"std-generator", "", "std.dyn", "dyn.WithSeal", true},
+		{"ungranted-forwarder", "", "forward", "forward.Forward", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r.write(t, "pkg.mk", strings.Replace(dynPkg, "unsafe_modules: []", "unsafe_modules: ["+tc.grants+"]", 1))
+			src := "import " + tc.imp + "\n\ngen " + tc.call + "()\n"
+			if tc.want {
+				src += app
+			} else {
+				src += "\nexport Main(sys: &System) {\n}\n"
+			}
+			r.write(t, "app/app.mk", src)
+			out, status := r.mk(t, "check", "--no-cache", ".")
+			if tc.want {
+				if status != 0 {
+					t.Fatalf("authorized generator did not emit usable output, exit %d\n%s", status, out)
+				}
+				return
+			}
+			if status != 1 || !strings.Contains(out, "app/app.mk:3:1: E0903 ") ||
+				!strings.Contains(out, "Gen.Seal requires a standard library generator or an unsafe_modules grant") ||
+				!strings.Contains(out, "\n1 error\n") {
+				t.Fatalf("want one E0903 at the gen line, exit %d\n%s", status, out)
+			}
+		})
 	}
-	r.write(t, "main.mk", kernelDevice+"\nexport Main(sys: &System) {\n    _ = 1\n}\n")
-	out, status := r.mk(t, "check", "main.mk")
+}
+
+func TestGen_MultilineProvenanceTestIsSelectable(t *testing.T) {
+	const name = "TestGen_MultilineOutputProvenance"
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.CommandContext(t.Context(), exe, "-test.list", "^"+name+"$").CombinedOutput()
+	if err != nil {
+		t.Fatalf("list tests: %v\n%s", err, out)
+	}
+	if got := strings.TrimSpace(string(out)); got != name {
+		t.Errorf("multiline output provenance test is listed as %q, want %q", got, name)
+	}
+}
+
+func TestGen_MultilineOutputProvenance(t *testing.T) {
+	r := newDynRoot(t, nil)
+	r.write(t, "pkg.mk", strings.Replace(dynPkg, "unsafe_modules: []", `unsafe_modules: ["gens"]`, 1))
+	r.write(t, "gens/gens.mk", `export Make(g: mut Gen) {
+    g.Emit(quote {
+        export
+        struct Split {
+            secret: int
+        }
+
+        export const Sum: int =
+            40 + 2
+
+        export struct Box {
+            n: int
+        }
+
+        export Box.Get(&self): int
+            requires self.n >=
+                0
+        {
+            return self.n
+        }
+    })
+    g.Seal()
+    g.Emit(quote { export })
+    g.Emit(quote {
+        struct AcrossEmits {
+            secret: int
+        }
+    })
+}
+
+export EmitUnsealed(g: mut Gen) {
+    g.Emit(quote {
+        export
+        struct Unsealed {
+            n: int
+        }
+    })
+}
+`)
+	r.write(t, "app/app.mk", `import gens
+
+gen gens.Make()
+gen gens.EmitUnsealed()
+
+export Main(sys: &System) {
+}
+`)
+	out, status := r.mk(t, "query", "sig", "--member", "p", "--json", "--no-cache")
 	if status != 0 {
-		t.Fatalf("warm mk check: exit %d\n%s", status, out)
+		t.Fatalf("cold query: exit %d\n%s", status, out)
+	}
+	type entry struct {
+		Name, Module, Gen string
+		Generated         bool
+	}
+	var sigs struct {
+		Items, Functions []entry
+	}
+	if err := json.Unmarshal([]byte(out), &sigs); err != nil {
+		t.Fatalf("decode signatures: %v\n%s", err, out)
+	}
+	got := make(map[string]entry)
+	for _, e := range append(sigs.Items, sigs.Functions...) {
+		if e.Module == "app" {
+			got[e.Name] = e
+		}
+	}
+	for _, tc := range []struct{ name, gen string }{
+		{"Box", "app/app.mk:3:1"},
+		{"Split", "app/app.mk:3:1"},
+		{"Sum", "app/app.mk:3:1"},
+		{"Box.Get", "app/app.mk:3:1"},
+		{"AcrossEmits", "app/app.mk:3:1"},
+		{"Unsealed", "app/app.mk:4:1"},
+	} {
+		if e := got[tc.name]; !e.Generated || e.Gen != tc.gen {
+			t.Errorf("%s: generated=%t gen=%q, want generated at %s", tc.name, e.Generated, e.Gen, tc.gen)
+		}
+	}
+}
+
+func TestGen_SealGrantRevoked(t *testing.T) {
+	r := newDynRoot(t, nil)
+	r.write(t, "pkg.mk", strings.Replace(dynPkg, "unsafe_modules: []", `unsafe_modules: ["gens"]`, 1))
+	r.write(t, "gens/gens.mk", `export Make(g: mut Gen) {
+    g.Seal()
+    g.Emit(quote {
+        export struct Slot {
+            value: int
+        }
+    })
+}
+`)
+	r.write(t, "app/app.mk", `import gens
+
+gen gens.Make()
+
+export Main(sys: &System) {
+}
+`)
+	for _, phase := range []string{"populate", "warm with grant"} {
+		if out, status := r.mk(t, "check", "."); status != 0 {
+			t.Fatalf("%s: exit %d\n%s", phase, status, out)
+		}
+	}
+	r.write(t, "pkg.mk", dynPkg)
+	for _, tc := range []struct {
+		name string
+		args []string
+	}{
+		{"cold", []string{"check", "--no-cache", "."}},
+		{"warm", []string{"check", "."}},
+	} {
+		out, status := r.mk(t, tc.args...)
+		if status != 1 || !strings.Contains(out, "app/app.mk:3:1: E0903 ") ||
+			!strings.Contains(out, "Gen.Seal requires a standard library generator or an unsafe_modules grant") ||
+			!strings.Contains(out, "\n1 error\n") {
+			t.Errorf("%s after revocation: want only E0903 at the gen line, exit %d\n%s", tc.name, status, out)
+		}
 	}
 }
 

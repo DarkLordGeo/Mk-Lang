@@ -113,7 +113,12 @@ func (m *modNode) reusable(it *types.Item, items *types.Items) bool {
 	}
 	// resolve gives an impl's methods the impl as parent (declare.go), as
 	// it gives lifted literals, contract predicates and invariants theirs.
-	return ii.Parent == types.NoItem || items.Get(ii.Parent).Kind == types.KindImpl
+	// A generated impl's methods belong to the generated output too.
+	if ii.Parent == types.NoItem {
+		return true
+	}
+	parent := items.Get(ii.Parent)
+	return parent.Kind == types.KindImpl && parent.Origin == nil
 }
 
 // funcPrefix is the function manifest prefix of unit it of m.

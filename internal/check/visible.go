@@ -1,7 +1,7 @@
 // Why: the checker names items and fields from several stages, and the
 // same access rules apply in each.
 // What: canSee and canSeeField, which return the access decision.
-// How: check module visibility, then sealing and package visibility. The
+// How: check sealing, then module and package visibility. The
 // caller chooses how to report a denied access.
 
 package check
@@ -36,11 +36,12 @@ func (u *unit) accessFrom() accessFrom {
 }
 
 func (c *Checker) canSee(from accessFrom, it *types.Item) accessReason {
+	private := !it.Exported
 	switch {
-	case it.Module != from.module && !it.Exported:
-		return accessPrivate
-	case !c.sealOK(from, it):
+	case !c.sealOK(from, it, private):
 		return accessSealed
+	case it.Module != from.module && private:
+		return accessPrivate
 	case !c.pkgOK(from, it):
 		return accessPackage
 	}
@@ -48,11 +49,12 @@ func (c *Checker) canSee(from accessFrom, it *types.Item) accessReason {
 }
 
 func (c *Checker) canSeeField(from accessFrom, owner *types.Item, f types.FieldDecl) accessReason {
+	private := !f.Exported
 	switch {
-	case owner.Module != from.module && !f.Exported:
-		return accessPrivate
-	case !c.sealFieldOK(from, owner, f):
+	case !c.sealFieldOK(from, owner, private):
 		return accessSealed
+	case owner.Module != from.module && private:
+		return accessPrivate
 	case !c.pkgFieldOK(from, owner, f):
 		return accessPackage
 	}
