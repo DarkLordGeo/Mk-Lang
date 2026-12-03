@@ -133,6 +133,11 @@ type ModuleInput struct {
 type Module struct {
 	ID    types.ModuleID
 	Diags []*diag.Diagnostic // stage 5 diagnostics, unsorted (diag.Order sorts)
+	// TypePoisonReads and TypePoisonAt record missing const values needed
+	// by declarations. They prevent lowering until the driver accounts
+	// for those reads.
+	TypePoisonReads []types.ItemID
+	TypePoisonAt    source.Span
 	// Reads holds each item's stage-5 read set, by item, in item order.
 	Reads []ItemReads
 	// pendingFlows marks eligible module-private functions awaiting stage-7

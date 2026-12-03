@@ -914,6 +914,7 @@ func (m *Module) constValueArg(x *tctx, it *types.Item, at source.Span) (types.C
 	}
 	d, ok := it.Decl.(*types.ConstDecl)
 	if !ok || !d.HasValue {
+		x.recordConstPoison(it.ID, at)
 		return types.ConstArg{}, false
 	}
 	x.rec.value(it.Key)

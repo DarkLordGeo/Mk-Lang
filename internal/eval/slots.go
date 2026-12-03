@@ -305,7 +305,7 @@ func (m *Machine) constValue(item types.ItemID) types.ConstID {
 		}
 		c := m.cfg.Program.Const(item)
 		if c.Poisoned || c.Value == types.NoConst {
-			poisonConst(item)
+			poisonItem(item)
 		}
 		return c.Value
 	}
@@ -324,7 +324,7 @@ func (m *Machine) constValue(item types.ItemID) types.ConstID {
 	case o.isStage():
 		panic(&stop{err: &types.EvalError{Kind: types.EvalStage}, chainItems: o.err.Items, chainSpans: o.err.Trace})
 	}
-	poisonConst(item)
+	poisonItem(item)
 	return types.NoConst
 }
 
@@ -332,7 +332,7 @@ func (m *Machine) constValue(item types.ItemID) types.ConstID {
 func (m *Machine) lowerConst(item types.ItemID) types.ConstID {
 	c := m.cfg.Program.Const(item)
 	if c.Poisoned || c.Value == types.NoConst {
-		poisonConst(item)
+		poisonItem(item)
 	}
 	m.seg().reads.Add(types.Read{Kind: types.ReadValue, Key: m.items().Get(item).Key, Hash: m.cfg.Program.ConstHash(c.Value)})
 	return c.Value

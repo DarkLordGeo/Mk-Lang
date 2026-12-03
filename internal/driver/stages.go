@@ -37,10 +37,10 @@ type unitResult struct {
 	diags []*diag.Diagnostic
 	ice   *diag.Diagnostic
 	flow  []*diag.Diagnostic // stage 7 (borrow)
-	// held is lower's E0000 on a body that reads consts with no type,
-	// poisonReads those consts (checker.Body.PoisonReads; set whether or
-	// not lowering faulted). checkModule reports held only when the consts
-	// do not account for it (accounting).
+	// held is an E0000 where lowering reached a poisoned const read.
+	// poisonReads names the reads the checker could not resolve to a
+	// value or type. The driver reports held only if accounting cannot
+	// trace them to diagnostics.
 	held        *diag.Diagnostic
 	poisonReads []types.ItemID
 }
@@ -119,7 +119,8 @@ func (b *build) checkModule(m *modNode) {
 		}
 	}
 	// One answer for the whole module: the deps' states are final here.
-	lw := b.lowerable(m)
+	checkedTypes := b.lowerable(m)
+	lw := checkedTypes && !cm.TypePoisonAt.IsValid()
 	res := b.bodies(cm, units, late, lw)
 	var held []heldICE
 	for _, r := range res {
@@ -163,17 +164,19 @@ func (b *build) checkModule(m *modNode) {
 		e := s.body(id)
 		return e != nil && e.constFault
 	})
-	acct.evalCause = s.ev.ConstPoison
-	acct.imported = func(id types.ItemID) bool {
-		if !s.accountsForConst(id) {
-			return false
-		}
-		// The module cache replays local diagnostics but cannot replay
-		// a const's proof that relies on a diagnostic in an import.
-		m.evalPoison.Store(true)
-		return true
+	if checkedTypes && cm.TypePoisonAt.IsValid() {
+		held = append(held, heldICE{
+			d: diag.FromInternal(&source.InternalError{
+				Where: "declarations " + m.path, Span: cm.TypePoisonAt,
+				What: "a type const argument has no value and no diagnostic (check gap)",
+			}),
+			reads: cm.TypePoisonReads,
+		})
 	}
+	acct.evalCause = s.ev.ConstPoison
+	acct.imported = s.accountsForConst
 	for _, h := range held {
+		m.evalPoison.Store(true)
 		if !acct.covers(h.reads) {
 			m.cdiags = append(m.cdiags, h.d)
 		}
@@ -224,7 +227,7 @@ func (b *build) lowerable(m *modNode) bool {
 //     a body asks for is early, so a stage-7 failure is a Prepare one;
 //   - its declaration evaluation reported (E0901, E0902; E0909 for every
 //     member of the cycle);
-//   - its evaluation stopped at a read of a const that accounts for it;
+//   - its evaluation stopped at a read or call that accounts for it;
 //   - or lowering was held on the initializer's poisoned checker reads.
 //
 // Such an E0000 is a consequence of a diagnostic the build reports, so it
@@ -233,10 +236,20 @@ func (b *build) lowerable(m *modNode) bool {
 // elsewhere in the module does not hide it.
 type accounting struct {
 	info      map[types.ItemID]acctInfo
-	memo      map[types.ItemID]int8 // 1 accounted, -1 not, 2 being decided
+	memo      map[types.ItemID]poisonProof
 	evalCause func(types.ItemID) types.ItemID
 	imported  func(types.ItemID) bool
 }
+
+type poisonProof uint8
+
+const (
+	proofUnknown poisonProof = iota
+	proofVisiting
+	proofMissing
+	proofLocal
+	proofImported
+)
 
 type acctInfo struct {
 	diags bool           // the const's own check, lower, stage 7 or evaluation reported
@@ -244,10 +257,11 @@ type acctInfo struct {
 }
 
 // newAccounting indexes the module's units (res, in bodies' order: units,
-// then late), its early consts' bodies, and the consts and globals whose
-// Prepare or declaration evaluation reported (reported).
+// then late), its early consts' bodies, and the owners of diagnostics
+// from Prepare or declaration evaluation. Failed eval reads are added
+// separately from the checker reads where lowering was held.
 func newAccounting(units []types.ItemID, late []*checker.Body, early []*checker.Body, res []unitResult, reported map[types.ItemID]bool, preparedHeld func(types.ItemID) bool) *accounting {
-	a := &accounting{info: map[types.ItemID]acctInfo{}, memo: map[types.ItemID]int8{}}
+	a := &accounting{info: map[types.ItemID]acctInfo{}, memo: map[types.ItemID]poisonProof{}}
 	for _, eb := range early {
 		in := acctInfo{diags: len(eb.Diags) > 0 || reported[eb.Item]}
 		if len(eb.PoisonReads) > 0 && preparedHeld != nil && preparedHeld(eb.Item) {
@@ -282,49 +296,76 @@ func (a *accounting) covers(reads []types.ItemID) bool {
 }
 
 func (a *accounting) accounted(c types.ItemID) bool {
-	switch a.memo[c] {
-	case 1:
-		return true
-	case -1, 2:
-		return false
+	p := a.proof(c)
+	return p == proofLocal || p == proofImported
+}
+
+func (a *accounting) proof(c types.ItemID) poisonProof {
+	if p := a.memo[c]; p != proofUnknown {
+		return p
 	}
-	a.memo[c] = 2
+	a.memo[c] = proofVisiting
 	in, ok := a.info[c]
-	got := false
+	p := proofMissing
 	switch {
 	case !ok:
-		got = a.imported != nil && a.imported(c)
+		if a.imported != nil && a.imported(c) {
+			p = proofImported
+		}
 	case in.diags:
-		got = true
+		p = proofLocal
 	default:
 		var cause types.ItemID
 		if a.evalCause != nil {
 			cause = a.evalCause(c)
 		}
 		if cause != types.NoItem {
-			got = a.accounted(cause)
-		} else {
-			got = a.covers(in.reads)
+			p = a.proof(cause)
+		} else if len(in.reads) > 0 {
+			p = proofLocal
+			for _, read := range in.reads {
+				q := a.proof(read)
+				if q != proofLocal && q != proofImported {
+					p = proofMissing
+					break
+				}
+				p = max(p, q)
+			}
 		}
 	}
-	a.memo[c] = -1
-	if got {
-		a.memo[c] = 1
+	if p == proofVisiting {
+		p = proofMissing
 	}
-	return got
+	a.memo[c] = p
+	return p
 }
 
 // finishConstAccounting publishes the missing consts with a proven cause.
-// Modules with unexplained or externally explained const failures are
-// not cached. A hit needs only the decoded consts and local diagnostics.
+// A hit can replay local diagnostic ownership, not an imported proof.
+// An imported proof can be omitted only if no interface consumer or
+// runnable body can ask for that const's value.
 func (s *semantics) finishConstAccounting(m *modNode, acct *accounting) {
 	var explained []types.ItemID
+	var used map[types.ItemID]bool
 	for _, id := range m.mod.Items {
-		d, ok := s.items.Get(id).Decl.(*types.ConstDecl)
+		it := s.items.Get(id)
+		d, ok := it.Decl.(*types.ConstDecl)
 		if !ok || d.HasValue {
 			continue
 		}
-		if !acct.accounted(id) {
+		switch acct.proof(id) {
+		case proofImported:
+			if !m.evalPoison.Load() && !it.Exported && d.Section == "" && len(m.cdiags)+len(m.fdiags) == 0 {
+				if used == nil {
+					used = s.liveConstReads(m.mod.Items)
+				}
+				if !used[id] {
+					continue // a private value whose readers were all pruned
+				}
+			}
+			m.evalPoison.Store(true)
+		case proofLocal:
+		default:
 			m.evalPoison.Store(true)
 			continue
 		}

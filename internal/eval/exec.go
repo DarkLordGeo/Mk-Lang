@@ -866,7 +866,10 @@ func (m *Machine) bodyState(item types.ItemID, b *Body) {
 			source.ICEf(source.Span{}, "eval: ready body of %s has no MIR", m.items().Get(item).Key)
 		}
 	case BodyPoisoned:
-		poison()
+		if item == m.seg().item {
+			poison() // this initializer never ran and read no dependency
+		}
+		poisonItem(item)
 	case BodySetMiss:
 		// The refused instance's reads are the evaluation's: an edit of the
 		// generic, of an impl its instantiation looked up, or of a struct

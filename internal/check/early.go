@@ -122,8 +122,8 @@ func (m *Module) localConstArg(x *tctx, it *types.Item, at source.Span) (types.C
 	return types.ConstArg{Kind: types.CAValue, Value: v}, true
 }
 
-// typeConstArg reads a const argument while forming a type, where an
-// unavailable value prevents the checked body from being lowered.
+// typeConstArg reads a const argument while forming a type, marking the
+// origin of any poison that lowering reaches.
 func (x *tctx) typeConstArg(n ast.Node, want types.TypeID) (types.ConstArg, bool) {
 	prev := x.inTypeConst
 	x.inTypeConst = x.failedTypeArg != nil
@@ -135,6 +135,13 @@ func (x *tctx) typeConstArg(n ast.Node, want types.TypeID) (types.ConstArg, bool
 func (x *tctx) recordConstPoison(id types.ItemID, at source.Span) {
 	if x.poisoned != nil {
 		x.poisoned(id, at)
+	} else if x.sink == nil && x.m.d != nil {
+		if !x.m.TypePoisonAt.IsValid() {
+			x.m.TypePoisonAt = at
+		}
+		if !slices.Contains(x.m.TypePoisonReads, id) {
+			x.m.TypePoisonReads = append(x.m.TypePoisonReads, id)
+		}
 	}
 	if x.inTypeConst && !x.failedTypeArg.IsValid() {
 		*x.failedTypeArg = at
@@ -486,6 +493,10 @@ func (m *Module) declConstArg(x *tctx, it *types.Item, at source.Span) (types.Co
 		x.emit(d)
 		return types.ConstArg{}, false
 	}
+	if m.d != nil && slices.Contains(m.d.typing, it.ID) {
+		m.typeCycle(it.ID)
+		return types.ConstArg{}, false
+	}
 	n, fx := m.nodeOf(it.ID)
 	cd, ok := n.(*ast.ConstDecl)
 	if !ok || cd.Value == nil {
@@ -494,6 +505,12 @@ func (m *Module) declConstArg(x *tctx, it *types.Item, at source.Span) (types.Co
 	want := m.typeConst(it)
 	if want == types.NoType || want == types.Poison {
 		return types.ConstArg{}, false // the const's own check reports its type
+	}
+	if m.d != nil {
+		// computedArg starts a fresh fold. Keep the declaration read
+		// active across folds so a cycle cannot restart the walk.
+		m.d.typing = append(m.d.typing, it.ID)
+		defer func() { m.d.typing = m.d.typing[:len(m.d.typing)-1] }()
 	}
 	x.rec.value(it.Key)
 	sub := *x

@@ -50,10 +50,8 @@ type tctx struct {
 	// constParam names the const parameter whose argument constArg reads,
 	// for E0705's fact param ("" for an array length or repeat count).
 	constParam string
-	// poisoned, set in a unit, records a same-module const whose value a
-	// use request at the span asked for and got poison with no diagnostic
-	// (Body.PoisonReads and PoisonAt). Why is the const's own
-	// failure, and accounting finds where it is reported.
+	// poisoned, set in a unit, records a const read that could not get
+	// its required value (Body.PoisonReads and PoisonAt).
 	poisoned func(types.ItemID, source.Span)
 	// failedTypeArg is set in a unit. inTypeConst limits writes to reads
 	// made while resolving a const argument of a type.
