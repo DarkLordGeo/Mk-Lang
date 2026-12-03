@@ -536,7 +536,9 @@ test "releasing member" (sys: &System) {
 	})
 	// With two worker slots, the releaser cannot start until the second
 	// member finishes, and the first cannot finish until it is released.
-	st, out, errOut := mk(append([]string{"test", ws + "/...", "-j", "4", "--timeout", "30s"}, flags...)...)
+	// Allow for cold test-runner builds on a loaded host before the releaser
+	// runs. The timeout only breaks a stuck barrier.
+	st, out, errOut := mk(append([]string{"test", ws + "/...", "-j", "4", "--timeout", "2m"}, flags...)...)
 	if st != 0 || errOut != "" {
 		t.Fatalf("workspace members did not complete the barrier: %d, stdout %q, stderr %q", st, out, errOut)
 	}
