@@ -178,11 +178,23 @@ ClaimRounds(sy: &System, tag: str, take: bool, rounds: int): int {
     defer sys.VmShmClose(shm.base, shm.size, shm.handle)
     var got := HeapList[uint].New(a)
     defer got.Free(a)
+    var unrelated: [12]uint = [0; 12]
+    defer {
+        for h in unrelated {
+            if h != 0 {
+                sys.WinCloseHandle(h)
+            }
+        }
+    }
     var before := 0
     // One warm-up round, so the runtime's own handles are already open.
     for r in 0..rounds + 1 {
         if r == 1 {
             before = ClaimCountLive()
+            // Other work in the same process can open handles during these rounds.
+            for i in 0..unrelated.Len() {
+                unrelated[i] = Trunc[uint](CheckSys(sys.WinClaimNew()).Must())
+            }
         }
         var handles: [3]uint = [0; 3]
         scope sc := io.Scope() {
@@ -217,6 +229,9 @@ ClaimRounds(sy: &System, tag: str, take: bool, rounds: int): int {
         }
     }
     Assert(HandleLive(shm.handle))
+    for h in unrelated {
+        Assert(ClaimHandleOpen(h))
+    }
     return ClaimCountLive() - before
 }
 

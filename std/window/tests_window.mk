@@ -290,6 +290,43 @@ ClipboardHeld(w: &Window, e: Error): bool {
     return false
 }
 
+// A false result lets the fixture skip a clipboard held by another thread.
+ClipboardRetry(w: &Window, e: Error, retried: bool): Error!bool {
+    _ = retried
+    if ClipboardHeld(w, e) {
+        return false
+    }
+    fail e
+}
+
+ClipboardWrite(w: &Window, io: Io, text: str): Error!bool {
+    var retried := false
+    for {
+        w.SetClipboard(io, text) else e {
+            if !(try ClipboardRetry(w, e, retried)) {
+                return false
+            }
+            retried = true
+            continue
+        }
+        return true
+    }
+}
+
+ClipboardRead(w: &Window, a: &Alloc, io: Io): Error!?str from a {
+    var retried := false
+    for {
+        got := w.GetClipboard(a, io) else e {
+            if !(try ClipboardRetry(w, e, retried)) {
+                return none
+            }
+            retried = true
+            continue
+        }
+        return some(got)
+    }
+}
+
 ClipboardTestHwnd(w: &Window): uint {
     surface := w.Surface() else { return 0 }
     defer surface.Close()
@@ -319,19 +356,13 @@ test "Windows clipboard round-trips UTF-8 and empty text" (sys: &System) {
     defer w.Close()
     samples := ["Mk clipboard 日本語 😀 123", ""]
     for sample in samples {
-        w.SetClipboard(sys.io, sample) else e {
-            if ClipboardHeld(&w, e) {
-                _ = sys.Print("skip: Windows clipboard is open in another thread\n") else {}
-                return
-            }
-            fail e
+        if !(try ClipboardWrite(&w, sys.io, sample)) {
+            _ = sys.Print("skip: Windows clipboard is open in another thread\n") else {}
+            return
         }
-        got := w.GetClipboard(sys.arena.Alloc(), sys.io) else e {
-            if ClipboardHeld(&w, e) {
-                _ = sys.Print("skip: Windows clipboard is open in another thread\n") else {}
-                return
-            }
-            fail e
+        got := (try ClipboardRead(&w, sys.arena.Alloc(), sys.io)) else {
+            _ = sys.Print("skip: Windows clipboard is open in another thread\n") else {}
+            return
         }
         if got != sample && ClipboardReplaced(&w) {
             _ = sys.Print("skip: another window replaced the Windows clipboard contents\n") else {}
