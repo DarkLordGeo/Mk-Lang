@@ -90,22 +90,32 @@ func allModulesProgram(t *testing.T) string {
 func TestStdChecksClean(t *testing.T) {
 	t.Parallel()
 	src := allModulesProgram(t)
+	const plant = "export ZzPlant(): int {\n    return true\n}\n"
 	for _, target := range []string{"x86_64-windows", "x86_64-linux"} {
-		out, code := checkTree(t, nil, src, "--target", target)
-		if code != 0 || strings.TrimSpace(out) != "" {
-			t.Errorf("mk check --target %s of every std module: exit %d\n%s", target, code, out)
-		}
-	}
-	plant := "export ZzPlant(): int {\n    return true\n}\n"
-	for _, dir := range []string{"fs", "derive"} {
-		out, code := checkTree(t, map[string]string{dir + "/zz_plant.mk": plant}, src)
-		found := false
-		for _, l := range strings.Split(out, "\n") {
-			found = found || (strings.Contains(l, "zz_plant.mk:2:") && strings.Contains(l, "E0301"))
-		}
-		if code == 0 || !found {
-			t.Errorf("planted E0301 in std/%s/zz_plant.mk not reported (exit %d)\n%s", dir, code, out)
-		}
+		t.Run(target, func(t *testing.T) {
+			t.Run("clean", func(t *testing.T) {
+				out, code := checkTree(t, nil, src, "--target", target)
+				if code != 0 || out != "" {
+					t.Errorf("want silent mk check with exit 0, got exit %d\n%s", code, out)
+				}
+			})
+			for _, dir := range []string{"fs", "derive"} {
+				t.Run(dir, func(t *testing.T) {
+					path := dir + "/zz_plant.mk"
+					out, code := checkTree(t, map[string]string{path: plant}, src, "--target", target)
+					var diagnostics []string
+					for _, line := range strings.Split(out, "\n") {
+						if diagLine.MatchString(line) {
+							diagnostics = append(diagnostics, line)
+						}
+					}
+					want := "std/" + path + ":2:12: E0301 "
+					if code != 1 || len(diagnostics) != 1 || !strings.HasPrefix(diagnostics[0], want) {
+						t.Errorf("want exactly one diagnostic at %s, got exit %d\n%s", want, code, out)
+					}
+				})
+			}
+		})
 	}
 }
 

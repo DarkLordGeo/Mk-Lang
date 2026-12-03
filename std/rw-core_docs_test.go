@@ -102,6 +102,41 @@ func TestRwCore_SectionEighteenDocsGiveCost(t *testing.T) {
 	}
 }
 
+func TestRwCore_ReflectionDocsGiveCostDetails(t *testing.T) {
+	t.Parallel()
+	exports := coreExports(t)
+	for _, tc := range []struct {
+		recv, name string
+		want       []string
+	}{
+		{"Type", "IsMut", []string{"O(1)", "allocates nothing"}},
+		{"Type", "ConstArgs", []string{"O(a)", "generic arguments", "allocates a slice"}},
+		{"Type", "ArrayLen", []string{"O(1)", "allocates nothing"}},
+		{"Type", "FnParams", []string{"O(p)", "parameters", "allocates a slice"}},
+		{"Type", "FnResult", []string{"O(1)", "type handle"}},
+		{"Type", "FnError", []string{"O(1)", "type handle"}},
+		{"Type", "Doc", []string{"O(n)", "source bytes scanned", "builds a declaration view", "once per generator run"}},
+		{"Variant", "Discr", []string{"O(1)", "allocates nothing"}},
+		{"Variant", "Doc", []string{"O(n)", "source bytes scanned", "once per generator run"}},
+		{"Method", "Doc", []string{"O(n)", "source bytes scanned", "once per generator run"}},
+	} {
+		t.Run(tc.recv+"."+tc.name, func(t *testing.T) {
+			for _, e := range exports {
+				if e.recv != tc.recv || e.name != tc.name {
+					continue
+				}
+				for _, want := range tc.want {
+					if !strings.Contains(e.doc, want) {
+						t.Errorf("%s:%d: doc lacks %q: %q", e.file, e.line, want, e.doc)
+					}
+				}
+				return
+			}
+			t.Fatal("missing declaration")
+		})
+	}
+}
+
 // TestRwCore_MapIterDocsGiveSparseCost (RWCORE-4): removal only marks slots
 // (TableErase rewrites control bytes) and only ShrinkToFit makes a table
 // smaller, so one Next on a map that removals left sparse reads up to
