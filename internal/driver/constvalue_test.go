@@ -296,6 +296,103 @@ Use() {
 	}
 }
 
+func TestFailedTypeConstArgument_TransitiveDependencyColdWarm(t *testing.T) {
+	const leaf = `// Why: this const fails in the borrow pass.
+// What: Bad is an int with a conflicting mutable borrow.
+// How: both references must stay live for the addition.
+/// Holds the result.
+export const Bad: int = if true {
+    var n := 1
+    a := mut n
+    b := mut n
+    *a + *b
+} else {
+    0
+}
+`
+	const middle = `import leaf
+
+/// Forwards the leaf value.
+export const M: int = leaf.Bad
+`
+	for _, tc := range []struct {
+		name, main, bridge string
+	}{
+		{"array length", `// Why: the root needs a const from a transitive import.
+// What: Use names the value as an array length.
+// How: N reads the intermediate module's const.
+import middle
+
+const N: int = middle.M
+
+Use() {
+    var b: [N]int
+    _ = b
+}
+`, ""},
+		{"computed argument in generic body", `import bridge
+
+const N: int = bridge.Count + 1
+
+struct Buf[const K: int] {
+    data: [K]int
+}
+
+Use[T: Plain]() {
+    var b: Buf[N]
+    _ = b
+}
+`, `import middle
+
+/// Computes a count using the forwarded value.
+export const Count: int = middle.M + 1
+`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			files := pkgFiles(map[string]string{
+				"leaf/leaf.mk":     leaf,
+				"middle/middle.mk": middle,
+				"main.mk":          tc.main,
+			})
+			modules := []string{"leaf", "middle", "main"}
+			if tc.bridge != "" {
+				files["bridge/bridge.mk"] = tc.bridge
+				modules = append(modules, "bridge")
+			}
+			cfg := Config{Root: writeTree(t, files), Jobs: 2, CacheDir: t.TempDir()}
+			noCache := cfg
+			noCache.NoCache = true
+			uncached := frontCheck(t, noCache)
+			cold := frontCheck(t, cfg)
+			warm := frontCheck(t, cfg)
+			for _, run := range []struct {
+				name string
+				res  Result
+			}{{"no cache", uncached}, {"cold", cold}, {"warm", warm}} {
+				if got := lines(run.res); !slices.Equal(got, []string{"leaf/leaf.mk:8:5:E0501"}) {
+					t.Errorf("%s diagnostics = %q, want only leaf/leaf.mk:8:5:E0501\n%s",
+						run.name, got, run.res.Report.Text(run.res.Sources))
+				}
+			}
+			if !bytes.Equal(jsonOf(t, uncached), jsonOf(t, cold)) || !bytes.Equal(jsonOf(t, cold), jsonOf(t, warm)) {
+				t.Error("uncached, cold and warm JSON reports differ")
+			}
+			for _, m := range modules {
+				if !slices.Contains(cold.Trace.ModulesResolved, m) {
+					t.Errorf("cold check did not resolve %s", m)
+				}
+				if m == "leaf" {
+					if !slices.Contains(warm.Trace.ModulesFromCache, m) {
+						t.Error("warm check did not reuse the diagnostic owner's cache entry")
+					}
+				} else if !slices.Contains(warm.Trace.ModulesResolved, m) {
+					t.Errorf("warm check did not resolve %s", m)
+				}
+			}
+		})
+	}
+}
+
 func TestTypeConstArgument_NestedAlias(t *testing.T) {
 	const start = `import lib
 
