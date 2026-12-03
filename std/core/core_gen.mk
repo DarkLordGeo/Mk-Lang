@@ -202,24 +202,34 @@ export Type.Elem(&self): Type
 /// The result allocates nothing. Compile time only.
 export Type.ArrayLen(&self): int
 /// The parameter types of a `fn` type (`TypeKind.Fn`), in order; `Param.Name`
-/// is `""` and `Param.Const` is `false`. Any other kind is E0901. O(p) in
-/// the parameters. For a nonempty result it allocates a slice of handles.
-/// Compile time only.
+/// is `""` and `Param.Const` is `false`. Any other kind is E0901.
+/// Amortized O(p) for p parameters. Growing either handle table allocates a
+/// larger table and copies its existing entries, for O(p + h + t) worst case
+/// when both grow (h parameter handles and t type handles already held).
+/// A nonempty result allocates a slice and retains one parameter handle and
+/// one type handle per parameter for the run. Compile time only.
 export Type.FnParams(&self): []Param
 /// The ok return type of a `fn` type (`TypeKind.Fn`), without its error set
-/// (`Void` for `fn(): E!void` or `fn()`). Any other kind is E0901. Amortized
-/// O(1) on a function type. Adds one type handle to the run. Compile time only.
+/// (`Void` for `fn(): E!void` or `fn()`). Any other kind is E0901.
+/// Amortized O(1). If the type handle table grows, it allocates a larger table
+/// and takes O(t) to copy its t existing entries. Retains one type handle for
+/// the run. Compile time only.
 export Type.FnResult(&self): Type
 /// The error type of a `fn` type (`TypeKind.Fn`), or `none` when the `fn`
-/// type cannot fail. Any other kind is E0901. Amortized O(1) on a function type.
-/// For `some` it interns the error set's type and adds one type handle to the
-/// run. Compile time only.
+/// type cannot fail. Any other kind is E0901. O(1) with no allocation for
+/// `none`. For `some`, amortized O(1) including interning the error set's
+/// type, or O(t) if the type handle table grows and copies its t existing
+/// entries into a new allocation. The run retains one type handle for `some`.
+/// Compile time only.
 export Type.FnError(&self): ?Type
 /// The declared type's doc comment: the /// lines directly above it, empty
 /// when there are none or for an unnamed type. Opaque is E0906. For a named
-/// type it builds a declaration view to find the span. The doc lookup is O(n)
-/// in source bytes scanned and copied, plus hashing each source file once per
-/// generator run. Allocates space for nonempty result text. Compile time only.
+/// type it allocates and builds a temporary declaration view on every call,
+/// even without doc text. This takes O(d) in the declaration metadata visited
+/// (fields, variants and their payloads, and interface method signatures).
+/// The lookup takes O(n) in source bytes scanned and copied, plus O(f) in file
+/// bytes for hashing on the first doc read of each file, once per generator
+/// run. Allocates space for nonempty result text. Compile time only.
 export Type.Doc(&self): str
 /// The fields of a struct or error in declaration order, or of a record in
 /// canonical order, with an instance's arguments substituted. Only exported
