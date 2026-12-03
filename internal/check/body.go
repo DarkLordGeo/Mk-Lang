@@ -80,8 +80,11 @@ type Body struct {
 	// lower's E0000 only at a span that overlaps one of them, and drops it
 	// when every const listed accounts for it. A read lower never
 	// lowers (a branch foldCond drops) raises nothing.
-	PoisonReads    []types.ItemID
-	PoisonAt       []source.Span
+	PoisonReads []types.ItemID
+	PoisonAt    []source.Span
+	// FailedTypeArg is the first read of a failed const as a type argument.
+	// The body is checked in full but cannot be lowered.
+	FailedTypeArg  source.Span
 	Reads          types.ReadSet
 	PendingFnConvs []PendingFnConv
 	// Envs are the environments of the capturing literals this unit passes

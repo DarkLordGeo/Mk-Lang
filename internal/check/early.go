@@ -94,6 +94,9 @@ func (m *Module) localConstArg(x *tctx, it *types.Item, at source.Span) (types.C
 		return m.declConstArg(x, it, at)
 	}
 	if !m.checkEarlyOne(it) {
+		if x.inTypeConst {
+			x.recordConstPoison(it.ID, at)
+		}
 		return types.ConstArg{}, false
 	}
 	x.rec.value(it.Key)
@@ -103,12 +106,31 @@ func (m *Module) localConstArg(x *tctx, it *types.Item, at source.Span) (types.C
 		x.emit(d)
 	}
 	if v == types.NoConst {
-		if d == nil && x.poisoned != nil {
-			x.poisoned(it.ID, at) // the const's own evaluation reports why
+		if d == nil {
+			x.recordConstPoison(it.ID, at) // the const's own evaluation reports why
 		}
 		return types.ConstArg{}, false
 	}
 	return types.ConstArg{Kind: types.CAValue, Value: v}, true
+}
+
+// typeConstArg reads a const argument while forming a type, where an
+// unavailable value prevents the checked body from being lowered.
+func (x *tctx) typeConstArg(n ast.Node, want types.TypeID) (types.ConstArg, bool) {
+	prev := x.inTypeConst
+	x.inTypeConst = x.failedTypeArg != nil
+	a, ok := x.constArg(n, want)
+	x.inTypeConst = prev
+	return a, ok
+}
+
+func (x *tctx) recordConstPoison(id types.ItemID, at source.Span) {
+	if x.poisoned != nil {
+		x.poisoned(id, at)
+	}
+	if x.inTypeConst && !x.failedTypeArg.IsValid() {
+		*x.failedTypeArg = at
+	}
 }
 
 // localLayoutItem is the same-module struct or enum whose layout the
@@ -186,6 +208,14 @@ func (m *Module) earlySet() []types.ItemID {
 			switch n := n.(type) {
 			case *ast.ArrayType:
 				add(fx, n.Len)
+			case *ast.PathType:
+				// In a written type, only value slots need their consts
+				// prepared. Nested types have their own entries.
+				for _, a := range n.Args.Args {
+					if a != nil && int(a.ID()) < len(fx.info.Readings) && fx.info.Readings[a.ID()] == resolve.ReadExpr {
+						add(fx, a)
+					}
+				}
 			case *ast.RepeatLit:
 				add(fx, n.Count)
 			case *ast.ConstDecl:

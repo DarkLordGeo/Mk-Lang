@@ -329,6 +329,15 @@ func (w *world) lowerDraft(b *checker.Body) bodyDraft {
 	it := w.items.Get(b.Item)
 	var out bodyDraft
 	out.poisonReads = b.PoisonReads
+	if at := b.FailedTypeArg; at.IsValid() {
+		// The type could not be formed, so this body has no valid MIR.
+		// Report a check gap only if the const failures do not explain it.
+		out.held = diag.FromInternal(&source.InternalError{
+			Where: "lower " + it.Key.String(), Span: at,
+			What: "a type const argument has no value and no diagnostic (check gap)",
+		})
+		return out
+	}
 	// lower's impl queries (the Slice implementer) go through a copy
 	// of the configuration whose Impls records their reads, which
 	// lower.ImplsOf drops, into the unit's (implreads.go).
@@ -373,8 +382,9 @@ func (w *world) lowerDraft(b *checker.Body) bodyDraft {
 // body borrow rejects is stored poisoned, so no evaluation enters it (a body
 // with a diagnostic is BodyPoisoned), and its diagnostics are returned in
 // flow. A body that reads a const with no type (Body.PoisonReads) is lowered
-// like any other, so a read in a branch lower folds away costs nothing; an
-// ICE in it is returned in held, not ice, for the module to judge.
+// like any other, so a read in a branch lower folds away costs nothing,
+// unless the read prevented a type from forming. The resulting check gap
+// is returned in held, not ice, for the module to judge.
 func (w *world) lowerBody(b *checker.Body) lowered {
 	if len(b.Diags) > 0 {
 		return lowered{entry: bodyEntry{state: eval.BodyPoisoned}}

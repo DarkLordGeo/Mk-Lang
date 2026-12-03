@@ -55,6 +55,10 @@ type tctx struct {
 	// (Body.PoisonReads and PoisonAt). Why is the const's own
 	// failure, and accounting finds where it is reported.
 	poisoned func(types.ItemID, source.Span)
+	// failedTypeArg is set in a unit. inTypeConst limits writes to reads
+	// made while resolving a const argument of a type.
+	failedTypeArg *source.Span
+	inTypeConst   bool
 	// argGens, set in a unit while finiteRequires judges one combination of
 	// the caller's finite sets, binds the caller's const generics (by index
 	// in its Generics), so a const value argument over them folds
@@ -179,7 +183,7 @@ func (x *tctx) typeOf(n ast.Node, p tpos) types.TypeID {
 		}
 	case *ast.ArrayType:
 		elem := x.typeOf(n.Elem, posPlain)
-		ln, ok := x.constArg(n.Len, types.Int)
+		ln, ok := x.typeConstArg(n.Len, types.Int)
 		if !ok || elem == types.Poison {
 			return types.Poison
 		}
@@ -442,7 +446,7 @@ func (x *tctx) genericArgs(n ast.Node, it *types.Item, args []ast.TypeOrExpr) ([
 			continue
 		}
 		x.constParam = x.m.c.cfg.Interner.Str(ps[i].Name)
-		ca, good := x.constArg(a, x.m.c.subst(ps[i].Type, out, types.NoType))
+		ca, good := x.typeConstArg(a, x.m.c.subst(ps[i].Type, out, types.NoType))
 		x.constParam = ""
 		ok = ok && good
 		out[i] = types.ConstGenericArg(ca)

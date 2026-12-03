@@ -274,10 +274,14 @@ func (v *indexer) Visit(n ast.Node) ast.Visitor {
 	x.nodes[id] = n
 	x.lo[id], x.hi[id] = id, id
 	v.stack = append(v.stack, id)
-	switch n.(type) {
+	switch n := n.(type) {
 	case *ast.ArrayType, *ast.RepeatLit, *ast.ConstDecl, *ast.CallExpr, *ast.Contract, *ast.IndexExpr,
 		*ast.NamePattern, *ast.PathPattern:
 		x.early = append(x.early, n)
+	case *ast.PathType:
+		if n.Args != nil {
+			x.early = append(x.early, n)
+		}
 	}
 	return v
 }
