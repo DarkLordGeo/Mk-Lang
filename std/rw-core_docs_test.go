@@ -102,6 +102,56 @@ func TestRwCore_SectionEighteenDocsGiveCost(t *testing.T) {
 	}
 }
 
+func TestRwCore_ReflectionDocsGiveCostDetails(t *testing.T) {
+	t.Parallel()
+	exports := coreExports(t)
+	for _, tc := range []struct {
+		recv, name string
+		want       []string
+	}{
+		{"Type", "IsMut", []string{"O(1)", "allocates nothing"}},
+		{"Type", "ConstArgs", []string{"O(a)", "generic arguments", "allocates a slice"}},
+		{"Type", "ArrayLen", []string{"O(1)", "allocates nothing"}},
+		{"Type", "FnParams", []string{
+			"Amortized O(p)", "p parameters", "growing either handle table",
+			"copies its existing entries", "O(p + h + t)", "h parameter handles and t type handles already held",
+			"allocates a slice", "retains one parameter handle and one type handle per parameter",
+		}},
+		{"Type", "FnResult", []string{
+			"Amortized O(1)", "if the type handle table grows", "O(t)", "copy its t existing entries",
+			"retains one type handle",
+		}},
+		{"Type", "FnError", []string{
+			"O(1) with no allocation for `none`", "amortized O(1)", "if the type handle table grows",
+			"O(t)", "copies its t existing entries", "retains one type handle for `some`",
+		}},
+		{"Type", "Doc", []string{
+			"allocates and builds a temporary declaration view on every call", "even without doc text",
+			"O(d) in the declaration metadata", "fields, variants and their payloads, and interface method signatures",
+			"O(n) in source bytes scanned", "O(f) in file bytes", "first doc read", "once per generator run",
+			"allocates space for nonempty result text",
+		}},
+		{"Variant", "Discr", []string{"O(1)", "allocates nothing"}},
+		{"Variant", "Doc", []string{"O(n)", "source bytes scanned", "once per generator run"}},
+		{"Method", "Doc", []string{"O(n)", "source bytes scanned", "once per generator run"}},
+	} {
+		t.Run(tc.recv+"."+tc.name, func(t *testing.T) {
+			for _, e := range exports {
+				if e.recv != tc.recv || e.name != tc.name {
+					continue
+				}
+				for _, want := range tc.want {
+					if !strings.Contains(strings.ToLower(e.doc), strings.ToLower(want)) {
+						t.Errorf("%s:%d: doc lacks %q: %q", e.file, e.line, want, e.doc)
+					}
+				}
+				return
+			}
+			t.Fatal("missing declaration")
+		})
+	}
+}
+
 // TestRwCore_MapIterDocsGiveSparseCost (RWCORE-4): removal only marks slots
 // (TableErase rewrites control bytes) and only ShrinkToFit makes a table
 // smaller, so one Next on a map that removals left sparse reads up to

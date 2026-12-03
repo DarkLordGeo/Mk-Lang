@@ -107,7 +107,6 @@ var residueExternal = map[string]bool{
 	"Base": true, "PKCS": true, "DEFLATE": true, "HTTP": true, "TLS": true,
 	"Adler": true, "RSASSA": true, "Apache": true, "BSD": true,
 	"Toom": true, "BLAKE2b": true, "WTF": true, "RSA": true, "TEST": true,
-	"AVX": true,
 }
 
 // residueGenerated are generated Mk files whose text their generator
@@ -454,6 +453,8 @@ func TestStdNoProcessResidue_Rules(t *testing.T) {
 		{"// UTF-8 and SHA-256 over P-256", false},
 		{"// the AVX-512 body uses 64-byte registers", false},
 		{"// AVX-12 is a review note", true},
+		{"// the AVX-512F and AVX-512BW kernels", false},
+		{"// (AVX-13b)", true},
 		{"// the row in tests/bench-lanes/std-net3/ measures it", false},
 		{"// RT-F9-HeapClassCount and TERM-8 check it", false},
 		{"// RT8-Call-CopySelf checks it", false},
@@ -475,6 +476,8 @@ func TestStdNoProcessResidue_Rules(t *testing.T) {
 		{"a Fetch is closed (D8-30)", true},
 		{"Path.Base drops trailing separators", false},
 		{"UTF-8 round trip", false},
+		{"AVX-512 and AVX-512BW agree", false},
+		{"AVX-12 round trip", true},
 		{"RT-F8-PanicTextIsCodeName the 17 panic texts", false},
 	}
 	for _, c := range names {
