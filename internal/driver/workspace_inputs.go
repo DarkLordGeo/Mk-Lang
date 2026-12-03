@@ -200,6 +200,17 @@ func workspaceBuildIO(cfg Config, cwd, root string, m *Manifest) (workspaceMembe
 			a.early.file(filepath.Join(root, filepath.FromSlash(dir), "gen", cfg.Target.Name, "gen.mk"))
 		}
 	}
+	// C translation can write views even when ordinary gen views are off.
+	for _, im := range m.CImports {
+		a.early.file(filepath.Join(root, "gen", cfg.Target.Name, "c", im.Name+".mk"))
+		if cfg.AllTargets {
+			for _, t := range cTargets {
+				if t.Name != cfg.Target.Name {
+					a.early.file(filepath.Join(root, "gen", t.Name, "c", im.Name+".mk"))
+				}
+			}
+		}
+	}
 	if cfg.Profile == types.Release && cfg.PGO == PGODefault {
 		a.reads.file(filepath.Join(root, DefaultProfile))
 	}
