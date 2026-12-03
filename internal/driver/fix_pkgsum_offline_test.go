@@ -50,7 +50,7 @@ func TestSum_FixOfflineReadsCacheAndSkipsWithNote(t *testing.T) {
 	t.Setenv("MK_CACHE", cache)
 	app2 := urlApp(t, url, sha(arch))
 	before := readFile(t, filepath.Join(app2, "pkg.mk"))
-	s2, err := NewSession(Config{Root: app2, StdDir: fakeStd(t), Offline: true})
+	s2, err := NewSession(Config{Root: app2, StdDir: fakeStd(t), CacheDir: t.TempDir(), Offline: true})
 	if err != nil {
 		t.Fatal(err)
 	}
