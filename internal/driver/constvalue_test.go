@@ -393,6 +393,94 @@ export const Count: int = middle.M + 1
 	}
 }
 
+func TestFailedTypeConstArgument_ImportedOwners(t *testing.T) {
+	const bad = `export const Bad: int = if true {
+    var n := 1
+    a := mut n
+    b := mut n
+    *a + *b
+} else {
+    0
+}
+`
+	const leafDead = bad + `
+export F(): int {
+    if false {
+        var b: [Bad]int = [0; 2]
+        return b.Len()
+    }
+    return 2
+}
+`
+	const helper = `export Helper(): int {
+    var n := 1
+    a := mut n
+    b := mut n
+    return *a + *b
+}
+
+export const Bad: int = Helper()
+`
+	const dead = `
+Use(): int {
+    if false {
+        var b: [N]int = [0; 2]
+        return b.Len()
+    }
+    return 3
+}
+`
+	const live = `
+Use(): int {
+    var b: [N]int = [0; 2]
+    return b.Len()
+}
+`
+	const buf = `struct Buf[const K: int] {
+    data: [K]int
+}
+
+`
+	for _, tc := range []struct {
+		name, leaf, main string
+		mainHit          bool
+	}{
+		{"fd live", leafDead, "const N: int = leaf.F()\n" + live, true},
+		{"fd dead", leafDead, "const N: int = leaf.F()\n" + dead, true},
+		{"fn dead", helper, "const N: int = leaf.Bad\n" + dead, true},
+		{"fn live", helper, "const N: int = leaf.Bad\n" + live, false},
+		{"imported length", bad, strings.ReplaceAll(live, "[N]", "[leaf.Bad]"), false},
+		{"imported computed length", bad, strings.ReplaceAll(live, "[N]", "[leaf.Bad + 1]"), false},
+		{"imported generic argument", bad, buf + "Use[T: Plain]() {\n    var b: Buf[leaf.Bad]\n    _ = b\n}\n", false},
+		{"imported repeat", bad, "Use(): int {\n    b := [0; leaf.Bad]\n    return b.Len()\n}\n", false},
+		{"imported field length", bad, "struct Box {\n    data: [leaf.Bad]int\n}\n\nUse(b: Box): int {\n    return 3\n}\n", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := writeTree(t, pkgFiles(map[string]string{
+				"leaf/leaf.mk": tc.leaf,
+				"main.mk":      "import leaf\n\n" + tc.main,
+			}))
+			cfg := Config{Root: root, CacheDir: t.TempDir(), Jobs: 2}
+			cold, warm := frontCheck(t, cfg), frontCheck(t, cfg)
+			for _, run := range []struct {
+				name string
+				res  Result
+			}{{"cold", cold}, {"warm", warm}} {
+				if got := lines(run.res); !slices.Equal(got, []string{"leaf/leaf.mk:4:5:E0501"}) {
+					t.Errorf("%s diagnostics = %q, want only leaf/leaf.mk:4:5:E0501\n%s", run.name, got, run.res.Report.Text(run.res.Sources))
+				}
+			}
+			if !bytes.Equal(jsonOf(t, cold), jsonOf(t, warm)) {
+				t.Error("cold and warm JSON reports differ")
+			}
+			if tc.mainHit && (!slices.Contains(cold.Trace.ModulesResolved, "main") || !slices.Contains(warm.Trace.ModulesFromCache, "main")) {
+				t.Errorf("want cold main miss and warm main hit; cold resolved %q, warm loaded %q (not stored: %q)",
+					cold.Trace.ModulesResolved, warm.Trace.ModulesFromCache, cold.Trace.NotStored)
+			}
+		})
+	}
+}
+
 func TestTypeConstArgument_NestedAlias(t *testing.T) {
 	const start = `import lib
 
