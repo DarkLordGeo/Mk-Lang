@@ -9,6 +9,10 @@
 package eval
 
 import (
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"strings"
 	"testing"
 
 	"mk/internal/mir"
@@ -114,9 +118,8 @@ func TestPlainConstCallKeepsGenericBody(t *testing.T) {
 	}
 }
 
-// TestTypeKey_MatchesCodegen pins the values codegen's
-// TestTypeKeyDistinctAndStable pins (encoding mk.typekey.v1), so eval's copy
-// of the encoder and codegen's agree.
+// TestTypeKey_MatchesCodegen pins the evaluator's mk.typekey.v1 values from
+// the shared types.TypeKey encoder. Codegen pins the same values.
 func TestTypeKey_MatchesCodegen(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
@@ -129,6 +132,34 @@ func TestTypeKey_MatchesCodegen(t *testing.T) {
 			t.Errorf("typeKey(%s) = %#x, want %#x", w.tab.TypeString(c.ty, nil), got, c.want)
 		}
 	}
+}
+
+func TestTypeKey_FnFieldCountCommentNamesSharedEncoder(t *testing.T) {
+	t.Parallel()
+	const path = "../codegen/typekey_fnflow_test.go"
+	const name = "TestTypeKeyFnEncodesEveryPart"
+	f, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.ParseComments|parser.SkipObjectResolution)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, decl := range f.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok || fn.Name.Name != name {
+			continue
+		}
+		note := strings.Join(strings.Fields(fn.Doc.Text()), " ")
+		if !strings.Contains(note, "types.TypeKey") {
+			t.Errorf("%s does not name the shared types.TypeKey encoder: %q", name, note)
+		}
+		for _, word := range []string{"copy", "copies", "duplicat", "second encoder", "separate encoder"} {
+			if strings.Contains(strings.ToLower(note), word) {
+				t.Errorf("%s describes more than one encoder: %q", name, note)
+				break
+			}
+		}
+		return
+	}
+	t.Fatalf("%s has no function %s", path, name)
 }
 
 // TestTypeKey_Intrinsic: Key[T]() (std.dyn.erased.Key, bodiless intrinsic)

@@ -2,13 +2,15 @@
 // under its working directory, so a harness that runs std's blocks from
 // anywhere else runs fuzz_window_events and fuzz_textcase_bytes with no
 // input, and the inputs kept because they once failed are never checked.
+// std.text has no hosted-only test file selection and freestanding targets
+// do not form std.testing, so the two text-case oracles must agree.
 // What: TestFuzzSeeds_WindowEvents, TestFuzzSeeds_TextCaseBytes and
 // TestFuzzSeeds_EcmaregexNode, which run each fuzz test over its committed
 // inputs, and the blocks that share its checks by name (for
 // fuzz_textcase_bytes, std.text's, since the target is std.testing's); and
 // TestFuzzSeeds_WindowEventsPlanted, which plants a Dropped marker stamped
 // with the pending event's time into ring.mk and requires a committed input
-// to fail.
+// to fail. TestTextCaseOracle_CopiesAgree compares the shared declarations.
 // How: copies std (copyStd) or the kit and its testdata/fuzz/<test>/ into a
 // temporary directory, runs mk test there with --show-output, and requires
 // exit 0, a PASS line for every named block and exactly one `fuzz input`
@@ -183,6 +185,54 @@ func TestFuzzSeeds_TextCaseBytes(t *testing.T) {
 		if !strings.Contains(out, "PASS std.text \""+b+"\"\n") {
 			t.Errorf("no PASS line for %q\n%s", b, out)
 		}
+	}
+}
+
+func TestTextCaseOracle_CopiesAgree(t *testing.T) {
+	read := func(path string) string {
+		t.Helper()
+		b, err := FS.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.ReplaceAll(string(b), "\r\n", "\n")
+	}
+	text := read("text/tests_fuzz_textcase.mk")
+	hosted := read("testing/tests_fuzz_textcase.mk")
+
+	decl := func(src, start, end string) string {
+		t.Helper()
+		_, rest, found := strings.Cut(src, "\n"+start)
+		body, _, closed := strings.Cut(rest, end)
+		if !found || !closed {
+			t.Fatalf("cannot find complete text-case declaration %q", start)
+		}
+		return body
+	}
+	differences := func(hosted string) []string {
+		// The fuzz callback takes a System, and FoldCase is imported there.
+		hosted = strings.Replace(hosted, "\nTcFzCheck(sys: &System, data: []u8)", "\nTcFzCheckIn(a: &Arena, data: []u8)", 1)
+		hosted = strings.Replace(hosted, "TcFzSame(sys.arena, s, mode)", "TcFzSame(a, s, mode)", 1)
+		hosted = strings.Replace(hosted, "return text.FoldCase(a, s)", "return FoldCase(a, s)", 1)
+
+		var diff []string
+		for _, name := range []string{"TcFzScalar", "TcFzMap", "TcFzValid", "TcFzSame", "TcFzCheckIn"} {
+			if decl(text, name+"(", "\n}\n") != decl(hosted, name+"(", "\n}\n") {
+				diff = append(diff, name)
+			}
+		}
+		const dictionary = "const TcFzScalars"
+		if decl(text, dictionary, "\n\n") != decl(hosted, dictionary, "\n\n") {
+			diff = append(diff, "TcFzScalars")
+		}
+		return diff
+	}
+	if got := differences(hosted); len(got) != 0 {
+		t.Errorf("std.text and std.testing text-case declarations differ: %v", got)
+	}
+	planted := strings.Replace(hosted, "c <= 0xF4", "c <= 0xF5", 1)
+	if got := differences(planted); !slices.Equal(got, []string{"TcFzScalar"}) {
+		t.Errorf("changed UTF-8 lead-byte bound: differences %v, want [TcFzScalar]", got)
 	}
 }
 

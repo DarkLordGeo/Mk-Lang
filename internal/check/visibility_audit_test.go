@@ -1,9 +1,8 @@
 // Why: ordinary visibility checks must share the access rules, while
 // public API and cross-module projections sometimes need the export bit itself.
 // What: TestVisibility_ExportedSelectors classifies direct Exported selectors.
-// How: parse check and resolve, and match selectors by file, function and
-// expression and use, counting repeated occurrences without depending on line
-// numbers.
+// How: parse check and resolve, and match selectors by file, function,
+// position-free expression and use, counting repeated occurrences.
 
 package check
 
@@ -11,6 +10,7 @@ import (
 	"fmt"
 	"go/ast"
 	"go/parser"
+	"go/printer"
 	"go/token"
 	"io/fs"
 	"os"
@@ -92,6 +92,16 @@ func TestVisibility_ExportedSelectors(t *testing.T) {
 
 func exportSelectorProblems(t *testing.T, root fs.FS, inventory []exportClassification) []string {
 	t.Helper()
+	// A file set with no source files lets the printer use the AST's
+	// structure without preserving the selector's original line breaks.
+	noPositions := token.NewFileSet()
+	spelling := func(n ast.Expr) string {
+		var out strings.Builder
+		if err := printer.Fprint(&out, noPositions, n); err != nil {
+			t.Fatal(err)
+		}
+		return out.String()
+	}
 	remaining := make(map[exportSelector]int, len(inventory))
 	for _, entry := range inventory {
 		switch entry.category {
@@ -127,9 +137,6 @@ func exportSelectorProblems(t *testing.T, root fs.FS, inventory []exportClassifi
 				t.Fatal(err)
 			}
 			f := set.File(tree.Pos())
-			spelling := func(n ast.Node) string {
-				return string(src[f.Offset(n.Pos()):f.Offset(n.End())])
-			}
 			for _, decl := range tree.Decls {
 				function := "<package scope>"
 				if fn, ok := decl.(*ast.FuncDecl); ok {
@@ -206,6 +213,10 @@ func (*view) inspect() {
 }
 
 var exposed = item.Exported
+
+func (*view[A, B]) lookup() {
+	_ = state.pick(key).slots[index].Exported
+}
 `
 	const resolver = `//go:build linux
 
@@ -219,12 +230,53 @@ func lookup() {
 		{exportSelector{"check/access.go", "(*view).inspect", "field.Exported", exportRead}, "public-API", "Copies field metadata."},
 		{exportSelector{"check/access.go", "(*view).inspect", "method.Exported", exportRead}, "public-API", "Copies method metadata."},
 		{exportSelector{"check/access.go", "<package scope>", "item.Exported", exportRead}, "public-API", "Copies item metadata."},
+		{exportSelector{"check/access.go", "(*view[A, B]).lookup", "state.pick(key).slots[index].Exported", exportRead}, "public-API", "Copies selected metadata."},
 		{exportSelector{"resolve/access.go", "lookup", "item.Exported", exportRead}, "outside-module", "Checks an imported name."},
 	}
 	cases := []struct {
 		name, file, old, replacement, want string
 	}{
 		{name: "classified"},
+		{
+			name:        "new line before selector",
+			file:        "check/access.go",
+			old:         "_ = field.Exported",
+			replacement: "\n\t_ = field.Exported",
+		},
+		{
+			name:        "wrapped field read",
+			file:        "check/access.go",
+			old:         "field.Exported",
+			replacement: "field.\n\t\tExported",
+		},
+		{
+			name:        "wrapped call and index receiver",
+			file:        "check/access.go",
+			old:         "state.pick(key).slots[index].Exported",
+			replacement: "state.pick(\n\t\tkey,\n\t).slots[\n\t\tindex]. /* field metadata */ Exported",
+		},
+		{
+			name:        "wrapped generic method receiver",
+			file:        "check/access.go",
+			old:         "*view[A, B]",
+			replacement: "*view[A,\n\tB,\n]",
+		},
+		{
+			name:        "changed selector receiver",
+			file:        "check/access.go",
+			old:         "slots[index]",
+			replacement: "slots[next]",
+			want: "check/access.go:13: (*view[A, B]).lookup: unclassified selector state.pick(key).slots[next].Exported (read). Route access through canSee/canSeeField or classify it.\n" +
+				"check/access.go: (*view[A, B]).lookup: stale classification for state.pick(key).slots[index].Exported (read, 1 unused)",
+		},
+		{
+			name:        "selector in another function",
+			file:        "check/access.go",
+			old:         "lookup()",
+			replacement: "other()",
+			want: "check/access.go:13: (*view[A, B]).other: unclassified selector state.pick(key).slots[index].Exported (read). Route access through canSee/canSeeField or classify it.\n" +
+				"check/access.go: (*view[A, B]).lookup: stale classification for state.pick(key).slots[index].Exported (read, 1 unused)",
+		},
 		{
 			name:        "new read in closure",
 			file:        "check/access.go",
@@ -289,6 +341,7 @@ func TestVisibility_ExportedSelectorUses(t *testing.T) {
 		selector, oldUse, newUse string
 	}{
 		{name: "classified", body: assignment},
+		{name: "wrapped write", body: "sig.\n\t\tExported = meth.Exported"},
 		{
 			name: "write becomes guard read",
 			body: "sig.Item, sig.Name, sig.Span = meth.ID, meth.Name, meth.Span\n\tif sig.Exported { _ = meth.Exported }",

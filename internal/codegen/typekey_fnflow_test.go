@@ -107,10 +107,9 @@ var fnFlowKeys = []uint64{
 	0xc5cdf02592046198,
 }
 
-// TestTypeKeyFnEncodesEveryPart pins the number of fields of FnType and of
-// every struct it is made of, each of which typeKeyEnc.fn writes; a new
-// field fails here until the encoder (and internal/eval's copy) writes it
-// and this count is raised.
+// TestTypeKeyFnEncodesEveryPart pins the field counts of FnType and the
+// structs that make it up, all written by the shared types.TypeKey encoder.
+// Encode a new field before raising its count.
 func TestTypeKeyFnEncodesEveryPart(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
