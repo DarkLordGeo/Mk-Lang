@@ -100,6 +100,9 @@ type semantics struct {
 	mods map[types.ModuleID]*modNode
 	// constFaults records consts whose missing value has an owning diagnostic.
 	constFaults map[types.ItemID]bool
+	// bodyFaults records functions and literals whose poisoned body has an
+	// owning diagnostic.
+	bodyFaults map[types.ItemID]bool
 
 	// target is the synthesized Target const (target.go).
 	target targetConst

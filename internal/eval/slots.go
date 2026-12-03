@@ -437,6 +437,7 @@ func (m *Machine) answer(item types.ItemID, o *outcome) types.EvalResult {
 	case o.value != types.NoConst:
 		r.Value = o.value
 	case o.poison:
+		r.PoisonedBy = o.poisonedBy
 	case o.isStage():
 		r.Err = o.err
 	default:
@@ -475,8 +476,11 @@ func (m *Machine) constRequest(it *types.Item) types.EvalResult {
 		// A lower module's const is final; the Target item is read as one.
 		m.segs = append(m.segs, segment{fuel: m.constFuel(it.ID)})
 		var r types.EvalResult
-		if st := m.guard(func() { r.Value = m.constValue(it.ID) }); st != nil && !st.poison {
-			source.ICEf(m.req.Site, "eval: reading %s stopped", it.Key)
+		if st := m.guard(func() { r.Value = m.constValue(it.ID) }); st != nil {
+			if !st.poison {
+				source.ICEf(m.req.Site, "eval: reading %s stopped", it.Key)
+			}
+			r.PoisonedBy = st.poisonedBy
 		}
 		r.Reads.Merge(&m.segs[0].reads)
 		return r
@@ -524,6 +528,13 @@ func (m *Machine) callRequest(it *types.Item) types.EvalResult {
 	var r types.EvalResult
 	if st != nil {
 		r.Err = m.abort(st)
+		if r.Err == nil {
+			if len(m.segs) > 1 {
+				r.PoisonedBy = m.segs[1].item
+			} else if st.poison {
+				r.PoisonedBy = st.poisonedBy
+			}
+		}
 		r.Reads.Merge(&m.segs[0].reads)
 		r.Steps = m.segs[0].steps
 		return r

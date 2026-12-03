@@ -174,14 +174,14 @@ func (b *build) checkModule(m *modNode) {
 		})
 	}
 	acct.evalCause = s.ev.ConstPoison
-	acct.imported = s.accountsForConst
+	acct.imported = s.accountsForItem
 	for _, h := range held {
 		m.evalPoison.Store(true)
 		if !acct.covers(h.reads) {
 			m.cdiags = append(m.cdiags, h.d)
 		}
 	}
-	s.finishConstAccounting(m, acct)
+	s.finishAccounting(m, acct)
 	if d := w.writeTargetValue(m); d != nil {
 		m.cdiags = append(m.cdiags, d)
 	}
@@ -340,53 +340,82 @@ func (a *accounting) proof(c types.ItemID) poisonProof {
 	return p
 }
 
-// finishConstAccounting publishes the missing consts with a proven cause.
-// A hit can replay local diagnostic ownership, not an imported proof.
-// An imported proof can be omitted only if no interface consumer or
-// runnable body can ask for that const's value.
-func (s *semantics) finishConstAccounting(m *modNode, acct *accounting) {
-	var explained []types.ItemID
+// finishAccounting publishes missing consts and poisoned bodies with a
+// proven cause. A hit can replay local diagnostic ownership, not an
+// imported proof. An imported const proof can be omitted only if no
+// interface consumer or runnable body can ask for that const's value.
+func (s *semantics) finishAccounting(m *modNode, acct *accounting) {
+	var explainedConsts []types.ItemID
+	var explainedBodies []types.ItemID
 	var used map[types.ItemID]bool
 	for _, id := range m.mod.Items {
 		it := s.items.Get(id)
-		d, ok := it.Decl.(*types.ConstDecl)
-		if !ok || d.HasValue {
+		if d, ok := it.Decl.(*types.ConstDecl); ok {
+			if d.HasValue {
+				continue
+			}
+			switch acct.proof(id) {
+			case proofImported:
+				if !m.evalPoison.Load() && !it.Exported && d.Section == "" && len(m.cdiags)+len(m.fdiags) == 0 {
+					if used == nil {
+						used = s.liveConstReads(m.mod.Items)
+					}
+					if !used[id] {
+						continue // a private value whose readers were all pruned
+					}
+				}
+				m.evalPoison.Store(true)
+			case proofLocal:
+			default:
+				m.evalPoison.Store(true)
+				continue
+			}
+			explainedConsts = append(explainedConsts, id)
+			continue
+		}
+		if it.Kind != types.KindFunc && it.Kind != types.KindLiteral {
+			continue
+		}
+		e := s.body(id)
+		if e == nil || e.state != eval.BodyPoisoned {
 			continue
 		}
 		switch acct.proof(id) {
 		case proofImported:
-			if !m.evalPoison.Load() && !it.Exported && d.Section == "" && len(m.cdiags)+len(m.fdiags) == 0 {
-				if used == nil {
-					used = s.liveConstReads(m.mod.Items)
-				}
-				if !used[id] {
-					continue // a private value whose readers were all pruned
-				}
-			}
 			m.evalPoison.Store(true)
 		case proofLocal:
 		default:
 			m.evalPoison.Store(true)
 			continue
 		}
-		explained = append(explained, id)
+		explainedBodies = append(explainedBodies, id)
 	}
-	if len(explained) == 0 {
+	if len(explainedConsts) == 0 && len(explainedBodies) == 0 {
 		return
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.constFaults == nil {
-		s.constFaults = make(map[types.ItemID]bool)
+	if len(explainedConsts) > 0 {
+		if s.constFaults == nil {
+			s.constFaults = make(map[types.ItemID]bool)
+		}
+		for _, id := range explainedConsts {
+			s.constFaults[id] = true
+		}
 	}
-	for _, id := range explained {
-		s.constFaults[id] = true
+	if len(explainedBodies) > 0 {
+		if s.bodyFaults == nil {
+			s.bodyFaults = make(map[types.ItemID]bool)
+		}
+		for _, id := range explainedBodies {
+			s.bodyFaults[id] = true
+		}
 	}
 }
 
-func (s *semantics) accountsForConst(id types.ItemID) bool {
+func (s *semantics) accountsForItem(id types.ItemID) bool {
 	s.mu.RLock()
-	explained := s.constFaults[id]
+	explained := s.constFaults[id] || s.bodyFaults[id]
 	s.mu.RUnlock()
 	if explained {
 		return true
@@ -396,10 +425,17 @@ func (s *semantics) accountsForConst(id types.ItemID) bool {
 	if m == nil || m.state.Load() == modRunning || !m.fromCache || len(m.cdiags)+len(m.fdiags) == 0 {
 		return false
 	}
-	// Only missing values qualified at the store. An unrelated failure
-	// of the module can also poison an otherwise valid const read.
-	d, ok := it.Decl.(*types.ConstDecl)
-	return ok && !d.HasValue
+	// Only missing values and poisoned bodies with local proof qualified at
+	// the store. An unrelated failure of the module can also poison an
+	// otherwise valid const read or call.
+	if d, ok := it.Decl.(*types.ConstDecl); ok {
+		return !d.HasValue
+	}
+	if it.Kind == types.KindFunc || it.Kind == types.KindLiteral {
+		e := s.body(id)
+		return e != nil && e.state == eval.BodyPoisoned
+	}
+	return false
 }
 
 // bodies is step 2 of checkModule: units and the deferred early consts,

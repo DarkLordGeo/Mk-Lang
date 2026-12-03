@@ -57,6 +57,7 @@ type tctx struct {
 	// made while resolving a const argument of a type.
 	failedTypeArg    *source.Span
 	inTypeConst      bool
+	poisonAt         source.Span    // use-site span while expanding a const initializer
 	constArgFallback []types.ItemID // unprepared const initializers being read as arguments
 	// argGens, set in a unit while finiteRequires judges one combination of
 	// the caller's finite sets, binds the caller's const generics (by index

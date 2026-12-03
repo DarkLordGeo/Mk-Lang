@@ -133,6 +133,9 @@ func (x *tctx) typeConstArg(n ast.Node, want types.TypeID) (types.ConstArg, bool
 }
 
 func (x *tctx) recordConstPoison(id types.ItemID, at source.Span) {
+	if x.poisonAt.IsValid() {
+		at = x.poisonAt
+	}
 	if x.poisoned != nil {
 		x.poisoned(id, at)
 	} else if x.sink == nil && x.m.d != nil {
@@ -515,6 +518,9 @@ func (m *Module) declConstArg(x *tctx, it *types.Item, at source.Span) (types.Co
 	x.rec.value(it.Key)
 	sub := *x
 	sub.fx, sub.item, sub.gens, sub.constParam = fx, it, nil, ""
+	if !sub.poisonAt.IsValid() {
+		sub.poisonAt = at
+	}
 	return sub.computedArg(cd.Value, want)
 }
 

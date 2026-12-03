@@ -242,8 +242,11 @@ type EvalError struct {
 type EvalResult struct {
 	Value ConstID
 	Err   *EvalError
-	Reads ReadSet
-	Steps uint64
+	// PoisonedBy is the const read or call that stopped evaluation with
+	// poison, or NoItem when none did.
+	PoisonedBy ItemID
+	Reads      ReadSet
+	Steps      uint64
 }
 
 // Evaluator runs compile-time evaluations. check calls it only through this
