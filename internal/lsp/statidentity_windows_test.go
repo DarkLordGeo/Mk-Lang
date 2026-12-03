@@ -1,7 +1,7 @@
 // Why: a closed std dependency can change without notifying the editor.
-// What: TestLSPStatIdentity_ClosedModuleWithoutWatcher.
-// How: browse an importer, warm the dependency's module cache, and compare
-// diagnostics after a same-stat rewrite with those from a fresh server.
+// What: Windows std-browser module-cache and references tests.
+// How: rewrite closed std files without changing their stats or sending
+// watcher events, then compare warm answers with a fresh server's.
 
 package lsp
 
@@ -18,22 +18,7 @@ import (
 )
 
 func TestLSPStatIdentity_ClosedModuleWithoutWatcher(t *testing.T) {
-	std := t.TempDir()
-	const src = "../../std"
-	must(t, fs.WalkDir(os.DirFS(src), ".", func(rel string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return err
-		}
-		if ext := filepath.Ext(rel); ext != ".mk" && ext != ".def" {
-			return nil
-		}
-		b, err := os.ReadFile(filepath.Join(src, rel))
-		if err != nil {
-			return err
-		}
-		return writeStatIdentitySource(std, rel, string(b))
-	}))
-
+	std := copyStatIdentityStd(t)
 	const use = "import std.identitydep\n\nexport Use(): int {\n    return identitydep.Value()\n}\n"
 	const original = "export Value(): int {\n    return 1\n}\n"
 	const next = "export Value(): bool {\n    return true\n}\n"
@@ -62,16 +47,7 @@ func TestLSPStatIdentity_ClosedModuleWithoutWatcher(t *testing.T) {
 		t.Fatalf("closed dependency was not a warm module hit: %v", res.Trace.ModulesFromCache)
 	}
 
-	before, err := os.Stat(dep)
-	must(t, err)
-	must(t, os.WriteFile(dep, []byte(next), 0o644))
-	must(t, os.Chtimes(dep, before.ModTime(), before.ModTime()))
-	after, err := os.Stat(dep)
-	must(t, err)
-	if after.Size() != before.Size() || !after.ModTime().Equal(before.ModTime()) ||
-		after.Sys().(*syscall.Win32FileAttributeData).CreationTime != before.Sys().(*syscall.Win32FileAttributeData).CreationTime {
-		t.Fatal("rewrite changed size, last-write time or creation time")
-	}
+	rewriteStatIdentitySource(t, dep, next)
 
 	messages := func(s *Server) []string {
 		var out []string
@@ -83,6 +59,108 @@ func TestLSPStatIdentity_ClosedModuleWithoutWatcher(t *testing.T) {
 	warm, fresh := messages(s), messages(server())
 	if len(fresh) != 1 || !strings.HasPrefix(fresh[0], "E0301 ") || !slices.Equal(warm, fresh) {
 		t.Fatalf("warm diagnostics %q, fresh diagnostics %q (want both to report E0301)", warm, fresh)
+	}
+}
+
+func TestLSPStatIdentity_StdReferences(t *testing.T) {
+	std := copyStatIdentityStd(t)
+	const use = "export Value(): int {\n    return 1\n}\n\nexport Other(): int {\n    return 2\n}\n\nexport Use(): int {\n    return Value()\n}\n"
+	const original = "export Pick(): int {\n    return Value()\n}\n"
+	next := strings.Replace(original, "Value()", "Other()", 1)
+	for _, mod := range []string{"servercache", "sharedcache"} {
+		t.Run(mod, func(t *testing.T) {
+			app := filepath.Join(std, mod, "open.mk")
+			dep := filepath.Join(std, mod, "closed.mk")
+			must(t, writeStatIdentitySource(std, mod+"/open.mk", use))
+			must(t, writeStatIdentitySource(std, mod+"/closed.mk", original))
+			aged := time.Now().Add(-time.Hour).Truncate(time.Second)
+			must(t, os.Chtimes(dep, aged, aged))
+			server := func() *Server {
+				s := newServer(io.Discard, Options{StdDir: std, CacheDir: t.TempDir(), Jobs: 2})
+				s.docs.open(pathURI(app), app, 1, use)
+				r := s.rootOfPath(app)
+				if got := s.checkRoot(r).byFile[pathKey(app)]; len(got) != 0 || r.full == nil {
+					t.Fatalf("seed check: %+v (full=%v)", got, r.full != nil)
+				}
+				return s
+			}
+			line, col := lineOf(t, use, "return Value()")
+			p := referenceParams{textDocumentPositionParams: textDocumentPositionParams{
+				TextDocument: textDocumentIdentifier{URI: pathURI(app)},
+				Position:     Position{line, col + len("return ")},
+			}}
+			refs := func(s *Server) []Location {
+				t.Helper()
+				got, err := s.references(p)
+				if err != nil {
+					t.Fatalf("references: %v", err)
+				}
+				return got.([]Location)
+			}
+			s := server()
+			got := refs(s)
+			for _, path := range []string{app, dep} {
+				if !slices.ContainsFunc(got, func(l Location) bool { return l.URI == pathURI(path) }) {
+					t.Fatalf("original references do not include %s: %+v", path, got)
+				}
+			}
+			if len(got) != 2 {
+				t.Fatalf("want exactly two original references, got %+v", got)
+			}
+			k := pathKey(dep)
+			t.Cleanup(func() { globalStdFiles.Delete(k) })
+			if _, ok := globalStdFiles.Load(k); !ok || s.files.m[k] == nil {
+				t.Fatal("both scan caches must hold the closed file before the edit")
+			}
+			// Leave only the cache this case exercises.
+			if mod == "servercache" {
+				globalStdFiles.Delete(k)
+			} else {
+				delete(s.files.m, k)
+			}
+			rewriteStatIdentitySource(t, dep, next)
+
+			warm := refs(s)
+			globalStdFiles.Delete(k)
+			fresh := refs(server())
+			if len(fresh) != 1 || fresh[0].URI != pathURI(app) || !slices.Equal(warm, fresh) {
+				t.Fatalf("same-stat closed Value() -> Other(): warm references=%+v, fresh references=%+v", warm, fresh)
+			}
+		})
+	}
+}
+
+func copyStatIdentityStd(t *testing.T) string {
+	t.Helper()
+	std := t.TempDir()
+	const src = "../../std"
+	must(t, fs.WalkDir(os.DirFS(src), ".", func(rel string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		if ext := filepath.Ext(rel); ext != ".mk" && ext != ".def" {
+			return nil
+		}
+		b, err := os.ReadFile(filepath.Join(src, rel))
+		if err != nil {
+			return err
+		}
+		return writeStatIdentitySource(std, rel, string(b))
+	}))
+	return std
+}
+
+func rewriteStatIdentitySource(t *testing.T, path, text string) {
+	t.Helper()
+	before, err := os.Stat(path)
+	must(t, err)
+	must(t, os.WriteFile(path, []byte(text), 0o644))
+	must(t, os.Chtimes(path, before.ModTime(), before.ModTime()))
+	after, err := os.Stat(path)
+	must(t, err)
+	if after.Size() != before.Size() || !after.ModTime().Equal(before.ModTime()) ||
+		after.Sys().(*syscall.Win32FileAttributeData).CreationTime != before.Sys().(*syscall.Win32FileAttributeData).CreationTime {
+		t.Fatal("rewrite changed size, last-write time or creation time")
 	}
 }
 

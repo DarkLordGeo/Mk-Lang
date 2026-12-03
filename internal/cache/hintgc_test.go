@@ -14,6 +14,14 @@ import (
 	"time"
 )
 
+// hintModeInfo changes only the mode, retaining the regular file's identity.
+type hintModeInfo struct {
+	os.FileInfo
+	mode os.FileMode
+}
+
+func (f hintModeInfo) Mode() os.FileMode { return f.mode }
+
 // DirEntry.Info is an Lstat, so a symbolic link's stat record is
 // the link's and an edit of its target changes none of it. Such a stat never
 // hits, and recording one drops the record the path had.
@@ -21,10 +29,12 @@ func TestHintSymlinkNeverHits(t *testing.T) {
 	t.Parallel()
 	clk := newClock()
 	s := openTest(t, Options{Now: clk.Now})
-	h := s.LoadHints(t.TempDir())
+	root := t.TempDir()
+	h := s.LoadHints(root)
 	m := clk.Now().Add(-time.Hour)
-	regular := fakeInfo{size: 47, mtime: m}
-	link := fakeInfo{size: 47, mtime: m, mode: os.ModeSymlink | 0o777}
+	writeAged(t, root, "a.mk", "aaaa", m)
+	regular := dirInfo(t, root, "a.mk")
+	link := hintModeInfo{regular, os.ModeSymlink | 0o777}
 
 	// Every system: the rule, on a stat that says symlink.
 	h.Record("a.mk", regular, clk.Now(), testKey(1))
@@ -42,9 +52,14 @@ func TestHintSymlinkNeverHits(t *testing.T) {
 		t.Error("a recorded symlink's stat hit")
 	}
 	for _, mode := range []os.FileMode{os.ModeIrregular, os.ModeNamedPipe, os.ModeDevice} {
-		h.Record("b.mk", fakeInfo{size: 4, mtime: m, mode: mode}, clk.Now(), testKey(3))
-		if _, ok := h.Lookup("b.mk", fakeInfo{size: 4, mtime: m, mode: mode}); ok {
+		h.Record("b.mk", regular, clk.Now(), testKey(3))
+		special := hintModeInfo{regular, mode}
+		if _, ok := h.Lookup("b.mk", special); ok {
 			t.Errorf("a stat of mode %v hit", mode)
+		}
+		h.Record("b.mk", special, clk.Now(), testKey(3))
+		if _, ok := h.Lookup("b.mk", regular); ok {
+			t.Errorf("recording mode %v kept the path's old record", mode)
 		}
 	}
 
@@ -88,8 +103,9 @@ func TestHintRacyAnchoredAtStat(t *testing.T) {
 	src := t.TempDir()
 	h := s.LoadHints(src)
 	T := clk.Now()
-	fi := fakeInfo{size: 4, mtime: T} // a coarse clock: an edit at T+1s keeps mtime T
+	writeAged(t, src, "a.mk", "aaaa", T)
 	statAt := s.Now()
+	fi := dirInfo(t, src, "a.mk")
 	clk.Add(2500 * time.Millisecond)
 	h.Record("a.mk", fi, statAt, testKey(1))
 	if _, ok := h.Lookup("a.mk", fi); ok {
