@@ -3,7 +3,8 @@
 // caller's receiver is made that slice; eval and the native code must agree.
 // The instance-limit walk must also stop at a const whose evaluation failed.
 // What: sliceThree, TestSliceCallerAtCompileTime,
-// TestSliceCallerAgreesNative and TestWalkLeavesFailedConstReaders.
+// TestSliceSelfReborrowAtCompileTime, TestSliceCallerAgreesNative and
+// TestWalkLeavesFailedConstReaders.
 // How: checks consts that call Slice[T] functions, builds the same program
 // natively and compares, and checks a program that reads a failing const.
 
@@ -66,6 +67,36 @@ const B: int = [0; 1][ThreeFirst() - 3]
 
 export Main(sys: &System): int {
     return A + B
+}
+`
+	clean(t, check(t, Config{Root: writeTree(t, map[string]string{"m.mk": src})}))
+}
+
+// TestSliceSelfReborrowAtCompileTime: GetMut passes its mut self to Len as
+// &self, a reborrow of *self that mono makes a reslice of self; the deref
+// step it leaves behind, unused, still has the interface type Slice[int],
+// which has no layout, so eval must not ask for one. The const indexes a
+// one-element array by value - 2, so a value other than the bumped 2 is a
+// compile-time bounds error. Before the fix, the const was an E0000
+// (check.Layout: std.core.Slice has no struct or enum declaration).
+func TestSliceSelfReborrowAtCompileTime(t *testing.T) {
+	t.Parallel()
+	src := `Bump(v: mut []int) {
+    if p := v.GetMut(0) {
+        *p += 1
+    }
+}
+
+First(): int {
+    var a: [2]int = [1, 0]
+    Bump(mut a[..])
+    return a[0]
+}
+
+const A: int = [0; 1][First() - 2]
+
+export Main(sys: &System): int {
+    return A
 }
 `
 	clean(t, check(t, Config{Root: writeTree(t, map[string]string{"m.mk": src})}))
