@@ -563,7 +563,8 @@ func (m *Module) runFlows() {
 			if m.classifyPrivateFlow(j) {
 				return
 			}
-			fl, ds := m.c.signatureFlows(flowFn{sig: j.sig, mod: m.ID, env: m.c.NewEnv(j.sig.Generics), at: j.sig.Span, fix: &j.fix}, j.cl)
+			fn := flowFn{sig: j.sig, mod: m.ID, requester: j.it.ID, env: m.c.NewEnv(j.sig.Generics), at: j.sig.Span, fix: &j.fix}
+			fl, ds := m.c.signatureFlows(fn, j.cl)
 			j.sig.Flows = fl
 			if j.lit && fl.Ambiguous {
 				// A literal takes the sources of the fn type it is

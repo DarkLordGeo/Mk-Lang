@@ -34,7 +34,7 @@ type splitShape struct {
 }
 
 func (fn flowFn) accessFrom() accessFrom {
-	return accessFrom{module: fn.mod, item: fn.sig.Item}
+	return accessFrom{module: fn.mod, item: fn.requester}
 }
 
 func (c *Checker) splitShapeOf(r types.TypeID) (splitShape, bool) {

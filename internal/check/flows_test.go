@@ -39,7 +39,7 @@ func (h *hand) sig(exported bool, result types.TypeID, gens int, ps ...prm) *typ
 
 // flows runs signatureFlows on a hand-built signature.
 func (h *hand) flows(s *types.Signature, cl *flowClauses) (types.Flows, []*diag.Diagnostic) {
-	fn := flowFn{sig: s, mod: h.mod, env: h.c.NewEnv(s.Generics), at: s.Span}
+	fn := flowFn{sig: s, mod: h.mod, requester: types.NoItem, env: h.c.NewEnv(s.Generics), at: s.Span}
 	return h.c.signatureFlows(fn, cl)
 }
 
