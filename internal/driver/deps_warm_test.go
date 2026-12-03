@@ -11,6 +11,7 @@
 package driver
 
 import (
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -20,6 +21,7 @@ import (
 	"sync"
 	"testing"
 
+	"mk/internal/toolchain"
 	"mk/internal/types"
 )
 
@@ -29,54 +31,59 @@ var (
 	stdSeedSeq   int
 )
 
+// stdSeedKey uses the same inputs as drivertest's seed key (cache_seed.go).
+// These tests cannot import drivertest because it imports driver.
 func stdSeedKey(kind string, cfgs ...Config) (string, bool) {
-	if testSeedRoot == "" {
+	// Directory overrides can change in place. Do not remember a seed for
+	// one, even when the directory came from the environment.
+	if testSeedRoot == "" || os.Getenv("MK_STD") != "" || os.Getenv("MK_KITS") != "" ||
+		os.Getenv("MK_COLLECTIONS") != "" || os.Getenv("MK_CACHE_VERIFY") == "1" {
 		return "", false
 	}
 	var b strings.Builder
 	b.WriteString(kind)
 	for _, c := range cfgs {
-		if c.StdDir != "" || c.ReadFile != nil || len(c.Overlay) > 0 ||
-			c.TestHooks.OnStage != nil || c.TestHooks.WrapFS != nil || c.TestHooks.PanicIn != "" ||
-			c.TestHooks.UntypeConst != "" || c.TestHooks.MaxFileSize != 0 || c.TestHooks.ICEAt != "" ||
-			c.TestHooks.CheckPastNames || c.TestHooks.CImportWhole || c.TestHooks.OnLL != nil ||
-			c.TestHooks.OnPack != nil || c.TestHooks.LLDir != "" || c.TestHooks.PlaceObject != nil ||
-			c.TestHooks.EmitMissObjects || c.TestHooks.StoreWritesDelay != 0 || c.TestHooks.SlowFunc != 0 ||
-			c.TestHooks.CacheNow != nil || c.KitsDir != "" {
+		h := c.TestHooks
+		if c.StdDir != "" || c.KitsDir != "" || len(c.Collections) != 0 ||
+			c.ReadFile != nil || len(c.Overlay) != 0 || c.KeepSyntaxFor != nil ||
+			c.Bin != "" || c.StdTests != "" || c.MaxDiags != 0 || c.Timings != nil ||
+			c.CacheVerify || c.CacheBudget != 0 || len(c.ExtraObjects) != 0 ||
+			c.PGOFile != "" || (c.PGO != PGODefault && c.PGO != PGOOff) ||
+			h.OnStage != nil || h.WrapFS != nil || h.PanicIn != "" || h.UntypeConst != "" ||
+			h.MaxFileSize != 0 || h.ICEAt != "" || h.CheckPastNames || h.CImportWhole ||
+			h.OnLL != nil || h.OnPack != nil || h.LLDir != "" || h.PlaceObject != nil ||
+			h.EmitMissObjects || h.StoreWritesDelay != 0 || h.SlowFunc != 0 || h.CacheNow != nil ||
+			h.OnLink != nil || h.NoRunner || h.NoOverflowChecks || h.NoBoundsChecks ||
+			h.HTTPClient != nil || h.SysViews != nil || h.SysViewWhole || h.HostSDK != nil ||
+			h.OnVersionRun != nil || h.NoTrapForm {
 			return "", false
 		}
-		b.WriteByte('|')
-		b.WriteString(c.BuildID.String())
-		b.WriteByte(',')
-		b.WriteString(c.Target.Name)
-		b.WriteByte(',')
-		b.WriteString(strconv.Itoa(int(c.Profile)))
-		b.WriteByte(',')
-		b.WriteString(c.CPU)
-		b.WriteByte(',')
-		b.WriteString(strconv.Itoa(int(c.Backend)))
-		b.WriteByte(',')
-		b.WriteString(strconv.FormatBool(c.ReleaseFront))
-		b.WriteByte(',')
-		b.WriteString(strconv.FormatBool(c.GenView))
-		b.WriteByte(',')
-		b.WriteString(strconv.FormatBool(c.KeepSyntax))
-		b.WriteByte(',')
-		b.WriteString(strconv.FormatBool(c.BrowseStd))
-		b.WriteByte(',')
-		b.WriteString(strconv.FormatBool(c.LazyStd))
-		b.WriteByte(',')
-		b.WriteString(strconv.FormatBool(c.LTOOff))
-		b.WriteByte(',')
-		b.WriteString(strconv.FormatBool(c.Debug))
-		b.WriteByte(',')
-		b.WriteString(strconv.FormatBool(c.Size))
-		b.WriteByte(',')
-		b.WriteString(strconv.FormatBool(c.Symbols))
-		b.WriteByte(',')
-		b.WriteString(strconv.FormatBool(c.FramePointers))
-		b.WriteByte(',')
-		b.WriteString(strconv.FormatBool(c.Cover))
+		// A build with unresolved tools depends on discovery and the current
+		// files it finds. Reuse only when the caller supplies their identity.
+		if c.LLVMDir != "" || (kind == "build" && c.Tools == nil) {
+			return "", false
+		}
+		tools := ""
+		if c.Tools != nil {
+			tools = c.Tools.Identity().String()
+		}
+		target := c.Target
+		if target.Name == "" {
+			target = HostTarget()
+		}
+		tune := c.Tune
+		if tune.IsZero() {
+			var err error
+			tune, err = toolchain.Baked()
+			if err != nil {
+				return "", false // the session reports the invalid tuning
+			}
+		}
+		fmt.Fprintf(&b, "\n%q %q %#v %d %q %d %d %#v %v", c.BuildID.String(), tools,
+			target, c.Profile, c.CPU, c.Backend, c.PGO, tune, [...]bool{
+				c.ReleaseFront, c.GenView, c.KeepSyntax, c.BrowseStd, c.LazyStd, c.AllTargets,
+				c.LTOOff, c.Debug, c.Size, c.Symbols, c.FramePointers, c.Cover,
+			})
 	}
 	return b.String(), true
 }
