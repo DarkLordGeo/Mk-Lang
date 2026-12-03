@@ -234,7 +234,7 @@ Check(): int {
 | You wrote | Write in Mk | Code |
 |---|---|---|
 | An item named `Plain`, `Send`, `Share`, `Freeze`, `Target`, `Cast` or `Assert`, or a local or field named `fields` or `some` | Another name: these are universe names. A variant or a method may use one | E0102 |
-| A parameter `view`, `gen`, `scope`, `type` or `test` | `view_`, or a better name: these are keywords | E0102 |
+| A parameter `view`, `gen`, `scope`, `type` or `test` | A name that says what it holds (`batch`, `v`): these are keywords | E0102 |
 | `x := 4` inside a block that already has `x` | A new name: no local hides another | E0206 |
 | `_x` for a value you mean to ignore | `_ = e`, or `_` in a pattern | E0207 |
 | A local or an import never used | Remove it. A parameter may go unused, with no `_ = p` | E0208 |
