@@ -4,6 +4,12 @@
 package lsp
 
 var surfaceDocs2 = map[string]surfaceDoc{
+	"Records.New":                       {Module: "std.csv", Lines: []string{"Records.New(r: mut Reader, buf: mut []u8, o: &Options): Records from r, buf"}},
+	"Records.Next":                      {Module: "std.csv", Lines: []string{"Records.Next(mut self): csv.Error!?Record from self"}},
+	"Ref.Get":                           {Module: "std.dyn", Lines: []string{"Ref.Get[T](&self): &T from self"}},
+	"Ref.Is":                            {Module: "std.dyn", Lines: []string{"Ref.Is[T](&self): bool"}},
+	"Ref.Mut":                           {Module: "std.dyn", Lines: []string{"Ref.Mut[T](mut self): mut T from self"}},
+	"Ref.Of":                            {Module: "std.dyn", Lines: []string{"Ref.Of[T](x: mut T): Ref from x"}},
 	"Reg.New":                           {Module: "std.mmio", Lines: []string{"Reg[T].New(addr: uint): Reg[T]"}},
 	"Reg.Read":                          {Module: "std.mmio", Lines: []string{"Reg[T].Read(&self): T"}},
 	"Reg.Write":                         {Module: "std.mmio", Lines: []string{"Reg[T].Write(&self, x: T)"}},
@@ -121,12 +127,6 @@ var surfaceDocs2 = map[string]surfaceDoc{
 	"Shared.Free":                       {Module: "std.sync", Lines: []string{"Shared[T].Free(self, h: &Heap)"}},
 	"Shared.New":                        {Module: "std.sync", Lines: []string{"Shared[T].New(h: &Heap, x: T): OutOfMemory!Shared[T] from h, x"}},
 	"Shared.Ref":                        {Module: "std.sync", Lines: []string{"Shared[T].Ref(&self): &T"}},
-	"SharedArena.Clone":                 {Module: "std.sync", Lines: []string{"SharedArena[T].Clone(&self): SharedArena[T]"}},
-	"SharedArena.Free":                  {Module: "std.sync", Lines: []string{"SharedArena[T].Free(self)"}},
-	"SharedArena.New":                   {Module: "std.sync", Lines: []string{"SharedArena[T].New[C, E](h: &Heap, ctx: mut C, const build: fn(a: &Arena into a, ctx: mut C): E!T from a): E|OutOfMemory!SharedArena[T]"}},
-	"SharedArena.Next":                  {Module: "std.sync", Lines: []string{"SharedArena[T].Next[C, E](&self, ctx: mut C, const build: fn(a: &Arena into a, v: &T, ctx: mut C): E!T from a): E|OutOfMemory!SharedArena[T]"}},
-	"SharedArena.With":                  {Module: "std.sync", Lines: []string{"SharedArena[T].With[S, C](&self, side: S, ctx: mut C, const f: fn(v: &T, side: S, ctx: mut C) *ctx into ctx) *ctx into ctx"}},
-	"SharedArena.WithView":              {Module: "std.sync", Lines: []string{"SharedArena[T].WithView[A, U: Plain, S, C](&self, arg: A, const make: fn(v: &T, arg: A): U from v, arg, side: S, ctx: mut C, const f: fn(u: &U, side: S, ctx: mut C) *ctx into ctx) *ctx into ctx"}},
 	"SharedDatagram.Close":              {Module: "std.net", Lines: []string{"SharedDatagram.Close(self)"}},
 	"SharedDatagram.LocalAddr":          {Module: "std.net", Lines: []string{"SharedDatagram.LocalAddr(&self): Addr"}},
 	"SharedDatagram.Port":               {Module: "std.net", Lines: []string{"SharedDatagram.Port(&self): int"}},

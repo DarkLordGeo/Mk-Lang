@@ -1,13 +1,14 @@
-// Why: some values have no single owner and keep their parts in an arena
-// (an immutable catalog generation, a parsed configuration many tasks read).
-// They must be freed, arena and all, when the last task drops them. Shared
-// cannot hold an Arena (its last Free of a linear value panics, and an
-// Arena is not Send), and a struct that owns an arena and points into it
-// cannot move (E0503).
+// Why: some values have no single owner and keep their parts in an arena:
+// a catalog generation every transaction reads, a cached query plan many
+// sessions run, a compiled kernel whose code range goes back to the JIT
+// when its last executor is done. They must be freed, arena and all, when
+// the last task drops them. Shared cannot hold an Arena (its last Free of
+// a linear value panics, and an Arena is not Send), and a struct that owns
+// an arena and points into it cannot move (E0503).
 //
-// What: sync.SharedArena[T], a reference-counted value built in an arena of
-// its own: New, Next, Clone, With, WithView and Free. This mem_ file holds
-// its unsafe blocks.
+// What: mem.FrozenArena[Root], a reference-counted value built in an arena
+// of its own and frozen after the build: New, Next, Clone, With, WithView
+// and Free.
 //
 // How: one box on the heap holds an atomic count, the Heap's address (the
 // process heap is static), a core.HeapArena on that Heap, and the value.
@@ -16,10 +17,11 @@
 // alone (`from a`; parts of it may point at other parts, `a into a`), and
 // build may write into its ctx only what holds no loan (its type declares
 // no `into` ctx), so the value reaches nothing the box does not own and a
-// handle holds no loan. After the build nothing reaches the arena but the
-// last Free, which drops the value, frees the arena's chunks and then the
-// box, on whichever task frees last: a HeapArena is std's Send arena,
-// since its source is a Heap, which is Share.
+// handle holds no loan. After the build nothing allocates in the arena and
+// nothing but the last Free reaches it: the last Free drops the value,
+// frees the arena's chunks and then the box, on whichever task frees last
+// (a HeapArena is std's Send arena, since its source is a Heap, which is
+// Share), and returns true.
 //
 // The value is read only inside With's callback (or WithView's, through a
 // view of it), as a parameter: a function boundary turns what lies behind
@@ -33,41 +35,45 @@
 import std.raw
 import std.core
 
-/// A handle on a value of type T built in an arena of its own, in a
-/// reference-counted box on the heap: an immutable snapshot many tasks
-/// read, such as a catalog generation, whose strings and slices live in
-/// that arena. Every handle reaches the same value, read-only and only
-/// inside With. The box, the arena and the value live until the last
-/// handle is freed; the next version of the value is a new box (Next), so
-/// a reader keeps the version it holds.
+/// A handle on a value of type Root built in an arena of its own, in a
+/// reference-counted box on the heap: a snapshot many tasks read, such as
+/// a catalog generation, a cached plan or a compiled kernel, whose strings
+/// and slices live in that arena. Frozen: the arena takes no allocation
+/// after the build, and every handle reads the same value only inside
+/// With, by `&` (an atomic field may still change through `&`: a kernel's
+/// state, a hit counter). The box, the arena and the value live until the
+/// last handle is freed; the next version of the value is a new box
+/// (Next), so a reader keeps the version it holds.
 ///
-/// Linear: end each handle with Free. Send and Share when T is Send and
-/// Share. A handle holds no loan: the box is on the process heap, which is
-/// static, and the value borrows only the box's arena, so a handle is not a
-/// view. T may not be linear: New and Next panic with code 8, since the
-/// last Free drops the value with its arena. A cycle of handles leaks, with
-/// no safety consequence.
-export linear struct SharedArena[T] {
-    ptr: *ArenaBox[T]
+/// Linear: end each handle with Free, which reports whether it was the
+/// last. Send and Share exactly when Root is Send and Share. A handle holds
+/// no loan: the box is on the process heap, which is static, and the value
+/// borrows only the box's arena, so a handle is not a view. Root may not
+/// be linear: New and Next panic with code 8, since the last Free drops
+/// the value with its arena. A cycle of handles leaks, with no safety
+/// consequence.
+export linear struct FrozenArena[Root] {
+    ptr: *ArenaBox[Root]
 }
 
-struct ArenaBox[T] {
+struct ArenaBox[Root] {
     count: raw.Atomic[i64]
     heap: *Heap
     arena: core.HeapArena
-    value: T
+    value: Root
 }
 
 // A handle may cross to another task, and two tasks may share one by &,
-// when T may: the value is only read (With gives &T), the count changes
+// when Root may: the value is only read (With gives &Root; what changes
+// through & is Root's own Share business, an atomic), the count changes
 // only atomically, and the arena is touched only by the build (before any
 // handle exists, on the task that calls New or Next) and by the last Free,
 // on whichever task that is. Moving the arena's last use to another task
 // is what HeapArena is Send for: an Arena is not Send because its chunk
 // source may be confined to one task, and a HeapArena's source is always a
 // Heap, which is Share.
-unsafe impl[T: Send + Share] Send for SharedArena[T] {}
-unsafe impl[T: Send + Share] Share for SharedArena[T] {}
+unsafe impl[Root: Send + Share] Send for FrozenArena[Root] {}
+unsafe impl[Root: Send + Share] Share for FrozenArena[Root] {}
 
 /// A first handle on a new box whose value build makes, from ctx, in a new
 /// arena on h. build's result may borrow only that arena (and static
@@ -77,11 +83,11 @@ unsafe impl[T: Send + Share] Share for SharedArena[T] {}
 /// count, a verdict): its type declares no `into` ctx. Fails with build's
 /// error, or OutOfMemory when h refuses the box or the arena's first
 /// chunk; then everything New took is given back. Write C and E in
-/// brackets: `New[Seed, OutOfMemory](h, mut seed, Build)`. A linear T
+/// brackets: `New[Seed, OutOfMemory](h, mut seed, Build)`. A linear Root
 /// panics with code 8. O(1) plus build; allocates one box in h, the
 /// arena's chunks, and what build puts in the arena.
-export SharedArena[T].New[C, E](h: &Heap, ctx: mut C, const build: fn(a: &Arena into a, ctx: mut C): E!T from a): E|OutOfMemory!SharedArena[T] {
-    p := try NewArenaBox[T](h)
+export FrozenArena[Root].New[C, E](h: &Heap, ctx: mut C, const build: fn(a: &Arena into a, ctx: mut C): E!Root from a): E|OutOfMemory!FrozenArena[Root] {
+    p := try NewArenaBox[Root](h)
     x := build(ArenaAt(p), ctx) else e {
         DropArenaBox(p)
         fail e
@@ -89,7 +95,7 @@ export SharedArena[T].New[C, E](h: &Heap, ctx: mut C, const build: fn(a: &Arena 
     unsafe "p is the fresh box NewArenaBox made, whose value slot is unwritten; x borrows only the box's arena (build's from a), which the box keeps until the last Free" {
         raw.Write(raw.Of(&(*p).value), x)
     }
-    return SharedArena[T](ptr: p)
+    return FrozenArena[Root](ptr: p)
 }
 
 /// A first handle on a new box, on the same heap as this one, whose value
@@ -100,8 +106,8 @@ export SharedArena[T].New[C, E](h: &Heap, ctx: mut C, const build: fn(a: &Arena 
 /// own error E (a change the value refuses), and then nothing is made.
 /// This handle is unchanged. Failures and costs are New's; write C and E
 /// in brackets.
-export SharedArena[T].Next[C, E](&self, ctx: mut C, const build: fn(a: &Arena into a, v: &T, ctx: mut C): E!T from a): E|OutOfMemory!SharedArena[T] {
-    p := try NewArenaBox[T](ArenaHeapAt(self.ptr))
+export FrozenArena[Root].Next[C, E](&self, ctx: mut C, const build: fn(a: &Arena into a, v: &Root, ctx: mut C): E!Root from a): E|OutOfMemory!FrozenArena[Root] {
+    p := try NewArenaBox[Root](ArenaHeapAt(self.ptr))
     x := build(ArenaAt(p), ArenaValueAt(self.ptr), ctx) else e {
         DropArenaBox(p)
         fail e
@@ -109,25 +115,25 @@ export SharedArena[T].Next[C, E](&self, ctx: mut C, const build: fn(a: &Arena in
     unsafe "p is the fresh box NewArenaBox made, whose value slot is unwritten; x borrows only that box's arena (build's from a), which the box keeps until the last Free" {
         raw.Write(raw.Of(&(*p).value), x)
     }
-    return SharedArena[T](ptr: p)
+    return FrozenArena[Root](ptr: p)
 }
 
 /// One more handle on the same box. The count's overflow panics with code
 /// 1. The count's change orders nothing: the new handle comes from a live
 /// one, which already keeps the box alive. Not a cancellation point. O(1);
 /// allocates nothing.
-export SharedArena[T].Clone(&self): SharedArena[T] {
+export FrozenArena[Root].Clone(&self): FrozenArena[Root] {
     c := ArenaCountAt(self.ptr)
     // The increment orders nothing (see above); the decrement on overflow
     // undoes it before the panic.
     if c.Add(1) == MaxArenaCount {
         _ = c.Add(-1)
-        raw.Fail(1, "SharedArena.Clone: reference count overflow")
+        raw.Fail(1, "FrozenArena.Clone: reference count overflow")
     }
-    return SharedArena[T](ptr: self.ptr)
+    return FrozenArena[Root](ptr: self.ptr)
 }
 
-/// Calls f(value, side, ctx): the one way to read the shared value. f gets
+/// Calls f(value, side, ctx): the one way to read the frozen value. f gets
 /// the value as a parameter, so nothing it reads there (at any depth: a str
 /// or slice inside it lives in this box's arena) can leave f: f has no
 /// result and may store into ctx only what ctx already reaches
@@ -137,7 +143,7 @@ export SharedArena[T].Clone(&self): SharedArena[T] {
 /// handle's value), which wrapping ctx would make look stored into ctx.
 /// The handle stays borrowed while f runs. O(1) besides f; allocates
 /// nothing.
-export SharedArena[T].With[S, C](&self, side: S, ctx: mut C, const f: fn(v: &T, side: S, ctx: mut C) *ctx into ctx) *ctx into ctx {
+export FrozenArena[Root].With[S, C](&self, side: S, ctx: mut C, const f: fn(v: &Root, side: S, ctx: mut C) *ctx into ctx) *ctx into ctx {
     f(ArenaValueAt(self.ptr), side, ctx)
 }
 
@@ -148,50 +154,56 @@ export SharedArena[T].With[S, C](&self, side: S, ctx: mut C, const f: fn(v: &T, 
 /// may borrow both; f gets it by reference, as With's f gets the value, so
 /// nothing read through it leaves f. make and f are const, so the wrapper
 /// can take its own f as const and pass it on: a caller of the wrapper may
-/// then give a literal that reads its locals. O(1) besides make and f;
-/// allocates nothing.
-export SharedArena[T].WithView[A, U: Plain, S, C](&self, arg: A, const make: fn(v: &T, arg: A): U from v, arg, side: S, ctx: mut C, const f: fn(u: &U, side: S, ctx: mut C) *ctx into ctx) *ctx into ctx {
+/// then give a literal that reads its locals. With cannot do this: its
+/// callback would have to call the wrapper's const f, and a literal may
+/// neither read a const fn parameter nor be given one as a value (E0705).
+/// O(1) besides make and f; allocates nothing.
+export FrozenArena[Root].WithView[A, U: Plain, S, C](&self, arg: A, const make: fn(v: &Root, arg: A): U from v, arg, side: S, ctx: mut C, const f: fn(u: &U, side: S, ctx: mut C) *ctx into ctx) *ctx into ctx {
     u := make(ArenaValueAt(self.ptr), arg)
     f(&u, side, ctx)
 }
 
-/// Ends this handle. The last handle drops the value, returns the arena's
-/// chunks to the heap and frees the box; any other handle only lowers the
-/// count. Each Free is a release of its handle's uses of the value, and
-/// the last one an acquire of them all, so the task that frees the arena
-/// sees every other handle's use as done. O(the arena's chunks) for the
-/// last handle, O(1) for any other; allocates nothing.
-export SharedArena[T].Free(self) {
-    SharedArena(ptr) := self
+/// Ends this handle and returns whether it was the last. The last handle
+/// drops the value, returns the arena's chunks to the heap, frees the box
+/// and returns true; any other handle only lowers the count and returns
+/// false. Exactly one Free of a box returns true. Each Free is a release of
+/// its handle's uses of the value, and the last one an acquire of them
+/// all, so when Free returns true every other handle's With has ended: the
+/// caller may then give back what the value named by plain data (a code
+/// range it copied out through With). O(the arena's chunks) for the last
+/// handle, O(1) for any other; allocates nothing.
+export FrozenArena[Root].Free(self): bool {
+    FrozenArena(ptr) := self
     // The decrement is a release of this handle's reads, and the one that
     // finds 1 (the last) an acquire of every other handle's: the ordering
     // edge that lets the last Free drop what other tasks read.
     if ArenaCountAt(ptr).Add(-1) != 1 {
-        return
+        return false
     }
     unsafe "the last handle: the value is initialized and not linear (NewArenaBox checked), and no other handle reaches it" {
         raw.Forget(raw.Read(raw.Of(&(*ptr).value)))
     }
     DropArenaBox(ptr)
+    return true
 }
 
 // MaxArenaCount is the largest count; Clone of a box at it would wrap.
 const MaxArenaCount: i64 = 9223372036854775807
 
 // NewArenaBox allocates a box on h with a count of 1, h, and a new arena
-// on h; its value is left unwritten for the caller. A linear T panics with
-// code 8 before anything is allocated.
-NewArenaBox[T](h: &Heap): OutOfMemory!*ArenaBox[T] {
-    if raw.IsLinear[T]() {
-        raw.Fail(8, "SharedArena of a linear value: the last Free would drop it unended")
+// on h; its value is left unwritten for the caller. A linear Root panics
+// with code 8 before anything is allocated.
+NewArenaBox[Root](h: &Heap): OutOfMemory!*ArenaBox[Root] {
+    if raw.IsLinear[Root]() {
+        raw.Fail(8, "FrozenArena of a linear value: the last Free would drop it unended")
     }
-    q := core.AllocBytes(h.Alloc(), core.SizeOfT[ArenaBox[T]](), core.AlignOfT[ArenaBox[T]]())
+    q := core.AllocBytes(h.Alloc(), core.SizeOfT[ArenaBox[Root]](), core.AlignOfT[ArenaBox[Root]]())
     if raw.IsNull(q) {
         fail OutOfMemory
     }
-    p := ArenaBoxAt[T](q)
+    p := ArenaBoxAt[Root](q)
     arena := core.HeapArena.New(h) else {
-        core.FreeBytes(h.Alloc(), q, core.SizeOfT[ArenaBox[T]](), core.AlignOfT[ArenaBox[T]]())
+        core.FreeBytes(h.Alloc(), q, core.SizeOfT[ArenaBox[Root]](), core.AlignOfT[ArenaBox[Root]]())
         fail OutOfMemory
     }
     // The count starts at 1 for the handle New or Next returns; nothing
@@ -207,25 +219,25 @@ NewArenaBox[T](h: &Heap): OutOfMemory!*ArenaBox[T] {
 // DropArenaBox frees box p's arena, then the box, into the box's heap:
 // New's or Next's failed build, or the last Free after the value is
 // dropped. Nothing reaches the arena or the box any more.
-DropArenaBox[T](p: *ArenaBox[T]) {
+DropArenaBox[Root](p: *ArenaBox[Root]) {
     h := ArenaHeapAt(p)
     unsafe "the arena is initialized and nothing reaches it: build failed, or the last handle dropped the value; it is moved out of the box once and freed" {
         a := raw.Read(raw.Of(&(*p).arena))
         a.Free()
     }
-    core.FreeBytes(h.Alloc(), ArenaBoxBytes(p), core.SizeOfT[ArenaBox[T]](), core.AlignOfT[ArenaBox[T]]())
+    core.FreeBytes(h.Alloc(), ArenaBoxBytes(p), core.SizeOfT[ArenaBox[Root]](), core.AlignOfT[ArenaBox[Root]]())
 }
 
 // ArenaBoxAt and ArenaBoxBytes are pointer casts; nothing is dereferenced.
-ArenaBoxAt[T](q: *u8): *ArenaBox[T] {
-    unsafe "a pointer cast of a fresh allocation sized and aligned for ArenaBox[T]" {
-        return raw.PtrCast[u8, ArenaBox[T]](q)
+ArenaBoxAt[Root](q: *u8): *ArenaBox[Root] {
+    unsafe "a pointer cast of a fresh allocation sized and aligned for ArenaBox[Root]" {
+        return raw.PtrCast[u8, ArenaBox[Root]](q)
     }
 }
 
-ArenaBoxBytes[T](p: *ArenaBox[T]): *u8 {
+ArenaBoxBytes[Root](p: *ArenaBox[Root]): *u8 {
     unsafe "a pointer cast; nothing is dereferenced" {
-        return raw.PtrCast[ArenaBox[T], u8](p)
+        return raw.PtrCast[ArenaBox[Root], u8](p)
     }
 }
 
@@ -234,25 +246,25 @@ ArenaBoxBytes[T](p: *ArenaBox[T]): *u8 {
 // exists) keeps the box alive. The count changes only atomically; the heap
 // is static; the arena is read only by a build and by the last Free; the
 // value is only read through &.
-ArenaCountAt[T](p: *ArenaBox[T]): &raw.Atomic[i64] {
+ArenaCountAt[Root](p: *ArenaBox[Root]): &raw.Atomic[i64] {
     unsafe "p is the live box a handle keeps alive" {
         return &(*p).count
     }
 }
 
-ArenaHeapAt[T](p: *ArenaBox[T]): &Heap {
+ArenaHeapAt[Root](p: *ArenaBox[Root]): &Heap {
     unsafe "p is the live box a handle keeps alive; its heap is the static process heap" {
         return &*(*p).heap
     }
 }
 
-ArenaAt[T](p: *ArenaBox[T]): &Arena {
+ArenaAt[Root](p: *ArenaBox[Root]): &Arena {
     unsafe "p is the live box New or Next is filling; only build allocates in its arena, before the first handle exists" {
         return (*p).arena.Arena()
     }
 }
 
-ArenaValueAt[T](p: *ArenaBox[T]): &T {
+ArenaValueAt[Root](p: *ArenaBox[Root]): &Root {
     unsafe "p is the live box a handle keeps alive; the value is initialized and only read through &" {
         return &(*p).value
     }

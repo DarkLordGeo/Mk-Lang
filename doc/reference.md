@@ -9045,7 +9045,8 @@ The program ends at once rather than after five seconds: the early exit cancelle
 | `Cell[T]` | if `T` is `Send` | no |
 | `List`, `Map`, `Set`, `Text` (in an `Arena`) | no | no |
 | `Box[T]`, `HeapList[T]`, `HeapMap[K, V]`, `TextMap[V]`, `HeapText` | if their contents are | if their contents are |
-| `sync.Shared[T]`, `sync.SharedArena[T]` | if `T` is `Send` and `Share` | if `T` is `Send` and `Share` |
+| `sync.Shared[T]` | if `T` is `Send` and `Share` | if `T` is `Send` and `Share` |
+| `mem.FrozenArena[Root]` | if `Root` is `Send` and `Share` | if `Root` is `Send` and `Share` |
 | `fs.File`, `net.Stream` | yes | no |
 | `net.Listener` | yes | yes |
 | `Guard[T]` | no | no |
@@ -12005,10 +12006,10 @@ This table lists the importable modules and the names each one exports. The [lib
 | `std.time` | `Instant Duration Now Seconds Millis Minutes Hours Micros Nanos ParseDuration Time Wall FromUnix Date FromDate Zone Database LocalName ParseRfc3339 ParseHttpDate FormatHttpDate TimedOut Error` |
 | `std.time.tzdata` | `Database`, the embedded zones, linked only into a binary that names it |
 | `std.proc` | `Run Output Supervise WaitSignal Signal Exit Error Pipe PipeReader PipeWriter Spawn Command DefaultCommand Env Stdio Child Status Pty Pass Inherited` |
-| `std.sync` | `RwLock ReadGuard Select Selectable Shared SharedArena Semaphore Notify Barrier Once` |
+| `std.sync` | `RwLock ReadGuard Select Selectable Shared Semaphore Notify Barrier Once` |
 | `std.atomic` | `AtomicInt AtomicBool Atomic Atomic128 Spin SpinGuard Order Relaxed Acquire Release AcqRel SeqCst Fence Unordered Pause` |
 | `std.mmio` | `Load Store Fence Reg`, every call inside an unsafe block |
-| `std.mem` | `Fixed FixedHeap Fallback Counting Limit Failing Null Pool PoolIter PoolIterMut HeapPool HeapPoolIter HeapPoolIterMut Handle AllocTable OffsetOf Prefetch Zeroed AsBytes SliceAsBytes` |
+| `std.mem` | `Fixed FixedHeap Fallback Counting Limit Failing Null Pool PoolIter PoolIterMut HeapPool HeapPoolIter HeapPoolIterMut Handle FrozenArena AllocTable OffsetOf Prefetch Zeroed AsBytes SliceAsBytes` |
 | `std.coll` | `SmallList HeapSmallList SmallListIter Deque HeapDeque DequeIter DequeIterMut PriorityQueue HeapPriorityQueue BTree HeapBTree BTreeIter BTreeIterMut IndexMap HeapIndexMap IndexMapIter IndexMapIterMut Bitset HeapBitset BitsetIterOnes BTreeSet BTreeSetIter BTreeSetOpIter HeapSet HeapSetIter HeapSetOpIter` |
 | `std.text` | `Graphemes Clusters Normalize Form FoldCase Width ToUtf16 FromUtf16 WordBounds SentenceBounds Bounds ParagraphBounds BidiLevels Levels Run Direction Mirror LineBreaks Breaks Capped Sink CategoryOf Category ScriptOf Script ScriptExtensions Has Property UnicodeVersion` |
 | `std.math` | `Min Max Abs Sqrt Rng Integer AddOverflow SubOverflow MulOverflow WrapI32 WrapU32 CastSat CastSatF32 MulWide DivWide AddCarry SubBorrow`, the functions of section 18 in `f64` and with an `F32` suffix in `f32`, the integer bit operations with a width suffix, `Gcd CheckedPow CheckedPowU64 Pi E Ln2 Sqrt2 Inf Nan ShortestDigits ShortestDigitsInto ExactDigits Digits DigitMode` |
@@ -12891,14 +12892,6 @@ Shared[T].Clone(&self): Shared[T] from self.ptr
 Shared[T].Ref(&self): &T
 Shared[T].Free(self, h: &Heap)
 
-// std.sync. SharedArena below is sync.SharedArena
-SharedArena[T].New[C, E](h: &Heap, ctx: mut C, const build: fn(a: &Arena into a, ctx: mut C): E!T from a): E|OutOfMemory!SharedArena[T]
-SharedArena[T].Next[C, E](&self, ctx: mut C, const build: fn(a: &Arena into a, v: &T, ctx: mut C): E!T from a): E|OutOfMemory!SharedArena[T]
-SharedArena[T].Clone(&self): SharedArena[T]
-SharedArena[T].With[S, C](&self, side: S, ctx: mut C, const f: fn(v: &T, side: S, ctx: mut C) *ctx into ctx) *ctx into ctx
-SharedArena[T].WithView[A, U: Plain, S, C](&self, arg: A, const make: fn(v: &T, arg: A): U from v, arg, side: S, ctx: mut C, const f: fn(u: &U, side: S, ctx: mut C) *ctx into ctx) *ctx into ctx
-SharedArena[T].Free(self)
-
 Mutex[T].New(x: T): Mutex[T]
 Mutex[T].Lock(&self, io: Io): Canceled!Guard[T]
 Mutex[T].Into(self): T
@@ -13386,6 +13379,12 @@ HeapPool[T].SweepWith(mut self, const keep: fn(Handle[T], &T): bool, const relea
 HeapPool[T].Free(self, a: &Alloc)
 HeapPool[T].FreeEmpty(self, a: &Alloc)
 HeapPool[T].FreeEach(self, a: &Alloc, const release: fn(T))
+FrozenArena[Root].New[C, E](h: &Heap, ctx: mut C, const build: fn(a: &Arena into a, ctx: mut C): E!Root from a): E|OutOfMemory!FrozenArena[Root]
+FrozenArena[Root].Next[C, E](&self, ctx: mut C, const build: fn(a: &Arena into a, v: &Root, ctx: mut C): E!Root from a): E|OutOfMemory!FrozenArena[Root]
+FrozenArena[Root].Clone(&self): FrozenArena[Root]
+FrozenArena[Root].With[S, C](&self, side: S, ctx: mut C, const f: fn(v: &Root, side: S, ctx: mut C) *ctx into ctx) *ctx into ctx
+FrozenArena[Root].WithView[A, U: Plain, S, C](&self, arg: A, const make: fn(v: &Root, arg: A): U from v, arg, side: S, ctx: mut C, const f: fn(u: &U, side: S, ctx: mut C) *ctx into ctx) *ctx into ctx
+FrozenArena[Root].Free(self): bool
 
 // std.coll
 SmallList[T, N].New(a: &Arena): SmallList[T, N]

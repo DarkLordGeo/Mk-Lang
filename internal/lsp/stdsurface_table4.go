@@ -4,6 +4,12 @@
 package lsp
 
 var surfaceDocs4 = map[string]surfaceDoc{
+	"sync.Notify.NotifyOne":          {Module: "std.sync", Lines: []string{"Notify.NotifyOne(&self)"}},
+	"sync.Notify.Wait":               {Module: "std.sync", Lines: []string{"Notify.Wait(&self, io: Io): Canceled!void"}},
+	"sync.Once.Get":                  {Module: "std.sync", Lines: []string{"Once[T].Get(&self, io: Io, const init: fn(): T): Canceled!&T from self"}},
+	"sync.Once.Into":                 {Module: "std.sync", Lines: []string{"Once[T].Into(self): ?T"}},
+	"sync.Once.New":                  {Module: "std.sync", Lines: []string{"Once[T].New(): Once[T]"}},
+	"sync.ReadGuard.Ref":             {Module: "std.sync", Lines: []string{"ReadGuard[T].Ref(&self): &T"}},
 	"sync.ReadGuard.Unlock":          {Module: "std.sync", Lines: []string{"ReadGuard[T].Unlock(self)"}},
 	"sync.RwLock.Into":               {Module: "std.sync", Lines: []string{"RwLock[T].Into(self): T"}},
 	"sync.RwLock.Lock":               {Module: "std.sync", Lines: []string{"RwLock[T].Lock(&self, io: Io): Canceled!Guard[T]"}},
@@ -19,12 +25,6 @@ var surfaceDocs4 = map[string]surfaceDoc{
 	"sync.Shared.Free":               {Module: "std.sync", Lines: []string{"Shared[T].Free(self, h: &Heap)"}},
 	"sync.Shared.New":                {Module: "std.sync", Lines: []string{"Shared[T].New(h: &Heap, x: T): OutOfMemory!Shared[T] from h, x"}},
 	"sync.Shared.Ref":                {Module: "std.sync", Lines: []string{"Shared[T].Ref(&self): &T"}},
-	"sync.SharedArena.Clone":         {Module: "std.sync", Lines: []string{"SharedArena[T].Clone(&self): SharedArena[T]"}},
-	"sync.SharedArena.Free":          {Module: "std.sync", Lines: []string{"SharedArena[T].Free(self)"}},
-	"sync.SharedArena.New":           {Module: "std.sync", Lines: []string{"SharedArena[T].New[C, E](h: &Heap, ctx: mut C, const build: fn(a: &Arena into a, ctx: mut C): E!T from a): E|OutOfMemory!SharedArena[T]"}},
-	"sync.SharedArena.Next":          {Module: "std.sync", Lines: []string{"SharedArena[T].Next[C, E](&self, ctx: mut C, const build: fn(a: &Arena into a, v: &T, ctx: mut C): E!T from a): E|OutOfMemory!SharedArena[T]"}},
-	"sync.SharedArena.With":          {Module: "std.sync", Lines: []string{"SharedArena[T].With[S, C](&self, side: S, ctx: mut C, const f: fn(v: &T, side: S, ctx: mut C) *ctx into ctx) *ctx into ctx"}},
-	"sync.SharedArena.WithView":      {Module: "std.sync", Lines: []string{"SharedArena[T].WithView[A, U: Plain, S, C](&self, arg: A, const make: fn(v: &T, arg: A): U from v, arg, side: S, ctx: mut C, const f: fn(u: &U, side: S, ctx: mut C) *ctx into ctx) *ctx into ctx"}},
 	"term.AltScreen":                 {Module: "std.term", Lines: []string{"term.AltScreen(w: mut Writer, on: bool): WriteError!void"}},
 	"term.BracketedPaste":            {Module: "std.term", Lines: []string{"term.BracketedPaste(w: mut Writer, on: bool): WriteError!void"}},
 	"term.Clear":                     {Module: "std.term", Lines: []string{"term.Clear(w: mut Writer): WriteError!void"}},

@@ -1,23 +1,26 @@
-// Why: sync.SharedArena is sound only if no value read from its arena can
+// Why: mem.FrozenArena is sound only if no value read from its arena can
 // outlive the last Free, and that rests on the compiler refusing every way
-// out of With and build; a refused way must stay refused.
-// What: TestSTDSYNC_SharedArenaRejects (each escape fails to build with its
-// diagnostic, and the accepted controls build), and
-// TestSTDSYNC_SharedArenaLinearPanics (a linear T panics with code 8).
+// out of With and build; a refused way must stay refused. Its blocks must
+// pass with one carrier and with many.
+// What: TestSTDMEM_FrozenArenaRejects (each escape fails to build with its
+// diagnostic, and the accepted controls build), TestSTDMEM_FrozenArenaBlocks
+// (mem/tests_frozenarena.mk with 1 and 8 carriers), and
+// TestSTDMEM_FrozenArenaLinearPanics (a linear Root panics with code 8).
 // How: each case is a program over a copy of std (buildSyncQuiet); the
-// blocks that run (Clone, Free, Next, tasks, flat heap) are in
-// sync/tests_sharedarena.mk under TestSTDSYNC_TestBlocks.
+// blocks run under mk test --std=std.mem --run FrozenArena.
 
 package std
 
 import (
+	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
 )
 
-// sharedArenaPrelude is the value every case builds: names copied into the
+// frozenArenaPrelude is the value every case builds: names copied into the
 // box's arena by BuildNames.
-const sharedArenaPrelude = `
+const frozenArenaPrelude = `
 struct Names {
     names: []str
 }
@@ -36,23 +39,23 @@ BuildNames(a: &Arena, s: mut Seed): OutOfMemory!Names from a {
 
 const One: []str = ["orders"]
 
-Make(h: &Heap): OutOfMemory!sync.SharedArena[Names] {
+Make(h: &Heap): OutOfMemory!mem.FrozenArena[Names] {
     var seed := Seed(names: One)
-    return try sync.SharedArena[Names].New[Seed, OutOfMemory](h, mut seed, BuildNames)
+    return try mem.FrozenArena[Names].New[Seed, OutOfMemory](h, mut seed, BuildNames)
 }
 `
 
-// sharedArenaCases are the programs, each after its imports and the
+// frozenArenaCases are the programs, each after its imports and the
 // prelude: code is the diagnostic a refused one must give first (a later
 // one may follow from it), "" for one that must build. A case that names
 // std.atomic says so (an unused import is E0208, which would hide the
 // diagnostic under test).
-var sharedArenaCases = []struct{ name, code, src string }{
+var frozenArenaCases = []struct{ name, code, src string }{
 	{"no Ref: a slice read through a Ref outlives Free (R8)", "E0203", `
 export Main(sys: &System): OutOfMemory!void {
     p := try Make(sys.heap)
     first := p.Ref().names[0]
-    p.Free()
+    _ = p.Free()
     _ = first
 }
 `},
@@ -65,8 +68,8 @@ Smuggle(a: &Arena, s: mut Seed): OutOfMemory!Names from a, s {
 export Main(sys: &System): OutOfMemory!void {
     xs: [1]str = ["t"]
     var seed := Seed(names: xs[..])
-    p := try sync.SharedArena[Names].New[Seed, OutOfMemory](sys.heap, mut seed, Smuggle)
-    p.Free()
+    p := try mem.FrozenArena[Names].New[Seed, OutOfMemory](sys.heap, mut seed, Smuggle)
+    _ = p.Free()
 }
 `},
 	{"build pushes a str of ctx into its arena's list uncopied (a into a admits only a)", "E0604", `
@@ -79,8 +82,8 @@ Smuggle(a: &Arena into a, s: mut Seed): OutOfMemory!Names from a {
 export Main(sys: &System): OutOfMemory!void {
     xs: [1]str = ["t"]
     var seed := Seed(names: xs[..])
-    p := try sync.SharedArena[Names].New[Seed, OutOfMemory](sys.heap, mut seed, Smuggle)
-    p.Free()
+    p := try mem.FrozenArena[Names].New[Seed, OutOfMemory](sys.heap, mut seed, Smuggle)
+    _ = p.Free()
 }
 `},
 	{"Next's build pushes a str of the old value into the new arena's list uncopied", "E0604", `
@@ -95,11 +98,11 @@ export Main(sys: &System): OutOfMemory!void {
     p := try Make(sys.heap)
     var seed := Seed(names: One)
     q := p.Next[Seed, OutOfMemory](mut seed, Keep) else {
-        p.Free()
+        _ = p.Free()
         fail OutOfMemory
     }
-    p.Free()
-    q.Free()
+    _ = p.Free()
+    _ = q.Free()
 }
 `},
 	{"build keeps ctx's memory (declared from a)", "E0602", `
@@ -111,8 +114,8 @@ Smuggle(a: &Arena, s: mut Seed): OutOfMemory!Names from a {
 export Main(sys: &System): OutOfMemory!void {
     xs: [1]str = ["t"]
     var seed := Seed(names: xs[..])
-    p := try sync.SharedArena[Names].New[Seed, OutOfMemory](sys.heap, mut seed, Smuggle)
-    p.Free()
+    p := try mem.FrozenArena[Names].New[Seed, OutOfMemory](sys.heap, mut seed, Smuggle)
+    _ = p.Free()
 }
 `},
 	{"Next's build keeps the old value's memory", "E0608", `
@@ -126,11 +129,11 @@ export Main(sys: &System): OutOfMemory!void {
     p := try Make(sys.heap)
     var seed := Seed(names: One)
     q := p.Next[Seed, OutOfMemory](mut seed, Alias) else {
-        p.Free()
+        _ = p.Free()
         return
     }
-    p.Free()
-    q.Free()
+    _ = p.Free()
+    _ = q.Free()
 }
 `},
 	{"a capturing build returns a captured slice", "E0609", `
@@ -138,10 +141,10 @@ export Main(sys: &System): OutOfMemory!void {
     local: [1]str = ["x"]
     xs := local[..]
     var seed := Seed(names: One)
-    p := try sync.SharedArena[Names].New[Seed, OutOfMemory](sys.heap, mut seed, fn(a: &Arena, s: mut Seed): OutOfMemory!Names {
+    p := try mem.FrozenArena[Names].New[Seed, OutOfMemory](sys.heap, mut seed, fn(a: &Arena, s: mut Seed): OutOfMemory!Names {
         return Names(names: xs)
     })
-    p.Free()
+    _ = p.Free()
 }
 `},
 	{"With's f stores a name into ctx", "E0604", `
@@ -153,7 +156,7 @@ export Main(sys: &System): OutOfMemory!void {
     p := try Make(sys.heap)
     var name := ""
     p.With(0, mut name, Keep)
-    p.Free()
+    _ = p.Free()
     _ = name
 }
 `},
@@ -171,7 +174,7 @@ export Main(sys: &System): OutOfMemory!void {
     var o := Out(name: "")
     var d := 0
     p.With(mut o, mut d, Steal)
-    p.Free()
+    _ = p.Free()
     _ = o.name
 }
 `},
@@ -183,7 +186,7 @@ export Main(sys: &System): OutOfMemory!void {
     p.With(0, mut d, fn(v: &Names, side: int, c: mut int) {
         keep = v.names[0]
     })
-    p.Free()
+    _ = p.Free()
     _ = keep
 }
 `},
@@ -200,7 +203,7 @@ export Main(sys: &System): OutOfMemory!void {
     p := try Make(sys.heap)
     var d := 0
     p.With(0, mut d, Keep)
-    p.Free()
+    _ = p.Free()
 }
 `},
 	{"With's f starts a task on a name in ctx's outer scope", "E0604", `
@@ -221,7 +224,7 @@ export Main(sys: &System): OutOfMemory!void {
     scope s := sys.io.Scope() {
         var c := Spawn(s: &s)
         p.With(0, mut c, Fork)
-        p.Free()
+        _ = p.Free()
     }
 }
 `},
@@ -235,7 +238,7 @@ export Main(sys: &System): OutOfMemory!void {
     q := p.Clone()
     var n := 0
     q.With(0, mut n, Count)
-    p.Free()
+    _ = p.Free()
 }
 `},
 	{"With after Free", "E0401", `
@@ -245,7 +248,7 @@ Count(v: &Names, side: int, c: mut int) *c into c {
 
 export Main(sys: &System): OutOfMemory!void {
     p := try Make(sys.heap)
-    p.Free()
+    _ = p.Free()
     var n := 0
     p.With(0, mut n, Count)
 }
@@ -260,17 +263,17 @@ BuildBad(a: &Arena, s: mut Seed): OutOfMemory!Bad from a {
     return Bad(a: a)
 }
 
-Take(p: sync.SharedArena[Bad]) {
-    p.Free()
+Take(p: mem.FrozenArena[Bad]) {
+    _ = p.Free()
 }
 
 export Main(sys: &System): OutOfMemory!void {
     var seed := Seed(names: One)
-    p := try sync.SharedArena[Bad].New[Seed, OutOfMemory](sys.heap, mut seed, BuildBad)
+    p := try mem.FrozenArena[Bad].New[Seed, OutOfMemory](sys.heap, mut seed, BuildBad)
     scope s := sys.io.Scope() {
         s.go Take(p.Clone())
     }
-    p.Free()
+    _ = p.Free()
 }
 `},
 	{"build stores a name from its arena into ctx", "E0604", `
@@ -288,8 +291,8 @@ Leak(a: &Arena, o: mut Out): OutOfMemory!Names from a {
 
 export Main(sys: &System): OutOfMemory!void {
     var o := Out(name: "")
-    p := try sync.SharedArena[Names].New[Out, OutOfMemory](sys.heap, mut o, Leak)
-    p.Free()
+    p := try mem.FrozenArena[Names].New[Out, OutOfMemory](sys.heap, mut o, Leak)
+    _ = p.Free()
     _ = o.name
 }
 `},
@@ -309,11 +312,11 @@ export Main(sys: &System): OutOfMemory!void {
     p := try Make(sys.heap)
     var o := Out(name: "")
     q := p.Next[Out, OutOfMemory](mut o, Leak) else {
-        p.Free()
+        _ = p.Free()
         return
     }
-    p.Free()
-    q.Free()
+    _ = p.Free()
+    _ = q.Free()
     _ = o.name
 }
 `},
@@ -333,7 +336,7 @@ export Main(sys: &System): OutOfMemory!void {
     p := try Make(sys.heap)
     var c := Pipe(ch: &ch)
     p.With(0, mut c, Pipe1)
-    p.Free()
+    _ = p.Free()
     ch.Free(sys.heap.Alloc())
 }
 `},
@@ -349,7 +352,7 @@ export Main(sys: &System): OutOfMemory!void {
     keep := atomic.Spin[str].New("")
     var d := 0
     p.With(&keep, mut d, Keep)
-    p.Free()
+    _ = p.Free()
     _ = keep.Into()
 }
 `},
@@ -371,7 +374,7 @@ export Main(sys: &System): OutOfMemory!void {
     p := try Make(sys.heap)
     var name := ""
     p.WithView(0, PickFirst, 0, mut name, Keep)
-    p.Free()
+    _ = p.Free()
     _ = name
 }
 `},
@@ -385,7 +388,7 @@ PickFirst(v: &Names, i: int): Picked from v {
     return Picked(name: v.names[0])
 }
 
-Wrap[C](p: &sync.SharedArena[Names], ctx: mut C, const f: fn(x: &Picked, side: int, ctx: mut C) *ctx into ctx) *ctx into ctx {
+Wrap[C](p: &mem.FrozenArena[Names], ctx: mut C, const f: fn(x: &Picked, side: int, ctx: mut C) *ctx into ctx) *ctx into ctx {
     p.WithView(0, PickFirst, 0, ctx, f)
 }
 
@@ -396,7 +399,7 @@ export Main(sys: &System): OutOfMemory!void {
     Wrap(&p, mut d, fn(x: &Picked, side: int, c: mut int) {
         keep = x.name
     })
-    p.Free()
+    _ = p.Free()
     _ = keep
 }
 `},
@@ -418,11 +421,11 @@ export Main(sys: &System): OutOfMemory!void {
     p := try Make(sys.heap)
     var c := Count(n: 0)
     q := p.Next[Count, OutOfMemory](mut c, Counted) else {
-        p.Free()
+        _ = p.Free()
         return
     }
-    p.Free()
-    q.Free()
+    _ = p.Free()
+    _ = q.Free()
     _ = c.n
 }
 `},
@@ -438,12 +441,12 @@ Keep(v: &Names, side: int, c: mut Copy) *c into c {
     }
 }
 
-Take(p: sync.SharedArena[Names], n: &atomic.AtomicInt) {
+Take(p: mem.FrozenArena[Names], n: &atomic.AtomicInt) {
     var d := 0
     p.With(0, mut d, fn(v: &Names, side: int, c: mut int) {
         _ = n.Add(i64(v.names.Len()))
     })
-    p.Free()
+    _ = p.Free()
 }
 
 export Main(sys: &System): OutOfMemory!void {
@@ -454,26 +457,48 @@ export Main(sys: &System): OutOfMemory!void {
     scope s := sys.io.Scope() {
         s.go Take(p.Clone(), &n)
     }
-    p.Free()
+    _ = p.Free()
     _ = c.name
+}
+`},
+	{"With cannot forward a wrapper's const callback (WithView exists for this)", "E0705", `
+Wrap2[C](p: &mem.FrozenArena[Names], ctx: mut C, const f: fn(x: &Names, side: int, ctx: mut C) *ctx into ctx) *ctx into ctx {
+    p.With(0, ctx, fn(v: &Names, side: int, c: mut C) {
+        f(v, side, c)
+    })
+}
+
+export Main(sys: &System): OutOfMemory!void {
+    p := try Make(sys.heap)
+    var d := 0
+    Wrap2(&p, mut d, fn(x: &Names, side: int, c: mut int) {
+        *c = x.names.Len()
+    })
+    _ = p.Free()
+}
+`},
+	{"a bare Free drops its bool", "E0209", `
+export Main(sys: &System): OutOfMemory!void {
+    p := try Make(sys.heap)
+    p.Free()
 }
 `},
 }
 
-// TestSTDSYNC_SharedArenaRejects: every way a value read from the arena
+// TestSTDMEM_FrozenArenaRejects: every way a value read from the arena
 // could outlive the last Free fails to build with its diagnostic, and the
 // control builds.
-func TestSTDSYNC_SharedArenaRejects(t *testing.T) {
+func TestSTDMEM_FrozenArenaRejects(t *testing.T) {
 	t.Parallel()
-	for _, c := range sharedArenaCases {
+	for _, c := range frozenArenaCases {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
-			imports := "import std.sync\n"
+			imports := "import std.mem\n"
 			if strings.HasPrefix(c.src, "//atomic") {
 				imports += "import std.atomic\n"
 			}
 			var out string
-			exe := buildSyncQuiet(t, imports+sharedArenaPrelude+c.src, &out)
+			exe := buildSyncQuiet(t, imports+frozenArenaPrelude+c.src, &out)
 			switch {
 			case c.code == "" && exe == "":
 				t.Errorf("the control did not build\n%s", out)
@@ -488,12 +513,30 @@ func TestSTDSYNC_SharedArenaRejects(t *testing.T) {
 	}
 }
 
-// TestSTDSYNC_SharedArenaLinearPanics: a SharedArena of a linear value
+// TestSTDMEM_FrozenArenaBlocks: the FrozenArena blocks of std.mem pass with
+// 1 and 8 carriers, in child processes with leak detection.
+func TestSTDMEM_FrozenArenaBlocks(t *testing.T) {
+	root := t.TempDir()
+	stdDir := copyStd(t, root, nil)
+	t.Setenv("MK_CACHE", filepath.Join(root, "cache"))
+	for _, n := range syncCarriers {
+		t.Setenv("MK_CARRIERS", fmt.Sprint(n))
+		out, status := mkCmd(t, root, stdDir, "test", "--std=std.mem", "--run", "FrozenArena")
+		if strings.Contains(out, "no usable LLVM") {
+			t.Skipf("needs the LLVM toolchain: %s", out)
+		}
+		if status != 0 || !strings.Contains(out, " 0 failed") || !strings.Contains(out, "8 passed") {
+			t.Errorf("mk test --std=std.mem --run FrozenArena, MK_CARRIERS=%d: status %d\n%s", n, status, out)
+		}
+	}
+}
+
+// TestSTDMEM_FrozenArenaLinearPanics: a FrozenArena of a linear value
 // panics with code 8 before it allocates, since the last Free would drop the
 // value unended.
-func TestSTDSYNC_SharedArenaLinearPanics(t *testing.T) {
+func TestSTDMEM_FrozenArenaLinearPanics(t *testing.T) {
 	t.Parallel()
-	exe := buildSync(t, `import std.sync
+	exe := buildSync(t, `import std.mem
 
 linear struct Tok {
     n: int
@@ -510,9 +553,9 @@ BuildTok(a: &Arena, s: mut Seed): OutOfMemory!Tok from a {
 
 export Main(sys: &System): OutOfMemory!void {
     var seed := Seed(n: 1)
-    p := try sync.SharedArena[Tok].New[Seed, OutOfMemory](sys.heap, mut seed, BuildTok)
-    p.Free()
+    p := try mem.FrozenArena[Tok].New[Seed, OutOfMemory](sys.heap, mut seed, BuildTok)
+    _ = p.Free()
 }
 `)
-	wantPanic(t, exe, "SharedArena of a linear value")
+	wantPanic(t, exe, "FrozenArena of a linear value")
 }

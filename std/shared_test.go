@@ -16,8 +16,7 @@ import (
 	"testing"
 )
 
-// sharedFile is the std.sync file that declares Shared (mem_sharedarena.mk
-// declares SharedArena).
+// sharedFile is the one std.sync file that may hold unsafe.
 const sharedFile = "sync/mem_shared.mk"
 
 // TestSharedDeclaredAsReference: every doc/reference.md line under

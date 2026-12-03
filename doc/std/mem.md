@@ -11,9 +11,10 @@
 - `Null` refuses everything.
 - `Custom` is an allocator over your own functions.
 - `Pool` and `HeapPool` store values under phantom-typed generational handles.
+- `FrozenArena` keeps a value built in an arena of its own, frozen after the build, alive while any task holds a handle on it.
 - `OffsetOf`, `Prefetch` and `Zeroed` help with layout.
 
-Reach for it to put a hard budget on memory, to keep small containers off the heap, or to check in a test that code frees what it allocates, allocates nothing, or survives an allocation that fails. Its pools let values name each other without references.
+Reach for it to put a hard budget on memory, to keep small containers off the heap, or to check in a test that code frees what it allocates, allocates nothing, or survives an allocation that fails. Its pools let values name each other without references. A frozen arena shares one version of a value among tasks and frees it, arena and all, with the last handle.
 
 Read the [library guide](README.md) first.
 
@@ -29,6 +30,7 @@ import std.mem
 - [Choosing an allocator](#choosing-an-allocator)
 - [A budget for an arena](#a-budget-for-an-arena)
 - [Pools and handles](#pools-and-handles)
+- [Frozen arenas](#frozen-arenas)
 - [Layout](#layout)
 - [Examples](#examples): [a list in a fixed buffer](#a-list-in-a-fixed-buffer), [a heap in a buffer](#a-heap-in-a-buffer), [small on the stack, large on the heap](#small-on-the-stack-large-on-the-heap), [an arena on a budget](#an-arena-on-a-budget), [a limit on the heap](#a-limit-on-the-heap), [count allocations](#count-allocations), [fail every allocation once](#fail-every-allocation-once), [prove a path allocates nothing](#prove-a-path-allocates-nothing), [nodes that name each other](#nodes-that-name-each-other), [a heap pool of linear values](#a-heap-pool-of-linear-values)
 - [API](#api)
@@ -47,6 +49,7 @@ import std.mem
 | An allocator over your own functions | `Custom(ctx, table)` with an `AllocTable` (unsafe) |
 | Store values under typed handles in an arena, reuse freed slots | `Pool[T]`: `Add`, `Get`, `GetMut`, `GetPair`, `GetManyMut3`, `GetManyMut`, `Free`, `Iter`, `IterMut`, `Sweep` |
 | Store plain or linear values under typed handles in an allocator | `HeapPool[T]`: `Add`, `Get`, `GetMut`, `GetPair`, `GetManyMut3`, `GetManyMut`, `Take`, `Replace`, `FreeWith`, `Remove`, `Iter`, `IterMut`, `Sweep`, `SweepWith`, `Free`, `FreeEmpty`, `FreeEach` |
+| Share a value built in its own arena among tasks, freed with the last handle | `FrozenArena[Root]`: `New`, `Next`, `Clone`, `With`, `WithView`, `Free` |
 | A field's byte offset | `OffsetOf[T]("field")` |
 | A prefetch hint | `Prefetch(p, write)` |
 | A value of zero bytes, such as a C struct of many fields | `Zeroed[T]()` |
@@ -129,6 +132,79 @@ Purge(p: mut mem.Pool[fs.File]): int {
 
 PurgeAll[T](p: mut mem.Pool[T]): int {
     return p.Sweep(fn(h: mem.Handle[T], x: &T): bool { return false }) // <- E0701
+}
+```
+
+## Frozen arenas
+
+`FrozenArena[Root]` is a reference-counted box whose value lives in an arena of its own, so the value may hold lists, strings and references between its parts. Three kinds of program need one: a catalog whose every transaction reads one generation while the next is published, a plan cache whose sessions run a cached plan while another task evicts it, and a JIT whose compiled kernel's code range goes back to the code allocator once the last execution that holds it is done.
+
+`New` makes the box, the arena and the first handle, and a build function makes the value in that arena. `Next` makes a new box whose value a build function makes from this one, so each change is a new version. `Clone` makes another handle, and `Free` ends one. The last `Free` frees the arena with the value and returns `true`; every other `Free` returns `false`. The usual shape keeps the current version behind a lock: a reader clones it under the lock and reads it without the lock, a writer swaps in the result of `Next`, and an old version is freed when its last reader is done. So memory stays bounded however many versions are made, and a reader that holds a version sees it whole.
+
+- **Frozen.** After the build, nothing allocates in the arena, and every handle reads the value by `&`. A field that is an atomic still changes through `&`: a kernel's state, a hit counter.
+- **Builds.** A build function's type says that its result borrows only its arena (`from a`). One part may point at another (`a: &Arena into a`). The function copies what it keeps out of its inputs into the arena. Through `ctx` it may hand back plain results such as a count, never a borrowed value. A build that fails with its own error makes nothing, and the handle stays as it was.
+- **Reads.** There is no `Ref`: a handle holds no loan, so a reference read out of the box could outlive the last `Free`. You read the value only inside `With(side, ctx, f)`, whose callback cannot store what it reads into `ctx`, `side`, a global or a captured local. `WithView(arg, make, side, ctx, f)` passes `f` a plain view that `make` builds from the value and `arg`. A wrapper type uses it to give its callers its own view and still take their literal callbacks: through `With` it could not, since a literal may not call the wrapper's `const` callback (E0705).
+- **The last handle.** `Free` returns whether it dropped the last handle, so the caller may then give back what the value named by plain data, such as a code range it copied out through `With`. Exactly one `Free` of a box returns `true`, and by then every other handle's `With` has ended. A `Free` whose answer you do not need is written `_ = h.Free()` (E0209).
+- **Rules.** A handle is linear. It is `Send` and `Share` exactly when `Root` is both. `New` and `Next` panic with code 8 on a linear `Root`, since freeing the arena would drop the value unended.
+- **Cost.** `New` and `Next` allocate one box and the arena's first chunk on the heap, then run the build. `Clone` and `Free` cost one atomic operation each; the last `Free` also frees the arena. `With` and `WithView` cost nothing beyond their callback.
+
+```mk
+// verdict: ok
+import std.mem
+
+struct Names {
+    list: []str
+}
+
+struct Add {
+    name: str
+}
+
+const NoNames: []str = []
+
+// First makes the first version, with no names.
+First(a: &Arena into a, c: mut Add): OutOfMemory!Names from a {
+    _ = c
+    return Names(list: NoNames)
+}
+
+// Grow copies v's names and c.name into a: the next version borrows only a.
+Grow(a: &Arena into a, v: &Names, c: mut Add): OutOfMemory!Names from a {
+    var xs := try List[str].WithCapacity(a, v.list.Len() + 1)
+    for n in v.list {
+        try xs.Push(try a.Dup(n))
+    }
+    try xs.Push(try a.Dup(c.name))
+    return Names(list: xs.Done()[..])
+}
+
+// Count reads a version inside With; nothing borrowed leaves the callback.
+Count(v: &Names, side: int, n: mut int) *n into n {
+    _ = side
+    *n = v.list.Len()
+}
+
+Versions(sys: &System): OutOfMemory!int {
+    var c := Add(name: "orders")
+    var cur := try mem.FrozenArena[Names].New[Add, OutOfMemory](sys.heap, mut c, First)
+    held := cur.Clone() // a reader keeps the first version
+    next := cur.Next[Add, OutOfMemory](mut c, Grow) else {
+        _ = held.Free()
+        _ = cur.Free()
+        fail OutOfMemory
+    }
+    old := Replace(mut cur, next)
+    _ = old.Free() // false: held still has the first version
+    var before := 0
+    var after := 0
+    held.With(0, mut before, Count)
+    cur.With(0, mut after, Count)
+    last := held.Free() // true: the first version's arena is gone
+    _ = cur.Free()
+    if !last {
+        return 0
+    }
+    return after - before // 1
 }
 ```
 
@@ -936,6 +1012,133 @@ export FixedHeap.Reset(mut self) ends self
 
 Makes the whole buffer free again. It ends self, so nothing allocated
 from self can be used after it. O(1) besides clearing the bookkeeping.
+
+### `FrozenArena`
+
+```
+export linear struct FrozenArena[Root]
+```
+
+A handle on a value of type Root built in an arena of its own, in a
+reference-counted box on the heap: a snapshot many tasks read, such as
+a catalog generation, a cached plan or a compiled kernel, whose strings
+and slices live in that arena. Frozen: the arena takes no allocation
+after the build, and every handle reads the same value only inside
+With, by `&` (an atomic field may still change through `&`: a kernel's
+state, a hit counter). The box, the arena and the value live until the
+last handle is freed; the next version of the value is a new box
+(Next), so a reader keeps the version it holds.
+
+Linear: end each handle with Free, which reports whether it was the
+last. Send and Share exactly when Root is Send and Share. A handle holds
+no loan: the box is on the process heap, which is static, and the value
+borrows only the box's arena, so a handle is not a view. Root may not
+be linear: New and Next panic with code 8, since the last Free drops
+the value with its arena. A cycle of handles leaks, with no safety
+consequence.
+
+### `FrozenArena.Clone`
+
+```
+export FrozenArena[Root].Clone(&self): FrozenArena[Root]
+```
+
+One more handle on the same box. The count's overflow panics with code
+1. The count's change orders nothing: the new handle comes from a live
+one, which already keeps the box alive. Not a cancellation point. O(1);
+allocates nothing.
+
+### `FrozenArena.Free`
+
+```
+export FrozenArena[Root].Free(self): bool
+```
+
+Ends this handle and returns whether it was the last. The last handle
+drops the value, returns the arena's chunks to the heap, frees the box
+and returns true; any other handle only lowers the count and returns
+false. Exactly one Free of a box returns true. Each Free is a release of
+its handle's uses of the value, and the last one an acquire of them
+all, so when Free returns true every other handle's With has ended: the
+caller may then give back what the value named by plain data (a code
+range it copied out through With). O(the arena's chunks) for the last
+handle, O(1) for any other; allocates nothing.
+
+### `FrozenArena.New`
+
+```
+export FrozenArena[Root].New[C, E](h: &Heap, ctx: mut C, const build: fn(a: &Arena into a, ctx: mut C): E!Root from a): E|OutOfMemory!FrozenArena[Root]
+```
+
+- Errors: E, OutOfMemory
+
+A first handle on a new box whose value build makes, from ctx, in a new
+arena on h. build's result may borrow only that arena (and static
+data): it copies what it keeps out of ctx into the arena, where one
+part may point at another (`a: &Arena into a`: a list of strs). build
+may also write results into ctx, but only values that hold no loan (a
+count, a verdict): its type declares no `into` ctx. Fails with build's
+error, or OutOfMemory when h refuses the box or the arena's first
+chunk; then everything New took is given back. Write C and E in
+brackets: `New[Seed, OutOfMemory](h, mut seed, Build)`. A linear Root
+panics with code 8. O(1) plus build; allocates one box in h, the
+arena's chunks, and what build puts in the arena.
+
+### `FrozenArena.Next`
+
+```
+export FrozenArena[Root].Next[C, E](&self, ctx: mut C, const build: fn(a: &Arena into a, v: &Root, ctx: mut C): E!Root from a): E|OutOfMemory!FrozenArena[Root]
+```
+
+- Errors: E, OutOfMemory
+
+A first handle on a new box, on the same heap as this one, whose value
+build makes from this handle's value and ctx: a copy-on-write successor
+(the next catalog generation). build reads the value as a parameter and
+its result may borrow only the new arena, so it copies what it keeps;
+what it writes into ctx holds no loan, as for New. It may fail with its
+own error E (a change the value refuses), and then nothing is made.
+This handle is unchanged. Failures and costs are New's; write C and E
+in brackets.
+
+### `FrozenArena.With`
+
+```
+export FrozenArena[Root].With[S, C](&self, side: S, ctx: mut C, const f: fn(v: &Root, side: S, ctx: mut C) *ctx into ctx) *ctx into ctx
+```
+
+- Flows: What ctx points at may be written back into ctx.
+
+Calls f(value, side, ctx): the one way to read the frozen value. f gets
+the value as a parameter, so nothing it reads there (at any depth: a str
+or slice inside it lives in this box's arena) can leave f: f has no
+result and may store into ctx only what ctx already reaches
+(`*ctx into ctx`), so it copies what it found into ctx, into an arena
+ctx holds when it is text. side is passed through for f to read and not
+keep: a wrapper's own fields (a callback it forwards to, another
+handle's value), which wrapping ctx would make look stored into ctx.
+The handle stays borrowed while f runs. O(1) besides f; allocates
+nothing.
+
+### `FrozenArena.WithView`
+
+```
+export FrozenArena[Root].WithView[A, U: Plain, S, C](&self, arg: A, const make: fn(v: &Root, arg: A): U from v, arg, side: S, ctx: mut C, const f: fn(u: &U, side: S, ctx: mut C) *ctx into ctx) *ctx into ctx
+```
+
+- Flows: What ctx points at may be written back into ctx.
+
+Calls f(make(value, arg), side, ctx): With for a wrapper that hands its
+callers a view of the value rather than the value itself (a snapshot of
+one branch of a catalog generation, built from the generation and the
+branch). make builds the view from the value and arg, and its result
+may borrow both; f gets it by reference, as With's f gets the value, so
+nothing read through it leaves f. make and f are const, so the wrapper
+can take its own f as const and pass it on: a caller of the wrapper may
+then give a literal that reads its locals. With cannot do this: its
+callback would have to call the wrapper's const f, and a literal may
+neither read a const fn parameter nor be given one as a value (E0705).
+O(1) besides make and f; allocates nothing.
 
 ### `Handle`
 

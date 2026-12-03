@@ -4,7 +4,7 @@ Every user-visible change to Mk, newest first. The format follows [Keep a Change
 
 ## Unreleased
 
-- Added `sync.SharedArena[T]`: a reference-counted box whose value lives in an arena of its own, built by `New` and versioned by `Next` through build functions whose result borrows only the new arena, read only inside `With` and `WithView` callbacks (no `Ref`: a handle holds no loan), with `Clone` and a last `Free` that frees the arena; `Send` and `Share` when `T` is, and a panic on a linear `T`.
+- Added `mem.FrozenArena[Root]`: a reference-counted box whose value lives in an arena of its own and is frozen after the build (no allocation afterwards; reads by `&` only inside `With` and `WithView`, so an atomic field may still change). `New` builds it and `Next` makes the next version through build functions whose result borrows only the new arena; `Clone` adds a handle; `Free` returns `true` on the last handle, which frees the value and the arena. No `Ref`: a handle holds no loan. `Send` and `Share` exactly when `Root` is; a linear `Root` panics with code 8. One primitive serves three CycloneDb programs: A02-R17 catalog generations that transactions pin, the B05 shared plan cache whose sessions run a plan while another task evicts it, and B09 JIT kernel retirement, which gives a kernel's code range back to the code allocator after the last execution. Std only: no language change.
 - Added `testing.LiveHeap()`, the heap blocks and bytes a test build has live, for tests that check memory stays bounded.
 - Bumped compiler interface cache schema to `FormatVersion = 4` (`mk.*.v4` domains).
 - Added indirect-call value-profile histograms (`VPTarget`, `VPSite`, `Record.VP`) to `.mkprof` PGO profiles while preserving v1 format compatibility.
