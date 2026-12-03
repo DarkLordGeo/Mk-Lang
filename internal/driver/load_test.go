@@ -282,8 +282,8 @@ const Package = pkg.Package(
 	if !slices.Equal(m.UnsafeModules, []string{"src/ffi"}) {
 		t.Errorf("unsafe %v", m.UnsafeModules)
 	}
-	if len(m.Targets) != 2 || m.Targets[0].OS != "windows" || m.Targets[0].Modules[0] != (ModuleSel{"os.native", "src/os/windows"}) ||
-		m.Targets[1].Modules[0] != (ModuleSel{"os.native", "src/os/linux"}) {
+	if len(m.Targets) != 2 || m.Targets[0].OS != "windows" || m.Targets[0].Modules[0] != (ModuleSel{Name: "os.native", Dir: "src/os/windows"}) ||
+		m.Targets[1].Modules[0] != (ModuleSel{Name: "os.native", Dir: "src/os/linux"}) {
 		t.Errorf("targets %v", m.Targets)
 	}
 	if want := len(ManifestFields()) + len(manifestFieldsExt); len(m.Fields) != want {
