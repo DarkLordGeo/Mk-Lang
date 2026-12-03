@@ -114,9 +114,8 @@ func TestPlainConstCallKeepsGenericBody(t *testing.T) {
 	}
 }
 
-// TestTypeKey_MatchesCodegen pins the values codegen's
-// TestTypeKeyDistinctAndStable pins (encoding mk.typekey.v1), so eval's copy
-// of the encoder and codegen's agree.
+// TestTypeKey_MatchesCodegen pins the evaluator's mk.typekey.v1 values from
+// the shared types.TypeKey encoder. Codegen pins the same values.
 func TestTypeKey_MatchesCodegen(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
