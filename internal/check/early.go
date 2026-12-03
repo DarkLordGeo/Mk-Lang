@@ -219,8 +219,8 @@ func (m *Module) earlySet() []types.ItemID {
 		}
 	}
 	for _, fx := range m.files {
-		for _, n := range fx.early { // the walk's nodes of these kinds, in walk order
-			switch n := n.(type) {
+		for _, en := range fx.early { // the walk's nodes of these kinds, in walk order
+			switch n := en.node.(type) {
 			case *ast.ArrayType:
 				add(fx, n.Len)
 			case *ast.PathType:
@@ -263,9 +263,24 @@ func (m *Module) earlySet() []types.ItemID {
 				// A type in a type slot may use expression syntax, such
 				// as Buf[N] in Wrap[Buf[N]]. Ordinary indexes are not
 				// generic brackets even though their slots read as values.
-				if id := n.ID(); int(id) < len(fx.info.Readings) && fx.info.Readings[id] == resolve.ReadGeneric {
-					addConstSlots(fx, n.Args)
+				if id := n.ID(); int(id) >= len(fx.info.Readings) || fx.info.Readings[id] != resolve.ReadGeneric {
+					continue
 				}
+				if !en.body {
+					// Declaration types have already checked their arguments
+					// through declConstArg. Keep only the brackets that also
+					// need their consts prepared outside bodies.
+					r, ok := refAt(fx, n.X)
+					if !ok || r.Kind != resolve.RefItem {
+						continue
+					}
+					switch m.c.cfg.Items.Get(types.ItemID(r.A)).Kind {
+					case types.KindFunc, types.KindStruct, types.KindEnum:
+					default:
+						continue
+					}
+				}
+				addConstSlots(fx, n.Args)
 			}
 		}
 	}
