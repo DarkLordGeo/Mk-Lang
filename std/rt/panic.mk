@@ -6,8 +6,10 @@
 //
 // How: the first panicking thread wins a compare-and-swap on Panics and
 // reports; other threads park for good, and a nested panic on the winner's
-// thread replays the kept report. Nothing unwinds: once a panic starts, no
-// defer, onerr or other task's code runs.
+// thread replays the kept report, or writes a fixed line when the report
+// itself panics; every stage writes at most once, so the process always ends.
+// Nothing unwinds: once a panic starts, no defer, onerr or other task's code
+// runs.
 
 import std.core
 import std.raw
@@ -15,7 +17,11 @@ import std.sys
 
 // The protocol words (who reports, and how far), and the first report's message (three
 // pieces, concatenated) and site, kept so a nested panic on the same
-// thread can print the first report.
+// thread can print the first report. stage is how far the reporting thread
+// got, which decides what a nested panic on it writes before it exits: 1,
+// the pieces kept and no report line begun (the kept report); 2, a report
+// line being written (NestedLine, which reads no piece and no site); 3, the
+// line written or NestedLine begun (nothing).
 struct PanicWords {
     panicking: raw.Atomic[u64]
     stage: raw.Atomic[u32]
@@ -56,6 +62,11 @@ export PanicText(code: u32): str {
         _ { "panic" }
     }
 }
+
+// NestedLine is the report a nested panic writes when the report line it
+// interrupted cannot be written: one of its pieces or its site faults or
+// panics when read.
+const NestedLine: str = "panic: (the report could not be written)\n"
 
 /// PanicStackLimit is the code of a stack overflow.
 export const PanicStackLimit: u32 = 9
@@ -132,7 +143,8 @@ export Report(code: u32, site: *Site, text: str, msg: str): never {
 
 /// Reporting reports a panic with the message a + b + c: the first
 /// panicking thread flushes and reports; a second panic on that thread
-/// writes the kept report and exits; any other thread parks for good.
+/// writes the kept report, or NestedLine when a report line was being
+/// written, and exits; any other thread parks for good.
 /// Writes from a fixed buffer and allocates nothing. Never returns.
 export Reporting(site: *Site, a: str, b: str, c: str): never {
     me := sys.ThreadId()
@@ -141,11 +153,19 @@ export Reporting(site: *Site, a: str, b: str, c: str): never {
     // winner's own thread reads its own id and stage (program order).
     if !Panics.panicking.Cas(0, me) {
         if Panics.panicking.Load() == me {
-            // A panic or fault inside this thread's own report.
-            if Panics.stage.Load() == 1 {
+            // A panic or fault inside this thread's own report. Each stage
+            // is left before its write, so a panic inside that write takes
+            // the next stage, and a third only exits.
+            // Edge: program order only, as the stores below Keep.
+            st := Panics.stage.Load()
+            if st == 1 {
+                Panics.stage.Store(2)
                 unsafe "the first report's site, or null" {
                     WriteReport(raw.FromAddr[Site](Trunc[uint](Panics.site.Load())), Kept(0), Kept(1), Kept(2))
                 }
+            } else if st == 2 {
+                Panics.stage.Store(3)
+                sys.FatalWrite(NestedLine.AsBytes())
             }
             sys.FatalExit(101)
         }
@@ -159,7 +179,8 @@ export Reporting(site: *Site, a: str, b: str, c: str): never {
     }
     Keep(site, a, b, c)
     // Edge: stage 1 after Keep (a nested panic replays the kept report), stage
-    // 2 before the report itself (a nested panic then only exits).
+    // 2 before the report line (a nested panic writes NestedLine), stage 3
+    // after it (a nested panic only exits).
     Panics.stage.Store(1)
     if !raw.IsNull(R()) {
         core.TryFlushStd(Proc(), DirectIo())
@@ -168,19 +189,22 @@ export Reporting(site: *Site, a: str, b: str, c: str): never {
     // left) before the report, so the report is readable.
     TermExitHook()
     // The program's MkPanicHook, once, before the report; a panic
-    // inside it is nested (stage 1) and replays the kept report.
+    // inside it, or in CallPanicHook's join of the message, is nested
+    // (stage 1) and replays the kept report.
     // Edge: the winner of the panicking compare-and-swap reads the code it
     // or a racing thread stored before Reporting (program order on this
     // thread; a racing store costs only the code the hook sees).
     CallPanicHook(Panics.code.Load(), site, a, b, c)
     // Edge: program order only: stage is read on this thread alone (a nested
     // panic here, past the Load of panicking == me), so stage 2 is set
-    // before the report and that panic then only exits.
+    // before the report line and that panic then writes NestedLine.
     Panics.stage.Store(2)
     WriteReport(site, a, b, c)
+    // Edge: program order only, as above.
+    Panics.stage.Store(3)
     // The backtrace: the frames after the first line, when
     // MK_BACKTRACE asks (backtrace.mk); a fault in the walk is a nested
-    // panic at stage 2, which only exits, after the line above.
+    // panic at stage 3, which only exits, after the line above.
     if BacktraceWanted() {
         WriteBacktrace()
     }
