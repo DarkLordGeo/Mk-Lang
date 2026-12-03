@@ -6,6 +6,7 @@
 package driver
 
 import (
+	"bytes"
 	"io"
 	"os"
 	"path/filepath"
@@ -13,7 +14,9 @@ import (
 	"slices"
 	"strings"
 
+	"mk/internal/ast"
 	"mk/internal/source"
+	"mk/internal/syntax"
 	"mk/internal/toolchain"
 	"mk/internal/types"
 )
@@ -28,32 +31,41 @@ type workspaceMemberIO struct {
 	affectsShared        bool
 }
 
-func workspaceBuildOrder(cfg Config, roots []string) [][]int {
-	// A failed preflight is not a command diagnostic. Run the real sessions in
-	// order so the same errors, notes and status are reported as with -j 1.
-	var after [][]int
-	if ie := source.Guard("workspace build inputs", source.Span{}, func() {
-		after = planWorkspaceBuilds(cfg, roots)
-	}); ie != nil || after == nil {
-		after = make([][]int, len(roots))
-		for i := 1; i < len(roots); i++ {
-			after[i] = []int{i - 1}
-		}
-	}
-	return after
+type workspaceInputPlan struct {
+	after     [][]int
+	manifests []*Manifest
 }
 
-func planWorkspaceBuilds(cfg Config, roots []string) [][]int {
+func workspaceBuildOrder(cfg Config, roots []string) [][]int {
+	return workspaceInputs(cfg, roots).after
+}
+
+func workspaceInputs(cfg Config, roots []string) workspaceInputPlan {
+	// A failed preflight is not a command diagnostic. Run the real sessions in
+	// order so the same errors, notes and status are reported as with -j 1.
+	var plan workspaceInputPlan
+	if ie := source.Guard("workspace build inputs", source.Span{}, func() {
+		plan = planWorkspaceBuilds(cfg, roots)
+	}); ie != nil || plan.after == nil {
+		plan = workspaceInputPlan{after: make([][]int, len(roots))}
+		for i := 1; i < len(roots); i++ {
+			plan.after[i] = []int{i - 1}
+		}
+	}
+	return plan
+}
+
+func planWorkspaceBuilds(cfg Config, roots []string) workspaceInputPlan {
 	if cfg.ReadFile != nil || len(cfg.Overlay) != 0 || cfg.TestHooks.WrapFS != nil {
-		return nil
+		return workspaceInputPlan{}
 	}
 	cwd, err := os.Getwd()
 	if err != nil {
-		return nil
+		return workspaceInputPlan{}
 	}
 	s, err := NewSession(Config{Root: roots[0], Target: cfg.Target, StdDir: cfg.StdDir, Jobs: cfg.Jobs, Profile: cfg.Profile})
 	if err != nil {
-		return nil
+		return workspaceInputPlan{}
 	}
 	cfg.Target = s.cfg.Target
 	w := newWorld(s.cfg)
@@ -62,12 +74,12 @@ func planWorkspaceBuilds(cfg Config, roots []string) [][]int {
 	ms.loose = true // link files, include paths and bin roots are build inputs
 	man, ds := ms.load(w.diskTree(s.root.dir, s.root.prefix), "pkg.mk", "main")
 	if len(ds) != 0 || man == nil {
-		return nil
+		return workspaceInputPlan{}
 	}
 	dw := &depWalk{s: s, ms: ms, rootDir: s.root.dir, wsRoot: s.root.dir, loaded: map[string]*Manifest{}}
 	ws := dw.findWorkspace(man)
 	if len(dw.diags) != 0 || ws == nil || len(ms.mw.data.m) != 0 {
-		return nil
+		return workspaceInputPlan{}
 	}
 
 	// Resolving any member validates workspace manifests, even those of
@@ -110,11 +122,11 @@ func planWorkspaceBuilds(cfg Config, roots []string) [][]int {
 	knownSearch := workspacePaths{dirs: search.dirs}
 
 	access := make([]workspaceMemberIO, len(roots))
-	after := make([][]int, len(roots))
+	plan := workspaceInputPlan{after: make([][]int, len(roots)), manifests: make([]*Manifest, len(roots))}
 	for i, root := range roots {
 		m := byRoot[pathKey(root)]
 		if m == nil {
-			return nil
+			return workspaceInputPlan{}
 		}
 		a, ok := workspaceBuildIO(cfg, cwd, root, m)
 		if len(m.Deps)+len(m.TestDeps) > 0 {
@@ -126,7 +138,7 @@ func planWorkspaceBuilds(cfg Config, roots []string) [][]int {
 		}
 		// An artifact that can replace a manifest would invalidate this plan.
 		if !ok || manifests.conflicts(workspacePaths{files: a.writes.files}) || manifests.conflicts(a.early) {
-			return nil
+			return workspaceInputPlan{}
 		}
 		sharedEarly := shared.conflicts(a.early) || knownSearch.conflicts(a.early)
 		a.affectsShared = sharedEarly || shared.conflicts(a.writes) || search.conflicts(a.writes)
@@ -137,12 +149,13 @@ func planWorkspaceBuilds(cfg Config, roots []string) [][]int {
 			if prev.affectsShared || sharedEarly || a.reads.conflicts(prev.writes) ||
 				a.reads.conflicts(prev.early) || prev.reads.conflicts(a.early) ||
 				a.early.conflicts(prev.early) || a.early.conflicts(prev.writes) {
-				after[i] = append(after[i], j)
+				plan.after[i] = append(plan.after[i], j)
 			}
 		}
 		access[i] = a
+		plan.manifests[i] = m
 	}
-	return after
+	return plan
 }
 
 func workspaceManifestReads(reads *workspacePaths, root string, m *Manifest) {
@@ -220,6 +233,8 @@ func workspaceBuildIO(cfg Config, cwd, root string, m *Manifest) (workspaceMembe
 	a.reads.unknown = a.reads.unknown || hasC(m) || deps
 	t := cfg.Target
 	format := toolchain.FormatOf(t.LLVMTriple)
+	// An ELF object can ask the linker to open an unlisted input via .deplibs.
+	a.reads.unknown = a.reads.unknown || format == toolchain.ELF && len(cfg.ExtraObjects) != 0
 	win := format == toolchain.COFF
 	macho := format == toolchain.MachO
 	exe := false
@@ -279,6 +294,44 @@ func workspaceBuildIO(cfg Config, cwd, root string, m *Manifest) (workspaceMembe
 	}
 	a.writes.unknown = a.writes.unknown || exe && deps && (win || macho)
 	return a, true
+}
+
+// workspaceMayWriteTestViews only allows overlap when the member cannot
+// change a generated view. C translation can write even with GenView off.
+func workspaceMayWriteTestViews(s *Session, m *Manifest) bool {
+	if m == nil || len(m.CImports)+len(m.Deps)+len(m.TestDeps) != 0 ||
+		s.customReadFile || len(s.cfg.Overlay) != 0 || s.cfg.TestHooks.WrapFS != nil {
+		return true
+	}
+	if !s.cfg.GenView {
+		return false
+	}
+	// Use the compiler's own source listing, including target-selected modules.
+	tree := diskTree(s.root.dir, "", os.ReadFile)
+	b := newBuild(&world{cfg: s.cfg}, nil)
+	if err := b.listTree(tree, m, "main"); err != nil {
+		return true
+	}
+	for _, mod := range b.mods {
+		// An old view can be removed even in a module with no gen lines.
+		view := filepath.Join(s.root.dir, filepath.FromSlash(mod.dir), "gen", s.cfg.Target.Name, "gen.mk")
+		if _, err := os.Lstat(view); !os.IsNotExist(err) {
+			return true
+		}
+		for _, file := range mod.files {
+			data, err := tree.readFile(file.rel)
+			if err != nil {
+				return true
+			}
+			if bytes.Contains(data, []byte("gen")) {
+				tokens, _ := syntax.Lex(source.NoFile, source.Normalize(data))
+				if slices.ContainsFunc(tokens, func(tok ast.Token) bool { return tok.Kind == ast.TokGen }) {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 func workspaceOutputName(name string) bool {

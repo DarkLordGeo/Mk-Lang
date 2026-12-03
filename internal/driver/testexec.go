@@ -264,9 +264,24 @@ func (s *Session) Test(opt TestOptions) (Result, *TestReport, error) {
 }
 
 // Test runs the member's tests after earlier members' compile-time writes.
-// Building the test runner does not wait for that turn.
+// A member that may change a generated view also waits before compiling so
+// its changes are not visible to earlier members' test children.
 func (p WorkspacePlacement) Test(s *Session, opt TestOptions) (Result, *TestReport, error) {
 	return s.test(opt, p)
+}
+
+func (p WorkspacePlacement) waitToCompileTests(s *Session) {
+	if p.ready == nil {
+		return
+	}
+	select {
+	case <-p.ready:
+		return
+	default:
+	}
+	if workspaceMayWriteTestViews(s, p.manifest) {
+		p.wait()
+	}
 }
 
 func (s *Session) test(opt TestOptions, placement WorkspacePlacement) (Result, *TestReport, error) {
@@ -281,6 +296,7 @@ func (s *Session) test(opt TestOptions, placement WorkspacePlacement) (Result, *
 			return Result{}, nil, usagef("--cover with --std: std's own code is never counted, so there is nothing to report")
 		}
 	}
+	placement.waitToCompileTests(s)
 	if opt.Prop {
 		return s.testProp(opt)
 	}

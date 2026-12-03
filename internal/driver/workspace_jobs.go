@@ -37,9 +37,13 @@ func runWorkspaceMembers(cfg Config, roots []string, serial, plan bool, run func
 	}
 	cfg.Jobs = jobs / workers
 	var turns, compiles *workspaceTurns
+	var inputs workspaceInputPlan
 	if workers > 1 {
 		turns = newWorkspaceTurns(len(roots))
 		compiles = newWorkspaceTurns(len(roots))
+		if plan {
+			inputs = workspaceInputs(cfg, roots)
+		}
 	}
 	runOne := func(i int) string {
 		var placement WorkspacePlacement
@@ -49,6 +53,9 @@ func runWorkspaceMembers(cfg Config, roots []string, serial, plan bool, run func
 			placement.compileReady = compiles.ready[i]
 			placement.compiled = sync.OnceFunc(func() { compiles.release(i) })
 			defer placement.compiled()
+			if inputs.manifests != nil {
+				placement.manifest = inputs.manifests[i]
+			}
 		}
 		if ie := source.Guard("workspace member "+roots[i], source.Span{}, func() {
 			member := cfg
@@ -67,11 +74,7 @@ func runWorkspaceMembers(cfg Config, roots []string, serial, plan bool, run func
 		return
 	}
 
-	var after [][]int
-	if plan {
-		after = workspaceBuildOrder(cfg, roots)
-	}
-	runWorkspacePlan(len(roots), workers, after, runOne, finish)
+	runWorkspacePlan(len(roots), workers, inputs.after, runOne, finish)
 }
 
 // runWorkspacePlan schedules n members. Every prerequisite in after[i]
@@ -172,6 +175,7 @@ type WorkspacePlacement struct {
 	ready        <-chan struct{}
 	compileReady <-chan struct{}
 	compiled     func()
+	manifest     *Manifest
 }
 
 func (p WorkspacePlacement) wait() {
