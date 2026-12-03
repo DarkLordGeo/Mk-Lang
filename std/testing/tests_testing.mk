@@ -1,13 +1,15 @@
 // Why: std.testing must behave in a plain test run and parse its inputs.
-// What: test blocks of Fuzz, FuzzSys, Bench, BenchSys, ExpectPanic, the
-// bench spec, the input file's records and Mutate, run by
-// `mk test --std=std.testing`.
+// What: test blocks of Fuzz, FuzzSys, Bench, BenchSys, ExpectPanic,
+// LiveHeap (also over mem.FrozenArena's versions, which std.mem cannot
+// measure on freestanding), the bench spec, the input file's records and
+// Mutate, run by `mk test --std=std.testing`.
 // How: a plain mk test child with no fuzz corpus gets only
 // MK_TESTING_EXPECT (the run's token) of the MK_TESTING_ variables, so
 // Fuzz and FuzzSys call nothing, Bench calls f(1), BenchSys f(sys, 1)
 // and ExpectPanic writes its line; internal/driver/fuzz_test.go and
 // bench_test.go run the other modes.
 
+import std.mem
 import std.rt
 
 NeverCalled(b: []u8) {
@@ -65,6 +67,69 @@ test "Testing a FuzzSys target's arena is freed when it returns" (sys: &System) 
     Call(some(sys), none, some(TakeFromArena), "x".AsBytes())
     after := rt.LiveAllocations()
     Assert(after.count == live.count && after.bytes == live.bytes)
+}
+
+test "Testing LiveHeap rises with a heap block and returns when it is freed" (sys: &System) {
+    before := LiveHeap()
+    Assert(before.count == rt.LiveAllocations().count && before.bytes > 0)
+    var xs := HeapList[u64].New(sys.heap.Alloc())
+    xs.Push(sys.heap.Alloc(), 7).Must()
+    held := LiveHeap()
+    Assert(held.count == before.count + 1 && held.bytes > before.bytes)
+    xs.Free(sys.heap.Alloc())
+    after := LiveHeap()
+    Assert(after.count == before.count && after.bytes == before.bytes)
+}
+
+// FaNames is a version of a list of names in a frozen arena.
+struct FaNames {
+    epoch: u64
+    names: []str
+}
+
+// FaNext copies v's names into a with epoch e + 1: the result borrows a alone.
+FaNext(a: &Arena into a, v: &FaNames, e: mut u64): OutOfMemory!FaNames from a {
+    var xs := try List[str].WithCapacity(a, v.names.Len())
+    for n in v.names {
+        try xs.Push(try a.Dup(n))
+    }
+    *e += 1
+    return FaNames(epoch: *e, names: xs.Done()[..])
+}
+
+// FaFirst makes the first version, with eight names.
+FaFirst(a: &Arena into a, e: mut u64): OutOfMemory!FaNames from a {
+    names: [8]str = ["t0", "t1", "t2", "t3", "t4", "t5", "t6", "t7"]
+    var xs := try List[str].WithCapacity(a, 8)
+    for n in names {
+        try xs.Push(try a.Dup(n))
+    }
+    return FaNames(epoch: *e, names: xs.Done()[..])
+}
+
+test "Testing LiveHeap stays flat across 100000 FrozenArena versions while a reader holds the previous one" (sys: &System) {
+    var e: u64 = 0
+    var cur := try mem.FrozenArena[FaNames].New[u64, OutOfMemory](sys.heap, mut e, FaFirst)
+    var flat := 0
+    for i in 0..100000 {
+        if i == 1000 {
+            flat = LiveHeap().bytes
+        }
+        held := cur.Clone()
+        fresh := cur.Next[u64, OutOfMemory](mut e, FaNext) else {
+            _ = held.Free()
+            _ = cur.Free()
+            Assert(false)
+            return
+        }
+        old := Replace(mut cur, fresh)
+        _ = old.Free()
+        // Two versions live while the reader holds the old one.
+        Assert(i < 1000 || LiveHeap().bytes > flat)
+        Assert(held.Free())
+    }
+    Assert(LiveHeap().bytes == flat)
+    Assert(cur.Free())
 }
 
 test "Testing Decimal and PutInt" {
