@@ -121,17 +121,15 @@ func TestNativeMustPanic(t *testing.T) {
 	}
 }
 
-// mustRuns builds src for target and profile with each backend, the native
-// build first so no pack of package main comes from LLVM's objects in the
-// shared cache, and compares every run with LLVM's and with mustWant.
+// mustRuns builds src for target and profile with each backend, with no
+// cache, and compares every run with LLVM's and with mustWant.
 func mustRuns(t *testing.T, tools *toolchain.Tools, src string, target types.Target, profile types.Profile) {
 	t.Helper()
-	cache := t.TempDir()
 	got := map[BackendMode][]string{}
 	names := map[BackendMode]string{BackendNative: "native", BackendLLVM: "LLVM"}
 	for _, be := range []BackendMode{BackendNative, BackendLLVM} {
 		out := filepath.Join(t.TempDir(), "main"+exeSuffix(target))
-		exe, _, events := bsBuild(t, Config{Root: src, Target: target, Profile: profile, Tools: tools, CacheDir: cache, Backend: be}, out)
+		exe, _, events := bsBuild(t, Config{Root: src, Target: target, Profile: profile, Tools: tools, NoCache: true, Backend: be}, out)
 		if be == BackendNative && profile == types.Dev {
 			bsMainNative(t, events)
 		}
