@@ -55,32 +55,39 @@ func (c *Checker) evalRequest(m types.ModuleID, what types.EvalTarget, item type
 // the evaluation E0901 refused "no-evaluator" at the site, except for a use
 // of a named const, which stays silent (the const's own evaluation reports).
 func (c *Checker) evaluate(req *types.EvalRequest, rec recorder, f fault) (types.ConstID, *diag.Diagnostic) {
+	v, d, _ := c.evaluateCause(req, rec, f)
+	return v, d
+}
+
+// evaluateCause is evaluate, also returning the item whose poison stopped
+// evaluation (or NoItem).
+func (c *Checker) evaluateCause(req *types.EvalRequest, rec recorder, f fault) (types.ConstID, *diag.Diagnostic, types.ItemID) {
 	if c.cfg.Eval == nil {
 		if f == faultConstUse {
-			return types.NoConst, nil
+			return types.NoConst, nil, types.NoItem
 		}
 		return types.NoConst, diag.New(diag.E0901, req.Site, "compile-time evaluation needs an evaluator, and this build has none").
-			Text("refused", "no-evaluator").Fact("trace", diag.ListFact())
+			Text("refused", "no-evaluator").Fact("trace", diag.ListFact()), types.NoItem
 	}
 	res := c.cfg.Eval.Eval(req)
 	if rec.rs != nil && res.Reads.Len() > 0 {
 		rec.merge(&res.Reads)
 	}
 	if res.Err == nil {
-		return res.Value, nil
+		return res.Value, nil, res.PoisonedBy
 	}
 	e := res.Err
 	switch f {
 	case faultConstUse:
 		if e.Kind != types.EvalStage {
-			return types.NoConst, nil
+			return types.NoConst, nil, types.NoItem
 		}
 	case faultOwn:
 		if e.Kind == types.EvalCycle && (len(e.Items) == 0 || e.Items[0] != req.Item) {
-			return types.NoConst, nil
+			return types.NoConst, nil, types.NoItem
 		}
 	}
-	return types.NoConst, c.renderEval(e, req)
+	return types.NoConst, c.renderEval(e, req), types.NoItem
 }
 
 // evaluateContract is evaluate for an evaluation a compile-time requires

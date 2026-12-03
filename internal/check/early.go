@@ -94,6 +94,17 @@ func (m *Module) localConstArg(x *tctx, it *types.Item, at source.Span) (types.C
 		return m.declConstArg(x, it, at)
 	}
 	if !m.checkEarlyOne(it) {
+		if x.inTypeConst && m.d == nil && !slices.Contains(x.constArgFallback, it.ID) {
+			// No initializer MIR was prepared for this const. Try the
+			// declaration's stage-safe value path before treating it as
+			// poison. That path can read other unprepared consts, too.
+			fallback := *x
+			fallback.constArgFallback = append(fallback.constArgFallback, it.ID)
+			return m.declConstArg(&fallback, it, at)
+		}
+		if x.inTypeConst {
+			x.recordConstPoison(it.ID, at)
+		}
 		return types.ConstArg{}, false
 	}
 	x.rec.value(it.Key)
@@ -103,12 +114,41 @@ func (m *Module) localConstArg(x *tctx, it *types.Item, at source.Span) (types.C
 		x.emit(d)
 	}
 	if v == types.NoConst {
-		if d == nil && x.poisoned != nil {
-			x.poisoned(it.ID, at) // the const's own evaluation reports why
+		if d == nil {
+			x.recordConstPoison(it.ID, at) // the const's own evaluation reports why
 		}
 		return types.ConstArg{}, false
 	}
 	return types.ConstArg{Kind: types.CAValue, Value: v}, true
+}
+
+// typeConstArg reads a const argument while forming a type, marking the
+// origin of any poison that lowering reaches.
+func (x *tctx) typeConstArg(n ast.Node, want types.TypeID) (types.ConstArg, bool) {
+	prev := x.inTypeConst
+	x.inTypeConst = x.failedTypeArg != nil
+	a, ok := x.constArg(n, want)
+	x.inTypeConst = prev
+	return a, ok
+}
+
+func (x *tctx) recordConstPoison(id types.ItemID, at source.Span) {
+	if x.poisonAt.IsValid() {
+		at = x.poisonAt
+	}
+	if x.poisoned != nil {
+		x.poisoned(id, at)
+	} else if x.sink == nil && x.m.d != nil {
+		if !x.m.TypePoisonAt.IsValid() {
+			x.m.TypePoisonAt = at
+		}
+		if !slices.Contains(x.m.TypePoisonReads, id) {
+			x.m.TypePoisonReads = append(x.m.TypePoisonReads, id)
+		}
+	}
+	if x.inTypeConst && !x.failedTypeArg.IsValid() {
+		*x.failedTypeArg = at
+	}
 }
 
 // localLayoutItem is the same-module struct or enum whose layout the
@@ -181,11 +221,22 @@ func (m *Module) earlySet() []types.ItemID {
 			return true
 		})
 	}
+	addConstSlots := func(fx *fileIndex, args []ast.TypeOrExpr) {
+		for _, a := range args {
+			if a != nil && int(a.ID()) < len(fx.info.Readings) && fx.info.Readings[a.ID()] == resolve.ReadExpr {
+				add(fx, a)
+			}
+		}
+	}
 	for _, fx := range m.files {
-		for _, n := range fx.early { // the walk's nodes of these kinds, in walk order
-			switch n := n.(type) {
+		for _, en := range fx.early { // the walk's nodes of these kinds, in walk order
+			switch n := en.node.(type) {
 			case *ast.ArrayType:
 				add(fx, n.Len)
+			case *ast.PathType:
+				// In a written type, only value slots need their consts
+				// prepared. Nested types have their own entries.
+				addConstSlots(fx, n.Args.Args)
 			case *ast.RepeatLit:
 				add(fx, n.Count)
 			case *ast.ConstDecl:
@@ -219,15 +270,27 @@ func (m *Module) earlySet() []types.ItemID {
 					add(fx, n.X)
 				}
 			case *ast.IndexExpr:
-				if id := n.X.ID(); int(id) < len(fx.info.Refs) && fx.info.Refs[id].Kind == resolve.RefItem {
-					r := fx.info.Refs[id]
+				// A type in a type slot may use expression syntax, such
+				// as Buf[N] in Wrap[Buf[N]]. Ordinary indexes are not
+				// generic brackets even though their slots read as values.
+				if id := n.ID(); int(id) >= len(fx.info.Readings) || fx.info.Readings[id] != resolve.ReadGeneric {
+					continue
+				}
+				if !en.body {
+					// Declaration types have already checked their arguments
+					// through declConstArg. Keep only the brackets that also
+					// need their consts prepared outside bodies.
+					r, ok := refAt(fx, n.X)
+					if !ok || r.Kind != resolve.RefItem {
+						continue
+					}
 					switch m.c.cfg.Items.Get(types.ItemID(r.A)).Kind {
 					case types.KindFunc, types.KindStruct, types.KindEnum:
-						for _, a := range n.Args {
-							add(fx, a)
-						}
+					default:
+						continue
 					}
 				}
+				addConstSlots(fx, n.Args)
 			}
 		}
 	}
@@ -433,6 +496,10 @@ func (m *Module) declConstArg(x *tctx, it *types.Item, at source.Span) (types.Co
 		x.emit(d)
 		return types.ConstArg{}, false
 	}
+	if m.d != nil && slices.Contains(m.d.typing, it.ID) {
+		m.typeCycle(it.ID)
+		return types.ConstArg{}, false
+	}
 	n, fx := m.nodeOf(it.ID)
 	cd, ok := n.(*ast.ConstDecl)
 	if !ok || cd.Value == nil {
@@ -442,9 +509,18 @@ func (m *Module) declConstArg(x *tctx, it *types.Item, at source.Span) (types.Co
 	if want == types.NoType || want == types.Poison {
 		return types.ConstArg{}, false // the const's own check reports its type
 	}
+	if m.d != nil {
+		// computedArg starts a fresh fold. Keep the declaration read
+		// active across folds so a cycle cannot restart the walk.
+		m.d.typing = append(m.d.typing, it.ID)
+		defer func() { m.d.typing = m.d.typing[:len(m.d.typing)-1] }()
+	}
 	x.rec.value(it.Key)
 	sub := *x
 	sub.fx, sub.item, sub.gens, sub.constParam = fx, it, nil, ""
+	if !sub.poisonAt.IsValid() {
+		sub.poisonAt = at
+	}
 	return sub.computedArg(cd.Value, want)
 }
 

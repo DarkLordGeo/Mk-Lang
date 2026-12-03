@@ -559,11 +559,14 @@ func (x *tctx) callArg(ce *ast.CallExpr, f *folder, want types.TypeID) (types.Co
 			Text("expected", x.str(want)).Text("found", x.str(fd.Sig.Result))
 		return types.ConstArg{}, false
 	}
-	v, d := c.evaluate(req, x.rec, faultUse)
+	v, d, cause := c.evaluateCause(req, x.rec, faultUse)
 	if d != nil {
 		x.emit(d)
 	}
 	if v == types.NoConst {
+		if d == nil && cause != types.NoItem {
+			x.recordConstPoison(cause, ce.Span())
+		}
 		return types.ConstArg{}, false
 	}
 	return types.ConstArg{Kind: types.CAValue, Value: v}, true

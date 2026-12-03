@@ -68,20 +68,18 @@ type Body struct {
 	// concrete struct or record.
 	Unrolled []Copy
 	Diags    []*diag.Diagnostic
-	// PoisonReads are the consts whose value the body reads but could not
-	// get, each once, in first-read order: a const with no type (an untyped
-	// const whose initializer failed to type, or a member of a typing
-	// cycle), or a same-module const whose use request gave poison (its own
-	// evaluation fails, or it is in an evaluation cycle). Such a read is
-	// Poison, and check reports nothing for it in this body; where the
-	// const's failure is reported is the driver's question (accounting).
-	// PoisonAt are the spans that Poison starts from: each read, and a
-	// binding statement whose declared type holds one. The driver holds
-	// lower's E0000 only at a span that overlaps one of them, and drops it
-	// when every const listed accounts for it. A read lower never
-	// lowers (a branch foldCond drops) raises nothing.
-	PoisonReads    []types.ItemID
-	PoisonAt       []source.Span
+	// PoisonReads are the consts whose type or required value was
+	// unavailable while checking this body, once each in first-read order.
+	// They can be local consts or imports. The driver finds where their
+	// failures were reported.
+	// PoisonAt records the reads and the bindings whose declared types they
+	// poison. Lowering can prune an unreachable read. If it reports an ICE
+	// at one of these spans, the driver checks its diagnostic ownership.
+	PoisonReads []types.ItemID
+	PoisonAt    []source.Span
+	// FailedTypeArg is the first read of a failed const as a type argument.
+	// The driver holds an ICE only if lowering reaches this poison.
+	FailedTypeArg  source.Span
 	Reads          types.ReadSet
 	PendingFnConvs []PendingFnConv
 	// Envs are the environments of the capturing literals this unit passes

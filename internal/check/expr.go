@@ -187,6 +187,7 @@ func (m *Module) newUnitBase(it *types.Item) *unit {
 	u.x = &tctx{m: m, fx: fx, item: it, gens: gens, rec: recorder{rs: &b.Reads}, sink: &b.Diags, self: types.Poison}
 	u.x.unitEnv = func() *Env { return u.env }
 	u.x.poisoned = b.poisonRead
+	u.x.failedTypeArg = &b.FailedTypeArg
 	if _, ok := n.(*ast.FnLit); ok {
 		u.literalNarrow()
 	}

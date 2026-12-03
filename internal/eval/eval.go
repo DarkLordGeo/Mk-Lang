@@ -243,12 +243,31 @@ func (e *Evaluator) Value(item types.ItemID) (types.ConstID, bool) {
 	return s.body.value, true
 }
 
+// ConstPoison reports the const read or call that prevented item's
+// declaration evaluation from producing a value, or NoItem if none did.
+func (e *Evaluator) ConstPoison(item types.ItemID) types.ItemID {
+	mod := e.cfg.Items.Get(item).Module
+	e.slotMu.Lock()
+	ms := e.slots[mod]
+	e.slotMu.Unlock()
+	if ms == nil {
+		return types.NoItem
+	}
+	ms.mu.Lock()
+	defer ms.mu.Unlock()
+	if s := ms.m[item]; s != nil && s.body != nil {
+		return s.body.poisonedBy
+	}
+	return types.NoItem
+}
+
 // stop ends an evaluation: an EvalError (completed with the trace where it is
 // caught), or poison. It travels as a Go panic inside the interpreter and is
 // recovered by the machine; every other panic (an ICE) passes through.
 type stop struct {
-	err    *types.EvalError
-	poison bool
+	err        *types.EvalError
+	poison     bool
+	poisonedBy types.ItemID // the const read or call that stopped evaluation
 	// entered is the item a stage stop entered or the type item whose layout
 	// it read, NoItem otherwise; enteredAt its span (the call site).
 	entered   types.ItemID
@@ -274,3 +293,5 @@ func panicWith(c types.PanicCode, msg string) {
 }
 
 func poison() { panic(&stop{poison: true}) }
+
+func poisonItem(item types.ItemID) { panic(&stop{poison: true, poisonedBy: item}) }

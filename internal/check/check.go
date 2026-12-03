@@ -133,6 +133,11 @@ type ModuleInput struct {
 type Module struct {
 	ID    types.ModuleID
 	Diags []*diag.Diagnostic // stage 5 diagnostics, unsorted (diag.Order sorts)
+	// TypePoisonReads and TypePoisonAt record missing const values needed
+	// by declarations. They prevent lowering until the driver accounts
+	// for those reads.
+	TypePoisonReads []types.ItemID
+	TypePoisonAt    source.Span
 	// Reads holds each item's stage-5 read set, by item, in item order.
 	Reads []ItemReads
 	// pendingFlows marks eligible module-private functions awaiting stage-7
@@ -238,7 +243,12 @@ type fileIndex struct {
 	nodes []ast.Node
 	lo    []ast.NodeID
 	hi    []ast.NodeID
-	early []ast.Node
+	early []earlyNode
+}
+
+type earlyNode struct {
+	node ast.Node
+	body bool // inside a body or initializer, not a declaration's type
 }
 
 func newFileIndex(fi *resolve.FileInfo) *fileIndex {
@@ -252,8 +262,9 @@ func newFileIndex(fi *resolve.FileInfo) *fileIndex {
 // indexer is newFileIndex's visitor: stack holds the IDs of the open
 // nodes, and a closing node folds its range into its parent's.
 type indexer struct {
-	x     *fileIndex
-	stack []ast.NodeID
+	x      *fileIndex
+	stack  []ast.NodeID
+	bodyAt int // stack depth where the enclosing executable syntax began
 }
 
 func (v *indexer) Visit(n ast.Node) ast.Visitor {
@@ -261,6 +272,9 @@ func (v *indexer) Visit(n ast.Node) ast.Visitor {
 	if n == nil {
 		top := v.stack[len(v.stack)-1]
 		v.stack = v.stack[:len(v.stack)-1]
+		if len(v.stack) < v.bodyAt {
+			v.bodyAt = 0
+		}
 		if k := len(v.stack); k > 0 {
 			p := v.stack[k-1]
 			x.lo[p], x.hi[p] = min(x.lo[p], x.lo[top]), max(x.hi[p], x.hi[top])
@@ -273,13 +287,36 @@ func (v *indexer) Visit(n ast.Node) ast.Visitor {
 	}
 	x.nodes[id] = n
 	x.lo[id], x.hi[id] = id, id
+	if v.bodyAt == 0 && v.startsBody(n) {
+		v.bodyAt = len(v.stack) + 1
+	}
 	v.stack = append(v.stack, id)
-	switch n.(type) {
+	switch n := n.(type) {
 	case *ast.ArrayType, *ast.RepeatLit, *ast.ConstDecl, *ast.CallExpr, *ast.Contract, *ast.IndexExpr,
 		*ast.NamePattern, *ast.PathPattern:
-		x.early = append(x.early, n)
+		x.early = append(x.early, earlyNode{n, v.bodyAt != 0})
+	case *ast.PathType:
+		if n.Args != nil && v.bodyAt != 0 {
+			x.early = append(x.early, earlyNode{n, true})
+		}
 	}
 	return v
+}
+
+func (v *indexer) startsBody(n ast.Node) bool {
+	switch n.(type) {
+	case *ast.Block, *ast.Contract, *ast.FnLit:
+		return true
+	}
+	if len(v.stack) != 0 {
+		switch p := v.x.nodes[v.stack[len(v.stack)-1]].(type) {
+		case *ast.ConstDecl:
+			return n == p.Value || n == p.Fuel
+		case *ast.GlobalDecl:
+			return n == p.Value
+		}
+	}
+	return false
 }
 
 // rangeOf is the least and greatest NodeID of the subtree under n, a node

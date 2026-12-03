@@ -5,7 +5,8 @@
 // (checker.Body.PoisonReads) is dropped when that const accounts for it
 // (accounting), and that an untyped const typed in stage 5 that names an
 // early const (a repeat count, a const argument) gets that const's value
-// from the evaluator, as typeConsts runs after initEarly.
+// from the evaluator, as typeConsts runs after initEarly. The cache test
+// also checks a failed const used as a type argument inside a body.
 // How: case tables of small programs, checked and run cold and warm (the
 // front cache and the function cache) and across edits; each test is the
 // witness of one mechanism.
@@ -138,6 +139,520 @@ func TestCheckColdWarm(t *testing.T) {
 	}
 }
 
+// TestFailedTypeConstArgumentColdWarm checks that a failed type argument
+// has no secondary error, even when its dependency loads from cache and
+// the body with the failed argument is checked again.
+func TestFailedTypeConstArgumentColdWarm(t *testing.T) {
+	const fixture = "../../tests/conformance/codes/E0701_failed_type_const_arg"
+	const withError = `
+WithError() {
+    var b: Buf[Bad]
+    _ = b
+    var n: int = true
+    _ = n
+}
+`
+	for _, tc := range []struct {
+		name, extra string
+		want        []string
+	}{
+		{"const failure", "", []string{"main.mk:8:7:E0701"}},
+		{"independent type error", withError, []string{"main.mk:8:7:E0701", "main.mk:27:18:E0301"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			files := map[string]string{}
+			for _, path := range []string{"pkg.mk", "main.mk", "lib/lib.mk"} {
+				raw, err := os.ReadFile(filepath.Join(fixture, path))
+				if err != nil {
+					t.Fatal(err)
+				}
+				files[path] = string(raw)
+			}
+			files["main.mk"] += tc.extra
+			cfg := Config{Root: writeTree(t, files), CacheDir: t.TempDir()}
+			cold := frontCheck(t, cfg)
+			warm := frontCheck(t, cfg)
+			if !slices.Contains(cold.Trace.ModulesResolved, "lib") || !slices.Contains(cold.Trace.ModulesResolved, "main") {
+				t.Errorf("cold check resolved %q, want lib and main", cold.Trace.ModulesResolved)
+			}
+			if !slices.Contains(warm.Trace.ModulesFromCache, "lib") || !slices.Contains(warm.Trace.ModulesResolved, "main") {
+				t.Errorf("warm check loaded %q and resolved %q, want lib loaded and main resolved", warm.Trace.ModulesFromCache, warm.Trace.ModulesResolved)
+			}
+			for _, run := range []struct {
+				name string
+				res  Result
+			}{{"cold", cold}, {"warm", warm}} {
+				if got := baseLines(run.res); !slices.Equal(got, tc.want) {
+					t.Errorf("%s diagnostics = %q, want %q", run.name, got, tc.want)
+				}
+			}
+			if !bytes.Equal(jsonOf(t, cold), jsonOf(t, warm)) {
+				t.Error("cold and warm JSON reports differ")
+			}
+		})
+	}
+}
+
+func TestFailedTypeConstArgument_InitializerDependency(t *testing.T) {
+	const libPath = "../../tests/conformance/codes/E0701_failed_type_const_arg/lib/lib.mk"
+	lib, err := os.ReadFile(libPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const start = `import lib
+
+const Bad: int = lib.Outer(1)
+`
+	for _, tc := range []struct {
+		name, src string
+	}{
+		{"typed alias in array length", `const N: int = Bad
+
+Use() {
+    var b: [N]int
+    _ = b
+}
+`},
+		{"forward computed chain in generic body", `const N: int = Count + 1
+const Count: int = Bad + 1
+
+struct Buf[const K: int] {
+    data: [K]int
+}
+
+Use[T: Plain]() {
+    var b: Buf[N]
+    _ = b
+}
+`},
+		{"reused failure in a selected branch", `const N: int = if lib.Count() == 2 { Bad } else { 3 }
+
+Use() {
+    var first: [Bad]int
+    _ = first
+    var second: [N + 1]int
+    _ = second
+}
+`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := writeTree(t, pkgFiles(map[string]string{
+				"main.mk":    start + tc.src,
+				"lib/lib.mk": string(lib) + "\nexport Count(): int { return 2 }\n",
+			}))
+			checkTypeConstArgumentModes(t, root, []string{"main.mk:3:7:E0701"})
+		})
+	}
+}
+
+// TestFailedTypeConstArgument_DependencyColdWarm checks both a reader
+// of a local alias chain and a reader of a failed module's const.
+func TestFailedTypeConstArgument_DependencyColdWarm(t *testing.T) {
+	lib, err := os.ReadFile("../../tests/conformance/codes/E0701_failed_type_const_arg/lib/lib.mk")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, main, libTail, want string
+	}{
+		{"local chain", `const Bad: int = lib.Outer(1)
+const M: int = Bad
+const N: int = M
+`, "", "main.mk:3:7:E0701"},
+		{"imported chain", "const N: int = lib.M\n", `
+const Bad: int = Outer(1)
+export const M: int = Bad
+`, "lib.mk:19:7:E0701"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := writeTree(t, pkgFiles(map[string]string{
+				"lib/lib.mk": string(lib) + tc.libTail,
+				"main.mk": "import lib\n\n" + tc.main + `
+Use() {
+    var b: [N]int
+    _ = b
+}
+`,
+			}))
+			cfg := Config{Root: root, Jobs: 2, CacheDir: t.TempDir()}
+			cold, warm := frontCheck(t, cfg), frontCheck(t, cfg)
+			for _, run := range []struct {
+				name string
+				res  Result
+			}{{"cold", cold}, {"warm", warm}} {
+				if got := baseLines(run.res); !slices.Equal(got, []string{tc.want}) {
+					t.Errorf("%s diagnostics = %q, want %q", run.name, got, tc.want)
+				}
+			}
+			if !slices.Contains(cold.Trace.ModulesResolved, "lib") || !slices.Contains(warm.Trace.ModulesFromCache, "lib") ||
+				!slices.Contains(warm.Trace.ModulesResolved, "main") {
+				t.Errorf("want cold lib miss and warm lib hit with main rechecked; cold resolved %q, warm loaded %q and resolved %q",
+					cold.Trace.ModulesResolved, warm.Trace.ModulesFromCache, warm.Trace.ModulesResolved)
+			}
+			if !bytes.Equal(jsonOf(t, cold), jsonOf(t, warm)) {
+				t.Error("cold and warm JSON reports differ")
+			}
+		})
+	}
+}
+
+func TestFailedTypeConstArgument_TransitiveDependencyColdWarm(t *testing.T) {
+	const leaf = `// Why: this const fails in the borrow pass.
+// What: Bad is an int with a conflicting mutable borrow.
+// How: both references must stay live for the addition.
+/// Holds the result.
+export const Bad: int = if true {
+    var n := 1
+    a := mut n
+    b := mut n
+    *a + *b
+} else {
+    0
+}
+`
+	const middle = `import leaf
+
+/// Forwards the leaf value.
+export const M: int = leaf.Bad
+`
+	for _, tc := range []struct {
+		name, main, bridge string
+	}{
+		{"array length", `// Why: the root needs a const from a transitive import.
+// What: Use names the value as an array length.
+// How: N reads the intermediate module's const.
+import middle
+
+const N: int = middle.M
+
+Use() {
+    var b: [N]int
+    _ = b
+}
+`, ""},
+		{"computed argument in generic body", `import bridge
+
+const N: int = bridge.Count + 1
+
+struct Buf[const K: int] {
+    data: [K]int
+}
+
+Use[T: Plain]() {
+    var b: Buf[N]
+    _ = b
+}
+`, `import middle
+
+/// Computes a count using the forwarded value.
+export const Count: int = middle.M + 1
+`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			files := pkgFiles(map[string]string{
+				"leaf/leaf.mk":     leaf,
+				"middle/middle.mk": middle,
+				"main.mk":          tc.main,
+			})
+			modules := []string{"leaf", "middle", "main"}
+			if tc.bridge != "" {
+				files["bridge/bridge.mk"] = tc.bridge
+				modules = append(modules, "bridge")
+			}
+			cfg := Config{Root: writeTree(t, files), Jobs: 2, CacheDir: t.TempDir()}
+			noCache := cfg
+			noCache.NoCache = true
+			uncached := frontCheck(t, noCache)
+			cold := frontCheck(t, cfg)
+			warm := frontCheck(t, cfg)
+			for _, run := range []struct {
+				name string
+				res  Result
+			}{{"no cache", uncached}, {"cold", cold}, {"warm", warm}} {
+				if got := lines(run.res); !slices.Equal(got, []string{"leaf/leaf.mk:8:5:E0501"}) {
+					t.Errorf("%s diagnostics = %q, want only leaf/leaf.mk:8:5:E0501\n%s",
+						run.name, got, run.res.Report.Text(run.res.Sources))
+				}
+			}
+			if !bytes.Equal(jsonOf(t, uncached), jsonOf(t, cold)) || !bytes.Equal(jsonOf(t, cold), jsonOf(t, warm)) {
+				t.Error("uncached, cold and warm JSON reports differ")
+			}
+			for _, m := range modules {
+				if !slices.Contains(cold.Trace.ModulesResolved, m) {
+					t.Errorf("cold check did not resolve %s", m)
+				}
+				if m == "leaf" {
+					if !slices.Contains(warm.Trace.ModulesFromCache, m) {
+						t.Error("warm check did not reuse the diagnostic owner's cache entry")
+					}
+				} else if !slices.Contains(warm.Trace.ModulesResolved, m) {
+					t.Errorf("warm check did not resolve %s", m)
+				}
+			}
+		})
+	}
+}
+
+func TestFailedTypeConstArgument_ImportedOwners(t *testing.T) {
+	const bad = `export const Bad: int = if true {
+    var n := 1
+    a := mut n
+    b := mut n
+    *a + *b
+} else {
+    0
+}
+`
+	const leafDead = bad + `
+export F(): int {
+    if false {
+        var b: [Bad]int = [0; 2]
+        return b.Len()
+    }
+    return 2
+}
+`
+	const helper = `export Helper(): int {
+    var n := 1
+    a := mut n
+    b := mut n
+    return *a + *b
+}
+
+export const Bad: int = Helper()
+`
+	const privHelper = `Helper(): int {
+    var n := 1
+    a := mut n
+    b := mut n
+    return *a + *b
+}
+
+export F(): int {
+    return Helper()
+}
+`
+	const genLive = bad + `
+export G[T: Plain](): int {
+    var b: [Bad]int
+    return b.Len()
+}
+`
+	const genHelper = `export Helper[T: Plain](): int {
+    var n := 1
+    a := mut n
+    b := mut n
+    return *a + *b
+}
+`
+	const leafG = bad + `
+export G(): int {
+    return Bad
+}
+`
+	const leafH = `export H(): int {
+    var n := 1
+    a := mut n
+    b := mut n
+    return *a + *b
+}
+`
+	const dead = `
+Use(): int {
+    if false {
+        var b: [N]int = [0; 2]
+        return b.Len()
+    }
+    return 3
+}
+`
+	const live = `
+Use(): int {
+    var b: [N]int = [0; 2]
+    return b.Len()
+}
+`
+	const buf = `struct Buf[const K: int] {
+    data: [K]int
+}
+
+`
+	const declField = `struct Box {
+    data: [N]int
+}
+
+Use(): int {
+    var b: Box
+    _ = b
+    return 3
+}
+`
+	const declParam = `Take(b: [N]int): int {
+    return b.Len()
+}
+
+Use(): int {
+    return 3
+}
+`
+	const declRet = `Give(): [N]int {
+    var b: [N]int
+    return b
+}
+
+Use(): int {
+    return Give().Len()
+}
+`
+	const declAlias = `type A = [N]int
+
+Use(): int {
+    var b: A
+    return b.Len()
+}
+`
+	const declGlobal = `var Gl: [N]int = [0; N]
+
+Use(): int {
+    return 3
+}
+`
+	for _, tc := range []struct {
+		name, leaf, mid, main string
+		leafHit, mainHit      bool
+	}{
+		{"fd live", leafDead, "", "const N: int = leaf.F()\n" + live, false, true},
+		{"fd dead", leafDead, "", "const N: int = leaf.F()\n" + dead, false, true},
+		{"fn dead", helper, "", "const N: int = leaf.Bad\n" + dead, true, true},
+		{"fn live", helper, "", "const N: int = leaf.Bad\n" + live, true, false},
+		{"imported length", bad, "", strings.ReplaceAll(live, "[N]", "[leaf.Bad]"), true, false},
+		{"imported computed length", bad, "", strings.ReplaceAll(live, "[N]", "[leaf.Bad + 1]"), true, false},
+		{"imported generic argument", bad, "", buf + "Use[T: Plain]() {\n    var b: Buf[leaf.Bad]\n    _ = b\n}\n", true, false},
+		{"imported repeat", bad, "", "Use(): int {\n    b := [0; leaf.Bad]\n    return b.Len()\n}\n", true, false},
+		{"imported field length", bad, "", "struct Box {\n    data: [leaf.Bad]int\n}\n\nUse(b: Box): int {\n    return 3\n}\n", true, false},
+		{"fo-direct-live", helper, "", "const N: int = leaf.Helper()\n" + live, true, false},
+		{"fo-direct-dead", helper, "", "const N: int = leaf.Helper()\n" + dead, true, true},
+		{"fo-priv-live", privHelper, "", "const N: int = leaf.F()\n" + live, true, false},
+		{"fo-chain-live", helper, "", "const M: int = leaf.Helper()\nconst N: int = M + 1\n" + live, true, false},
+		{"midconst-live", helper, "import leaf\n\nexport const M: int = leaf.Helper()\n", strings.ReplaceAll(live, "[N]", "[mid.M]"), true, false},
+		{"gen-live-live", genLive, "", "const N: int = leaf.G[int]()\n" + live, false, false},
+		{"genfo-2lvl-live", genHelper, "import leaf\n\nexport G[T: Plain](): int {\n    return leaf.Helper[T]()\n}\n", "const N: int = mid.G[int]()\n" + live, true, false},
+		{"imported call length", helper, "", strings.ReplaceAll(live, "[N]", "[leaf.Helper()]"), true, false},
+		{"decl field via leaf.G", leafG, "", "const N: int = leaf.G()\n\n" + declField, true, false},
+		{"decl param via leaf.G", leafG, "", "const N: int = leaf.G()\n\n" + declParam, true, false},
+		{"decl ret via leaf.G", leafG, "", "const N: int = leaf.G()\n\n" + declRet, true, false},
+		{"decl alias via leaf.G", leafG, "", "const N: int = leaf.G()\n\n" + declAlias, true, false},
+		{"decl field via leaf.H", leafH, "", "const N: int = leaf.H()\n\n" + declField, true, false},
+		{"decl param via leaf.H", leafH, "", "const N: int = leaf.H()\n\n" + declParam, true, false},
+		{"decl ret via leaf.H", leafH, "", "const N: int = leaf.H()\n\n" + declRet, true, false},
+		{"decl alias via leaf.H", leafH, "", "const N: int = leaf.H()\n\n" + declAlias, true, false},
+		{"decl global via leaf.H", leafH, "", "const N: int = leaf.H()\n\n" + declGlobal, true, false},
+		{"decl field via direct leaf.H", leafH, "", strings.ReplaceAll(declField, "[N]", "[leaf.H()]"), true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			files := map[string]string{
+				"leaf/leaf.mk": tc.leaf,
+			}
+			imp := "import leaf\n\n"
+			if tc.mid != "" {
+				files["mid/mid.mk"] = tc.mid
+				imp = "import mid\n\n"
+			}
+			files["main.mk"] = imp + tc.main
+			root := writeTree(t, pkgFiles(files))
+			cfg := Config{Root: root, CacheDir: t.TempDir(), Jobs: 2}
+			cold, warm := frontCheck(t, cfg), frontCheck(t, cfg)
+			for _, run := range []struct {
+				name string
+				res  Result
+			}{{"cold", cold}, {"warm", warm}} {
+				if got := lines(run.res); !slices.Equal(got, []string{"leaf/leaf.mk:4:5:E0501"}) {
+					t.Errorf("%s diagnostics = %q, want only leaf/leaf.mk:4:5:E0501\n%s", run.name, got, run.res.Report.Text(run.res.Sources))
+				}
+			}
+			if !bytes.Equal(jsonOf(t, cold), jsonOf(t, warm)) {
+				t.Error("cold and warm JSON reports differ")
+			}
+			if tc.leafHit && (!slices.Contains(cold.Trace.ModulesResolved, "leaf") || !slices.Contains(warm.Trace.ModulesFromCache, "leaf")) {
+				t.Errorf("want cold leaf miss and warm leaf hit; cold resolved %q, warm loaded %q (not stored: %q)",
+					cold.Trace.ModulesResolved, warm.Trace.ModulesFromCache, cold.Trace.NotStored)
+			}
+			if tc.mainHit && (!slices.Contains(cold.Trace.ModulesResolved, "main") || !slices.Contains(warm.Trace.ModulesFromCache, "main")) {
+				t.Errorf("want cold main miss and warm main hit; cold resolved %q, warm loaded %q (not stored: %q)",
+					cold.Trace.ModulesResolved, warm.Trace.ModulesFromCache, cold.Trace.NotStored)
+			}
+		})
+	}
+}
+
+func TestTypeConstArgument_NestedAlias(t *testing.T) {
+	const start = `import lib
+
+const N: int = lib.Count()
+
+type Buf[const K: int] = [K]int
+
+struct Wrap[T: Plain] {
+    data: T
+}
+
+`
+	for _, tc := range []struct {
+		name, src string
+	}{
+		{"dead branch", `Use() {
+    if false {
+        var b: Wrap[Buf[N]]
+        _ = b
+    }
+}
+`},
+		{"live branch", `Use(): int {
+    var b: Wrap[Buf[N]] = Wrap(data: [4, 5])
+    return b.data.Len()
+}
+`},
+		{"nested alias in generic body", `Use[T: Plain]() {
+    var b: Wrap[Wrap[Buf[N]]] = Wrap(data: Wrap(data: [4, 5]))
+    _ = b
+}
+`},
+		{"qualified alias in generic body", `Use[T: Plain]() {
+    var b: Wrap[Wrap[lib.Buf[N]]] = Wrap(data: Wrap(data: [4, 5]))
+    _ = b
+}
+`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := writeTree(t, pkgFiles(map[string]string{
+				"main.mk":    start + tc.src,
+				"lib/lib.mk": "export Count(): int { return 2 }\n\nexport type Buf[const K: int] = [K]int\n",
+			}))
+			checkTypeConstArgumentModes(t, root, nil)
+		})
+	}
+}
+
+func checkTypeConstArgumentModes(t *testing.T, root string, want []string) {
+	t.Helper()
+	for _, mode := range []struct {
+		name    string
+		backend BackendMode
+		profile types.Profile
+	}{
+		{"llvm dev", BackendLLVM, types.Dev},
+		{"llvm release", BackendLLVM, types.Release},
+		{"native dev", BackendNative, types.Dev},
+	} {
+		t.Run(mode.name, func(t *testing.T) {
+			r := frontCheck(t, Config{Root: root, CacheDir: t.TempDir(), Jobs: 2, Backend: mode.backend, Profile: mode.profile})
+			if got := baseLines(r); !slices.Equal(got, want) {
+				t.Errorf("diagnostics = %q, want %q\n%s", got, want, r.Report.Text(r.Sources))
+			}
+		})
+	}
+}
+
 // TestRunsColdWarm: programs whose consts are typed through early
 // consts run, cold then warm, with the result each program is written to
 // give.
@@ -262,36 +777,39 @@ func baseLines(r Result) []string {
 	return out
 }
 
-// TestAccounting: lower's E0000 on a body that reads consts with no
-// value is dropped only when each const accounts for it: its own unit or
-// evaluation reported, or its initializer reads only consts that do. A
-// const with no diagnostic anywhere (a check gap), one outside the module
-// and a cycle do not, so their E0000 is reported (no silent failure, and an
-// unrelated diagnostic does not hide it).
+// TestAccounting checks that a held E0000 requires an owning diagnostic.
+// An actual failed eval read can lead to a diagnostic in another module.
+// A read that leaves lowering unblocked, a missing diagnosis at the end
+// of a chain, or a cycle with no diagnostic does not account for it.
 func TestAccounting(t *testing.T) {
 	t.Parallel()
 	const (
 		a types.ItemID = iota + 1 // E0301 in its own unit
-		b                         // reads a
+		b                         // evaluation stopped at a diagnosed imported const
 		c                         // no diagnostic anywhere
-		d                         // reads c
+		d                         // evaluation stopped at c, despite a read of a
 		e                         // evaluation failed
 		x                         // cycle with y
 		y
 		z // reported nothing, but another unit did
 	)
 	units := []types.ItemID{a, b, c, d, e, x, y, z}
+	held := diag.New(diag.E0000, source.Span{}, "")
 	res := []unitResult{
 		{diags: []*diag.Diagnostic{diag.New(diag.E0301, source.Span{}, "")}},
+		{},
+		{},
+		{held: held, poisonReads: []types.ItemID{a}},
+		{},
+		{held: held, poisonReads: []types.ItemID{y}},
+		{held: held, poisonReads: []types.ItemID{x}},
 		{poisonReads: []types.ItemID{a}},
-		{},
-		{poisonReads: []types.ItemID{c}},
-		{},
-		{poisonReads: []types.ItemID{y}},
-		{poisonReads: []types.ItemID{x}},
-		{},
 	}
-	acct := newAccounting(units, nil, nil, res, map[types.ItemID]bool{e: true})
+	acct := newAccounting(units, nil, nil, res, map[types.ItemID]bool{e: true}, nil)
+	const reportedImport = types.ItemID(98)
+	deps := map[types.ItemID]types.ItemID{b: reportedImport, d: c}
+	acct.evalCause = func(id types.ItemID) types.ItemID { return deps[id] }
+	acct.imported = func(id types.ItemID) bool { return id == reportedImport }
 	for _, tc := range []struct {
 		reads []types.ItemID
 		want  bool

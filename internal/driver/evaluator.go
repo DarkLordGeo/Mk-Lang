@@ -52,6 +52,8 @@ const (
 type bodyEntry struct {
 	mir   *mir.Body
 	state eval.BodyState
+	// constFault is a held lowering failure caused by check's poisoned reads.
+	constFault bool
 	// onerr is borrow's guard decisions indexed by BlockID (stage 7,
 	// eval.Body.OnerrRuns, mono's OnerrRuns); nil when the body has no
 	// TermOnerrGuard or stage 7 was skipped.
@@ -96,6 +98,11 @@ type semantics struct {
 	bodies map[types.ItemID]*bodyEntry // lookup only, never iterated into output
 	// mods finds the modNode of a module ID: lookup only.
 	mods map[types.ModuleID]*modNode
+	// constFaults records consts whose missing value has an owning diagnostic.
+	constFaults map[types.ItemID]bool
+	// bodyFaults records functions and literals whose poisoned body has an
+	// owning diagnostic.
+	bodyFaults map[types.ItemID]bool
 
 	// target is the synthesized Target const (target.go).
 	target targetConst
@@ -351,7 +358,7 @@ func (w *world) lowerDraft(b *checker.Body) bodyDraft {
 		out.mb, out.proved = lower.LowerProved(&lcfg, out.in)
 	}); ie != nil {
 		ice := diag.FromInternal(ie)
-		if poisonedAt(b.PoisonAt, ice.At) {
+		if poisonedAt(b.PoisonAt, ice.At) || b.FailedTypeArg.IsValid() && poisonedAt([]source.Span{b.FailedTypeArg}, ice.At) {
 			// Lower met the Poison of a read of a const with no value: the
 			// E0000 is held, and the module drops it when those consts
 			// account for it (heldICE). An E0000 elsewhere in the body is
@@ -373,8 +380,9 @@ func (w *world) lowerDraft(b *checker.Body) bodyDraft {
 // body borrow rejects is stored poisoned, so no evaluation enters it (a body
 // with a diagnostic is BodyPoisoned), and its diagnostics are returned in
 // flow. A body that reads a const with no type (Body.PoisonReads) is lowered
-// like any other, so a read in a branch lower folds away costs nothing; an
-// ICE in it is returned in held, not ice, for the module to judge.
+// like any other, so a read in a branch lower folds away costs nothing.
+// If lowering reaches the poison, the resulting check gap goes in held,
+// not ice, for the module to judge.
 func (w *world) lowerBody(b *checker.Body) lowered {
 	if len(b.Diags) > 0 {
 		return lowered{entry: bodyEntry{state: eval.BodyPoisoned}}
@@ -382,7 +390,7 @@ func (w *world) lowerBody(b *checker.Body) lowered {
 	d := w.lowerDraft(b)
 	if d.ice != nil || d.held != nil || d.mb == nil {
 		return lowered{
-			entry:       bodyEntry{state: eval.BodyPoisoned},
+			entry:       bodyEntry{state: eval.BodyPoisoned, constFault: d.held != nil},
 			ice:         d.ice,
 			held:        d.held,
 			poisonReads: d.poisonReads,
@@ -439,6 +447,26 @@ func poisonedAt(spans []source.Span, at source.Span) bool {
 		}
 	}
 	return false
+}
+
+// liveConstReads lists the const reads that survived lowering in runnable
+// bodies. These values must remain available to an importer running MIR.
+func (s *semantics) liveConstReads(items []types.ItemID) map[types.ItemID]bool {
+	reads := make(map[types.ItemID]bool)
+	for _, id := range items {
+		e := s.body(id)
+		if e == nil || e.state != eval.BodyReady || e.mir == nil {
+			continue
+		}
+		for _, block := range e.mir.Blocks {
+			for _, stmt := range block.Stmts {
+				if stmt.Rvalue.Kind == mir.RvConstRef {
+					reads[stmt.Rvalue.Item] = true
+				}
+			}
+		}
+	}
+	return reads
 }
 
 // program is eval.Program over the session. It never waits on another
@@ -545,13 +573,17 @@ func (p *program) TargetHash(f types.TargetField) source.Hash {
 type evalShim struct{ s *semantics }
 
 // Eval runs req on the session's Evaluator. Its reads are added to the
-// requesting module's (the module cache's external reads), and a poison
-// result marks the module, so it is not stored.
+// requesting module's. Poison outside a local const request prohibits a
+// cache store. The driver judges missing consts and any poison reached in
+// lowering before deciding whether to store a module.
 func (e evalShim) Eval(req *types.EvalRequest) types.EvalResult {
 	res := e.s.ev.Eval(req)
 	if m := e.s.module(req.Module); m != nil {
 		if res.Value == types.NoConst && res.Err == nil {
-			m.evalPoison.Store(true)
+			it := e.s.items.Get(req.Item)
+			if req.What != types.EvalConst || it.Kind != types.KindConst || it.Module != req.Module {
+				m.evalPoison.Store(true)
+			}
 		}
 		m.readsMu.Lock()
 		if res.Reads.Len() > 0 {
