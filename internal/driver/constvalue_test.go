@@ -421,6 +421,42 @@ export F(): int {
 
 export const Bad: int = Helper()
 `
+	const privHelper = `Helper(): int {
+    var n := 1
+    a := mut n
+    b := mut n
+    return *a + *b
+}
+
+export F(): int {
+    return Helper()
+}
+`
+	const genLive = bad + `
+export G[T: Plain](): int {
+    var b: [Bad]int
+    return b.Len()
+}
+`
+	const genHelper = `export Helper[T: Plain](): int {
+    var n := 1
+    a := mut n
+    b := mut n
+    return *a + *b
+}
+`
+	const leafG = bad + `
+export G(): int {
+    return Bad
+}
+`
+	const leafH = `export H(): int {
+    var n := 1
+    a := mut n
+    b := mut n
+    return *a + *b
+}
+`
 	const dead = `
 Use(): int {
     if false {
@@ -441,25 +477,89 @@ Use(): int {
 }
 
 `
+	const declField = `struct Box {
+    data: [N]int
+}
+
+Use(): int {
+    var b: Box
+    _ = b
+    return 3
+}
+`
+	const declParam = `Take(b: [N]int): int {
+    return b.Len()
+}
+
+Use(): int {
+    return 3
+}
+`
+	const declRet = `Give(): [N]int {
+    var b: [N]int
+    return b
+}
+
+Use(): int {
+    return Give().Len()
+}
+`
+	const declAlias = `type A = [N]int
+
+Use(): int {
+    var b: A
+    return b.Len()
+}
+`
+	const declGlobal = `var Gl: [N]int = [0; N]
+
+Use(): int {
+    return 3
+}
+`
 	for _, tc := range []struct {
-		name, leaf, main string
-		mainHit          bool
+		name, leaf, mid, main string
+		leafHit, mainHit      bool
 	}{
-		{"fd live", leafDead, "const N: int = leaf.F()\n" + live, true},
-		{"fd dead", leafDead, "const N: int = leaf.F()\n" + dead, true},
-		{"fn dead", helper, "const N: int = leaf.Bad\n" + dead, true},
-		{"fn live", helper, "const N: int = leaf.Bad\n" + live, false},
-		{"imported length", bad, strings.ReplaceAll(live, "[N]", "[leaf.Bad]"), false},
-		{"imported computed length", bad, strings.ReplaceAll(live, "[N]", "[leaf.Bad + 1]"), false},
-		{"imported generic argument", bad, buf + "Use[T: Plain]() {\n    var b: Buf[leaf.Bad]\n    _ = b\n}\n", false},
-		{"imported repeat", bad, "Use(): int {\n    b := [0; leaf.Bad]\n    return b.Len()\n}\n", false},
-		{"imported field length", bad, "struct Box {\n    data: [leaf.Bad]int\n}\n\nUse(b: Box): int {\n    return 3\n}\n", false},
+		{"fd live", leafDead, "", "const N: int = leaf.F()\n" + live, false, true},
+		{"fd dead", leafDead, "", "const N: int = leaf.F()\n" + dead, false, true},
+		{"fn dead", helper, "", "const N: int = leaf.Bad\n" + dead, true, true},
+		{"fn live", helper, "", "const N: int = leaf.Bad\n" + live, true, false},
+		{"imported length", bad, "", strings.ReplaceAll(live, "[N]", "[leaf.Bad]"), true, false},
+		{"imported computed length", bad, "", strings.ReplaceAll(live, "[N]", "[leaf.Bad + 1]"), true, false},
+		{"imported generic argument", bad, "", buf + "Use[T: Plain]() {\n    var b: Buf[leaf.Bad]\n    _ = b\n}\n", true, false},
+		{"imported repeat", bad, "", "Use(): int {\n    b := [0; leaf.Bad]\n    return b.Len()\n}\n", true, false},
+		{"imported field length", bad, "", "struct Box {\n    data: [leaf.Bad]int\n}\n\nUse(b: Box): int {\n    return 3\n}\n", true, false},
+		{"fo-direct-live", helper, "", "const N: int = leaf.Helper()\n" + live, true, false},
+		{"fo-direct-dead", helper, "", "const N: int = leaf.Helper()\n" + dead, true, true},
+		{"fo-priv-live", privHelper, "", "const N: int = leaf.F()\n" + live, true, false},
+		{"fo-chain-live", helper, "", "const M: int = leaf.Helper()\nconst N: int = M + 1\n" + live, true, false},
+		{"midconst-live", helper, "import leaf\n\nexport const M: int = leaf.Helper()\n", strings.ReplaceAll(live, "[N]", "[mid.M]"), true, false},
+		{"gen-live-live", genLive, "", "const N: int = leaf.G[int]()\n" + live, false, false},
+		{"genfo-2lvl-live", genHelper, "import leaf\n\nexport G[T: Plain](): int {\n    return leaf.Helper[T]()\n}\n", "const N: int = mid.G[int]()\n" + live, true, false},
+		{"imported call length", helper, "", strings.ReplaceAll(live, "[N]", "[leaf.Helper()]"), true, false},
+		{"decl field via leaf.G", leafG, "", "const N: int = leaf.G()\n\n" + declField, true, false},
+		{"decl param via leaf.G", leafG, "", "const N: int = leaf.G()\n\n" + declParam, true, false},
+		{"decl ret via leaf.G", leafG, "", "const N: int = leaf.G()\n\n" + declRet, true, false},
+		{"decl alias via leaf.G", leafG, "", "const N: int = leaf.G()\n\n" + declAlias, true, false},
+		{"decl field via leaf.H", leafH, "", "const N: int = leaf.H()\n\n" + declField, true, false},
+		{"decl param via leaf.H", leafH, "", "const N: int = leaf.H()\n\n" + declParam, true, false},
+		{"decl ret via leaf.H", leafH, "", "const N: int = leaf.H()\n\n" + declRet, true, false},
+		{"decl alias via leaf.H", leafH, "", "const N: int = leaf.H()\n\n" + declAlias, true, false},
+		{"decl global via leaf.H", leafH, "", "const N: int = leaf.H()\n\n" + declGlobal, true, false},
+		{"decl field via direct leaf.H", leafH, "", strings.ReplaceAll(declField, "[N]", "[leaf.H()]"), true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			root := writeTree(t, pkgFiles(map[string]string{
+			files := map[string]string{
 				"leaf/leaf.mk": tc.leaf,
-				"main.mk":      "import leaf\n\n" + tc.main,
-			}))
+			}
+			imp := "import leaf\n\n"
+			if tc.mid != "" {
+				files["mid/mid.mk"] = tc.mid
+				imp = "import mid\n\n"
+			}
+			files["main.mk"] = imp + tc.main
+			root := writeTree(t, pkgFiles(files))
 			cfg := Config{Root: root, CacheDir: t.TempDir(), Jobs: 2}
 			cold, warm := frontCheck(t, cfg), frontCheck(t, cfg)
 			for _, run := range []struct {
@@ -472,6 +572,10 @@ Use(): int {
 			}
 			if !bytes.Equal(jsonOf(t, cold), jsonOf(t, warm)) {
 				t.Error("cold and warm JSON reports differ")
+			}
+			if tc.leafHit && (!slices.Contains(cold.Trace.ModulesResolved, "leaf") || !slices.Contains(warm.Trace.ModulesFromCache, "leaf")) {
+				t.Errorf("want cold leaf miss and warm leaf hit; cold resolved %q, warm loaded %q (not stored: %q)",
+					cold.Trace.ModulesResolved, warm.Trace.ModulesFromCache, cold.Trace.NotStored)
 			}
 			if tc.mainHit && (!slices.Contains(cold.Trace.ModulesResolved, "main") || !slices.Contains(warm.Trace.ModulesFromCache, "main")) {
 				t.Errorf("want cold main miss and warm main hit; cold resolved %q, warm loaded %q (not stored: %q)",
