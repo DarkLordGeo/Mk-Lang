@@ -9,8 +9,9 @@
 //
 // How: a fault value per request says whose a failure is. The rendering
 // mirrors internal/eval/render.go (check cannot import eval), with the same
-// facts: trace frames as {"name", "at"}, innermost first for E0901 and
-// E0902, outermost first for E0908; items; cycle; steps; fuel.
+// facts: trace frames as {"name", "at"}, innermost first for E0901, E0902
+// and E0701, outermost first for E0908; items; cycle; steps; fuel; type
+// and instance.
 
 package check
 
@@ -206,6 +207,11 @@ func (c *Checker) renderEval(err *types.EvalError, req *types.EvalRequest) *diag
 		return diag.New(diag.E0909, site, "const cycle: "+chain).Fact("cycle", diag.TextList(names...))
 	case types.EvalDataFile:
 		return dataFileDiag(site, err).Fact("trace", trace(true))
+	case types.EvalSetParam:
+		// eval.SetParamDiag: an instance the evaluation needs has no body.
+		return diag.New(diag.E0701, site, err.Instance+" puts `"+err.Arg+"` where its body has an error set").
+			Text("type", err.Arg).Text("instance", err.Instance).
+			Alt("give the parameter an error set").Fact("trace", trace(true))
 	}
 	source.ICEf(site, "check: evaluation error kind %d", err.Kind)
 	return nil

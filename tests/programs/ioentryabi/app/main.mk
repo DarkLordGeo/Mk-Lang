@@ -1,6 +1,6 @@
-// Why: app's pack has a tail call (Count), so the LLVM backend emits it
-// under --backend=native too, while lib's pack, which defines Kill, may be
-// emitted natively.
+// Why: app calls lib.Kill, which another module defines and only a table
+// no body reads uses as a value, so the call and the definition must agree
+// on its ABI; Count ends in a become, which either backend emits.
 // What: Main takes ops.Table's address (so the table's data, naming
 // lib.Kill, is emitted), calls lib.Kill directly and prints its result.
 // How: ioentryabi.out is the line every backend and profile must print.

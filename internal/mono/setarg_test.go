@@ -4,18 +4,23 @@
 // it must be a diagnostic, never an internal error.
 // What: TestSetParamInstance (by reference, by value, a struct argument and
 // a nested generic call, each refused with E0701 at the outermost concrete
-// call, with the chain) and TestSetParamInstanceAccepted (set arguments).
+// call, with the chain), TestSetParamInstanceField,
+// TestSetParamInstanceAccepted (set arguments) and TestSetParamFieldReads
+// (the declarations a FieldsReader is told, refused or not).
 // How: collects a checked and lowered program over srcWorld and reads the
-// diagnostics' lines and facts.
+// diagnostics' lines and facts; InstantiateChecked over srcWorld as a
+// FieldsReader.
 
 package mono
 
 import (
+	"slices"
 	"sort"
 	"strings"
 	"testing"
 
 	"mk/internal/diag"
+	"mk/internal/types"
 )
 
 const setArgDecls = `error A
@@ -132,5 +137,45 @@ Main(): int {
 	_, ds := Collect(sw, sw.limitRoots(), Options{Validate: true})
 	for _, d := range ds {
 		t.Fatalf("unexpected %v: %s", d.Code, d.Message)
+	}
+}
+
+// fieldsWorld is srcWorld as a FieldsReader: read holds the key of each
+// declaration it is told.
+type fieldsWorld struct {
+	*srcWorld
+	read []string
+}
+
+func (w *fieldsWorld) ReadFields(item types.ItemID) {
+	w.read = append(w.read, w.items.Get(item).Key.String())
+}
+
+// TestSetParamFieldReads: InstantiateChecked tells a FieldsReader every
+// struct whose fields it read to judge a struct argument, W and, through
+// W's field, In, whether In's field makes it refuse the instance or not.
+func TestSetParamFieldReads(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name, field string
+		refused     bool
+	}{
+		{"set", "fn(): E!int", true},
+		{"no set", "fn(): ?E", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			sw := newSrcWorld(t, "struct In[E] {\n    h: "+c.field+"\n}\n\nstruct W[E] {\n    i: In[E]\n}\n\n"+
+				"Mk[T](): int {\n    w: ?W[T] = none\n    _ = w\n    return 1\n}\n")
+			fw := &fieldsWorld{srcWorld: sw}
+			b, miss := InstantiateChecked(fw, sw.item(t, "Mk"), []types.GenericArg{types.TypeArg(types.Int)}, Options{Validate: true})
+			if (miss != nil) != c.refused || (b == nil) != c.refused {
+				t.Fatalf("body %v, refusal %+v; want refused %v", b != nil, miss, c.refused)
+			}
+			slices.Sort(fw.read)
+			if want := []string{"m.In", "m.W"}; !slices.Equal(slices.Compact(fw.read), want) {
+				t.Fatalf("fields read %q, want %q", fw.read, want)
+			}
+		})
 	}
 }

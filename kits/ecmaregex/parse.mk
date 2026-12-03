@@ -7,6 +7,8 @@
 //
 // How: recursive descent (bounded by MaxPatternDepth) writing into a caller-owned Ast
 // kept distinct from Parser's borrowed input slice, followed by a linear resolve pass.
+// Without u or v, a pattern whose \k turns out to share it with a named group is
+// parsed a second time, reading \k as a named backreference.
 
 import std.math
 import std.text
@@ -43,10 +45,31 @@ view struct Parser {
     named_defs: List[NamedDef]
     def_paths: List[BranchMark]
     pending_refs: List[PendingBackref]
+    // named_k reads \k as a named backreference; when false, \k is a plain
+    // k, outside a class and in one.
+    named_k: bool
+    // saw_k is set by every \k the parse met.
+    saw_k: bool
 }
 
 /// ParsePattern parses UTF-16 code units pattern using flags into an Ast.
 export ParsePattern(a: &Arena, units: []u16, flags: Flags): Error!Ast from a {
+    // Without u or v, \k is a plain k unless the pattern names a capture
+    // group (ECMA-262 Annex B), which only the whole pattern tells: the
+    // first parse reads it so, and a pattern holding both is parsed again
+    // reading \k as a named backreference, as u and v always do.
+    named_k := flags.IsUnicode()
+    var saw_k := false
+    ast := try ParseWith(a, units, flags, named_k, mut saw_k)
+    if !named_k && saw_k && ast.named_groups.Len() > 0 {
+        return try ParseWith(a, units, flags, true, mut saw_k)
+    }
+    return ast
+}
+
+// ParseWith parses units once, reading \k as a named backreference when
+// named_k holds, and sets saw_k when the pattern holds a \k.
+ParseWith(a: &Arena, units: []u16, flags: Flags, named_k: bool, saw_k: mut bool): Error!Ast from a {
     var ast := NewAst(a, flags)
     var p := Parser(
         units: units,
@@ -58,6 +81,8 @@ export ParsePattern(a: &Arena, units: []u16, flags: Flags): Error!Ast from a {
         named_defs: List[NamedDef].New(a),
         def_paths: List[BranchMark].New(a),
         pending_refs: List[PendingBackref].New(a),
+        named_k: named_k,
+        saw_k: false,
     )
     root := try p.ParseDisjunction(mut ast, false, flags.ignore_case, flags.multiline, flags.dot_all)
     if p.pos < p.units.Len() {
@@ -66,6 +91,7 @@ export ParsePattern(a: &Arena, units: []u16, flags: Flags): Error!Ast from a {
     ast.root = root
     try p.FinalizeNamedGroups(mut ast)
     try ResolveBackrefs(mut ast, p.units, p.pending_refs.Items(), p.flags)
+    *saw_k = p.saw_k
     return ast
 }
 
@@ -605,6 +631,10 @@ Parser.ParseAtomEscape(mut self, ast: mut Ast, cur_i: bool): Error!int {
         return try ast.AddNode(nd)
     }
     if e == u16(b'k') {
+        self.saw_k = true
+        if !self.named_k {
+            return try ast.AddNode(MakeLitCopy(u32(b'k'), cur_i, false))
+        }
         if self.pos < self.units.Len() && self.units[self.pos] == u16(b'<') {
             self.pos += 1
             name := try self.ParseGroupName(ast.arena, esc_pos)
@@ -626,21 +656,7 @@ Parser.ParseAtomEscape(mut self, ast: mut Ast, cur_i: bool): Error!int {
         if u_mode {
             fail InvalidPattern(reason: "invalid \\k escape in u/v mode", at: esc_pos)
         }
-        var nd := MakeNode(NodeKind.Backref)
-        nd.u = u32(b'k')
-        nd.flag = cur_i
-        nd.flag2 = false
-        idx := try ast.AddNode(nd)
-        try self.pending_refs.Push(PendingBackref(
-            node_idx: idx,
-            at: esc_pos,
-            raw_digits: -1,
-            digit_len: 0,
-            is_named: true,
-            name: "",
-            cur_i: cur_i,
-        ))
-        return idx
+        fail InvalidPattern(reason: "invalid \\k escape without group name", at: esc_pos)
     }
     if e >= u16(b'1') && e <= u16(b'9') {
         var val := Cast[int](e - u16(b'0'))
@@ -770,17 +786,9 @@ Parser.FinalizeNamedGroups(&self, ast: mut Ast): OutOfMemory!void {
 }
 
 ResolveBackrefs(ast: mut Ast, units: []u16, refs: []PendingBackref, flags: Flags): Error!void {
-    has_any_named := ast.named_groups.Len() > 0
     u_mode := flags.IsUnicode()
     for pr in refs {
         if pr.is_named {
-            if pr.raw_digits < 0 {
-                if has_any_named {
-                    fail InvalidPattern(reason: "invalid \\k escape without group name", at: pr.at)
-                }
-                ast.nodes[pr.node_idx] = MakeLitCopy(u32(b'k'), pr.cur_i, false)
-                continue
-            }
             var gidx := -1
             for g in 0..ast.named_groups.Len() {
                 if ast.named_groups[g].name == pr.name {

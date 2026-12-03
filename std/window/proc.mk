@@ -416,7 +416,7 @@ AppWndProc(hwnd: windows.Hwnd, msg: u32, wp: windows.Wparam, lp: windows.Lparam)
         if msg == Trunc[u32](windows.WmEntersizemove) {
             (*r).in_sizemove_flag.Store(1, atomic.Release)
             if !(*r).timer_active {
-                _ = windows.SetTimer(hwnd, ModalTimerId, ModalTimerMs, raw.FnFromAddr[fn(windows.Hwnd, windows.Uint, windows.UintPtr, windows.Dword)](0))
+                _ = windows.SetTimer(hwnd, ModalTimerId, ModalTimerMs, none)
                 (*r).timer_active = true
             }
             return 0

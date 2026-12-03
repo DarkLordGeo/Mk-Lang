@@ -85,6 +85,10 @@ func (fe *fnEmit) emitIntrinsicCall(key string, t *mir.Terminator, args []mir.Ar
 		a.callSym(sym)
 	}
 
+	if _, ok := scopeEntries[key]; ok {
+		fe.emitScopeIntrinsic(key, t, args)
+		return nil
+	}
 	switch key {
 	case "std.raw.Of", "std.raw.OfMut", "std.raw.PtrCast", "std.raw.FromAddr", "std.raw.Addr", "std.raw.FnFromAddr":
 		fe.loadScalarOperand(args[0].Operand, RAX)

@@ -31,9 +31,9 @@ import (
 // spelled anywhere, every const value parameter's argument already a constant,
 // and, inside Collect, no reference to a literal other than the kept one
 // (canon.go). Otherwise the result is a new body and never aliases the generic
-// one's slices. args must be closed; anything else is an ICE.
-//
-// The driver's Program.Body for the evaluator may call it.
+// one's slices. args must be closed; anything else is an ICE, and so is an
+// instance that gives a parameter its generic's body writes as an error a
+// type that is no set (setmiss.go), which InstantiateChecked returns.
 //
 // Instantiate does not canonicalize fn literal references: that needs
 // the literals kept by one collection, so only Collect's bodies do it.
@@ -43,6 +43,19 @@ func Instantiate(env Env, item types.ItemID, args []types.GenericArg, opt Option
 		panic(miss)
 	}
 	return b
+}
+
+// InstantiateChecked is Instantiate for a caller that reports a refused
+// instance itself, the driver's Program.Body for the evaluator: an
+// instance that gives a parameter its generic's body writes as an error a
+// type that is no set has no body, and it returns nil and the SetMiss
+// naming it.
+func InstantiateChecked(env Env, item types.ItemID, args []types.GenericArg, opt Options) (*mir.Body, *SetMiss) {
+	b, _, miss := instantiate(env, item, args, opt, nil)
+	if miss != nil {
+		return nil, &SetMiss{Instance: nameOf(env, item, args), Arg: miss.arg}
+	}
+	return b, nil
 }
 
 // instantiate is Instantiate with the collection's kept literals (nil: no
@@ -122,6 +135,9 @@ func newBuilder(env Env, item types.ItemID, gb *mir.Body, args []types.GenericAr
 		}
 	}
 	bl.s = substituter{tab: bl.tab, args: gen, fold: bl.sizeOf, sliceSelf: true, items: env.Items()}
+	if fr, ok := env.(FieldsReader); ok {
+		bl.s.fields = fr
+	}
 	it := env.Items().Get(item)
 	if fd, ok := it.Decl.(*types.FuncDecl); ok {
 		bl.sig = &fd.Sig
