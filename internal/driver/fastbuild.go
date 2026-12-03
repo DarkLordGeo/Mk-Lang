@@ -244,7 +244,7 @@ func (s *Session) fastResolveCPU(tools *toolchain.Tools, st *cache.Store) (strin
 // tryFastBuild attempts to serve Session.Build directly from the cached
 // whole-build fingerprint record. Returns ok=false on any miss or error so the
 // caller falls back transparently to the full build pipeline.
-func (s *Session) tryFastBuild(out string) (Result, []string, bool) {
+func (s *Session) tryFastBuild(out string, placement WorkspacePlacement) (Result, []string, bool) {
 	if !s.fastBuildEligible() {
 		return Result{}, nil, false
 	}
@@ -306,6 +306,8 @@ func (s *Session) tryFastBuild(out string) (Result, []string, bool) {
 			return Result{}, nil, false
 		}
 	}
+	// Earlier members may change the destination, even on a cache hit.
+	placement.wait()
 	for _, b := range rec.bins {
 		markExe(st, b.storedExe)
 		if b.storedPDB != "" {

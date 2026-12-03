@@ -260,6 +260,31 @@ func resultOf(status int) string {
 // its own child. A compile failure returns a nil report. A target this
 // host cannot run is a *UsageError.
 func (s *Session) Test(opt TestOptions) (Result, *TestReport, error) {
+	return s.test(opt, WorkspacePlacement{})
+}
+
+// Test runs the member's tests after earlier members' compile-time writes.
+// A member that may change a generated view also waits before compiling so
+// its changes are not visible to earlier members' test children.
+func (p WorkspacePlacement) Test(s *Session, opt TestOptions) (Result, *TestReport, error) {
+	return s.test(opt, p)
+}
+
+func (p WorkspacePlacement) waitToCompileTests(s *Session) {
+	if p.ready == nil {
+		return
+	}
+	select {
+	case <-p.ready:
+		return
+	default:
+	}
+	if workspaceMayWriteTestViews(s, p.manifest) {
+		p.wait()
+	}
+}
+
+func (s *Session) test(opt TestOptions, placement WorkspacePlacement) (Result, *TestReport, error) {
 	if opt.Cover {
 		// cover.go: what coverage cannot serve is refused.
 		switch {
@@ -271,6 +296,7 @@ func (s *Session) Test(opt TestOptions) (Result, *TestReport, error) {
 			return Result{}, nil, usagef("--cover with --std: std's own code is never counted, so there is nothing to report")
 		}
 	}
+	placement.waitToCompileTests(s)
 	if opt.Prop {
 		return s.testProp(opt)
 	}
@@ -289,6 +315,9 @@ func (s *Session) Test(opt TestOptions) (Result, *TestReport, error) {
 	defer s.w.maybeGC() // once, after every child exited
 	if len(r.Report.Diags) > 0 {
 		return s.verifiedReport(r), nil, nil
+	}
+	if placement.compiled != nil {
+		placement.compiled()
 	}
 	if d := NotBuilt(s.cfg.Target); d != nil {
 		// A checked-only target is refused before the runner lookup.
@@ -348,6 +377,9 @@ func (s *Session) Test(opt TestOptions) (Result, *TestReport, error) {
 	r.Reached = StageNative
 	rep.Tests = make([]TestCase, len(sel))
 	argv := append(append([]string(nil), prefix...), toolchain.HostPathFor(prefix, exe))
+	if placement.compileReady != nil {
+		<-placement.compileReady
+	}
 	// Children of another target run through its runner (wsl.exe on
 	// Windows), one at a time: parallel WSL clients fail to connect or
 	// hang WSL (TestMkTestLinux saw "a connection attempt failed").

@@ -21,6 +21,14 @@ Every command takes its flags and at most one path, in any order. The path is on
 
 With no path, a command works on the current directory. `mk help` lists the commands, and `mk <command> -h` lists one command's flags.
 
+For `build`, `check` and `test`, `--member name` first looks for an exact manifest name, then for a directory entry in the root's `members` list. Repeat the flag to select several members. The path can be the workspace directory, a member directory or a `./...` pattern. With no path, mk finds the workspace from the current directory. An unknown member is a usage error (exit 2), and no member runs. Outside a workspace, a package can be selected by its own manifest name, and `dir/...` works on the package in `dir` alone. `mk test --std` cannot be combined with `--member`.
+
+```sh
+mk check ./... --member app --member parser
+```
+
+Members can run in parallel. When one member may read a generated view that another writes, mk orders the two as in a serial run. In `mk test`, a member that may change a generated view waits for earlier members to finish before compiling. Each member's output is printed on its usual stream in workspace manifest order, regardless of flag or completion order. With `--json`, each member still writes its own document. The command returns the highest member exit status.
+
 | Exit status | Meaning |
 |---|---|
 | 0 | Success |
@@ -46,12 +54,14 @@ With no path, a command works on the current directory. `mk help` lists the comm
 | `--no-cache` | Read nothing from the cache and write nothing to it |
 | `--collection name=dir` | Map a named local package collection (repeatable; overrides `MK_COLLECTIONS` and `pkg.mk` `collections`) |
 | `--llvm dir` | The directory that holds clang and lld ([section 11](#11-llvm-and-toolchains)) |
-| `-j n` | The number of parallel workers. The default is the number of CPUs |
+| `-j n` | The number of parallel workers. The default is the number of CPUs. Workspace members share this budget, which includes LLVM compilation and ThinLTO backend workers but not tool discovery, probes or C imports |
 | `--timings` | Print the time each step of the build took, on stderr |
 
 ### `mk build`
 
 `mk build` compiles the package's bins into executables or libraries. They go to the current directory, or to `-o`. A successful build prints nothing.
+
+Workspace members can compile and link in parallel, but mk places their outputs and sidecars in the current directory in manifest order. If two members write the same filename, the later member wins. When a member may read an earlier member's output, such as a library named in `pkg.Link`, it waits for that member before starting its build or checking the cache. Mk builds in order when it cannot rule out such a dependency. Use `-o` only when building one member. The tooling flag `--emit-ll` writes to a shared directory, so members build serially when it is given.
 
 ```sh
 mk build                      # dev profile: fast to build, contracts checked
@@ -119,7 +129,7 @@ PASS src "words"
 | `--lto on\|off` | Control ThinLTO in optimized test builds (default `on`) |
 | `--prop` | Run the property tester over the contracts instead of the tests ([section 7](#7-contracts-and-the-property-tester)) |
 | `--sim seed` | Give every test this seed as `MK_SIM_SEED`, for a test that builds a simulated world from it, and seed the property tester ([section 9](#9-simulation-record-and-replay)) |
-| `--cover`, `--cover-out file` | Print line coverage per file, and write it as lcov |
+| `--cover`, `--cover-out file` | Print line coverage per file, and write it as lcov. With `--cover-out`, workspace members run serially because they share the file |
 | `--fuzz name`, `--fuzztime d` | Run the fuzz target of the named test ([section 10](#10-debugging-coverage-fuzzing-and-profiling)) |
 | `--std module` | Run the standard library's own tests for this module and the modules under it (`std` for all). Takes no path |
 | `--backend llvm\|native` | Select the dev code generation backend (`llvm` by default, or `native` for direct x86-64 dev emission with automatic per-pack fallback to `clang`) |

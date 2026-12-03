@@ -90,7 +90,7 @@ func libTarget(t types.Target) bool {
 // bin) or the directory for every output (several bins, or "": the
 // current directory). The library is never stored under <cache>/bin: its
 // header and import library travel with it, so it is linked every build.
-func (s *Session) buildLibrary(bin binTarget, out string, several bool) (string, []*diag.Diagnostic) {
+func (s *Session) buildLibrary(bin binTarget, out string, several bool, placement WorkspacePlacement) (string, []*diag.Diagnostic) {
 	k, _ := libKind(bin.kind)
 	file := libFileName(bin.name, bin.abi, k, s.cfg.Target)
 	dest := out
@@ -151,8 +151,11 @@ func (s *Session) buildLibrary(bin binTarget, out string, several bool) (string,
 	}
 	out, ds := s.w.native(nativeJob{tools: tools, name: bin.name, mainMod: bin.mod.path, pkg: mods, timed: p.timed,
 		pkgRoot: s.root.dir, cache: cdir, gro: generalRegsOnly(s.cfg.Target, bin.cpu), subsystem: bin.subsystem,
-		place: func(string) (string, []*diag.Diagnostic) { return "", nil },
-		lib:   lib})
+		place: func(string) (string, []*diag.Diagnostic) {
+			placement.wait()
+			return "", nil
+		},
+		lib: lib})
 	p.notes = append(p.notes, lib.notes...)
 	return out, ds
 }

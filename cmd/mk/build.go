@@ -154,21 +154,41 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 	if !ok {
 		return 2
 	}
+	roots, err := memberRoots(cfg, nf.members)
+	if err != nil {
+		fmt.Fprintf(stderr, "mk build: %v\n", err)
+		return 2
+	}
+	serial := nf.emitLL != "" // workers would write IR to the same paths
+	if len(roots) > 1 && nf.out != "" {
+		subject := path
+		if len(nf.members) > 0 {
+			subject = "--member selection"
+		}
+		fmt.Fprintf(stderr, "mk build: -o names one output, but %s names %d members; build each member with its own -o\n", subject, len(roots))
+		return 2
+	}
+	return eachMember(cfg, roots, serial, stdout, stderr, func(cfg driver.Config, placement driver.WorkspacePlacement, stdout, stderr io.Writer) int {
+		return buildMember(cfg, placement, nf.out, nf.json, stdout, stderr)
+	})
+}
+
+func buildMember(cfg driver.Config, placement driver.WorkspacePlacement, dest string, asJSON bool, stdout, stderr io.Writer) int {
 	s, err := driver.NewSession(cfg)
 	if err != nil {
 		fmt.Fprintf(stderr, "mk build: %v\n", err)
 		return 2
 	}
-	res, _, err := s.Build(nf.out)
+	res, _, err := placement.Build(s, dest)
 	if err != nil {
 		fmt.Fprintf(stderr, "mk build: %v\n", err)
 		return 2
 	}
 	out := stderr
-	if nf.json {
+	if asJSON {
 		out = stdout
 	}
-	if err := res.WriteReport(out, nf.json); err != nil {
+	if err := res.WriteReport(out, asJSON); err != nil {
 		fmt.Fprintf(stderr, "mk build: %v\n", err)
 		return 2
 	}
