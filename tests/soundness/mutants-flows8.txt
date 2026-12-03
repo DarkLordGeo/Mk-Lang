@@ -678,6 +678,16 @@ note a std view's type arguments are not walked, so H holding ?&Box[H] or ?Box[d
 witness fieldbehind-opaque-box.mk fieldbehind-level-boxbody.mk fieldbehind-level-boxref.mk fieldbehind-level-boxhelper.mk
 end
 
+mutant M-FBD-opaque-view
+rule R8, R10, R18
+class R
+file internal/borrow/selfreach.go
+anchor \t\t// a uint, Any[Tag] keeping any T's).\n\t\treturn nil, true, false\n
+replace \t\t// a uint, Any[Tag] keeping any T's).\n\t\treturn nil, false, false\n
+note a view declared outside std is walked through its fields, so Link[H] keeping g's address as a uint or a &u8, or Any[i32] keeping it under a type argument that names none of it, reaches nothing: Next(&mh) returns g, the H mh.nx links to, and t.a (through ReadDeep's parameter too) is mh's field a, the loan on x, not g.a's loan on y; a write to y under keep := Next(&mh).a (E0502) is missed too
+witness fieldbehind-opaque-view fieldbehind-opaque-view-param fieldbehind-opaque-view-mutation fieldbehind-opaque-view-u8ref fieldbehind-opaque-view-nonplain fieldbehind-opaque-view-phantom
+end
+
 mutant M-FBD-mutual
 rule R8, R10
 class R
@@ -694,8 +704,8 @@ class P
 file internal/borrow/selfreach.go
 anchor \tif t == types.NoType {\n\t\treturn true\n\t}\n\tfor w.tab.Kind(t) == types.KOptional {\n
 replace \tif true {\n\t\treturn true\n\t}\n\tfor w.tab.Kind(t) == types.KOptional {\n
-note a precision row: every type counts as reaching itself, so a call's result of a type with no path to itself and no opaque part (Pair[i32], H with a fn value passed beside it, a raw pointer passed beside it) is read whole too: t.a holds the loan on y that mh.b holds, and y may not end first
-witness fieldbehind-opaque-param-ok.mk fieldbehind-opaque-dyn-ok.mk fieldbehind-opaque-fn-ok.mk fieldbehind-opaque-box-ok.mk fieldbehind-opaque-mutual-ok.mk fieldbehind-opaque-alloc-ok.mk fieldbehind-opaque-raw-ok fieldbehind-subplace-body-ok.mk
+note a precision row: every type counts as reaching itself, so a call's result of a type with no path to itself and no opaque part (Pair[i32], H with a fn value passed beside it, a raw pointer or a view passed beside it) is read whole too: t.a holds the loan on y that mh.b holds, and y may not end first
+witness fieldbehind-opaque-param-ok.mk fieldbehind-opaque-dyn-ok.mk fieldbehind-opaque-fn-ok.mk fieldbehind-opaque-box-ok.mk fieldbehind-opaque-mutual-ok.mk fieldbehind-opaque-alloc-ok.mk fieldbehind-opaque-raw-ok fieldbehind-opaque-view-ok fieldbehind-subplace-body-ok.mk
 end
 
 mutant M-FBD-alloc
