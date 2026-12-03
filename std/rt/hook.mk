@@ -7,7 +7,8 @@
 //
 // How: Reporting calls the hook once per panic, after it wins the panicking
 // flag and before the report; a nested panic skips it and replays the kept
-// report. The freestanding form is in std/free/free.mk. The support pack's
+// report, also one in CallPanicHook's join of the message, and a panic in
+// that replay writes panic.mk's fixed NestedLine. The freestanding form is in std/free/free.mk. The support pack's
 // weak default returns at once (internal/codegen/support_rt.go,
 // hostedPanicHook), so a program with no hook reports as before.
 

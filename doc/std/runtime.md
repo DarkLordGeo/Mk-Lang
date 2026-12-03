@@ -144,7 +144,7 @@ Which faults reach the filters depends on the target:
 
 A [panic](../reference.md#panics) prints a report and ends the process with status 101. `WriteDump(path)` writes a crash dump of the running process: a minidump on Windows, which a debugger opens. On every other target it fails with `Unsupported`.
 
-A package may define a panic hook. It is called once per panic, before the report, and never for a nested panic. When it returns, the report is written and the process ends.
+A package may define a panic hook. It is called once per panic, before the report, and never for a nested panic. When it returns, the report is written and the process ends. When the hook itself panics, the first panic's report is written instead, and when writing a report panics, because its message or position cannot be read, the report is the fixed line `panic: (the report could not be written)`. Either way the process ends with status 101.
 
 ```mk
 // verdict: ok

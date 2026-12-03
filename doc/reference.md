@@ -6578,7 +6578,7 @@ backtrace:
   Main (main.mk)
 ```
 
-The first line names the cause and the position. A backtrace of the calls follows, unless the environment variable `MK_BACKTRACE` is `0` or `off`. It names each function and its file, innermost first, down to `Main`, the task's function or the test (`test "name"`). The runtime's start below them is left out. Code in the executable that is no Mk function of the program or std gets no line of its own: the functions the compiler adds, the runtime's support routines, and C code linked into the executable. A frame outside the executable, such as one in a system DLL, prints its address.
+The first line names the cause and the position. If writing it panics in turn, for example on a message whose bytes cannot be read, the first line is `panic: (the report could not be written)` instead, and the status is still 101. A backtrace of the calls follows, unless the environment variable `MK_BACKTRACE` is `0` or `off`. It names each function and its file, innermost first, down to `Main`, the task's function or the test (`test "name"`). The runtime's start below them is left out. Code in the executable that is no Mk function of the program or std gets no line of its own: the functions the compiler adds, the runtime's support routines, and C code linked into the executable. A frame outside the executable, such as one in a system DLL, prints its address.
 
 | Message | Cause |
 |---|---|
