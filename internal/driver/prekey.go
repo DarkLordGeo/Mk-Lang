@@ -102,7 +102,7 @@ func (pk *preKeys) key(u *codegen.Unit, i int, cfg codegen.Config, job toolchain
 	var out source.Hash
 	ok := false
 	ie := source.Guard("pack key", source.Span{}, func() {
-		h := source.NewHasher("mk.driver.prekey.v2")
+		h := source.NewHasher("mk.driver.prekey.v3")
 		h.Hash(w.buildID())
 		h.Hash(pk.tools.Identity())
 		h.String(job.Triple)
@@ -114,6 +114,7 @@ func (pk *preKeys) key(u *codegen.Unit, i int, cfg codegen.Config, job toolchain
 		}
 		if w.cfg.Backend != BackendLLVM {
 			h.Uvarint(uint64(w.cfg.Backend))
+			h.Bool(cfg.Library) // native canEmitPack falls back for libraries; PackFacts covers its other settings.
 		}
 		h.Hash(w.front.ctx)
 		if !codegen.PackFacts(u, i, cgEnv{w}, cfg, h) {
