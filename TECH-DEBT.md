@@ -24,6 +24,7 @@ Debt is paid in batches of its own, grouped by area, between milestones. Delete 
 - **mk test.** The plain `mk test --std` runner does not judge the `[exit N: text]` suffix of blocks that expect an exit. The Go harnesses re-check raw status and output instead. Unmerged work: `open/3d-redstd-RS3`. Found 2026-12-03.
 - **std.window tests.** The clipboard retry rows and `TestWindow_ClipboardContention` hold the clipboard with `OpenClipboard(NULL)`. They fail when another process opens the clipboard the same way. This affects tests only. Found 2026-12-03.
 - **std.gpu tests.** The MXCSR row no longer fails when GPU teardown leaves the window live. Other `std.gpu` and `std.window` rows still catch it. Found 2026-12-03.
+- **Checker (const generics).** A failed const passed as an explicit const generic argument, as in `Make[N]()` where `N` reads a failed const, adds `E0711 cannot infer` next to the const's own diagnostic. When the const failed in the borrow pass, the E0711 replaces the E0501, so the real error is never shown. `explicitArgs` (`internal/check/expr_call.go`) reads const slots without `typeConstArg` and marks neither `badExplicit` nor `poisoned`. Found 2026-12-03.
 
 ## Low
 
@@ -35,3 +36,5 @@ Debt is paid in batches of its own, grouped by area, between milestones. Delete 
   - the runtime ABI check.
 - **Dogfood.** In the cron run-interrupt case, the order of stderr lines races. Found 2026-12-03.
 - **Conformance.** The `memory/X18` row's rewrite note does not hold for the copy form. The E0604 suggestion rule is pinned only for the plain `&T` and `&self` shapes. Found 2026-12-03.
+- **Checker (const generics).** The method form `h.Get[N]()` reports E0711 even when `N` is a valid foldable const. Found 2026-12-03.
+- **Diagnostics.** A const that divides by zero, used in a declaration type or a fn literal, reports E0901 twice, at the use and at the initializer. Found 2026-12-03.
