@@ -233,8 +233,9 @@ func workspaceBuildIO(cfg Config, cwd, root string, m *Manifest) (workspaceMembe
 	a.reads.unknown = a.reads.unknown || hasC(m) || deps
 	t := cfg.Target
 	format := toolchain.FormatOf(t.LLVMTriple)
-	// An ELF object can ask the linker to open an unlisted input via .deplibs.
-	a.reads.unknown = a.reads.unknown || format == toolchain.ELF && len(cfg.ExtraObjects) != 0
+	// Extra linker inputs can direct the linker to open unlisted files
+	// (such as ELF .deplibs, Mach-O re-exports, or COFF default libraries).
+	a.reads.unknown = a.reads.unknown || len(cfg.ExtraObjects) != 0
 	win := format == toolchain.COFF
 	macho := format == toolchain.MachO
 	exe := false
