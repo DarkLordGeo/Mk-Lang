@@ -36,7 +36,7 @@ func nativeAsmCutNeighbors(t *testing.T) (before, at, after int) {
 		ordered[i] = entry{i, h.InstanceName(types.ItemKey("wide", fmt.Sprintf("F%03d", i)), nil)}
 	}
 	slices.SortFunc(ordered, func(a, b entry) int { return a.hash.Compare(b.hash) })
-	for j := 12; j < 48; j++ {
+	for j := 1; j < len(ordered)-1; j++ {
 		k := ordered[j].hash
 		if iface.PackCutAfter(k) && binary.BigEndian.Uint64(k[24:])%(8*iface.PackCutModulus) != 0 &&
 			!iface.PackCutAfter(ordered[j-1].hash) {
