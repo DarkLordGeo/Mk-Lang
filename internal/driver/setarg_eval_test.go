@@ -8,10 +8,11 @@
 // helper, a const value parameter, a struct field written W[T] in the
 // body, an array length and const generic arguments, a requires predicate,
 // gen lines), TestSetParamArgumentEvalFacts (the message, facts and trace
-// of one, and check's rendering against eval's at a gen line) and
+// of one, and check's rendering against eval's at a gen line),
 // TestSetParamArgumentEvalWarm (cache-backed edit cycles of the generic's
 // body and of the struct fields that name the parameter in a set, for
-// consts and a gen line).
+// consts and a gen line) and TestSetParamArgumentCheckWarm (the field
+// edits that invalidate a written type argument's check).
 // How: one package per case on disk, checked by Session.Check; each case
 // pins every diagnostic as path:line:col:code.
 
@@ -23,6 +24,7 @@ import (
 	"testing"
 
 	"mk/internal/diag"
+	"mk/internal/types"
 )
 
 // setEvalLib is module src.lib: V's body alone writes E as an error, and
@@ -279,6 +281,30 @@ func TestSetParamArgumentEvalHits(t *testing.T) {
 // setEvalGen is a generator whose body reaches UseW[int].
 const setEvalGen = "\nexport Gen1(g: mut Gen, t: Type) {\n    n := UseW(1)\n    _ = n\n}\n"
 
+// setEvalFieldsLoop reaches Make through the hidden generic parameter of
+// the fields loop, whose substitution gives W a concrete argument.
+const setEvalFieldsLoop = `
+/// Returns an empty W.
+export Make[T: Plain](x: T): ?W[T] {
+    return none
+}
+
+/// A record with one field for UseLoop to visit.
+export struct P {
+    export a: int
+}
+
+/// Checks that each of x's fields can be passed to Make.
+export UseLoop[T: Fields[Plain] + Plain](x: T): int {
+    for name, value in fields(&x) {
+        r := Make(*value)
+        _ = r
+        _ = name
+    }
+    return 0
+}
+`
+
 // TestSetParamArgumentEvalWarm: with one cache, an edit that drops the set
 // makes the refused evaluation clean, and an edit that puts it back gives
 // E0701 again, from a cached E0701 and from a cached clean result: an edit
@@ -313,6 +339,8 @@ func TestSetParamArgumentEvalWarm(t *testing.T) {
 		{"generator field", genMain, atGen, []step{{setEvalLib + setEvalGen, true}, {noSetField + setEvalGen, false}, {setEvalLib + setEvalGen, true}}},
 		{"generator field from clean", genMain, atGen, []step{{noSetField + setEvalGen, false}, {setEvalLib + setEvalGen, true}}},
 		{"private field", "const N: int = lib.UsePW(1)\n", atN, []step{{setEvalLib + privSet, true}, {setEvalLib + setEvalPrivate, false}, {setEvalLib + privSet, true}}},
+		{"fields loop", "const N: int = lib.UseLoop(lib.P(a: 1))\n", atN, []step{{setEvalLib + setEvalFieldsLoop, true}, {noSetField + setEvalFieldsLoop, false}}},
+		{"fields loop from clean", "const N: int = lib.UseLoop(lib.P(a: 1))\n", atN, []step{{noSetField + setEvalFieldsLoop, false}, {setEvalLib + setEvalFieldsLoop, true}}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -333,6 +361,117 @@ func TestSetParamArgumentEvalWarm(t *testing.T) {
 						t.Fatalf("step %d (no cache %v): got %q, want %q:\n%s", i, cfg.NoCache, got, want, r.Report.Text(r.Sources))
 					}
 				}
+			}
+		})
+	}
+}
+
+// TestSetParamArgumentCheckWarm compares warm and cold checks when a
+// private field starts or stops naming an error set. A declaration-only
+// use has no borrow pass to record reads of the type's fields.
+func TestSetParamArgumentCheckWarm(t *testing.T) {
+	t.Parallel()
+	const structLib = `/// Holds a callback parameterized by E.
+export struct W[E] {
+    f: fn(): E!int
+}
+`
+	const nestedLib = `enum Payload[E] {
+    Empty
+    Callback(f: fn(): E!int)
+}
+
+/// Holds a callback that can return a payload.
+export struct W[E] {
+    f: fn(): ?Payload[E]
+}
+`
+	const unrelated = `
+struct Other {
+    unused: int
+}
+`
+	const body = `Helper(): int {
+    w: ?lib.W[int] = none
+    _ = w
+    return 0
+}
+`
+	const declaration = "type Value = ?lib.W[int]\n"
+	const sibling = "\nSibling(): int {\n    return 1\n}\n"
+	for _, c := range []struct {
+		name, lib, main, want string
+		functionCache         bool
+	}{
+		{"body", structLib, body, "src/main.mk:4:9:E0701", false},
+		{"declaration", structLib, declaration, "src/main.mk:3:15:E0701", false},
+		{"nested enum", nestedLib, declaration, "src/main.mk:3:15:E0701", false},
+		{"function cache", structLib, body, "src/main.mk:4:9:E0701", true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			for _, d := range []struct {
+				name     string
+				startSet bool
+			}{
+				{"remove set", true},
+				{"add set", false},
+			} {
+				t.Run(d.name, func(t *testing.T) {
+					t.Parallel()
+					cache := t.TempDir()
+					main := "import src.lib\n\n" + c.main + setEvalMain + sibling
+					withSet := c.lib + unrelated
+					withoutSet := strings.Replace(withSet, "fn(): E!int", "fn(): ?E", 1)
+					before, after := withSet, withoutSet
+					if !d.startSet {
+						before, after = after, before
+					}
+					dir := writeTree(t, pkgFiles(map[string]string{
+						"src/lib/lib.mk": before,
+						"src/main.mk":    main,
+					}))
+					for i, lib := range []string{
+						before,
+						strings.Replace(before, "    unused: int", "    spare: int", 1),
+						strings.Replace(after, "    unused: int", "    spare: int", 1),
+					} {
+						writeFileAt(t, dir, "src/lib/lib.mk", lib)
+						if i == 2 && c.functionCache {
+							writeFileAt(t, dir, "src/main.mk", strings.Replace(main, "    return 1\n", "    return 2\n", 1))
+						}
+						set := d.startSet != (i == 2)
+						var want []string
+						if set {
+							want = []string{c.want}
+						}
+						cold := check(t, Config{Root: dir, NoCache: true, Jobs: 2})
+						if got := lines(cold); !slices.Equal(got, want) {
+							t.Fatalf("step %d: cold %q, want %q:\n%s", i, got, want, cold.Report.Text(cold.Sources))
+						}
+						warm := check(t, Config{Root: dir, CacheDir: cache, Jobs: 2})
+						if got := lines(warm); !slices.Equal(got, want) {
+							t.Errorf("step %d: warm %q, cold %q (modules from cache %q)", i, got, want, warm.Trace.ModulesFromCache)
+						}
+						var hits int
+						for _, m := range warm.Trace.ModulesFromCache {
+							if m == "src" {
+								hits++
+							}
+						}
+						wantHits := 0
+						// An error in a declaration prevents the module
+						// from being stored. A body error can be cached.
+						if i == 1 && (!set || c.main == body) {
+							wantHits = 1
+						}
+						if hits != wantHits {
+							t.Errorf("step %d: importer cache hits %d, want %d", i, hits, wantHits)
+						}
+						if i == 2 && c.functionCache && !slices.Contains(warm.Trace.ItemsChecked, types.ItemKey("src", "Helper")) {
+							t.Errorf("step %d: did not recheck src.Helper (items from cache %v)", i, warm.Trace.ItemsFromCache)
+						}
+					}
+				})
 			}
 		})
 	}
