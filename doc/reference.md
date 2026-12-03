@@ -8400,7 +8400,7 @@ These types are in the prelude, so a generator module needs no import for them. 
 | Method | Gives |
 |---|---|
 | `g.Emit(c)` | Appends the items of `c` to the output. They may not include `gen` or `import` (E0905) |
-| `g.Seal()` | Seals the whole run's output, including earlier emissions. Only items of that invocation can name its private struct fields or functions, even in the same module. E0204 cites the sealing `gen` line. A declaration made by more than one run is not sealed. The generator's defining module must be part of the standard library or listed in its package's `unsafe_modules`. Otherwise reports E0903 at the `gen` line and discards the run's output |
+| `g.Seal()` | Seals the whole run's output, including earlier emissions. Only items of that invocation can name its private struct fields or functions, even in the same module. E0204 cites the sealing `gen` line. A declaration that takes part of its text from another `gen` line's output, such as an `export` emitted just before it, is E0905 at that other line and is not declared. The generator's defining module must be part of the standard library or listed in its package's `unsafe_modules`. Otherwise reports E0903 at the `gen` line and discards the run's output |
 | `g.Block()` | An empty `Block`; `b.Add(c)` appends a statement |
 | `g.Str(s)`, `g.Ident(s)` | `s` as a string literal, or as an identifier (a keyword or non-identifier is E0901) |
 | `g.Fresh(base)` | An identifier unique in the module, built from `base` |
@@ -8558,7 +8558,7 @@ See also: [`std.derive`](std/derive.md), [`std.build`](std/build.md) for embedde
 | E0902 | fuel-exhausted | An evaluation out of fuel ([fuel](#fuel)) |
 | E0903 | generator-error | A generator reports a failure or requests `Seal` without permission ([the generator API](#the-generator-api)) |
 | E0904 | generated-edited | A hand edit to a file under `gen/` |
-| E0905 | generated-invalid | Generated code that does not compile ([errors in generated code](#errors-in-generated-code)) |
+| E0905 | generated-invalid | Generated code that does not compile ([errors in generated code](#errors-in-generated-code)), or a declaration that joins a sealed run's output with another `gen` line's ([the generator API](#the-generator-api)) |
 | E0906 | forbidden-input | A generator that reads the structure of a generated type ([what a generator sees](#what-a-generator-sees)) |
 | E0907 | layout-cycle | A type that contains itself ([the stage rule](#the-stage-rule)) |
 | E0908 | stage-violation | A type, const argument, `requires`, `gen` argument or const pattern that needs its own module's functions or layouts ([the stage rule](#the-stage-rule)) |

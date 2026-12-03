@@ -168,8 +168,10 @@ func toGeneratedFile(out *gen.Output, pass *gen.Pass, items *types.Items) resolv
 		first := fragments[0]
 		origin := first.GenOrigin()
 		origin.Output = sp
-		// Keep the first contributor for diagnostics, but only a single
-		// run can confer its generator identity and seal on a declaration.
+		// gen dropped every declaration a sealed run shares with another
+		// line (E0905). One that unsealed runs share keeps its first
+		// contributor for diagnostics, but only a single run can confer
+		// its generator identity on a declaration.
 		sameRun := true
 		for _, f := range fragments[1:] {
 			if f.Output.Start >= sp.End {
