@@ -115,16 +115,15 @@ func memberRoots(cfg driver.Config, names []string) ([]string, error) {
 }
 
 type memberCommand func(driver.Config, driver.WorkspacePlacement, io.Writer, io.Writer) int
-type memberSchedule func(driver.Config, []string, bool, func(int, driver.Config, driver.WorkspacePlacement), func(int, string))
 
-func eachMember(cfg driver.Config, roots []string, serial bool, stdout, stderr io.Writer, schedule memberSchedule, run memberCommand) int {
+func eachMember(cfg driver.Config, roots []string, serial bool, stdout, stderr io.Writer, run memberCommand) int {
 	if len(roots) == 1 {
 		cfg.Root = roots[0]
 		return run(cfg, driver.WorkspacePlacement{}, stdout, stderr)
 	}
 	results := make([]memberOutput, len(roots))
 	status := 0
-	schedule(cfg, roots, serial, func(i int, cfg driver.Config, placement driver.WorkspacePlacement) {
+	driver.RunWorkspaceBuildMembers(cfg, roots, serial, func(i int, cfg driver.Config, placement driver.WorkspacePlacement) {
 		r := &results[i]
 		if cfg.Timings != nil {
 			cfg.Timings = &r.stderr
@@ -326,7 +325,7 @@ func runCheck(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "mk check: %v\n", err)
 		return 2
 	}
-	return eachMember(cfg, roots, false, stdout, stderr, driver.RunWorkspaceMembers, func(cfg driver.Config, _ driver.WorkspacePlacement, stdout, stderr io.Writer) int {
+	return eachMember(cfg, roots, false, stdout, stderr, func(cfg driver.Config, _ driver.WorkspacePlacement, stdout, stderr io.Writer) int {
 		return checkMember(cfg, cf.json, stdout, stderr)
 	})
 }
@@ -444,7 +443,7 @@ func runTest(args []string, stdout, stderr io.Writer) int {
 	}
 	// Coverage names one shared file. WSL also needs one client at a time.
 	serial := tf.coverOut != "" || runtime.GOOS == "windows" && cfg.Target.Name == "x86_64-linux"
-	return eachMember(cfg, roots, serial, stdout, stderr, driver.RunWorkspaceMembers, func(cfg driver.Config, _ driver.WorkspacePlacement, stdout, stderr io.Writer) int {
+	return eachMember(cfg, roots, serial, stdout, stderr, func(cfg driver.Config, _ driver.WorkspacePlacement, stdout, stderr io.Writer) int {
 		return testMember(cfg, tf, opt, stdout, stderr)
 	})
 }

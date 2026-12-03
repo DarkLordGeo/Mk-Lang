@@ -168,7 +168,7 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "mk build: -o names one output, but %s names %d members; build each member with its own -o\n", subject, len(roots))
 		return 2
 	}
-	return eachMember(cfg, roots, serial, stdout, stderr, driver.RunWorkspaceBuildMembers, func(cfg driver.Config, placement driver.WorkspacePlacement, stdout, stderr io.Writer) int {
+	return eachMember(cfg, roots, serial, stdout, stderr, func(cfg driver.Config, placement driver.WorkspacePlacement, stdout, stderr io.Writer) int {
 		return buildMember(cfg, placement, nf.out, nf.json, stdout, stderr)
 	})
 }

@@ -22,8 +22,9 @@ func RunWorkspaceMembers(cfg Config, roots []string, serial bool, run func(int, 
 	runWorkspaceMembers(cfg, roots, serial, false, run, finish)
 }
 
-// RunWorkspaceBuildMembers runs builds with default destinations. Before
-// starting a member it waits for earlier builds that can change its inputs.
+// RunWorkspaceBuildMembers runs member commands with default destinations and
+// waits for earlier members that can change their inputs. Checks and tests
+// also need this ordering because they can write generated views.
 func RunWorkspaceBuildMembers(cfg Config, roots []string, serial bool, run func(int, Config, WorkspacePlacement), finish func(int, string)) {
 	runWorkspaceMembers(cfg, roots, serial, true, run, finish)
 }

@@ -27,7 +27,7 @@ For `build`, `check` and `test`, `--member name` first looks for an exact manife
 mk check ./... --member app --member parser
 ```
 
-Members can run in parallel. Each member's output is printed on its usual stream in workspace manifest order, regardless of flag or completion order. With `--json`, each member still writes its own document. The command returns the highest member exit status.
+Members can run in parallel. When one member may read a generated view that another writes, mk orders the two as in a serial run. Each member's output is printed on its usual stream in workspace manifest order, regardless of flag or completion order. With `--json`, each member still writes its own document. The command returns the highest member exit status.
 
 | Exit status | Meaning |
 |---|---|
