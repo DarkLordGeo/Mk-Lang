@@ -114,6 +114,8 @@ type Server struct {
 	stdKinds map[string]string
 	// known memoises knownTypes per root within one job (worker only).
 	known map[*root]map[string]*typeInfo
+	// jobFiles memoises disk fileOf reads within one request (worker only).
+	jobFiles map[string]srcFile
 }
 
 // Serve runs a server over in and out until the client sends exit. It
@@ -324,6 +326,7 @@ func (s *Server) work(done chan struct{}) {
 			}
 			s.mu.Unlock()
 			s.known = nil // the type names are read again for each job
+			s.jobFiles = nil
 			switch {
 			case j.check != "":
 				s.runCheck(j.check)
@@ -332,7 +335,9 @@ func (s *Server) work(done chan struct{}) {
 			case cancelled:
 				_ = s.out.fail(j.msg.ID, codeRequestCancelled, "cancelled")
 			default:
+				s.jobFiles = map[string]srcFile{}
 				s.handle(j.msg)
+				s.jobFiles = nil
 			}
 		}
 	}); ie != nil {

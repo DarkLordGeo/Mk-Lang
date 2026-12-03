@@ -251,7 +251,7 @@ func (s *Server) ownerBounds(c cursor, t string) []string {
 	if !ok || fn.Owner == "" {
 		return nil
 	}
-	for _, h := range s.typeDecls(c.f.path, func(d decl) bool { return d.Name == fn.Owner && d.Owner == "" && d.Kind != symMethod }) {
+	for _, h := range s.typeDeclsNamed(c.f.path, fn.Owner, func(d decl) bool { return d.Owner == "" && d.Kind != symMethod }) {
 		head := declHead(h.f, h.decl)
 		i := strings.Index(head, fn.Owner+"[")
 		if i < 0 {

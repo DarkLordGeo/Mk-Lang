@@ -35,6 +35,7 @@ func (s *Server) watched(m *message) {
 		if !ok || !strings.HasSuffix(path, ".mk") {
 			continue
 		}
+		invalidateStdIndex(path)
 		if filepath.Base(path) == "pkg.mk" {
 			// The manifest: every open file below its directory, whose
 			// root may have changed with it.

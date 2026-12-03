@@ -64,16 +64,17 @@ func (s *Server) knownTypes(r *root) map[string]*typeInfo {
 	return out
 }
 
+func isTypeDecl(d decl) bool {
+	return d.Owner == "" && (d.Kind == symStruct || d.Kind == symEnum || d.Kind == symInterface || d.Kind == symTypeParam)
+}
+
 func (s *Server) scanTypes(r *root) map[string]*typeInfo {
 	out := map[string]*typeInfo{}
-	isType := func(d decl) bool {
-		return d.Owner == "" && (d.Kind == symStruct || d.Kind == symEnum || d.Kind == symInterface || d.Kind == symTypeParam)
-	}
 	add := func(hs []hit) {
 		for _, h := range hs {
 			ti := out[h.decl.Name]
 			if ti == nil {
-				ti = &typeInfo{members: map[string]bool{}}
+				ti = &typeInfo{}
 				out[h.decl.Name] = ti
 			}
 			head := h.f.text.s[h.decl.Start:h.decl.NameStart]
@@ -84,18 +85,21 @@ func (s *Server) scanTypes(r *root) map[string]*typeInfo {
 			ti.view = ti.view || strings.Contains(head, "view ")
 			if h.decl.Kind == symEnum {
 				ti.enum = true
+				if ti.members == nil {
+					ti.members = map[string]bool{}
+				}
 				for _, m := range h.decl.Children {
 					ti.members[m.Name] = true
 				}
 			}
 		}
 	}
-	root := s.search(r, isType)
+	root := s.search(r, isTypeDecl)
 	add(root)
 	for _, h := range root {
 		out[h.decl.Name].inRoot = true
 	}
-	add(s.searchStd("", isType))
+	add(s.searchStdTypes())
 	return out
 }
 

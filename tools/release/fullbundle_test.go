@@ -1,7 +1,7 @@
 // Why: the bundle users download must build from real parts, reproducibly, and
 // its own mk must find its LLVM.
 // What: TestBuildRealBundle, the whole host bundle built twice to the same bytes.
-// How: needs a real LLVM (MK_RELEASE_LLVM or the default install) and skips
+// How: needs a real LLVM (MK_RELEASE_LLVM, MK_LLVM, or the default install) and skips
 // without one; MK_RELEASE_KEEP keeps the archive for a clean-machine check.
 
 package main
@@ -28,28 +28,45 @@ import (
 // running version). The unpacked archive's mk finds its LLVM by the
 // bundle rule.
 //
-// LLVM is MK_RELEASE_LLVM, else C:\Program Files\LLVM on Windows and
-// /usr/lib/llvm-21 on Linux; without one the test SKIPs. MK_RELEASE_KEEP
-// names a directory the archive is copied into, for the clean-machine
-// check (tools/release/cleancheck.ps1).
+// LLVM is MK_RELEASE_LLVM, else derived from MK_LLVM, else
+// C:\Program Files\LLVM on Windows and /usr/lib/llvm-21 on Linux;
+// without one the test SKIPs. MK_RELEASE_KEEP names a directory the
+// archive is copied into, for the clean-machine check
+// (tools/release/cleancheck.ps1).
 func TestBuildRealBundle(t *testing.T) {
 	t.Parallel()
 	if testing.Short() {
 		t.Skip("SKIP: -short (builds mk and two archives of about 90 MB)")
 	}
+	exe := ""
+	if runtime.GOOS == "windows" {
+		exe = ".exe"
+	}
+	hasClang := func(root string) bool {
+		fi, err := os.Stat(filepath.Join(root, "bin", "clang"+exe))
+		return err == nil && !fi.IsDir()
+	}
 	llvm := os.Getenv("MK_RELEASE_LLVM")
+	if llvm == "" {
+		if mkLLVM := os.Getenv("MK_LLVM"); mkLLVM != "" {
+			clean := filepath.Clean(mkLLVM)
+			if strings.EqualFold(filepath.Base(clean), "bin") {
+				llvm = filepath.Dir(clean)
+			} else if hasClang(clean) {
+				llvm = clean
+			} else if parent := filepath.Dir(clean); hasClang(parent) {
+				llvm = parent
+			}
+		}
+	}
 	if llvm == "" {
 		llvm = `C:\Program Files\LLVM`
 		if runtime.GOOS != "windows" {
 			llvm = "/usr/lib/llvm-21"
 		}
 	}
-	exe := ""
-	if runtime.GOOS == "windows" {
-		exe = ".exe"
-	}
-	if _, err := os.Stat(filepath.Join(llvm, "bin", "clang"+exe)); err != nil {
-		t.Skipf("SKIP: no LLVM at %s (set MK_RELEASE_LLVM)", llvm)
+	if !hasClang(llvm) {
+		t.Skipf("SKIP: no LLVM at %s (set MK_RELEASE_LLVM or MK_LLVM)", llvm)
 	}
 	repo, err := filepath.Abs(filepath.Join("..", ".."))
 	if err != nil {

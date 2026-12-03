@@ -12,6 +12,7 @@
 package lsp
 
 import (
+	"bytes"
 	"errors"
 	"io/fs"
 	"os"
@@ -319,6 +320,9 @@ func (s *Server) checkRoot(r *root) checked {
 	s.materializeStd(r, res.Sources)
 	s.materializeGen(r, res.Sources)
 	s.materializeDeps(r, res.Sources, sess)
+	if s.jobFiles != nil {
+		clear(s.jobFiles)
+	}
 	s.mapReport(r, res, add)
 	if reachedTypes(res) {
 		for _, st := range o.served {
@@ -611,6 +615,7 @@ type fileCache struct {
 type scanned struct {
 	size  int64
 	mod   time.Time
+	raw   []byte
 	text  lines
 	toks  []token
 	decls []decl
@@ -621,6 +626,7 @@ func newFileCache() *fileCache { return &fileCache{m: map[string]*scanned{}} }
 // srcFile is one file of a root as the editor sees it.
 type srcFile struct {
 	path  string
+	key   string
 	text  lines
 	toks  []token
 	decls []decl
@@ -634,38 +640,79 @@ var globalStdFiles sync.Map
 func (s *Server) fileOf(path string) (srcFile, bool) {
 	if d := s.docs.get(path); d != nil {
 		t, ds := d.scan()
-		return srcFile{path: d.path, text: d.text, toks: t, decls: ds}, true
+		return srcFile{path: d.path, key: pathKey(d.path), text: d.text, toks: t, decls: ds}, true
 	}
 	k := pathKey(path)
+	if s.jobFiles != nil {
+		if f, ok := s.jobFiles[k]; ok {
+			return f, true
+		}
+	}
+	keepJob := func(f srcFile) (srcFile, bool) {
+		if s.jobFiles != nil {
+			s.jobFiles[k] = f
+		}
+		return f, true
+	}
 	if s.stdCopy != "" && within(path, s.stdCopy) {
 		if c := s.files.m[k]; c != nil {
-			return srcFile{path: path, text: c.text, toks: c.toks, decls: c.decls}, true
+			return keepJob(srcFile{path: path, key: k, text: c.text, toks: c.toks, decls: c.decls})
 		}
+	}
+	if runtime.GOOS == "windows" {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return srcFile{}, false
+		}
+		var text string
+		normalized := false
+		matches := func(c *scanned) bool {
+			if c == nil {
+				return false
+			}
+			if bytes.Equal(c.raw, raw) && (len(raw) > 0 || len(c.text.s) == 0) {
+				return true
+			}
+			if !normalized {
+				text = source.Normalize(raw)
+				normalized = true
+			}
+			return c.text.s == text
+		}
+		if c := s.files.m[k]; matches(c) {
+			return keepJob(srcFile{path: path, key: k, text: c.text, toks: c.toks, decls: c.decls})
+		}
+		inStd := s.stdDisk() != "" && within(path, s.stdDisk())
+		if inStd {
+			if v, ok := globalStdFiles.Load(k); ok {
+				c := v.(*scanned)
+				if matches(c) {
+					s.files.m[k] = c
+					return keepJob(srcFile{path: path, key: k, text: c.text, toks: c.toks, decls: c.decls})
+				}
+			}
+		}
+		if !normalized {
+			text = source.Normalize(raw)
+		}
+		l := newLines(text)
+		toks := scan(l.s)
+		c := &scanned{raw: raw, text: l, toks: toks, decls: decls(l.s, toks)}
+		s.files.m[k] = c
+		if inStd {
+			globalStdFiles.Store(k, c)
+		}
+		return keepJob(srcFile{path: path, key: k, text: l, toks: c.toks, decls: c.decls})
 	}
 	fi, err := os.Stat(path)
 	if err != nil || fi.IsDir() {
 		return srcFile{}, false
 	}
-	verifyText := runtime.GOOS == "windows"
-	var text string
-	if verifyText {
-		raw, err := os.ReadFile(path)
-		if err != nil {
-			return srcFile{}, false
-		}
-		text = source.Normalize(raw)
-	}
 	matches := func(c *scanned) bool {
-		if c == nil {
-			return false
-		}
-		if verifyText {
-			return c.text.s == text
-		}
-		return c.size == fi.Size() && c.mod.Equal(fi.ModTime())
+		return c != nil && c.size == fi.Size() && c.mod.Equal(fi.ModTime())
 	}
 	if c := s.files.m[k]; matches(c) {
-		return srcFile{path: path, text: c.text, toks: c.toks, decls: c.decls}, true
+		return keepJob(srcFile{path: path, key: k, text: c.text, toks: c.toks, decls: c.decls})
 	}
 	inStd := s.stdDisk() != "" && within(path, s.stdDisk())
 	if inStd {
@@ -673,25 +720,22 @@ func (s *Server) fileOf(path string) (srcFile, bool) {
 			c := v.(*scanned)
 			if matches(c) {
 				s.files.m[k] = c
-				return srcFile{path: path, text: c.text, toks: c.toks, decls: c.decls}, true
+				return keepJob(srcFile{path: path, key: k, text: c.text, toks: c.toks, decls: c.decls})
 			}
 		}
 	}
-	if !verifyText {
-		raw, err := os.ReadFile(path)
-		if err != nil {
-			return srcFile{}, false
-		}
-		text = source.Normalize(raw)
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return srcFile{}, false
 	}
-	l := newLines(text)
+	l := newLines(source.Normalize(raw))
 	toks := scan(l.s)
 	c := &scanned{size: fi.Size(), mod: fi.ModTime(), text: l, toks: toks, decls: decls(l.s, toks)}
 	s.files.m[k] = c
 	if inStd {
 		globalStdFiles.Store(k, c)
 	}
-	return srcFile{path: path, text: l, toks: c.toks, decls: c.decls}, true
+	return keepJob(srcFile{path: path, key: k, text: l, toks: c.toks, decls: c.decls})
 }
 
 // rootFiles lists a root's .mk files, sorted: the file alone in single-file

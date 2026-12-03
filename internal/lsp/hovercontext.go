@@ -128,7 +128,7 @@ func (s *Server) aliasOf(path, name string) (string, bool) {
 	name = lastSegment(name)
 	dir := pathKey(filepath.Dir(path))
 	var far string
-	for _, h := range s.typeDecls(path, func(d decl) bool { return d.Detail == "type" && d.Name == name }) {
+	for _, h := range s.typeDeclsNamed(path, name, func(d decl) bool { return d.Detail == "type" }) {
 		head := declHead(h.f, h.decl)
 		_, rhs, ok := strings.Cut(head, "=")
 		if !ok {
@@ -145,18 +145,21 @@ func (s *Server) aliasOf(path, name string) (string, bool) {
 	return far, far != ""
 }
 
-// typeDecls are the declarations pred matches in the root of path and in
-// std.
-func (s *Server) typeDecls(path string, pred func(decl) bool) []hit {
+// typeDeclsNamed are the declarations named name that pred matches in the root
+// of path and in std, using the std declaration index.
+func (s *Server) typeDeclsNamed(path, name string, pred func(decl) bool) []hit {
 	r := s.rootOfPath(path)
-	return s.searchPaths(dedupPaths(append(s.rootFiles(r), s.stdFiles()...)), pred)
+	rootHits := s.search(r, func(d decl) bool { return d.Name == name && (pred == nil || pred(d)) })
+	return dedupHits(rootHits, s.searchStdNamed(name, pred))
 }
 
 // errorSetsOf are the aliases whose variants list an error named name, as
 // `Error = A | B (module std.compress)`.
 func (s *Server) errorSetsOf(path, name string) []string {
+	r := s.rootOfPath(path)
+	isAlias := func(d decl) bool { return d.Detail == "type" }
 	var out []string
-	for _, h := range s.typeDecls(path, func(d decl) bool { return d.Detail == "type" }) {
+	for _, h := range dedupHits(s.search(r, isAlias), s.searchStdTypeAliases()) {
 		head := declHead(h.f, h.decl)
 		_, rhs, ok := strings.Cut(head, "=")
 		if !ok {

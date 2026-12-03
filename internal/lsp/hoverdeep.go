@@ -203,12 +203,9 @@ func codeBlock(ls []string) string { return "```mk\n" + strings.Join(ls, "\n") +
 // lexMembers are a type's methods (declared T.M in its module) and impls
 // (`impl I for T`), each as its head, read from the declarations.
 func (s *Server) lexMembers(h hit) []string {
-	dir := pathKey(filepath.Dir(h.f.path))
-	var methods, impls []string
-	r := s.rootOfPath(h.f.path)
-	paths := append(s.rootFiles(r), s.stdFiles()...)
-	seen := map[string]bool{}
-	for _, x := range s.searchPaths(dedupPaths(paths), func(d decl) bool {
+	rawDir := filepath.Dir(h.f.path)
+	dir := pathKey(rawDir)
+	pred := func(d decl) bool {
 		if d.Owner == h.decl.Name && d.Kind == symMethod {
 			return true
 		}
@@ -217,10 +214,23 @@ func (s *Server) lexMembers(h hit) []string {
 			return typ == h.decl.Name
 		}
 		return false
-	}) {
-		if pathKey(filepath.Dir(x.f.path)) != dir {
-			continue
+	}
+	var hits []hit
+	if s.stdDisk() != "" && within(h.f.path, s.stdDisk()) {
+		hits = s.searchStd(rawDir, pred)
+	} else {
+		r := s.rootOfPath(h.f.path)
+		var paths []string
+		for _, p := range s.rootFiles(r) {
+			if pathKey(filepath.Dir(p)) == dir {
+				paths = append(paths, p)
+			}
 		}
+		hits = s.searchPaths(paths, pred)
+	}
+	var methods, impls []string
+	seen := map[string]bool{}
+	for _, x := range hits {
 		head := declHead(x.f, x.decl)
 		if i := strings.IndexByte(head, '\n'); i >= 0 && x.decl.Detail != "impl" {
 			head = head[:i]
@@ -239,19 +249,6 @@ func (s *Server) lexMembers(h hit) []string {
 		}
 	}
 	return append(methods, impls...)
-}
-
-// dedupPaths drops repeated paths, keeping the first.
-func dedupPaths(ps []string) []string {
-	seen := map[string]bool{}
-	var out []string
-	for _, p := range ps {
-		if k := pathKey(p); !seen[k] {
-			seen[k] = true
-			out = append(out, p)
-		}
-	}
-	return out
 }
 
 // importHover is the hover of an import binding (`raw` in `raw.FenceOrd`,

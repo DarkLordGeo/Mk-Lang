@@ -339,16 +339,35 @@ type hit struct {
 
 // search walks the root's files' declarations, children included.
 func (s *Server) search(r *root, pred func(decl) bool) []hit {
+	if s.isStdRoot(r) && s.stdDisk() != "" && pathKey(r.dir) == pathKey(s.stdDisk()) {
+		dirs := map[string]string{}
+		for _, d := range s.docs.all() {
+			if foldKey(rootKeyOf(d.path)) == foldKey(r.key) {
+				dd := filepath.Dir(d.path)
+				dirs[pathKey(dd)] = dd
+			}
+		}
+		var out []hit
+		for _, dk := range sortedKeys(dirs) {
+			out = append(out, s.searchStd(dirs[dk], pred)...)
+		}
+		if len(r.genFiles) > 0 {
+			out = append(out, s.searchPaths(r.genFiles, pred)...)
+		}
+		return out
+	}
 	return s.searchPaths(append(s.rootFiles(r), r.genFiles...), pred)
 }
 
 // stdDeclIndex caches the scanned declarations of a std directory on disk so
 // repeated lexical lookups avoid re-statting and linearly scanning every file.
 type stdDeclIndex struct {
-	all        []hit
-	byDir      map[string][]hit
-	byName     map[string][]hit
-	implByPart map[string][]hit
+	all         []hit
+	byDir       map[string][]hit
+	byName      map[string][]hit
+	implByPart  map[string][]hit
+	types       []hit
+	typeAliases []hit
 }
 
 type stdIdxEntry struct {
@@ -402,7 +421,7 @@ func (s *Server) stdIndex() *stdDeclIndex {
 		l := newLines(source.Normalize(raw))
 		toks := scan(l.s)
 		ds := decls(l.s, toks)
-		f := srcFile{path: p, text: l, toks: toks, decls: ds}
+		f := srcFile{path: p, key: pathKey(p), text: l, toks: toks, decls: ds}
 		dk := pathKey(filepath.Dir(p))
 		var walk func(ds []decl)
 		walk = func(ds []decl) {
@@ -421,6 +440,12 @@ func (s *Server) stdIndex() *stdDeclIndex {
 					if typ != "" && typ != iface {
 						idx.implByPart[typ] = append(idx.implByPart[typ], h)
 					}
+				}
+				if isTypeDecl(d) {
+					idx.types = append(idx.types, h)
+				}
+				if d.Detail == "type" {
+					idx.typeAliases = append(idx.typeAliases, h)
 				}
 				walk(d.Children)
 			}
@@ -472,12 +497,13 @@ func (s *Server) searchStd(dir string, pred func(decl) bool) []hit {
 	openKeys, openPaths := s.openStdOverlay(dir)
 	var out []hit
 	for _, h := range src {
-		if openKeys != nil && openKeys[pathKey(h.f.path)] {
+		if !pred(h.decl) {
 			continue
 		}
-		if pred(h.decl) {
-			out = append(out, h)
+		if openKeys != nil && openKeys[h.f.key] {
+			continue
 		}
+		out = append(out, h)
 	}
 	if len(openPaths) > 0 {
 		out = append(out, s.searchPaths(openPaths, pred)...)
@@ -494,7 +520,7 @@ func (s *Server) searchStdNamed(name string, pred func(decl) bool) []hit {
 	openKeys, openPaths := s.openStdOverlay("")
 	var out []hit
 	for _, h := range idx.byName[name] {
-		if openKeys != nil && openKeys[pathKey(h.f.path)] {
+		if openKeys != nil && openKeys[h.f.key] {
 			continue
 		}
 		if pred == nil || pred(h.decl) {
@@ -518,7 +544,7 @@ func (s *Server) searchStdImpls(part string) []hit {
 	openKeys, openPaths := s.openStdOverlay("")
 	var out []hit
 	for _, h := range idx.implByPart[part] {
-		if openKeys != nil && openKeys[pathKey(h.f.path)] {
+		if openKeys != nil && openKeys[h.f.key] {
 			continue
 		}
 		out = append(out, h)
@@ -531,6 +557,83 @@ func (s *Server) searchStdImpls(part string) []hit {
 			iface, typ := implParts(d.Name)
 			return iface == part || typ == part
 		})...)
+	}
+	return out
+}
+
+// searchStdTypes returns std's top-level type declarations (scanTypes).
+func (s *Server) searchStdTypes() []hit {
+	idx := s.stdIndex()
+	if idx == nil {
+		return nil
+	}
+	openKeys, openPaths := s.openStdOverlay("")
+	if openKeys == nil {
+		return idx.types
+	}
+	out := make([]hit, 0, len(idx.types))
+	for _, h := range idx.types {
+		if !openKeys[h.f.key] {
+			out = append(out, h)
+		}
+	}
+	if len(openPaths) > 0 {
+		out = append(out, s.searchPaths(openPaths, isTypeDecl)...)
+	}
+	return out
+}
+
+// searchStdTypeAliases returns std's `type Name = ...` declarations (errorSetsOf).
+func (s *Server) searchStdTypeAliases() []hit {
+	idx := s.stdIndex()
+	if idx == nil {
+		return nil
+	}
+	openKeys, openPaths := s.openStdOverlay("")
+	if openKeys == nil {
+		return idx.typeAliases
+	}
+	out := make([]hit, 0, len(idx.typeAliases))
+	for _, h := range idx.typeAliases {
+		if !openKeys[h.f.key] {
+			out = append(out, h)
+		}
+	}
+	if len(openPaths) > 0 {
+		out = append(out, s.searchPaths(openPaths, func(d decl) bool { return d.Detail == "type" })...)
+	}
+	return out
+}
+
+// dedupHits appends hits from b not already present in a (by file and offset).
+func dedupHits(a, b []hit) []hit {
+	if len(a) == 0 {
+		return b
+	}
+	if len(b) == 0 {
+		return a
+	}
+	type hitKey struct {
+		file  string
+		start int
+	}
+	keyOf := func(h hit) hitKey {
+		k := h.f.key
+		if k == "" {
+			k = pathKey(h.f.path)
+		}
+		return hitKey{file: k, start: h.decl.NameStart}
+	}
+	seen := make(map[hitKey]bool, len(a))
+	for _, h := range a {
+		seen[keyOf(h)] = true
+	}
+	out := make([]hit, len(a), len(a)+len(b))
+	copy(out, a)
+	for _, h := range b {
+		if !seen[keyOf(h)] {
+			out = append(out, h)
+		}
 	}
 	return out
 }

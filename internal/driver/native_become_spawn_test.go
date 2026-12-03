@@ -458,6 +458,11 @@ func bsCheckImage(t *testing.T, bin, exe, pdb string) {
 	}
 	var tabs map[[2]uint64][]bsCFIRow
 	if pdb == "" {
+		if runtime.GOOS == "windows" {
+			if _, err := os.Stat(filepath.Join(bin, "llvm-dwarfdump.exe")); err != nil {
+				t.Skipf("llvm-dwarfdump is not in the Windows LLVM install: %v", err)
+			}
+		}
 		tabs = bsCFI(bsTool(t, bin, "llvm-dwarfdump", "", "--eh-frame", exe))
 	}
 	seen := map[string]bool{}

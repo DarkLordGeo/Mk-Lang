@@ -480,6 +480,17 @@ func TestWorkspace_CLIOverlapsMembers(t *testing.T) {
 			if runtime.GOOS != "windows" {
 				t.Skip("requires a Windows directory junction")
 			}
+			if env == "PATH" {
+				clang := "clang"
+				if runtime.GOOS == "windows" {
+					clang += ".exe"
+				}
+				for _, d := range toolchain.DefaultDirs(runtime.GOOS) {
+					if fi, err := os.Stat(filepath.Join(d, clang)); err == nil && !fi.IsDir() {
+						t.Skipf("default LLVM directory %s precedes PATH discovery", d)
+					}
+				}
+			}
 			alias := filepath.Join(t.TempDir(), "junction")
 			workspaceJunction(t, alias, llvm)
 			t.Setenv("MK_LLVM", "")

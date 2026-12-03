@@ -21,6 +21,7 @@ import (
 	"encoding/binary"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -252,6 +253,11 @@ func checkMemberNeedsLib(t *testing.T, root string, tg types.Target) {
 func TestMacOSUniversalArchiveLipo(t *testing.T) {
 	t.Parallel()
 	tools := needTools(t)
+	if runtime.GOOS == "windows" {
+		if _, err := os.Stat(filepath.Join(tools.Dir, "llvm-lipo.exe")); err != nil {
+			t.Skipf("llvm-lipo is not in the Windows LLVM install: %v", err)
+		}
+	}
 	lipo := func(src string) []byte {
 		dir := t.TempDir()
 		var thins []string
