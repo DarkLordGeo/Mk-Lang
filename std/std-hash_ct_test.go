@@ -66,14 +66,12 @@ export Main(sys: &System): WriteError!void {
 // key or the state.
 var h2CtAllow = map[string]int{
 	// Main: the small inlined SHA state methods add no branches.
-	// Without PGO, Print's writer path is inlined, with write error tags,
-	// number formatting, remaining capacity and empty-buffer tests. With
-	// PGO, the 15 write error tags and the eight separators' inlined
-	// Writer.Bytes pairs (31); kernel-pgo also inlines Sha384State's Bytes
-	// twice (Sha512State's), adding the buffered length's two tests, the
-	// rest's length, the kernel's answer and CopyBytes' zero length (36).
-	// The buffer's fill moves only with the text already printed.
-	"mk.main.Main":          44,
+	// Without PGO, Print's writer path and decimal u8 formatting (<= 99,
+	// <= 9) for the eight printed bytes are inlined, with write error tags,
+	// remaining capacity, empty-buffer, and separator checks (78). With PGO,
+	// the write error tags and eight separators' inlined Writer.Bytes pairs
+	// (31). The buffer's fill moves only with the text already printed.
+	"mk.main.Main":          78,
 	"mk.std.crypto.Hmac256": 1, // the key length above 64 (cmpq $0x41) and the data length zero; no build reads more than 1
 	"mk.std.hash.Sha1":      0, // PGO builds only: the one-shot out of line
 	// Sha1Blocks: the SHA-1 kernel's guard,
@@ -116,19 +114,22 @@ var h2CtAllow = map[string]int{
 	// is the kernel's Sha512Blocks, out of line, and this tests its answer
 	// only.
 	"mk.std.hash.Sha512Blocks":      3,
-	"mk.std.hash.Sha512State:Bytes": 5, // as Sha256State's, on 128-byte blocks; kernel-pgo: the inlined Sha512Blocks' kernel answer in place of the buffer-full test
-	"mk.std.hash.Sha512State:Sum":   4, // the buffered length zero; PGO: the buffered length above 111 (the second padding block); kernel-pgo: the SHA-512 kernel's guard inlined (the cache test, the avx2 and bmi2 bits)
+	"mk.std.hash.Sha512State:Bytes": 5, // as Sha256State's, on 128-byte blocks; PGO: 4
+	"mk.std.hash.Sha512State:Sum":   2, // the buffered length zero; PGO: the buffered length above 111 (the second padding block)
 	"mk.std.simd.kernel.ShaNi":      1, // the block count zero (andq of the length with -64; je)
 	"mk.std.simd.kernel.Sha1Ni":     1, // SHA-1's: the block count zero, as ShaNi's
-	// Sha512Avx2 (SHA-512's kernel): the block count zero (andq
-	// of the length with -128; je) and the round group counter (cmpq $0x8;
-	// jae: the last two groups of eight rounds compute no schedule words).
-	"mk.std.simd.kernel.Sha512Avx2": 2,
-	// The kernels' guards, out of line under kernel-pgo: simd.Cpu()'s
-	// cache test and the sha bit, then the cache test before sha2; and
-	// the cache test and the avx2 and bmi2 bits.
+	// Sha512Avx2 (SHA-512's kernel): the block count zero (andq of the
+	// length with -128; je), the four FromSlice bounds checks in BeWords4
+	// comparing public offsets (i, i+32, i+64, i+96) + 32 against data.Len()
+	// (cmpq %rdx, ...; jg to the shared bounds-panic block), and the round
+	// group counter (cmpq $0x8; jae: the last two groups of eight rounds
+	// compute no schedule words).
+	"mk.std.simd.kernel.Sha512Avx2": 6,
+	// The SHA-256 kernel's guard, out of line under kernel-pgo: simd.Cpu()'s
+	// cache test and the sha bit, then the cache test before sha2.
+	// Sha512Blocks is inlined into mk.std.hash.Sha512Blocks in every build.
 	"mk.std.simd.kernel.Sha256Blocks": 3,
-	"mk.std.simd.kernel.Sha512Blocks": 2,
+	"mk.std.simd.kernel.Sha512Blocks": 0,
 }
 
 // h2CtByBuild is this test's per-build counts (ctByBuild): each function
@@ -137,29 +138,27 @@ var h2CtAllow = map[string]int{
 // whole-block count test, len & -64 or -128 <= 0, read), every one at or
 // below the reading above.
 var h2CtByBuild = ctByBuild{
-	"mk.main.Main":                  {"kernel-pgo": 36, "masked-pgo": 31},
+	"mk.main.Main":                  {"kernel-pgo": 31, "masked-pgo": 31},
 	"mk.std.hash.Sha1State:Bytes":   {"kernel-pgo": 4, "masked-pgo": 4},
 	"mk.std.hash.Sha256Compress":    {"kernel-pgo": 1, "masked": 2, "masked-pgo": 2},
 	"mk.std.hash.Sha256State:Bytes": {"kernel": 5, "masked": 5, "masked-pgo": 4},
 	"mk.std.hash.Sha256State:Sum":   {"kernel": 1, "masked": 1, "masked-pgo": 1},
-	"mk.std.hash.Sha512Blocks":      {"kernel-pgo": 1},
-	"mk.std.hash.Sha512State:Bytes": {"masked-pgo": 4},
-	"mk.std.hash.Sha512State:Sum":   {"kernel": 1, "masked": 1, "masked-pgo": 2},
+	"mk.std.hash.Sha512State:Bytes": {"kernel-pgo": 4, "masked-pgo": 4},
+	"mk.std.hash.Sha512State:Sum":   {"kernel": 1, "masked": 1},
 }
 
 // h2CtBack is this test's ctBackTable: exact per-build counts of
 // non-induction back edges (ctClassifyBack [2]), each read as public (lengths,
 // fixed round counts, CPU feature flags, or Writer.Bytes buffer capacity).
 var h2CtBack = ctBackTable{
-	"mk.main.Main":                  {"kernel": 2, "kernel-pgo": 5, "masked": 2},                  // Writer.Bytes buffer capacity; kernel-pgo adds inlined Sha512State:Bytes/Sha512Blocks length/round loops
+	"mk.main.Main":                  {"kernel": 8, "masked": 8},                                   // Writer.Bytes buffer capacity/flush checks for the eight printed bytes
 	"mk.std.hash.Sha1Blocks":        {"kernel": 1, "masked": 1},                                   // simd.Cpu().Has("sha") feature test
 	"mk.std.hash.Sha1State:Bytes":   {"kernel": 1, "kernel-pgo": 1, "masked": 1, "masked-pgo": 1}, // self.n < 64 / i < n on public lengths
 	"mk.std.hash.Sha256Compress":    {"kernel": 2, "kernel-pgo": 3, "masked": 1, "masked-pgo": 1}, // block loop (n - i >= 64), fixed 8 round groups, and Sha256Blocks CPU feature test
 	"mk.std.hash.Sha256State:Bytes": {"kernel": 1, "kernel-pgo": 4, "masked": 1, "masked-pgo": 1}, // public lengths; kernel-pgo adds inlined Sha256Compress length and round loops
 	"mk.std.hash.Sha256State:Sum":   {"kernel-pgo": 2},                                            // inlined Sha256Compress length and round loops
-	"mk.std.hash.Sha512Blocks":      {"kernel": 2, "kernel-pgo": 3, "masked": 2, "masked-pgo": 1}, // Sha512Blocks CPU feature test, 128-byte block loop, and fixed 10 round groups
-	"mk.std.hash.Sha512State:Bytes": {"kernel": 1, "kernel-pgo": 4, "masked": 1, "masked-pgo": 1}, // public lengths; kernel-pgo adds inlined Sha512Blocks length and round loops
-	"mk.std.hash.Sha512State:Sum":   {"kernel-pgo": 2},                                            // inlined Sha512Blocks length and round loops
+	"mk.std.hash.Sha512Blocks":      {"kernel": 2, "kernel-pgo": 1, "masked": 2, "masked-pgo": 1}, // Sha512Blocks CPU feature test, 128-byte block loop, and fixed 10 round groups
+	"mk.std.hash.Sha512State:Bytes": {"kernel": 1, "kernel-pgo": 1, "masked": 1, "masked-pgo": 1}, // public lengths (128-byte blocks)
 	"mk.std.simd.kernel.Sha1Ni":     {"kernel": 1, "kernel-pgo": 1, "masked": 1, "masked-pgo": 1}, // block loop i < n on public length
 	"mk.std.simd.kernel.Sha512Avx2": {"kernel": 1, "kernel-pgo": 1, "masked": 1, "masked-pgo": 1}, // fixed 10 round groups or block loop i < n on public length
 	"mk.std.simd.kernel.ShaNi":      {"kernel": 1, "kernel-pgo": 1},                               // block loop i < n on public length
@@ -190,7 +189,7 @@ var h2CtAbsent = map[string][]string{
 	"mk.std.simd.kernel.ShaNi":      {"masked", "masked-pgo"},
 
 	"mk.std.simd.kernel.Sha256Blocks": {"kernel", "masked", "masked-pgo"},
-	"mk.std.simd.kernel.Sha512Blocks": {"kernel", "masked", "masked-pgo"},
+	"mk.std.simd.kernel.Sha512Blocks": {"*"},
 }
 
 // h2CtChecked reports whether fn is on the probe's secret path: the
@@ -428,7 +427,7 @@ func h2CtBuild(t *testing.T, objdump string, forces []sdForce, pgo bool) ([]ctIn
 	if err := os.WriteFile(filepath.Join(root, "main.mk"), []byte(h2CtProbe), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	flags := []string{"build", "--release", "--debug", "-target", "x86_64-linux"}
+	flags := []string{"build", "--release", "--symbols", "-target", "x86_64-linux"}
 	if pgo {
 		flags = append(flags, "--pgo="+h2CtProfile(t, root, stdDir))
 	} else {
