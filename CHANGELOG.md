@@ -4,6 +4,7 @@ Every user-visible change to Mk, newest first. The format follows [Keep a Change
 
 ## Unreleased
 
+- Added `fs.SyncDir(io, path)`, which makes a directory's entries (a file created, renamed or removed in it) durable: an `O_DIRECTORY` fsync on Linux, `F_FULLFSYNC` on macOS, `FlushFileBuffers` on a `GENERIC_WRITE` backup-semantics handle on Windows, and under `std.sim` (whose namespace changes are durable at once) a check that the path names a directory. It goes through the new call op `core.IoOpDirSync` (`rt.DirSync`, `sys.SyncDir`); a Tape records and replays it.
 - Bumped compiler interface cache schema to `FormatVersion = 4` (`mk.*.v4` domains).
 - Added indirect-call value-profile histograms (`VPTarget`, `VPSite`, `Record.VP`) to `.mkprof` PGO profiles while preserving v1 format compatibility.
 - Extended AST and type/interface representations for multi-target/pathed `into` flows, multi-scrutinee and guarded `match` arms, the built-in `Freeze` bound, explicit integer tags on payload enums, and private algebraic lifetime summaries (`BoundarySummary`).

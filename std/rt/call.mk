@@ -9,8 +9,8 @@
 // How: each function passes its own job through the Io's call entry
 // (core.IoCall); the job is the only code that calls std.sys for it. Routes
 // (each function's doc line):
-// - pool, cancellable before the call starts: Truncate, DataSync, StatEx,
-//   SetModified, SetMode, Symlink, ReadLink, Cwd, Absolute;
+// - pool, cancellable before the call starts: Truncate, DataSync, DirSync,
+//   StatEx, SetModified, SetMode, Symlink, ReadLink, Cwd, Absolute;
 // - pool, cancellable while it runs (an unknown prefix of the destination
 //   may be written): CopyFile, which polls its job's cancel word between
 //   bounded steps (IoCallArgs.stop);
@@ -153,6 +153,23 @@ DataSyncJob(a: *core.IoCallArgs) {
     unsafe "a is the call's live record" {
         Set(a, sys.DataSync((*a).os))
     }
+}
+
+/// DirSync makes the entries of the directory p durable: files made,
+/// renamed or removed in it survive a power cut (sys.SyncDir: an fsync of
+/// the directory on Linux and macOS, FlushFileBuffers on Windows). A file is
+/// NotDirectory, a missing path NotFound. Pool, cancellable before the call
+/// starts (a started flush runs to its end); repeatable. O(1) system calls
+/// besides the device's flush; allocates nothing.
+export DirSync(io: Io, p: []u8): core.IoResult {
+    var a := CallOf(core.IoOpDirSync, core.IoRoutePool, 0, DirSyncJob)
+    a.p = raw.Data(p)
+    a.pn = p.Len()
+    return Run(io, mut a)
+}
+
+DirSyncJob(a: *core.IoCallArgs) {
+    Set(a, sys.SyncDir(In(a)))
 }
 
 /// FileLock takes the whole-file advisory lock of h, shared or exclusive.
