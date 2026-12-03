@@ -156,6 +156,56 @@ export Main(sys: &System) {
 	}
 }
 
+func TestGen_SealInterfaceFlow(t *testing.T) {
+	const emit = `export Make(g: mut Gen, emit_interface: bool) {
+    slot := g.Ident("Slot")
+    g.Seal()
+    g.Emit(quote {
+        export plain view struct $(slot) {
+            table: &int
+        }
+    })
+    if emit_interface {
+        g.Emit(quote {
+            export interface Peek {
+                Follow(&self, p: &$(slot)): &int from p.table
+            }
+        })
+    }
+}
+`
+	for _, tc := range []struct{ name, src, want string }{
+		{"same output", "gen gens.Make(true)\n", ""},
+		{"outside output", `gen gens.Make(false)
+
+export interface Peek {
+    Follow(&self, p: &Slot): &int from p.table
+}
+`, "app/app.mk:6:42:E0204"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := writeTree(t, map[string]string{
+				"pkg.mk":       `const Package = pkg.Package(name: "p", unsafe_modules: ["gens"])`,
+				"gens/gens.mk": emit,
+				"app/app.mk":   "import gens\n\n" + tc.src,
+			})
+			cfg := Config{Root: root, CacheDir: t.TempDir()}
+			r := frontCheck(t, cfg)
+			if tc.want == "" {
+				clean(t, r)
+				return
+			}
+			expectLines(t, r, tc.want)
+			if len(r.Report.Diags) == 1 {
+				f, _ := r.Report.Diags[0].Diag.FactValue("gen_line")
+				if at := diag.Location(r.Sources, f.At); at != "app/app.mk:3:1" {
+					t.Errorf("sealing line = %s, want app/app.mk:3:1", at)
+				}
+			}
+		})
+	}
+}
+
 // TestGenDeriveEqChecks: std's derive.Eq over a struct of another module's
 // importer, used through the generated impl; with the module cache on, a
 // warm check equals the cold one, and the module with gen output is stored

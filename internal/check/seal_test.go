@@ -126,6 +126,32 @@ func TestSeal_FlowPaths(t *testing.T) {
 	}
 }
 
+func TestSeal_InterfaceFlowRequester(t *testing.T) {
+	const decl = `export interface Access {
+    Read(&self, p: &Handle): &int from p.table
+}
+`
+	for _, tc := range []struct{ name, want, run string }{
+		{"same run", "", "same"},
+		{"handwritten", "table", ""},
+		{"different run", "table", "other"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w, b := sealCheck(t, decl, tc.want, tc.run)
+			sig := w.items.Get(b.item("Access")).Decl.(*types.InterfaceDecl).Methods[0]
+			if sig.Item != types.NoItem {
+				t.Errorf("interface method acquired an item: %v", sig.Item)
+			}
+			if tc.want == "" {
+				src := sig.Flows.Sources
+				if len(src) != 1 || src[0].Param != 2 || !src[0].Behind || len(src[0].Path) != 1 || src[0].Path[0].Field != 0 {
+					t.Errorf("sources = %+v, want the path through p.table", src)
+				}
+			}
+		})
+	}
+}
+
 func TestSeal_FieldsProjection(t *testing.T) {
 	w, b := sealCheck(t, `Access(s: &Slot[int]) {
     for name, value in fields(&s) {
