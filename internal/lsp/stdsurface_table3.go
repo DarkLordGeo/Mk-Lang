@@ -4,6 +4,12 @@
 package lsp
 
 var surfaceDocs3 = map[string]surfaceDoc{
+	"f32.FromBits":                    {Module: "", Lines: []string{"f32.FromBits(b: u32): f32"}},
+	"f64.Bits":                        {Module: "", Lines: []string{"f64.Bits(self): u64"}},
+	"f64.FromBits":                    {Module: "", Lines: []string{"f64.FromBits(b: u64): f64"}},
+	"free.Heap":                       {Module: "std.free", Lines: []string{"free.Heap(): &Heap"}},
+	"free.PanicInfo":                  {Module: "std.free", Lines: []string{"struct PanicInfo"}},
+	"fs.Absolute":                     {Module: "std.fs", Lines: []string{"fs.Absolute(a: &Arena, io: Io, p: str): fs.Error|OutOfMemory!str from a"}},
 	"fs.Copy":                         {Module: "std.fs", Lines: []string{"fs.Copy(io: Io, src: str, dst: str): fs.Error!i64"}},
 	"fs.Create":                       {Module: "std.fs", Lines: []string{"fs.Create(io: Io, p: str): fs.Error!File"}},
 	"fs.CreateTemp":                   {Module: "std.fs", Lines: []string{"fs.CreateTemp(a: &Arena, io: Io, dir: str, prefix: str): fs.Error|OutOfMemory!(file: File, path: str) from a"}},
@@ -898,10 +904,4 @@ var surfaceDocs3 = map[string]surfaceDoc{
 	"term.Term.Raw":                   {Module: "std.term", Lines: []string{"Term.Raw(mut self, io: Io): term.Error!void"}},
 	"term.Term.Read":                  {Module: "std.term", Lines: []string{"Term.Read(mut self, a: &Arena, io: Io): term.Error!Event from a"}},
 	"term.Term.ReadSecret":            {Module: "std.term", Lines: []string{"Term.ReadSecret(mut self, a: &Arena, io: Io): term.Error!str from a"}},
-	"term.Term.Restore":               {Module: "std.term", Lines: []string{"Term.Restore(mut self, io: Io): term.Error!void"}},
-	"term.Term.Size":                  {Module: "std.term", Lines: []string{"Term.Size(&self, io: Io): term.Error!(cols: int, rows: int)"}},
-	"term.Term.Writer":                {Module: "std.term", Lines: []string{"Term.Writer(mut self, io: Io, buf: mut []u8): Writer from self, buf"}},
-	"term.Unsupported":                {Module: "std.term", Lines: []string{"error Unsupported"}},
-	"term.UseColor":                   {Module: "std.term", Lines: []string{"term.UseColor(io: Io, s: Std): bool"}},
-	"testing.Bench":                   {Module: "std.testing", Lines: []string{"testing.Bench(f: fn(n: int))"}},
 }

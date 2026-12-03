@@ -12016,7 +12016,7 @@ This table lists the importable modules and the names each one exports. The [lib
 | `std.websocket` | `Accept Dial Conn Options DefaultOptions Kind Message Error` |
 | `std.term` | `Open IsTerminal UseColor Term Std Event Key Mods Style Color Sanitize MoveTo Clear AltScreen ShowCursor BracketedPaste MouseCapture KittyKeys Error` |
 | `std.x509` | `Parse ParsePem Certificate Pool SystemRoots SystemPool Verify Error`, Experimental |
-| `std.tls` | `Client Server Connector Acceptor Conn Config DefaultConfig Identity Version Error`, Experimental |
+| `std.tls` | `Client Server Connector Acceptor Conn Config DefaultConfig Identity Session TicketKey Version Error`, Experimental |
 | `std.quic` | `Version1 Config DefaultConfig Connector Acceptor`, Experimental |
 | `std.csv` | `Records Record Options DefaultOptions WriteRecord Codec Error` |
 | `std.dl` | `Open Present Library Search Error`, Provisional |
@@ -14343,7 +14343,7 @@ struct Pool {
     export certs: []Certificate
 }
 
-// std.tls, Experimental. Config, Conn and Error below are tls.Config, tls.Conn and tls.Error
+// std.tls, Experimental. Config, Conn, Session, TicketKey and Error below are tls.Config, tls.Conn, tls.Session, tls.TicketKey and tls.Error
 error Alert(code: u8)
 error Protocol
 error Unsupported
@@ -14354,12 +14354,21 @@ Conn.Read(&self, io: Io, buf: mut []u8): tls.Error!int
 Conn.WriteAll(&self, io: Io, data: []u8): tls.Error!void
 Conn.Reader(&self, io: Io, buf: mut []u8): Reader from self, buf
 Conn.Writer(&self, io: Io, buf: mut []u8): Writer from self, buf
+Conn.Session(&self, io: Io): Canceled!?Session
+Conn.Resumed(&self): bool
 Conn.Alpn(&self): ?str from self
 Conn.Close(self, io: Io): tls.Error!void
 Conn.Abandon(self)
 tls.Server(h: &Heap, io: Io, conn: net.Conn, c: &Config): tls.Error!Conn from h, conn
 tls.Acceptor(c: &Config): net.Secure from c
+Session.Empty(): Session
+Session.Wipe(mut self)
+TicketKey.New(io: Io): Canceled!TicketKey
+TicketKey.Wipe(mut self)
 
+// TLS 1.3 session resumption, off by default: resume (false) makes a client ask for session tickets and keep the newest for Conn.Session;
+// session (none) is the Session a client with resume offers its host until it expires; tickets (none) is the TicketKey a server
+// seals its tickets with, and with none it issues no ticket and resumes no client
 struct Config {
     export roots: ?&x509.Pool
     export identities: []Identity
@@ -14367,6 +14376,9 @@ struct Config {
     export min_version: Version
     export handshake: time.Duration
     export close: time.Duration
+    export resume: bool
+    export session: ?&Session
+    export tickets: ?&TicketKey
 }
 
 struct Identity {
