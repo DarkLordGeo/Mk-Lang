@@ -7264,7 +7264,7 @@ export Main(sys: &System): WriteError!void {
 - `if T is T` always holds and narrows nothing: `T` keeps its own bounds there.
 - An `X` that holds `T` inside another type (`?T`, `[]T`, `Box[T]`, `fn(T)`, `E!int` for an `E`, `fn(): T!void`), directly or through an enclosing branch, is E0701 at `is`: no type is its own optional or its own error. A bare error set that lists `T` among its members (`if E is E | A`) is a set like any other.
 - A parameter written as an error (`E!int`, `A | E`) in the signature, a bound, the body, or a field of a struct or enum it fills, is an error set: `if E is X` with an `X` that is neither an error set nor a type parameter is E0701.
-- Such a parameter's argument is an error set or a type parameter. Any other type is E0701. When the signature, a bound, a field, an alias or an interface's method signature writes the parameter as an error (an impl's header or a bound naming the interface gives the argument), it is reported at the type or the call that gives the argument. When only the body does (`if E is E | A`, or `W[T]` for a `W` whose field writes its parameter as an error), it is reported at the call a non-generic function makes into the instance, with the chain of instances, whether or not the branch that writes it runs. A const or global initializer's call of a generic of its own module is reported at the call either way.
+- Such a parameter's argument is an error set or a type parameter. Any other type is E0701. When the signature, a bound, a field, an alias or an interface's method signature writes the parameter as an error (an impl's header or a bound naming the interface gives the argument), it is reported at the type or the call that gives the argument. When only the body does (`if E is E | A`, or `W[T]` for a `W` whose field writes its parameter as an error), it is reported at the call a non-generic function makes into the instance, with the chain of instances, whether or not the branch that writes it runs. A const or global initializer's call of a generic of its own module is reported at the call either way. A compile-time evaluation that reaches the instance another way, through another generic or a generic of another module, is refused at the evaluation's site, where a panic in it would be reported: the const's or global's name, a declaration's type that evaluates the call, or the `gen` line, with the evaluation's trace.
 - The subject of `is` is a type parameter: a `const` parameter is E0201.
 - `if T is` names one type and takes `else` and `else if T is` like any `if`; `||` and `&&` are E0101.
 
@@ -7299,6 +7299,25 @@ Two(): int {
 Run(): int {
     return Attempt[int](Two) // <- E0701
 }
+```
+
+```mk
+// verdict: reject E0701
+// V's body writes E as an error; N's evaluation reaches V[int] through Outer
+error A
+
+V[E: Plain](x: E): int {
+    if E is E | A {
+        return 1
+    }
+    return 0
+}
+
+Outer[T: Plain](x: T): int {
+    return V(x) + 10
+}
+
+const N: int = Outer(1) // <- E0701
 ```
 
 ```mk

@@ -3,8 +3,9 @@
 // facts and fixes the same.
 //
 // What: Render, which turns an EvalError into E0901 (a panic or a refused
-// operation), E0902 (out of fuel), E0908 (a same-module item entered) or
-// E0909 (a const cycle), and DataFileDiag (E0910).
+// operation), E0902 (out of fuel), E0908 (a same-module item entered),
+// E0909 (a const cycle), E0910 (DataFileDiag) or E0701 (SetParamDiag, an
+// instance with no body).
 //
 // How: a switch over the error kind builds the diagnostic with its facts
 // and alternatives. The trace is innermost first for E0901 and E0902 and
@@ -126,9 +127,21 @@ func Render(err *types.EvalError, req *types.EvalRequest, items *types.Items, in
 		return diag.New(diag.E0909, site, "const cycle: "+chain).Fact("cycle", diag.TextList(names...))
 	case types.EvalDataFile:
 		return DataFileDiag(site, err).Fact("trace", innermost())
+	case types.EvalSetParam:
+		return SetParamDiag(site, err).Fact("trace", innermost())
 	}
 	source.ICEf(site, "eval.Render: error kind %d", err.Kind)
 	return nil
+}
+
+// SetParamDiag is E0701 bound-unmet at site for an instance an evaluation
+// needs and that has no body: facts type and instance, worded as the
+// instance walk words the same refusal. check's renderEval gives it the
+// same way.
+func SetParamDiag(site source.Span, err *types.EvalError) *diag.Diagnostic {
+	return diag.New(diag.E0701, site, err.Instance+" puts `"+err.Arg+"` where its body has an error set").
+		Text("type", err.Arg).Text("instance", err.Instance).
+		Alt("give the parameter an error set")
 }
 
 // DataFileDiag is E0910 file-input at site for a failed build.File or

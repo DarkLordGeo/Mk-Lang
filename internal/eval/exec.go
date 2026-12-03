@@ -858,7 +858,7 @@ func (m *Machine) callBody(f *frame, t *mir.Terminator, cs callSite) {
 	}
 }
 
-// bodyState turns a body that cannot run into poison or an ICE.
+// bodyState turns a body that cannot run into poison, a stop or an ICE.
 func (m *Machine) bodyState(item types.ItemID, b *Body) {
 	switch b.State {
 	case BodyReady:
@@ -867,6 +867,15 @@ func (m *Machine) bodyState(item types.ItemID, b *Body) {
 		}
 	case BodyPoisoned:
 		poison()
+	case BodySetMiss:
+		// The refused instance's reads are the evaluation's: an edit of the
+		// generic, of an impl its instantiation looked up, or of a struct
+		// or enum field its refusal was judged by (the Program's
+		// Body.Reads), reruns it. The trace ends at item, entered at the
+		// call (m.enteringAt).
+		m.bodyReads(m.items().Get(item).Key, b)
+		panic(&stop{err: &types.EvalError{Kind: types.EvalSetParam, Instance: b.Instance, Arg: m.tab().TypeString(b.SetArg, nil)},
+			entered: item, enteredAt: m.enteringAt})
 	case BodyNotLowered:
 		source.ICEf(m.items().Get(item).Span, "eval: body of %s is not lowered", m.items().Get(item).Key)
 	default:

@@ -29,7 +29,7 @@ Modules are compiled in import order. Modules whose imports are all done run in 
 | 6 | Bodies | `check`, then `lower` | Typed bodies, then MIR per function, test and const initializer | E03xx, E07xx to E11xx |
 | 7 | Ownership | `borrow` | Accept, or diagnostics on moves, linear values and loans | E04xx to E06xx |
 | 7b | Interface | `iface` | The module's interface and every item's read set, written to the cache | |
-| 8 | Instances | `mono` | Monomorphic MIR from the roots (`Main`, exports, tests, and the functions a section `const` or `var` names), deduplicated by content | E0708 |
+| 8 | Instances | `mono` | Monomorphic MIR from the roots (`Main`, exports, tests, and the functions a section `const` or `var` names), deduplicated by content | E0701, E0708 |
 | 9 | Code generation | `codegen` | LLVM IR text per object pack | |
 | 10 | Native | `toolchain` | Objects from `clang`, then the executable from `lld` | |
 
@@ -78,9 +78,10 @@ The evaluator (`eval`) interprets MIR for `const` values, generators and the REP
 
 - **Memory** is a byte array per allocation in the target's layout; a pointer is an allocation and an offset. Raw access is allowed inside allocations the evaluation made. Reading another `const` gives a read-only copy.
 - **Refused**: I/O, system calls, bodiless `extern` calls, `var` globals, and reading a pointer's bytes as an integer. Each is E0901.
+- **Instances**: a call of a generic runs the instance body `mono` substitutes for its arguments. An instance `mono` refuses, because the generic's body writes a type parameter as an error and the call gives it a type that is no error set, stops the evaluation with E0701 at its site.
 - **Floats** give a canonical NaN from arithmetic. Math functions and float-to-text are the same Mk code in `std` that runs at run time; the host's libm and formatting are never used.
 - **Limits**: fuel counts MIR statements and terminators, plus one step per 16 bytes moved, copied or allocated. Frames live on the heap, so host recursion cannot overflow; one evaluation's frames may hold 1 MiB (more under a stated fuel, and 1 MiB plus eight times the value's size for a const's or global's initializer, which also gets two steps of fuel per byte of it), and past that it panics with `stack limit`.
-- **Records**: each evaluation records the hash of every body it entered, every const and layout it read, every `Target` field it read, and every query with its answer, "none" included. So an added `impl` reruns an evaluation that saw its absence.
+- **Records**: each evaluation records the hash of every body it entered, every const and layout it read, the fields of every struct or enum `mono` read to judge an instance's argument for an error-set parameter, every `Target` field it read, and every query with its answer, "none" included. So an added `impl` reruns an evaluation that saw its absence, and a field edit reruns one whose instance, built or refused, was judged by that field.
 
 ## 6. Incremental builds
 
@@ -105,7 +106,7 @@ Interfaces are shallow: a body edit in module `b` does not rewrite module `a`'s 
 | Body of a generic | That function | Its instances | Instances are keyed by their substituted MIR |
 | Body that ran in a const evaluation | That evaluation | Dependents, only if the value changed | Values are compared |
 | Body that ran in a generator | That generator | Items whose hash changed | Per-item hash |
-| Private field, shape unchanged | The module, and importers whose loan check walked that field | The same | Importers read shapes, not fields |
+| Private field, shape unchanged | The module, and importers whose loan check walked that field or whose evaluation's instance was judged by it | The same | Importers read shapes, not fields |
 | Private field, shape changed | Importers that use the type | Everything that touches the type | An ABI change recompiles every caller |
 | Exported signature | Functions that read that item | The same | Per-item read sets |
 | Exported item or `impl` added | Functions with a negative read of it | The same | Negative reads |

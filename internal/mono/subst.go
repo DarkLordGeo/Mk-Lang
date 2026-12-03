@@ -62,6 +62,9 @@ type substituter struct {
 	// enum argument that becomes no set where the type's fields name the
 	// parameter in an error set refused (setmiss.go).
 	items *types.Items
+	// fields, set by an instance builder whose Env is a FieldsReader, is
+	// told each struct or enum whose fields that judgment reads.
+	fields FieldsReader
 }
 
 func (s *substituter) typ(t types.TypeID) types.TypeID {
