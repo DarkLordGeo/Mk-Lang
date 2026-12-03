@@ -154,12 +154,36 @@ func toGeneratedFile(out *gen.Output, pass *gen.Pass) resolve.GeneratedFile {
 	for i, line := range lines {
 		slots[line.Index] = i
 	}
+	// The printer splits at some newlines the parser treats as part of a
+	// declaration. Walk both lists in source order and check every overlap.
+	fragments := out.Items
 	for _, it := range out.AST.Items {
-		if o, ok := out.OriginOf(it); ok {
-			origin := o.GenOrigin()
-			origin.GenModule, origin.Sealed = pass.LineProvenance(slots[o.Line])
-			gf.Origins = append(gf.Origins, resolve.NodeOrigin{Node: it.ID(), Origin: origin})
+		sp := it.Span()
+		for len(fragments) > 0 && fragments[0].Output.End <= sp.Start {
+			fragments = fragments[1:]
 		}
+		if len(fragments) == 0 || fragments[0].Output.Start >= sp.End {
+			continue
+		}
+		first := fragments[0]
+		origin := first.GenOrigin()
+		origin.Output = sp
+		// Keep the first contributor for diagnostics, but only a single
+		// run can confer its generator identity and seal on a declaration.
+		sameRun := true
+		for _, f := range fragments[1:] {
+			if f.Output.Start >= sp.End {
+				break
+			}
+			if f.Line != first.Line {
+				sameRun = false
+				break
+			}
+		}
+		if slot, ok := slots[first.Line]; sameRun && ok {
+			origin.GenModule, origin.Sealed = pass.LineProvenance(slot)
+		}
+		gf.Origins = append(gf.Origins, resolve.NodeOrigin{Node: it.ID(), Origin: origin})
 	}
 	for _, o := range out.Origins {
 		gf.Names = append(gf.Names, resolve.NameOrigin{Offset: o.Offset, Kind: resolve.NameKind(o.Kind), Module: o.Module, Item: o.Item})
