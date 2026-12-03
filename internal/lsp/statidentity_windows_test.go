@@ -1,11 +1,12 @@
-// Why: a closed std dependency can change without notifying the editor.
-// What: Windows std-browser module-cache and references tests.
+// Why: a closed std file can change without notifying the editor.
+// What: Windows std-browser module-cache, references and root tests.
 // How: rewrite closed std files without changing their stats or sending
 // watcher events, then compare warm answers with a fresh server's.
 
 package lsp
 
 import (
+	"encoding/json"
 	"io"
 	"io/fs"
 	"os"
@@ -125,6 +126,70 @@ func TestLSPStatIdentity_StdReferences(t *testing.T) {
 			fresh := refs(server())
 			if len(fresh) != 1 || fresh[0].URI != pathURI(app) || !slices.Equal(warm, fresh) {
 				t.Fatalf("same-stat closed Value() -> Other(): warm references=%+v, fresh references=%+v", warm, fresh)
+			}
+		})
+	}
+}
+
+func TestLSPStatIdentity_StdRootManifest(t *testing.T) {
+	std := copyStatIdentityStd(t)
+	manifest := filepath.Join(std, "pkg.mk")
+	raw, err := os.ReadFile(manifest)
+	must(t, err)
+	stdManifest := string(raw)
+	appManifest := strings.Replace(stdManifest, `name: "std"`, `name: "app"`, 1)
+	if appManifest == stdManifest {
+		t.Fatal("std manifest does not name std")
+	}
+	const use = "import std.identitydep\n\nexport Use(): int {\n    return identitydep.Value()\n}\n"
+	app := filepath.Join(std, "identityuse", "use.mk")
+	must(t, writeStatIdentitySource(std, "identityuse/use.mk", use))
+	must(t, writeStatIdentitySource(std, "identitydep/value.mk", "export Value(): int {\n    return 1\n}\n"))
+	old := time.Now().Add(-time.Hour).Truncate(time.Second)
+
+	for _, tc := range []struct {
+		name, before, after string
+		wantStd             int8
+	}{
+		{"std_to_app", stdManifest, appManifest, 0},
+		{"app_to_std", appManifest, stdManifest, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			must(t, writeFile(manifest, tc.before))
+			must(t, os.Chtimes(manifest, old, old))
+			fi, err := os.Stat(manifest)
+			must(t, err)
+			memoKey := pathKey(std) + "\x00" + fi.ModTime().String()
+			t.Cleanup(func() { stdManifests.Delete(memoKey) })
+			server := func() *Server {
+				s := newServer(io.Discard, Options{CacheDir: t.TempDir(), Jobs: 2})
+				s.docs.open(pathURI(app), app, 1, use)
+				return s
+			}
+			s := server()
+			initial := s.rootOfPath(app)
+			if got := s.checkRoot(initial).byFile; initial.std != 1-tc.wantStd || (len(got) == 0) != (initial.std == 1) {
+				t.Fatalf("initial root std=%d with %d diagnostic files", initial.std, len(got))
+			}
+
+			rewriteStatIdentitySource(t, manifest, tc.after)
+			warm := s.rootOfPath(app)
+			warmDiags := s.checkRoot(warm).byFile
+			// A new server in the same process would share the memo.
+			stdManifests.Delete(memoKey)
+			fresh := server()
+			cold := fresh.rootOfPath(app)
+			coldDiags := fresh.checkRoot(cold).byFile
+			if cold.std != tc.wantStd || (len(coldDiags) == 0) != (tc.wantStd == 1) {
+				t.Fatalf("want fresh root std=%d, got std=%d with %d diagnostic files", tc.wantStd, cold.std, len(coldDiags))
+			}
+			warmJSON, err := json.Marshal(warmDiags)
+			must(t, err)
+			coldJSON, err := json.Marshal(coldDiags)
+			must(t, err)
+			if warm.key != cold.key || string(warmJSON) != string(coldJSON) {
+				t.Fatalf("warm root std=%d with %d diagnostic files, fresh root std=%d with %d diagnostic files",
+					warm.std, len(warmDiags), cold.std, len(coldDiags))
 			}
 		})
 	}
