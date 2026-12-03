@@ -52,6 +52,8 @@ type walker struct {
 	below map[types.TypeID]bool
 	// open holds openCells' answers (sharedfail.go).
 	open map[types.TypeID][]uint32
+	// selfR holds selfReach's answers (selfreach.go).
+	selfR map[types.TypeID]bool
 }
 
 type memoBit uint8
@@ -95,6 +97,7 @@ func newWalker(env *Env, reads *types.ReadSet) *walker {
 		readDecl:     make(map[types.ItemID]bool),
 		below:        make(map[types.TypeID]bool),
 		open:         make(map[types.TypeID][]uint32),
+		selfR:        make(map[types.TypeID]bool),
 	}
 	if env.Types != nil {
 		w.items = env.Types.Items()

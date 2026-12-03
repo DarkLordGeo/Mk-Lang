@@ -276,6 +276,9 @@ func (c *checker) closeFlows(st *state, ctx *stmtCtx, seed []int) {
 		if !f.direct {
 			S = c.flowBehind(st, f)
 		}
+		// The task stores a value it made from its arguments, read as a
+		// call's value.
+		S = c.deepOf(S)
 		if S == emptySet {
 			continue
 		}

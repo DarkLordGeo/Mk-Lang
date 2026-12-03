@@ -556,6 +556,168 @@ note a precision row: a body read through a reference to the payload of its &?H 
 witness fieldbehind-subplace-payload-ok.mk
 end
 
+# The level rule (subplace.go): a body read tags a parameter's inner loan only in the share of behind that the parameter's loan of its referent gives.
+mutant M-FBL-level
+rule R8, R10
+class R
+file internal/borrow/subplace.go
+anchor \tout = c.sets.unite(out, c.behind(st, rest))\n
+replace \tout = c.tag(c.sets.unite(out, c.behind(st, rest)), p)\n
+note every share of behind has its inner loans tagged with the read's path, not only the share of the parameter's loan of its referent: a read through a reference below the referent (v := *n of n := &q.nx, the payload of a &?H parameter, a ?&?H, c := *q, a Box, an early return from a loop, a store through out, a local copy reached through &c, a join of q with a deeper t) is tagged B(1, [0]), mh's field a, and the result or store leaves out the loan on y that g.a holds
+witness fieldbehind-level-deref.mk fieldbehind-level-payload.mk fieldbehind-level-refopt.mk fieldbehind-level-copy.mk fieldbehind-level-box.mk fieldbehind-level-loop.mk fieldbehind-level-store.mk fieldbehind-level-local.mk fieldbehind-level-join.mk
+end
+
+mutant M-FBL-never
+rule R8, R10
+class P
+file internal/borrow/subplace.go
+anchor \tif pi := &c.params[lo.param]; pi.carrier && (lo.target == pi.n1 || lo.target == pi.n1A) {\n
+replace \tif pi := &c.params[lo.param]; false && pi.carrier && (lo.target == pi.n1 || lo.target == pi.n1A) {\n
+note a precision row: no share of behind is read at the referent's level, so a read through the parameter's own reference (q.a, h.a in a some(h) arm of a &?H parameter) is B(1, *) and holds the loan on g that mh.nx holds, or on y that mh's field b holds, and y may not end first
+witness fieldbehind-level-ok.mk fieldbehind-subplace-payload-ok.mk
+end
+
+# The deep read (deep.go, selfreach.go): a call's result or store, which may point below the place its argument's loan names, is read whole behind every loan that would narrow a field read, when the place's type reaches itself or hides what it reaches.
+mutant M-FBD-inner
+rule R8, R10
+class R
+file internal/borrow/deep.go
+anchor \t\tif p := c.referentParam(loanID(l)); p != types.NoParam && !c.roots[c.loans[l].target].allocator {\n
+replace \t\tif p := c.referentParam(loanID(l)); false && p != types.NoParam && !c.roots[c.loans[l].target].allocator {\n
+note a call's result holds a reference parameter's loan of its referent without the parameter's inner loan, so a field read through it (f(q) of a fn value, a const fn, an impl method, Box.Ref of a deeper box, a `from p` result, a private helper) is tagged at the referent's level, mh's field a, and leaves out the loan on y that the deeper node g.a holds; a write to y under it (E0502) is missed too
+witness fieldbehind-level-fnvalue.mk fieldbehind-level-constfn.mk fieldbehind-level-boxref.mk fieldbehind-level-boxhelper.mk fieldbehind-level-impl.mk fieldbehind-level-from.mk fieldbehind-level-from-param.mk fieldbehind-level-mutation.mk fieldbehind-opaque-param.mk
+end
+
+mutant M-FBD-twin
+rule R8, R10
+class R
+file internal/borrow/deep.go
+anchor \t\tif !c.w.selfReach(pi.typ()) {\n
+replace \t\tif true || !c.w.selfReach(pi.typ()) {\n
+note no loan of a local has a deep twin, so a call's result holding mh's whole loan (Next(&mh), Box.Ref of a local box, two levels down) is read as pointing at mh and t.a is mh's field a, the loan on x, though t is the node g below mh whose a holds the loan on y
+witness fieldbehind-level-from-body.mk fieldbehind-level-boxbody.mk fieldbehind-level-twodown.mk fieldbehind-level-twodown-walk.mk fieldbehind-opaque-dyn.mk fieldbehind-opaque-fn.mk fieldbehind-opaque-box.mk fieldbehind-opaque-mutual.mk fieldbehind-opaque-raw
+end
+
+mutant M-FBD-twin-narrow
+rule R8, R10
+class R
+file internal/borrow/subplace.go
+anchor \tif lo.place == noPath || lo.deep || base == types.NoType {\n
+replace \tif lo.place == noPath || base == types.NoType {\n
+note a deep twin is narrowed as its original is, so the result of Next(&mh) reads t.a as mh's field a behind both, and the loan on y that the deeper node g.a holds is left out
+witness fieldbehind-level-from-body.mk fieldbehind-level-boxbody.mk fieldbehind-level-twodown-walk.mk
+end
+
+mutant M-FBD-shares
+rule R8, R10
+class R
+file internal/borrow/fieldbehind.go
+anchor \t\treturn c.deepOf(narrowed)\n
+replace \t\treturn narrowed\n
+note the share of B(i, path) narrowed to a field of the argument is read at that field's level: Next2(&mh) returns g2, two nx steps below mh, and its share is mh.nx's set, g's loan, read as pointing at g, so t.a is g's field a, the loan on x, not g2.a's loan on y2
+witness fieldbehind-level-twodown.mk
+end
+
+mutant M-FBD-store
+rule R8, R11
+class R
+file internal/borrow/deep.go
+anchor \td := c.deepOf(S)\n
+replace \td := S\n
+note what a call stores is read as pointing at the place its argument's loan names: Store(&mh, mut o) puts h.nx, the node g below mh, into o under `h into out`, and t.a of o's payload is read as mh's field a, the loan on x, not g.a's loan on y
+witness fieldbehind-level-callstore.mk
+end
+
+mutant M-FBD-opaque-param
+rule R8, R10
+class R
+file internal/borrow/selfreach.go
+anchor \t\tcase types.KParam, types.KSelf, types.KRawPtr, types.KFn, types.KInfer, types.KPoison, types.KNone:\n
+replace \t\tcase types.KSelf, types.KRawPtr, types.KFn, types.KInfer, types.KPoison, types.KNone:\n
+note a type parameter is taken to reach nothing, so Read[T]'s r := f(p) is read at Pair[T]'s level and its result is B(1, [a]): at Pair[?&L], Down returns the Pair inside the L below mh, and keep holds mh's field a, the loan on x, not that Pair's loan on y
+witness fieldbehind-opaque-param.mk
+end
+
+mutant M-FBD-opaque-raw
+rule R8, R10
+class R
+file internal/borrow/selfreach.go
+anchor \t\tcase types.KParam, types.KSelf, types.KRawPtr, types.KFn, types.KInfer, types.KPoison, types.KNone:\n
+replace \t\tcase types.KParam, types.KSelf, types.KFn, types.KInfer, types.KPoison, types.KNone:\n
+note a raw pointer is taken to reach nothing, so H holding ?*H is read at its own level: Next returns &*p of the node g the pointer holds, and t.a is mh's field a, the loan on x, not g.a's loan on y
+witness fieldbehind-opaque-raw
+end
+
+mutant M-FBD-opaque-fn
+rule R8, R10
+class R
+file internal/borrow/selfreach.go
+anchor \t\tcase types.KParam, types.KSelf, types.KRawPtr, types.KFn, types.KInfer, types.KPoison, types.KNone:\n
+replace \t\tcase types.KParam, types.KSelf, types.KRawPtr, types.KInfer, types.KPoison, types.KNone:\n
+note a fn type is taken to reach nothing, so the result of h.f(h) for H holding fn(&H): &H is read as pointing at mh, and t.a is mh's field a; the witness pins the opaque rule's precision cost, accepted here
+witness fieldbehind-opaque-fn.mk
+end
+
+mutant M-FBD-opaque-dyn
+rule R8, R10
+class R
+file internal/borrow/selfreach.go
+anchor \t\t// address of any T as a &u8).\n\t\treturn nil, true, false\n
+replace \t\t// address of any T as a &u8).\n\t\treturn nil, false, false\n
+note a view with no type argument is walked through its fields, so dyn.SharedRef, which holds a &u8, reaches nothing and H holding ?dyn.SharedRef is read at its own level: Get[H]() of the erased g is read as mh, and t.a leaves out g.a's loan on y
+witness fieldbehind-opaque-dyn.mk fieldbehind-opaque-box.mk
+end
+
+mutant M-FBD-opaque-std
+rule R8, R10
+class R
+file internal/borrow/selfreach.go
+anchor \t\t\t\tfor _, a := range args {\n\t\t\t\t\twork = append(work, node{a, true})\n\t\t\t\t}\n
+replace \t\t\t\t_ = args\n
+note a std view's type arguments are not walked, so H holding ?&Box[H] or ?Box[dyn.SharedRef] reaches nothing: Box.Ref of the deeper box is read as mh, and t.a leaves out the deeper node's loan on y
+witness fieldbehind-opaque-box.mk fieldbehind-level-boxbody.mk fieldbehind-level-boxref.mk fieldbehind-level-boxhelper.mk
+end
+
+mutant M-FBD-opaque-view
+rule R8, R10, R18
+class R
+file internal/borrow/selfreach.go
+anchor \t\t// a uint, Any[Tag] keeping any T's).\n\t\treturn nil, true, false\n
+replace \t\t// a uint, Any[Tag] keeping any T's).\n\t\treturn nil, false, false\n
+note a view declared outside std is walked through its fields, so Link[H] keeping g's address as a uint or a &u8, or Any[i32] keeping it under a type argument that names none of it, reaches nothing: Next(&mh) returns g, the H mh.nx links to, and t.a (through ReadDeep's parameter too) is mh's field a, the loan on x, not g.a's loan on y; a write to y under keep := Next(&mh).a (E0502) is missed too
+witness fieldbehind-opaque-view fieldbehind-opaque-view-param fieldbehind-opaque-view-mutation fieldbehind-opaque-view-u8ref fieldbehind-opaque-view-nonplain fieldbehind-opaque-view-phantom
+end
+
+mutant M-FBD-mutual
+rule R8, R10
+class R
+file internal/borrow/selfreach.go
+anchor \t\t\tfor _, f := range w.inlineFields(n.t) {\n
+replace \t\t\tfor _, f := range w.inlineFields(n.t) {\n\t\t\t\tif n.below {\n\t\t\t\t\tbreak\n\t\t\t\t}\n
+note the walk stops at the first type below the root, so H holding ?&G and G holding ?&H reaches nothing: a node two steps below mh is read as mh, and t.a leaves out its loan on y
+witness fieldbehind-opaque-mutual.mk
+end
+
+mutant M-FBD-reach-all
+rule R8, R10
+class P
+file internal/borrow/selfreach.go
+anchor \tif t == types.NoType {\n\t\treturn true\n\t}\n\tfor w.tab.Kind(t) == types.KOptional {\n
+replace \tif true {\n\t\treturn true\n\t}\n\tfor w.tab.Kind(t) == types.KOptional {\n
+note a precision row: every type counts as reaching itself, so a call's result of a type with no path to itself and no opaque part (Pair[i32], H with a fn value passed beside it, a raw pointer or a view passed beside it) is read whole too: t.a holds the loan on y that mh.b holds, and y may not end first
+witness fieldbehind-opaque-param-ok.mk fieldbehind-opaque-dyn-ok.mk fieldbehind-opaque-fn-ok.mk fieldbehind-opaque-box-ok.mk fieldbehind-opaque-mutual-ok.mk fieldbehind-opaque-alloc-ok.mk fieldbehind-opaque-raw-ok fieldbehind-opaque-view-ok fieldbehind-subplace-body-ok.mk
+end
+
+mutant M-FBD-alloc
+rule R8, R11
+class P
+file internal/borrow/deep.go
+anchor \t\tif p := c.referentParam(loanID(l)); p != types.NoParam && !c.roots[c.loans[l].target].allocator {\n
+replace \t\tif p := c.referentParam(loanID(l)); p != types.NoParam {\n
+note a precision row: a call's result through an &Arena parameter holds the arena's inner loan, its whole memory, beside the arena's loan, so a value read back from the arena keeps every loan stored in it live
+witness SUB-readback-ok.mk
+end
+
 mutant M-FBP-alloc-keep
 rule R11
 class R
