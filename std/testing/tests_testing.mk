@@ -1,6 +1,6 @@
 // Why: std.testing must behave in a plain test run and parse its inputs.
-// What: test blocks of Fuzz, FuzzSys, Bench, BenchSys, ExpectPanic, the
-// bench spec, the input file's records and Mutate, run by
+// What: test blocks of Fuzz, FuzzSys, Bench, BenchSys, ExpectPanic,
+// LiveHeap, the bench spec, the input file's records and Mutate, run by
 // `mk test --std=std.testing`.
 // How: a plain mk test child with no fuzz corpus gets only
 // MK_TESTING_EXPECT (the run's token) of the MK_TESTING_ variables, so
@@ -65,6 +65,18 @@ test "Testing a FuzzSys target's arena is freed when it returns" (sys: &System) 
     Call(some(sys), none, some(TakeFromArena), "x".AsBytes())
     after := rt.LiveAllocations()
     Assert(after.count == live.count && after.bytes == live.bytes)
+}
+
+test "Testing LiveHeap rises with a heap block and returns when it is freed" (sys: &System) {
+    before := LiveHeap()
+    Assert(before.count == rt.LiveAllocations().count && before.bytes > 0)
+    var xs := HeapList[u64].New(sys.heap.Alloc())
+    xs.Push(sys.heap.Alloc(), 7).Must()
+    held := LiveHeap()
+    Assert(held.count == before.count + 1 && held.bytes > before.bytes)
+    xs.Free(sys.heap.Alloc())
+    after := LiveHeap()
+    Assert(after.count == before.count && after.bytes == before.bytes)
 }
 
 test "Testing Decimal and PutInt" {

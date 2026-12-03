@@ -4,6 +4,8 @@ Every user-visible change to Mk, newest first. The format follows [Keep a Change
 
 ## Unreleased
 
+- Added `sync.SharedArena[T]`: a reference-counted box whose value lives in an arena of its own, built by `New` and versioned by `Next` through build functions whose result borrows only the new arena, read only inside `With` and `WithView` callbacks (no `Ref`: a handle holds no loan), with `Clone` and a last `Free` that frees the arena; `Send` and `Share` when `T` is, and a panic on a linear `T`.
+- Added `testing.LiveHeap()`, the heap blocks and bytes a test build has live, for tests that check memory stays bounded.
 - Bumped compiler interface cache schema to `FormatVersion = 4` (`mk.*.v4` domains).
 - Added indirect-call value-profile histograms (`VPTarget`, `VPSite`, `Record.VP`) to `.mkprof` PGO profiles while preserving v1 format compatibility.
 - Extended AST and type/interface representations for multi-target/pathed `into` flows, multi-scrutinee and guarded `match` arms, the built-in `Freeze` bound, explicit integer tags on payload enums, and private algebraic lifetime summaries (`BoundarySummary`).

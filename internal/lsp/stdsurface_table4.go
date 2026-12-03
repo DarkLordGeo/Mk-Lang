@@ -4,6 +4,12 @@
 package lsp
 
 var surfaceDocs4 = map[string]surfaceDoc{
+	"sync.ReadGuard.Unlock":          {Module: "std.sync", Lines: []string{"ReadGuard[T].Unlock(self)"}},
+	"sync.RwLock.Into":               {Module: "std.sync", Lines: []string{"RwLock[T].Into(self): T"}},
+	"sync.RwLock.Lock":               {Module: "std.sync", Lines: []string{"RwLock[T].Lock(&self, io: Io): Canceled!Guard[T]"}},
+	"sync.RwLock.LockRead":           {Module: "std.sync", Lines: []string{"RwLock[T].LockRead(&self, io: Io): Canceled!ReadGuard[T]"}},
+	"sync.RwLock.New":                {Module: "std.sync", Lines: []string{"RwLock[T].New(x: T): RwLock[T]"}},
+	"sync.Select":                    {Module: "std.sync", Lines: []string{"sync.Select[R: Fields[Selectable] + Plain](io: Io, chans: R): Canceled!int"}},
 	"sync.Selectable":                {Module: "std.sync", Lines: []string{"interface Selectable"}},
 	"sync.Semaphore.Acquire":         {Module: "std.sync", Lines: []string{"Semaphore.Acquire(&self, io: Io, n: int): Canceled!void"}},
 	"sync.Semaphore.New":             {Module: "std.sync", Lines: []string{"Semaphore.New(permits: int): Semaphore"}},
@@ -13,6 +19,12 @@ var surfaceDocs4 = map[string]surfaceDoc{
 	"sync.Shared.Free":               {Module: "std.sync", Lines: []string{"Shared[T].Free(self, h: &Heap)"}},
 	"sync.Shared.New":                {Module: "std.sync", Lines: []string{"Shared[T].New(h: &Heap, x: T): OutOfMemory!Shared[T] from h, x"}},
 	"sync.Shared.Ref":                {Module: "std.sync", Lines: []string{"Shared[T].Ref(&self): &T"}},
+	"sync.SharedArena.Clone":         {Module: "std.sync", Lines: []string{"SharedArena[T].Clone(&self): SharedArena[T]"}},
+	"sync.SharedArena.Free":          {Module: "std.sync", Lines: []string{"SharedArena[T].Free(self)"}},
+	"sync.SharedArena.New":           {Module: "std.sync", Lines: []string{"SharedArena[T].New[C, E](h: &Heap, ctx: mut C, const build: fn(a: &Arena into a, ctx: mut C): E!T from a): E|OutOfMemory!SharedArena[T]"}},
+	"sync.SharedArena.Next":          {Module: "std.sync", Lines: []string{"SharedArena[T].Next[C, E](&self, ctx: mut C, const build: fn(a: &Arena into a, v: &T, ctx: mut C): E!T from a): E|OutOfMemory!SharedArena[T]"}},
+	"sync.SharedArena.With":          {Module: "std.sync", Lines: []string{"SharedArena[T].With[S, C](&self, side: S, ctx: mut C, const f: fn(v: &T, side: S, ctx: mut C) *ctx into ctx) *ctx into ctx"}},
+	"sync.SharedArena.WithView":      {Module: "std.sync", Lines: []string{"SharedArena[T].WithView[A, U: Plain, S, C](&self, arg: A, const make: fn(v: &T, arg: A): U from v, arg, side: S, ctx: mut C, const f: fn(u: &U, side: S, ctx: mut C) *ctx into ctx) *ctx into ctx"}},
 	"term.AltScreen":                 {Module: "std.term", Lines: []string{"term.AltScreen(w: mut Writer, on: bool): WriteError!void"}},
 	"term.BracketedPaste":            {Module: "std.term", Lines: []string{"term.BracketedPaste(w: mut Writer, on: bool): WriteError!void"}},
 	"term.Clear":                     {Module: "std.term", Lines: []string{"term.Clear(w: mut Writer): WriteError!void"}},
@@ -47,6 +59,7 @@ var surfaceDocs4 = map[string]surfaceDoc{
 	"testing.ExpectPanic":            {Module: "std.testing", Lines: []string{"testing.ExpectPanic(want: str)"}},
 	"testing.Fuzz":                   {Module: "std.testing", Lines: []string{"testing.Fuzz(f: fn([]u8))"}},
 	"testing.FuzzSys":                {Module: "std.testing", Lines: []string{"testing.FuzzSys(sys: &System, f: fn(sys: &System, data: []u8))"}},
+	"testing.LiveHeap":               {Module: "std.testing", Lines: []string{"testing.LiveHeap(): (count: int, bytes: int)"}},
 	"text.BidiLevels":                {Module: "std.text", Lines: []string{"text.BidiLevels(a: &Arena, s: str, dir: Direction): OutOfMemory!Levels from a, s"}},
 	"text.Bounds.Next":               {Module: "std.text", Lines: []string{"Bounds.Next(mut self): ?int"}},
 	"text.Breaks.Next":               {Module: "std.text", Lines: []string{"Breaks.Next(mut self): ?(at: int, mandatory: bool)"}},

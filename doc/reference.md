@@ -9045,7 +9045,7 @@ The program ends at once rather than after five seconds: the early exit cancelle
 | `Cell[T]` | if `T` is `Send` | no |
 | `List`, `Map`, `Set`, `Text` (in an `Arena`) | no | no |
 | `Box[T]`, `HeapList[T]`, `HeapMap[K, V]`, `TextMap[V]`, `HeapText` | if their contents are | if their contents are |
-| `sync.Shared[T]` | if `T` is `Send` and `Share` | if `T` is `Send` and `Share` |
+| `sync.Shared[T]`, `sync.SharedArena[T]` | if `T` is `Send` and `Share` | if `T` is `Send` and `Share` |
 | `fs.File`, `net.Stream` | yes | no |
 | `net.Listener` | yes | yes |
 | `Guard[T]` | no | no |
@@ -12005,7 +12005,7 @@ This table lists the importable modules and the names each one exports. The [lib
 | `std.time` | `Instant Duration Now Seconds Millis Minutes Hours Micros Nanos ParseDuration Time Wall FromUnix Date FromDate Zone Database LocalName ParseRfc3339 ParseHttpDate FormatHttpDate TimedOut Error` |
 | `std.time.tzdata` | `Database`, the embedded zones, linked only into a binary that names it |
 | `std.proc` | `Run Output Supervise WaitSignal Signal Exit Error Pipe PipeReader PipeWriter Spawn Command DefaultCommand Env Stdio Child Status Pty Pass Inherited` |
-| `std.sync` | `RwLock ReadGuard Select Selectable Shared Semaphore Notify Barrier Once` |
+| `std.sync` | `RwLock ReadGuard Select Selectable Shared SharedArena Semaphore Notify Barrier Once` |
 | `std.atomic` | `AtomicInt AtomicBool Atomic Atomic128 Spin SpinGuard Order Relaxed Acquire Release AcqRel SeqCst Fence Unordered Pause` |
 | `std.mmio` | `Load Store Fence Reg`, every call inside an unsafe block |
 | `std.mem` | `Fixed FixedHeap Fallback Counting Limit Failing Null Pool PoolIter PoolIterMut HeapPool HeapPoolIter HeapPoolIterMut Handle AllocTable OffsetOf Prefetch Zeroed AsBytes SliceAsBytes` |
@@ -12043,7 +12043,7 @@ This table lists the importable modules and the names each one exports. The [lib
 | `std.runtime` | `Processors Carriers StackBounds StackRemaining ExternalStack EnterExternalStack WithExternalStack RootScope Root Blocking Stop BlockingStop YieldIfNeeded ReadyRead ReadyWrite Ready Waker PanicInfo AddFaultFilter RemoveFaultFilter FaultContext FaultAction FaultKind FilterId RegCount ForeignIo Foreign ForeignContext IoTable IoResult SysErr IoStat IoAddr IoChild IoCallArgs IoWords InertTable Dedicated Thread Joined TaskIo Cycles Likely Unlikely Cold WriteDump Unsupported OsError Error`; `AddFaultFilter`, `RemoveFaultFilter`, `ForeignIo`, `ForeignContext` and `RootScope.Visit` only inside an unsafe block, and `ForeignIo` and the `Io` table Provisional |
 | `std.vm` | `PageSize Reserve Region CodeRegion CodeSlice CodeWriter SharedRegion VolatileSlice Prot Misaligned Unsupported Os Error`, every call inside an unsafe block |
 | `std.linux` | `Syscall`, `Syscall0`..`Syscall5`, `Nr`, `NrX64`, `NrA64`, `Nrs`, unsafe blocks only, on `x86_64-linux` and `aarch64-linux` only |
-| `std.testing` | `Fuzz FuzzSys Bench BenchSys ExpectPanic` |
+| `std.testing` | `Fuzz FuzzSys Bench BenchSys ExpectPanic LiveHeap` |
 | `std.image` | `Compare DecodeLimits DecodePng DefaultDecodeLimits Difference EncodePng Error Image Invalid Pixels TooLarge Unsupported Why`, Provisional |
 | `std.window` | `Button Cursor CursorMode DefaultWindowOptions Error Event EventKind Fullscreen InputState Key Mods MonitorInfo Native Open Os Surface TouchPhase Unsupported Window WindowOptions`, Experimental |
 | `std.gpu` | `Acquired AdapterId AdapterInfo AdapterKind Adapters Address Aspect Backend BindEntry BindGroup BindGroupLayout BindingKind Blend BlendComponent BlendFactor BlendOp BlendOver Bound Buffer BufferUsage Call CheckShader ColorAttachment ColorOf ColorTarget ColorWrites Compare ComputePass ComputePipeline Cull DataLayout DebugMode DefaultDeviceOptions DefaultRenderPipeline DefaultSamplerDesc DefaultSwapchainOptions DefaultTextureDesc DefaultViewDesc DepthAttachment DepthBias DepthOf DepthStencil Device DeviceLimits DeviceLost DeviceOptions Driver Encoder Error Extent Feature Features Filter FormatCaps FrontFace IndexFormat Invalid LayoutEntry Leaks Load LoadDepth LoadStencil LossReason Mapped MappedMut Message Missing Misuse NoAdapter NoBufferUsage NoFeatures NoTextureUsage Open OutOfDeviceMemory PassDesc PipelineLayout Power Presented PresentMode RenderPass RenderPipeline RenderPipelineDesc Sampler SamplerDesc SampleType Severity Shader ShaderCode Stage Stencil StencilFace StencilOp StepMode Store SurfaceLost SurfaceTexture Swapchain SwapchainInfo SwapchainOptions Texture TextureDesc TextureFormat TextureRegion TextureUsage TextureView Topology Unsupported VertexAttribute VertexFormat VertexLayout ViewDesc ViewDimension Visibility WriteAll`, Experimental |
@@ -12890,6 +12890,14 @@ Shared[T].New(h: &Heap, x: T): OutOfMemory!Shared[T] from h, x
 Shared[T].Clone(&self): Shared[T] from self.ptr
 Shared[T].Ref(&self): &T
 Shared[T].Free(self, h: &Heap)
+
+// std.sync. SharedArena below is sync.SharedArena
+SharedArena[T].New[C, E](h: &Heap, ctx: mut C, const build: fn(a: &Arena into a, ctx: mut C): E!T from a): E|OutOfMemory!SharedArena[T]
+SharedArena[T].Next[C, E](&self, ctx: mut C, const build: fn(a: &Arena into a, v: &T, ctx: mut C): E!T from a): E|OutOfMemory!SharedArena[T]
+SharedArena[T].Clone(&self): SharedArena[T]
+SharedArena[T].With[S, C](&self, side: S, ctx: mut C, const f: fn(v: &T, side: S, ctx: mut C) *ctx into ctx) *ctx into ctx
+SharedArena[T].WithView[A, U: Plain, S, C](&self, arg: A, const make: fn(v: &T, arg: A): U from v, arg, side: S, ctx: mut C, const f: fn(u: &U, side: S, ctx: mut C) *ctx into ctx) *ctx into ctx
+SharedArena[T].Free(self)
 
 Mutex[T].New(x: T): Mutex[T]
 Mutex[T].Lock(&self, io: Io): Canceled!Guard[T]
@@ -14634,6 +14642,7 @@ testing.FuzzSys(sys: &System, f: fn(sys: &System, data: []u8))
 testing.Bench(f: fn(n: int))
 testing.BenchSys(sys: &System, f: fn(sys: &System, n: int))
 testing.ExpectPanic(want: str)
+testing.LiveHeap(): (count: int, bytes: int)
 
 // std.gpu
 // AdapterKind, Address, Aspect, Backend, BindingKind, BlendFactor, BlendOp, Call and Compare may gain members

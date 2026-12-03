@@ -32,6 +32,7 @@ import std.testing
 | Declare a benchmark that allocates from the heap | `testing.BenchSys(sys, f)` in a `test` block that takes `(sys: &System)`, `f: fn(sys: &System, n: int)` |
 | Time the benchmarks | `mk bench [name]` |
 | Expect a panic | `testing.ExpectPanic(want)` in a `test` block, before the code that panics |
+| Check that memory stays bounded | `testing.LiveHeap()` before and after a loop: the heap blocks and bytes not yet freed |
 | Line coverage of the package | `mk test --cover` ([coverage](../tools.md#10-debugging-coverage-fuzzing-and-profiling)) |
 
 ## Fuzz targets
@@ -96,7 +97,7 @@ A kept `Assert` or a contract is code too, and a test can check that it refuses 
 
 ## Memory and cost
 
-`Fuzz` and `FuzzSys` read their inputs into memory from the process heap and free them before they return. In plain `mk test` each costs one call of `f` per saved input. `FuzzSys` also makes each call's arena, one 4 KiB chunk from `sys.heap` until `f` takes more, and frees it when `f` returns. `Bench` and `BenchSys` allocate nothing themselves. In any other run `Fuzz` and `FuzzSys` cost one check, `Bench` one call of `f(1)` and `BenchSys` one call of `f(sys, 1)`. `ExpectPanic` allocates nothing and, under `mk test`, writes one line.
+`Fuzz` and `FuzzSys` read their inputs into memory from the process heap and free them before they return. In plain `mk test` each costs one call of `f` per saved input. `FuzzSys` also makes each call's arena, one 4 KiB chunk from `sys.heap` until `f` takes more, and frees it when `f` returns. `Bench` and `BenchSys` allocate nothing themselves. In any other run `Fuzz` and `FuzzSys` cost one check, `Bench` one call of `f(1)` and `BenchSys` one call of `f(sys, 1)`. `ExpectPanic` allocates nothing and, under `mk test`, writes one line. `LiveHeap` allocates nothing. It reads the counts that the leak check of `mk test` keeps, and every task's allocations count, so read it when the test's other tasks are done; outside a test build it returns `(count: 0, bytes: 0)`.
 
 ## Examples
 
@@ -486,5 +487,20 @@ time included.
 It allocates its inputs from the process heap and frees them before it
 returns, O(the corpus) in plain mode, and each call's arena, one 4 KiB
 chunk until f takes more.
+
+### `LiveHeap`
+
+```
+export LiveHeap(): (count: int, bytes: int)
+```
+
+LiveHeap is the number of blocks and bytes allocated from the process
+heap and not yet freed, as the leak check of `mk test` counts them: a
+test that a structure's memory stays bounded while it churns compares
+two readings. Every task's allocations count, so read it when the
+test's other tasks are done. Outside a test build nothing is counted
+and it returns (count: 0, bytes: 0).
+
+Allocates nothing; O(1).
 
 <!-- api:end -->

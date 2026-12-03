@@ -4,6 +4,12 @@
 package lsp
 
 var surfaceDocs3 = map[string]surfaceDoc{
+	"encoding.DerRead":                {Module: "std.encoding", Lines: []string{"encoding.DerRead(data: []u8): encoding.Error!(value: DerValue, rest: []u8) from data"}},
+	"encoding.DerValue":               {Module: "std.encoding", Lines: []string{"struct DerValue"}},
+	"encoding.DerValue.BitString":     {Module: "std.encoding", Lines: []string{"DerValue.BitString(&self): encoding.Error![]u8 from self.content"}},
+	"encoding.DerValue.Boolean":       {Module: "std.encoding", Lines: []string{"DerValue.Boolean(&self): encoding.Error!bool"}},
+	"encoding.DerValue.Children":      {Module: "std.encoding", Lines: []string{"DerValue.Children(&self): DerIter from self.content"}},
+	"encoding.DerValue.Integer":       {Module: "std.encoding", Lines: []string{"DerValue.Integer(&self): encoding.Error![]u8 from self.content"}},
 	"encoding.DerWriter.Begin":        {Module: "std.encoding", Lines: []string{"DerWriter.Begin(mut self, tag: u32): OutOfMemory!void"}},
 	"encoding.DerWriter.Bytes":        {Module: "std.encoding", Lines: []string{"DerWriter.Bytes(self): encoding.Error![]u8"}},
 	"encoding.DerWriter.End":          {Module: "std.encoding", Lines: []string{"DerWriter.End(mut self): encoding.Error!void"}},
@@ -898,10 +904,4 @@ var surfaceDocs3 = map[string]surfaceDoc{
 	"sync.Once.Into":                  {Module: "std.sync", Lines: []string{"Once[T].Into(self): ?T"}},
 	"sync.Once.New":                   {Module: "std.sync", Lines: []string{"Once[T].New(): Once[T]"}},
 	"sync.ReadGuard.Ref":              {Module: "std.sync", Lines: []string{"ReadGuard[T].Ref(&self): &T"}},
-	"sync.ReadGuard.Unlock":           {Module: "std.sync", Lines: []string{"ReadGuard[T].Unlock(self)"}},
-	"sync.RwLock.Into":                {Module: "std.sync", Lines: []string{"RwLock[T].Into(self): T"}},
-	"sync.RwLock.Lock":                {Module: "std.sync", Lines: []string{"RwLock[T].Lock(&self, io: Io): Canceled!Guard[T]"}},
-	"sync.RwLock.LockRead":            {Module: "std.sync", Lines: []string{"RwLock[T].LockRead(&self, io: Io): Canceled!ReadGuard[T]"}},
-	"sync.RwLock.New":                 {Module: "std.sync", Lines: []string{"RwLock[T].New(x: T): RwLock[T]"}},
-	"sync.Select":                     {Module: "std.sync", Lines: []string{"sync.Select[R: Fields[Selectable] + Plain](io: Io, chans: R): Canceled!int"}},
 }

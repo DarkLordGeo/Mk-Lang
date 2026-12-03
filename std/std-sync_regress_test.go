@@ -438,7 +438,7 @@ var syncEdgeWords = regexp.MustCompile(`(?i)\b(edge|ordering|orders|acquire|rele
 // edge it creates (or says it orders nothing).
 func TestSTDSYNC_EveryAtomicNamesItsEdge(t *testing.T) {
 	t.Parallel()
-	files := []string{"core/sync_mutex.mk", "core/sync_chan.mk", "core/mem_chan.mk", "atomic/atomic.mk", "sync/mem_shared.mk"}
+	files := []string{"core/sync_mutex.mk", "core/sync_chan.mk", "core/mem_chan.mk", "atomic/atomic.mk", "sync/mem_shared.mk", "sync/mem_sharedarena.mk"}
 	for _, f := range files {
 		b, err := os.ReadFile(filepath.FromSlash(f))
 		if err != nil {
@@ -473,9 +473,10 @@ func TestSTDSYNC_EveryAtomicNamesItsEdge(t *testing.T) {
 }
 
 // TestSTDSYNC_TestBlocks: mk test runs the Mk test blocks of
-// std.atomic (atomic/tests_atomic.mk) and std.sync (sync/tests_shared.mk)
-// in child processes with leak detection, with 1 and 8 carriers. The panicking
-// cases stay Go tests (AtomicAddMatchesBigInt, SharedAcrossTasks).
+// std.atomic (atomic/tests_atomic.mk) and std.sync (sync/tests_shared.mk,
+// sync/tests_sharedarena.mk) in child processes with leak detection, with 1
+// and 8 carriers. The panicking cases stay Go tests (AtomicAddMatchesBigInt,
+// SharedAcrossTasks, SharedArenaLinearPanics).
 func TestSTDSYNC_TestBlocks(t *testing.T) {
 	root := t.TempDir()
 	stdDir := copyStd(t, root, nil)
