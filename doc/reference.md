@@ -9046,7 +9046,7 @@ The program ends at once rather than after five seconds: the early exit cancelle
 | `List`, `Map`, `Set`, `Text` (in an `Arena`) | no | no |
 | `Box[T]`, `HeapList[T]`, `HeapMap[K, V]`, `TextMap[V]`, `HeapText` | if their contents are | if their contents are |
 | `sync.Shared[T]` | if `T` is `Send` and `Share` | if `T` is `Send` and `Share` |
-| `mem.FrozenArena[Root]` | if `Root` is `Send` and `Share` | if `Root` is `Send` and `Share` |
+| `mem.FrozenArena[Root: Share]` (`Root` must be `Share`) | yes | yes |
 | `fs.File`, `net.Stream` | yes | no |
 | `net.Listener` | yes | yes |
 | `Guard[T]` | no | no |

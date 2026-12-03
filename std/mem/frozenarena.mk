@@ -6,9 +6,9 @@
 // a linear value panics, and an Arena is not Send), and a struct that owns
 // an arena and points into it cannot move (E0503).
 //
-// What: mem.FrozenArena[Root], a reference-counted value built in an arena
-// of its own and frozen after the build: New, Next, Clone, With, WithView
-// and Free.
+// What: mem.FrozenArena[Root: Share], a reference-counted value built in
+// an arena of its own and frozen after the build: New, Next, Clone, With,
+// WithView and Free.
 //
 // How: one box on the heap holds an atomic count, the Heap's address (the
 // process heap is static), a core.HeapArena on that Heap, and the value.
@@ -18,10 +18,13 @@
 // build may write into its ctx only what holds no loan (its type declares
 // no `into` ctx), so the value reaches nothing the box does not own and a
 // handle holds no loan. After the build nothing allocates in the arena and
-// nothing but the last Free reaches it: the last Free drops the value,
-// frees the arena's chunks and then the box, on whichever task frees last
-// (a HeapArena is std's Send arena, since its source is a Heap, which is
-// Share), and returns true.
+// nothing but the last Free reaches it, which the compiler enforces: build
+// sees the arena only as an &Arena, which is not Share, and Root must be
+// Share, so the value cannot keep that reference to allocate through after
+// the build. The last Free drops
+// the value, frees the arena's chunks and then the box, on whichever task
+// frees last (a HeapArena is std's Send arena, since its source is a Heap,
+// which is Share), and returns true.
 //
 // The value is read only inside With's callback (or WithView's, through a
 // view of it), as a parameter: a function boundary turns what lies behind
@@ -40,19 +43,23 @@ import std.core
 /// a catalog generation, a cached plan or a compiled kernel, whose strings
 /// and slices live in that arena. Frozen: the arena takes no allocation
 /// after the build, and every handle reads the same value only inside
-/// With, by `&` (an atomic field may still change through `&`: a kernel's
-/// state, a hit counter). The box, the arena and the value live until the
-/// last handle is freed; the next version of the value is a new box
-/// (Next), so a reader keeps the version it holds.
+/// With, by `&`. The compiler enforces it: Root must be Share (E0701 at the
+/// type's use otherwise), and the build sees the arena only as an &Arena,
+/// which is not Share, so the value cannot keep it to allocate in the
+/// arena after the build. What is Share may still change
+/// through `&`: an atomic field such as a kernel's state or a hit counter.
+/// The box, the arena and the value live until the last handle is freed;
+/// the next version of the value is a new box (Next), so a reader keeps
+/// the version it holds.
 ///
 /// Linear: end each handle with Free, which reports whether it was the
-/// last. Send and Share exactly when Root is Send and Share. A handle holds
+/// last. Every handle is Send and Share, since Root is Share. A handle holds
 /// no loan: the box is on the process heap, which is static, and the value
 /// borrows only the box's arena, so a handle is not a view. Root may not
 /// be linear: New and Next panic with code 8, since the last Free drops
 /// the value with its arena. A cycle of handles leaks, with no safety
 /// consequence.
-export linear struct FrozenArena[Root] {
+export linear struct FrozenArena[Root: Share] {
     ptr: *ArenaBox[Root]
 }
 
@@ -64,16 +71,19 @@ struct ArenaBox[Root] {
 }
 
 // A handle may cross to another task, and two tasks may share one by &,
-// when Root may: the value is only read (With gives &Root; what changes
-// through & is Root's own Share business, an atomic), the count changes
-// only atomically, and the arena is touched only by the build (before any
-// handle exists, on the task that calls New or Next) and by the last Free,
-// on whichever task that is. Moving the arena's last use to another task
-// is what HeapArena is Send for: an Arena is not Send because its chunk
-// source may be confined to one task, and a HeapArena's source is always a
-// Heap, which is Share.
-unsafe impl[Root: Send + Share] Send for FrozenArena[Root] {}
-unsafe impl[Root: Send + Share] Share for FrozenArena[Root] {}
+// because Root is Share: the value is only read, by & (With gives &Root;
+// what changes through & is Root's own Share business, an atomic), never
+// moved out or ended by a handle (the last Free forgets it, and Root is not
+// linear), so Root need not be Send; the count changes only atomically;
+// and the arena is touched only by the build (before any handle exists, on
+// the task that calls New or Next) and by the last Free, on whichever task
+// that is. Moving the arena's last use to another task is what HeapArena
+// is Send for: an Arena is not Send because its chunk source may be
+// confined to one task, and a HeapArena's source is always a Heap, which
+// is Share. A method that moved Root out of a handle, or ended it, would
+// need Root: Send as well.
+unsafe impl[Root: Share] Send for FrozenArena[Root] {}
+unsafe impl[Root: Share] Share for FrozenArena[Root] {}
 
 /// A first handle on a new box whose value build makes, from ctx, in a new
 /// arena on h. build's result may borrow only that arena (and static

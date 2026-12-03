@@ -11,7 +11,7 @@
 - `Null` refuses everything.
 - `Custom` is an allocator over your own functions.
 - `Pool` and `HeapPool` store values under phantom-typed generational handles.
-- `FrozenArena` keeps a value built in an arena of its own, frozen after the build, alive while any task holds a handle on it.
+- `FrozenArena` keeps a value built in an arena of its own, frozen after the build (its type must be `Share`), alive while any task holds a handle on it.
 - `OffsetOf`, `Prefetch` and `Zeroed` help with layout.
 
 Reach for it to put a hard budget on memory, to keep small containers off the heap, or to check in a test that code frees what it allocates, allocates nothing, or survives an allocation that fails. Its pools let values name each other without references. A frozen arena shares one version of a value among tasks and frees it, arena and all, with the last handle.
@@ -49,7 +49,7 @@ import std.mem
 | An allocator over your own functions | `Custom(ctx, table)` with an `AllocTable` (unsafe) |
 | Store values under typed handles in an arena, reuse freed slots | `Pool[T]`: `Add`, `Get`, `GetMut`, `GetPair`, `GetManyMut3`, `GetManyMut`, `Free`, `Iter`, `IterMut`, `Sweep` |
 | Store plain or linear values under typed handles in an allocator | `HeapPool[T]`: `Add`, `Get`, `GetMut`, `GetPair`, `GetManyMut3`, `GetManyMut`, `Take`, `Replace`, `FreeWith`, `Remove`, `Iter`, `IterMut`, `Sweep`, `SweepWith`, `Free`, `FreeEmpty`, `FreeEach` |
-| Share a value built in its own arena among tasks, freed with the last handle | `FrozenArena[Root]`: `New`, `Next`, `Clone`, `With`, `WithView`, `Free` |
+| Share a value built in its own arena among tasks, freed with the last handle | `FrozenArena[Root: Share]`: `New`, `Next`, `Clone`, `With`, `WithView`, `Free` |
 | A field's byte offset | `OffsetOf[T]("field")` |
 | A prefetch hint | `Prefetch(p, write)` |
 | A value of zero bytes, such as a C struct of many fields | `Zeroed[T]()` |
@@ -137,15 +137,15 @@ PurgeAll[T](p: mut mem.Pool[T]): int {
 
 ## Frozen arenas
 
-`FrozenArena[Root]` is a reference-counted box whose value lives in an arena of its own, so the value may hold lists, strings and references between its parts. Three kinds of program need one: a catalog whose every transaction reads one generation while the next is published, a plan cache whose sessions run a cached plan while another task evicts it, and a JIT whose compiled kernel's code range goes back to the code allocator once the last execution that holds it is done.
+`FrozenArena[Root: Share]` is a reference-counted box whose value lives in an arena of its own, so the value may hold lists, strings and references between its parts. Three kinds of program need one: a catalog whose every transaction reads one generation while the next is published, a plan cache whose sessions run a cached plan while another task evicts it, and a JIT whose compiled kernel's code range goes back to the code allocator once the last execution that holds it is done.
 
 `New` makes the box, the arena and the first handle, and a build function makes the value in that arena. `Next` makes a new box whose value a build function makes from this one, so each change is a new version. `Clone` makes another handle, and `Free` ends one. The last `Free` frees the arena with the value and returns `true`; every other `Free` returns `false`. The usual shape keeps the current version behind a lock: a reader clones it under the lock and reads it without the lock, a writer swaps in the result of `Next`, and an old version is freed when its last reader is done. So memory stays bounded however many versions are made, and a reader that holds a version sees it whole.
 
-- **Frozen.** After the build, nothing allocates in the arena, and every handle reads the value by `&`. A field that is an atomic still changes through `&`: a kernel's state, a hit counter.
+- **Frozen.** After the build, nothing allocates in the arena, and every handle reads the value by `&`. The compiler enforces this: `Root` must be `Share` (E0701 at the type's use otherwise), and the build sees the arena only as an `&Arena`, which is not `Share`, so the value cannot keep it to allocate through after the build, even on one task. A `Share` field still changes through `&`: an atomic such as a kernel's state or a hit counter.
 - **Builds.** A build function's type says that its result borrows only its arena (`from a`). One part may point at another (`a: &Arena into a`). The function copies what it keeps out of its inputs into the arena. Through `ctx` it may hand back plain results such as a count, never a borrowed value. A build that fails with its own error makes nothing, and the handle stays as it was.
 - **Reads.** There is no `Ref`: a handle holds no loan, so a reference read out of the box could outlive the last `Free`. You read the value only inside `With(side, ctx, f)`, whose callback cannot store what it reads into `ctx`, `side`, a global or a captured local. `WithView(arg, make, side, ctx, f)` passes `f` a plain view that `make` builds from the value and `arg`. A wrapper type uses it to give its callers its own view and still take their literal callbacks: through `With` it could not, since a literal may not call the wrapper's `const` callback (E0705).
 - **The last handle.** `Free` returns whether it dropped the last handle, so the caller may then give back what the value named by plain data, such as a code range it copied out through `With`. Exactly one `Free` of a box returns `true`, and by then every other handle's `With` has ended. A `Free` whose answer you do not need is written `_ = h.Free()` (E0209).
-- **Rules.** A handle is linear. It is `Send` and `Share` exactly when `Root` is both. `New` and `Next` panic with code 8 on a linear `Root`, since freeing the arena would drop the value unended.
+- **Rules.** A handle is linear. Every handle is `Send` and `Share`, since `Root` is `Share` and a handle only reads it. `New` and `Next` panic with code 8 on a linear `Root`, since freeing the arena would drop the value unended.
 - **Cost.** `New` and `Next` allocate one box and the arena's first chunk on the heap, then run the build. `Clone` and `Free` cost one atomic operation each; the last `Free` also frees the arena. `With` and `WithView` cost nothing beyond their callback.
 
 ```mk
@@ -1016,7 +1016,7 @@ from self can be used after it. O(1) besides clearing the bookkeeping.
 ### `FrozenArena`
 
 ```
-export linear struct FrozenArena[Root]
+export linear struct FrozenArena[Root: Share]
 ```
 
 A handle on a value of type Root built in an arena of its own, in a
@@ -1024,13 +1024,17 @@ reference-counted box on the heap: a snapshot many tasks read, such as
 a catalog generation, a cached plan or a compiled kernel, whose strings
 and slices live in that arena. Frozen: the arena takes no allocation
 after the build, and every handle reads the same value only inside
-With, by `&` (an atomic field may still change through `&`: a kernel's
-state, a hit counter). The box, the arena and the value live until the
-last handle is freed; the next version of the value is a new box
-(Next), so a reader keeps the version it holds.
+With, by `&`. The compiler enforces it: Root must be Share (E0701 at the
+type's use otherwise), and the build sees the arena only as an &Arena,
+which is not Share, so the value cannot keep it to allocate in the
+arena after the build. What is Share may still change
+through `&`: an atomic field such as a kernel's state or a hit counter.
+The box, the arena and the value live until the last handle is freed;
+the next version of the value is a new box (Next), so a reader keeps
+the version it holds.
 
 Linear: end each handle with Free, which reports whether it was the
-last. Send and Share exactly when Root is Send and Share. A handle holds
+last. Every handle is Send and Share, since Root is Share. A handle holds
 no loan: the box is on the process heap, which is static, and the value
 borrows only the box's arena, so a handle is not a view. Root may not
 be linear: New and Next panic with code 8, since the last Free drops

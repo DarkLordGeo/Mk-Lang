@@ -3,7 +3,8 @@
 // out of With and build; a refused way must stay refused. Its blocks must
 // pass with one carrier and with many.
 // What: TestSTDMEM_FrozenArenaRejects (each escape fails to build with its
-// diagnostic, and the accepted controls build), TestSTDMEM_FrozenArenaBlocks
+// diagnostic, a Root that is not Share fails at the type's use with E0701,
+// and the accepted controls build), TestSTDMEM_FrozenArenaBlocks
 // (mem/tests_frozenarena.mk with 1 and 8 carriers), and
 // TestSTDMEM_FrozenArenaLinearPanics (a linear Root panics with code 8).
 // How: each case is a program over a copy of std (buildSyncQuiet); the
@@ -253,7 +254,7 @@ export Main(sys: &System): OutOfMemory!void {
     p.With(0, mut n, Count)
 }
 `},
-	{"a value that is not Share does not cross a task", "E1001", `
+	{"a Root that is not Share is refused at the type's use, before a handle crosses a task", "E0701", `
 struct Bad {
     a: &Arena
 }
@@ -272,6 +273,104 @@ export Main(sys: &System): OutOfMemory!void {
     p := try mem.FrozenArena[Bad].New[Seed, OutOfMemory](sys.heap, mut seed, BuildBad)
     scope s := sys.io.Scope() {
         s.go Take(p.Clone())
+    }
+    _ = p.Free()
+}
+`},
+	{"a Root that keeps its &Arena is refused even on one task: With could allocate after the build", "E0701", `
+struct ArenaRoot {
+    a: &Arena
+}
+
+BuildA(a: &Arena, s: mut Seed): OutOfMemory!ArenaRoot from a {
+    _ = s
+    return ArenaRoot(a: a)
+}
+
+Grow(v: &ArenaRoot, side: int, ctx: mut int) {
+    x := v.a.Dup("payload") else {
+        return
+    }
+    *ctx = x.Len() + side
+}
+
+Use(p: mem.FrozenArena[ArenaRoot]) {
+    var n := 0
+    for _ in 0..1000 {
+        p.With(1, mut n, Grow)
+    }
+    _ = p.Free()
+}
+
+export Main(sys: &System): OutOfMemory!void {
+    var seed := Seed(names: One)
+    p := try mem.FrozenArena[ArenaRoot].New[Seed, OutOfMemory](sys.heap, mut seed, BuildA)
+    Use(p.Clone())
+    _ = p.Free()
+}
+`},
+	{"a Root with a Cell (Send, not Share) is refused at the type's use", "E0701", `
+struct CellRoot {
+    c: Cell[int]
+}
+
+BuildCell(a: &Arena, s: mut Seed): OutOfMemory!CellRoot from a {
+    _ = a
+    _ = s
+    return CellRoot(c: Cell[int].New(0))
+}
+
+Bump(v: &CellRoot, side: int, ctx: mut int) {
+    v.c.Store(v.c.Load() + side)
+    *ctx = v.c.Load()
+}
+
+Take(p: mem.FrozenArena[CellRoot]) {
+    var n := 0
+    p.With(1, mut n, Bump)
+    _ = p.Free()
+}
+
+export Main(sys: &System): OutOfMemory!void {
+    var seed := Seed(names: One)
+    p := try mem.FrozenArena[CellRoot].New[Seed, OutOfMemory](sys.heap, mut seed, BuildCell)
+    scope s := sys.io.Scope() {
+        s.go Take(p.Clone())
+        s.go Take(p.Clone())
+    }
+    _ = p.Free()
+}
+`},
+	{"control: a Root whose atomic state tasks CAS inside With is Share, so it builds", "", `//atomic
+struct Kernel {
+    state: atomic.Atomic[u8]
+    lo: int
+}
+
+BuildKernel(a: &Arena, s: mut Seed): OutOfMemory!Kernel from a {
+    _ = a
+    _ = s
+    return Kernel(state: atomic.Atomic[u8].New(0), lo: 64)
+}
+
+Promote(k: &Kernel, side: int, won: mut int) {
+    if k.state.CompareExchange(0, 1, atomic.AcqRel, atomic.Acquire).ok {
+        *won = k.lo + side
+    }
+}
+
+Run(p: mem.FrozenArena[Kernel]) {
+    var won := 0
+    p.With(0, mut won, Promote)
+    _ = p.Free()
+}
+
+export Main(sys: &System): OutOfMemory!void {
+    var seed := Seed(names: One)
+    p := try mem.FrozenArena[Kernel].New[Seed, OutOfMemory](sys.heap, mut seed, BuildKernel)
+    scope s := sys.io.Scope() {
+        s.go Run(p.Clone())
+        s.go Run(p.Clone())
     }
     _ = p.Free()
 }
