@@ -1,5 +1,5 @@
 // Why: a closed source can change while Windows reports the same stat.
-// What: TestStatIdentityCLI_WarmMatchesFresh.
+// What: TestStatIdentityCLI_UsesSource and TestStatIdentityCLI_WarmMatchesFresh.
 // How: seed a CLI cache, change a dependency without changing its legacy
 // stat fields, then compare the result with a fresh CLI cache.
 
@@ -17,19 +17,73 @@ import (
 	"time"
 )
 
-func TestStatIdentityCLI_WarmMatchesFresh(t *testing.T) {
-	exe, err := filepath.Abs("../../mk.exe")
+func buildStatIdentityCLI(t *testing.T, root, exe string) {
+	t.Helper()
+	cmd := exec.Command("go", "build", "-o", exe, "./cmd/mk")
+	cmd.Dir = root
+	cmd.Env = append(os.Environ(), "GOWORK=off")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("build CLI: %v\n%s", err, out)
+	}
+}
+
+func statIdentityCLI(t *testing.T, root string) string {
+	t.Helper()
+	exe, err := filepath.Abs(filepath.Join(root, "mk.exe"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(exe); err != nil {
 		exe = filepath.Join(t.TempDir(), "mk.exe")
-		cmd := exec.Command("go", "build", "-o", exe, "./cmd/mk")
-		cmd.Dir = "../.."
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("build CLI: %v\n%s", err, out)
-		}
+		buildStatIdentityCLI(t, root, exe)
 	}
+	return exe
+}
+
+func TestStatIdentityCLI_UsesSource(t *testing.T) {
+	const mod = "module example.com/compiler\n\ngo 1.27\n"
+	const main = "cmd/mk/main.go"
+	old := writeTree(t, map[string]string{
+		"go.mod": mod,
+		main:     "package main\nfunc main() { println(\"old compiler\") }\n",
+	})
+	oldExe := filepath.Join(old, "mk.exe")
+	buildStatIdentityCLI(t, old, oldExe)
+	image, err := os.ReadFile(oldExe)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const want = "current compiler"
+	for _, tc := range []struct {
+		name     string
+		artifact []byte
+	}{
+		{"stale", image},
+		{"invalid", []byte("incomplete executable")},
+		{"absent", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := writeTree(t, map[string]string{
+				"go.mod": mod,
+				main:     "package main\nfunc main() { println(\"" + want + "\") }\n",
+			})
+			if tc.artifact != nil {
+				if err := os.WriteFile(filepath.Join(root, "mk.exe"), tc.artifact, 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			exe := statIdentityCLI(t, root)
+			out, err := exec.Command(exe).CombinedOutput()
+			if err != nil || strings.TrimSpace(string(out)) != want {
+				t.Fatalf("CLI output %q, error %v, want %q from current sources", out, err, want)
+			}
+		})
+	}
+}
+
+func TestStatIdentityCLI_WarmMatchesFresh(t *testing.T) {
+	exe := statIdentityCLI(t, "../..")
 	const original = "export Value(): int {\n    return 1\n}\n"
 	// Change the exported signature so a stale module hit masks a type error
 	// in its importer rather than a parse or resolution error in this file.
