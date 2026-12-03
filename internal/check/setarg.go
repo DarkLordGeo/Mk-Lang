@@ -32,8 +32,8 @@ import (
 // enum's fields or bounds, an alias's type or bounds. incomplete is set
 // when an interface, struct or enum read is still being declared, so a
 // false answer may change once it is.
-func (c *Checker) declSetParam(it *types.Item, i uint32) (set, incomplete bool) {
-	w := setWalk{c: c}
+func (c *Checker) declSetParam(it *types.Item, i uint32, rec recorder) (set, incomplete bool) {
+	w := setWalk{c: c, rec: rec}
 	var gens []types.GenericParam
 	switch d := c.declOfItem(it).(type) {
 	case *types.FuncDecl:
@@ -132,7 +132,7 @@ func (m *Module) setArgClash(x *tctx, at source.Span, it *types.Item, args []typ
 			if i >= len(gens) || a.IsConst || setArgOK(m.c.cfg.Types, a.Type) {
 				continue
 			}
-			set, inc := m.c.declSetParam(it, uint32(i))
+			set, inc := m.c.declSetParam(it, uint32(i), x.rec)
 			incomplete = incomplete || inc
 			if set {
 				clash = true
@@ -165,7 +165,7 @@ func (in *infer) setArgs(at source.Span) bool {
 		if g.Const || i < len(in.checked) && in.checked[i] || setArgOK(u.tab, in.binds[i].Type) {
 			continue
 		}
-		set, _ := u.c.declSetParam(it, uint32(i))
+		set, _ := u.c.declSetParam(it, uint32(i), u.x.rec)
 		if !set && it.Module == u.m.ID && (u.it.Kind == types.KindConst || u.it.Kind == types.KindGlobal) {
 			// An initializer is evaluated as soon as it is checked, and is
 			// checked again whenever its module is: a same-module callee's
