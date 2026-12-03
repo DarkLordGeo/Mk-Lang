@@ -1,9 +1,9 @@
 // Why: independent members can build at once, but one command still has one
 // worker budget and one ordered stream of reports and build outputs.
-// What: RunWorkspaceMembers schedules member sessions and gives each one a
-// WorkspacePlacement turn.
-// How: reserve a share of the worker budget per member, fill indexed slots,
-// and let members place outputs only after all earlier members have finished.
+// What: RunWorkspaceMembers schedules member sessions using the input plan.
+// How: reserve a share of the worker budget per member and report in order.
+// Place artifacts after earlier members finish, but let test children run
+// as soon as earlier members have finished their compile-time writes.
 
 package driver
 
@@ -15,21 +15,15 @@ import (
 	"mk/internal/source"
 )
 
-// RunWorkspaceMembers runs each root with an equal share of cfg.Jobs.
-// finish is called in root order and receives the member's internal error
-// text, if any. With serial, a member finishes before the next one starts.
+// RunWorkspaceMembers gives each root a share of cfg.Jobs and waits to
+// start it until earlier members that can change its inputs are done.
+// finish runs in root order with the member's internal error text, if any.
+// With serial, a member finishes before the next one starts.
 func RunWorkspaceMembers(cfg Config, roots []string, serial bool, run func(int, Config, WorkspacePlacement), finish func(int, string)) {
-	runWorkspaceMembers(cfg, roots, serial, false, run, finish)
-}
-
-// RunWorkspaceBuildMembers runs member commands with default destinations and
-// waits for earlier members that can change their inputs. Checks and tests
-// also need this ordering because they can write generated views.
-func RunWorkspaceBuildMembers(cfg Config, roots []string, serial bool, run func(int, Config, WorkspacePlacement), finish func(int, string)) {
 	runWorkspaceMembers(cfg, roots, serial, true, run, finish)
 }
 
-func runWorkspaceMembers(cfg Config, roots []string, serial, build bool, run func(int, Config, WorkspacePlacement), finish func(int, string)) {
+func runWorkspaceMembers(cfg Config, roots []string, serial, plan bool, run func(int, Config, WorkspacePlacement), finish func(int, string)) {
 	if len(roots) == 0 {
 		return
 	}
@@ -42,15 +36,19 @@ func runWorkspaceMembers(cfg Config, roots []string, serial, build bool, run fun
 		workers = 1
 	}
 	cfg.Jobs = jobs / workers
-	var turns *workspaceTurns
+	var turns, compiles *workspaceTurns
 	if workers > 1 {
 		turns = newWorkspaceTurns(len(roots))
+		compiles = newWorkspaceTurns(len(roots))
 	}
 	runOne := func(i int) string {
 		var placement WorkspacePlacement
 		if turns != nil {
 			placement.ready = turns.ready[i]
 			defer turns.release(i)
+			placement.compileReady = compiles.ready[i]
+			placement.compiled = sync.OnceFunc(func() { compiles.release(i) })
+			defer placement.compiled()
 		}
 		if ie := source.Guard("workspace member "+roots[i], source.Span{}, func() {
 			member := cfg
@@ -70,7 +68,7 @@ func runWorkspaceMembers(cfg Config, roots []string, serial, build bool, run fun
 	}
 
 	var after [][]int
-	if build {
+	if plan {
 		after = workspaceBuildOrder(cfg, roots)
 	}
 	runWorkspacePlan(len(roots), workers, after, runOne, finish)
@@ -168,10 +166,12 @@ func workspaceReady(next int, started, finished []bool, after [][]int) int {
 	return len(started)
 }
 
-// WorkspacePlacement is the turn assigned to a member for its build outputs.
-// The zero value allows placement immediately.
+// WorkspacePlacement holds the member's artifact and test start turns.
+// The zero value allows both immediately.
 type WorkspacePlacement struct {
-	ready <-chan struct{}
+	ready        <-chan struct{}
+	compileReady <-chan struct{}
+	compiled     func()
 }
 
 func (p WorkspacePlacement) wait() {

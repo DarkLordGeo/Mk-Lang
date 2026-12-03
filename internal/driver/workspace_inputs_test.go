@@ -60,7 +60,7 @@ func TestWorkspaceMemberJobs_BuildInputOrder(t *testing.T) {
 					source.Guard("schedule workspace builds", source.Span{}, func() {
 						defer close(done)
 						cfg := Config{Target: types.X86_64Windows, Jobs: tc.jobs, GenView: true, LLVMDir: llvm}
-						RunWorkspaceBuildMembers(cfg, roots, false, func(i int, _ Config, turn WorkspacePlacement) {
+						RunWorkspaceMembers(cfg, roots, false, func(i int, _ Config, turn WorkspacePlacement) {
 							started[i] = true
 							if i == 0 {
 								<-release

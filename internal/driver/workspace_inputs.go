@@ -72,7 +72,7 @@ func planWorkspaceBuilds(cfg Config, roots []string) [][]int {
 
 	// Resolving any member validates workspace manifests, even those of
 	// unselected members. Their file reads are also inputs to each build.
-	var manifests, shared workspacePaths
+	var manifests, shared, search workspacePaths
 	byRoot := make(map[string]*Manifest, len(ws.members))
 	manifests.file(filepath.Join(ws.dir, "pkg.mk"))
 	workspaceManifestReads(&shared, ws.dir, ws.man)
@@ -91,19 +91,23 @@ func planWorkspaceBuilds(cfg Config, roots []string) [][]int {
 	if cfg.Profile == types.Release && cfg.PGO == PGOUse {
 		shared.input(cfg.PGOFile)
 	}
-	workspaceToolReads(&shared, cfg)
+	workspaceToolReads(&search, cfg)
 	if cfg.Target.OS == types.OSWindows {
 		for _, dir := range filepath.SplitList(os.Getenv("LIB")) {
-			shared.dir(dir)
+			search.searchDir(dir)
 		}
 		if runtime.GOOS == "windows" {
 			root := os.Getenv("SystemRoot")
 			if root == "" {
 				root = `C:\Windows`
 			}
-			shared.dir(filepath.Join(root, "System32"))
+			search.searchDir(filepath.Join(root, "System32"))
 		}
 	}
+	// An unknown tool or library search directory may contain a tool or
+	// an artifact. It is not an arbitrary reader of generated views.
+	// Only known search directories can conflict with compile-time writes.
+	knownSearch := workspacePaths{dirs: search.dirs}
 
 	access := make([]workspaceMemberIO, len(roots))
 	after := make([][]int, len(roots))
@@ -124,8 +128,8 @@ func planWorkspaceBuilds(cfg Config, roots []string) [][]int {
 		if !ok || manifests.conflicts(workspacePaths{files: a.writes.files}) || manifests.conflicts(a.early) {
 			return nil
 		}
-		sharedEarly := shared.conflicts(a.early)
-		a.affectsShared = sharedEarly || shared.conflicts(a.writes)
+		sharedEarly := shared.conflicts(a.early) || knownSearch.conflicts(a.early)
+		a.affectsShared = sharedEarly || shared.conflicts(a.writes) || search.conflicts(a.writes)
 		for j := range i {
 			prev := access[j]
 			// Generated views and pkg.sum are written before the artifact
@@ -164,20 +168,20 @@ func workspaceToolReads(reads *workspacePaths, cfg Config) {
 	switch {
 	case cfg.Tools != nil:
 		if cfg.Tools.Dir != "" {
-			reads.dir(cfg.Tools.Dir)
+			reads.searchDir(cfg.Tools.Dir)
 		}
 	case cfg.LLVMDir != "":
-		reads.dir(cfg.LLVMDir)
+		reads.searchDir(cfg.LLVMDir)
 	default:
 		if dir := os.Getenv("MK_LLVM"); dir != "" {
-			reads.dir(dir)
+			reads.searchDir(dir)
 		}
 		if exe, err := os.Executable(); err == nil {
-			reads.dir(filepath.Join(filepath.Dir(canonDir(exe)), "..", "llvm", "bin"))
+			reads.searchDir(filepath.Join(filepath.Dir(canonDir(exe)), "..", "llvm", "bin"))
 		}
 		for _, dir := range append(toolchain.DefaultDirs(runtime.GOOS), filepath.SplitList(os.Getenv("PATH"))...) {
 			if dir != "" {
-				reads.dir(dir)
+				reads.searchDir(dir)
 			}
 		}
 	}
@@ -302,25 +306,70 @@ func (p *workspacePaths) add(paths *[]string, path string) {
 	if resolved := foldPath(real); resolved != spelling {
 		*paths = append(*paths, resolved)
 	}
-	if runtime.GOOS == "windows" && workspaceUnresolvedReparse(real) {
+	if runtime.GOOS == "windows" && workspaceReparsePoint(real) != "" {
 		p.unknown = true
 	}
 }
 
+func (p *workspacePaths) searchDir(path string) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		p.unknown = true
+		return
+	}
+	spelling := foldPath(abs)
+	p.dirs = append(p.dirs, spelling)
+	real, ok := workspaceResolveSearchDir(abs)
+	if !ok {
+		p.unknown = true
+		return
+	}
+	if resolved := foldPath(real); resolved != spelling {
+		p.dirs = append(p.dirs, resolved)
+	}
+}
+
+// Resolve directory junctions past EvalSymlinks so search directories only
+// conflict with writes that can land inside them. Limit link hops for cycles.
+func workspaceResolveSearchDir(path string) (string, bool) {
+	path = canonDir(path)
+	if runtime.GOOS != "windows" {
+		return path, true
+	}
+	for range 64 {
+		link := workspaceReparsePoint(path)
+		if link == "" {
+			return path, true
+		}
+		rel, err := filepath.Rel(link, path)
+		if err != nil {
+			break
+		}
+		dest, err := os.Readlink(link)
+		if err != nil {
+			break
+		}
+		if !filepath.IsAbs(dest) {
+			dest = filepath.Join(filepath.Dir(link), dest)
+		}
+		path = canonDir(filepath.Join(dest, rel))
+	}
+	return "", false
+}
+
 // EvalSymlinks can leave Windows junctions in a path, including in a
-// parent of a missing file. If the canonical spelling still crosses such
-// a link, its identity is not known well enough to schedule independently.
-func workspaceUnresolvedReparse(path string) bool {
+// parent of a missing file. Return the closest unresolved link, if any.
+func workspaceReparsePoint(path string) string {
 	for {
 		if fi, err := os.Lstat(path); err == nil {
 			mode := fi.Mode()
 			if mode&os.ModeSymlink != 0 || mode&os.ModeIrregular != 0 && isReparse(path) {
-				return true
+				return path
 			}
 		}
 		parent := filepath.Dir(path)
 		if parent == path {
-			return false
+			return ""
 		}
 		path = parent
 	}

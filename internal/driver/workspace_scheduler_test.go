@@ -57,7 +57,7 @@ func TestWorkspaceMemberJobs_SlowFinish(t *testing.T) {
 			var reported []int
 			go func() {
 				defer close(done)
-				RunWorkspaceBuildMembers(cfg, roots, false, func(i int, _ Config, turn WorkspacePlacement) {
+				RunWorkspaceMembers(cfg, roots, false, func(i int, _ Config, turn WorkspacePlacement) {
 					started[i] = true
 					switch i {
 					case 0:
@@ -179,6 +179,54 @@ func TestWorkspaceMemberJobs_StressSchedules(t *testing.T) {
 				if !slices.Equal(got, wantPlacements) || !slices.Equal(reported, wantReports) {
 					t.Errorf("placements %v, want %v; reports %v, want %v", got, wantPlacements, reported, wantReports)
 				}
+			})
+		})
+	}
+}
+
+func TestWorkspaceMemberJobs_CompileTurn(t *testing.T) {
+	for _, earlyExit := range []bool{false, true} {
+		t.Run(fmt.Sprintf("early exit %t", earlyExit), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				write, release, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+				laterCompiled, laterRun := make(chan struct{}), make(chan struct{})
+				go func() {
+					defer close(done)
+					runWorkspaceMembers(Config{Jobs: 4}, []string{"producer", "reader"}, false, false,
+						func(i int, _ Config, turn WorkspacePlacement) {
+							if i == 0 {
+								<-write
+								if !earlyExit {
+									turn.compiled()
+									<-release
+								}
+								return
+							}
+							turn.compiled()
+							close(laterCompiled)
+							<-turn.compileReady
+							close(laterRun)
+						}, func(_ int, fault string) {
+							if fault != "" {
+								t.Error(fault)
+							}
+						})
+				}()
+				synctest.Wait()
+				select {
+				case <-laterCompiled:
+				default:
+					t.Error("the reader could not compile while the producer was held")
+				}
+				select {
+				case <-laterRun:
+					t.Error("the reader ran before the producer finished writing")
+				default:
+				}
+				close(write)
+				<-laterRun
+				close(release)
+				<-done
 			})
 		})
 	}

@@ -123,7 +123,7 @@ func eachMember(cfg driver.Config, roots []string, serial bool, stdout, stderr i
 	}
 	results := make([]memberOutput, len(roots))
 	status := 0
-	driver.RunWorkspaceBuildMembers(cfg, roots, serial, func(i int, cfg driver.Config, placement driver.WorkspacePlacement) {
+	driver.RunWorkspaceMembers(cfg, roots, serial, func(i int, cfg driver.Config, placement driver.WorkspacePlacement) {
 		r := &results[i]
 		if cfg.Timings != nil {
 			cfg.Timings = &r.stderr
@@ -443,18 +443,18 @@ func runTest(args []string, stdout, stderr io.Writer) int {
 	}
 	// Coverage names one shared file. WSL also needs one client at a time.
 	serial := tf.coverOut != "" || runtime.GOOS == "windows" && cfg.Target.Name == "x86_64-linux"
-	return eachMember(cfg, roots, serial, stdout, stderr, func(cfg driver.Config, _ driver.WorkspacePlacement, stdout, stderr io.Writer) int {
-		return testMember(cfg, tf, opt, stdout, stderr)
+	return eachMember(cfg, roots, serial, stdout, stderr, func(cfg driver.Config, placement driver.WorkspacePlacement, stdout, stderr io.Writer) int {
+		return testMember(cfg, tf, opt, placement, stdout, stderr)
 	})
 }
 
-func testMember(cfg driver.Config, tf testFlags, opt driver.TestOptions, stdout, stderr io.Writer) int {
+func testMember(cfg driver.Config, tf testFlags, opt driver.TestOptions, placement driver.WorkspacePlacement, stdout, stderr io.Writer) int {
 	s, err := driver.NewSession(cfg)
 	if err != nil {
 		fmt.Fprintf(stderr, "mk test: %v\n", err)
 		return 2
 	}
-	res, rep, err := s.Test(opt)
+	res, rep, err := placement.Test(s, opt)
 	if err != nil {
 		fmt.Fprintf(stderr, "mk test: %v\n", err)
 		return 2

@@ -48,7 +48,7 @@ func TestWorkspaceMemberJobs_Budget(t *testing.T) {
 				done := make(chan struct{})
 				go func() {
 					defer close(done)
-					RunWorkspaceMembers(parent, roots, tc.serial, func(i int, cfg Config, _ WorkspacePlacement) {
+					runWorkspaceMembers(parent, roots, tc.serial, false, func(i int, cfg Config, _ WorkspacePlacement) {
 						started[i] = cfg.Jobs
 						if cfg.Root != roots[i] || cfg.ExtraObjects[0] != "relative.obj" {
 							t.Errorf("member %d got root %q and objects %v", i, cfg.Root, cfg.ExtraObjects)
@@ -112,7 +112,7 @@ func TestWorkspaceMemberJobs_PlacementOrder(t *testing.T) {
 				skipped := make(chan struct{})
 				go func() {
 					defer close(done)
-					RunWorkspaceMembers(Config{Jobs: 8}, []string{"first", "skip", "last"}, false, func(i int, _ Config, turn WorkspacePlacement) {
+					runWorkspaceMembers(Config{Jobs: 8}, []string{"first", "skip", "last"}, false, false, func(i int, _ Config, turn WorkspacePlacement) {
 						if i == 1 {
 							defer close(skipped)
 							if exit == "panic" {
@@ -187,7 +187,7 @@ func TestWorkspaceMemberJobs_GeneratedInputOrder(t *testing.T) {
 		go func() {
 			source.Guard("schedule members with generated inputs", source.Span{}, func() {
 				defer close(done)
-				RunWorkspaceBuildMembers(cfg, roots, false, func(i int, _ Config, _ WorkspacePlacement) {
+				RunWorkspaceMembers(cfg, roots, false, func(i int, _ Config, _ WorkspacePlacement) {
 					started[i] = true
 					if i == 0 {
 						<-release
@@ -239,7 +239,7 @@ func TestWorkspaceMemberJobs_Clang(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Chdir(t.TempDir())
 			cfg := Config{Tools: tools, Target: types.X86_64Windows, Jobs: 8, Profile: tc.profile, Backend: tc.backend, NoCache: true}
-			RunWorkspaceBuildMembers(cfg, roots, false, func(i int, cfg Config, turn WorkspacePlacement) {
+			RunWorkspaceMembers(cfg, roots, false, func(i int, cfg Config, turn WorkspacePlacement) {
 				var compiles, thin atomic.Int64
 				cfg.TestHooks.OnProcess = func(tool, class string) {
 					if tool != toolchain.NameClang {
