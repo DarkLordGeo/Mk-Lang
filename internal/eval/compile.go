@@ -295,7 +295,9 @@ func bodyTypes(tab *types.Table, b *mir.Body) []types.TypeID {
 		add(l.Type)
 	}
 	for _, p := range b.Projections {
-		add(p.Type)
+		if !ifaceStep(tab, p.Type) {
+			add(p.Type)
+		}
 	}
 	for _, o := range b.Operands {
 		add(b.OperandType(o))
@@ -332,6 +334,21 @@ func bodyTypes(tab *types.Table, b *mir.Body) []types.TypeID {
 		}
 	}
 	return out
+}
+
+// ifaceStep reports whether a projection step has an interface type I[...].
+// No value has one: in an instance body the only such step is the deref of
+// a Slice[T] function's self, in &(*self) or mut (*self), which mono made a
+// reslice of self (mono's selfReslice), leaving the step in the table and
+// no place using it. Such a step gets no layout, which the interface does
+// not have, and no tinfo: a place that still reached it would fail loudly.
+func ifaceStep(tab *types.Table, t types.TypeID) bool {
+	ty := tab.Get(t)
+	if ty.Kind != types.KNamed || tab.Items() == nil {
+		return false
+	}
+	_, ok := tab.Items().Get(ty.Item).Decl.(*types.InterfaceDecl)
+	return ok
 }
 
 // maxFrame caps a frame size so that sums of frame sizes cannot wrap; any
@@ -373,7 +390,9 @@ func (e *Evaluator) ready(cd *compiled) {
 		}
 		cd.projTI = make([]*tinfo, len(b.Projections))
 		for i, p := range b.Projections {
-			cd.projTI[i] = e.tinfo(p.Type)
+			if !ifaceStep(e.cfg.Types, p.Type) {
+				cd.projTI[i] = e.tinfo(p.Type)
+			}
 		}
 		cd.frameSize = satAdd(alignUp(off, 16), 16) // locals rounded up to 16, plus 16
 		cd.blocks = make([]cblock, len(b.Blocks))
