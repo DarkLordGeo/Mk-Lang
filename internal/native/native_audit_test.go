@@ -21,6 +21,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -336,6 +337,9 @@ define void @mk_start() noreturn nounwind {
 	exe := filepath.Join(dir, "diff_arith.exe")
 	runTool(t, tl.LLDLink, "/entry:mk_start", "/subsystem:console", "/nodefaultlib", "/out:"+exe, natObj, c0Obj, c3Obj, drvObj, supObj, klib)
 
+	if runtime.GOOS != "windows" {
+		t.Skip("Win64 PE execution requires Windows")
+	}
 	if out, code := runExeExit(t, exe); code != 0 {
 		t.Fatalf("differential non-trapping arithmetic failed: exit %d, out=%q", code, out)
 	}
@@ -625,6 +629,9 @@ define void @"mk.std.rt.PanicAt"(i32 %c, ptr %s) noreturn nounwind {
 	klib := makeKernel32Lib(t, tl, dir)
 	exe := filepath.Join(dir, "align_chkstk.exe")
 	runTool(t, tl.LLDLink, "/entry:mk_start", "/subsystem:console", "/nodefaultlib", "/out:"+exe, winObj, sseObj, klib)
+	if runtime.GOOS != "windows" {
+		t.Skip("Win64 PE execution requires Windows")
+	}
 	if out, code := runExeExit(t, exe); code != 0 {
 		t.Fatalf("large frame __chkstk / 16B RSP alignment failed: exit %d, out=%q", code, out)
 	}
@@ -954,6 +961,9 @@ define void @mk_start() noreturn nounwind {
 			klib := makeKernel32Lib(t, tl, dir)
 			exe := filepath.Join(dir, "abi_audit.exe")
 			runTool(t, tl.LLDLink, "/entry:mk_start", "/subsystem:console", "/nodefaultlib", "/out:"+exe, natF, cObj, klib)
+			if runtime.GOOS != "windows" {
+				t.Skip("Win64 PE execution requires Windows")
+			}
 			if out, code := runExeExit(t, exe); code != 0 {
 				t.Fatalf("native ABI/niche/try-defer (%s) failed at step %d: out=%q", opt, code, out)
 			}
@@ -997,6 +1007,9 @@ b:
 }
 `
 	eObj := compileClang(t, tl, types.X86_64Linux, dir, "eh", ".ll", elfEntry, "-O0")
+	if tl.LDLLD == "" && tl.LLD == "" {
+		t.Skip("ld.lld not found")
+	}
 	exe := filepath.Join(dir, "t.elf")
 	if tl.LDLLD != "" {
 		runTool(t, tl.LDLLD, "-static", "-e", "_start", "-o", exe, objF, eObj)

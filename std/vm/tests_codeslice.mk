@@ -628,13 +628,22 @@ test "VM two tasks emit into their own slices while two more run code in a third
     Assert(CallAt(c.Entry(0)) == 1)
 }
 
-// SplitRace splits [first, first + k) pages of c n times, holding each
-// slice while it bumps holders; bad counts the times another task held an
-// overlapping slice at once, wins the Splits that succeeded.
-SplitRace(c: &CodeRegion, first: int, k: int, n: int, holders: &raw.Atomic[u32], bad: &raw.Atomic[u32], wins: mut int) {
+// SplitRace splits [first, first + k) pages of c at least n times, holding
+// each slice while it bumps holders; bad counts the times another task held
+// an overlapping slice at once, wins the Splits that succeeded. Yields after
+// releasing a slice and periodically on contention, and keeps retrying past n
+// with yields (up to a bound) if every attempt collided so no task ends with
+// zero wins under tight CI scheduling.
+SplitRace(io: Io, c: &CodeRegion, first: int, k: int, n: int, holders: &raw.Atomic[u32], bad: &raw.Atomic[u32], wins: mut int) {
     ps := PageSize()
-    for _ in 0..n {
+    limit := n * 64
+    var i := 0
+    for i < n || (*wins == 0 && i < limit) {
+        i += 1
         s := c.Split(first * ps, k * ps) else {
+            if i % 32 == 0 || i >= n {
+                io.Yield() else {}
+            }
             continue
         }
         if holders.Add(1) != 0 {
@@ -644,6 +653,7 @@ SplitRace(c: &CodeRegion, first: int, k: int, n: int, holders: &raw.Atomic[u32],
         _ = s.Entry(0)
         _ = holders.Add(0xFFFF_FFFF)
         s.Done()
+        io.Yield() else {}
     }
 }
 
@@ -666,11 +676,11 @@ test "VM racing Splits over one page never hand out two slices at once" (sys: &S
     var w4 := 0
     n := 4000
     scope sc := sys.io.Scope() {
-        sc.go SplitRace(&c, 0, 70, n, &holders, &bad, mut w0)
-        sc.go SplitRace(&c, 64, 64, n, &holders, &bad, mut w1)
-        sc.go SplitRace(&c, 60, 70, n, &holders, &bad, mut w2)
-        sc.go SplitRace(&c, 63, 2, n, &holders, &bad, mut w3)
-        sc.go SplitRace(&c, 50, 90, n, &holders, &bad, mut w4)
+        sc.go SplitRace(sys.io, &c, 0, 70, n, &holders, &bad, mut w0)
+        sc.go SplitRace(sys.io, &c, 64, 64, n, &holders, &bad, mut w1)
+        sc.go SplitRace(sys.io, &c, 60, 70, n, &holders, &bad, mut w2)
+        sc.go SplitRace(sys.io, &c, 63, 2, n, &holders, &bad, mut w3)
+        sc.go SplitRace(sys.io, &c, 50, 90, n, &holders, &bad, mut w4)
     }
     Assert(bad.Load() == 0 && holders.Load() == 0)
     Assert(w0 > 0 && w1 > 0 && w2 > 0 && w3 > 0 && w4 > 0)
