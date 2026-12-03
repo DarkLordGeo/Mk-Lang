@@ -65,13 +65,13 @@ var viewRows = []viewRow{
 func viewProgram(rows []viewRow) (string, [][2]int) {
 	var b strings.Builder
 	b.WriteString(kindImports)
-	b.WriteString("struct Q {\n    x: int\n}\n\n")
+	b.WriteString("export struct Q {\n    x: int\n}\n\n")
 	lines := make([][2]int, len(rows))
 	for i, r := range rows {
 		lines[i][0] = strings.Count(b.String(), "\n") + 1
-		fmt.Fprintf(&b, "V%d(a: &Q, b: &Q): %s {\n    Panic(\"probe\")\n}\n\n", i, r.ty)
+		fmt.Fprintf(&b, "export V%d(a: &Q, b: &Q): %s {\n    Panic(\"probe\")\n}\n\n", i, r.ty)
 		lines[i][1] = strings.Count(b.String(), "\n") + 1
-		fmt.Fprintf(&b, "C%d(a: %s, b: %s): List[int] {\n    Panic(\"probe\")\n}\n\n", i, r.ty, r.ty)
+		fmt.Fprintf(&b, "export C%d(a: %s, b: %s): List[int] {\n    Panic(\"probe\")\n}\n\n", i, r.ty, r.ty)
 	}
 	b.WriteString("export Main(sys: &System) {\n}\n")
 	return b.String(), lines
@@ -116,43 +116,43 @@ func TestStdViewsPinned(t *testing.T) {
 // struct with a `str` field is a carrier and not a view.
 func TestViewProbesSeeKnownCases(t *testing.T) {
 	t.Parallel()
-	src := `struct Q {
+	src := `export struct Q {
     x: int
 }
 
-view struct P {
+export view struct P {
     p: *u8
 }
 
-struct N {
+export struct N {
     x: int
 }
 
-struct S {
-    s: str
+export struct S {
+    export s: str
 }
 
-V0(a: &Q, b: &Q): P {
+export V0(a: &Q, b: &Q): P {
     Panic("probe")
 }
 
-C0(a: P, b: P): List[int] {
+export C0(a: P, b: P): List[int] {
     Panic("probe")
 }
 
-V1(a: &Q, b: &Q): N {
+export V1(a: &Q, b: &Q): N {
     Panic("probe")
 }
 
-C1(a: N, b: N): List[int] {
+export C1(a: N, b: N): List[int] {
     Panic("probe")
 }
 
-V2(a: &Q, b: &Q): S {
+export V2(a: &Q, b: &Q): S {
     Panic("probe")
 }
 
-C2(a: S, b: S): List[int] {
+export C2(a: S, b: S): List[int] {
     Panic("probe")
 }
 

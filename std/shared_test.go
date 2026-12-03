@@ -107,7 +107,7 @@ func TestSharedUnitsPass(t *testing.T) {
 	if !mkIsInternal(t) {
 		stdDir = copyStd(t, t.TempDir(), nil)
 	}
-	out := mkCorpusUnit(t, stdDir, "tests/conformance/*")
+	out := mkCorpusUnit(t, stdDir, "tests/conformance/*/*")
 	if !stdClean.MatchString(out) {
 		t.Errorf("std is not judged with no std diagnostic:\n%s", out)
 	}
