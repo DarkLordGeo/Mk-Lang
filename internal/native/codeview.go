@@ -16,13 +16,17 @@
 // row and a column per line. The procedure's and the block's code offset
 // and section are SECREL and SECTION relocations against the function's
 // symbol. A file is named as LLVM names it: ".\" before the
-// package-relative path, with "\" separators.
+// package-relative path, with "\" separators. A symbol record's name
+// is shortened only if it would overflow the record's length field.
 
 package native
 
 import (
+	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
 	"strings"
+	"unicode/utf8"
 )
 
 const (
@@ -38,6 +42,10 @@ const (
 	cvSGProc32  = 0x1110
 	cvSLProc32  = 0x110F
 	cvSEnd      = 0x0006
+
+	// The uint16 length excludes its own two bytes. Requiring four-byte
+	// alignment gives a largest complete record of 65536 bytes.
+	cvRecordMaxSize = 1 << 16
 
 	cvMachineX64       = 0xD0
 	cvLinesHaveColumns = 0x0001
@@ -89,12 +97,12 @@ func (c *coffBuilder) addCodeView(fns []cvFunc) {
 		return
 	}
 	var syms []byte
-	syms = cvRecord(syms, cvSObjName, []byte{0, 0, 0, 0, 0})
+	objName, version := "", "mk"
+	syms = cvRecord(syms, cvSObjName, []byte{0, 0, 0, 0}, &objName)
 	comp := binary.LittleEndian.AppendUint32(nil, 0) // language C, no flags
 	comp = binary.LittleEndian.AppendUint16(comp, cvMachineX64)
 	comp = append(comp, make([]byte, 16)...) // front end and back end versions
-	comp = append(comp, "mk\x00"...)
-	syms = cvRecord(syms, cvSCompile3, comp)
+	syms = cvRecord(syms, cvSCompile3, comp, &version)
 	main := binary.LittleEndian.AppendUint32(nil, cvSignatureC13)
 	main = cvSubsection(main, cvSubSymbols, syms)
 	main = cvSubsection(main, cvSubChecksums, checks)
@@ -123,17 +131,15 @@ func cvFuncSection(f cvFunc, file uint32) ([]byte, []coffReloc) {
 			coffReloc{off: uint32(off + 4), sym: f.sym, typ: coffRelSection})
 	}
 
-	proc := make([]byte, 35, 36+len(fn.Lines.Name))
+	var proc [35]byte
 	binary.LittleEndian.PutUint32(proc[12:], size) // parent, end and next stay 0
-	proc = append(proc, fn.Lines.Name...)
-	proc = append(proc, 0)
 	kind := uint16(cvSGProc32)
 	if fn.Local {
 		kind = cvSLProc32
 	}
 	var syms []byte
-	syms = cvRecord(syms, kind, proc)
-	syms = cvRecord(syms, cvSEnd, nil)
+	syms = cvRecord(syms, kind, proc[:], &fn.Lines.Name)
+	syms = cvRecord(syms, cvSEnd, nil, nil)
 	at(len(data) + 8 + 4 + 28) // subsection header, record header, then offset and section
 	data = cvSubsection(data, cvSubSymbols, syms)
 
@@ -166,14 +172,41 @@ func cvFuncSection(f cvFunc, file uint32) ([]byte, []coffReloc) {
 	return data, relocs
 }
 
-// cvRecord appends a symbol record of kind with body, zero-padded so the
-// next record starts 4-byte aligned.
-func cvRecord(b []byte, kind uint16, body []byte) []byte {
-	n := 2 + len(body)
-	pad := int(alignUp32(uint32(n+2), 4)) - (n + 2)
-	b = binary.LittleEndian.AppendUint16(b, uint16(n+pad))
+// cvRecord appends a symbol record with its fixed body and optional
+// NUL-terminated name. It shortens oversized names to a UTF-8 prefix and
+// a digest of the full name. An unencodable fixed body writes no record.
+func cvRecord(b []byte, kind uint16, body []byte, name *string) []byte {
+	const header = 4
+	if len(body) > cvRecordMaxSize-header {
+		return b
+	}
+	size := header + len(body)
+	var spelling string
+	if name != nil {
+		spelling = *name
+		limit := cvRecordMaxSize - size - 1 // reserve the NUL byte
+		if len(spelling) > limit {
+			const digestLen = 1 + 2*sha256.Size
+			if limit < digestLen {
+				return b
+			}
+			end := limit - digestLen
+			for end > 0 && !utf8.RuneStart(spelling[end]) {
+				end--
+			}
+			sum := sha256.Sum256([]byte(spelling))
+			spelling = spelling[:end] + "#" + hex.EncodeToString(sum[:])
+		}
+		size += len(spelling) + 1
+	}
+	pad := int(alignUp32(uint32(size), 4)) - size
+	b = binary.LittleEndian.AppendUint16(b, uint16(size+pad-2))
 	b = binary.LittleEndian.AppendUint16(b, kind)
 	b = append(b, body...)
+	if name != nil {
+		b = append(b, spelling...)
+		b = append(b, 0)
+	}
 	return append(b, make([]byte, pad)...)
 }
 

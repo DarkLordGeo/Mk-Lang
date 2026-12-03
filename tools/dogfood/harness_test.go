@@ -212,8 +212,8 @@ func TestReadProfile(t *testing.T) {
 	}
 }
 
-// TestFuncsOfKey: the symbols a --pgo-gen build writes (observed on
-// mk build 4b809d32406018a1, 2026-11-11) read as the library's functions.
+// TestFuncsOfKey checks that the symbols a --pgo-gen build writes read as
+// the library's functions.
 func TestFuncsOfKey(t *testing.T) {
 	t.Parallel()
 	for key, want := range map[string]string{
@@ -222,8 +222,11 @@ func TestFuncsOfKey(t *testing.T) {
 		"mk.std.math.Max.4e7b4ee469f382fb":        "std.math.Max",
 		"mk.std.core.List:Push.2575cf1b0717458f":  "std.core.List:Push",
 		"mk.std.core.Slice:Sort.52aef6d3f69407b0": "std.core.Slice:Sort",
-		"mk.std.core#impl(std.core.Slice for std.core.List):ItemsMut.2d848cd42d8c6c7e": "std.core.Slice:ItemsMut std.core.List:ItemsMut",
-		"mk.std.core#impl(std.core.Format for int):Format":                             "std.core.Format:Format std.core.int:Format",
+		"mk.std.core#impl(std.core.Slice for std.core.List):ItemsMut.2d848cd42d8c6c7e":              "std.core.Slice:ItemsMut std.core.List:ItemsMut",
+		"mk.std.core#impl(std.core.Slice[$0] for std.core.List):ItemsMut.2d848cd42d8c6c7e":          "std.core.Slice:ItemsMut std.core.List:ItemsMut",
+		"mk.std.core#impl(std.core.Visit[std.coll.Tag[$0, 0x10], (n:int)] for std.core.List):Visit": "std.core.Visit:Visit std.core.List:Visit",
+		"mk.std.core#impl(std.core.Visit[fn(int):int] for std.core.List):Visit":                     "std.core.Visit:Visit std.core.List:Visit",
+		"mk.std.core#impl(std.core.Format for int):Format":                                          "std.core.Format:Format std.core.int:Format",
 		"mk.src.Main":              "",
 		"mk.fn.891dd82b3193243c":   "",
 		"mk.std.core.Sort#fn2":     "",
@@ -483,7 +486,7 @@ func TestStaticRefsReachEveryKind(t *testing.T) {
 		{"item": "std.regex.Matcher", "sites": ["src/main.mk:13:1"]},
 		{"item": "std.mmio.Load", "sites": ["src/paging.mk:66:21"]},
 		{"item": "std.free.Heap", "sites": ["src/heap.mk:40:15"]},
-		{"item": "std.core#impl(std.core.Slice for std.core.HeapList):Items", "sites": ["src/heap.mk:46:17"]},
+		{"item": "std.core#impl(std.core.Slice[$0] for std.core.HeapList):Items", "sites": ["src/heap.mk:46:17"]},
 		{"item": "std.simd.Vec:Splat", "sites": ["src/gen/x86_64-windows/gen.mk:203:31"]}]}`))
 	if err != nil {
 		t.Fatal(err)

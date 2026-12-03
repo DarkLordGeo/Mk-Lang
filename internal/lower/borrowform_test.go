@@ -177,10 +177,10 @@ P(o: mut List[int]) {
 `)
 	f := l.print("F")
 	// The bounds run before the view is borrowed (left-to-right evaluation).
-	wantIn(t, f, "_2 = Trunc[uint](int 0)", "_3 = &(*_1)", "_4 = call std.core#impl(std.core.Slice for std.core.List):Items[int](copy _3)",
+	wantIn(t, f, "_2 = Trunc[uint](int 0)", "_3 = &(*_1)", "_4 = call std.core#impl(std.core.Slice[$0] for std.core.List):Items[int](copy _3)",
 		"Len(_4)", "Le(", "&_4[int 0..int 1]")
 	g := l.print("G")
-	wantIn(t, g, "_3 = mut (*_1)", "_4 = call std.core#impl(std.core.Slice for std.core.List):ItemsMut[int](move _3)",
+	wantIn(t, g, "_3 = mut (*_1)", "_4 = call std.core#impl(std.core.Slice[$0] for std.core.List):ItemsMut[int](move _3)",
 		"Len(_4)", "Le(", "mut _4[int 0..int 1]")
 	if strings.Contains(f, ":ItemsMut[") || strings.Contains(g, ":Items[int]") {
 		t.Fatalf("wrong view:\n%s\n%s", f, g)
