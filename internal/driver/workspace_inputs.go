@@ -262,9 +262,11 @@ func workspaceBuildIO(cfg Config, cwd, root string, m *Manifest) (workspaceMembe
 		}
 		ext := strings.ToLower(filepath.Ext(l.Path))
 		if l.Kind == linkStatic || l.Kind == linkStaticCRT {
-			// A normal archive is self-contained. A thin archive or a
-			// linker script may name files we cannot know from pkg.mk.
-			a.reads.unknown = a.reads.unknown || !workspaceRegularArchive(filepath.Join(root, filepath.FromSlash(l.Path)))
+			// A regular ELF archive member can name other files through
+			// .deplibs. Thin archives and linker scripts can also name
+			// inputs not listed in pkg.mk.
+			a.reads.unknown = a.reads.unknown || format == toolchain.ELF ||
+				!workspaceRegularArchive(filepath.Join(root, filepath.FromSlash(l.Path)))
 		}
 		if exe && ((win && (l.Kind == linkDynamic || l.Kind == linkLazy) && ext == ".dll") ||
 			(macho && l.Kind == linkDynamic && ext == ".dylib")) {
