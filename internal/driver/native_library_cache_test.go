@@ -1,5 +1,5 @@
 // Why: native and LLVM objects for the same MIR must not share a cache key.
-// What: native library cache regressions for backend selection and fallback.
+// What: native library cache regressions for eligibility, selection and fallback.
 // How: reuse an unchanged leaf across executable, hosted DLL and runtime-free
 // DLL builds, then compare output bytes, pack keys and cache verification.
 
@@ -10,6 +10,9 @@ import (
 	"path/filepath"
 	"testing"
 
+	"mk/internal/codegen"
+	"mk/internal/pgo"
+	"mk/internal/toolchain"
 	"mk/internal/types"
 )
 
@@ -109,11 +112,12 @@ func TestNativeLibraryCache_BackendSweep(t *testing.T) {
 				llvm := build(cfg)
 				pkVerify(t, cfg, filepath.Join(t.TempDir(), mode.output), llvm.exe)
 				cfg.Backend = BackendNative
+				cold := build(cfg)
 				warm := build(cfg)
 				cfg.CacheVerify = true
 				verify := build(cfg)
-				if !bytes.Equal(warm.exe, verify.exe) {
-					t.Error("warm result differs from cache-verified result")
+				if !bytes.Equal(warm.exe, cold.exe) || !bytes.Equal(warm.exe, verify.exe) {
+					t.Error("warm result differs from the first or cache-verified build")
 				}
 				wantNative := mode.name == "exe" && profile == types.Dev
 				if got := nativeLibraryCacheLeaf(t, verify); got.Native != wantNative {
@@ -131,12 +135,14 @@ func TestNativeLibraryCache_BackendSweep(t *testing.T) {
 						continue
 					}
 					prev, cached := llvmPacks[e.Name], warmPacks[e.Name]
-					if e.Native {
-						if prev.Pre == e.Pre {
-							t.Errorf("native pack %q shared the LLVM prekey", e.First)
-						}
-					} else if !prev.HasPre || prev.Pre != e.Pre || prev.Obj != e.Obj || cached.Emitted {
-						t.Errorf("unchanged LLVM pack %q missed: original %+v, warm %+v, verify %+v", e.First, prev, cached, e)
+					if !cached.HasPre || cached.Pre != e.Pre || cached.Obj != e.Obj || cached.Emitted {
+						t.Errorf("unchanged pack %q missed: warm %+v, verify %+v", e.First, cached, e)
+					}
+					if !prev.HasPre || prev.Pre == e.Pre {
+						t.Errorf("pack %q did not have separate backend prekeys: LLVM %+v, native mode %+v", e.First, prev, e)
+					}
+					if !e.Native && prev.Obj != e.Obj {
+						t.Errorf("fallback pack %q has a different object key: LLVM %+v, fallback %+v", e.First, prev, e)
 					}
 				}
 				if !wantNative && !bytes.Equal(llvm.exe, warm.exe) {
@@ -144,5 +150,53 @@ func TestNativeLibraryCache_BackendSweep(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestNativeLibraryCache_EligibilityKeys(t *testing.T) {
+	w := newWorld(Config{Backend: BackendNative})
+	w.front = &frontCache{}
+	pk := preKeys{w: w, tools: &toolchain.Tools{}, world: newPackWorld(w)}
+	// No members or imports can change the key along with the setting.
+	unit := &codegen.Unit{Packs: [][]int{{}}}
+	base := codegen.Config{Target: types.X86_64Linux, Profile: types.Dev, CPU: "x86-64-v2"}
+	job := toolchain.CompileJob{Triple: base.Target.LLVMTriple, CPU: base.CPU}
+	original, ok := pk.key(unit, 0, base, job)
+	if !ok {
+		t.Fatal("native dev pack has no prekey")
+	}
+	for _, row := range []struct {
+		name   string
+		edit   func(*codegen.Config)
+		refuse bool
+		same   bool
+	}{
+		{name: "arch", edit: func(c *codegen.Config) { c.Target = types.Aarch64Linux }},
+		{name: "os", edit: func(c *codegen.Config) { c.Target = types.X86_64Macos }},
+		{name: "profile", edit: func(c *codegen.Config) { c.Profile = types.Release }},
+		{name: "debug", edit: func(c *codegen.Config) { c.Debug = true }, refuse: true},
+		{name: "coverage", edit: func(c *codegen.Config) { c.Cover = true }},
+		{name: "pgo-gen", edit: func(c *codegen.Config) { c.PGOGen = true }, refuse: true},
+		{name: "pgo-use", edit: func(c *codegen.Config) { c.PGO = &pgo.Profile{} }, refuse: true},
+		{name: "general-regs-only", edit: func(c *codegen.Config) { c.GeneralRegsOnly = true }},
+		{name: "library", edit: func(c *codegen.Config) { c.Library = true }},
+		{name: "trap-form", edit: func(c *codegen.Config) { c.TrapForm = true }},
+		{name: "cpu", edit: func(c *codegen.Config) { c.CPU = "x86-64-v3" }},
+		{name: "library-name", edit: func(c *codegen.Config) { c.LibName = "renamed" }, same: true},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			cfg := base
+			row.edit(&cfg)
+			got, ok := pk.key(unit, 0, cfg, job)
+			if row.refuse {
+				if ok {
+					t.Error("mode must bypass the pre-emission cache")
+				}
+				return
+			}
+			if !ok || (got == original) != row.same {
+				t.Errorf("formed prekey %v, equals baseline %v, want a prekey with equality %v", ok, got == original, row.same)
+			}
+		})
 	}
 }
