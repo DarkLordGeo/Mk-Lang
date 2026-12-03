@@ -829,8 +829,8 @@ export Main(sys: &System) {
 }
 
 // TestGen_SealFragmentProvenance checks complete provenance on cold output.
-// Two different runs cannot jointly seal a declaration, even if both runs
-// call Seal and belong to the same module.
+// A declaration split across lines and emits of one sealed run is sealed;
+// one that two unsealed runs make has no generator identity.
 func TestGen_SealFragmentProvenance(t *testing.T) {
 	dir := writeTree(t, map[string]string{
 		"pkg.mk": manifest(map[string]string{"unsafe_modules": `["gens"]`}),
@@ -865,17 +865,12 @@ func TestGen_SealFragmentProvenance(t *testing.T) {
 }
 
 export StartExport(g: mut Gen) {
-    g.Seal()
     g.Emit(quote { export })
 }
 
-export FinishExport(g: mut Gen, seal: bool, name: str) {
-    if seal {
-        g.Seal()
-    }
-    ident := g.Ident(name)
+export FinishExport(g: mut Gen) {
     g.Emit(quote {
-        struct $ident {
+        struct NeitherSealed {
             n: int
         }
     })
@@ -885,9 +880,7 @@ export FinishExport(g: mut Gen, seal: bool, name: str) {
 
 gen gens.Make()
 gen gens.StartExport()
-gen gens.FinishExport(true, "BothSealed")
-gen gens.StartExport()
-gen gens.FinishExport(false, "FirstSealed")
+gen gens.FinishExport()
 `,
 	})
 	s, err := NewSession(Config{Root: dir, Target: types.X86_64Windows, NoCache: true, LazyStd: true})
@@ -905,8 +898,7 @@ gen gens.FinishExport(false, "FirstSealed")
 		{types.ItemKey("a", "Sum"), true, "a/a.mk:3:1"},
 		{types.MemberKey("a", "Box", "Get"), true, "a/a.mk:3:1"},
 		{types.ItemKey("a", "AcrossEmits"), true, "a/a.mk:3:1"},
-		{types.ItemKey("a", "BothSealed"), false, "a/a.mk:4:1"},
-		{types.ItemKey("a", "FirstSealed"), false, "a/a.mk:6:1"},
+		{types.ItemKey("a", "NeitherSealed"), false, "a/a.mk:4:1"},
 	} {
 		id, ok := s.w.items.ByKey(tc.item)
 		if !ok {
@@ -921,5 +913,172 @@ gen gens.FinishExport(false, "FirstSealed")
 		if o == nil || o.Sealed != tc.sealed || o.GenModule != provider || diag.Location(r.Sources, o.Gen) != tc.gen {
 			t.Errorf("%s origin = %+v, want sealed=%t, generator module %q and gen line %s", tc.item, o, tc.sealed, provider, tc.gen)
 		}
+	}
+}
+
+// TestGen_SealJoinedDeclaration: a declaration whose text comes from a
+// sealed run and from another gen line is E0905 at the line that joins the
+// sealed run's text, citing the sealing line in sealed_gen, and is not
+// declared, whichever run sealed. With the module cache on, the warm report
+// equals the cold one.
+func TestGen_SealJoinedDeclaration(t *testing.T) {
+	t.Parallel()
+	const gens = `export Start(g: mut Gen, seal: bool) {
+    if seal {
+        g.Seal()
+    }
+    g.Emit(quote { export })
+}
+
+export Finish(g: mut Gen, seal: bool) {
+    if seal {
+        g.Seal()
+    }
+    g.Emit(quote {
+        struct Joined {
+            n: int
+        }
+    })
+}
+`
+	for _, tc := range []struct {
+		name, start, finish, at, sealedAt string
+	}{
+		{"sealed start", "true", "false", "a/a.mk:4:1", "a/a.mk:3:1"},
+		{"sealed finish", "false", "true", "a/a.mk:3:1", "a/a.mk:4:1"},
+		{"both sealed", "true", "true", "a/a.mk:4:1", "a/a.mk:3:1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := writeTree(t, map[string]string{
+				"pkg.mk":       manifest(map[string]string{"unsafe_modules": `["gens"]`}),
+				"gens/gens.mk": gens,
+				"a/a.mk":       "import gens\n\ngen gens.Start(" + tc.start + ")\ngen gens.Finish(" + tc.finish + ")\n",
+			})
+			cfg := Config{Root: dir, CacheDir: t.TempDir(), Target: types.X86_64Windows, LazyStd: true}
+			s, err := NewSession(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cold := s.Check()
+			expectLines(t, cold, tc.at+":E0905")
+			if len(cold.Report.Diags) == 1 {
+				f, ok := cold.Report.Diags[0].Diag.FactValue("sealed_gen")
+				if got := diag.Location(cold.Sources, f.At); !ok || got != tc.sealedAt {
+					t.Errorf("sealed_gen = %s (%v), want %s", got, ok, tc.sealedAt)
+				}
+			}
+			if s.w == nil {
+				t.Fatal("no world after the check")
+			}
+			if _, ok := s.w.items.ByKey(types.ItemKey("a", "Joined")); ok {
+				t.Error("the joined declaration was declared")
+			}
+			if warm := frontCheck(t, cfg); string(jsonOf(t, warm)) != string(jsonOf(t, cold)) {
+				t.Errorf("warm --json %s, cold %s", jsonOf(t, warm), jsonOf(t, cold))
+			}
+		})
+	}
+}
+
+// TestGen_SealPrefixFromUnprivilegedLine: a generator with no grant emits a
+// lone `export` in front of a sealed run's private function or struct. The
+// joined declaration is E0905 at that line and is not declared, so neither
+// the module, another run nor an importer reaches the sealed items through
+// it.
+func TestGen_SealPrefixFromUnprivilegedLine(t *testing.T) {
+	t.Parallel()
+	dir := writeTree(t, map[string]string{
+		"pkg.mk":       `const Package = pkg.Package(name: "p", unsafe_modules: ["gens"])`,
+		"evil/evil.mk": "export Prefix(g: mut Gen) {\n    g.Emit(quote { export })\n}\n",
+		"gens/gens.mk": `export Make(g: mut Gen) {
+    secret := g.Ident("Secret")
+    slot := g.Ident("Slot")
+    g.Seal()
+    g.Emit(quote {
+        $(secret)(): int {
+            return 7
+        }
+
+        export struct $(slot) {
+            table: int
+        }
+
+        export $(g.Ident("NewSlot"))(): $(slot) {
+            return $(slot)(table: $(secret)())
+        }
+    })
+}
+
+export MakeStruct(g: mut Gen) {
+    inner := g.Ident("Inner")
+    g.Seal()
+    g.Emit(quote {
+        struct $(inner) {
+            secret: int
+        }
+
+        export $(g.Ident("Wrap"))(): int {
+            i := $(inner)(secret: 1)
+            return i.secret
+        }
+    })
+}
+`,
+		"app/app.mk": `import gens
+import evil
+
+gen evil.Prefix()
+gen gens.Make()
+
+Probe(): int {
+    return Secret()
+}
+
+ProbeField(s: &Slot): int {
+    return s.table
+}
+`,
+		"app2/app2.mk": `import gens
+import evil
+
+gen evil.Prefix()
+gen gens.MakeStruct()
+
+ProbeInner(): int {
+    i := Inner(secret: 5)
+    return i.secret
+}
+`,
+		"other/other.mk": "import app\n\nexport CallSecret(): int {\n    return app.Secret()\n}\n",
+	})
+	cfg := Config{Root: dir, CacheDir: t.TempDir(), LazyStd: true}
+	s, err := NewSession(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cold := s.Check()
+	expectLines(t, cold, "app/app.mk:4:1:E0905", "app2/app2.mk:4:1:E0905")
+	for _, e := range cold.Report.Diags {
+		d := e.Diag
+		at := diag.Location(cold.Sources, d.At)
+		f, ok := d.FactValue("sealed_gen")
+		if want := strings.Replace(at, ":4:1", ":5:1", 1); !ok || diag.Location(cold.Sources, f.At) != want {
+			t.Errorf("%v at %s cites sealed_gen %v, want %s", d.Code, at, ok, want)
+		}
+	}
+	if s.w == nil {
+		t.Fatal("no world after the check")
+	}
+	if _, ok := s.w.items.ByKey(types.ItemKey("app", "Slot")); !ok {
+		t.Error("the sealed run's own declaration Slot is missing")
+	}
+	for _, k := range []types.Key{types.ItemKey("app", "Secret"), types.ItemKey("app2", "Inner")} {
+		if _, ok := s.w.items.ByKey(k); ok {
+			t.Errorf("%s was declared from the joined text", k)
+		}
+	}
+	if warm := frontCheck(t, cfg); string(jsonOf(t, warm)) != string(jsonOf(t, cold)) {
+		t.Errorf("warm --json %s, cold %s", jsonOf(t, warm), jsonOf(t, cold))
 	}
 }
