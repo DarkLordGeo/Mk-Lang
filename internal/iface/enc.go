@@ -25,13 +25,12 @@ import (
 	"mk/internal/source"
 )
 
-// FormatVersion is written into every store-form header; every domain string
-// ends in "v7" for it (DomPGO, DomData and DomDataFail, which mirror other
-// packages' domains, excepted). A change to any encoding bumps it (and the
-// build ID changes anyway, because the encoder is in the binary).
-const FormatVersion = 7
+// FormatVersion is written into every store-form header. It is separate
+// from the hash domains so new optional data need not change the hashes
+// of values that do not carry it.
+const FormatVersion = 8
 
-// Domains, frozen per FormatVersion.
+// Hash domains for their respective encodings.
 const (
 	DomType     = "mk.ty.v7"
 	DomErrSet   = "mk.errset.v7"

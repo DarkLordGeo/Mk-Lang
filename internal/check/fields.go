@@ -68,13 +68,13 @@ func (u *unit) fieldsLoop(s *ast.ForStmt, h *ast.InHead, src *ast.FieldsSource) 
 	case types.KParam:
 		u.fieldsGeneric(s, h, xt, muts)
 	case types.KRecord, types.KNamed:
-		names, ftypes, ok := u.visibleFields(xt)
+		names, ftypes, indices, ok := u.visibleFields(xt)
 		if !ok {
 			u.err(diag.E0301, inner.Span(), "a fields loop is over a struct or a record, found `"+u.str(xt)+"`").Text("reason", "fields-of").Text("found", u.str(xt))
 			return
 		}
 		u.cFnFields(inner.Span(), xt, ftypes) // E1101
-		u.fieldsConcrete(s, h, names, ftypes, muts)
+		u.fieldsConcrete(s, h, names, ftypes, indices, muts)
 	default:
 		u.err(diag.E0301, inner.Span(), "a fields loop is over a struct or a record, found `"+u.str(xt)+"`").Text("reason", "fields-of").Text("found", u.str(xt))
 	}
@@ -130,35 +130,39 @@ func (u *unit) fieldValRef(elem types.TypeID, mut bool) types.TypeID {
 
 // visibleFields are the fields a fields loop sees: every field of a
 // record (sorted order); all fields of a struct of this module outside a
-// generic body; its exported fields otherwise.
-func (u *unit) visibleFields(t types.TypeID) ([]string, []types.TypeID, bool) {
+// generic body, subject to sealing; its exported fields otherwise.
+func (u *unit) visibleFields(t types.TypeID) ([]string, []types.TypeID, []uint32, bool) {
 	ty := u.tab.Get(t)
 	var names []string
 	var ts []types.TypeID
+	var indices []uint32
 	switch ty.Kind {
 	case types.KRecord:
-		for _, f := range ty.Fields {
+		for i, f := range ty.Fields {
 			names = append(names, u.c.cfg.Interner.Str(f.Name))
 			ts = append(ts, f.Type)
+			indices = append(indices, uint32(i))
 		}
-		return names, ts, true
+		return names, ts, indices, true
 	case types.KNamed:
 		it := u.c.cfg.Items.Get(ty.Item)
 		sd, ok := u.c.declOfItem(it).(*types.StructDecl)
 		if !ok {
-			return nil, nil, false
+			return nil, nil, nil, false
 		}
 		all := it.Module == u.m.ID && len(u.x.gens) == 0
-		for _, f := range sd.Fields {
-			if all || f.Exported {
+		from := u.accessFrom()
+		for i, f := range sd.Fields {
+			if (all || f.Exported) && u.c.canSeeField(from, it, f) != accessSealed {
 				names = append(names, u.c.cfg.Interner.Str(f.Name))
 				ts = append(ts, u.c.subst(f.Type, ty.Args, types.NoType))
+				indices = append(indices, uint32(i))
 			}
 		}
 		u.x.rec.fields(it.Key, all)
-		return names, ts, true
+		return names, ts, indices, true
 	}
-	return nil, nil, false
+	return nil, nil, nil, false
 }
 
 // fieldsGeneric is the generic form: x: &A or mut A with A: Fields[B]. The
@@ -235,7 +239,7 @@ func (u *unit) fieldsGeneric(s *ast.ForStmt, h *ast.InHead, a types.TypeID, muts
 // Each copy is checked into the unit's scratch tables for its nesting depth,
 // allocated once per unit and depth, and only the loop's own node range is
 // copied out, so a copy costs the loop's size, not the unit's.
-func (u *unit) fieldsConcrete(s *ast.ForStmt, h *ast.InHead, names []string, ftypes []types.TypeID, muts []bool) {
+func (u *unit) fieldsConcrete(s *ast.ForStmt, h *ast.InHead, names []string, ftypes []types.TypeID, indices []uint32, muts []bool) {
 	lo, _ := nodeRange(h)
 	_, hi := nodeRange(s.Body)
 	size := int(hi-lo) + 1
@@ -301,7 +305,7 @@ func (u *unit) fieldsConcrete(s *ast.ForStmt, h *ast.InHead, names []string, fty
 			u.declLocal[d.node] = fresh
 		}
 		idx := int32(len(u.b.Unrolled))
-		u.b.Unrolled = append(u.b.Unrolled, Copy{Loop: s.ID(), Field: uint32(k), Parent: saved.parent, Base: lo})
+		u.b.Unrolled = append(u.b.Unrolled, Copy{Loop: s.ID(), Field: indices[k], Parent: saved.parent, Base: lo})
 		u.copyAt = idx
 		u.bindName(h.Key, types.Str)
 		if h.Key != nil {

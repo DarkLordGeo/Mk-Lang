@@ -151,7 +151,12 @@ func (w *walker) member(mod types.ModuleID, x *ast.Ident, p pos, hs []holder) Re
 		}
 		d := diag.New(diag.E0204, x.Span(), "`"+spell+"` is not exported by `"+rec.path+"`").
 			Text("item", spell).Loc("declared_at", it.Span).Text("module", rec.path)
-		d.Alt("export `" + spell + "` from `" + rec.path + "`").Alt("use an exported function of `" + rec.path + "`")
+		if it.Kind == types.KindFunc && it.Origin != nil && it.Origin.Sealed {
+			d.Message = "`" + spell + "` is private to its generated output"
+			d.Loc("gen_line", it.Origin.Gen)
+		} else {
+			d.Alt("export `" + spell + "` from `" + rec.path + "`").Alt("use an exported function of `" + rec.path + "`")
+		}
 		w.report(d, source.NoSymbol)
 		w.fs.setRef(x.ID(), poisonRef)
 		return Ref{Kind: RefPoison, Segs: 2}

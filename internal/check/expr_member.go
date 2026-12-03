@@ -139,7 +139,8 @@ func (u *unit) privateMethod(at source.Span, mb Member) {
 	}
 	items := u.c.cfg.Items
 	it := items.Get(mb.Item)
-	if u.c.canSee(u.accessFrom(), it) == accessAllowed {
+	access := u.c.canSee(u.accessFrom(), it)
+	if access == accessAllowed {
 		return
 	}
 	owner := ""
@@ -150,6 +151,10 @@ func (u *unit) privateMethod(at source.Span, mb Member) {
 		owner = u.str(it.OwnerPrim)
 	}
 	spell := owner + "." + u.c.cfg.Interner.Str(it.Name)
+	if access == accessSealed {
+		u.sealedName(at, it, spell)
+		return
+	}
 	mod := items.Module(it.Module).Path
 	u.err(diag.E0204, at, "`"+spell+"` is not exported by `"+mod+"`").In(diag.PhaseTypes).
 		Text("item", spell).Loc("declared_at", it.Span).Text("module", mod).
@@ -219,11 +224,15 @@ func (u *unit) memberMiss(t types.TypeID, name *ast.Ident) {
 			it := u.c.cfg.Items.Get(mb.Item)
 			if mb.Kind == MemberField {
 				fields := declFields(u.c.declOfItem(it))
+				u.x.rec.fields(it.Key, it.Module == from.module)
 				if int(mb.Field) >= len(fields) || u.c.canSeeField(from, it, fields[mb.Field]) != accessAllowed {
 					continue
 				}
-			} else if u.c.canSee(from, it) != accessAllowed {
-				continue
+			} else {
+				u.x.rec.signature(it.Key)
+				if u.c.canSee(from, it) != accessAllowed {
+					continue
+				}
 			}
 		}
 		if !seen[mb.Name] {
@@ -472,10 +481,16 @@ func (u *unit) fieldUse(fe *ast.FieldExpr, v types.TypeID, mb Member) types.Type
 	*u.b.use(fe.ID()) = Use{Kind: UseField, Item: it.ID, Index: mb.Field}
 	u.cFnPointer(fe, it, f.Type) // E1101
 	u.x.rec.fields(it.Key, !f.Exported)
-	if it.Kind == types.KindStruct && u.c.canSeeField(u.accessFrom(), it, f) != accessAllowed {
-		nm := u.c.cfg.Interner.Str(f.Name)
-		u.err(diag.E0204, fe.Name.Span(), "field `"+nm+"` of `"+u.str(v)+"` is private to its module").In(diag.PhaseTypes).
-			Text("field", nm).Text("type", u.str(v))
+	if it.Kind == types.KindStruct {
+		if access := u.c.canSeeField(u.accessFrom(), it, f); access != accessAllowed {
+			nm := u.c.cfg.Interner.Str(f.Name)
+			if access == accessSealed {
+				u.b.Diags = append(u.b.Diags, sealedField(fe.Name.Span(), it, nm, u.str(v)))
+			} else {
+				u.err(diag.E0204, fe.Name.Span(), "field `"+nm+"` of `"+u.str(v)+"` is private to its module").In(diag.PhaseTypes).
+					Text("field", nm).Text("type", u.str(v))
+			}
+		}
 	}
 	var args []types.GenericArg
 	if ty := u.tab.Get(v); ty.Kind == types.KNamed {

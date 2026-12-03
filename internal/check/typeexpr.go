@@ -624,6 +624,9 @@ func (x *tctx) errorMembers(n ast.Node, ms *[]types.ErrorMember) bool {
 func (x *tctx) fnType(n *ast.FnType) types.TypeID {
 	tab := x.tab()
 	sig := &types.Signature{Span: n.Span(), Generics: x.gens, Exported: x.item != nil && x.item.Exported}
+	if x.item != nil {
+		sig.Item = x.item.ID
+	}
 	bad := false
 	var into [][]intoClause
 	for _, fp := range n.Params {

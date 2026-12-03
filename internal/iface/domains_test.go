@@ -1,7 +1,7 @@
 // Why: two encodings sharing a hash domain could collide in the cache.
 // What: TestDomainsUnique over iface's domain table.
 // How: checks that every domain is distinct, is an "mk." name and ends in the
-// FormatVersion suffix.
+// hash format's suffix.
 
 package iface
 
@@ -13,7 +13,7 @@ import (
 )
 
 // TestDomainsUnique: every domain of the table is distinct, is an
-// "mk." name, and ends in the FormatVersion suffix; pgo's profile domain is
+// "mk." name, and ends in the hash format's suffix; pgo's profile domain is
 // among them.
 func TestDomainsUnique(t *testing.T) {
 	seen := map[string]bool{}
@@ -26,7 +26,7 @@ func TestDomainsUnique(t *testing.T) {
 			continue // pgo's own domain and the data file domains: not iface encodings
 		}
 		if !strings.HasPrefix(d, "mk.") || !strings.HasSuffix(d, ".v7") {
-			t.Errorf("domain %q is not mk.<name>.v7 (FormatVersion 7)", d)
+			t.Errorf("domain %q is not mk.<name>.v7", d)
 		}
 	}
 	if !seen[DomPGO] || DomPGO != "mk.pgo.v1" {

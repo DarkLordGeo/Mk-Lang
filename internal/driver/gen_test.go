@@ -94,10 +94,23 @@ export Read(): int {
 		{"other invocation", "\ngen gens.Make(false)\n", "app/app.mk:14:1:E0204"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			manifest := `const Package = pkg.Package(name: "p", unsafe_modules: ["gens"])`
+			program := app + tc.extra
+			if tc.want == "" {
+				manifest = strings.Replace(manifest, `name: "p",`, `name: "p", bins: [pkg.Bin(name: "app", root: "app")],`, 1)
+				program += `
+const Answer: int = Read()
+
+export Main(sys: &System) {
+    Assert(Answer == 42)
+    Assert(Read() == 42)
+}
+`
+			}
 			dir := writeTree(t, map[string]string{
-				"pkg.mk":       `const Package = pkg.Package(name: "p", unsafe_modules: ["gens"])`,
+				"pkg.mk":       manifest,
 				"gens/gens.mk": gens,
-				"app/app.mk":   app + tc.extra,
+				"app/app.mk":   program,
 			})
 			cfg := Config{Root: dir, CacheDir: t.TempDir()}
 			cold := frontCheck(t, cfg)
@@ -107,6 +120,27 @@ export Read(): int {
 				clean(t, warm)
 				if !slices.Contains(warm.Trace.ModulesFromCache, "app") {
 					t.Fatalf("generated module did not come from cache: %v", warm.Trace.ModulesFromCache)
+				}
+				for _, row := range []struct {
+					name    string
+					profile types.Profile
+					backend BackendMode
+				}{
+					{"llvm dev", types.Dev, BackendLLVM},
+					{"llvm release", types.Release, BackendLLVM},
+					{"native dev", types.Dev, BackendNative},
+				} {
+					t.Run(row.name, func(t *testing.T) {
+						target := HostTarget()
+						if row.backend == BackendNative && target != types.X86_64Windows && target != types.X86_64Linux {
+							t.Skip("native backend requires a supported x86_64 host")
+						}
+						build := cfg
+						build.Target, build.Profile, build.Backend = target, row.profile, row.backend
+						build.Tools, build.LazyStd, build.Jobs = needTools(t), true, 2
+						result, _ := buildRunCfg(t, build)
+						clean(t, result)
+					})
 				}
 				return
 			}

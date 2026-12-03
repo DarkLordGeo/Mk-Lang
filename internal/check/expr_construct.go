@@ -127,10 +127,14 @@ func (u *unit) construct(e *ast.CallExpr, h head, variant int, name ast.Node, wa
 	if it.Kind == types.KindStruct {
 		from := u.accessFrom()
 		for _, f := range fields {
-			if c.canSeeField(from, it, f) != accessAllowed {
+			if access := c.canSeeField(from, it, f); access != accessAllowed {
 				fn := u.c.cfg.Interner.Str(f.Name)
-				u.err(diag.E0204, e.Span(), "`"+tname+"` has private fields and cannot be constructed outside its module").In(diag.PhaseTypes).
-					Text("field", fn).Text("type", tname)
+				if access == accessSealed {
+					u.b.Diags = append(u.b.Diags, sealedField(e.Span(), it, fn, tname))
+				} else {
+					u.err(diag.E0204, e.Span(), "`"+tname+"` has private fields and cannot be constructed outside its module").In(diag.PhaseTypes).
+						Text("field", fn).Text("type", tname)
+				}
 				break
 			}
 		}

@@ -87,7 +87,7 @@ func (b *build) stage4(m *modNode, rm *resolve.Module) {
 	var preview *resolve.GenPreview
 	if pass.NeedsStage4b() {
 		if out4a := pass.Stage4aPreview(); out4a != nil && out4a.AST != nil && len(out4a.AST.Items) > 0 {
-			preview = rm.AddGeneratedPreview(toGeneratedFile(out4a, pass))
+			preview = rm.AddGeneratedPreview(toGeneratedFile(out4a, pass, w.items))
 			view4b := genViewFor()
 			ctx4b := newCtx(view4b)
 			updated := make(map[int]gen.Line)
@@ -136,16 +136,16 @@ func (b *build) stage4(m *modNode, rm *resolve.Module) {
 		}
 	}
 	if preview != nil && st.out.AST != nil {
-		rm.CommitGenerated(preview, toGeneratedFile(st.out, pass))
+		rm.CommitGenerated(preview, toGeneratedFile(st.out, pass, w.items))
 		return
 	}
 	if st.out.AST == nil {
 		return
 	}
-	rm.AddGenerated([]resolve.GeneratedFile{toGeneratedFile(st.out, pass)})
+	rm.AddGenerated([]resolve.GeneratedFile{toGeneratedFile(st.out, pass, w.items)})
 }
 
-func toGeneratedFile(out *gen.Output, pass *gen.Pass) resolve.GeneratedFile {
+func toGeneratedFile(out *gen.Output, pass *gen.Pass, items *types.Items) resolve.GeneratedFile {
 	gf := resolve.GeneratedFile{File: out.AST}
 	// Output records line keys rather than slots. They can have gaps, and
 	// preview and final output may group the same lines differently.
@@ -182,6 +182,9 @@ func toGeneratedFile(out *gen.Output, pass *gen.Pass) resolve.GeneratedFile {
 		}
 		if slot, ok := slots[first.Line]; sameRun && ok {
 			origin.GenModule, origin.Sealed = pass.LineProvenance(slot)
+			if origin.Sealed {
+				origin.GenRun = items.Get(lines[slot].Item).Key
+			}
 		}
 		gf.Origins = append(gf.Origins, resolve.NodeOrigin{Node: it.ID(), Origin: origin})
 	}
@@ -200,7 +203,7 @@ func (b *build) settleGen(m *modNode, rm *resolve.Module, gs []*diag.Diagnostic)
 	out := make([]*diag.Diagnostic, 0, len(gs))
 	for _, d := range gs {
 		m.noteGen(d)
-		out = append(out, gen.Wrap(d, m.gen.out))
+		out = append(out, wrapGenDiagnostic(d, m.gen.out))
 	}
 	return append(out, m.gen.ctx.Finish(m.gen.out, func(n source.Symbol) types.ItemID {
 		if id, ok := rm.Lookup(n); ok {
@@ -222,9 +225,23 @@ func (m *modNode) genWrap(ds []*diag.Diagnostic) []*diag.Diagnostic {
 	}
 	out := make([]*diag.Diagnostic, len(ds))
 	for i, d := range ds {
-		out[i] = gen.Wrap(d, m.gen.out)
+		out[i] = wrapGenDiagnostic(d, m.gen.out)
 	}
 	return out
+}
+
+// A sealed-access violation has two gen lines: the offending output's line
+// anchors the report, and gen_line names the output that owns the member.
+func wrapGenDiagnostic(d *diag.Diagnostic, out *gen.Output) *diag.Diagnostic {
+	w := gen.Wrap(d, out)
+	if w != d && d.Code == diag.E0204 {
+		if _, ok := d.FactValue("gen_line"); ok {
+			cp := *d
+			cp.At = w.At
+			return &cp
+		}
+	}
+	return w
 }
 
 // noteGen marks an unknown-name E0201 of m that a gen line may cause: the

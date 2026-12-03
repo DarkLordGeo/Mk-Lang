@@ -4013,7 +4013,7 @@ elsewhere
 ```
 
 - The struct's name is always written. Type arguments are never written: `Both(first: 0)`, not `Both[int](first: 0)` (E0101).
-- Outside the struct's module, a pattern may name only exported fields (E0204).
+- Outside the struct's module, a pattern may name only exported fields (E0204). For a sealed struct, only items of its generator invocation may name private fields.
 - A record has no pattern in a `match` (E0101). Take it apart with a [destructuring binding](#destructuring), or compare its fields with `if`.
 
 ### Literal patterns
@@ -4557,7 +4557,7 @@ export Main(sys: &System): WriteError!void {
 - `var` before the pattern makes every binding `var`.
 - A pattern that can fail, such as a literal, is E0306. Use `match`.
 - Only a record, a struct or an array pattern destructures. A variant, an error's, `some`, `ok` or `err` pattern on the left of `:=` is E0306: take an enum or an optional apart with `match`, or an optional with `if v := o`. An error is read by its fields (`e.code`) or taken apart with `match e { Bad(code) { ... } }`. When the value may be one of several errors, `match` is the only form, with an arm for each of them or `_`.
-- Outside the struct's module, a struct with private fields cannot be destructured (E0204).
+- Outside the struct's module, a struct with private fields cannot be destructured, even with `..` (E0204). For a sealed struct, only items of its generator invocation may destructure it if it has private fields.
 - A `for` loop may destructure each element with a record pattern: `for (key, value) in m.Iter()`. A struct pattern there is E0101. See [`for`](#for-loops).
 
 An array pattern `[a, b] := xs` takes a fixed array `[N]T` apart by position: the i-th name binds element i. It is how a function consumes an array of [linear](#linear-and-view-structs) values, whose elements cannot be moved out one at a time (`xs[0]` is E0409, see [R4](memory.md#r4-places-and-moves-out-of-them)).
@@ -4663,7 +4663,7 @@ Name(b: Bag): str {
 | Code | Name | Reported for |
 |---|---|---|
 | E0101 | syntax | `..` in a `match` pattern; alternatives that bind names; a record as a pattern; type arguments in a pattern; a struct pattern in a `for` head; anything but a name in an array pattern; a destructure that names nothing but a struct with no fields ([destructuring](#destructuring)) |
-| E0204 | not-exported | A pattern or destructure that names private fields of another module's struct |
+| E0204 | not-exported | A pattern naming a private field or a destructure of a struct with private fields outside the module or sealed output that owns it |
 | E0206 | duplicate-name | A binding that shadows a local, a parameter or a const generic ([bindings](#bindings-and-wildcards)) |
 | E0207 | naming | A binding that is not `snake_case`, often a variant written without its dot or a const that is not in scope ([variants](#variant-patterns), [bindings](#bindings-and-wildcards)) |
 | E0208 | unused | A binding that is never used ([bindings](#bindings-and-wildcards)) |
@@ -8400,7 +8400,7 @@ These types are in the prelude, so a generator module needs no import for them. 
 | Method | Gives |
 |---|---|
 | `g.Emit(c)` | Appends the items of `c` to the output. They may not include `gen` or `import` (E0905) |
-| `g.Seal()` | Seals the whole run's output, including items already emitted. A declaration made by more than one run is not sealed. The generator's defining module must be part of the standard library or listed in its package's `unsafe_modules`. Otherwise reports E0903 at the `gen` line and discards the run's output |
+| `g.Seal()` | Seals the whole run's output, including earlier emissions. Only items of that invocation can name its private struct fields or functions, even in the same module. E0204 cites the sealing `gen` line. A declaration made by more than one run is not sealed. The generator's defining module must be part of the standard library or listed in its package's `unsafe_modules`. Otherwise reports E0903 at the `gen` line and discards the run's output |
 | `g.Block()` | An empty `Block`; `b.Add(c)` appends a statement |
 | `g.Str(s)`, `g.Ident(s)` | `s` as a string literal, or as an identifier (a keyword or non-identifier is E0901) |
 | `g.Fresh(base)` | An identifier unique in the module, built from `base` |
@@ -9957,7 +9957,7 @@ All of it is checked and linked here, and none of it has run on a Mac yet.
 | E0101 | syntax | A wildcard import, `export impl` ([imports](#imports), [exports](#exports-and-visibility)) |
 | E0201 | unknown-name | A name from another file's import, or one a per-target module lacks ([files](#modules-and-files), [per-target](#per-target-modules)) |
 | E0202 | unknown-module | An import of no module, a reserved directory, a std-internal module, a module the target lacks, a bad `pkg.Bin` `cpu` or `link_script` ([import paths](#import-paths), [freestanding](#freestanding)) |
-| E0204 | not-exported | A private free function, type, constant, error, global or field, or a struct with private fields built outside its module ([exports](#exports-and-visibility)) |
+| E0204 | not-exported | A private item or field used outside its module, a struct with private fields built outside its module, or a sealed private field or function used outside its generator invocation ([exports](#exports-and-visibility), [generator API](#the-generator-api)) |
 | E0205 | import-cycle | Imports that form a cycle ([cycles](#import-cycles)) |
 | E0206 | duplicate-name | Two imports binding one name, two directories with one import path ([imports](#imports), [import paths](#import-paths)) |
 | E0208 | unused | An import the file never uses ([imports](#imports)) |

@@ -454,10 +454,18 @@ func (u *unit) patFields(p ast.Pattern, fields []*ast.PatField, fs []types.Field
 			continue
 		}
 		seen[k] = true
-		if owner != nil && u.c.canSeeField(from, owner, fs[k]) != accessAllowed {
+		access := accessAllowed
+		if owner != nil {
+			access = u.c.canSeeField(from, owner, fs[k])
+		}
+		if access != accessAllowed {
 			nm := in.Str(fs[k].Name)
-			u.err(diag.E0204, f.Name.Span(), "field `"+nm+"` of `"+u.str(t)+"` is private to its module").In(diag.PhaseTypes).
-				Text("field", nm).Text("type", u.str(t))
+			if access == accessSealed {
+				u.b.Diags = append(u.b.Diags, sealedField(f.Name.Span(), owner, nm, u.str(t)))
+			} else {
+				u.err(diag.E0204, f.Name.Span(), "field `"+nm+"` of `"+u.str(t)+"` is private to its module").In(diag.PhaseTypes).
+					Text("field", nm).Text("type", u.str(t))
+			}
 			u.poisonFields([]*ast.PatField{f})
 			continue
 		}

@@ -156,6 +156,7 @@ type GenOrigin struct {
 	Emitter   source.Span
 	Gen       source.Span
 	GenModule Key // the module that defines the generator, not the output's module
+	GenRun    Key // the gen item's key, for hashing a sealed declaration's access rule
 	Sealed    bool
 }
 
