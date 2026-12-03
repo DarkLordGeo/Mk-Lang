@@ -365,7 +365,7 @@ func rtsRun(t *testing.T, exe string, i int, limit time.Duration, env ...string)
 	ctx, cancel := context.WithTimeout(context.Background(), limit)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, exe, fmt.Sprint(i))
-	cmd.Dir = filepath.Dir(exe)
+	cmd.Dir = t.TempDir()
 	// Standard input is a pipe kept open and empty until the process ends,
 	// so a read of it blocks: the RT-F13 blocks read it through the pool on
 	// Windows and interrupt the read (MK_TEST_STDIN=open tells them they

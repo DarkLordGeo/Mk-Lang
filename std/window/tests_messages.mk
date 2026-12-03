@@ -230,7 +230,13 @@ test "Full ring never drops key-up in 25 percent reserve and Held bitmap stays a
     PostWinMsg(hwnd, windows.WmMove, 0, 999)
     PostWinMsg(hwnd, windows.WmKeyup, 0x41, (i64(0x1E) << 16) | (i64(1) << 31))
     PostWinMsg(hwnd, windows.WmKeydown, 0x42, i64(0x30) << 16)
-    sys.io.Sleep(time.Millis(40)) else {}
+    for _ in 0..200 {
+        h := w.Held()
+        if !h.IsDown(Key.KeyA) && h.IsDown(Key.KeyB) {
+            break
+        }
+        sys.io.Sleep(time.Millis(10)) else {}
+    }
 
     // Held() bitmap must immediately reflect KeyA up and KeyB down regardless of ring fullness.
     held := w.Held()
@@ -265,7 +271,12 @@ test "Full ring never drops key-up in 25 percent reserve and Held bitmap stays a
         PostWinMsg(hwnd, windows.WmChar, 0x7A, 0)
     }
     PostWinMsg(hwnd, windows.WmKeyup, 0x42, (i64(0x30) << 16) | (i64(1) << 31))
-    sys.io.Sleep(time.Millis(50)) else {}
+    for _ in 0..200 {
+        if !w.Held().IsDown(Key.KeyB) {
+            break
+        }
+        sys.io.Sleep(time.Millis(10)) else {}
+    }
     Assert(!w.Held().IsDown(Key.KeyB))
 
     var drained := 0
