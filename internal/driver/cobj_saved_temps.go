@@ -1,9 +1,9 @@
 // Why: Clang's saved intermediates use the source basename, so separate
 // builds in one package directory can otherwise read each other's files.
 // What: compileCWithSavedTemps isolates explicit -save-temps jobs.
-// How: run Clang in the package root with object-directory mode and a private
-// output directory. Remap its path in debug information and move only the
-// completed outputs to their usual destinations after Clang exits.
+// How: run Clang in the package root with object-directory mode and a
+// private output directory per job in the build's work tree. Keep the
+// object and its side files there so Clang records their final paths.
 
 package driver
 
@@ -12,33 +12,26 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 
 	"mk/internal/toolchain"
 )
 
-func compileCWithSavedTemps(ctx context.Context, tools *toolchain.Tools, j toolchain.CJob) error {
-	i, cwd := cobjSaveTemps(j.Flags)
+func compileCWithSavedTemps(ctx context.Context, tools *toolchain.Tools, j toolchain.CJob, i int, cwd bool) error {
 	if i < 0 {
 		return tools.CompileC(ctx, j)
 	}
-	out := filepath.Dir(j.Output)
-	dir, err := os.MkdirTemp(out, "save-")
-	if err != nil {
+	dir := filepath.Dir(j.Output)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("create directory for saved C intermediates: %w", err)
 	}
-	defer os.RemoveAll(dir)
 
-	// Keep the original job's paths and arguments for the cache and depfile.
-	// Clang can name the preprocessed input in debug info even though the
-	// file it describes is the original C source.
-	stage := j
-	stage.Output = filepath.Join(dir, filepath.Base(j.Output))
-	stage.Flags = slices.Clone(j.Flags)
-	stage.Flags[i] = "-save-temps=obj"
-	stage.Flags = append(stage.Flags, "-ffile-prefix-map="+dir+"=.")
-	if err := tools.CompileC(ctx, stage); err != nil {
+	// The debug unit describes the source, not the preprocessed input.
+	// Name it before any user overrides or option terminator.
+	flags := []string{"-Xclang", "-main-file-name", "-Xclang", j.Input}
+	j.Flags = append(flags, j.Flags...)
+	j.Flags[len(flags)+i] = "-save-temps=obj"
+	if err := tools.CompileC(ctx, j); err != nil || !cwd {
 		return err
 	}
 
@@ -49,12 +42,11 @@ func compileCWithSavedTemps(ctx context.Context, tools *toolchain.Tools, j toolc
 	base := strings.TrimSuffix(filepath.Base(j.Input), filepath.Ext(j.Input))
 	for _, e := range entries {
 		name := e.Name()
-		dest := out
-		if cwd && (name == base+".i" || name == base+".bc" || name == base+".s") {
-			dest = j.WorkDir()
+		if name != base+".i" && name != base+".bc" && name != base+".s" {
+			continue
 		}
-		if err := moveFile(filepath.Join(dir, name), filepath.Join(dest, name)); err != nil {
-			return fmt.Errorf("place C output %s: %w", name, err)
+		if err := moveFile(filepath.Join(dir, name), filepath.Join(j.WorkDir(), name)); err != nil {
+			return fmt.Errorf("publish saved C intermediate %s: %w", name, err)
 		}
 	}
 	return nil

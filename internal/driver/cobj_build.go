@@ -44,6 +44,9 @@ type cobjJob struct {
 	flags []string
 	name  string
 
+	saveTemps int  // index of the explicit option in cj.Flags, or -1
+	saveCwd   bool // publish saved intermediates in the package root
+
 	cj       toolchain.CJob
 	src      []byte
 	args     []string
@@ -131,6 +134,13 @@ func (w *world) cObjectsOf(ctx context.Context, ci *cImports, dir string, tools 
 			j.cj.Flags = append(append(append(cobjReproFlags(j.rel), cflags...), ci.sysFlags...), j.flags...)
 			// The object depends on every header the compile reads.
 			j.cj.DepFile = filepath.Join(dir, j.name+".d")
+			j.saveTemps, j.saveCwd = cobjSaveTemps(j.cj.Flags)
+			if j.saveTemps >= 0 {
+				// Each build owns its work tree and each job its slot in it.
+				// Clang can use the final object path for side files without
+				// sharing a directory of intermediates with another job.
+				j.cj.Output = filepath.Join(dir, "unit-"+j.name, j.name+".o")
+			}
 		}
 		if j.src, err = os.ReadFile(j.in); err != nil {
 			return nil, nil, []*diag.Diagnostic{diag.Toolchain("fs", "read "+filepath.Base(j.in), pathErrText(err), "cannot read "+filepath.Base(j.in))}
@@ -147,7 +157,7 @@ func (w *world) cObjectsOf(ctx context.Context, ci *cImports, dir string, tools 
 		if j.asm {
 			j.err = tools.CompileAsm(ctx, j.cj)
 		} else {
-			j.err = compileCWithSavedTemps(ctx, tools, j.cj)
+			j.err = compileCWithSavedTemps(ctx, tools, j.cj, j.saveTemps, j.saveCwd)
 		}
 	}
 	faults := w.parallel(len(batch), func(k int) string { return "compile " + filepath.Base(batch[k].in) }, func(k int) { compile(batch[k]) })
