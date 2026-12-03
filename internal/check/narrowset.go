@@ -39,9 +39,11 @@ func (c *Checker) setMember(t types.TypeID, i uint32) bool {
 // setWalk is one setMember query; seen holds the (item, parameter) pairs
 // whose fields are being read, so a recursive type ends. incomplete is set
 // when it reads the fields of a struct or enum still being declared, whose
-// fields may not all be there yet.
+// fields may not all be there yet. rec records the fields read whether
+// or not they name the parameter in an error set.
 type setWalk struct {
 	c          *Checker
+	rec        recorder
 	seen       map[[2]uint32]bool
 	incomplete bool
 }
@@ -119,7 +121,10 @@ func (w *setWalk) fieldSet(item types.ItemID, k uint32) bool {
 		for _, v := range d.Variants {
 			fields = append(fields, v.Fields...)
 		}
+	default:
+		return false
 	}
+	w.rec.fields(it.Key, true)
 	for _, f := range fields {
 		if w.member(f.Type, k) {
 			return true
@@ -136,7 +141,7 @@ func (u *unit) setClash(c *ast.IsCond, idx int, x types.TypeID) bool {
 	case types.KErrorSet, types.KParam, types.KPoison:
 		return false
 	}
-	if !u.m.standsAsSet(u.it, u.sig, u.env, uint32(idx)) {
+	if !u.m.standsAsSet(u.it, u.sig, u.env, uint32(idx), u.x.rec) {
 		return false
 	}
 	name := u.c.cfg.Interner.Str(u.env.gen[idx].Name)
@@ -152,6 +157,7 @@ func (u *unit) setClash(c *ast.IsCond, idx int, x types.TypeID) bool {
 // as a bare set's member (selfNarrowing), nor when x is neither a set nor
 // a type parameter while T stands as a set (setClash). It is the judgement
 // of those two without their diagnostics, for a fn literal's narrowing.
+// Its field reads belong to the literal's declaration.
 func (m *Module) narrowsTo(it *types.Item, sig *types.Signature, env *Env, idx uint32, x types.TypeID) bool {
 	switch k := m.c.cfg.Types.Kind(x); {
 	case k != types.KErrorSet && m.c.namesParam(x, idx):
@@ -159,24 +165,29 @@ func (m *Module) narrowsTo(it *types.Item, sig *types.Signature, env *Env, idx u
 	case k == types.KErrorSet || k == types.KParam || k == types.KPoison:
 		return true
 	}
-	return !m.standsAsSet(it, sig, env, idx)
+	var rec recorder
+	if it != nil {
+		rec = m.rec(it)
+	}
+	return !m.standsAsSet(it, sig, env, idx, rec)
 }
 
 // standsAsSet reports whether parameter i of env, in item it of signature
 // sig (nil when not read yet), is an error set: named in one by the
 // signature, a bound, the syntax that holds the item, or env's narrowing.
-func (m *Module) standsAsSet(it *types.Item, sig *types.Signature, env *Env, i uint32) bool {
-	if m.declaredSet(it, sig, env.gen, i) {
+func (m *Module) standsAsSet(it *types.Item, sig *types.Signature, env *Env, i uint32, rec recorder) bool {
+	if m.declaredSet(it, sig, env.gen, i, rec) {
 		return true
 	}
+	w := setWalk{c: m.c, rec: rec}
 	for j, n := range env.narrow {
 		if n == types.NoType || uint32(j) == i {
 			continue
 		}
-		if m.c.setMember(n, i) {
+		if w.member(n, i) {
 			return true
 		}
-		if t := m.c.cfg.Types.Get(n); t.Kind == types.KParam && t.Index == i && m.declaredSet(it, sig, env.gen, uint32(j)) {
+		if t := m.c.cfg.Types.Get(n); t.Kind == types.KParam && t.Index == i && m.declaredSet(it, sig, env.gen, uint32(j), rec) {
 			return true
 		}
 	}
@@ -186,26 +197,15 @@ func (m *Module) standsAsSet(it *types.Item, sig *types.Signature, env *Env, i u
 // declaredSet reports whether parameter i is named in an error set by sig,
 // a bound of gens or the syntax that holds item it, as written (no
 // narrowing).
-func (m *Module) declaredSet(it *types.Item, sig *types.Signature, gens []types.GenericParam, i uint32) bool {
-	if sig != nil {
-		for _, p := range sig.Params {
-			if m.c.setMember(p.Type, i) {
-				return true
-			}
-		}
-		if m.c.setMember(sig.Result, i) {
-			return true
-		}
-		for _, mb := range m.c.cfg.Types.Members(sig.Errors) {
-			if mb.IsParam && mb.Param == i {
-				return true
-			}
-		}
+func (m *Module) declaredSet(it *types.Item, sig *types.Signature, gens []types.GenericParam, i uint32, rec recorder) bool {
+	w := setWalk{c: m.c, rec: rec}
+	if sig != nil && w.sigSet(sig, i) {
+		return true
 	}
 	for _, g := range gens {
 		for _, b := range g.Bounds {
 			for _, a := range b.Args {
-				if !a.IsConst && m.c.setMember(a.Type, i) {
+				if !a.IsConst && w.member(a.Type, i) {
 					return true
 				}
 			}
