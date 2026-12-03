@@ -647,7 +647,7 @@ export Sim.SetNetFaults(mut self, f: NetFaults) {
 }
 
 /// Drops every datagram sent to `port` while `on` is true. O(blackholed
-/// ports); grows the blackhole list on the process heap if needed.
+/// ports); allocates on the process heap only when the blackhole list grows.
 export Sim.Blackhole(mut self, port: int, on: bool) {
     LockSlot(self.slot)
     w := self.World()

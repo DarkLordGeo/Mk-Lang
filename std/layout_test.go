@@ -449,6 +449,7 @@ enum FlowKind {
 }
 
 Gen.Emit(mut self, c: Code)
+Gen.Seal(mut self)
 Gen.Block(&self): Block
 Gen.Arena(&self): &Arena
 Gen.Fail(mut self, msg: str)

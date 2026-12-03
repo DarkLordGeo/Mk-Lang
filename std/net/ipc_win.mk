@@ -81,8 +81,8 @@ PipeWriteExact(io: Io, h: uint, data: []u8): Error!void {
     }
 }
 
-/// Returns the current process's Windows process ID, or `Unsupported` outside
-/// Windows. O(1); allocates nothing.
+/// Returns the current process's Windows process ID. Fails with `Unsupported`
+/// outside Windows. O(1); allocates nothing.
 export WinCurrentPid(): Error!u32 {
     v := try CheckSys(sys.WinCurrentPid())
     return Trunc[u32](v)
@@ -136,6 +136,7 @@ export linear struct WinPipe {
 /// with the default security descriptor. Fails with `Unsupported` off Windows
 /// or under a simulated `Io`, `InvalidAddress` for a malformed pipe path,
 /// `AddrInUse` if another server already holds that name, or `Canceled`.
+/// O(name.Len()) plus one runtime call; allocates nothing.
 export ListenWinPipe(io: Io, name: str): Error!WinPipeListener {
     return try ListenWinPipeWith(io, name, "")
 }
@@ -146,7 +147,9 @@ export ListenWinPipe(io: Io, name: str): Error!WinPipeListener {
 /// so a broker decides who may connect: a client the DACL does not admit
 /// fails to dial with `Os(code: 5)`. Fails as `ListenWinPipe`, and with
 /// `InvalidAddress` for an SDDL string longer than 4095 UTF-16 units and
-/// `Os` with the system's code for a malformed one.
+/// `Os` with the system's code for a malformed one. O(name.Len() + sddl.Len())
+/// plus OS calls; allocates the security descriptor via Windows LocalAlloc
+/// when `sddl` is non-empty (freed by `Close`).
 export ListenWinPipeWith(io: Io, name: str, sddl: str): Error!WinPipeListener {
     try CancelPoint(io)
     if !core.IsNative(io) {
@@ -212,7 +215,8 @@ PinPeer(h: uint, server: bool, at: u64): Error!WinPipe {
 /// the PID's new owner, so a broker that hands handles to clients accepts
 /// promptly and guards the pipe with `ListenWinPipeWith`.
 /// Fails with `Canceled`, `Unsupported`, `Reset` when the client exited
-/// before it could be held, or `Os`.
+/// before it could be held, or `Os`. O(1) runtime calls besides any wait;
+/// allocates one runtime pipe handle slot.
 export WinPipeListener.Accept(mut self, io: Io): Error!WinPipe {
     try CancelPoint(io)
     if !core.IsNative(io) {
@@ -262,7 +266,8 @@ export WinPipeListener.Accept(mut self, io: Io): Error!WinPipe {
     return try PinPeer(inst, true, at)
 }
 
-/// Closes the listening pipe and any standby instance. Never fails.
+/// Closes the listening pipe and any standby instance. Never fails. O(1) OS
+/// calls; allocates nothing.
 export WinPipeListener.Close(self) {
     WinPipeListener(next, sd, name_len: _, name: _, nosh: _) := self
     if next != 0 {
@@ -279,7 +284,8 @@ export WinPipeListener.Close(self) {
 /// `Unsupported` off Windows or under a simulated `Io`, `Refused` if nothing
 /// is listening, `Os(code: 5)` when the pipe's security descriptor does not
 /// admit this process, `Reset` when the server exited before it could be
-/// held, or `Canceled`.
+/// held, or `Canceled`. O(retries) runtime calls while busy; allocates one
+/// runtime pipe handle slot.
 export DialWinPipe(io: Io, name: str): Error!WinPipe {
     try CancelPoint(io)
     if !core.IsNative(io) {
@@ -302,12 +308,15 @@ export DialWinPipe(io: Io, name: str): Error!WinPipe {
 }
 
 /// Returns the kernel-authenticated process ID of the connected peer. The
-/// process is held open from connect, so the ID names it until `Close`. O(1).
+/// process is held open from connect, so the ID names it until `Close`. O(1);
+/// allocates nothing.
 export WinPipe.PeerPid(&self): u32 {
     return self.peer_pid
 }
 
-/// Reads up to `buf.Len()` bytes from the pipe. Returns 0 on EOF.
+/// Reads up to `buf.Len()` bytes from the pipe. Returns 0 on EOF. Fails with
+/// `Canceled`, `Reset`, `Closed`, or `Os`. One runtime call; allocates
+/// nothing.
 export WinPipe.Read(mut self, io: Io, buf: mut []u8): Error!int {
     try CancelPoint(io)
     if buf.Len() == 0 {
@@ -325,7 +334,8 @@ export WinPipe.Read(mut self, io: Io, buf: mut []u8): Error!int {
     return n
 }
 
-/// Writes every byte of `data` to the pipe.
+/// Writes every byte of `data` to the pipe. Fails with `Canceled`, `Reset`,
+/// `Closed`, or `Os`. O(data.Len()) across runtime calls; allocates nothing.
 export WinPipe.WriteAll(&self, io: Io, data: []u8): Error!void {
     try CancelPoint(io)
     try PipeWriteExact(io, self.h, data)
@@ -382,7 +392,8 @@ FrameWrite(io: Io, h: uint, magic: u32, count: int, ws: []uint, data: []u8, wrot
 /// `PushHandles` instead. Fails with `Os(code: 0)` for an empty `data` or a
 /// count outside 1 to 64, `Unsupported` off Windows, and `Os` when a handle
 /// cannot be duplicated. After a failure once part of the frame was written
-/// the pipe is out of step: close it.
+/// the pipe is out of step: close it. O(data.Len() + handles.Len()) across
+/// runtime calls; allocates nothing on the Mk heap.
 export WinPipe.SendHandles(&self, io: Io, data: []u8, handles: []uint): Error!void {
     if data.Len() == 0 || handles.Len() == 0 || handles.Len() > IpcMaxHandles {
         fail Os(code: 0)
@@ -439,6 +450,8 @@ export WinPipe.SendHandles(&self, io: Io, data: []u8, handles: []uint): Error!vo
 /// cannot be duplicated. The duplicates made in the peer are closed there
 /// when no byte of the frame was written; once any was, they are the peer's
 /// (it may already hold them), and the pipe is out of step: close it.
+/// O(data.Len() + handles.Len()) across runtime calls; allocates nothing on
+/// the Mk heap.
 export WinPipe.PushHandles(&self, io: Io, data: []u8, handles: []uint): Error!void {
     if data.Len() == 0 || handles.Len() == 0 || handles.Len() > IpcMaxHandles {
         fail Os(code: 0)
@@ -477,7 +490,8 @@ export WinPipe.PushHandles(&self, io: Io, data: []u8, handles: []uint): Error!vo
 /// Lets `RecvHandles` accept frames from the peer's `PushHandles`, whose
 /// handle words are taken as handles of this process as written. Call it
 /// only on a pipe to a broker this process trusts (its `PeerPid` checked):
-/// a peer that is trusted can name any handle of this process. O(1).
+/// a peer that is trusted can name any handle of this process. O(1);
+/// allocates nothing.
 export WinPipe.TrustPushedHandles(mut self) {
     self.take_pushed = true
 }
@@ -496,7 +510,8 @@ export WinPipe.TrustPushedHandles(mut self) {
 /// `Os(code: 5)` when this process may not take handles from the
 /// peer, `Os` when a word names no handle of the sender (every handle the
 /// frame named is then closed), and `OutOfMemory` when `into` cannot grow
-/// (the received handles are closed).
+/// (the received handles are closed). O(buf.Len() + handles received) across
+/// runtime calls; allocates only when growing `into` on `a`.
 export WinPipe.RecvHandles(mut self, a: &Alloc, io: Io, buf: mut []u8, into: mut HeapList[uint]): Error!int {
     if buf.Len() == 0 {
         fail Os(code: 0)
@@ -581,7 +596,7 @@ export WinPipe.RecvHandles(mut self, a: &Alloc, io: Io, buf: mut []u8, into: mut
 /// Closes the pipe handle and releases the peer process. The copies staged
 /// by `SendHandles` frames the peer never claimed are closed when the peer
 /// has hung up or exited; while it is still connected they stay for it to
-/// take. Never fails.
+/// take. Never fails. O(unclaimed frames) OS calls; allocates nothing.
 export WinPipe.Close(self) {
     WinPipe(h, os, peer_pid: _, peer, peer_dup: _, take_pushed: _, rem_data: _, sent, nosh: _) := self
     var s := sent.Load()

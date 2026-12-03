@@ -202,6 +202,7 @@ export PageSize(): int {
         // target has, not kept, so a later call asks again.
         return 4096
     }
+    // Edge: none needed; every caller stores the same kernel page size.
     Pages.size.Store(Cast[u64](ps))
     return ps
 }

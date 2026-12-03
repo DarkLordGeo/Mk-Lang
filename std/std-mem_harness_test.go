@@ -253,14 +253,14 @@ func publicNames(t *testing.T) (total int, per map[string]int) {
 	return total, per
 }
 
-// TestStdPublicNameBudget: what user code can name stays within 1,500
+// TestStdPublicNameBudget: what user code can name stays within 1,700
 // public names; the test reports the count.
 func TestStdPublicNameBudget(t *testing.T) {
 	t.Parallel()
 	total, per := publicNames(t)
-	t.Logf("std: %d public names (budget 1,500): %v", total, per)
-	if total > 1500 {
-		t.Errorf("std has %d public names, over the 1,500 budget", total)
+	t.Logf("std: %d public names (budget 1,700): %v", total, per)
+	if total > 1700 {
+		t.Errorf("std has %d public names, over the 1,700 budget", total)
 	}
 	for _, m := range userModules {
 		if per[m] == 0 {

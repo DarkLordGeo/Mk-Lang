@@ -266,7 +266,8 @@ export Datagram.SetBuffers(&self, recv: int, send: int): Error!void {
 
 /// Sets IP Don't Fragment (`IP_DONTFRAGMENT` / `IP_MTU_DISCOVER` on IPv4;
 /// `IPV6_DONTFRAG` / `IPV6_MTU_DISCOVER` on IPv6) where the OS allows.
-/// Errors: Unsupported on a non-native socket (Sim, Tape), or Os.
+/// Errors: Unsupported on a non-native socket (Sim, Tape), or Os. One
+/// runtime call; allocates nothing.
 export Datagram.SetDontFragment(&self): Error!void {
     if !rt.IsNativeSocket(self.h) {
         fail Unsupported
@@ -275,7 +276,9 @@ export Datagram.SetDontFragment(&self): Error!void {
     _ = try Check(rt.SockOption(rt.NativeIo(), self.h, opt, 1, 0))
 }
 
-/// Reports whether IP Don't Fragment is currently set on this native UDP socket.
+/// Reports whether IP Don't Fragment is currently set on this native UDP
+/// socket. Errors: Unsupported on a non-native socket (Sim, Tape), or Os.
+/// One runtime call; allocates nothing.
 export Datagram.DontFragment(&self): Error!bool {
     if !rt.IsNativeSocket(self.h) {
         fail Unsupported

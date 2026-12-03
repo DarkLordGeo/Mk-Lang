@@ -86,7 +86,7 @@ func (o *imgOracle) ensureExe(t testing.TB) string {
 	if o.exe != "" {
 		return o.exe
 	}
-	root, err := os.MkdirTemp("", "mk-imgfuzz-*")
+	root, err := packageTempDir("mk-imgfuzz-*")
 	if err != nil {
 		t.Fatal(err)
 	}

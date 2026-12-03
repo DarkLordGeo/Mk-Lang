@@ -247,6 +247,8 @@ SigFault(sig: i32, info: *u8, uc: *u8) {
         kind: u32 = if InCodeRegion(pc) { 4 } else { own }
         f := FaultInfo(kind: kind, addr: addr, pc: pc, sp: sp)
         me := ThreadId()
+        // Edge: seq_cst; Cas claims the single fault-context slot, ctx_ptr is
+        // written first, and the Store of me publishes it to FaultContextOf.
         if Faults.ctx_tid.Cas(0, 1) {
             Faults.ctx_ptr.Store(raw.Addr(uc))
             Faults.ctx_tid.Store(me)
@@ -266,6 +268,8 @@ SigFault(sig: i32, info: *u8, uc: *u8) {
 /// it is inside an unresumed fault report on the alternate signal stack; 0
 /// otherwise. O(1); allocates nothing.
 export FaultContextOf(tid: u64): uint {
+    // Edge: seq_cst; reading tid pairs with the handler's ctx_tid.Store(me) so
+    // the ctx_ptr stored before it is visible here.
     if Faults.ctx_tid.Load() == tid {
         return Faults.ctx_ptr.Load()
     }

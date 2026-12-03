@@ -50,7 +50,7 @@ DriveMuxConn(client: &Client, sl: &MuxSlot, io: Io, gen_: u64) {
 /// as a task of a scope that outlives the requests; then Stop, the scope's
 /// end, and Close. After Stop it returns at once, so a later Drive of the
 /// same client returns too. Errors: Canceled when io is cancelled; it
-/// returns normally after Stop. O(16) per wake. Allocates two tasks per
+/// returns normally after Stop. O(16) per wake; allocates two tasks per
 /// HTTP/2 connection and one per HTTP/3 connection. WaitDriving
 /// synchronizes startup with requests.
 export Client.Drive(&self, io: Io): Canceled!void {

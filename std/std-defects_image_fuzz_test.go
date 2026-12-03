@@ -132,7 +132,7 @@ func (o *imgKitOracle) ensureExe(t testing.TB) string {
 	if runtime.GOOS == "windows" {
 		mkBin += ".exe"
 	}
-	tmp, err := os.MkdirTemp("", "mk-kitimg-fuzz-*")
+	tmp, err := packageTempDir("mk-kitimg-fuzz-*")
 	if err != nil {
 		t.Fatal(err)
 	}

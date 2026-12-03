@@ -24,17 +24,51 @@ import (
 // memTestFiles are the arena and heap test-block files in std.core.
 var memTestFiles = []string{"core/tests_arena.mk", "core/tests_arena_fuzz.mk", "core/tests_heap.mk"}
 
-// memLeakBlocks plant the one leak a user program can write with these
-// types (an accepted cost): a Box moved into an arena, which Arena.Free
-// does not release. The twin without the Box must pass, so the leak verdict
-// is about the Box, not about the arena's own chunks.
-const memLeakBlocks = `test "arena alone" (sys: &System) {
+// memLeakBlocks pair a clean arena block with a safe heap leak (a
+// sync.Shared cycle on sys.heap alongside the same arena): the arena twin
+// must pass and the leaked twin must fail with exit 102, so mk test's
+// leak verdict is seen to fire on real heap leaks and not on freed arenas.
+const memLeakBlocks = `import std.sync
+
+struct Ring {
+    next: Mutex[?sync.Shared[Ring]]
+}
+
+DropRing(r: Ring, h: &Heap) {
+    Ring(next) := r
+    if s := next.Into() {
+        s.Free(h)
+    }
+}
+
+test "arena alone" (sys: &System) {
     var ar := try Arena.New(sys.heap)
     defer ar.Free()
     _ = try ar.Slice[u8](3_000_000)
 }
 
-test "box left in an arena" (sys: &System) {
+test "shared cycle leaks on sys.heap" (sys: &System) {
+    var ar := try Arena.New(sys.heap)
+    defer ar.Free()
+    _ = try ar.Slice[u8](3_000_000)
+    ring := Ring(next: Mutex.New(none))
+    onerr DropRing(ring, sys.heap)
+    x := try sync.Shared[Ring].New(sys.heap, ring)
+    defer x.Free(sys.heap)
+    y := x.Clone()
+    onerr y.Free(sys.heap)
+    var g := try x.Ref().next.Lock(sys.io)
+    old := Replace(g.Mut(), some(y))
+    if s := old {
+        s.Free(sys.heap)
+    }
+    g.Unlock()
+}
+`
+
+// memArenaPutLinearBlock checks that storing a linear Box directly in an
+// arena is refused at compile time (E0701) rather than leaking at runtime.
+const memArenaPutLinearBlock = `test "box left in an arena" (sys: &System) {
     var ar := try Arena.New(sys.heap)
     defer ar.Free()
     b := try Box[int].New(sys.heap.Alloc(), 1)
@@ -240,8 +274,12 @@ func TestStdMem_MkTestSeesArenaLeak(t *testing.T) {
 	if !strings.Contains(out, `PASS main "arena alone"`) {
 		t.Errorf("the arena alone leaks or fails\n%s", out)
 	}
-	if !strings.Contains(out, `FAIL main "box left in an arena": leak (exit 102)`) {
-		t.Errorf("the Box left in an arena is not reported as a leak\n%s", out)
+	if !strings.Contains(out, `FAIL main "shared cycle leaks on sys.heap": leak (exit 102)`) {
+		t.Errorf("the leaked Shared cycle is not reported as a leak\n%s", out)
+	}
+	linOut, linStatus := mkTestPackage(t, nil, memArenaPutLinearBlock)
+	if linStatus != 1 || !strings.Contains(linOut, "E0701") {
+		t.Errorf("Arena.Put(Box[int]) must be rejected with E0701, got exit %d\n%s", linStatus, linOut)
 	}
 }
 

@@ -265,8 +265,9 @@ var memStdKeep = map[string]bool{
 	// std.hash.
 	"free": true, "simd": true, "sim": true, "hash": true,
 	// std.core imports std.dyn.erased (core_conn.mk) and std.simd's
-	// kernel imports std.mmio (wipe.mk).
-	"dyn": true, "mmio": true,
+	// kernel imports std.mmio (wipe.mk); std.derive and std.dyn import
+	// std.codegen.
+	"codegen": true, "dyn": true, "mmio": true,
 	// std.core and std.simd import std.target.
 	"target": true,
 	// pkg.mk selects std.linux's directory on every target, std.sim's

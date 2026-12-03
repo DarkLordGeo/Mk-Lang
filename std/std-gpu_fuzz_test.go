@@ -102,7 +102,7 @@ func (o *gpuOracle) ensureExe(t testing.TB) string {
 	if o.exe != "" {
 		return o.exe
 	}
-	root, err := os.MkdirTemp("", "mk-gpufuzz-*")
+	root, err := packageTempDir("mk-gpufuzz-*")
 	if err != nil {
 		t.Fatal(err)
 	}

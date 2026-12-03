@@ -38,18 +38,24 @@ FnToUint[F: Plain](f: F): uint {
     }
 }
 
+DanglingBytes(): *u8 {
+    unsafe "non-null dangling address used only for zero-length views" {
+        return raw.FromAddr[u8](1)
+    }
+}
+
 CopyValidUtf8ToHeap(h: &Heap, src_p: *u8, n: int): (ptr: *u8, len: int, ok: bool) {
     if n <= 0 || raw.IsNull(src_p) {
-        return (ptr: raw.Null[u8](), len: 0, ok: true)
+        return (ptr: DanglingBytes(), len: 0, ok: true)
     }
     unsafe "src_p has at least n readable bytes owned on the window thread" {
         raw_s := raw.Slice(src_p, n)
         if !IsValidUtf8Slice(raw_s) {
-            return (ptr: raw.Null[u8](), len: 0, ok: true)
+            return (ptr: DanglingBytes(), len: 0, ok: true)
         }
         out_p := h.Alloc().Bytes(n, 1)
         if raw.IsNull(out_p) {
-            return (ptr: raw.Null[u8](), len: 0, ok: false)
+            return (ptr: DanglingBytes(), len: 0, ok: false)
         }
         dst := raw.SliceMut(out_p, n)
         for i in 0..n {

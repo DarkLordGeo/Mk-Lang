@@ -721,7 +721,7 @@ ClientLimits.idle with no stream is closed with GOAWAY(NO_ERROR). Run it
 as a task of a scope that outlives the requests; then Stop, the scope's
 end, and Close. After Stop it returns at once, so a later Drive of the
 same client returns too. Errors: Canceled when io is cancelled; it
-returns normally after Stop. O(16) per wake. Allocates two tasks per
+returns normally after Stop. O(16) per wake; allocates two tasks per
 HTTP/2 connection and one per HTTP/3 connection. WaitDriving
 synchronizes startup with requests.
 
@@ -1530,7 +1530,10 @@ export ServeWithAddr[C: Share](h: &Heap, io: Io, addr: str, o: &ServerOptions, b
 
 Binds addr, sends the listener's bound net.Addr onto bound once listening
 (closing bound if net.Listen fails), then serves with o's settings until
-cancelled. Taking h and io rather than &System allows running in a child task.
+cancelled. Taking h and io rather than &System allows running in a child
+task. O(bytes served) per connection; each connection allocates one arena
+from h, reset after each response. Fails with net.Listen's error, bound's
+Closed or Canceled on Send, or Accept's Closed or InvalidAddress.
 
 ### `Server`
 
@@ -1548,7 +1551,8 @@ Addr() or Port() before calling Serve; Close releases the listener.
 export Server.Addr(&self): net.Addr
 ```
 
-The listener's bound address (useful when bound to port 0). O(1).
+The listener's bound address (useful when bound to port 0). O(1);
+allocates nothing.
 
 ### `Server.Close`
 
@@ -1556,7 +1560,7 @@ The listener's bound address (useful when bound to port 0). O(1).
 export Server.Close(self)
 ```
 
-Closes the server's listener.
+Closes the server's listener. O(1) runtime call; allocates nothing.
 
 ### `Server.Listen`
 
@@ -1567,8 +1571,8 @@ export Server.Listen(sys: &System, addr: str): Error!Server from sys.heap
 - Flows: The result borrows what sys.heap refers to; sys is free after the call.
 - Errors: Error (Canceled, Closed, OutOfMemory, ReadError, WriteError, BadRequest(offset: int), BadUrl, BodyNotReplayable, NoSecureTransport, Protocol(code: u64), ProxyRefused(code: int), Status(code: int), TooLarge, TooManyRedirects, net.AddrInUse, net.InvalidAddress, net.MuxClosed(code: u64, app: bool, peer: bool), net.Os(code: i64), net.Refused, net.Reset, net.SecureFailed(why: SecureFailure), net.StreamReset(code: u64), net.Unreachable, net.Unsupported, time.TimedOut)
 
-Binds addr for HTTP serving; inspect Addr() or Port() before Serve. Fails
-with net.Listen's error.
+Binds addr for HTTP serving; inspect Addr() or Port() before Serve. O(1)
+runtime call; allocates nothing. Fails with net.Listen's error.
 
 ### `Server.ListenIn`
 
@@ -1579,7 +1583,8 @@ export Server.ListenIn(h: &Heap, io: Io, addr: str): Error!Server from h
 - Flows: The result borrows from h.
 - Errors: Error (Canceled, Closed, OutOfMemory, ReadError, WriteError, BadRequest(offset: int), BadUrl, BodyNotReplayable, NoSecureTransport, Protocol(code: u64), ProxyRefused(code: int), Status(code: int), TooLarge, TooManyRedirects, net.AddrInUse, net.InvalidAddress, net.MuxClosed(code: u64, app: bool, peer: bool), net.Os(code: i64), net.Refused, net.Reset, net.SecureFailed(why: SecureFailure), net.StreamReset(code: u64), net.Unreachable, net.Unsupported, time.TimedOut)
 
-As Listen, taking explicit heap and Io so a task may construct and share it.
+As Listen, taking explicit heap and Io so a task may construct and share
+it. O(1) runtime call; allocates nothing. Fails with net.Listen's error.
 
 ### `Server.Port`
 
@@ -1587,7 +1592,8 @@ As Listen, taking explicit heap and Io so a task may construct and share it.
 export Server.Port(&self): int
 ```
 
-The listener's bound TCP port, 0 when unknown or Unix-domain. O(1).
+The listener's bound TCP port, 0 when unknown or Unix-domain. O(1);
+allocates nothing.
 
 ### `Server.Serve`
 
@@ -1597,8 +1603,10 @@ export Server.Serve[C: Share](&self, o: &ServerOptions, c: &C, handle: fn(c: &C,
 
 - Errors: Error (Canceled, Closed, OutOfMemory, ReadError, WriteError, BadRequest(offset: int), BadUrl, BodyNotReplayable, NoSecureTransport, Protocol(code: u64), ProxyRefused(code: int), Status(code: int), TooLarge, TooManyRedirects, net.AddrInUse, net.InvalidAddress, net.MuxClosed(code: u64, app: bool, peer: bool), net.Os(code: i64), net.Refused, net.Reset, net.SecureFailed(why: SecureFailure), net.StreamReset(code: u64), net.Unreachable, net.Unsupported, time.TimedOut)
 
-Serves every accepted connection with o's settings as ServeWith does until
-cancelled.
+Serves every accepted connection with o's settings as ServeOn does until
+cancelled. O(bytes served) per connection; each connection allocates one
+arena from self's heap, reset after each response. Fails with Accept's
+Closed or InvalidAddress; other Accept errors wait and try again.
 
 ### `Server.ServeChan`
 
@@ -1609,7 +1617,9 @@ export Server.ServeChan[C: Share, T: Send](&self, rh: &Heap into ch, ch: &Chan[T
 - Errors: Error (Canceled, Closed, OutOfMemory, ReadError, WriteError, BadRequest(offset: int), BadUrl, BodyNotReplayable, NoSecureTransport, Protocol(code: u64), ProxyRefused(code: int), Status(code: int), TooLarge, TooManyRedirects, net.AddrInUse, net.InvalidAddress, net.MuxClosed(code: u64, app: bool, peer: bool), net.Os(code: i64), net.Refused, net.Reset, net.SecureFailed(why: SecureFailure), net.StreamReset(code: u64), net.Unreachable, net.Unsupported, time.TimedOut)
 
 Serves every accepted connection with o's settings and ServeChan's relay
-channel until cancelled.
+channel until cancelled. O(bytes served) per connection; each connection
+allocates one arena from rh, reset after each response. Fails with
+Accept's Closed or InvalidAddress; other Accept errors wait and try again.
 
 ### `ServerOptions`
 

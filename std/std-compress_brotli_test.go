@@ -277,7 +277,7 @@ type brRes struct {
 
 func startBrOracle(t *testing.T, keepAlive bool) *brOracleClient {
 	t.Helper()
-	dir, err := os.MkdirTemp("", "broracle-*")
+	dir, err := packageTempDir("broracle-*")
 	if err != nil {
 		t.Fatal(err)
 	}

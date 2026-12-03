@@ -319,7 +319,7 @@ func (r residueRules) scanFile(p, rel, name string, report func(format string, a
 			}
 		}
 		for _, id := range residueIdent.FindAllString(stripStrings(code), -1) {
-			if strings.HasPrefix(rel, "http/h3") {
+			if strings.HasPrefix(rel, "http/h3") || strings.HasPrefix(rel, "http/tests_h3") {
 				// These name HTTP/3 protocol state and its connection task.
 				switch id {
 				case "Session", "SessionInner", "NewSession", "session", "RunH3Session":

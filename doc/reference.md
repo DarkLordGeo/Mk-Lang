@@ -14777,6 +14777,7 @@ Flow.Kind(&self): FlowKind
 Flow.Param(&self): str
 Flow.Path(&self): str
 Flow.Field(&self): str
+Gen.Seal(mut self)
 Gen.Input(&self, path: str): []u8
 
 enum FlowKind {

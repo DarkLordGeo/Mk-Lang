@@ -274,6 +274,8 @@ struct WinUnwState {
 var WinUnw: WinUnwState = WinUnwState(mu: raw.Atomic[u32].New(0), head: raw.Atomic[uint].New(0), unreg: raw.Atomic[u64].New(0))
 
 WinUnwLock() {
+    // Edge: seq_cst acquire of WinUnw.mu; pairs with WinUnwUnlock's release
+    // store so prior chunk-list mutations are visible.
     for !WinUnw.mu.Cas(0, 1) {
         unsafe "kernel32 yield while contended" {
             _ = SwitchToThread()
@@ -282,12 +284,16 @@ WinUnwLock() {
 }
 
 WinUnwUnlock() {
+    // Edge: release store (order 2) on WinUnw.mu; publishes chunk-list and
+    // entry mutations to the next WinUnwLock Cas.
     WinUnw.mu.StoreOrd(0, 2)
 }
 
 WinUnwUnregAll(x_base: uint) {
     WinUnwLock()
     defer WinUnwUnlock()
+    // Edge: serialized by WinUnw.mu (acquired in WinUnwLock); reads head
+    // published before the previous WinUnwUnlock.
     var cur := WinUnw.head.Load()
     for cur != 0 {
         var nxt: uint = 0
@@ -310,6 +316,8 @@ WinUnwUnregAll(x_base: uint) {
 WinUnwInstallUnreg() {
     var f: fn(uint) = WinUnwUnregAll
     unsafe "f's bytes are a function pointer written before the atomic hook stores it" {
+        // Edge: seq_cst release publication of WinUnwUnregAll; pairs with
+        // VmCodeUnregisterUnwind's unreg.Load.
         WinUnw.unreg.Store(raw.Read(raw.PtrCast[fn(uint), u64](raw.Of(&f))))
     }
 }
@@ -327,6 +335,8 @@ export VmCodeRegisterUnwind(x_base: uint, x_total: int, offset: int, len: int): 
     defer WinUnwUnlock()
     var free_chunk: uint = 0
     var free_idx: int = -1
+    // Edge: serialized by WinUnw.mu (acquired in WinUnwLock); reads head
+    // published before the previous WinUnwUnlock.
     var cur := WinUnw.head.Load()
     var prev: uint = 0
     for cur != 0 {
@@ -363,6 +373,8 @@ export VmCodeRegisterUnwind(x_base: uint, x_total: int, offset: int, len: int): 
         free_chunk = raw.Addr(p)
         free_idx = 0
         if prev == 0 {
+            // Edge: serialized by WinUnw.mu; publishes the zero-committed
+            // first chunk before WinUnwUnlock's release store.
             WinUnw.head.Store(free_chunk)
         } else {
             unsafe "prev is the tail WinUnwChunk slab under WinUnw.mu" {
@@ -384,6 +396,8 @@ export VmCodeRegisterUnwind(x_base: uint, x_total: int, offset: int, len: int): 
 /// VmCodeUnregisterUnwind unregisters every dynamic function table
 /// previously registered for region base x_base.
 export VmCodeUnregisterUnwind(x_base: uint) {
+    // Edge: seq_cst acquire pairing with WinUnwInstallUnreg's unreg.Store so
+    // the unregister function pointer is visible.
     w := WinUnw.unreg.Load()
     if w == 0 {
         return

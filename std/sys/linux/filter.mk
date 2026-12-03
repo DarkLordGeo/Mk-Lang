@@ -98,6 +98,8 @@ export CodeRegionAdd(lo: uint, hi: uint): bool {
                 return true
             }
         }
+        // Edge: seq_cst; pairs with CodeRegionAdd's ChunkNext.Cas so the next
+        // slab's zeroed slots and initial entry are visible before walking it.
         nxt := ChunkNext(cur).Load()
         if nxt != 0 {
             cur = nxt
@@ -144,6 +146,8 @@ export CodeRegionRemove(lo: uint) {
                 return
             }
         }
+        // Edge: seq_cst; pairs with CodeRegionAdd's ChunkNext.Cas so the next
+        // slab's zeroed slots and initial entry are visible before walking it.
         cur = ChunkNext(cur).Load()
     }
 }
@@ -169,6 +173,8 @@ export InCodeRegion(pc: uint): bool {
                 }
             }
         }
+        // Edge: seq_cst; pairs with CodeRegionAdd's ChunkNext.Cas so the next
+        // slab's zeroed slots and initial entry are visible before walking it.
         cur = ChunkNext(cur).Load()
     }
     return false
