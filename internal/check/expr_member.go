@@ -228,14 +228,14 @@ func (u *unit) memberMiss(t types.TypeID, name *ast.Ident) {
 					continue
 				}
 				f := fields[mb.Field]
-				if it.Module == from.module && !f.Exported {
+				if it.Module == from.module {
 					u.x.rec.fields(it.Key, true)
 				}
 				if u.c.canSeeField(from, it, f) != accessAllowed {
 					continue
 				}
 			} else {
-				if it.Module == from.module && !it.Exported {
+				if it.Module == from.module {
 					u.x.rec.signature(it.Key)
 				}
 				if u.c.canSee(from, it) != accessAllowed {
