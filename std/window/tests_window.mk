@@ -345,6 +345,10 @@ ClipboardTestHwnd(w: &Window): uint {
     }
 }
 
+// ClipboardReplaced reports whether another caller took clipboard ownership
+// after w wrote it. owner == 0 also counts as replaced: SetClipboard makes w's
+// live HWND the owner, so a NULL owner means another window replaced the
+// clipboard and closed.
 ClipboardReplaced(w: &Window): bool {
     if Target.os != core.Os.Windows {
         return false
@@ -352,7 +356,7 @@ ClipboardReplaced(w: &Window): bool {
     hwnd := ClipboardTestHwnd(w)
     unsafe "GetClipboardOwner takes no arguments and its result is only compared, never dereferenced" {
         owner := raw.Addr(windows.GetClipboardOwner())
-        return hwnd != 0 && owner != 0 && owner != hwnd
+        return hwnd != 0 && owner != hwnd
     }
 }
 

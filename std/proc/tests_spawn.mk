@@ -1104,14 +1104,14 @@ test "Releases in a cancelled scope: pipe ends, Kill, Detach and Pty.Close work 
     var e: [6]str = [sys.args[0], sys.args[1], "gen", "0", "0", "0"]
     var d := DefaultCommand
     d.args = e[..]
-    // Rounds 0 and 1 warm up; rounds 2 to 17 are counted. A handle leaked
-    // per round is 16 or more. The exact equality this replaced fails at
-    // dev with 16 carriers by exactly 1 in about a quarter of runs, and
-    // still by 1 over 20 counted rounds (measured 2026-11-13):
-    // a handle the runtime makes once (a thread's, presumably), not one
-    // per round, so the bound is 3.
+    // Rounds 0 and 1 warm up; rounds 2 to 21 are counted (20 rounds), so a
+    // per-round handle leak moves the count by 20 or more. On Windows, the OS
+    // thread pool behind registered child waits and ConPTY spawns background
+    // worker threads and events that task.KeptHandles does not count (see
+    // tests_supervise.mk), so allow up to 10 slack while still catching any
+    // 1-handle/round leak by a 2x margin.
     var h0 := 0
-    for round in 0..18 {
+    for round in 0..22 {
         if round == 2 {
             h0 = PtHandles()
         }
@@ -1134,7 +1134,5 @@ test "Releases in a cancelled scope: pipe ends, Kill, Detach and Pty.Close work 
         Assert(SpCode(g.Wait(io).Must()) == 0)
     }
     Assert(rt.DetachedLen() == 0)
-    if PtHandles() >= 0 {
-        Assert(PtHandles() - h0 <= 3)
-    }
+    PtNoLeak(sys, h0, 10)
 }

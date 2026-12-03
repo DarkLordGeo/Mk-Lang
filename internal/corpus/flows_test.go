@@ -159,9 +159,9 @@ func judgeWitness(t testing.TB, s *driver.CorpusSession, p string) witnessJudged
 }
 
 // TestFlowsWitnesses: every witness meets its verdict on the compiler
-// as built.
+// as built. Not parallel: soundSplitUnion toggles the process-wide
+// borrow.SetSplitUnionCheck flag.
 func TestFlowsWitnesses(t *testing.T) {
-	t.Parallel()
 	files, others := witnessFiles(t)
 	for _, o := range others {
 		t.Errorf("tests/soundness/witness/%s is not a witness: neither a .mk file nor a directory with pkg.mk and main.mk", o)
