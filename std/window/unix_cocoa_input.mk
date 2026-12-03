@@ -236,7 +236,7 @@ MacFindRecByView(ns_view: uint): *WindowRec {
 
 MacExtractUtf8(obj: uint): (ptr: *u8, len: int) {
     if obj == 0 || MacPtr.Load(atomic.Acquire) == 0 {
-        return (ptr: raw.Null[u8](), len: 0)
+        return (ptr: DanglingBytes(), len: 0)
     }
     unsafe "obj is an Objective-C NSString or NSAttributedString" {
         mc := Mac()
@@ -246,13 +246,13 @@ MacExtractUtf8(obj: uint): (ptr: *u8, len: int) {
             ns_str = raw.FnFromAddr[fn(uint, uint): uint]((*mc).msg_send)(obj, (*mc).sel_string)
         }
         if ns_str == 0 {
-            return (ptr: raw.Null[u8](), len: 0)
+            return (ptr: DanglingBytes(), len: 0)
         }
         // NSUTF8StringEncoding = 4.
         n := raw.FnFromAddr[fn(uint, uint, u64): uint]((*mc).msg_send)(ns_str, (*mc).sel_len_enc, 4)
         cptr := raw.FnFromAddr[fn(uint, uint): *u8]((*mc).msg_send)(ns_str, (*mc).sel_utf8)
         if raw.IsNull(cptr) || n == 0 {
-            return (ptr: raw.Null[u8](), len: 0)
+            return (ptr: DanglingBytes(), len: 0)
         }
         return (ptr: cptr, len: Cast[int](n))
     }

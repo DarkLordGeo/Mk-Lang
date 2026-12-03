@@ -110,7 +110,9 @@ Utf16ZToStr(a: &Arena, units: []windows.Wchar): OutOfMemory!str from a {
 Utf16ZToHeapStr(a: &Alloc, units: []windows.Wchar): OutOfMemory!(ptr: *u8, len: int, text: str) from a {
     n := Utf16ZLen(units)
     if n == 0 {
-        return (ptr: raw.Null[u8](), len: 0, text: "")
+        unsafe "non-null dangling address used only for zero-length views" {
+            return (ptr: raw.FromAddr[u8](1), len: 0, text: "")
+        }
     }
     unsafe "allocates n bytes on a and encodes valid UTF-8 into them" {
         p := a.Bytes(n, 1)
