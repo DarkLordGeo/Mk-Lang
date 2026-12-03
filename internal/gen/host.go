@@ -312,6 +312,18 @@ func (r *run) genEmit(m *eval.Machine, c *eval.Call) *types.EvalError {
 	return nil
 }
 
+// SealReadName is the ReadPkg name recorded when Gen.Seal checks whether a
+// generator module is authorized to seal its output.
+const SealReadName = "seal"
+
+// SealAuthorityHash hashes whether a generator module may seal its output.
+func SealAuthorityHash(allowed bool) source.Hash {
+	if allowed {
+		return source.HashString("mk.gen.seal.v1", "1")
+	}
+	return source.HashString("mk.gen.seal.v1", "0")
+}
+
 func (r *run) genSeal(m *eval.Machine, c *eval.Call) *types.EvalError {
 	if _, err := r.arg(m, c, 0, 2, "Gen"); err != nil {
 		return err
@@ -319,7 +331,14 @@ func (r *run) genSeal(m *eval.Machine, c *eval.Call) *types.EvalError {
 	// Authority belongs to the generator of the gen line, not the caller
 	// of the intrinsic or the module into which the run emits its code.
 	mod := r.c.Items.Module(r.genModule)
-	if !mod.Std && !mod.UnsafePermitted {
+	allowed := mod.Std || mod.UnsafePermitted
+	m.Reads().Add(types.Read{
+		Kind: types.ReadPkg,
+		Key:  types.ModuleKey(mod.Path),
+		Name: SealReadName,
+		Hash: SealAuthorityHash(allowed),
+	})
+	if !allowed {
 		r.recordFailure(r.line.Span, "Gen.Seal requires a standard library generator or an unsafe_modules grant")
 		return nil
 	}
