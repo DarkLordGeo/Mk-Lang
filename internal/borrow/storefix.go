@@ -3,13 +3,16 @@
 // carry it as an edit mk fix can apply.
 //
 // What: storeClause and clauseSlot (the clause text and where it goes),
-// storeFix, mergeStoreFix, noClauseAlt, implMethod, privateIntoProven, and
-// noteStores and storeSite (E0505's store site).
+// storeFix, mergeStoreFix, dropImpliedClauses (a clause another one at the
+// same store declares is not offered), noClauseAlt, implMethod,
+// privateIntoProven, and noteStores and storeSite (E0505's store site).
 //
 // How: an outer loan's clause is `x: T into p`, written at x; an inner
 // loan's is `*x into p`, written after the signature's result and its
-// clauses. A fix on a private function is proven when the catalogue says
-// so; otherwise it compiles but mk fix does not apply it.
+// clauses. An E0604 is dropped when declaredIntoTarget, reading another
+// E0604's clause there as declared, covers its store. A fix on a private
+// function is proven when the catalogue says so; otherwise it compiles but
+// mk fix does not apply it.
 
 package borrow
 
@@ -186,17 +189,25 @@ func lastStoreInto(c *checker, s *types.Signature) string {
 	return out
 }
 
-// storeFix finishes E0604 d: the message ends with the clause to write, the
-// fact `clause` holds it, `write_at` points at the parameter (or the
-// signature for `*x into p`), and the fix is the edit. The fix is proven
-// for a private function, whose callers all recompile in the package, when
-// the catalogue's E0604 row says so; compiles otherwise (a clause on a
-// public function can move errors to callers in other packages).
-func (c *checker) storeFix(d *diag.Diagnostic, l loanID, p types.ParamIndex) {
+// storeFix finishes E0604 d, for loan l stored into abstract target t of
+// parameter p: the message ends with the clause to write, the fact `clause`
+// holds it, `write_at` points at the parameter (or the signature for `*x
+// into p`), and the fix is the edit. The fix is proven for a private
+// function, whose callers all recompile in the package, when the
+// catalogue's E0604 row says so; compiles otherwise (a clause on a public
+// function can move errors to callers in other packages). A fix with an
+// edit records the store and its clause for dropImpliedClauses.
+func (c *checker) storeFix(d *diag.Diagnostic, l loanID, p types.ParamIndex, t rootID) {
 	text, edit, ok := c.storeClause(l, p)
 	if !ok {
 		c.noClauseAlt(d, l, p)
 		return
+	}
+	if edit.Span.File != source.NoFile {
+		if c.clauseStores == nil {
+			c.clauseStores = map[*diag.Diagnostic]clauseStore{}
+		}
+		c.clauseStores[d] = clauseStore{l: l, p: p, w: slices.Clone(c.storeWritten(p, t, c.storePath)), offered: c.offeredFlow(l, p)}
 	}
 	d.Message += "; write `" + text + "`"
 	d.Text("clause", text)
@@ -275,6 +286,99 @@ func intoParts(clause string) (x, p string) {
 		return name, p
 	}
 	return strings.TrimPrefix(strings.TrimPrefix(head, "&"), "mut "), p
+}
+
+// offeredClause is the flow an E0604's clause declares: the loans of
+// parameter src stored into parameter into at path (nil for all of it),
+// only those of what src points at when inner (`*src into into`).
+type offeredClause struct {
+	src, into types.ParamIndex
+	inner     bool
+	path      []uint32
+}
+
+// from appends o's target to work when o stores the loans of x that the
+// walk follows: an outer clause's always, an inner one's when inner. A nil
+// o appends nothing.
+func (o *offeredClause) from(x types.ParamIndex, inner bool, work []flowNode) []flowNode {
+	if o == nil || o.src != x || o.inner && !inner {
+		return work
+	}
+	return append(work, flowNode{param: o.into, path: o.path})
+}
+
+// clauseStore is what an E0604 that offers a clause reports, loan l stored
+// into parameter p at field path w, and the flow its clause declares.
+type clauseStore struct {
+	l       loanID
+	p       types.ParamIndex
+	w       []uint32
+	offered offeredClause
+}
+
+// offeredFlow is the flow of storeClause's clause for loan l stored into
+// p: `*x into p` for what x points at, `x: T into p` for x's own loan, at
+// the store's path when x already flows elsewhere (the clause names it then).
+func (c *checker) offeredFlow(l loanID, p types.ParamIndex) offeredClause {
+	lo := &c.loans[l]
+	o := offeredClause{src: lo.param, into: p, inner: lo.inner || lo.tag != nil}
+	if !o.inner && len(c.env.Sig.Params[lo.param-1].AllIntoTargets()) > 0 && len(c.storePath) > 0 {
+		o.path = slices.Clone(c.storePath[:min(len(c.storePath), types.MaxBoundaryPathSteps)])
+	}
+	return o
+}
+
+// dropImpliedClauses drops from diags each E0604 whose store the clause of
+// another E0604 at the same span declares. A parameter's clause, `x: T into
+// p` or `&self into p`, declares every loan of x into p, what x points at
+// among them, so the `*x into p` that a store of what x points at asks for
+// adds nothing beside it, and one fix listing both would offer a clause the
+// body does not need. An E0604 drops another only while it is kept itself,
+// and a dropped one that no kept clause declares is kept after all, so
+// every store at the span stays declared by a clause the kept ones offer.
+func (c *checker) dropImpliedClauses(diags []*diag.Diagnostic) []*diag.Diagnostic {
+	if len(c.clauseStores) < 2 {
+		return diags
+	}
+	bySpan := map[source.Span][]*diag.Diagnostic{}
+	for _, d := range diags {
+		if _, ok := c.clauseStores[d]; ok && d.Code == diag.E0604 {
+			bySpan[d.At] = append(bySpan[d.At], d)
+		}
+	}
+	dropped := map[*diag.Diagnostic]bool{}
+	keptCovers := func(d *diag.Diagnostic, group []*diag.Diagnostic) bool {
+		s := c.clauseStores[d]
+		for _, k := range group {
+			if k == d || dropped[k] {
+				continue
+			}
+			if o := c.clauseStores[k].offered; c.declaredIntoTarget(s.p, s.w, s.l, false, &o) {
+				return true
+			}
+		}
+		return false
+	}
+	for _, group := range bySpan {
+		if len(group) < 2 {
+			continue
+		}
+		for _, d := range group {
+			dropped[d] = keptCovers(d, group)
+		}
+		for _, d := range group {
+			if dropped[d] && !keptCovers(d, group) {
+				dropped[d] = false
+			}
+		}
+	}
+	out := diags[:0]
+	for _, d := range diags {
+		if !dropped[d] {
+			out = append(out, d)
+		}
+	}
+	return out
 }
 
 // storeFactText is d's text fact key, "" when it has none.

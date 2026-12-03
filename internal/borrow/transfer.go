@@ -475,8 +475,9 @@ func (c *checker) asm(st *state, ctx *stmtCtx, a *mir.Asm) {
 }
 
 // valueH is the set a read of place p yields: H(root) with no deref,
-// else tag(B(H(root)), p); empty for a non-carrier type and for an error's
-// str payload, which is static wherever it is read (errorStrPayload).
+// else B(H(root)) with the level rule's tags (behindPath); empty for a
+// non-carrier type and for an error's str payload, which is static wherever
+// it is read (errorStrPayload).
 func (c *checker) valueH(st *state, p pathID) setID {
 	pi := c.paths.get(p)
 	if !c.w.carrier(pi.typ()) || c.errorStrPayload(pi) {
@@ -492,18 +493,19 @@ func (c *checker) valueH(st *state, p pathID) setID {
 	if pi.derefs == 0 {
 		return c.outerAlloc(h, p)
 	}
-	return c.tag(c.behindPath(st, h, p), p)
+	return c.behindPath(st, h, p)
 }
 
 // behindPath is behind(st, h) narrowed to the field read directly after p's
 // first deref (past any ?/E! payload pairs) when a loan in h targets a whole
 // split local or payload without extra projection steps and p's reference
-// points at that whole place (wholePlaceLoan).
+// points at that whole place (wholePlaceLoan), with the level rule's tags on
+// the rest (tagBehind): a local's field set is kept as it is.
 func (c *checker) behindPath(st *state, h setID, p pathID) setID {
 	pi := c.paths.get(p)
 	first := pi.firstDeref()
 	if first < 0 {
-		return c.behind(st, h)
+		return c.behindTagged(st, h, p)
 	}
 	idx := first + 1
 	for idx+1 < len(pi.steps) {
@@ -514,10 +516,11 @@ func (c *checker) behindPath(st *state, h setID, p pathID) setID {
 		idx += 2
 	}
 	if idx >= len(pi.steps) || pi.steps[idx].kind != stField || pi.steps[idx].any {
-		return c.behind(st, h)
+		return c.behindTagged(st, h, p)
 	}
 	f := pi.steps[idx].a
 	out := emptySet
+	var rest []uint32
 	for _, l := range c.sets.get(h) {
 		lo := &c.loans[l]
 		if t := lo.target; t != noRoot && lo.place != noPath {
@@ -529,9 +532,12 @@ func (c *checker) behindPath(st *state, h setID, p pathID) setID {
 				}
 			}
 		}
-		out = c.sets.unite(out, c.behindKeep(st, c.sets.of(l), true))
+		rest = append(rest, l)
 	}
-	return out
+	if len(rest) == c.sets.len(h) {
+		return c.behindTagged(st, h, p)
+	}
+	return c.tagBehind(st, c.sets.fromUnsorted(rest), p, out)
 }
 
 // outerAlloc replaces p.outer in s by p.outerA when path p reads, with no
@@ -581,11 +587,13 @@ func (c *checker) outerAlloc(s setID, p pathID) setID {
 }
 
 // tag replaces each untagged p.inner in s by the tagged loan for the field
-// path between p's first deref and the next one, index steps skipped
+// path between p's first deref and the next one, index steps skipped.
 // When the last field's references all refer to allocators, the tagged
 // loan targets p#A. The inner loan of a reference parameter whose referent is
 // not the type after p's first deref, both through any ?T, stays untagged
-// (subplaceInner): p's reference points inside that referent, not at it.
+// (subplaceInner): p's reference points inside that referent, not at it. s is
+// read at the referent's level: a read tags only the share of behind that a
+// parameter's first-level loan gives (the level rule, tagBehind).
 func (c *checker) tag(s setID, p pathID) setID {
 	pi := c.paths.get(p)
 	var fields []uint32

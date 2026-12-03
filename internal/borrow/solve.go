@@ -35,8 +35,10 @@ type checker struct {
 	loans     []loan
 	params    []paramInfo
 	siteLoans map[siteKey]loanID
-	slots     map[siteKey]slotInfo
-	statics   map[types.ItemID]staticNode
+	// twin is each loan's deep twin, noLoan for none (addDeepTwins).
+	twin    []loanID
+	slots   map[siteKey]slotInfo
+	statics map[types.ItemID]staticNode
 	// global is the global-memory node (globalNode), root noRoot until
 	// setup makes it.
 	global   staticNode
@@ -66,6 +68,10 @@ type checker struct {
 	// lets it win over a clause E0604 at the same span and drops the E0605
 	// that follows from it there.
 	staticStore map[*diag.Diagnostic]bool
+	// clauseStores holds, for each E0604 whose clause comes with an edit,
+	// the store it reports and the flow its clause declares (storeFix), so
+	// finish can drop one whose store another one's clause declares.
+	clauseStores map[*diag.Diagnostic]clauseStore
 	// inferSum collects the inferred algebraic summary when Env.InferBoundary is set.
 	inferSum       *types.BoundarySummary
 	hasLocalEscape bool

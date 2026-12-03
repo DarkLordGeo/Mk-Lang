@@ -291,6 +291,9 @@ func (c *checker) finish() {
 		return cmp.Or(cmp.Compare(a.At.File, b.At.File), cmp.Compare(a.At.Start, b.At.Start),
 			cmp.Compare(a.Code, b.Code), strings.Compare(a.Message, b.Message), cmp.Compare(a.At.End, b.At.End))
 	})
+	// An E0604 whose store another one's clause at the same span declares
+	// is dropped before the clauses there merge into one fix.
+	diags = c.dropImpliedClauses(diags)
 	// A static of global memory stored into a parameter's node is E0604 with
 	// no clause to fix it, and the node then holds the static, so a later
 	// round's walk through it stores the same value into global memory, an

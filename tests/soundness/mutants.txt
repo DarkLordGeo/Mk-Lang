@@ -205,7 +205,7 @@ mutant M-R8-B
 rule R8
 class R
 file internal/borrow/transfer.go
-anchor \tif pi.derefs == 0 {\n\t\treturn c.outerAlloc(h, p)\n\t}\n\treturn c.tag(c.behindPath(st, h, p), p)
+anchor \tif pi.derefs == 0 {\n\t\treturn c.outerAlloc(h, p)\n\t}\n\treturn c.behindPath(st, h, p)
 replace \tif pi.derefs == 0 {\n\t\treturn c.outerAlloc(h, p)\n\t}\n\treturn h
 note a read through r holds H(r), not B(H(r)) (valueH); expected VDeadScope
 end

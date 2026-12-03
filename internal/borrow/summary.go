@@ -684,6 +684,9 @@ func (c *checker) applyBoundaryResult(st *state, t *mir.Terminator, fv *flowView
 	return res, c.sets.internFV(out)
 }
 
+// boundaryResultSet is the caller's set for the origins of pair: an
+// argument's loans for H(i), what they hold for B(i, *) and B(i, path), each
+// read as a call's value (deepOf, behindOrigin).
 func (c *checker) boundaryResultSet(st *state, bs *types.BoundarySummary, pair types.OriginPair, args []mir.Arg, argH []setID) setID {
 	var out setID
 	addBit := func(id uint32) {
@@ -701,9 +704,9 @@ func (c *checker) boundaryResultSet(st *state, bs *types.BoundarySummary, pair t
 			h := argH[orig.Param-1]
 			switch orig.Kind {
 			case types.OriginHeld:
-				out = c.sets.unite(out, h)
+				out = c.sets.unite(out, c.deepOf(h))
 			case types.OriginBehindAny:
-				out = c.sets.unite(out, c.behind(st, h))
+				out = c.sets.unite(out, c.deepOf(c.behind(st, h)))
 			case types.OriginBehindPath:
 				base := types.NoType
 				if int(orig.Param) <= len(args) {
