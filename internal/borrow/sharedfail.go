@@ -21,9 +21,10 @@
 // non-empty set, an argument for one of its parameters that holds a cell of
 // a value that is not plain (holdsMutexNonPlain) is E0411 at the instance,
 // and one that holds a type parameter of this body that may stand for one
-// puts that parameter in this body's own set. An interface call reaches an
-// impl chosen per instance, whose set is unknown here, so it judges every
-// type parameter of the method that a by-value parameter holds inline.
+// puts that parameter in this body's own set. A fallible interface call
+// that takes a by-value value back on its error edge reaches an impl chosen
+// per instance, whose set is unknown here, so it judges every type
+// parameter of the method that a by-value parameter holds inline.
 
 package borrow
 
@@ -35,6 +36,12 @@ import (
 	"mk/internal/source"
 	"mk/internal/types"
 )
+
+// SharedBeforeFailCellPredicate gives serial instance collection the same
+// memoized cell test as borrow. It uses only env's Types, Known and Facts.
+func SharedBeforeFailCellPredicate(env Env) func(types.TypeID) bool {
+	return newWalker(&env, nil).holdsMutexNonPlain
+}
 
 // openSiteFlag marks a site of entry.changed as an open site (openSite).
 // Real sites are dense statement numbers, far below it.

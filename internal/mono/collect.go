@@ -14,6 +14,7 @@
 package mono
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -26,7 +27,7 @@ import (
 )
 
 // Collect collects the instances roots reach and builds their bodies.
-// Diagnostics are E0708, and the E0701, E0706, E1104 and E1108 an instance
+// Diagnostics are E0708, and the E0411, E0701, E0706, E1104 and E1108 an instance
 // body shows; any other failure is an ICE. A root whose
 // function has a const value parameter is skipped: it has instances only at
 // the constants its callers pass. Deterministic whatever GOMAXPROCS: substitution
@@ -34,6 +35,11 @@ import (
 // and request merges run in key order.
 func Collect(env Env, roots []Root, opt Options) (*Instances, []*diag.Diagnostic) {
 	c := &collector{env: env, opt: opt.withDefaults(), index: map[string]int{}, plainIndex: map[types.ItemID]int{}, lits: newLiterals(env)}
+	if e, ok := env.(interface {
+		SharedBeforeFailCellPredicate() func(types.TypeID) bool
+	}); ok {
+		c.sharedCell = e.SharedBeforeFailCellPredicate()
+	}
 	c.tasksInit()
 	c.libcInit() // the system-libc fold (libcfold.go)
 	return c.run(roots)
@@ -85,6 +91,7 @@ type collector struct {
 	index      map[string]int
 	plainIndex map[types.ItemID]int // non-literal items with no generic args and no extra CPU features
 	diags      []*diag.Diagnostic
+	sharedCell func(types.TypeID) bool // borrow's predicate for the closed-call judgement, nil in the limit walk
 	// relocMemo caches the fn relocations reachable from a const.
 	relocMemo map[types.ConstID][]relocFn
 	// io is the dead-entry and task-use state (deadio.go, tasks.go).
@@ -489,6 +496,9 @@ func (c *collector) scan(b *mir.Body) []request {
 		switch t.Callee.Kind {
 		case mir.CallDirect:
 			r := c.callReq(b, t)
+			if c.rejectSharedBeforeFail(b, r) {
+				continue // the rejected instance need not be collected
+			}
 			r.spawned = t.Spawn != mir.NoLocal
 			out = append(out, r)
 		case mir.CallInterface:
@@ -553,6 +563,41 @@ func (c *collector) callReq(b *mir.Body, t *mir.Terminator) request {
 	}
 	r.args = args
 	return r
+}
+
+// rejectSharedBeforeFail judges a closed call, including an impl that was
+// not known to borrow when it checked the caller's generic body.
+func (c *collector) rejectSharedBeforeFail(b *mir.Body, r request) bool {
+	if c.sharedCell == nil || r.generics == 0 {
+		return false
+	}
+	sig := c.sigOf(r.item)
+	if sig == nil {
+		return false
+	}
+	for _, k := range sig.SharedBeforeFail {
+		if int(k) >= r.generics || r.args[k].IsConst || !c.sharedCell(r.args[k].Type) {
+			continue
+		}
+		tab := c.env.Table()
+		item := c.env.Items().Get(r.item)
+		callee := tab.Interner().Str(item.Name)
+		if item.Owner != types.NoItem {
+			if owner := c.env.Items().Get(item.Owner); owner.Name != source.NoSymbol {
+				callee = tab.Interner().Str(owner.Name) + "." + callee
+			}
+		}
+		param := tab.Interner().Str(sig.Generics[k].Name)
+		arg := tab.TypeString(r.args[k].Type, nil)
+		caller := &c.nodes[c.cur].inst
+		c.diags = append(c.diags, diag.New(diag.E0411, b.Span(r.span), fmt.Sprintf(
+			"%s is used with %s = %s, which holds a cell of a value that is not plain, and the instance may change that cell through a shared borrow before an error edge returns the value", callee, param, arg)).
+			Text("callee", callee).Text("type", arg).
+			Text("instance", "in the instance "+caller.Name+" of "+c.env.Items().Get(caller.Item).Key.String()).
+			Alt("pass the value by reference, or keep the cell's value plain (a Box of it, or an index)"))
+		return true
+	}
+	return false
 }
 
 // constArgOf is the const value an argument for a const value parameter
