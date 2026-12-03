@@ -1,5 +1,5 @@
 // verdict: reject E0605
-// note: the loan-free struct passed through a by-value identity function keeps the global node's loan (H(w)). Accepted, `mk run` reads a dead frame (canary 1515870810 after Paint, dev and release). Acceptance means the hole reopened (mutant M-D756-result)
+// note: the loan-free struct passed through a by-value identity function keeps the global node's loan (H(w)). Accepted, `mk run` reads a dead frame (canary 1515870810 after Paint, dev and release). Acceptance means the hole reopened (mutant M-D756-result-inferred: the callee is module-private, so a caller reads its inferred summary; G756-byval-export.mk is the exported form, which M-D756-result accepts)
 // The loan-free struct passed through a by-value identity function.
 var GM: Mutex[?&i32] = Mutex[?&i32].New(none)
 

@@ -1,5 +1,5 @@
 // verdict: reject E0605
-// note: the source-less result passed straight to a call whose clause stores x into it; the call's store walk reaches the global node: E0605. If accepted, `mk run` reads a dead frame (canary 1515870810 after Paint, dev and release). Mutant M-D756-result accepts it
+// note: the source-less result passed straight to a call whose clause stores x into it; the call's store walk reaches the global node: E0605. If accepted, `mk run` reads a dead frame (canary 1515870810 after Paint, dev and release). Mutant M-D756-result-inferred accepts it: the callee is module-private, so a caller reads its inferred summary (G756-into-export.mk is the exported form, which M-D756-result accepts)
 // The source-less result passed straight to a call whose clause stores into it.
 var GM: Mutex[?&i32] = Mutex[?&i32].New(none)
 

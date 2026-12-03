@@ -1,20 +1,20 @@
 // verdict: ok
-// note: a precision witness: a generic method that writes within its own `mut` parameter, a part selected by field, variant or array index steps whose type parameter is bounded by Plain. R11 says a store into the first level needs no clause, and a Plain instance is no view and holds none (R1's kinds table: every view is Unique), so the selected part is first-level storage, as for a concrete type (store.go ownInline, inlineParam). PairD.Dup selects by field, RingD.Rotate by array index, and RevD writes a `mut []T` parameter; the program prints `v 4`, `v 2`, `v 4`. With the Plain exemption cut (mutant M-D790-own-inline), each is E0604, asking for `*self into self` or `*xs into xs`
-struct PairD[T: Plain] {
-    a: T
-    b: T
+// note: a precision witness: a generic method that writes within its own `mut` parameter, a part selected by field, variant or array index steps whose type parameter is bounded by Plain. R11 says a store into the first level needs no clause, and a Plain instance is no non-`plain` view and holds none (R1's kinds table: every non-`plain` view is Unique), so the selected part is first-level storage, as for a concrete type (store.go ownInline, inlineParam). PairD.Dup selects by field, RingD.Rotate by array index, and RevD writes a `mut []T` parameter. All three are exported: an exported function that stores one parameter inside another must say so with `into` (E0604), while a module-private one without clauses infers its store summary instead, so only the exported form puts each write to the rule; the program prints `v 4 2 4`. With the Plain exemption cut (mutant M-D790-own-inline), each is E0604, asking for `*self into self` or `*xs into xs`
+export struct PairD[T: Plain] {
+    export a: T
+    export b: T
 }
 
-PairD[T].Dup(mut self) {
+export PairD[T].Dup(mut self) {
     self.b = self.a
 }
 
-struct RingD[T: Plain] {
-    xs: [4]T
-    n: int
+export struct RingD[T: Plain] {
+    export xs: [4]T
+    export n: int
 }
 
-RingD[T].Rotate(mut self) {
+export RingD[T].Rotate(mut self) {
     first := self.xs[0]
     for i in 0..3 {
         self.xs[i] = self.xs[i + 1]
@@ -22,7 +22,7 @@ RingD[T].Rotate(mut self) {
     self.xs[3] = first
 }
 
-RevD[T: Plain](xs: mut []T) {
+export RevD[T: Plain](xs: mut []T) {
     var i := 0
     var j := xs.Len() - 1
     for i < j {

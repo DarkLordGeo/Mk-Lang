@@ -1,5 +1,5 @@
 // verdict: reject E0605
-// note: the Mutex inline in a global struct, Get(): &HH returning &GH with HH { m: Mutex[?&i32] }, a local stored through &h.m's guard by a direct write. Accepted, it prints `before 32759 after 32759`, a dead frame. Acceptance means the hole reopened (mutant M-D756-result)
+// note: the Mutex inline in a global struct, Get(): &HH returning &GH with HH { m: Mutex[?&i32] }, a local stored through &h.m's guard by a direct write. Accepted, it prints `before 32759 after 32759`, a dead frame. Acceptance means the hole reopened (mutant M-D756-result-inferred: the callee is module-private, so a caller reads its inferred summary; G756-dw-inline-export.mk is the exported form, which M-D756-result accepts)
 // dw-inline (the Mutex inline in a global struct): Get(): &HH returns &GH, HH { m: Mutex[?&i32] }.
 struct HH {
     m: Mutex[?&i32]

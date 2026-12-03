@@ -1,5 +1,5 @@
 // verdict: reject E0602
-// note: G756-gen-direct with the `?&T` returned whole, `Launder[T](k: &i32): ?&T from k { return Pick2[T]() }`. E0602 at the return. If accepted, a dev build prints `before 5 after 1515870810`. Acceptance means the hole reopened (mutant M-D756-gen-direct)
+// note: G756-gen-direct with the `?&T` returned whole, `Launder[T](k: &i32): ?&T from k { return Pick2[T]() }`. E0602 at the return. If accepted, a dev build prints `before 5 after 1515870810`. Acceptance means the hole reopened (mutant M-D756-result-inferred: Pick2 is module-private, so Launder reads its inferred summary; G756-gen-direct-opt-export.mk is the exported form, which M-D756-gen-direct accepts)
 var GM: Mutex[?&i32] = Mutex[?&i32].New(none)
 
 Get(): &Mutex[?&i32] {

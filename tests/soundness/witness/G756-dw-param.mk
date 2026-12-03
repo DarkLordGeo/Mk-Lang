@@ -1,5 +1,5 @@
 // verdict: reject E0605
-// note: Get(s: &str) has a carrier parameter and no `from`, so by R9 its &Mutex[?&i32] result may point only into global memory; a local is stored through it by a direct write. Accepted, it prints `before 32758 after 32758`, a dead frame. Acceptance means the hole reopened (mutant M-D756-result)
+// note: Get(s: &str) has a carrier parameter and no `from`, so by R9 its &Mutex[?&i32] result may point only into global memory; a local is stored through it by a direct write. Accepted, it prints `before 32758 after 32758`, a dead frame. Acceptance means the hole reopened (mutant M-D756-result-inferred: the callee is module-private, so a caller reads its inferred summary; G756-dw-param-export.mk is the exported form, which M-D756-result accepts)
 // dw-param (through a carrier parameter with no `from`): Get(s: &str) returns &GM. Expect a reject.
 var GM: Mutex[?&i32] = Mutex[?&i32].New(none)
 

@@ -1,5 +1,5 @@
 // verdict: reject E0605
-// note: a reference read out of global memory (GR) that a source-less call handed back, through the guard's Ref, is still global memory, so storing a local through it is E0605. Accepted, `mk run --release` reads a dead frame (canary 1515870810). Acceptance means the hole reopened (mutant M-D756-result)
+// note: a reference read out of global memory (GR) that a source-less call handed back, through the guard's Ref, is still global memory, so storing a local through it is E0605. Accepted, `mk run --release` reads a dead frame (canary 1515870810). Acceptance means the hole reopened (mutant M-D756-result-inferred: the callee is module-private, so a caller reads its inferred summary; G756-deref-export.mk is the exported form, which M-D756-result accepts)
 // A reference read out of global memory that a source-less call handed back is still global memory.
 var GM: Mutex[?&i32] = Mutex[?&i32].New(none)
 var GR: Mutex[?&Mutex[?&i32]] = Mutex[?&Mutex[?&i32]].New(none)

@@ -1,5 +1,5 @@
 // verdict: reject E0605
-// note: a source-less global through a view result under ?T: G756-view-guard's SpinGuard of a global Spin, returned as ?SpinGuard by a source-less function: E0605. If accepted, a run reads a dead frame. Mutant M-D756-view accepts it
+// note: a source-less global through a view result under ?T: G756-view-guard's SpinGuard of a global Spin, returned as ?SpinGuard by a source-less function: E0605. If accepted, a run reads a dead frame. Mutant M-D756-result-inferred accepts it: the callee is module-private, so a caller reads its inferred summary (G756-view-opt-export.mk is the exported form, which M-D756-view accepts)
 import std.atomic
 
 var GS: atomic.Spin[?&i32] = atomic.Spin[?&i32].New(none)
