@@ -151,9 +151,9 @@ const depDomain = "mk.cimport.dep.v1"
 // DepHasher hashes the files a C translation or a C object read (-MD) for
 // a cache check, by content, through a stat memo (cache.Hints, the
 // store's size and mtime hint, never part of a key): a file whose size,
-// mtime and change identity are those recorded, and not racy, is not read
-// again. So a warm check of a package importing windows.h stats its
-// headers and reads none. One goroutine uses a DepHasher.
+// mtime and strong change identity are those recorded, and not racy,
+// is not read again. Without a strong identity the contents are hashed.
+// One goroutine uses a DepHasher.
 type DepHasher struct {
 	st     *cache.Store
 	hints  *cache.Hints

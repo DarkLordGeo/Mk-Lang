@@ -9,8 +9,10 @@
 // How: each disk srcTree gets one mutable manifest entry indexed by rel path,
 // storing cache.FileStamp (size, mtime_ns, OS change identity, and stat time for
 // Git-style 2s racy-window safety) alongside BuildID and file digests. Untouched
-// files outside the racy window skip disk reads via SourceMap.AddLazy and serve
+// files with a strong stamp outside the racy window skip disk reads via
+// SourceMap.AddLazy and serve
 // parseSummaryKeyOf and cimport/sysview checks directly from the manifest.
+// Without a strong stamp, the ordinary source read and hash validate reuse.
 // MK_CACHE_VERIFY=1 bypasses the skip and verifies every manifest field against
 // the freshly read and parsed file.
 
@@ -23,7 +25,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"time"
 
 	"mk/internal/cache"
 	"mk/internal/cimport"
@@ -33,7 +34,7 @@ import (
 )
 
 const (
-	srcManifestVersion    = 1
+	srcManifestVersion    = 2
 	srcManifestMaxEntries = 8192
 )
 
@@ -418,8 +419,7 @@ func (fc *frontCache) verifyStatParse(m *modNode, f *fileNode) {
 type statSnapshot struct {
 	tree        *srcTree
 	rel         string
-	fi          os.FileInfo
-	statAt      time.Time
+	stamp       cache.FileStamp
 	fileHash    source.Hash
 	contentHash source.Hash
 	tokenHash   source.Hash
@@ -436,6 +436,7 @@ func (b *build) storeStatManifests(mods []*modNode, files []*fileNode, slots [][
 		return
 	}
 	var snaps []statSnapshot
+	now := fc.st.Now()
 	for i, f := range files {
 		if f.statHit || f.tooLarge || f.prelude || len(slots[i]) > 0 || f.sum == nil || f.src == nil {
 			continue
@@ -448,15 +449,18 @@ func (b *build) storeStatManifests(mods []*modNode, files []*fileNode, slots [][
 			continue
 		}
 		fi, statAt, ok := m.tree.statInfo(f.rel)
-		if !ok || !fi.Mode().IsRegular() {
+		if !ok {
+			continue
+		}
+		stamp, ok := cache.StampOf(fi, statAt, now)
+		if !ok {
 			continue
 		}
 		text := f.src.Contents()
 		snaps = append(snaps, statSnapshot{
 			tree:        m.tree,
 			rel:         f.rel,
-			fi:          fi,
-			statAt:      statAt,
+			stamp:       stamp,
 			fileHash:    f.src.Hash,
 			contentHash: f.sum.ContentHash,
 			tokenHash:   f.sum.FileAnchor.TokenHash,
@@ -472,7 +476,6 @@ func (b *build) storeStatManifests(mods []*modNode, files []*fileNode, slots [][
 	}
 	writeAll := func() {
 		buildID := b.w.buildID()
-		now := fc.st.Now()
 		type group struct {
 			tree  *srcTree
 			items []statSnapshot
@@ -498,16 +501,12 @@ func (b *build) storeStatManifests(mods []*modNode, files []*fileNode, slots [][
 			man.gen++
 			gen := man.gen
 			for _, s := range g.items {
-				stamp, ok := cache.StampOf(s.fi, s.statAt, now)
-				if !ok {
-					continue
-				}
 				imps, hasRem := s.stdImports, s.hasRem
 				if !s.scanKnown {
 					imps, hasRem = scanStdSource([]byte(s.text))
 				}
 				man.entries[s.rel] = srcManifestEntry{
-					Stamp:       stamp,
+					Stamp:       s.stamp,
 					BuildID:     buildID,
 					FileHash:    s.fileHash,
 					ContentHash: s.contentHash,

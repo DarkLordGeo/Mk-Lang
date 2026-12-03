@@ -1,8 +1,8 @@
-// Why: a warm build with nothing changed should not pay for clang or the
-// link, and toolchain discovery should not start clang on every command.
+// Why: a warm build should reuse its objects and link, and discovery
+// should reuse its version probe only with a trustworthy file stamp.
 // What: tests that mk build reuses the link its key names (with the PDB,
 // and never with --no-cache or MK_CACHE_VERIFY), and that versionLine and
-// discovery memoize clang --version per file.
+// discovery reuse clang --version only when the file has a usable stamp.
 // How: builds small programs cold and warm through reuseBuild, compares the
 // bytes and whether the link ran, and runs versionLine over fake clang files
 // whose size and mtime change.
@@ -209,10 +209,9 @@ func fakeClang(t *testing.T, path, text string, mtime time.Time) {
 	}
 }
 
-// TestVersionLineMemo: versionLine runs clang once per file: a second
-// call in another store handle on the same cache returns the first output
-// verbatim and runs nothing; a replaced file (another size and mtime) runs
-// again; a failed run is not kept; with no store every call runs.
+// TestVersionLineMemo: versionLine reuses output verbatim across store
+// handles for an unchanged strong stamp. A replacement, a failed probe,
+// an unavailable stamp (Windows), and a call without a store run again.
 func TestVersionLineMemo(t *testing.T) {
 	t.Parallel()
 	cacheDir := t.TempDir()
@@ -229,7 +228,11 @@ func TestVersionLineMemo(t *testing.T) {
 		}
 		return st
 	}
-	for i, want := range []int{1, 1} {
+	warmRuns := 0
+	if runtime.GOOS == "windows" {
+		warmRuns = 1
+	}
+	for i, want := range []int{1, 1 + warmRuns} {
 		got, err := versionLine(open(), clang, run)
 		if err != nil || got != line || runs != want {
 			t.Fatalf("call %d: %q, %v, %d runs; want %q and %d runs", i, got, err, runs, line, want)
@@ -237,11 +240,11 @@ func TestVersionLineMemo(t *testing.T) {
 	}
 	fakeClang(t, clang, "clang 2, larger", old.Add(time.Minute))
 	line = "clang version 21.1.9\n"
-	if got, _ := versionLine(open(), clang, run); got != line || runs != 2 {
-		t.Errorf("replaced clang: %q after %d runs, want %q after 2", got, runs, line)
-	}
-	if got, _ := versionLine(open(), clang, run); got != line || runs != 2 {
-		t.Errorf("replaced clang, second call: %q after %d runs", got, runs)
+	for i, want := range []int{2 + warmRuns, 2 + 2*warmRuns} {
+		got, err := versionLine(open(), clang, run)
+		if err != nil || got != line || runs != want {
+			t.Errorf("replaced clang, call %d: %q, %v, %d runs; want %q and %d runs", i, got, err, runs, line, want)
+		}
 	}
 	fakeClang(t, clang, "clang 3, failing", old.Add(2*time.Minute))
 	fail := func(string) (string, error) { runs++; return "", os.ErrPermission }
@@ -250,18 +253,18 @@ func TestVersionLineMemo(t *testing.T) {
 			t.Error("a failed run returned no error")
 		}
 	}
-	if runs != 4 {
-		t.Errorf("%d runs, want 4 (a failure is not memoized)", runs)
+	if want := 4 + 2*warmRuns; runs != want {
+		t.Errorf("%d runs, want %d (a failure is not memoized)", runs, want)
 	}
 	for range 2 {
 		versionLine(nil, clang, run)
 	}
-	if runs != 6 {
-		t.Errorf("%d runs, want 6 (no store, no memo)", runs)
+	if want := 6 + 2*warmRuns; runs != want {
+		t.Errorf("%d runs, want %d (no store, no memo)", runs, want)
 	}
 
 	// A clang reached through a symbolic link (Linux's /usr/bin/clang-N)
-	// is memoized by the file it names.
+	// uses the stamp of the file it names where available.
 	t.Run("symlink", func(t *testing.T) {
 		const privilegeNotHeld = syscall.Errno(1314) // Windows ERROR_PRIVILEGE_NOT_HELD
 		real := filepath.Join(t.TempDir(), "clang-21")
@@ -280,16 +283,16 @@ func TestVersionLineMemo(t *testing.T) {
 				t.Fatalf("through a symbolic link: %q, %v; want %q", got, err, line)
 			}
 		}
-		if runs != 1 {
-			t.Errorf("through a symbolic link: %d runs, want 1", runs)
+		if want := 1 + warmRuns; runs != want {
+			t.Errorf("through a symbolic link: %d runs, want %d", runs, want)
 		}
 	})
 }
 
 // TestDiscoveryMemoIdentity: with discovery left to the driver, a
-// warm build starts no `clang --version`, and its toolchain identity, in
-// every object and link key, equals a direct Discover's; --no-cache and
-// MK_CACHE_VERIFY run it every time.
+// warm build starts no `clang --version` with an unchanged strong stamp.
+// With no stamp (Windows), --no-cache or MK_CACHE_VERIFY it runs every
+// time. The toolchain identity always equals a direct Discover's.
 func TestDiscoveryMemoIdentity(t *testing.T) {
 	// The builds pass --llvm, and the identity names the rule that chose the
 	// directory, so the direct Discover passes the same directory as --llvm.
@@ -315,10 +318,14 @@ func TestDiscoveryMemoIdentity(t *testing.T) {
 		}
 		return runs, s.cfg.Tools.Identity()
 	}
+	warmRuns := 0
+	if runtime.GOOS == "windows" {
+		warmRuns = 1
+	}
 	for i, c := range []struct {
 		cfg  Config
 		runs int
-	}{{Config{}, 1}, {Config{}, 0}, {Config{}, 0}, {Config{NoCache: true}, 1}, {Config{CacheVerify: true}, 1}} {
+	}{{Config{}, 1}, {Config{}, warmRuns}, {Config{}, warmRuns}, {Config{NoCache: true}, 1}, {Config{CacheVerify: true}, 1}} {
 		runs, id := build(c.cfg)
 		if runs != c.runs {
 			t.Errorf("build %d: %d clang --version runs, want %d", i, runs, c.runs)
