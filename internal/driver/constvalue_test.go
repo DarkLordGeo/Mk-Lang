@@ -193,6 +193,126 @@ WithError() {
 	}
 }
 
+func TestFailedTypeConstArgument_InitializerDependency(t *testing.T) {
+	const libPath = "../../tests/conformance/codes/E0701_failed_type_const_arg/lib/lib.mk"
+	lib, err := os.ReadFile(libPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const start = `import lib
+
+const Bad: int = lib.Outer(1)
+`
+	for _, tc := range []struct {
+		name, src string
+	}{
+		{"typed alias in array length", `const N: int = Bad
+
+Use() {
+    var b: [N]int
+    _ = b
+}
+`},
+		{"forward computed chain in generic body", `const N: int = Count + 1
+const Count: int = Bad + 1
+
+struct Buf[const K: int] {
+    data: [K]int
+}
+
+Use[T: Plain]() {
+    var b: Buf[N]
+    _ = b
+}
+`},
+		{"reused failure in a selected branch", `const N: int = if lib.Count() == 2 { Bad } else { 3 }
+
+Use() {
+    var first: [Bad]int
+    _ = first
+    var second: [N + 1]int
+    _ = second
+}
+`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := writeTree(t, pkgFiles(map[string]string{
+				"main.mk":    start + tc.src,
+				"lib/lib.mk": string(lib) + "\nexport Count(): int { return 2 }\n",
+			}))
+			checkTypeConstArgumentModes(t, root, []string{"main.mk:3:7:E0701"})
+		})
+	}
+}
+
+func TestTypeConstArgument_NestedAlias(t *testing.T) {
+	const start = `import lib
+
+const N: int = lib.Count()
+
+type Buf[const K: int] = [K]int
+
+struct Wrap[T: Plain] {
+    data: T
+}
+
+`
+	for _, tc := range []struct {
+		name, src string
+	}{
+		{"dead branch", `Use() {
+    if false {
+        var b: Wrap[Buf[N]]
+        _ = b
+    }
+}
+`},
+		{"live branch", `Use(): int {
+    var b: Wrap[Buf[N]] = Wrap(data: [4, 5])
+    return b.data.Len()
+}
+`},
+		{"nested alias in generic body", `Use[T: Plain]() {
+    var b: Wrap[Wrap[Buf[N]]] = Wrap(data: Wrap(data: [4, 5]))
+    _ = b
+}
+`},
+		{"qualified alias in generic body", `Use[T: Plain]() {
+    var b: Wrap[Wrap[lib.Buf[N]]] = Wrap(data: Wrap(data: [4, 5]))
+    _ = b
+}
+`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := writeTree(t, pkgFiles(map[string]string{
+				"main.mk":    start + tc.src,
+				"lib/lib.mk": "export Count(): int { return 2 }\n\nexport type Buf[const K: int] = [K]int\n",
+			}))
+			checkTypeConstArgumentModes(t, root, nil)
+		})
+	}
+}
+
+func checkTypeConstArgumentModes(t *testing.T, root string, want []string) {
+	t.Helper()
+	for _, mode := range []struct {
+		name    string
+		backend BackendMode
+		profile types.Profile
+	}{
+		{"llvm dev", BackendLLVM, types.Dev},
+		{"llvm release", BackendLLVM, types.Release},
+		{"native dev", BackendNative, types.Dev},
+	} {
+		t.Run(mode.name, func(t *testing.T) {
+			r := frontCheck(t, Config{Root: root, CacheDir: t.TempDir(), Jobs: 2, Backend: mode.backend, Profile: mode.profile})
+			if got := baseLines(r); !slices.Equal(got, want) {
+				t.Errorf("diagnostics = %q, want %q\n%s", got, want, r.Report.Text(r.Sources))
+			}
+		})
+	}
+}
+
 // TestRunsColdWarm: programs whose consts are typed through early
 // consts run, cold then warm, with the result each program is written to
 // give.
