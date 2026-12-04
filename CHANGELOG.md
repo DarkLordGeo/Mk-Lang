@@ -4,6 +4,7 @@ Every user-visible change to Mk, newest first. The format follows [Keep a Change
 
 ## Unreleased
 
+- Added `crypto.RandomNative(io, buf)` and `crypto.EntropyUnavailable` (`MKH-987`, Octavian dogfood): fills `buf` directly from the OS CSPRNG only when `io` is the process's native `Io` (registered in `rt.SetNativeIo` even for non-task binaries), refusing simulated or foreign `Io` providers without calling them.
 - Added [Writing Mk without having seen it](doc/agents.md), a page for agents with Rust, Go or Zig habits: it maps the semantic habits that fail in Mk (optional `==`, `_ =` on an error, `onerr` forms, stored references, `from self` on accessors, array constants, empty literals, universe names, `dyn` methods with flows, the epoch wait) to the existing spelling and the code each hits. It adds no language surface.
 - Added `fs.SyncDir(io, path)`, which makes a directory's entries (a file created, renamed or removed in it) durable: an `O_DIRECTORY` fsync on Linux, `F_FULLFSYNC` on macOS, `FlushFileBuffers` on a `GENERIC_WRITE` backup-semantics handle on Windows, and under `std.sim` (whose namespace changes are durable at once) a check that the path names a directory. It goes through the new call op `core.IoOpDirSync` (`rt.DirSync`, `sys.SyncDir`); a Tape records and replays it.
 - Fixed an internal compiler error (`check.Layout: std.core.Slice has no struct or enum declaration`) when compile-time evaluation, in a `const` or under `mk test --prop`, reached a `Slice[T]` function that passes its `mut self` on as `&self`, such as `GetMut`.

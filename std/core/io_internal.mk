@@ -761,11 +761,11 @@ export IoWaitWord(io: Io, word: uint, expected: uint): bool {
 /// skipped.
 export IoWakeWord(word: uint, all: bool) {
     // Edge: seq_cst; NativeInit stores the table's address once, before any
-    // task runs, so a nonzero load reads a registered table.
+    // task runs, so a non-null load reads a registered table.
     t := Native.tab.Load()
-    if t != 0 {
+    if !raw.IsNull(t) {
         unsafe "word is the address of a live 4-byte atomic word (the Wake receiver's); t is the address of the native table NativeInit registered, a global that lives until exit" {
-            IoWake(Io(table: raw.FromAddr[IoTable](uint(t)), flags: 0), raw.FromAddr[u32](word), all)
+            IoWake(Io(table: t, flags: 0), raw.FromAddr[u32](word), all)
         }
     }
     // Edge: a seq_cst fence, so the caller's store of the word (which may

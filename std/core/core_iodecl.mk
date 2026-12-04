@@ -563,12 +563,12 @@ export InertCall(io: Io, a: *IoCallArgs): IoResult {
 // and at the end of a cancelled scope, and every cancellation point reads
 // it.
 align(64) struct NativeState {
-    tab: raw.Atomic[u64]
+    tab: raw.Atomic[*IoTable]
     live: raw.Atomic[i64]
     coop: raw.Atomic[u32]
 }
 
-var Native: NativeState = NativeState(tab: raw.Atomic[u64].New(0), live: raw.Atomic[i64].New(0),
+var Native: NativeState = NativeState(tab: raw.Atomic[*IoTable].New(raw.Null[IoTable]()), live: raw.Atomic[i64].New(0),
     coop: raw.Atomic[u32].New(0))
 
 // Cooperative yield layout words published once by std.task at start-up so
@@ -651,12 +651,12 @@ export NativeCoopSet(v: u32) {
     Native.coop.Store(v)
 }
 
-/// Registers io's table as the native one. std.task calls it once, with its
-/// native Io, before its first task runs. O(1); it allocates nothing.
+/// Registers io's table as the native one. std.rt calls it once from
+/// SetNativeIo before any user code runs. O(1); it allocates nothing.
 export NativeInit(io: Io) {
-    // Edge: stored before any task of the table exists (TaskInit), so
-    // every later load on a task (CancelPoint, IsNative) reads it.
-    Native.tab.Store(u64(raw.Addr(io.table)))
+    // Edge: startup stores this before user code or any carrier starts,
+    // so later loads (CancelPoint, IsNative) read it.
+    Native.tab.Store(io.table)
 }
 
 /// Reports whether io's table is the one NativeInit registered; false for
@@ -666,7 +666,7 @@ export IsNative(io: Io): bool {
     // table's address is not read as a word (so a compile-time evaluation
     // of this path is not refused).
     t := Native.tab.Load()
-    return t != 0 && u64(raw.Addr(io.table)) == t
+    return !raw.IsNull(t) && raw.Addr(io.table) == raw.Addr(t)
 }
 
 /// Reports whether io's table may have enter and leave hooks, that is,

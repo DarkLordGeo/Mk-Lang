@@ -46,7 +46,9 @@
 // classifies every conditional jump of the release build's secret paths
 // and fails on one that is neither a check nor a loop.
 
+import std.core
 import std.simd.kernel
+import std.sys
 
 /// A sealed message does not authenticate: its tag does not match the key,
 /// nonce, associated data and ciphertext.
@@ -75,8 +77,11 @@ export error BadEncoding
 /// to 2^24 - 1.
 export error BadCost
 
-/// Error is every failure of std.crypto. It is open, so a match on it
-/// outside std keeps a _ arm.
+/// The Io is not native, or the OS could not supply the requested random bytes.
+export error EntropyUnavailable
+
+/// Error covers cryptographic inputs and authentication failures. It is open,
+/// so a match on it outside std keeps a _ arm.
 export open type Error = BadTag | BadLength | BadKey | Encrypted | BadEncoding | BadCost
 
 /// HashKind names a SHA-2 hash of std.hash: the hash under HKDF, or the
@@ -124,6 +129,19 @@ export Equal(a: []u8, b: []u8): bool {
 /// seeded stream: they repeat from run to run and are not secret.
 export Random(io: Io, buf: mut []u8): Canceled!void {
     try io.Random(mut buf[..])
+}
+
+/// Fills all of buf directly from the operating system's cryptographically
+/// secure generator. Requires a native Io, including a masked or pinned one.
+/// A non-native Io fails without calling its provider or changing buf.
+/// The call may block the calling thread and is not a cancellation point.
+/// An empty buf succeeds on a native Io without calling the OS.
+/// On EntropyUnavailable, discard all of buf, even if some bytes were filled.
+/// O(len(buf)) plus system calls; allocates nothing in Mk.
+export RandomNative(io: Io, buf: mut []u8): EntropyUnavailable!void {
+    if !core.IsNative(io) || (buf.Len() != 0 && !sys.Random(mut buf[..])) {
+        fail EntropyUnavailable
+    }
 }
 
 /// Sets every byte of buf to 0 with stores the compiler keeps even when buf

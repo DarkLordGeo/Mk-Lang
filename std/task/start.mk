@@ -143,11 +143,6 @@ TaskInit(boot: *Boot) {
         // published; every reader loads it (TS) after this store.
         Sched.state.Store(u64(raw.Addr(p)))
     }
-    // A native task's cancellation point reads the scope flags'
-    // count instead of calling NativeSleep (core.CancelPoint), and a native
-    // task is known by its Io's table (HookMark). Registered from NativeIo,
-    // the one site that makes a native Io, before the first task runs.
-    core.NativeInit(NativeIo())
     // Io.NoCancel reads the task's depth through this hook.
     unsafe "DepthHooks is a global, alive for the whole process" {
         core.DepthInit(raw.Of(&DepthHooks))

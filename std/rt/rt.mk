@@ -161,13 +161,15 @@ export Proc(): *core.Process {
     }
 }
 
-/// SetNativeIo installs io as the process's native IoTable. Called once, by
-/// std.task.Start, before Main runs.
+/// SetNativeIo installs io as the process's native Io and registers its
+/// table with std.core. Called once before an executable or library runs
+/// any user code, including executables that do not use tasks.
 /// O(1); allocates nothing.
 export SetNativeIo(io: Io) {
-    unsafe "Init ran, so R() is the page it mapped, which lives until exit; std.task.Start writes it once, before any task reads it" {
+    unsafe "Init ran, so R() is the page it mapped, which lives until exit; startup writes it once, before any task reads it" {
         (*R()).native_io = io
     }
+    core.NativeInit(io)
 }
 
 /// NativeIo is the IoTable SetNativeIo installed.

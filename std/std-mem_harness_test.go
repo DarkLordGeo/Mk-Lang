@@ -257,7 +257,8 @@ func publicNames(t *testing.T) (total int, per map[string]int) {
 // owner approved raising it to what std needs (2026-12-04, CycloneDb
 // dogfood: mem.FrozenArena, MK-17), so it sits at the measured count: a
 // change that adds public names raises it in the same commit, on purpose.
-const stdPublicNameBudget = 1669
+// Raised +2 for std.crypto.{EntropyUnavailable,RandomNative} (MKH-987).
+const stdPublicNameBudget = 1671
 
 // TestStdPublicNameBudget: what user code can name stays within
 // stdPublicNameBudget public names; the test reports the count.

@@ -167,8 +167,8 @@ ChanLockNoIo[T](st: *ChanState[T]) {
 // makes no channel call.)
 ChanOffTask(): bool {
     // Edge: seq_cst; NativeInit stores Native.tab once before any task starts,
-    // so a nonzero load observes the registered runtime and CoopInit state.
-    if Native.tab.Load() == 0 {
+    // so a non-null load observes the registered runtime and CoopInit state.
+    if raw.IsNull(Native.tab.Load()) {
         return false
     }
     var here: u64 = 0

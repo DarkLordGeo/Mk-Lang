@@ -840,6 +840,14 @@ export error Encrypted
 A PKCS#8 private key is encrypted. std.crypto reads only unencrypted
 keys.
 
+### `EntropyUnavailable`
+
+```
+export error EntropyUnavailable
+```
+
+The Io is not native, or the OS could not supply the requested random bytes.
+
 ### `Equal`
 
 ```
@@ -858,8 +866,8 @@ fail. O(n); allocates nothing.
 export open type Error = BadTag | BadLength | BadKey | Encrypted | BadEncoding | BadCost
 ```
 
-Error is every failure of std.crypto. It is open, so a match on it
-outside std keeps a _ arm.
+Error covers cryptographic inputs and authentication failures. It is open,
+so a match on it outside std keeps a _ arm.
 
 ### `HashKind`
 
@@ -1080,6 +1088,22 @@ plus the system call; allocates nothing.
 
 Under a simulated Io from std.sim the bytes come from the simulation's
 seeded stream: they repeat from run to run and are not secret.
+
+### `RandomNative`
+
+```
+export RandomNative(io: Io, buf: mut []u8): EntropyUnavailable!void
+```
+
+- Errors: EntropyUnavailable
+
+Fills all of buf directly from the operating system's cryptographically
+secure generator. Requires a native Io, including a masked or pinned one.
+A non-native Io fails without calling its provider or changing buf.
+The call may block the calling thread and is not a cancellation point.
+An empty buf succeeds on a native Io without calling the OS.
+On EntropyUnavailable, discard all of buf, even if some bytes were filled.
+O(len(buf)) plus system calls; allocates nothing in Mk.
 
 ### `RsaPublic`
 

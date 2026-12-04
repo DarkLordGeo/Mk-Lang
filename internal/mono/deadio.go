@@ -59,9 +59,9 @@ var rawModule = "std.raw"
 // rawPointerForms are the std.raw functions that only make, test or move a
 // pointer to their generic argument: an IoTable named through them is still
 // read field by field. Addr is one only while its integer is only compared
-// (reinterprets).
+// (reinterprets). The atomic forms move a pointer without reinterpreting it.
 var rawPointerForms = map[string]bool{"Of": true, "OfMut": true, "FromAddr": true, "IsNull": true,
-	"Null": true, "Addr": true, "Offset": true}
+	"Null": true, "Addr": true, "Offset": true, "Atomic:New": true, "Atomic:Load": true, "Atomic:Store": true}
 
 func (c *collector) ioInit() {
 	s := &c.io
