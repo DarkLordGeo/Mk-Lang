@@ -1,8 +1,8 @@
 // Why: most programs only open, read, write, rename and remove whole files,
 // and those calls should be one line each.
 //
-// What: Open, Create, ReadBytes, ReadText, WriteAll, Rename and Remove, and
-// Check, which maps a runtime error to fs.Error.
+// What: Open, Create, ReadBytes, ReadText, WriteAll, Rename, Remove and
+// SyncDir, and Check, which maps a runtime error to fs.Error.
 //
 // How: every operation is IoTable's, reached as core.IoOpen and the like,
 // and a SysErr maps to the fs.Error member of the same name, anything else
@@ -164,4 +164,20 @@ export Rename(io: Io, src: str, dst: str): Error!void {
 /// call; allocates nothing.
 export Remove(io: Io, p: str): Error!void {
     _ = try Check(core.IoRemove(io, p))
+}
+
+/// Makes the entries of the directory at p durable: a file created, renamed
+/// or removed in p survives a power cut once SyncDir returns (File.Sync
+/// makes a file's bytes durable, not its name). NotFound when nothing is at
+/// p, NotDirectory when p is a file, Canceled in a cancelled scope; any
+/// other failure is the OS's, as its fs.Error member. One runtime call;
+/// O(1) system calls besides the device's flush; allocates nothing.
+///
+/// Linux and macOS fsync the directory (macOS with F_FULLFSYNC where the
+/// file system takes it); Windows calls FlushFileBuffers on a write handle
+/// of the directory, so a directory the caller may not write is Denied.
+/// Under std.sim, where a create, rename or remove is durable at once, it
+/// only checks that p names a directory.
+export SyncDir(io: Io, p: str): Error!void {
+    _ = try Check(rt.DirSync(io, p.AsBytes()))
 }

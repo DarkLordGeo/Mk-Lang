@@ -4,6 +4,18 @@
 package lsp
 
 var surfaceDocs4 = map[string]surfaceDoc{
+	"sync.Notify.New":                {Module: "std.sync", Lines: []string{"Notify.New(): Notify"}},
+	"sync.Notify.NotifyAll":          {Module: "std.sync", Lines: []string{"Notify.NotifyAll(&self)"}},
+	"sync.Notify.NotifyOne":          {Module: "std.sync", Lines: []string{"Notify.NotifyOne(&self)"}},
+	"sync.Notify.Wait":               {Module: "std.sync", Lines: []string{"Notify.Wait(&self, io: Io): Canceled!void"}},
+	"sync.Once.Get":                  {Module: "std.sync", Lines: []string{"Once[T].Get(&self, io: Io, const init: fn(): T): Canceled!&T from self"}},
+	"sync.Once.Into":                 {Module: "std.sync", Lines: []string{"Once[T].Into(self): ?T"}},
+	"sync.Once.New":                  {Module: "std.sync", Lines: []string{"Once[T].New(): Once[T]"}},
+	"sync.ReadGuard.Ref":             {Module: "std.sync", Lines: []string{"ReadGuard[T].Ref(&self): &T"}},
+	"sync.ReadGuard.Unlock":          {Module: "std.sync", Lines: []string{"ReadGuard[T].Unlock(self)"}},
+	"sync.RwLock.Into":               {Module: "std.sync", Lines: []string{"RwLock[T].Into(self): T"}},
+	"sync.RwLock.Lock":               {Module: "std.sync", Lines: []string{"RwLock[T].Lock(&self, io: Io): Canceled!Guard[T]"}},
+	"sync.RwLock.LockRead":           {Module: "std.sync", Lines: []string{"RwLock[T].LockRead(&self, io: Io): Canceled!ReadGuard[T]"}},
 	"sync.RwLock.New":                {Module: "std.sync", Lines: []string{"RwLock[T].New(x: T): RwLock[T]"}},
 	"sync.Select":                    {Module: "std.sync", Lines: []string{"sync.Select[R: Fields[Selectable] + Plain](io: Io, chans: R): Canceled!int"}},
 	"sync.Selectable":                {Module: "std.sync", Lines: []string{"interface Selectable"}},
@@ -49,6 +61,7 @@ var surfaceDocs4 = map[string]surfaceDoc{
 	"testing.ExpectPanic":            {Module: "std.testing", Lines: []string{"testing.ExpectPanic(want: str)"}},
 	"testing.Fuzz":                   {Module: "std.testing", Lines: []string{"testing.Fuzz(f: fn([]u8))"}},
 	"testing.FuzzSys":                {Module: "std.testing", Lines: []string{"testing.FuzzSys(sys: &System, f: fn(sys: &System, data: []u8))"}},
+	"testing.LiveHeap":               {Module: "std.testing", Lines: []string{"testing.LiveHeap(): (count: int, bytes: int)"}},
 	"text.BidiLevels":                {Module: "std.text", Lines: []string{"text.BidiLevels(a: &Arena, s: str, dir: Direction): OutOfMemory!Levels from a, s"}},
 	"text.Bounds.Next":               {Module: "std.text", Lines: []string{"Bounds.Next(mut self): ?int"}},
 	"text.Breaks.Next":               {Module: "std.text", Lines: []string{"Breaks.Next(mut self): ?(at: int, mandatory: bool)"}},

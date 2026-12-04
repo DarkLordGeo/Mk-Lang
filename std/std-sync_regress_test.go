@@ -433,12 +433,12 @@ var syncAtomicSites = regexp.MustCompile(`\.(Load|Store|Swap|Cas|Add)\(`)
 var syncEdgeWords = regexp.MustCompile(`(?i)\b(edge|ordering|orders|acquire|release)`)
 
 // TestSTDSYNC_EveryAtomicNamesItsEdge: every atomic operation in the
-// sync .mk files has, in its function's doc
+// sync .mk files (and mem/frozenarena.mk) has, in its function's doc
 // comment or in a comment of the body above it, a comment that names the
 // edge it creates (or says it orders nothing).
 func TestSTDSYNC_EveryAtomicNamesItsEdge(t *testing.T) {
 	t.Parallel()
-	files := []string{"core/sync_mutex.mk", "core/sync_chan.mk", "core/mem_chan.mk", "atomic/atomic.mk", "sync/mem_shared.mk"}
+	files := []string{"core/sync_mutex.mk", "core/sync_chan.mk", "core/mem_chan.mk", "atomic/atomic.mk", "sync/mem_shared.mk", "mem/frozenarena.mk"}
 	for _, f := range files {
 		b, err := os.ReadFile(filepath.FromSlash(f))
 		if err != nil {

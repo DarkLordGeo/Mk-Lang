@@ -1,0 +1,321 @@
+# Writing Mk without having seen it
+
+This page is for an agent that writes Mk with priors from Rust, Go or Zig. [Habits from other languages](reference.md#16-habits-from-other-languages) in the reference covers syntax: `let`, `?`, `::`, `Some`, `while`. This page covers the next layer: habits that work in those languages and fail in Mk, and how to work with the compiler. Each entry gives the prior, the Mk spelling, the code you get otherwise, and where the rule is written. Before you write a helper or a wrapper to get around one of these codes, look here: the spelling usually exists already.
+
+## 1. Working with the compiler
+
+- **Read the whole diagnostic.** A diagnostic carries facts (`loan:`, `holder:`, `needs:`) and often a `fix (proven)`, `fix (compiles)` or `try:` line that names the spelling. For a code you have not met, `mk explain E0503` prints its trigger and its fix class, with a rejected and an accepted example where one exists. Do not guess from the code's number. [Diagnostics](tools.md#3-diagnostics), [`mk explain`](tools.md#mk-explain).
+- **Let `mk fix` write what it can prove.** `mk fix` applies `proven` fixes only, rechecks and repeats. `mk fix --canonical` then applies the [style](style.md) rewrites, and `mk fmt` lays the code out. A `compiles` fix changes what the program does, so you choose it. [Fix classes](tools.md#4-fix-classes).
+- **Run some of the tests.** Go has `go test -run` and Cargo takes a filter. Mk has `mk test --run parse`, which runs the tests whose names contain the text. There is no `--filter` flag. A test is `test "name" { }` or `test "name" (sys: &System) { }`, and its name is a string, unique in its module. [`mk test`](tools.md#mk-test), [tests](reference.md#tests).
+- **Ask the compiler, not your memory.** `mk query sig F` prints a signature with its flows, error set and contracts. `members T` lists a type's members, and `find unwrap` finds the Mk name for a word from another language. `panics F` lists the panic sites `F` reaches, and `perimeter` lists each package's unsafe code and C. `kind T` says whether a type is plain, unique or linear, and why. `why-live F line` names what keeps a loan alive. [Query API](tools.md#5-query-api).
+- **Grep the reference instead of reading it.** `reference.md` is about 15,000 lines. Grep it for an error code (`grep -n E0506 doc/*.md`), a heading, or a signature in [the library surface](reference.md#183-signatures) (`grep -n "^Guard\[T\]\." doc/reference.md`). Each section ends with a table of its error codes.
+
+## 2. Optionals and errors
+
+- **`==` on an optional.** `o == some(1)` and `o == none` are E0308. Bind the value with `if x := o { ... }` or `x := o else { ... }`, or test it with `o.IsNone()` or `o.IsSome()`. [Optionals](reference.md#optionals-t).
+- **`IsErr()` and `IsOk()`.** They do not exist. `F().IsErr()` is E0802, because the result is used before its error is handled. Handle the error with `try`, `else` or `match`. [Results](reference.md#results-et).
+- **`return F()` does not pass an error on.** In a function with the same result type as `F`, `return F()` is E0802. Write `return try F()`.
+- **`_ =` does not drop an error.** `_ = F()` on an `E!T` is E0802. Write `_ = F() else { 0 }`, or `F() else {}` for an `E!void`. `_ =` drops a value that is neither linear nor an error, such as the `?E` a release call returns. [Expression statements](reference.md#expression-statements).
+- **`onerr` takes an expression or a block.** `onerr _ = F()` is E0101, because `onerr` takes an expression or a block and `_ = e` is a statement. Write `onerr { _ = F() }`. A bare `onerr F()` whose result is not `void` is E0209. A fallible call with nothing linear to release is `onerr F() else {}`. [`onerr`](reference.md#cleanup-on-the-error-path-onerr).
+
+```mk
+// verdict: ok
+linear struct Conn {
+    id: int
+}
+
+error Bad
+
+Close(c: Conn): ?Bad { // always consumes c, and reports a failure as a value
+    Conn(id: _) := c
+    return none
+}
+
+Flush(): Bad!void { // a fallible call with nothing to release
+    return
+}
+
+Transmit(ok: bool): Bad!void {
+    c := Conn(id: 1)
+    onerr {
+        _ = Close(c)
+    }
+    onerr Flush() else {}
+    if !ok {
+        fail Bad
+    }
+    _ = Close(c)
+}
+```
+
+- **A release that can fail does not release on the error path.** A fallible call consumes its by-value argument only when it succeeds. So `onerr Shut(c) else {}`, where `Shut(c: Conn): Bad!void`, leaves `c` unconsumed when `Shut` fails (E0402). Release on an error path with a call that always consumes, such as `f.Abandon()` or a `Close` that returns `?E`. [Fallible calls](reference.md#fallible-calls-consume-only-on-success).
+- **A fallible function leaves its by-value arguments to the caller on failure.** The `onerr` above releases a value the function made. Releasing a linear parameter on an error path is E0411, since after a failure the caller still owns it.
+- **Error sets are closed and named.** There is no `error` interface and no inferred set. A signature names its set, `type LoadError = NotFound | Denied`, and `try` passes on only errors that the caller's set holds (E0801). Mark a set `open` only when a later release may add members. A `match` outside the package then needs a `_` arm (E0306). `open` lists only errors of its own package: an `open` set holding `OutOfMemory` or `Canceled` is E0706 `open-foreign`. Use a closed union there. [Error sets](reference.md#error-sets), [open sets](codebase.md#open-sets).
+- **Asserting a failure in a test.** Errors have no `==` (E0301). Match the result inside `Assert`, or write a helper that turns the error into a `?E`.
+
+```mk
+// verdict: ok
+error Short(need: int)
+error BadTag(tag: u8)
+
+type DecodeError = Short | BadTag
+
+Decode(b: []u8): DecodeError!u8 {
+    if b.Len() < 2 {
+        fail Short(need: 2)
+    }
+    if b[0] != 7 {
+        fail BadTag(tag: b[0])
+    }
+    return b[1]
+}
+
+DecodeErr(b: []u8): ?DecodeError { // the error Decode reports, or none
+    _ = Decode(b) else e {
+        return some(e)
+    }
+    return none
+}
+
+test "Decode rejects one byte as Short" {
+    one: [1]u8 = [7]
+    Assert(match Decode(one[..]) {
+        ok(_) { false }
+        err(Short(need)) { need == 2 }
+        err(_) { false }
+    })
+    two: [2]u8 = [7, 9]
+    Assert(DecodeErr(two[..]).IsNone())
+}
+```
+
+## 3. Borrowing shapes that compile
+
+Mk tracks loans on values and has no lifetime parameters ([why](rationale.md#why-no-lifetime-parameters)). Some shapes that a Rust programmer writes with a lifetime parameter are rejected, and the fix is usually a different shape, not an annotation.
+
+- **Pass a reference to the call that needs it.** Rust code stores `&T` through a setter. In Mk, a struct that already holds a loan from a parameter cannot take a local's loan through an `into self` setter: the loan checker treats the store as reaching the caller's memory (E0505). Pass the reference as a parameter of the method that uses it, or build the struct with both loans at once: `Pool.New(a: &Arena, log: &Log): Pool from a, log`. A struct that holds no other loan can take the setter. [`into`](memory.md#r11-into-and-q-into-p).
+
+```mk
+// verdict: reject E0505
+struct Log {
+    n: int
+}
+
+view struct Pool {
+    a: &Arena
+    log: ?&Log
+}
+
+Pool.Attach(mut self, log: &Log into self) {
+    self.log = some(log)
+}
+
+Run(a: &Arena) {
+    var p := Pool(a: a, log: none)
+    l := Log(n: 1)
+    p.Attach(&l) // <- E0505
+    Use(&p)
+}
+```
+
+- **Name the field a result comes through.** A result that comes through a borrowed field should say `from self.data`, not `from self`. `from self` keeps the whole receiver borrowed, so a caller that returns the result is E0603. On an exported accessor, E0601 offers `from self` as a fix that compiles. That fix is not proven, and `from self.data` is the one to write. [Where a result comes from](memory.md#r10-where-a-result-comes-from).
+
+```mk
+// verdict: reject E0603
+struct Batch {
+    data: []u8
+    pos: int
+}
+
+Batch.Rest(&self): []u8 from self { // write: from self.data
+    return self.data[self.pos..]
+}
+
+Tail(data: []u8): []u8 {
+    b := Batch(data: data, pos: 1)
+    return b.Rest() // <- E0603
+}
+```
+
+- **An exported struct states its kind.** Private fields can make a struct a carrier of loans, linear, or interior-writable, and another module cannot see them. So an exported struct must say `plain view`, `view`, `linear view` or `linear mut view` (E0410). You do not have to work it out: the `needs:` line of the diagnostic names the words, and `mk fix` writes them. A private `[]u8` or `&Heap` gives `plain view`. A `List`, an atomic or a `Mutex[int]` gives `view`, and a `Mutex` of a linear value or an owned `Arena` gives `linear mut view`. [Exported kinds](reference.md#exported-kinds).
+- **Layers over a value are generic structs.** A wrapper holds the value below it by value, `Layer[I: Sink] { inner: I }`, with `impl[I: Sink] Sink for Layer[I]`. To lend state the caller owns, hold it by `mut` reference: `ByRef[S: Sink] { inner: mut S }`. When the stack is no longer used, its loans end and the caller reads its state directly.
+
+```mk
+// verdict: ok
+interface Sink {
+    Put(mut self, x: int)
+}
+
+struct Model { // state the caller owns
+    sum: int
+}
+
+impl Sink for Model {
+    Put(mut self, x: int) {
+        self.sum += x
+    }
+}
+
+struct Doubler[I: Sink] { // a layer: holds the sink below it by value
+    inner: I
+}
+
+impl[I: Sink] Sink for Doubler[I] {
+    Put(mut self, x: int) {
+        self.inner.Put(2 * x)
+    }
+}
+
+view struct ByRef[S: Sink] { // lends a caller-owned sink to a stack
+    inner: mut S
+}
+
+impl[S: Sink] Sink for ByRef[S] {
+    Put(mut self, x: int) {
+        self.inner.Put(x)
+    }
+}
+
+Run(): int {
+    var m := Model(sum: 0)
+    var st := Doubler(inner: ByRef(inner: mut m))
+    st.Put(1)
+    st.Put(2)
+    return m.sum // st is not used again, so its loan of m has ended
+}
+```
+
+- **Drop a stack, do not take it apart.** Once a stack has been used through `mut`, a layer taken out of it, by an `Into(self)` method or by a destructure, still borrows what the whole stack borrowed. An inner sink taken out of a layer over `pool` still borrows `pool` (E0502 at the next write to `pool`). Let the stack die and build a new one over the same state. [Values hold loans](memory.md#r7-values-hold-loans).
+- **A value moved out through a lock guard keeps the lock's loan.** `full := Replace(g.Mut(), fresh)` under `Mutex.Lock` gives a `full` that still borrows the struct that holds the mutex, so freeing or moving that struct while `full` lives is E0503. This is a current limitation of the loan checker, not a language rule. The same `Replace` on a plain field compiles. Until it is lifted, keep the buffers where they are: work on them under the guard, or keep two in the shared struct and switch an index between them. [Mutexes](reference.md#mutexes).
+
+## 4. Literals and constants
+
+- **`[]` needs an array type.** `Count([])` is E0711, even when the parameter is a `[]T`. Bind a typed empty local, `none_yet: [0]Entry = []`, and pass `none_yet[..]`. [Literals](reference.md#array-record-and-struct-literals).
+- **An array literal is `[N]int` by default.** `Sum([1, 2][..])` against a `[]u8` parameter is E0301, `found []int`. Bind it with its type, `two: [2]u8 = [1, 2]`, and pass `two[..]`.
+- **Golden bytes are a `const` slice.** An array constant is a value, so `Golden[..]` on a `const Golden: [4]u8` slices a temporary copy, and `g := Golden[..]` is E0506 once `g` outlives the statement. Declare `const Golden: []u8 = [...]`: in a `const` initializer an array literal is static data, and slices of it live as long as the program. [Static slices](reference.md#compile-time-arenas-and-static-slices).
+- **No tuples.** A function returns a record with named fields, `(lo: int, hi: int)`, and `(int, int)` is E0101. Records match by field name, so returning `(left: ..., right: ...)` where `(head: ..., tail: ...)` is expected is E0301. Take a fixed array apart by position with `[a, b] := xs`. A `mut` sub-slice is `(mut buf[i..])`, since `buf[i..]` is a shared view (E0507). [Destructuring](reference.md#destructuring).
+
+```mk
+// verdict: ok
+const Golden: []u8 = [0x4D, 0x4B, 0x01, 0x00]
+
+struct Entry {
+    id: int
+}
+
+Count(entries: []Entry): int {
+    return entries.Len()
+}
+
+Sum(b: []u8): int {
+    var s := 0
+    for x in b {
+        s += int(x)
+    }
+    return s
+}
+
+Halves(buf: mut []u8, at: int): (head: mut []u8, tail: mut []u8) from buf {
+    (left, right) := (mut buf[at..]).SplitAt(1)
+    return (head: left, tail: right)
+}
+
+Check(): int {
+    magic := Golden[0..2] // a slice of static data: it may be kept
+    none_yet: [0]Entry = []
+    two: [2]u8 = [1, 2]
+    [a, b] := two
+    return Sum(magic) + Count(none_yet[..]) + Sum(two[..]) + int(a) - int(b)
+}
+```
+
+## 5. Names
+
+| You wrote | Write in Mk | Code |
+|---|---|---|
+| An item named `Plain`, `Send`, `Share`, `Freeze`, `Target`, `Cast` or `Assert`, or a local or field named `fields` or `some` | Another name: these are universe names. A variant or a method may use one | E0102 |
+| A parameter `view`, `gen`, `scope`, `type` or `test` | A name that says what it holds (`batch`, `v`): these are keywords | E0102 |
+| `x := 4` inside a block that already has `x` | A new name: no local hides another | E0206 |
+| `_x` for a value you mean to ignore | `_ = e`, or `_` in a pattern | E0207 |
+| A local or an import never used | Remove it. A parameter may go unused, with no `_ = p` | E0208 |
+
+[Names](reference.md#names), [keywords](reference.md#keywords), [bindings](reference.md#bindings).
+
+## 6. Interfaces and `dyn`
+
+- **`impl` is explicit.** A type with an interface's methods does not meet the bound without `impl I for T { }` (E0701). [`impl`](reference.md#impl).
+- **Runtime hooks are `gen dyn.Of` and `gen dyn.OfShared`.** `gen dyn.OfShared(Hook)` declares `HookDynShared`, a copyable value that holds any `&T` where `T: Hook + Share`. A hook field is never null, so give the interface a no-op implementation and install it as the default. A method with a flow clause cannot go through a table (E0903 at the interface), so a hook cannot return a borrow: it appends to a builder the caller owns and passes `mut`. [std.dyn](std/dyn.md#interfaces-it-refuses).
+
+```mk
+// verdict: ok
+import std.dyn
+
+interface Describer {
+    Describe(&self, id: int, out: mut Text): OutOfMemory!void
+}
+
+gen dyn.OfShared(Describer)
+
+struct NoDescriber { // the default when nothing is installed
+}
+
+impl Describer for NoDescriber {
+    Describe(&self, id: int, out: mut Text): OutOfMemory!void {
+        try out.Push("?")
+    }
+}
+
+Report(a: &Arena, d: DescriberDynShared, id: int): OutOfMemory!str from a {
+    var out := Text.New(a)
+    try d.Describe(id, mut out)
+    return out.Done()
+}
+
+Default(a: &Arena): OutOfMemory!str from a {
+    blank := NoDescriber()
+    return try Report(a, DescriberDynShared.Of(&blank), 1)
+}
+```
+
+- **Generic bodies call methods, not operators.** Under `T: Eq` or `T: Ord`, `a == b` and `a < b` are E0703. Write `a.Eq(&b)` and `a.Less(&b)`. A by-value `T` may be linear, so a body that drops one needs `T: Plain` (E0402). [Bounds](reference.md#bounds).
+
+## 7. `Io`, simulation and concurrency
+
+- **Every effect goes through an `Io`.** A function can wait, read the clock (`time.Now(io)`) or open a file only through an `Io` it is given. It takes `io: Io` after the receiver and the allocator, and `Main` passes `sys.io` down. [`Io` and waiting](reference.md#io-and-waiting).
+- **Test with `std.sim`.** Pass `s.Io()` from `sim.Sim.New(a, seed)` where production passes `sys.io`. One seed gives one interleaving, so a failing seed replays. A wait nothing can end is reported at once as `Canceled`, not a hang. [Scheduling](std/sim.md#scheduling).
+- **A `Spin` is never held across a wait.** `Spin.Lock` spins and never suspends. If the holder waits on its `Io`, another task on the same carrier that then spins on the lock never lets the holder run again. The compiler does not check this: hold a `Spin` for a few steps, and use `Mutex` when the section waits. [Spin](std/atomic.md#spin).
+- **Check, then park, without losing a wake.** `Atomic.Wait(io, expected)` parks only while the word still holds `expected`, and may return early. For a condition wider than a 4-byte word, keep an epoch word: load it, check the condition, then wait on the epoch. The side that changes the condition bumps the epoch after the change, then wakes.
+
+```mk
+// verdict: ok
+import std.atomic
+
+struct Progress {
+    done: atomic.Atomic[u64]
+    epoch: atomic.Atomic[u32] // bumped after every change of done
+}
+
+Progress.WaitFor(&self, io: Io, n: u64): Canceled!void {
+    for {
+        e := self.epoch.Load(atomic.Acquire) // before the check
+        if self.done.Load(atomic.Acquire) >= n {
+            return
+        }
+        try self.epoch.Wait(io, e) // returns at once if Advance ran since the load
+    }
+}
+
+Progress.Advance(&self, n: u64) {
+    self.done.Store(n, atomic.Release)
+    _ = self.epoch.FetchAdd(1, atomic.AcqRel)
+    self.epoch.Wake(true)
+}
+```
+
+- **Tasks live in a `scope`, and cancellation is an error.** `go` works only as `s.go F(...)` inside `scope s := io.Scope() { }`, and the block waits for its tasks, so a task may borrow from its parent's stack. `s.Cancel()` makes the cancellable operations under the scope fail, most with `Canceled`, an ordinary member of their error sets: pass it on or handle it. [Scopes](reference.md#scopes), [cancellation](reference.md#cancellation).
+
+## 8. Cleanup
+
+- **No destructors.** Nothing runs at the end of a scope unless you wrote it. A `linear` value must be consumed on every path, by a call that takes it by value or by a destructure (E0402). [Linear values](memory.md#r2-linear-values-are-consumed-exactly-once-on-every-path).
+- **`defer` and `onerr` are one stack.** `defer` runs at every exit and `onerr` only at an error exit: a `fail`, a `try` that passes an error on, or a `break` or `continue` out of an `else` handler. A `return` is never an error exit. At an exit, the pending ones run in reverse order. An `onerr` for a value that has already moved is skipped. [`onerr`](reference.md#cleanup-on-the-error-path-onerr), [`defer`](reference.md#defer).
+- **One `onerr` per linear value.** One `onerr` that releases two values is E0807. A `defer` or `onerr` body cannot `try`, `fail` or `return` (E0806).

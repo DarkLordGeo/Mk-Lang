@@ -4,6 +4,12 @@
 package lsp
 
 var surfaceDocs2 = map[string]surfaceDoc{
+	"Recorder.New":                      {Module: "std.sim", Lines: []string{"Recorder.New(inner: Io): OutOfMemory!Recorder"}},
+	"Records.New":                       {Module: "std.csv", Lines: []string{"Records.New(r: mut Reader, buf: mut []u8, o: &Options): Records from r, buf"}},
+	"Records.Next":                      {Module: "std.csv", Lines: []string{"Records.Next(mut self): csv.Error!?Record from self"}},
+	"Ref.Get":                           {Module: "std.dyn", Lines: []string{"Ref.Get[T](&self): &T from self"}},
+	"Ref.Is":                            {Module: "std.dyn", Lines: []string{"Ref.Is[T](&self): bool"}},
+	"Ref.Mut":                           {Module: "std.dyn", Lines: []string{"Ref.Mut[T](mut self): mut T from self"}},
 	"Ref.Of":                            {Module: "std.dyn", Lines: []string{"Ref.Of[T](x: mut T): Ref from x"}},
 	"Reg.New":                           {Module: "std.mmio", Lines: []string{"Reg[T].New(addr: uint): Reg[T]"}},
 	"Reg.Read":                          {Module: "std.mmio", Lines: []string{"Reg[T].Read(&self): T"}},
@@ -898,10 +904,4 @@ var surfaceDocs2 = map[string]surfaceDoc{
 	"encoding.Base64EncodeTo":           {Module: "std.encoding", Lines: []string{"encoding.Base64EncodeTo(dst: mut []u8, data: []u8, alphabet: Alphabet): int"}},
 	"encoding.Base64Len":                {Module: "std.encoding", Lines: []string{"encoding.Base64Len(n: int, alphabet: Alphabet): int"}},
 	"encoding.Codec":                    {Module: "std.encoding", Lines: []string{"struct Codec"}},
-	"encoding.Decoder.Push":             {Module: "std.encoding", Lines: []string{"Decoder.Push(mut self, a: &Arena, chunk: []u8, last: bool): OutOfMemory!str from a"}},
-	"encoding.DerIter.Next":             {Module: "std.encoding", Lines: []string{"DerIter.Next(mut self): encoding.Error!?DerValue from self.data"}},
-	"encoding.DerRead":                  {Module: "std.encoding", Lines: []string{"encoding.DerRead(data: []u8): encoding.Error!(value: DerValue, rest: []u8) from data"}},
-	"encoding.DerValue":                 {Module: "std.encoding", Lines: []string{"struct DerValue"}},
-	"encoding.DerValue.BitString":       {Module: "std.encoding", Lines: []string{"DerValue.BitString(&self): encoding.Error![]u8 from self.content"}},
-	"encoding.DerValue.Boolean":         {Module: "std.encoding", Lines: []string{"DerValue.Boolean(&self): encoding.Error!bool"}},
 }

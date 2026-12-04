@@ -182,8 +182,8 @@ func TestDocStdModule(t *testing.T) {
 	for _, it := range dp.Modules[0].Items {
 		names = append(names, it.Name)
 	}
-	if strings.Join(names, " ") != "Bench BenchSys ExpectPanic Fuzz FuzzSys" {
-		t.Errorf("std.testing's surface %q, want Bench, BenchSys, ExpectPanic, Fuzz and FuzzSys only", names)
+	if strings.Join(names, " ") != "Bench BenchSys ExpectPanic Fuzz FuzzSys LiveHeap" {
+		t.Errorf("std.testing's surface %q, want Bench, BenchSys, ExpectPanic, Fuzz, FuzzSys and LiveHeap only", names)
 	}
 }
 

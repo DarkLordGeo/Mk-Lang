@@ -6,8 +6,9 @@
 // What: FsCall, which routes the call entry's file operations: the
 // whole-file advisory lock (CallLock, CallUnlock), truncation
 // (CallTruncate), stat by a path's bytes (CallStat), a directory opened
-// inside a held one (IoOpDirOpenAt) and an entry removed inside a held one
-// (IoOpRemoveAt).
+// inside a held one (IoOpDirOpenAt), an entry removed inside a held one
+// (IoOpRemoveAt) and a directory sync (CallDirSync, a check alone: the
+// simulated namespace is durable at once).
 //
 // How: each answers as the native entry does on Linux (an OFD lock, per
 // open handle; openat with O_NOFOLLOW | O_DIRECTORY; unlinkat), with the
@@ -38,7 +39,8 @@ FsCall(io: Io, a: *core.IoCallArgs): ?core.IoResult {
         }
         // The pool routes check before they start, as natively (a
         // cancelled scope on the main task, too).
-        if (op == core.IoOpStat || op == core.IoOpDirOpenAt || op == core.IoOpRemoveAt || op == core.IoOpTruncate) && Halted(io) {
+        if (op == core.IoOpStat || op == core.IoOpDirOpenAt || op == core.IoOpRemoveAt || op == core.IoOpTruncate ||
+            op == core.IoOpDirSync) && Halted(io) {
             return some(core.IoResult(value: 0, err: core.SysErr.Canceled, os: 0))
         }
         if op == core.IoOpTruncate {
@@ -46,6 +48,9 @@ FsCall(io: Io, a: *core.IoCallArgs): ?core.IoResult {
         }
         if op == core.IoOpStat {
             return some(CallStat(io, raw.Slice((*a).p, (*a).pn), mut (*a).w))
+        }
+        if op == core.IoOpDirSync {
+            return some(CallDirSync(io, raw.Slice((*a).p, (*a).pn)))
         }
         if op == core.IoOpDirOpenAt {
             return some(CallDirOpenAt(io, (*a).h, raw.Slice((*a).p, (*a).pn)))
@@ -155,6 +160,23 @@ CallStat(io: Io, p: []u8, w: mut core.IoWords): core.IoResult {
         *w = core.IoWords(a: i64(st.kind), b: st.size, c: st.modified, d: if st.kind == core.IoKindDir { DirMode } else { FileMode })
     }
     return r
+}
+
+// CallDirSync is rt.DirSync under a Sim: a create, rename or remove is
+// durable at once here, so it only answers as the OS would for p: Ok for a
+// directory, NotDirectory for a file, NotFound for nothing (DiskStat's
+// errors). A disk operation like a stat: it waits the disk latency and a
+// crash can land on it. O(path); allocates nothing.
+CallDirSync(io: Io, p: []u8): core.IoResult {
+    var words := core.IoWords(a: 0, b: 0, c: 0, d: 0)
+    r := CallStat(io, p, mut words)
+    if r.err != core.SysErr.None {
+        return r
+    }
+    if words.a != i64(core.IoKindDir) {
+        return Fail(core.SysErr.NotDirectory)
+    }
+    return Ok(0)
 }
 
 // AtName: name is one entry's name, as a held directory's at-call takes

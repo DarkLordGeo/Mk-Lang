@@ -2,6 +2,15 @@
 
 Every user-visible change to Mk, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/). What a 0.x release may change, at each stability level, is in [stability](doc/std/README.md#9-stability).
 
+## Unreleased
+
+- Added [Writing Mk without having seen it](doc/agents.md), a page for agents with Rust, Go or Zig habits: it maps the semantic habits that fail in Mk (optional `==`, `_ =` on an error, `onerr` forms, stored references, `from self` on accessors, array constants, empty literals, universe names, `dyn` methods with flows, the epoch wait) to the existing spelling and the code each hits. It adds no language surface.
+- Added `fs.SyncDir(io, path)`, which makes a directory's entries (a file created, renamed or removed in it) durable: an `O_DIRECTORY` fsync on Linux, `F_FULLFSYNC` on macOS, `FlushFileBuffers` on a `GENERIC_WRITE` backup-semantics handle on Windows, and under `std.sim` (whose namespace changes are durable at once) a check that the path names a directory. It goes through the new call op `core.IoOpDirSync` (`rt.DirSync`, `sys.SyncDir`); a Tape records and replays it.
+- Fixed an internal compiler error (`check.Layout: std.core.Slice has no struct or enum declaration`) when compile-time evaluation, in a `const` or under `mk test --prop`, reached a `Slice[T]` function that passes its `mut self` on as `&self`, such as `GetMut`.
+- Fixed `mk test --prop` counting a contract's cases as passes when a module it imports, directly or not, reported in the same check (a discard by `requires`, say): such a module is not lowered, so its cases were never evaluated. The tester now checks them again without the modules that reported.
+- Added `mem.FrozenArena[Root: Share]`: a reference-counted box whose value lives in an arena of its own and is frozen after the build: nothing allocates in the arena afterwards, which the compiler enforces since `Root` must be `Share` (E0701 at the type's use) and the build's `&Arena` is not; reads are by `&` only inside `With` and `WithView`, so a `Share` field such as an atomic may still change. `New` builds it and `Next` makes the next version through build functions whose result borrows only the new arena; `Clone` adds a handle; `Free` returns `true` on the last handle, which frees the value and the arena. No `Ref`: a handle holds no loan. Every handle is `Send` and `Share`; a linear `Root` panics with code 8. One primitive serves three CycloneDb programs: A02-R17 catalog generations that transactions pin, the B05 shared plan cache whose sessions run a plan while another task evicts it, and B09 JIT kernel retirement, which gives a kernel's code range back to the code allocator after the last execution. Std only: no language change.
+- Added `testing.LiveHeap()`, the heap blocks and bytes a test build has live, for tests that check memory stays bounded.
+
 ## 0.9.0 (2026-12-03)
 
 ### Language

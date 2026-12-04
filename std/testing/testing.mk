@@ -1,9 +1,9 @@
 // Why: fuzzing and benchmarking should need no new syntax: a test block
 // calls a function, and the driver decides what happens.
 //
-// What: Fuzz, FuzzSys, Bench, BenchSys, ExpectPanic, RunSeeds, the
-// mutation loop (Loop, Mutate, Guided) and the small decimal helpers it
-// reads and writes with.
+// What: Fuzz, FuzzSys, Bench, BenchSys, ExpectPanic, LiveHeap, RunSeeds,
+// the mutation loop (Loop, Mutate, Guided) and the small decimal helpers
+// it reads and writes with.
 //
 // How: the driver (internal/driver/fuzz.go, bench.go and testing.go)
 // tells the test child what to do through environment variables; with
@@ -227,6 +227,18 @@ export ExpectPanic(want: str) {
     rt.WriteErr(n[0..w])
     rt.WriteErr(want.AsBytes())
     rt.WriteErr("\n".AsBytes())
+}
+
+/// LiveHeap is the number of blocks and bytes allocated from the process
+/// heap and not yet freed, as the leak check of `mk test` counts them: a
+/// test that a structure's memory stays bounded while it churns compares
+/// two readings. Every task's allocations count, so read it when the
+/// test's other tasks are done. Outside a test build nothing is counted
+/// and it returns (count: 0, bytes: 0).
+///
+/// Allocates nothing; O(1).
+export LiveHeap(): (count: int, bytes: int) {
+    return rt.LiveAllocations()
 }
 
 /// BenchSys is Bench for a benchmark that needs the System, to allocate
