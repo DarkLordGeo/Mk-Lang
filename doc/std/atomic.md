@@ -809,6 +809,422 @@ export const SeqCst: Order
 Acquire, Release or both, as the operation allows, and every SeqCst
 operation of the program falls in one order that all tasks agree on.
 
+### `SharedBytes`
+
+```
+export view struct SharedBytes
+```
+
+A shared, bounds- and alignment-checked view over a contiguous byte range
+supporting concurrent mixed-width tear-free operations at 1, 2, 4, and 8
+byte widths. Send and Share: share &SharedBytes across tasks and threads
+while its loan keeps the backing slice exclusively owned (FromMut) or
+atomically shared (FromAtomic).
+
+### `SharedBytes.CompareExchange16`
+
+```
+export SharedBytes.CompareExchange16(&self, off: int, expected: u16, replacement: u16): (ok: bool, value: u16)
+```
+
+Sequentially consistent compare-exchange on the 2-byte aligned u16 at `off`.
+
+### `SharedBytes.CompareExchange32`
+
+```
+export SharedBytes.CompareExchange32(&self, off: int, expected: u32, replacement: u32): (ok: bool, value: u32)
+```
+
+Sequentially consistent compare-exchange on the 4-byte aligned u32 at `off`.
+
+### `SharedBytes.CompareExchange64`
+
+```
+export SharedBytes.CompareExchange64(&self, off: int, expected: u64, replacement: u64): (ok: bool, value: u64)
+```
+
+Sequentially consistent compare-exchange on the 8-byte aligned u64 at `off`.
+
+### `SharedBytes.CompareExchange8`
+
+```
+export SharedBytes.CompareExchange8(&self, off: int, expected: u8, replacement: u8): (ok: bool, value: u8)
+```
+
+Sequentially consistent compare-exchange on the u8 at `off`.
+
+### `SharedBytes.Copy16`
+
+```
+export SharedBytes.Copy16(&self, dst_off: int, src: &SharedBytes, src_off: int, count: int)
+```
+
+Copies `count` 2-byte aligned elements from `src` at `src_off` into `self` at `dst_off`,
+handling overlapping ranges like memmove.
+
+### `SharedBytes.Copy32`
+
+```
+export SharedBytes.Copy32(&self, dst_off: int, src: &SharedBytes, src_off: int, count: int)
+```
+
+Copies `count` 4-byte aligned elements from `src` at `src_off` into `self` at `dst_off`,
+handling overlapping ranges like memmove.
+
+### `SharedBytes.Copy64`
+
+```
+export SharedBytes.Copy64(&self, dst_off: int, src: &SharedBytes, src_off: int, count: int)
+```
+
+Copies `count` 8-byte aligned elements from `src` at `src_off` into `self` at `dst_off`,
+handling overlapping ranges like memmove.
+
+### `SharedBytes.Copy8`
+
+```
+export SharedBytes.Copy8(&self, dst_off: int, src: &SharedBytes, src_off: int, count: int)
+```
+
+Copies `count` 1-byte elements from `src` at `src_off` into `self` at `dst_off`,
+handling overlapping ranges like memmove.
+
+### `SharedBytes.FetchAdd16`
+
+```
+export SharedBytes.FetchAdd16(&self, off: int, v: u16): u16
+```
+
+Sequentially consistent wrapping add on the 2-byte aligned u16 at `off`; returns the old value.
+
+### `SharedBytes.FetchAdd32`
+
+```
+export SharedBytes.FetchAdd32(&self, off: int, v: u32): u32
+```
+
+Sequentially consistent wrapping add on the 4-byte aligned u32 at `off`; returns the old value.
+
+### `SharedBytes.FetchAdd64`
+
+```
+export SharedBytes.FetchAdd64(&self, off: int, v: u64): u64
+```
+
+Sequentially consistent wrapping add on the 8-byte aligned u64 at `off`; returns the old value.
+
+### `SharedBytes.FetchAdd8`
+
+```
+export SharedBytes.FetchAdd8(&self, off: int, v: u8): u8
+```
+
+Sequentially consistent wrapping add on the u8 at `off`; returns the old value.
+
+### `SharedBytes.FetchAnd16`
+
+```
+export SharedBytes.FetchAnd16(&self, off: int, v: u16): u16
+```
+
+Sequentially consistent bitwise and on the 2-byte aligned u16 at `off`; returns the old value.
+
+### `SharedBytes.FetchAnd32`
+
+```
+export SharedBytes.FetchAnd32(&self, off: int, v: u32): u32
+```
+
+Sequentially consistent bitwise and on the 4-byte aligned u32 at `off`; returns the old value.
+
+### `SharedBytes.FetchAnd64`
+
+```
+export SharedBytes.FetchAnd64(&self, off: int, v: u64): u64
+```
+
+Sequentially consistent bitwise and on the 8-byte aligned u64 at `off`; returns the old value.
+
+### `SharedBytes.FetchAnd8`
+
+```
+export SharedBytes.FetchAnd8(&self, off: int, v: u8): u8
+```
+
+Sequentially consistent bitwise and on the u8 at `off`; returns the old value.
+
+### `SharedBytes.FetchOr16`
+
+```
+export SharedBytes.FetchOr16(&self, off: int, v: u16): u16
+```
+
+Sequentially consistent bitwise or on the 2-byte aligned u16 at `off`; returns the old value.
+
+### `SharedBytes.FetchOr32`
+
+```
+export SharedBytes.FetchOr32(&self, off: int, v: u32): u32
+```
+
+Sequentially consistent bitwise or on the 4-byte aligned u32 at `off`; returns the old value.
+
+### `SharedBytes.FetchOr64`
+
+```
+export SharedBytes.FetchOr64(&self, off: int, v: u64): u64
+```
+
+Sequentially consistent bitwise or on the 8-byte aligned u64 at `off`; returns the old value.
+
+### `SharedBytes.FetchOr8`
+
+```
+export SharedBytes.FetchOr8(&self, off: int, v: u8): u8
+```
+
+Sequentially consistent bitwise or on the u8 at `off`; returns the old value.
+
+### `SharedBytes.FetchSub16`
+
+```
+export SharedBytes.FetchSub16(&self, off: int, v: u16): u16
+```
+
+Sequentially consistent wrapping sub on the 2-byte aligned u16 at `off`; returns the old value.
+
+### `SharedBytes.FetchSub32`
+
+```
+export SharedBytes.FetchSub32(&self, off: int, v: u32): u32
+```
+
+Sequentially consistent wrapping sub on the 4-byte aligned u32 at `off`; returns the old value.
+
+### `SharedBytes.FetchSub64`
+
+```
+export SharedBytes.FetchSub64(&self, off: int, v: u64): u64
+```
+
+Sequentially consistent wrapping sub on the 8-byte aligned u64 at `off`; returns the old value.
+
+### `SharedBytes.FetchSub8`
+
+```
+export SharedBytes.FetchSub8(&self, off: int, v: u8): u8
+```
+
+Sequentially consistent wrapping sub on the u8 at `off`; returns the old value.
+
+### `SharedBytes.FetchXor16`
+
+```
+export SharedBytes.FetchXor16(&self, off: int, v: u16): u16
+```
+
+Sequentially consistent bitwise xor on the 2-byte aligned u16 at `off`; returns the old value.
+
+### `SharedBytes.FetchXor32`
+
+```
+export SharedBytes.FetchXor32(&self, off: int, v: u32): u32
+```
+
+Sequentially consistent bitwise xor on the 4-byte aligned u32 at `off`; returns the old value.
+
+### `SharedBytes.FetchXor64`
+
+```
+export SharedBytes.FetchXor64(&self, off: int, v: u64): u64
+```
+
+Sequentially consistent bitwise xor on the 8-byte aligned u64 at `off`; returns the old value.
+
+### `SharedBytes.FetchXor8`
+
+```
+export SharedBytes.FetchXor8(&self, off: int, v: u8): u8
+```
+
+Sequentially consistent bitwise xor on the u8 at `off`; returns the old value.
+
+### `SharedBytes.Fill16`
+
+```
+export SharedBytes.Fill16(&self, dst_off: int, v: u16, count: int)
+```
+
+Fills `count` 2-byte aligned elements at `dst_off` with `v`.
+
+### `SharedBytes.Fill32`
+
+```
+export SharedBytes.Fill32(&self, dst_off: int, v: u32, count: int)
+```
+
+Fills `count` 4-byte aligned elements at `dst_off` with `v`.
+
+### `SharedBytes.Fill64`
+
+```
+export SharedBytes.Fill64(&self, dst_off: int, v: u64, count: int)
+```
+
+Fills `count` 8-byte aligned elements at `dst_off` with `v`.
+
+### `SharedBytes.Fill8`
+
+```
+export SharedBytes.Fill8(&self, dst_off: int, v: u8, count: int)
+```
+
+Fills `count` 1-byte elements at `dst_off` with `v`.
+
+### `SharedBytes.FromAtomic`
+
+```
+export SharedBytes.FromAtomic(buf: []Atomic[u8]): SharedBytes from buf
+```
+
+- Flows: The result borrows from buf.
+
+Creates a SharedBytes view borrowing a shared slice of 1-byte atomics. O(1).
+
+### `SharedBytes.FromMut`
+
+```
+export SharedBytes.FromMut(buf: mut []u8): SharedBytes from buf
+```
+
+- Flows: The result borrows from buf.
+
+Creates a SharedBytes view borrowing a mutable byte slice exclusively for
+the view's lifetime, preventing non-atomic data races against `buf`. O(1).
+
+### `SharedBytes.Len`
+
+```
+export SharedBytes.Len(&self): int
+```
+
+Returns the byte length of this view. O(1).
+
+### `SharedBytes.Load16`
+
+```
+export SharedBytes.Load16(&self, off: int, const o: Order): u16
+    requires o.CanLoad()
+```
+
+Loads the 2-byte aligned u16 at `off` with order `o`. Panics on OOB (2) or misalignment (1).
+
+### `SharedBytes.Load32`
+
+```
+export SharedBytes.Load32(&self, off: int, const o: Order): u32
+    requires o.CanLoad()
+```
+
+Loads the 4-byte aligned u32 at `off` with order `o`. Panics on OOB (2) or misalignment (1).
+
+### `SharedBytes.Load64`
+
+```
+export SharedBytes.Load64(&self, off: int, const o: Order): u64
+    requires o.CanLoad()
+```
+
+Loads the 8-byte aligned u64 at `off` with order `o`. Panics on OOB (2) or misalignment (1).
+
+### `SharedBytes.Load8`
+
+```
+export SharedBytes.Load8(&self, off: int, const o: Order): u8
+    requires o.CanLoad()
+```
+
+Loads the u8 at byte offset `off` with order `o`. Panics (code 2) if out of range.
+
+### `SharedBytes.Store16`
+
+```
+export SharedBytes.Store16(&self, off: int, v: u16, const o: Order)
+    requires o.CanStore()
+```
+
+Stores `v` into the 2-byte aligned u16 at `off` with order `o`.
+
+### `SharedBytes.Store32`
+
+```
+export SharedBytes.Store32(&self, off: int, v: u32, const o: Order)
+    requires o.CanStore()
+```
+
+Stores `v` into the 4-byte aligned u32 at `off` with order `o`.
+
+### `SharedBytes.Store64`
+
+```
+export SharedBytes.Store64(&self, off: int, v: u64, const o: Order)
+    requires o.CanStore()
+```
+
+Stores `v` into the 8-byte aligned u64 at `off` with order `o`.
+
+### `SharedBytes.Store8`
+
+```
+export SharedBytes.Store8(&self, off: int, v: u8, const o: Order)
+    requires o.CanStore()
+```
+
+Stores `v` at byte offset `off` with order `o`. Panics (code 2) if out of range.
+
+### `SharedBytes.Sub`
+
+```
+export SharedBytes.Sub(&self, start: int, end: int): SharedBytes from self
+```
+
+- Flows: The result borrows from self.
+
+Returns a sub-view covering bytes [start, end). Panics (code 2) if out of
+range. O(1).
+
+### `SharedBytes.Swap16`
+
+```
+export SharedBytes.Swap16(&self, off: int, v: u16): u16
+```
+
+Sequentially consistent exchange of the 2-byte aligned u16 at `off`; returns the old value.
+
+### `SharedBytes.Swap32`
+
+```
+export SharedBytes.Swap32(&self, off: int, v: u32): u32
+```
+
+Sequentially consistent exchange of the 4-byte aligned u32 at `off`; returns the old value.
+
+### `SharedBytes.Swap64`
+
+```
+export SharedBytes.Swap64(&self, off: int, v: u64): u64
+```
+
+Sequentially consistent exchange of the 8-byte aligned u64 at `off`; returns the old value.
+
+### `SharedBytes.Swap8`
+
+```
+export SharedBytes.Swap8(&self, off: int, v: u8): u8
+```
+
+Sequentially consistent exchange of the u8 at `off`; returns the old value.
+
 ### `Spin`
 
 ```

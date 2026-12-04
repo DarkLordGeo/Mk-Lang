@@ -88,7 +88,7 @@ SpanPtr(c: &SharedBytesCore, off: int, width: int, count: int): *u8 {
     unsafe "off is within [0, c.len] and count * width fits in c.len - off" {
         p = raw.Offset(c.ptr, off)
     }
-    if (raw.Addr(p) & Cast[uint](width - 1)) != 0 {
+    if count > 0 && (raw.Addr(p) & Cast[uint](width - 1)) != 0 {
         raw.Fail(1, "SharedBytes: misaligned offset")
     }
     return p

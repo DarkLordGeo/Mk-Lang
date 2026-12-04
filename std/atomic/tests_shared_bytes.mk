@@ -204,3 +204,25 @@ test "SharedBytes concurrent RMW and tear-free 64-bit loads across tasks" (sys: 
     Assert(sb.Load64(8, SeqCst) == 20_000)
     Assert(bad.Load(Acquire) == 0)
 }
+
+test "SharedBytes zero-count Copy and Fill on empty byte slice do not panic" {
+    var empty: [0]u8 = []
+    sb := SharedBytes.FromMut(mut empty[..])
+    sb.Fill8(0, 0xAA, 0)
+    sb.Fill16(0, 0xAABB, 0)
+    sb.Fill32(0, 0xAABB_CCDD, 0)
+    sb.Fill64(0, 0x1122_3344_5566_7788, 0)
+    sb.Copy8(0, &sb, 0, 0)
+    sb.Copy16(0, &sb, 0, 0)
+    sb.Copy32(0, &sb, 0, 0)
+    sb.Copy64(0, &sb, 0, 0)
+    var aligned: [8]u8 = [0; 8]
+    sb2 := SharedBytes.FromMut(mut aligned[..])
+    odd := sb2.Sub(1, 1)
+    odd.Fill16(0, 0, 0)
+    odd.Fill32(0, 0, 0)
+    odd.Fill64(0, 0, 0)
+    odd.Copy16(0, &odd, 0, 0)
+    odd.Copy32(0, &odd, 0, 0)
+    odd.Copy64(0, &odd, 0, 0)
+}
