@@ -31,6 +31,7 @@ import std.atomic
 | Update a word from its old value | `Atomic[T].CompareExchange`, `CompareExchangeWeak` |
 | Add or combine bits, wrapping | `Atomic[T].FetchAdd`, `FetchSub`, `FetchAnd`, `FetchOr`, `FetchXor` |
 | Two words changed as one, such as a pointer and its version count | `Atomic128`: `New`, `Load`, `Store`, `Swap`, `CompareExchange` |
+| Mixed-width tear-free accesses over one shared byte range | `SharedBytes`: `FromMut`, `FromAtomic`, `Sub`, `Load*`, `Store*`, `Swap*`, `Fetch*`, `CompareExchange*`, `Copy*`, `Fill*` |
 | Name a memory order | `Relaxed`, `Acquire`, `Release`, `AcqRel`, `SeqCst`, `Unordered` |
 | Order memory without touching a word | `Fence` |
 | Sleep until a word changes | `Atomic[T].Wait`, `Atomic[T].Wake` |
