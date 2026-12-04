@@ -253,14 +253,20 @@ func publicNames(t *testing.T) (total int, per map[string]int) {
 	return total, per
 }
 
-// TestStdPublicNameBudget: what user code can name stays within 1,500
-// public names; the test reports the count.
+// stdPublicNameBudget is a ratchet on what user code can name in std. The
+// owner approved raising it to what std needs (2026-12-04, CycloneDb
+// dogfood: mem.FrozenArena, MK-17), so it sits at the measured count: a
+// change that adds public names raises it in the same commit, on purpose.
+const stdPublicNameBudget = 1669
+
+// TestStdPublicNameBudget: what user code can name stays within
+// stdPublicNameBudget public names; the test reports the count.
 func TestStdPublicNameBudget(t *testing.T) {
 	t.Parallel()
 	total, per := publicNames(t)
-	t.Logf("std: %d public names (budget 1,500): %v", total, per)
-	if total > 1500 {
-		t.Errorf("std has %d public names, over the 1,500 budget", total)
+	t.Logf("std: %d public names (budget %d): %v", total, stdPublicNameBudget, per)
+	if total > stdPublicNameBudget {
+		t.Errorf("std has %d public names, over the %d budget", total, stdPublicNameBudget)
 	}
 	for _, m := range userModules {
 		if per[m] == 0 {
