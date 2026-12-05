@@ -1,8 +1,9 @@
 // Why: profile-guided optimization spans the runtime (writing profiles),
 // mk profile merge and codegen (branch weights); only a real run shows the
 // pieces fit.
-// What: pgoLoopProgram and TestPGOEndToEnd, on x86_64-windows natively and
-// x86_64-linux through the target's runner.
+// What: pgoLoopProgram, TestPGOEndToEnd, TestPGOVPEndToEnd and
+// TestPGOVPWithPanicHook, on x86_64-windows natively and x86_64-linux through
+// the target's runner.
 // How: the instrumented program writes <name>-<pid>.mkprof into
 // MK_PROFILE_DIR at exit (std/rt/profile.mk); two runs are merged and the
 // --pgo build's IR must carry the merged entry count and branch weights.
@@ -329,5 +330,223 @@ func TestPGOVPEndToEnd(t *testing.T) {
 			}
 			runWithProfileDir(t, prefix, out, t.TempDir())
 		})
+	}
+}
+
+const pgoVPPanicHookProgram = `import std.atomic
+import std.runtime
+
+var HookCalls: atomic.Atomic[u64] = atomic.Atomic[u64].New(0)
+
+export extern MkPanicHook(info: &runtime.PanicInfo) {
+    _ = info
+    _ = HookCalls.FetchAdd(1, atomic.SeqCst)
+}
+
+HotFn(x: int): int {
+    return x + 3
+}
+
+ColdFn(x: int): int {
+    return x + 10
+}
+
+Apply(f: fn(int): int, x: int): int {
+    return f(x)
+}
+
+CallHook(f: fn(&runtime.PanicInfo), info: &runtime.PanicInfo) {
+    f(info)
+}
+
+export Main(sys: &System): int {
+    _ = sys
+    var s := 0
+    for i in 0..20 {
+        if i == 19 {
+            s += Apply(ColdFn, i)
+        } else {
+            s += Apply(HotFn, i)
+        }
+    }
+    info := runtime.PanicInfo(code: 1, message: "probe", file: "p.mk", line: 1, column: 1)
+    for _ in 0..5 {
+        CallHook(MkPanicHook, &info)
+    }
+    if HookCalls.Load(atomic.SeqCst) != 5 {
+        return 2
+    }
+    return s - 257
+}
+`
+
+const pgoVPPanicHookWinProgram = `import std.raw
+import std.runtime
+
+extern GetStdHandle(n: u32): *u8
+extern WriteFile(h: *u8, buf: *u8, n: u32, done: *u32, ov: *u8): i32
+
+Say(s: str) {
+    var done: u32 = 0
+    unsafe "a console write of s's bytes" {
+        _ = WriteFile(GetStdHandle(0xFFFFFFF4), raw.StrData(s), Trunc[u32](s.Len()), raw.Of(&done), raw.Null[u8]())
+    }
+}
+
+export extern MkPanicHook(info: &runtime.PanicInfo) {
+    Say("pgo-hook ")
+    Say(info.message)
+    Say("\n")
+}
+
+HotFn(x: int): int {
+    return x + 3
+}
+
+Apply(f: fn(int): int, x: int): int {
+    return f(x)
+}
+
+export Main(sys: &System): int {
+    if sys.args.Len() > 1 {
+        Panic("boom")
+    }
+    var s := 0
+    for i in 0..10 {
+        s += Apply(HotFn, i)
+    }
+    return s - 75
+}
+`
+
+// pgoBuildExeOpt is pgoBuildExe with an optional --lto=off override.
+func pgoBuildExeOpt(t *testing.T, target types.Target, root string, mode PGOMode, file, out string, ltoOff bool) (Result, map[string]string) {
+	t.Helper()
+	var mu sync.Mutex
+	lls := map[string]string{}
+	cfg := Config{Root: root, Target: target, Profile: types.Release, LTOOff: ltoOff, PGO: mode, PGOFile: file,
+		Tools: needTools(t), TestHooks: TestHooks{OnLL: func(name, ll string) {
+			mu.Lock()
+			lls[name] = ll
+			mu.Unlock()
+		}}}
+	s, err := NewSession(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, _, err := s.Build(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Report.Diags) > 0 {
+		skipKnownBlockers(t, r)
+		t.Fatalf("build:\n%s", r.Report.Text(r.Sources))
+	}
+	return r, lls
+}
+
+// TestPGOVPWithPanicHook verifies --pgo-gen and --pgo builds when a hosted
+// program defines export extern MkPanicHook alongside indirect calls, under
+// both --lto=on and --lto=off: ProfileVPTargets resolves @MkPanicHook to the
+// user's strong definition, and the user's hook runs on panic.
+func TestPGOVPWithPanicHook(t *testing.T) {
+	for _, target := range []types.Target{types.X86_64Windows, types.X86_64Linux} {
+		for _, ltoOff := range []bool{false, true} {
+			modeName := "lto-on"
+			if ltoOff {
+				modeName = "lto-off"
+			}
+			t.Run(target.Name+"/"+modeName, func(t *testing.T) {
+				prefix := runner(t, target)
+				dir := writeTree(t, map[string]string{"p.mk": pgoVPPanicHookProgram})
+				root := filepath.Join(dir, "p.mk")
+				genExe := filepath.Join(t.TempDir(), "hookvp"+exeSuffix(target))
+				_, _ = pgoBuildExeOpt(t, target, root, PGOGen, "", genExe, ltoOff)
+
+				profDir := t.TempDir()
+				runWithProfileDir(t, prefix, genExe, profDir)
+				files, err := filepath.Glob(filepath.Join(profDir, "hookvp-*.mkprof"))
+				if err != nil || len(files) != 1 {
+					t.Fatalf("VP profiles written: %q (%v), want 1", files, err)
+				}
+				prof := readAllRecords(t, files[0])
+				hookGUID := pgo.GUID("MkPanicHook")
+				hotGUID := pgo.GUID("mk.main.HotFn")
+				coldGUID := pgo.GUID("mk.main.ColdFn")
+				gotApply, gotHook := false, false
+				for _, rec := range prof.Records {
+					if rec.Key == "mk.main.Apply" && len(rec.VP) == 1 && rec.VP[0].Total == 20 {
+						counts := map[uint64]uint64{}
+						for _, tgt := range rec.VP[0].Targets {
+							counts[tgt.GUID] = tgt.Count
+						}
+						if counts[hotGUID] == 19 && counts[coldGUID] == 1 {
+							gotApply = true
+						}
+					}
+					if rec.Key == "mk.main.CallHook" && len(rec.VP) == 1 && rec.VP[0].Total == 5 {
+						for _, tgt := range rec.VP[0].Targets {
+							if tgt.GUID == hookGUID && tgt.Count == 5 {
+								gotHook = true
+							}
+						}
+					}
+				}
+				if !gotApply || !gotHook {
+					t.Fatalf("missing expected VP records (apply=%v, hook=%v) in %s", gotApply, gotHook, files[0])
+				}
+
+				merged := filepath.Join(t.TempDir(), "merged.mkprof")
+				if _, err := MergeProfiles(merged, files); err != nil {
+					t.Fatal(err)
+				}
+				optExe := filepath.Join(t.TempDir(), "hookvp-opt"+exeSuffix(target))
+				r, use := pgoBuildExeOpt(t, target, root, PGOUse, merged, optExe, ltoOff)
+				if len(r.PGOStale) != 0 {
+					t.Errorf("unexpected stale records: %q", r.PGOStale)
+				}
+				ll := strings.Join(mapValues(use), "\n")
+				wantHookMD := fmt.Sprintf(`!"VP", i32 0, i64 5, i64 %d, i64 5}`, hookGUID)
+				if !strings.Contains(ll, wantHookMD) {
+					t.Errorf("missing MkPanicHook VP metadata %q in emitted IR", wantHookMD)
+				}
+				runWithProfileDir(t, prefix, optExe, t.TempDir())
+
+				// On Windows, also verify a panicking run invokes the strong user MkPanicHook
+				// in both --pgo-gen and --pgo builds.
+				if target.OS == types.OSWindows {
+					winDir := writeTree(t, map[string]string{
+						"pkg.mk": manifest(map[string]string{
+							"name":           `"pgohook"`,
+							"bins":           `[pkg.Bin(name: "pgohook", root: ".", link_script: "", cpu: "", subsystem: "", kind: "", abi: "")]`,
+							"unsafe_modules": `["."]`,
+						}),
+						"main.mk": pgoVPPanicHookWinProgram,
+					})
+					winGen := filepath.Join(t.TempDir(), "pgohook-gen.exe")
+					_, _ = pgoBuildExeOpt(t, target, winDir, PGOGen, "", winGen, ltoOff)
+					winProfDir := t.TempDir()
+					runWithProfileDir(t, prefix, winGen, winProfDir)
+					_, errGen, codeGen := runExe(t, target, winGen, "", "panic")
+					if codeGen != 101 || !strings.Contains(errGen, "pgo-hook boom\n") {
+						t.Errorf("--pgo-gen panic hook: exit %d, stderr %q", codeGen, errGen)
+					}
+					winFiles, err := filepath.Glob(filepath.Join(winProfDir, "*.mkprof"))
+					if err != nil || len(winFiles) != 1 {
+						t.Fatalf("win profiles: %q (%v)", winFiles, err)
+					}
+					winMerged := filepath.Join(t.TempDir(), "win-merged.mkprof")
+					if _, err := MergeProfiles(winMerged, winFiles); err != nil {
+						t.Fatal(err)
+					}
+					winOpt := filepath.Join(t.TempDir(), "pgohook-opt.exe")
+					_, _ = pgoBuildExeOpt(t, target, winDir, PGOUse, winMerged, winOpt, ltoOff)
+					_, errOpt, codeOpt := runExe(t, target, winOpt, "", "panic")
+					if codeOpt != 101 || !strings.Contains(errOpt, "pgo-hook boom\n") {
+						t.Errorf("--pgo panic hook: exit %d, stderr %q", codeOpt, errOpt)
+					}
+				}
+			})
+		}
 	}
 }

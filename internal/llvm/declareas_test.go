@@ -1,6 +1,6 @@
 // Why: two Mk externs of one C name, or an extern of memcmp beside codegen's
 // own memcmp, declare one C symbol with two function types in one module.
-// What: TestDeclareAs and TestDeclareAsCompiles.
+// What: TestDeclareAs, TestDeclareAsAliasAndGlobal and TestDeclareAsCompiles.
 // How: DeclareAs gives one declaration and calls through views of it, never a
 // panic, while Declare itself stays strict; clang compiles the result.
 
@@ -84,6 +84,50 @@ func TestDeclareAs(t *testing.T) {
 		m.Declare("f", FuncSig{Linkage: External, Ret: m.I(32)})
 	})
 	mustPanicLLVM(t, "NewBlock on a view", func() { s2.NewBlock("entry") })
+}
+
+// TestDeclareAsAliasAndGlobal: DeclareAs on a symbol already claimed by
+// AddAlias or AddGlobal returns an unprinted view of @name, never panicking
+// or printing a duplicate declaration, and compiles cleanly with clang.
+func TestDeclareAsAliasAndGlobal(t *testing.T) {
+	t.Parallel()
+	build := func(tg target) *Module {
+		m := NewModule("cgr6_alias", tg.triple, tg.layout)
+		i32, i64, ptr := m.I(32), m.I(64), m.Ptr()
+		impl := m.AddFunction("impl_udiv", FuncSig{Linkage: Internal, Ret: i64, Params: []Type{i64, i64}})
+		b := impl.NewBlock("entry")
+		p0 := impl.Param(0)
+		b.Ret(&p0)
+		m.AddAlias("__udivti3", Weak, Default, m.FuncType(i64, []Type{i64, i64}, false), m.FuncRef(impl))
+		m.AddGlobal("_fltused", GlobalAttrs{Linkage: External, DSOLocal: true, Type: i32, Init: m.ConstInt(i32, 0), Align: 4})
+
+		vAlias := m.DeclareAs("__udivti3", FuncSig{Linkage: External, Ret: i64, Params: []Type{ptr, ptr}, FnAttrs: Attrs{}.Flag("nounwind")})
+		vGlob := m.DeclareAs("_fltused", FuncSig{Linkage: External, Ret: m.Void(), FnAttrs: Attrs{}.Flag("nounwind")})
+		tbl := m.ConstArray(i64, m.ConstPtrToInt(m.FuncRef(vAlias)), m.ConstPtrToInt(m.FuncRef(vGlob)))
+		m.AddGlobal("refs", GlobalAttrs{Linkage: Private, Constant: true, Align: 8, Type: tbl.Ty, Init: tbl})
+		return m
+	}
+	m := build(target{})
+	ll := m.String()
+	for _, bad := range []string{"declare i64 @__udivti3", "declare void @_fltused"} {
+		if strings.Contains(ll, bad) {
+			t.Errorf("unexpected duplicate declaration %q in\n%s", bad, ll)
+		}
+	}
+	for _, want := range []string{"ptrtoint (ptr @__udivti3 to i64)", "ptrtoint (ptr @_fltused to i64)"} {
+		if !strings.Contains(ll, want) {
+			t.Errorf("missing %q in\n%s", want, ll)
+		}
+	}
+	host := findHostClang(t)
+	for _, tg := range smokeTriples {
+		t.Run(tg.name, func(t *testing.T) {
+			r := resolve(t, host, tg)
+			if out, ok := compile(host, r, build(r)); !ok {
+				t.Error(out)
+			}
+		})
+	}
 }
 
 // TestDeclareAsCompiles: the module is valid IR for host clang on

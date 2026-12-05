@@ -1,7 +1,8 @@
 // Why: indirect-call value profiling spans MIR VP planning, runtime VP slots,
 // ProfileVPTable/ProfileVPTargets generation, and !prof !{"VP", ...} emission.
 // What: TestPGOVPInstrumentation, TestPGOVPTargetsAndEmptyFold,
-// TestPGOVPMetadataAndThinLTO, and TestPGOVPNativeRun.
+// TestPGOVPMetadataAndThinLTO, TestPGOVPNativeRun, and
+// TestPGOVPSupportSymbolCollisions.
 // How: builds multi-pack MIR units with indirect CallValue sites, tests
 // --pgo-gen IR, outside-pgo-gen constant folding, --pgo VP metadata ordering,
 // stale VP rejection, and native/ThinLTO execution on host targets.
@@ -352,4 +353,73 @@ func harnessSliceCall(target types.Target, name string) (call, decl string) {
 		"  %%d%s = extractvalue { ptr, i64 } %%s%s, 0\n"+
 		"  %%n%s = extractvalue { ptr, i64 } %%s%s, 1\n", suffix, name, suffix, suffix, suffix, suffix)
 	return call, decl
+}
+
+// TestPGOVPSupportSymbolCollisions verifies that --pgo-gen support-pack
+// emission handles AddrTaken export extern functions whose C symbols coincide
+// with support-pack weak hooks (MkPanicHook, MkThreadYield), weak aliases
+// (__udivti3), module-assembly routines (mk_switch), or support globals
+// (_fltused), across all targets, without colliding with AddFunction or
+// Declare and while keeping the weak defaults intact.
+func TestPGOVPSupportSymbolCollisions(t *testing.T) {
+	t.Parallel()
+	for _, target := range types.Targets() {
+		t.Run(target.Name, func(t *testing.T) {
+			e := newTestEnv()
+			u, _, _ := pgoVPUnit(e)
+			// Add std.rt.CallPanicHook and std.rt.FuncTable so hostedPanicHook
+			// and funcTable both run in EmitSupport.
+			site := e.structIn("std.rt", "Site", types.Str, types.U32, types.U32)
+			callHook := e.stdFn("std.rt", "", "CallPanicHook", 0,
+				[]types.TypeID{types.U32, e.tt.RawPtr(site), types.Str, types.Str, types.Str}, types.Void)
+			funcRow := e.structIn("std.rt", "FuncRow", e.tt.RawPtr(types.U8), e.tt.RawPtr(types.U8), types.U32)
+			funcTbl := e.stdFn("std.rt", "", "FuncTable", 0, nil, e.tt.Slice(funcRow))
+			u.Funcs = append(u.Funcs,
+				Func{Symbol: "mk.std.rt.CallPanicHook", Key: "std.rt.CallPanicHook", Item: callHook, Pack: -1},
+				Func{Symbol: "mk.std.rt.FuncTable", Key: "std.rt.FuncTable", Item: funcTbl, Pack: -1},
+			)
+
+			addExportExtern := func(name string, params []types.TypeID, ret types.TypeID) {
+				id := e.fn(name, params, ret, 0)
+				it := e.items.Get(id)
+				it.Exported = true
+				it.Decl.(*types.FuncDecl).Sig.Extern = true
+				b := e.body(id)
+				if ret != types.Void {
+					b.assign(place(0), mir.Rvalue{Kind: mir.RvUse, A: mir.Imm(ret, 0), Type: ret}, b.at(1, 1))
+				}
+				b.ret(b.at(1, 1))
+				fi := len(u.Funcs)
+				u.Funcs = append(u.Funcs, Func{Symbol: name, Key: "main." + name, Item: id, Body: b.b, AddrTaken: true, Pack: 0})
+				u.Packs[0] = append(u.Packs[0], fi)
+			}
+			addExportExtern(symPanicHook, []types.TypeID{e.tt.RawPtr(types.U8)}, types.Void)
+			addExportExtern(symThreadYield, nil, types.Void)
+			addExportExtern(symUdivti3, []types.TypeID{types.I64, types.I64}, types.I64)
+			addExportExtern(symSwitch, []types.TypeID{types.I64}, types.Void)
+			if target.OS == types.OSWindows {
+				addExportExtern(symFltused, nil, types.Void)
+			}
+
+			cfg := Config{Target: target, Profile: types.Release, PGOGen: true, RootModule: "main"}
+			var sb strings.Builder
+			if err := EmitSupport(u, e, cfg, &sb); err != nil {
+				t.Fatalf("EmitSupport failed: %v", err)
+			}
+			sl := sb.String()
+			if !strings.Contains(sl, "define weak dso_local void @MkPanicHook(") {
+				t.Errorf("support pack missing weak default @MkPanicHook:\n%s", sl)
+			}
+			if strings.Contains(sl, "declare dso_local void @MkPanicHook(") || strings.Contains(sl, "declare void @MkPanicHook(") {
+				t.Errorf("support pack emitted duplicate declaration for @MkPanicHook:\n%s", sl)
+			}
+			for _, sym := range []string{symPanicHook, symThreadYield, symUdivti3, symSwitch} {
+				wantGUID := fmt.Sprintf("i64 %d", int64(pgo.GUID(sym)))
+				if !strings.Contains(sl, wantGUID) {
+					t.Errorf("ProfileVPTargets missing GUID for %s (%s)", sym, wantGUID)
+				}
+			}
+			clangC(t, target, t.TempDir(), "support", sl, "-O2")
+		})
+	}
 }

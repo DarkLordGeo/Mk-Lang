@@ -359,21 +359,24 @@ func (m *Module) Has(name string) bool { return m.names[name] }
 // DeclareAs is Declare for a C symbol that several declarations of one module
 // may name with different types: two Mk externs of one C name, or a Mk extern
 // of a name codegen calls itself, such as memcmp. When the module already
-// declares or defines a function name of another type, DeclareAs returns a
-// view of it: a Function with sig's type and attributes and the same symbol,
-// which is never printed (the first declaration or the definition is). A call
-// through the view prints its own function type, which LLVM's opaque pointers
-// allow; its address is ptr @name. Same type, or no function of that name: as
-// Declare. A view has no body, parameters' values or comdat.
+// declares or defines a function name of another type, or defines an alias or
+// global of that name, DeclareAs returns a view of it: a Function with sig's
+// type and attributes and the same symbol, which is never printed (the first
+// declaration or the definition is). A call through the view prints its own
+// function type, which LLVM's opaque pointers allow; its address is ptr @name.
+// Same type, or no symbol of that name: as Declare. A view has no body,
+// parameters' values or comdat.
 func (m *Module) DeclareAs(name string, sig FuncSig) *Function {
-	f, ok := m.byName[name]
-	if !ok {
-		return m.Declare(name, sig)
+	if f, ok := m.byName[name]; ok {
+		if f.ty == m.FuncType(sig.Ret, sig.Params, sig.Variadic) && f.sig.CC == sig.CC {
+			return f
+		}
+		return m.newFunction(name, sig, true) // not in funcs: never printed
 	}
-	if f.ty == m.FuncType(sig.Ret, sig.Params, sig.Variadic) && f.sig.CC == sig.CC {
-		return f
+	if m.names[name] {
+		return m.newFunction(name, sig, true) // alias or global already owns @name
 	}
-	return m.newFunction(name, sig, true) // not in funcs: never printed
+	return m.Declare(name, sig)
 }
 
 // AddAlias defines @name as an alias of target (a global or function
