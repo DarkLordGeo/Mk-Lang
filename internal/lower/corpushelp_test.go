@@ -455,6 +455,8 @@ func init() {
 		"export Atomic[T].Store(&self, x: T, const o: Order)\n\trequires o.CanStore() {\n}\n" +
 		"export Atomic[T].New(x: T): Atomic[T] {\n\treturn Atomic[T](v: x)\n}\n" +
 		"export Atomic[T].FetchAdd(&self, x: T, const o: Order): T {\n\treturn self.v\n}\n" +
+		"export Atomic[T].Wait(&self, io: Io, expected: T): Canceled!void {\n}\n" +
+		"export Atomic[T].Wake(&self, all: bool) {\n}\n" +
 		"export view struct Spin[T] {\n\tv: T\n}\n" +
 		"export linear view struct SpinGuard[T] {\n\tp: *T\n\tmarker: [0]mut T\n}\n" +
 		"export Spin[T].New(x: T): Spin[T]\nexport Spin[T].Lock(&self): SpinGuard[T]\nexport Spin[T].Into(self): T\n" +

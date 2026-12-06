@@ -159,7 +159,9 @@ func init() {
 		"export Atomic[T].Load(&self, const o: Order): T\n    requires o.CanLoad() {\n    return self.v\n}\n\n" +
 		"export Atomic[T].Store(&self, x: T, const o: Order)\n    requires o.CanStore() {\n}\n\n" +
 		"export Atomic[T].New(x: T): Atomic[T] {\n    return Atomic[T](v: x)\n}\n\n" +
-		"export Atomic[T].FetchAdd(&self, x: T, const o: Order): T {\n    return self.v\n}\n"
+		"export Atomic[T].FetchAdd(&self, x: T, const o: Order): T {\n    return self.v\n}\n\n" +
+		"export Atomic[T].Wait(&self, io: Io, expected: T): Canceled!void {\n}\n\n" +
+		"export Atomic[T].Wake(&self, all: bool) {\n}\n"
 }
 
 // stubPaths are stdStubs' keys in byte order, so modules register in a

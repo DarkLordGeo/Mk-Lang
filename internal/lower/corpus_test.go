@@ -157,6 +157,7 @@ func imports(src, path string) bool {
 // doc block's key is "doc.md: line", one of its lines trimmed, so an edit
 // that moves the block keeps the key (docExcepted resolves it).
 var unbuiltExcepted = map[string]string{
+	"agents.md: gen dyn.OfShared(Describer)":                           "gen dyn.OfShared writes the DescriberDynShared type the block uses; this harness runs no generator",
 	"examples.md: const RecordSize: int = 20":                          "the log store opens its file through fs.ReadWrite, Options and OpenWith, the real std.fs's options API",
 	"examples.md: const Com1: u16 = 0x3F8":                             "gen dyn.Of writes the DeviceDyn type the block uses; this harness runs no generator",
 	"overview.md: gen dyn.Of(Shape)":                                   "gen dyn.Of writes the type the block uses; this harness runs no generator",

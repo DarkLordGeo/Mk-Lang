@@ -7,5 +7,3 @@
 # evaluator alone they write in programs of its own, compared on the
 # compiled sides alone. TestOracleShape_Known runs the form alone and fails
 # once it no longer fails that way: remove the entry with the fix.
-x86_64-windows swap/slice-dyn eval eval std.core.Slice has no struct or enum declaration
-x86_64-windows swap/slice-param eval eval std.core.Slice has no struct or enum declaration

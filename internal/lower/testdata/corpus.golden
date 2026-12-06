@@ -1,3 +1,798 @@
+== agents.md, ok block 1
+body m#impl(std.core.Format for m.Bad):Format generics=0 params=2 {
+  let _0: WriteError!void // return
+  let _1: &Bad // param 1 self
+  let _2: mut Writer // param 2 w
+  let _3: WriteError // temp
+  let _4: void // temp
+  bb0:
+    _4 = call std.core.Writer:Str(reborrow copy _2, const str "Bad") -> bb2 err try _3 -> bb1
+  bb1:
+    _0 = err(copy _3)
+    scope_end _4
+    scope_end _3
+    return try
+  bb2:
+    scope_end _4
+    scope_end _3
+    _0 = ok()
+    return normal
+}
+body m.Close generics=0 params=1 {
+  let _0: ?Bad // return
+  let _1: Conn // param 1 c
+  let _2: Conn // temp
+  let _3: int // temp
+  let _4: ?Bad // temp
+  bb0:
+    _2 = move _1
+    _3 = move _2.0
+    scope_end _3
+    scope_end _2
+    _4 = none()
+    _0 = copy _4
+    scope_end _4
+    return normal
+}
+body m.Flush generics=0 params=0 {
+  let _0: Bad!void // return
+  bb0:
+    _0 = ok()
+    return normal
+}
+body m.Transmit generics=0 params=1 {
+  let _0: Bad!void // return
+  let _1: bool // param 1 ok
+  let _2: Conn // c
+  let _3: bool // temp
+  let _4: Bad // temp
+  let _5: Bad // temp
+  let _6: void // temp
+  let _7: ?Bad // temp
+  let _8: ?Bad // temp
+  bb0:
+    _2 = m.Conn(int 1)
+    _3 = Not(copy _1)
+    switch copy _3 [0: bb2, _: bb1]
+  bb1:
+    _4 = m.Bad()
+    _0 = err(copy _4)
+    scope_end _4
+    goto bb5
+  bb2:
+    goto bb3
+  bb3:
+    scope_end _3
+    _8 = call m.Close(move _2) -> bb12
+  bb4:
+    onerr_guard _2 -> bb10, bb9
+  bb5 (onerr 1):
+    _6 = call m.Flush() -> bb7 err else _5 -> bb6
+  bb6 (onerr 1):
+    goto bb8
+  bb7 (onerr 1):
+    goto bb8
+  bb8 (onerr 1):
+    scope_end _6
+    scope_end _5
+    goto bb4
+  bb9:
+    scope_end _3
+    scope_end _2
+    return fail new-error
+  bb10 (onerr 0):
+    _7 = call m.Close(move _2) -> bb11
+  bb11 (onerr 0):
+    scope_end _7
+    goto bb9
+  bb12:
+    scope_end _8
+    _0 = ok()
+    scope_end _2
+    return normal
+}
+body m.Use generics=1 params=1 {
+  let _0: void // return
+  let _1: &$0 // param 1 x
+  bb0:
+    return normal
+}
+body m.UseMut generics=1 params=1 {
+  let _0: void // return
+  let _1: mut $0 // param 1 x
+  bb0:
+    return normal
+}
+== agents.md, ok block 2
+body m#impl(std.core.Format for m.BadTag):Format generics=0 params=2 {
+  let _0: WriteError!void // return
+  let _1: &BadTag // param 1 self
+  let _2: mut Writer // param 2 w
+  let _3: WriteError // temp
+  let _4: void // temp
+  let _5: &u8 // temp
+  let _6: WriteError // temp
+  let _7: void // temp
+  let _8: WriteError // temp
+  let _9: void // temp
+  bb0:
+    _4 = call std.core.Writer:Str(reborrow copy _2, const str "BadTag(tag: ") -> bb2 err try _3 -> bb1
+  bb1:
+    _0 = err(copy _3)
+    scope_end _4
+    scope_end _3
+    return try
+  bb2:
+    scope_end _4
+    scope_end _3
+    _5 = &((*_1) as m.BadTag).0
+    _7 = call std.core#impl(std.core.Format for u8):Format(copy _5, reborrow copy _2) -> bb4 err try _6 -> bb3
+  bb3:
+    _0 = err(copy _6)
+    scope_end _7
+    scope_end _6
+    scope_end _5
+    return try
+  bb4:
+    scope_end _7
+    scope_end _6
+    scope_end _5
+    _9 = call std.core.Writer:Str(reborrow copy _2, const str ")") -> bb6 err try _8 -> bb5
+  bb5:
+    _0 = err(copy _8)
+    scope_end _9
+    scope_end _8
+    return try
+  bb6:
+    scope_end _9
+    scope_end _8
+    _0 = ok()
+    return normal
+}
+body m#impl(std.core.Format for m.Short):Format generics=0 params=2 {
+  let _0: WriteError!void // return
+  let _1: &Short // param 1 self
+  let _2: mut Writer // param 2 w
+  let _3: WriteError // temp
+  let _4: void // temp
+  let _5: &int // temp
+  let _6: WriteError // temp
+  let _7: void // temp
+  let _8: WriteError // temp
+  let _9: void // temp
+  bb0:
+    _4 = call std.core.Writer:Str(reborrow copy _2, const str "Short(need: ") -> bb2 err try _3 -> bb1
+  bb1:
+    _0 = err(copy _3)
+    scope_end _4
+    scope_end _3
+    return try
+  bb2:
+    scope_end _4
+    scope_end _3
+    _5 = &((*_1) as m.Short).0
+    _7 = call std.core#impl(std.core.Format for int):Format(copy _5, reborrow copy _2) -> bb4 err try _6 -> bb3
+  bb3:
+    _0 = err(copy _6)
+    scope_end _7
+    scope_end _6
+    scope_end _5
+    return try
+  bb4:
+    scope_end _7
+    scope_end _6
+    scope_end _5
+    _9 = call std.core.Writer:Str(reborrow copy _2, const str ")") -> bb6 err try _8 -> bb5
+  bb5:
+    _0 = err(copy _8)
+    scope_end _9
+    scope_end _8
+    return try
+  bb6:
+    scope_end _9
+    scope_end _8
+    _0 = ok()
+    return normal
+}
+body m#test("Decode rejects one byte as Short") generics=0 params=0 {
+  let _0: void // return
+  let _1: [1]u8 // one
+  let _2: bool // temp
+  let _3: BadTag|Short // temp
+  let _4: []u8 // temp
+  let _5: u8 // temp
+  let _6: u64 // temp
+  let _7: int // need
+  let _8: [2]u8 // two
+  let _9: []u8 // temp
+  let _10: ?(BadTag|Short) // temp
+  let _11: u64 // temp
+  let _12: bool // temp
+  bb0:
+    _1 = [1]u8(u8 7)
+    _4 = &_1[..]
+    _5 = call m.Decode(copy _4) -> bb2 err match _3 -> bb1
+  bb1:
+    _6 = Discriminant(_3)
+    switch copy _6 [2026787888: bb5, _: bb6]
+  bb2:
+    goto bb4
+  bb3:
+    switch copy _2 [0: bb8, _: bb7]
+  bb4:
+    _2 = bool 0
+    goto bb3
+  bb5:
+    _7 = copy (_3 as m.Short).0
+    _2 = Eq(copy _7, int 2)
+    scope_end _7
+    goto bb3
+  bb6:
+    _2 = bool 0
+    goto bb3
+  bb7:
+    scope_end _6
+    scope_end _5
+    scope_end _4
+    scope_end _3
+    scope_end _2
+    _8 = [2]u8(u8 7, u8 9)
+    _9 = &_8[..]
+    _10 = call m.DecodeErr(copy _9) -> bb9
+  bb8:
+    panic assert
+  bb9:
+    _11 = Discriminant(_10)
+    _12 = Eq(copy _11, u64 0)
+    switch copy _12 [0: bb11, _: bb10]
+  bb10:
+    scope_end _12
+    scope_end _11
+    scope_end _10
+    scope_end _9
+    scope_end _8
+    scope_end _1
+    return normal
+  bb11:
+    panic assert
+}
+body m.Decode generics=0 params=1 {
+  let _0: BadTag|Short!u8 // return
+  let _1: []u8 // param 1 b
+  let _2: int // temp
+  let _3: bool // temp
+  let _4: Short // temp
+  let _5: BadTag|Short // temp
+  let _6: int // temp
+  let _7: uint // temp
+  let _8: int // temp
+  let _9: uint // temp
+  let _10: bool // temp
+  let _11: bool // temp
+  let _12: int // temp
+  let _13: uint // temp
+  let _14: int // temp
+  let _15: uint // temp
+  let _16: bool // temp
+  let _17: BadTag // temp
+  let _18: BadTag|Short // temp
+  let _19: int // temp
+  let _20: uint // temp
+  let _21: int // temp
+  let _22: uint // temp
+  let _23: bool // temp
+  bb0:
+    _2 = Len(_1)
+    _3 = Lt(copy _2, int 2)
+    switch copy _3 [0: bb2, _: bb1]
+  bb1:
+    _4 = m.Short(int 2)
+    _5 = WidenErrors[BadTag|Short](copy _4)
+    _0 = err(move _5)
+    scope_end _5
+    scope_end _4
+    scope_end _3
+    scope_end _2
+    return fail new-error
+  bb2:
+    goto bb3
+  bb3:
+    scope_end _3
+    scope_end _2
+    _6 = int 0
+    _7 = Trunc[uint](copy _6)
+    _8 = Len(_1)
+    _9 = Trunc[uint](copy _8)
+    _10 = Lt(copy _7, copy _9)
+    switch copy _10 [0: bb4, _: bb5]
+  bb4:
+    panic bounds
+  bb5:
+    _11 = Ne(copy _1[_6], u8 7)
+    switch copy _11 [0: bb7, _: bb6]
+  bb6:
+    _12 = int 0
+    _13 = Trunc[uint](copy _12)
+    _14 = Len(_1)
+    _15 = Trunc[uint](copy _14)
+    _16 = Lt(copy _13, copy _15)
+    switch copy _16 [0: bb9, _: bb10]
+  bb7:
+    goto bb8
+  bb8:
+    scope_end _11
+    scope_end _10
+    scope_end _9
+    scope_end _8
+    scope_end _7
+    scope_end _6
+    _19 = int 1
+    _20 = Trunc[uint](copy _19)
+    _21 = Len(_1)
+    _22 = Trunc[uint](copy _21)
+    _23 = Lt(copy _20, copy _22)
+    switch copy _23 [0: bb11, _: bb12]
+  bb9:
+    panic bounds
+  bb10:
+    _17 = m.BadTag(copy _1[_12])
+    _18 = WidenErrors[BadTag|Short](copy _17)
+    _0 = err(move _18)
+    scope_end _18
+    scope_end _17
+    scope_end _16
+    scope_end _15
+    scope_end _14
+    scope_end _13
+    scope_end _12
+    scope_end _11
+    scope_end _10
+    scope_end _9
+    scope_end _8
+    scope_end _7
+    scope_end _6
+    return fail new-error
+  bb11:
+    panic bounds
+  bb12:
+    _0 = ok(copy _1[_19])
+    scope_end _23
+    scope_end _22
+    scope_end _21
+    scope_end _20
+    scope_end _19
+    return normal
+}
+body m.DecodeErr generics=0 params=1 {
+  let _0: ?(BadTag|Short) // return
+  let _1: []u8 // param 1 b
+  let _2: BadTag|Short // e
+  let _3: u8 // temp
+  let _4: ?(BadTag|Short) // temp
+  let _5: ?(BadTag|Short) // temp
+  bb0:
+    _3 = call m.Decode(copy _1) -> bb2 err else _2 -> bb1
+  bb1:
+    _4 = some(copy _2)
+    _0 = copy _4
+    scope_end _4
+    scope_end _2
+    scope_end _3
+    return else
+  bb2:
+    scope_end _3
+    _5 = none()
+    _0 = copy _5
+    scope_end _5
+    return normal
+}
+body m.Use generics=1 params=1 {
+  let _0: void // return
+  let _1: &$0 // param 1 x
+  bb0:
+    return normal
+}
+body m.UseMut generics=1 params=1 {
+  let _0: void // return
+  let _1: mut $0 // param 1 x
+  bb0:
+    return normal
+}
+== agents.md, ok block 3
+body m#impl(m.Sink for m.ByRef):Put generics=1 params=2 {
+  let _0: void // return
+  let _1: mut ByRef[$0] // param 1 self
+  let _2: int // param 2 x
+  let _3: mut $0 // temp
+  let _4: void // temp
+  bb0:
+    _3 = mut (*(*_1).0)
+    _4 = call m.Sink.method0[$0](move _3, copy _2) -> bb1
+  bb1:
+    scope_end _4
+    scope_end _3
+    return normal
+}
+body m#impl(m.Sink for m.Doubler):Put generics=1 params=2 {
+  let _0: void // return
+  let _1: mut Doubler[$0] // param 1 self
+  let _2: int // param 2 x
+  let _3: int // temp
+  let _4: mut $0 // temp
+  let _5: void // temp
+  bb0:
+    _3 = Mul(int 2, copy _2)
+    _4 = mut (*_1).0
+    _5 = call m.Sink.method0[$0](move _4, copy _3) -> bb1
+  bb1:
+    scope_end _5
+    scope_end _4
+    scope_end _3
+    return normal
+}
+body m#impl(m.Sink for m.Model):Put generics=0 params=2 {
+  let _0: void // return
+  let _1: mut Model // param 1 self
+  let _2: int // param 2 x
+  bb0:
+    (*_1).0 = Add(copy (*_1).0, copy _2)
+    return normal
+}
+body m.Run generics=0 params=0 {
+  let _0: int // return
+  let _1: Model // var m
+  let _2: mut Model // temp
+  let _3: ByRef[Model] // temp
+  let _4: Doubler[ByRef[Model]] // var st
+  let _5: mut Doubler[ByRef[Model]] // temp
+  let _6: void // temp
+  let _7: mut Doubler[ByRef[Model]] // temp
+  let _8: void // temp
+  bb0:
+    _1 = m.Model(int 0)
+    _2 = mut _1
+    _3 = m.ByRef(move _2)
+    _4 = m.Doubler(move _3)
+    scope_end _3
+    scope_end _2
+    _5 = mut _4
+    _6 = call m#impl(m.Sink for m.Doubler):Put[ByRef[Model]](move _5, int 1) -> bb1
+  bb1:
+    scope_end _6
+    scope_end _5
+    _7 = mut _4
+    _8 = call m#impl(m.Sink for m.Doubler):Put[ByRef[Model]](move _7, int 2) -> bb2
+  bb2:
+    scope_end _8
+    scope_end _7
+    _0 = copy _1.0
+    scope_end _4
+    scope_end _1
+    return normal
+}
+body m.Use generics=1 params=1 {
+  let _0: void // return
+  let _1: &$0 // param 1 x
+  bb0:
+    return normal
+}
+body m.UseMut generics=1 params=1 {
+  let _0: void // return
+  let _1: mut $0 // param 1 x
+  bb0:
+    return normal
+}
+== agents.md, ok block 4
+body m.Check generics=0 params=0 {
+  let _0: int // return
+  let _1: []u8 // temp
+  let _2: uint // temp
+  let _3: int // temp
+  let _4: uint // temp
+  let _5: uint // temp
+  let _6: bool // temp
+  let _7: bool // temp
+  let _8: []u8 // magic
+  let _9: [0]Entry // none_yet
+  let _10: [2]u8 // two
+  let _11: [2]u8 // temp
+  let _12: u8 // a
+  let _13: u8 // b
+  let _14: int // temp
+  let _15: []Entry // temp
+  let _16: int // temp
+  let _17: int // temp
+  let _18: []u8 // temp
+  let _19: int // temp
+  let _20: int // temp
+  let _21: int // temp
+  let _22: int // temp
+  let _23: int // temp
+  let _24: int // temp
+  bb0:
+    _1 = const m.Golden
+    _2 = Trunc[uint](int 0)
+    _3 = Len(_1)
+    _4 = Trunc[uint](copy _3)
+    _5 = Trunc[uint](int 2)
+    _6 = Le(copy _2, copy _5)
+    switch copy _6 [0: bb1, _: bb2]
+  bb1:
+    panic bounds
+  bb2:
+    _7 = Le(copy _5, copy _4)
+    switch copy _7 [0: bb1, _: bb3]
+  bb3:
+    _8 = &_1[int 0..int 2]
+    scope_end _7
+    scope_end _6
+    scope_end _5
+    scope_end _4
+    scope_end _3
+    scope_end _2
+    scope_end _1
+    _9 = [0]Entry()
+    _10 = [2]u8(u8 1, u8 2)
+    _11 = copy _10
+    _12 = copy _11.0
+    _13 = copy _11.1
+    scope_end _11
+    _14 = call m.Sum(copy _8) -> bb4
+  bb4:
+    _15 = &_9[..]
+    _16 = call m.Count(copy _15) -> bb5
+  bb5:
+    _17 = Add(copy _14, copy _16)
+    _18 = &_10[..]
+    _19 = call m.Sum(copy _18) -> bb6
+  bb6:
+    _20 = Add(copy _17, copy _19)
+    _21 = Lossless[int](copy _12)
+    _22 = Add(copy _20, copy _21)
+    _23 = Lossless[int](copy _13)
+    _24 = Sub(copy _22, copy _23)
+    _0 = copy _24
+    scope_end _24
+    scope_end _23
+    scope_end _22
+    scope_end _21
+    scope_end _20
+    scope_end _19
+    scope_end _18
+    scope_end _17
+    scope_end _16
+    scope_end _15
+    scope_end _14
+    scope_end _13
+    scope_end _12
+    scope_end _10
+    scope_end _9
+    scope_end _8
+    return normal
+}
+body m.Count generics=0 params=1 {
+  let _0: int // return
+  let _1: []Entry // param 1 entries
+  let _2: int // temp
+  bb0:
+    _2 = Len(_1)
+    _0 = copy _2
+    scope_end _2
+    return normal
+}
+body m.Golden generics=0 params=0 {
+  let _0: []u8 // return
+  let _1: []u8 // temp
+  bb0:
+    _1 = []u8(u8 77, u8 75, u8 1, u8 0)
+    _0 = copy _1
+    scope_end _1
+    return normal
+}
+body m.Halves generics=0 params=2 {
+  let _0: (head: mut []u8, tail: mut []u8) // return
+  let _1: mut []u8 // param 1 buf
+  let _2: int // param 2 at
+  let _3: uint // temp
+  let _4: int // temp
+  let _5: uint // temp
+  let _6: bool // temp
+  let _7: mut []u8 // temp
+  let _8: (left: mut []u8, right: mut []u8) // temp
+  let _9: mut []u8 // left
+  let _10: mut []u8 // right
+  let _11: (head: mut []u8, tail: mut []u8) // temp
+  bb0:
+    _3 = Trunc[uint](copy _2)
+    _4 = Len(_1)
+    _5 = Trunc[uint](copy _4)
+    _6 = Le(copy _3, copy _5)
+    switch copy _6 [0: bb1, _: bb2]
+  bb1:
+    panic bounds
+  bb2:
+    _7 = mut _1[copy _2..]
+    _8 = call std.core.Slice:SplitAt[u8](move _7, int 1) -> bb3
+  bb3:
+    _9 = move _8.0
+    _10 = move _8.1
+    scope_end _8
+    scope_end _7
+    scope_end _6
+    scope_end _5
+    scope_end _4
+    scope_end _3
+    _11 = (head: mut []u8, tail: mut []u8)(move _9, move _10)
+    _0 = move _11
+    scope_end _11
+    scope_end _10
+    scope_end _9
+    return normal
+}
+body m.Sum generics=0 params=1 {
+  let _0: int // return
+  let _1: []u8 // param 1 b
+  let _2: int // var s
+  let _3: []u8 // temp
+  let _4: int // temp
+  let _5: int // temp
+  let _6: bool // temp
+  let _7: u8 // x
+  let _8: int // temp
+  bb0:
+    _2 = int 0
+    _3 = copy _1
+    _4 = Len(_3)
+    _5 = int 0
+    goto bb1
+  bb1:
+    _6 = Lt(copy _5, copy _4)
+    switch copy _6 [0: bb4, _: bb2]
+  bb2:
+    _7 = copy _3[_5]
+    _8 = Lossless[int](copy _7)
+    _2 = Add(copy _2, copy _8)
+    scope_end _8
+    scope_end _7
+    goto bb3
+  bb3:
+    _5 = AddNoWrap(copy _5, int 1)
+    goto bb1
+  bb4:
+    scope_end _5
+    scope_end _4
+    scope_end _3
+    _0 = copy _2
+    scope_end _2
+    return normal
+}
+body m.Use generics=1 params=1 {
+  let _0: void // return
+  let _1: &$0 // param 1 x
+  bb0:
+    return normal
+}
+body m.UseMut generics=1 params=1 {
+  let _0: void // return
+  let _1: mut $0 // param 1 x
+  bb0:
+    return normal
+}
+== agents.md, ok block 6
+body m.Progress:Advance generics=0 params=2 {
+  let _0: void // return
+  let _1: &Progress // param 1 self
+  let _2: u64 // param 2 n
+  let _3: Order // temp
+  let _4: &Atomic[u64] // temp
+  let _5: void // temp
+  let _6: Order // temp
+  let _7: &Atomic[u32] // temp
+  let _8: u32 // temp
+  let _9: &Atomic[u32] // temp
+  let _10: void // temp
+  bb0:
+    _3 = const std.atomic.Release
+    _4 = &(*_1).0
+    _5 = call std.atomic.Atomic:Store[u64](copy _4, copy _2, copy _3) -> bb1
+  bb1:
+    scope_end _5
+    scope_end _4
+    scope_end _3
+    _6 = const std.atomic.AcqRel
+    _7 = &(*_1).1
+    _8 = call std.atomic.Atomic:FetchAdd[u32](copy _7, u32 1, copy _6) -> bb2
+  bb2:
+    scope_end _8
+    scope_end _7
+    scope_end _6
+    _9 = &(*_1).1
+    _10 = call std.atomic.Atomic:Wake[u32](copy _9, bool 1) -> bb3
+  bb3:
+    scope_end _10
+    scope_end _9
+    return normal
+}
+body m.Progress:WaitFor generics=0 params=3 {
+  let _0: Canceled!void // return
+  let _1: &Progress // param 1 self
+  let _2: Io // param 2 io
+  let _3: u64 // param 3 n
+  let _4: Order // temp
+  let _5: &Atomic[u32] // temp
+  let _6: u32 // temp
+  let _7: u32 // e
+  let _8: Order // temp
+  let _9: &Atomic[u64] // temp
+  let _10: u64 // temp
+  let _11: bool // temp
+  let _12: Canceled // temp
+  let _13: &Atomic[u32] // temp
+  let _14: void // temp
+  bb0:
+    goto bb1
+  bb1:
+    goto bb2
+  bb2:
+    _4 = const std.atomic.Acquire
+    _5 = &(*_1).1
+    _6 = call std.atomic.Atomic:Load[u32](copy _5, copy _4) -> bb4
+  bb3:
+    unreachable
+  bb4:
+    _7 = copy _6
+    scope_end _6
+    scope_end _5
+    scope_end _4
+    _8 = const std.atomic.Acquire
+    _9 = &(*_1).0
+    _10 = call std.atomic.Atomic:Load[u64](copy _9, copy _8) -> bb5
+  bb5:
+    _11 = Ge(copy _10, copy _3)
+    switch copy _11 [0: bb7, _: bb6]
+  bb6:
+    _0 = ok()
+    scope_end _11
+    scope_end _10
+    scope_end _9
+    scope_end _8
+    scope_end _7
+    return normal
+  bb7:
+    goto bb8
+  bb8:
+    scope_end _11
+    scope_end _10
+    scope_end _9
+    scope_end _8
+    _13 = &(*_1).1
+    _14 = call std.atomic.Atomic:Wait[u32](copy _13, copy _2, copy _7) -> bb10 err try _12 -> bb9
+  bb9:
+    _0 = err(copy _12)
+    scope_end _14
+    scope_end _13
+    scope_end _12
+    scope_end _7
+    return try
+  bb10:
+    scope_end _14
+    scope_end _13
+    scope_end _12
+    scope_end _7
+    goto bb1
+}
+body m.Use generics=1 params=1 {
+  let _0: void // return
+  let _1: &$0 // param 1 x
+  bb0:
+    return normal
+}
+body m.UseMut generics=1 params=1 {
+  let _0: void // return
+  let _1: mut $0 // param 1 x
+  bb0:
+    return normal
+}
 == codebase.md, ok block 1
 body m#impl(std.core.Format for m.BadLine):Format generics=0 params=2 {
   let _0: WriteError!void // return
