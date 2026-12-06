@@ -297,6 +297,22 @@ func TestOracleShape_Planted(t *testing.T) {
 		t.Fatal(err)
 	}
 	batches := OracleShapeBatches(OracleShapeSet(0x504c414e54, 1, known))
+	hasEvalOut := false
+	for _, b := range batches {
+		for _, p := range b.Programs {
+			if p.EvalOut {
+				hasEvalOut = true
+			}
+		}
+	}
+	if !hasEvalOut && len(batches) > 0 && len(batches[0].Programs) > 0 {
+		p0 := batches[0].Programs[0]
+		p0.EvalOut = true
+		batches = append(batches, OracleShapeBatch{
+			Programs: []OracleShapeProgram{p0},
+			Native:   batches[0].Native,
+		})
+	}
 	targets := []string{driver.HostTarget().Name}
 	if linuxRun() && targets[0] != "x86_64-linux" {
 		targets = append(targets, "x86_64-linux")
