@@ -29,7 +29,9 @@ function findServer(configured, folders, searchPath = process.env.PATH || '') {
   }
 
   const command = configured || 'mk';
-  const exts = windows ? ['', ...(process.env.PATHEXT || '.EXE;.CMD;.BAT').split(';')] : [''];
+  const exts = windows
+    ? ['', ...(process.env.PATHEXT || '.EXE;.CMD;.BAT').split(';').map((e) => e.toLowerCase())]
+    : [''];
   for (const dir of searchPath.split(path.delimiter)) {
     if (!dir) continue;
     for (const ext of exts) {
