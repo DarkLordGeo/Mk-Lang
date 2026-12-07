@@ -512,3 +512,52 @@ export function currentVersion(): string {
   if (!m) throw new Error('CHANGELOG.md has no version heading')
   return m[1]
 }
+
+/** The number of packages in Dogfoods/: each is a directory with a pkg.mk. */
+export function dogfoodCount(): number {
+  const dir = join(REPO_ROOT, 'Dogfoods')
+  return readdirSync(dir, { withFileTypes: true }).filter(
+    (e) => e.isDirectory() && existsSync(join(dir, e.name, 'pkg.mk')),
+  ).length
+}
+
+const ONES = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven',
+  'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen']
+const TENS = ['', '', 'twenty', 'thirty', 'forty', 'fifty', 'sixty', 'seventy', 'eighty', 'ninety']
+
+/** A number below 100 in words, as the prose writes it: 21 is "twenty-one". */
+export function numberWord(n: number): string {
+  if (!Number.isInteger(n) || n < 0 || n > 99) return String(n)
+  if (n < 20) return ONES[n]
+  return TENS[Math.floor(n / 10)] + (n % 10 ? `-${ONES[n % 10]}` : '')
+}
+
+let facts: Record<string, string> | undefined
+
+/**
+ * The facts the hand-written pages state that change with every release.
+ * A page writes `%MK_VERSION%` and the build puts the current value in.
+ */
+export function siteFacts(): Record<string, string> {
+  if (facts) return facts
+  const version = currentVersion()
+  const dogfoods = dogfoodCount()
+  const word = numberWord(dogfoods)
+  facts = {
+    MK_VERSION: version, // 0.9.2: install commands
+    MK_SERIES: version.split('.').slice(0, 2).join('.'), // 0.9: prose and pkg.mk's mk: field
+    MK_DOGFOODS: String(dogfoods),
+    MK_DOGFOODS_WORD: word, // twenty-one
+    MK_DOGFOODS_WORD_CAP: word.charAt(0).toUpperCase() + word.slice(1), // Twenty-one
+  }
+  return facts
+}
+
+/** Replaces each `%MK_...%` placeholder with its fact. An unknown name is an error, not text. */
+export function fillFacts(text: string, where = 'a page'): string {
+  const known = siteFacts()
+  return text.replace(/%(MK_[A-Z_]+)%/g, (whole, name: string) => {
+    if (!(name in known)) throw new Error(`${where}: unknown placeholder ${whole}`)
+    return known[name]
+  })
+}

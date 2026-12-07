@@ -10,7 +10,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { LanguageRegistration } from 'shiki'
 import type { MarkdownRenderer } from 'vitepress'
-import { REPO_ROOT } from './sync'
+import { REPO_ROOT, fillFacts } from './sync'
 
 /** The TextMate grammar the VS Code extension ships, so the site highlights Mk the same way. */
 export function mkGrammar(): LanguageRegistration {
@@ -50,6 +50,11 @@ function isOutput(tokens: { type: string; info: string; content: string }[], idx
 
 /** Installs the Mk block handling. `base` is the site's base path, for the links it writes. */
 export function mkMarkdown(md: MarkdownRenderer, base: string): void {
+  // Release facts (`%MK_VERSION%` and the like) are filled in before parsing,
+  // so they work in prose and in code blocks alike, and in the search index.
+  const parse = md.parse.bind(md)
+  md.parse = (src, env) => parse(fillFacts(src, env?.relativePath ?? 'a page'), env)
+
   const fence = md.renderer.rules.fence!
   md.renderer.rules.fence = (tokens, idx, options, env, self) => {
     const token = tokens[idx]

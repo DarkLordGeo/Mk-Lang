@@ -2,7 +2,7 @@ import { resolve } from 'node:path'
 import { defineConfig, type Plugin } from 'vitepress'
 import { mkGrammar, mkMarkdown } from './markdown'
 import { sidebar } from './sidebar'
-import { REPO_URL, currentVersion, githubSlug, syncDocs, watchedSources } from './sync'
+import { REPO_URL, currentVersion, fillFacts, githubSlug, syncDocs, watchedSources } from './sync'
 
 // The reference pages are generated from the repository's doc/ before the
 // site is built, and again in the dev server whenever a source changes.
@@ -49,6 +49,11 @@ export default defineConfig({
   ],
 
   transformPageData(page) {
+    // Front matter is read before the Markdown, so its placeholders are filled here.
+    for (const key of ['title', 'description'] as const) {
+      if (typeof page.frontmatter[key] === 'string') page.frontmatter[key] = fillFacts(page.frontmatter[key], page.relativePath)
+    }
+    if (page.description) page.description = fillFacts(page.description, page.relativePath)
     // Social cards repeat each page's own title and description.
     const title = page.frontmatter.title ?? page.title
     const description = page.frontmatter.description ?? page.description

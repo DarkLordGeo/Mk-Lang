@@ -26,7 +26,7 @@ import { spawnSync } from 'node:child_process'
 import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, relative, resolve } from 'node:path'
-import { REPO_ROOT, SRC_DIR } from '../.vitepress/sync.ts'
+import { REPO_ROOT, SRC_DIR, fillFacts } from '../.vitepress/sync.ts'
 
 // A path is resolved now, since the checks run in other directories.
 const MK = process.env.MK && /[\\/]/.test(process.env.MK) ? resolve(process.env.MK) : (process.env.MK ?? 'mk')
@@ -92,7 +92,7 @@ try {
   for (const page of sources) {
     const name = relative(SRC_DIR, page).replace(/[\\/]/g, '__')
     flat.set(`doc/site/${name}`, relative(SRC_DIR, page))
-    writeFileSync(join(root, 'doc', 'site', name), readFileSync(page, 'utf8'))
+    writeFileSync(join(root, 'doc', 'site', name), fillFacts(readFileSync(page, 'utf8'), page))
   }
   const corpus = run(MK, ['corpus', '--root', root, '-only', 'doc/site/*', '-v'], root)
   const verdicts = [...corpus.stdout.matchAll(/^(doc\/site\/\S+):(\d+) (\S+(?: E\d{4})*) (PASS|FAIL.*)$/gm)]
@@ -113,7 +113,7 @@ try {
     const rel = relative(SRC_DIR, page)
     const dir = join(work, 'run', rel.replace(/[\\/]/g, '__'))
     mkdirSync(dir, { recursive: true })
-    const fs = fences(readFileSync(page, 'utf8'))
+    const fs = fences(fillFacts(readFileSync(page, 'utf8'), page))
     fs.forEach((f, i) => {
       if (f.lang === 'text' && f.meta) writeFileSync(join(dir, f.meta), f.content + '\n')
       const next = fs[i + 1]

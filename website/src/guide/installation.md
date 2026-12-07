@@ -47,11 +47,11 @@ To install a given release, set `MK_VERSION` before the Windows command, or pass
 ::: code-group
 
 ```sh [Linux and macOS]
-curl -fsSL https://github.com/zerodayokay/Mk-Lang/releases/latest/download/install.sh | sh -s -- --version 0.9.2
+curl -fsSL https://github.com/zerodayokay/Mk-Lang/releases/latest/download/install.sh | sh -s -- --version %MK_VERSION%
 ```
 
 ```powershell [Windows]
-$env:MK_VERSION = '0.9.2'
+$env:MK_VERSION = '%MK_VERSION%'
 irm https://github.com/zerodayokay/Mk-Lang/releases/latest/download/install.ps1 | iex
 ```
 

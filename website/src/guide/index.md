@@ -48,7 +48,7 @@ Knowing what is absent saves time when you come from another language. Mk has no
 
 ## Status
 
-Mk is at version 0.9. The language and the standard library may still change between 0.x releases; each standard-library module is marked Stable, Experimental or Provisional, and [stability](/reference/std/#9-stability) says what each level promises. The [changelog](/development/changelog) lists every user-visible change.
+Mk is at version %MK_SERIES%. The language and the standard library may still change between 0.x releases; each standard-library module is marked Stable, Experimental or Provisional, and [stability](/reference/std/#9-stability) says what each level promises. The [changelog](/development/changelog) lists every user-visible change.
 
 ## How this guide is organised
 

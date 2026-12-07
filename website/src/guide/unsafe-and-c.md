@@ -43,7 +43,7 @@ A module may hold `unsafe` blocks only when the package's manifest lists it in `
 // verdict: parse
 const Package = pkg.Package(
     name: "sum",
-    mk: "0.9",
+    mk: "%MK_SERIES%",
     bins: [pkg.Bin(name: "sum", root: "src", subsystem: "console")],
     unsafe_modules: ["src"],
 )

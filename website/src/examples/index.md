@@ -1,5 +1,5 @@
 ---
-description: Mk programs to read and copy - small programs on this page, short recipes in the cookbook, complete programs, and twenty-one real packages in the repository.
+description: Mk programs to read and copy - small programs on this page, short recipes in the cookbook, complete programs, and %MK_DOGFOODS_WORD% real packages in the repository.
 ---
 
 # Examples
@@ -11,7 +11,7 @@ Mk examples come in four sizes:
 | A few lines | This page | Small programs that each show one thing |
 | A recipe | [Cookbook](./cookbook) | About fifty short programs for everyday tasks: files, maps, tasks, HTTP, processes, C |
 | A program | [Complete programs](./programs) | A web service, a crash-safe key-value store, a kernel and an interpreter, explained |
-| A package | [Dogfoods](https://github.com/zerodayokay/Mk-Lang/tree/main/Dogfoods) | Twenty-one real tools of a few thousand lines each, with their own tests |
+| A package | [Dogfoods](https://github.com/zerodayokay/Mk-Lang/tree/main/Dogfoods) | %MK_DOGFOODS_WORD_CAP% real tools of a few thousand lines each, with their own tests |
 
 Every program on this site compiles with the current release. Those that print show their output underneath.
 
@@ -116,7 +116,7 @@ A few recipes to start from:
 
 ## The dogfood programs
 
-The repository's [`Dogfoods`](https://github.com/zerodayokay/Mk-Lang/tree/main/Dogfoods) directory holds twenty-one complete packages, each with a command line, real input formats, error messages, exit codes and tests. Among them:
+The repository's [`Dogfoods`](https://github.com/zerodayokay/Mk-Lang/tree/main/Dogfoods) directory holds %MK_DOGFOODS_WORD% complete packages, each with a command line, real input formats, error messages, exit codes and tests. Among them:
 
 | Program | What it does |
 |---|---|
@@ -129,4 +129,4 @@ The repository's [`Dogfoods`](https://github.com/zerodayokay/Mk-Lang/tree/main/D
 | [`raft`](https://github.com/zerodayokay/Mk-Lang/tree/main/Dogfoods/raft) | A five-node Raft cluster over UDP with a linearizability checker |
 | [`kernel`](https://github.com/zerodayokay/Mk-Lang/tree/main/Dogfoods/kernel) | A freestanding x86-64 kernel booted in QEMU |
 
-[The Dogfoods README](https://github.com/zerodayokay/Mk-Lang/blob/main/Dogfoods/README.md) lists all twenty-one, with what each shows about Mk and how to build and run it.
+[The Dogfoods README](https://github.com/zerodayokay/Mk-Lang/blob/main/Dogfoods/README.md) lists all %MK_DOGFOODS_WORD%, with what each shows about Mk and how to build and run it.
