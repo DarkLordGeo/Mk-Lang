@@ -10,7 +10,7 @@ The `mk` compiler builds native executables through LLVM, for Windows, Linux and
 
 ## What the compiler checks
 
-- **Memory safety without a garbage collector.** The compiler checks ownership and borrowing, so a use after free, a double free or a data race does not compile. It needs no lifetime annotations to do this: a signature says where a result borrows from with `from`, and the compiler infers the rest ([memory and ownership](./memory)).
+- **Memory safety without a garbage collector.** The compiler checks ownership and borrowing, so a use after free, a double free or a data race does not compile. It needs no lifetime annotations to do this: module-private functions infer their flows automatically, public boundaries state where a result borrows from with `from`, and the compiler checks the rest ([memory and ownership](./memory)).
 - **Resources released exactly once.** A file, a lock guard or a heap container is *linear*: the compiler makes you release it on every path, and only once.
 - **Errors in the type.** A function that can fail says which errors in its result type, `E!T`, and the caller must handle them or pass them on with `try` ([optionals and errors](./errors)).
 - **Arithmetic and bounds in every build.** Integer overflow, an index out of bounds and division by zero panic in release builds too. Wrapping arithmetic is a separate operator, `+%` ([operators](./operators)).
@@ -44,11 +44,11 @@ hello, world
 
 ## What Mk does not have
 
-Knowing what is absent saves time when you come from another language. Mk has no garbage collector, no `null` (use `?T`), no exceptions (errors are values), no inheritance, no macros, no operator overloading, no function overloading, no default or named arguments, no closures that capture by reference outside a call, no `async`/`await`, no implicit numeric conversions and no semicolons. The compiler recognises the common forms of other languages and names the Mk form in its error; [habits from other languages](/reference/language/habits-from-other-languages) has the full table.
+Knowing what is absent saves time when you come from another language. Mk has no garbage collector, no `null` (use `?T`), no exceptions (errors are values), no inheritance, no macros, no operator overloading, no function overloading, no default or named arguments, no closures that capture by reference outside a call, no `async`/`await`, no implicit numeric conversions and no semicolons. The compiler recognises the common forms of other languages and names the Mk form in its error; [habits from other languages](/reference/language/habits-from-other-languages) has the full syntax table, and [writing Mk without having seen it](./agents) covers the semantic habits from Rust, Go and Zig.
 
 ## Status
 
-Mk is at version 0.6. The language and the standard library may still change between 0.x releases; each standard-library module is marked Stable, Experimental or Provisional, and [stability](/reference/std/#9-stability) says what each level promises. The [changelog](/development/changelog) lists every user-visible change.
+Mk is at version 0.9. The language and the standard library may still change between 0.x releases; each standard-library module is marked Stable, Experimental or Provisional, and [stability](/reference/std/#9-stability) says what each level promises. The [changelog](/development/changelog) lists every user-visible change.
 
 ## How this guide is organised
 

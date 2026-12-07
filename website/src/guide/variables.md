@@ -86,7 +86,7 @@ Rename the inner local, or assign to a `var`. Loop variables and the bindings of
 
 ## Destructuring
 
-A binding can take a record or a struct apart by its field names:
+A binding can take a record, a struct or a fixed array apart (`[a, b] := xs` by position, records and structs by field name):
 
 ```mk
 // verdict: ok

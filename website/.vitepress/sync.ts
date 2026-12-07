@@ -13,7 +13,7 @@
 //
 // The generated pages are git-ignored. Edit the sources, not the output.
 
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join, posix, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -52,12 +52,10 @@ interface Source {
   title?: string
 }
 
-const STD_MODULES = [
-  'atomic', 'big', 'build', 'cli', 'coll', 'compress', 'core', 'crypto', 'csv', 'derive', 'dl', 'dyn',
-  'encoding', 'free', 'fs', 'hash', 'http', 'json', 'libc', 'linux', 'log', 'math', 'mem', 'mmio', 'net',
-  'proc', 'raw', 'regex', 'runtime', 'sim', 'simd', 'sqlite', 'sync', 'term', 'testing', 'text', 'time',
-  'tls', 'url', 'vm', 'websocket', 'x509',
-] as const
+const STD_MODULES = readdirSync(join(REPO_ROOT, 'doc', 'std'))
+  .filter((name) => name.endsWith('.md') && name !== 'README.md')
+  .map((name) => name.slice(0, -3))
+  .sort()
 
 const SOURCES: Source[] = [
   { source: 'doc/memory.md', page: 'reference/memory', title: 'Memory model' },
@@ -66,11 +64,15 @@ const SOURCES: Source[] = [
   { source: 'doc/std/README.md', page: 'reference/std/index', title: 'Standard library' },
   ...STD_MODULES.map((m) => ({ source: `doc/std/${m}.md`, page: `reference/std/${m}` })),
   { source: 'kits/web/README.md', page: 'reference/kits/web', title: 'web kit' },
+  { source: 'kits/ecmaregex/README.md', page: 'reference/kits/ecmaregex', title: 'ecmaregex kit' },
+  { source: 'kits/image/README.md', page: 'reference/kits/image', title: 'image kit' },
+  { source: 'kits/sandbox/README.md', page: 'reference/kits/sandbox', title: 'sandbox kit' },
   { source: 'doc/tools.md', page: 'tools/index', title: 'The mk command' },
   { source: 'doc/packages.md', page: 'tools/packages', title: 'Packages' },
   { source: 'doc/editors.md', page: 'tools/editors', title: 'Editors' },
   { source: 'doc/cookbook.md', page: 'examples/cookbook', title: 'Cookbook' },
   { source: 'doc/examples.md', page: 'examples/programs', title: 'Complete programs' },
+  { source: 'doc/agents.md', page: 'guide/agents', title: 'Writing Mk without having seen it' },
   { source: 'doc/style.md', page: 'guide/style', title: 'Code style' },
   { source: 'doc/codebase.md', page: 'guide/codebase', title: 'Organising a codebase' },
   { source: 'doc/rationale.md', page: 'guide/rationale', title: 'Why Mk looks like this' },
@@ -344,6 +346,18 @@ function frontmatter(fields: Record<string, string | number | boolean | number[]
 const GENERATED_NOTE = (source: string) =>
   `<!-- Generated from ${source} by website/.vitepress/sync.ts. Edit the source, not this file. -->\n\n`
 
+const KNOWN_HTML_BLOCK = /^<\/?(a|abbr|b|br|code|del|div|em|i|img|kbd|mark|p|s|samp|section|small|span|strong|sub|sup|u|var)(\s[^>]*)?\/?>|^<!--/i
+
+/**
+ * A prose line starting with an angle-bracket placeholder like `<want>` would
+ * be parsed by CommonMark as a raw HTML block and break Vue compilation.
+ */
+function escapeLeadingPlaceholder(text: string): string {
+  const trimmed = text.trimStart()
+  if (!trimmed.startsWith('<') || KNOWN_HTML_BLOCK.test(trimmed)) return text
+  return text.replace(/^(\s*)<([a-zA-Z][^>]*)>/, '$1&lt;$2&gt;')
+}
+
 /**
  * Renders a run of lines: headings get their pinned anchors and are shifted
  * by `shift` levels, links are rewritten.
@@ -371,7 +385,7 @@ function renderBody(
       out.push(`${'#'.repeat(level)} ${rewriteLinks(m[2], rewrite)} {#${slug}}`)
       continue
     }
-    out.push(rewriteLinks(transform(line.text), rewrite))
+    out.push(rewriteLinks(transform(escapeLeadingPlaceholder(line.text)), rewrite))
   }
   return out.join('\n').replace(/\n{3,}/g, '\n\n').trim() + '\n'
 }
@@ -488,7 +502,7 @@ export function syncDocs(): SyncResult {
 
 /** Paths whose change should trigger a re-sync in the dev server. */
 export function watchedSources(): string[] {
-  return [join(REPO_ROOT, 'doc'), join(REPO_ROOT, 'CONTRIBUTING.md'), join(REPO_ROOT, 'CHANGELOG.md'), join(REPO_ROOT, 'kits/web/README.md')]
+  return [join(REPO_ROOT, 'doc'), join(REPO_ROOT, 'CONTRIBUTING.md'), join(REPO_ROOT, 'CHANGELOG.md'), join(REPO_ROOT, 'kits')]
 }
 
 /** The newest released version, from the changelog's first version heading. */

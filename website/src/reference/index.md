@@ -39,10 +39,13 @@ The reference states every rule of the language and the library. To learn Mk in 
 | [Memory model](./memory) | Look up an ownership or borrowing rule. Each comes with an accepted program, a rejected one and the fix |
 | [Error codes](./errors) | Find what an error code means and how to fix it. `mk explain E0503` prints the same |
 | [Grammar](./grammar) | Read the grammar in EBNF-style notation, for tool writers |
+| [Writing Mk without having seen it](/guide/agents) | Semantic habits from Rust, Go and Zig mapped to Mk spellings and error codes |
 
-## The standard library
+## The standard library and kits
 
-[The library guide](./std/) explains the conventions every module shares: allocators and arenas, `Io`, errors, cancellation and stability levels. Each module has its own page, from [`std.core`](./std/core), the prelude every program sees, to [`std.http`](./std/http) and [`std.json`](./std/json). [The web kit](./kits/web) adds middleware, typed parameters and validation on top of `std.http`.
+[The library guide](./std/) explains the conventions every module shares: allocators and arenas, `Io`, errors, cancellation and stability levels. Each of the 47 modules has its own page, from [`std.core`](./std/core), the prelude every program sees, to [`std.http`](./std/http), [`std.quic`](./std/quic), [`std.json`](./std/json), [`std.gpu`](./std/gpu) and [`std.window`](./std/window).
+
+Four first-party offline kits ship alongside the standard library: [web](./kits/web) (middleware, typed parameters and validation on `std.http`), [ecmaregex](./kits/ecmaregex) (ECMA-262 regular expressions), [image](./kits/image) (bounded JPEG, GIF and WebP decoders) and [sandbox](./kits/sandbox) (Linux seccomp/Landlock and Windows job/token/mitigation policies).
 
 ## Finding a name
 

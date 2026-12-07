@@ -69,8 +69,8 @@ export default defineConfig({
     plugins: [resyncOnDocChange()],
     // Each page is its own chunk, loaded only when visited, and the search
     // index loads only when search opens. The longest reference pages and the
-    // index of the whole reference (about 2.4 MB, 0.6 MB gzipped) are large by nature.
-    build: { chunkSizeWarningLimit: 2600 },
+    // index of the whole reference (about 3 MB, ~0.8 MB gzipped) are large by nature.
+    build: { chunkSizeWarningLimit: 3600 },
   },
 
   themeConfig: {

@@ -93,8 +93,9 @@ the: 3
 |---|---|---|
 | `Set[T]` | Prelude | A hash set in an arena |
 | `Text` | Prelude | Growable UTF-8 text ([building text](./strings#building-text)) |
-| `Deque`, `PriorityQueue`, `BTree`, `Bitset` | [`std.coll`](/reference/std/coll) | More containers, in an arena or on the heap |
-| `HeapList`, `HeapMap`, `TextMap`, `HeapText`, `Box` | Prelude | Containers on the heap, for data that outlives any arena ([the heap](./memory#the-heap)) |
+| `SmallList`, `IndexMap`, `Deque`, `PriorityQueue`, `BTree`, `BTreeSet`, `Bitset` | [`std.coll`](/reference/std/coll) | More containers, in an arena or on the heap (`HeapSmallList`, `HeapIndexMap`, `HeapDeque`, `HeapPriorityQueue`, `HeapBTree`, `HeapBitset`) |
+| `HeapList`, `HeapMap`, `HeapSet`, `TextMap`, `HeapText`, `Box` | Prelude | Containers on the heap, for data that outlives any arena ([the heap](./memory#the-heap)) |
+| `Pool`, `HeapPool` | [`std.mem`](/reference/std/mem) | Handle-indexed object pools in an arena or on the heap |
 | `Chan[T]` | Prelude | A channel between tasks ([concurrency](./concurrency)) |
 
 Arena containers need no release of their own: they go when their arena is freed. Heap containers are linear, so the compiler makes you `Free` each one exactly once. [Memory and ownership](./memory) explains the difference, and [slices and lists](/reference/std/core#slices-and-lists) lists every method.

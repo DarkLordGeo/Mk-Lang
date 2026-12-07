@@ -29,7 +29,7 @@ import { join, relative, resolve } from 'node:path'
 import { REPO_ROOT, SRC_DIR } from '../.vitepress/sync.ts'
 
 // A path is resolved now, since the checks run in other directories.
-const MK = process.env.MK?.includes('/') ? resolve(process.env.MK) : (process.env.MK ?? 'mk')
+const MK = process.env.MK && /[\\/]/.test(process.env.MK) ? resolve(process.env.MK) : (process.env.MK ?? 'mk')
 
 interface Fence {
   lang: string
@@ -131,11 +131,19 @@ try {
           file = runCmd[1]
           writeFileSync(join(dir, file), f.content)
           const args = runCmd[2] ? runCmd[2].split(/\s+/) : []
-          // stdout and stderr share one pipe, so they interleave as on a terminal.
-          const script = 'mk="$1"; file="$2"; shift 2; if [ $# -gt 0 ]; then "$mk" run "$file" -- "$@"; else "$mk" run "$file"; fi 2>&1'
-          const r = spawnSync('/bin/sh', ['-c', script, 'sh', MK, file, ...args], { cwd: dir, encoding: 'utf8' })
-          status = r.status
-          const got = tidy(r.stdout)
+          let got: string
+          if (process.platform === 'win32') {
+            const mkArgs = args.length > 0 ? ['run', file, '--', ...args] : ['run', file]
+            const r = run(MK, mkArgs, dir)
+            status = r.status
+            got = tidy((r.stdout ?? '') + (r.stderr ?? ''))
+          } else {
+            // stdout and stderr share one pipe, so they interleave as on a terminal.
+            const script = 'mk="$1"; file="$2"; shift 2; if [ $# -gt 0 ]; then "$mk" run "$file" -- "$@"; else "$mk" run "$file"; fi 2>&1'
+            const r = spawnSync('/bin/sh', ['-c', script, 'sh', MK, file, ...args], { cwd: dir, encoding: 'utf8' })
+            status = r.status
+            got = tidy(r.stdout)
+          }
           const want = tidy(expected.join('\n'))
           if (got !== want) failures.push(`${where}: output differs\n--- page\n${want}\n--- mk run ${file}\n${got}`)
           ran++

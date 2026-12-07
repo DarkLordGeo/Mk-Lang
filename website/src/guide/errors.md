@@ -45,7 +45,7 @@ Optionals have no `==`: test one with these forms.
 
 ## Declaring errors
 
-You declare errors with `error` and combine them into sets with `|`. An error may carry plain data.
+You declare errors with `error` and combine them into sets with `|`. An error may carry plain data, including static `str` values (`str`, `?str`, `[N]str`, or plain structs, enums and records holding static `str`).
 
 ```mk
 // verdict: ok

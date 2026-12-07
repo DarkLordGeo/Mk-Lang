@@ -12,7 +12,7 @@ npm run preview      # serve the build
 ## How it is put together
 
 - `src/` holds the pages written for the site: the home page, the guide, and the landing pages of the examples, reference and development sections.
-- The reference, standard library, tools and contributor pages are **generated** from `../doc`, `../CONTRIBUTING.md`, `../CHANGELOG.md` and `../kits/web/README.md` by `.vitepress/sync.ts` each time the site builds, and again in the dev server when a source changes. They are git-ignored: edit the source document, not the generated page.
+- The reference, standard library, tools and contributor pages are **generated** from `../doc`, `../CONTRIBUTING.md`, `../CHANGELOG.md` and `../kits/*/README.md` by `.vitepress/sync.ts` each time the site builds, and again in the dev server when a source changes. They are git-ignored: edit the source document, not the generated page.
 - Mk code is highlighted with the TextMate grammar of `../editors/vscode`. Each `mk` block's `// verdict:` line is hidden, and a rejected example is labelled with its error codes (`.vitepress/markdown.ts`).
 
 ## Checks

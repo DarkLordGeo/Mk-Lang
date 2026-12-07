@@ -70,7 +70,7 @@ port=8080
 debug=false
 ```
 
-The loop is unrolled at compile time, so each `value` has its own field's type. It visits a struct's fields in declaration order.
+The loop is unrolled at compile time, so each `value` has its own field's type. It visits a struct's fields in declaration order. Use `fields(mut x)` to visit mutable references to each field, or `fields(&a, &b)` to walk two structs of the same type in lockstep.
 
 ## Generators
 
@@ -100,13 +100,13 @@ The library's generators:
 
 | Generator | Writes |
 |---|---|
-| `derive.Eq`, `derive.Hash`, `derive.Format` | Implementations of the interface, field by field ([std.derive](/reference/std/derive)) |
-| `json.Codec` | Typed JSON reading and writing ([std.json](/reference/std/json)) |
+| `derive.Eq`, `derive.Hash`, `derive.Format` | Implementations of the interface, field by field, with `/// derive: skip` support ([std.derive](/reference/std/derive)) |
+| `json.Codec` | Typed JSON reading and writing, with `/// json:` field directives ([std.json](/reference/std/json)) |
 | `cli.Args` | A command-line parser from a struct ([std.cli](/reference/std/cli)) |
 | `regex.Matcher` | A regular expression compiled to code ([std.regex](/reference/std/regex)) |
-| `dyn.Of` | A boxed type that dispatches through an interface ([std.dyn](/reference/std/dyn)) |
+| `dyn.Of`, `dyn.OfShared` | Boxed types that dispatch through an interface ([std.dyn](/reference/std/dyn)) |
 
-A generator of your own is an ordinary exported function in another module. It reads a type's fields and signatures, never function bodies, and emits Mk source with `quote` blocks. [Compile time](/reference/language/compile-time) shows how to write one.
+A generator of your own is an ordinary exported function in another module; [`std.codegen`](/reference/std/codegen) provides helpers for naming (`Snake`, `Pascal`, `SafeIdent`) and parsing `///` doc directives. It reads a type's fields and signatures, never function bodies, and emits Mk source with `quote` blocks. [Compile time](/reference/language/compile-time) shows how to write one.
 
 ## Next
 

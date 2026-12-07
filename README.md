@@ -1,15 +1,20 @@
 # Mk
 
 [![CI](https://github.com/zerodayokay/Mk-Lang/actions/workflows/ci.yml/badge.svg)](https://github.com/zerodayokay/Mk-Lang/actions/workflows/ci.yml)
+[![Docs](https://github.com/zerodayokay/Mk-Lang/actions/workflows/docs.yml/badge.svg)](https://zerodayokay.github.io/Mk-Lang/)
 [![Release](https://img.shields.io/github/v/release/zerodayokay/Mk-Lang)](https://github.com/zerodayokay/Mk-Lang/releases/latest)
 
 Mk is a small compiled language for memory-safe systems programming without a garbage collector.
 
 ## Documentation
 
+Read the searchable documentation website at **[zerodayokay.github.io/Mk-Lang](https://zerodayokay.github.io/Mk-Lang/)**, or browse the Markdown sources directly:
+
 | | |
 |---|---|
+| [Documentation website](https://zerodayokay.github.io/Mk-Lang/) | Searchable guide, language reference, standard library, kits, tools and examples. |
 | [Overview](doc/overview.md) | A tour of the language, one feature at a time. Start here. |
+| [Writing Mk without having seen it](doc/agents.md) | For agents and programmers coming from Rust, Go or Zig. |
 | [Memory](doc/memory.md) | Ownership, borrowing and the rules the compiler checks. |
 | [Reference](doc/reference.md) | The language, rule by rule. |
 | [Standard library](doc/std/README.md) | What each module is for, the conventions they share, and [what a 0.x release may change](doc/std/README.md#9-stability). |
@@ -161,7 +166,7 @@ export MK_LLVM=~/.local/llvm-21/bin      # add this line to ~/.zprofile too
 
 ## Editor support
 
-`mk lsp` is the language server built into `mk`: diagnostics, hover, completion, go to definition, references, rename, formatting and code actions in any editor that speaks LSP. [doc/editors.md](doc/editors.md) sets it up in VS Code, Neovim, Helix, Emacs, Sublime Text and other editors.
+`mk lsp` is the language server built into `mk`: diagnostics, hover, completion, go to definition, references, rename, formatting and code actions in any editor that speaks LSP. Native syntax highlighting ships for VS Code (`editors/vscode`) and Neovim (`editors/nvim`). [doc/editors.md](doc/editors.md) sets it up in VS Code, Neovim, Helix, Emacs, Sublime Text and other editors.
 
 ## Platforms
 

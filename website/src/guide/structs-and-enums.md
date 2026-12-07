@@ -89,7 +89,7 @@ export Main(sys: &System): WriteError!void {
 
 - A `match` on an enum must name every variant or end with `_`.
 - A variant's fields bind by name: `.Rect(w: width, h: height)` renames them, and `.Rect` alone ignores them.
-- An enum without payloads compares with `==`. One with payloads is tested with `match`.
+- An enum without payloads compares with `==` and converts to its tag type (`u8(Level.Info)`). Payload enums may also declare an explicit integer tag type (`enum Op: u8 { Imm(v: i32), Add }`) to control layout, and are tested with `match`.
 - `open enum` lets a library add variants in a later release, so a `match` on one from another package needs a `_` arm ([open sets](/guide/codebase#open-sets)).
 
 ## Records

@@ -83,7 +83,7 @@ export Main(sys: &System): OutOfMemory|WriteError!void {
 2
 ```
 
-[Return heap-owned data that outlives an arena](/examples/cookbook#return-heap-owned-data-that-outlives-an-arena) builds a `HeapList` and hands it to the caller. Other allocators, such as fixed buffers, pools and limits, are in [`std.mem`](/reference/std/mem), and [allocators and arenas](/reference/std/#3-memory-allocators-and-arenas) explains how they fit together.
+[Return heap-owned data that outlives an arena](/examples/cookbook#return-heap-owned-data-that-outlives-an-arena) builds a `HeapList` and hands it to the caller. Other allocators and arenas, such as fixed buffers, pools, limits and `FrozenArena` for shared immutable generations, are in [`std.mem`](/reference/std/mem), and [allocators and arenas](/reference/std/#3-memory-allocators-and-arenas) explains how they fit together.
 
 ## Plain, unique and linear values
 
@@ -188,31 +188,31 @@ All the elements of one array or slice count as one place, so writing `xs[1]` co
 
 ## Where results come from
 
-When a function returns something that holds a loan, the caller must know what the loan is on. Usually the types tell: when only one parameter could have supplied the result, that is the answer. When several could, the signature names them with `from`. When a function stores a parameter inside another, it says so with `into`.
+When a function returns something that holds a loan, the caller must know what the loan is on. Module-private functions infer their `from`, `into` and `ends` flows automatically within their module. At public boundaries — exported functions, interface methods, `fn` types and `extern` declarations — the signature states them explicitly: when only one parameter could have supplied the result, that is the answer; when several could, the signature names them with `from`. When a function stores a parameter inside another, it says so with `into` (including multiple destinations `into a, b` or field paths `into c.field`).
 
 ```mk
 // verdict: ok
-Longest(a: str, b: str): str from a, b {
+export Longest(a: str, b: str): str from a, b {
     if a.Len() > b.Len() {
         return a
     }
     return b
 }
 
-struct Names {
+export view struct Names {
     all: List[str]
 }
 
-Names.Add(mut self, name: str into self): OutOfMemory!void { // name is stored in self
+export Names.Add(mut self, name: str into self): OutOfMemory!void { // name is stored in self
     try self.all.Push(name)
 }
 ```
 
-Without `from a, b`, `Longest` does not compile: the compiler cannot tell which argument the result borrows.
+Without `from a, b`, an exported `Longest` does not compile: callers outside the module rely on the signature alone.
 
 ```mk
 // verdict: reject E0601
-Longest(a: str, b: str): str { // <- E0601
+export Longest(a: str, b: str): str { // <- E0601
     if a.Len() > b.Len() {
         return a
     }
@@ -220,7 +220,7 @@ Longest(a: str, b: str): str { // <- E0601
 }
 ```
 
-The compiler checks each body against its signature, and checks each caller against the signature alone. So a change inside a function body never breaks its callers. There are no lifetime parameters: `from` and `into`, with `ends` for a few advanced cases, are what a signature says about borrowing. [Result sources](/reference/memory#r9-result-sources) has the rules.
+The compiler checks each body against its signature, and checks every external caller against the signature alone. So a change inside a function body never breaks its external callers. There are no lifetime parameters: `from` and `into`, with `ends` for a few advanced cases, are what a signature says about borrowing. [Result sources](/reference/memory#r9-result-sources) has the rules.
 
 ## Views
 

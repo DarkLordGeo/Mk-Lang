@@ -1,0 +1,105 @@
+# Why: the documentation website renders doc/, kits/*/README.md, CONTRIBUTING.md
+# and CHANGELOG.md at build time, so pushes to main that touch any of them should
+# publish an up-to-date site automatically, and pull requests should fail fast if
+# a change breaks the build or leaves a dead link.
+#
+# What: on push to main (for docs/website paths) or workflow_dispatch, builds
+# website/ with VitePress, checks types and every internal link/anchor, and
+# deploys website/.vitepress/dist to GitHub Pages. On pull requests touching the
+# same paths, runs the typecheck, build and link check without deploying.
+#
+# How: the build job runs with a read-only token and no secrets so fork pull
+# requests can run safely; only the separate deploy job gets pages: write and
+# id-token: write and runs actions/deploy-pages on zerodayokay/Mk-Lang.
+name: Docs
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "website/**"
+      - "doc/**"
+      - "kits/**/README.md"
+      - "CONTRIBUTING.md"
+      - "CHANGELOG.md"
+      - "editors/vscode/syntaxes/mk.tmLanguage.json"
+      - ".github/workflows/docs.yml"
+  pull_request:
+    paths:
+      - "website/**"
+      - "doc/**"
+      - "kits/**/README.md"
+      - "CONTRIBUTING.md"
+      - "CHANGELOG.md"
+      - "editors/vscode/syntaxes/mk.tmLanguage.json"
+      - ".github/workflows/docs.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: website/package-lock.json
+
+      - name: Configure GitHub Pages
+        id: pages
+        if: github.event_name != 'pull_request' && github.repository == 'zerodayokay/Mk-Lang'
+        uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+
+      - name: Install dependencies
+        working-directory: website
+        run: npm ci
+
+      - name: Typecheck, build and check links
+        working-directory: website
+        env:
+          PAGES_BASE: ${{ steps.pages.outputs.base_path }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            base="/Mk-Lang/"
+          elif [ -n "$PAGES_BASE" ]; then
+            base="${PAGES_BASE%/}/"
+          else
+            base="/"
+          fi
+          echo "Building documentation site with MK_DOCS_BASE=$base"
+          MK_DOCS_BASE="$base" npm run check
+
+      - name: Upload Pages artifact
+        if: github.event_name != 'pull_request' && github.repository == 'zerodayokay/Mk-Lang'
+        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: website/.vitepress/dist
+
+  deploy:
+    if: github.event_name != 'pull_request' && github.repository == 'zerodayokay/Mk-Lang'
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

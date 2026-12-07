@@ -4,7 +4,7 @@ description: Install the mk compiler from a signed release bundle on Windows, Li
 
 # Installation
 
-A release bundle holds `mk`, the `clang` and `lld` it was tested with, and the documentation, so it needs neither Go nor LLVM.
+A release bundle holds `mk`, the `clang` and `lld` it was tested with, the first-party `kits/`, and the documentation, so it needs neither Go nor LLVM.
 
 ## Install
 
@@ -47,11 +47,11 @@ To install a given release, set `MK_VERSION` before the Windows command, or pass
 ::: code-group
 
 ```sh [Linux and macOS]
-curl -fsSL https://github.com/zerodayokay/Mk-Lang/releases/latest/download/install.sh | sh -s -- --version 0.6.0
+curl -fsSL https://github.com/zerodayokay/Mk-Lang/releases/latest/download/install.sh | sh -s -- --version 0.9.2
 ```
 
 ```powershell [Windows]
-$env:MK_VERSION = '0.6.0'
+$env:MK_VERSION = '0.9.2'
 irm https://github.com/zerodayokay/Mk-Lang/releases/latest/download/install.ps1 | iex
 ```
 
@@ -106,7 +106,7 @@ Mk builds programs for:
 
 ## Editor support
 
-`mk lsp` is the language server built into `mk`: diagnostics, hover, completion, go to definition, references, rename, formatting and code actions in any editor that speaks LSP. The VS Code extension adds syntax highlighting and snippets on top. [Editors](/tools/editors) sets it up in VS Code, Neovim, Helix, Emacs, Sublime Text and others.
+`mk lsp` is the language server built into `mk`: diagnostics, hover, completion, go to definition, references, rename, formatting and code actions in any editor that speaks LSP. The VS Code extension adds syntax highlighting and snippets, and `editors/nvim` provides native Neovim syntax highlighting and package-aware `.mk` filetype detection. [Editors](/tools/editors) sets it up in VS Code, Neovim, Helix, Emacs, Sublime Text and others.
 
 ## Next
 

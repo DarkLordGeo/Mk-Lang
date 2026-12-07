@@ -61,14 +61,16 @@ This website hides the verdict line and labels a rejected example with its error
 | 6 | Bodies | `check`, `lower` | Typed bodies, then MIR per function |
 | 7 | Ownership | `borrow` | Moves, linear values and loans checked |
 | 8 | Instances | `mono` | Monomorphic MIR from the roots |
-| 9 | Code generation | `codegen` | Textual LLVM IR |
+| 9 | Code generation | `codegen` | Textual LLVM IR, or native x86-64 objects (`--backend=native`) |
 | 10 | Native | `toolchain` | Objects from `clang`, the executable from `lld` |
 
 `mk check` runs stages 1 to 7, which makes it the fastest loop. [The compiler](./compiler) describes each stage, the cache and incremental builds, and [contributing](./contributing#repository-layout) maps every directory of the repository.
 
-## The VS Code extension
+## Editor support
 
-From `editors/vscode`, after `npm ci`, `npm test` checks the TextMate grammar against every keyword, operator and literal form and every `.mk` file in `std/`. To try a change, open the folder in VS Code and press F5. This website highlights Mk with the same grammar, so a grammar fix shows up here too.
+From `editors/vscode`, after `npm ci`, `npm test` checks server discovery and the TextMate grammar against every keyword, operator and literal form and every `.mk` file in `std/`. To try a change, open the folder in VS Code and press F5. This website highlights Mk with the same grammar, so a grammar fix shows up here too.
+
+For Neovim, `editors/nvim` holds native syntax highlighting and `pkg.mk`-aware filetype detection; test it with `nvim --headless -u NONE -l editors/nvim/test/highlighting.lua`.
 
 ## Work on this website
 
@@ -85,7 +87,7 @@ npm run preview      # serve the built site
 | Path | What it holds |
 |---|---|
 | `src/guide/`, `src/examples/index.md`, `src/reference/index.md`, `src/development/index.md`, `src/index.md` | Pages written for the site |
-| `.vitepress/sync.ts` | Generates the reference, standard library, tools and contributor pages from `doc/`, `CONTRIBUTING.md` and `CHANGELOG.md` at every build |
+| `.vitepress/sync.ts` | Generates the reference, standard library, kits, tools and contributor pages from `doc/`, `kits/*/README.md`, `CONTRIBUTING.md` and `CHANGELOG.md` at every build |
 | `.vitepress/markdown.ts` | Mk highlighting from `editors/vscode`, verdict lines, labels for rejected examples |
 | `.vitepress/theme/` | The site's styles and the 404 page |
 

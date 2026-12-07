@@ -10,7 +10,7 @@ A module is a directory of `.mk` files. Every file in it sees every declaration 
 
 ## Packages
 
-A package is a directory with a `pkg.mk` manifest. `mk new hello` makes `pkg.mk` and `src/main.mk`. Add a directory and you have a second module:
+A package is a directory with a `pkg.mk` manifest. `mk new hello` makes `pkg.mk` and `src/main.mk` (`mk new --lib hello` creates a library package). Add a directory and you have a second module:
 
 ```text
 hello/
@@ -27,7 +27,7 @@ The manifest is itself Mk: a constant built at compile time.
 // verdict: parse
 const Package = pkg.Package(
     name: "hello",
-    mk: "0.6",
+    mk: "0.9",
     bins: [pkg.Bin(name: "hello", root: "src", subsystem: "console")],
 )
 ```
@@ -70,16 +70,18 @@ export Main(sys: &System): WriteError!void {
 
 ## Dependencies
 
-Dependencies are other packages, named in the manifest by path, archive or repository, with a version:
+Dependencies are other packages, named in the manifest by path, kit, named collection, archive or repository:
 
 ```sh
-mk install <name or source>   # add a dependency
+mk install <name or source>   # add a dependency (or ./dir for a local path)
+mk install --kit web          # add a first-party offline kit bundled with mk
+mk kits                       # list available first-party kits
 mk update                     # raise requirements to the newest compatible version
 mk tree                       # print the build list
 mk vendor                     # copy every dependency into vendor/
 ```
 
-`pkg.sum` records the exact versions and hashes, and `--locked` refuses anything it does not list. [Packages](/tools/packages) covers manifests, versions, the lock file and workspaces.
+`pkg.sum` records the exact versions and hashes, and `--locked` refuses anything it does not list. Release bundles ship first-party kits (`web`, `ecmaregex`, `image`, `sandbox`) beside `bin/`, and named collections (`--collection team=../libs` or `MK_COLLECTIONS`) let several projects share local packages. [Packages](/tools/packages) covers manifests, versions, kits, collections, the lock file and workspaces.
 
 ## Larger programs
 

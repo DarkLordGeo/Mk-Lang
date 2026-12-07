@@ -157,7 +157,7 @@ export Main(sys: &System): OutOfMemory|WriteError!void {
 7
 ```
 
-The dispatch is explicit and visible: you pay for it only where you write `dyn.Of`. An enum is often the simpler choice when the set of types is closed ([enums](./structs-and-enums#enums)). [`std.dyn`](/reference/std/dyn) has the details.
+The dispatch is explicit and visible: you pay for it only where you write `dyn.Of`. For `&self`-only interfaces whose values need to be shared across tasks (`T: I + Share`), use `gen dyn.OfShared(I)`. An enum is often the simpler choice when the set of types is closed ([enums](./structs-and-enums#enums)). [`std.dyn`](/reference/std/dyn) has the details.
 
 ## Next
 

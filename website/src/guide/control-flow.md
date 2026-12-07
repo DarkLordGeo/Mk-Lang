@@ -24,7 +24,7 @@ Abs(n: int): int {
 }
 ```
 
-An `if` with an `else` is an expression: each branch's last line is its value. `if x := e { }` runs when an optional is `some`, with `x` bound to its value ([optionals](./errors#optionals)).
+An `if` with an `else` is an expression wherever an expression stands: each branch's last line is its value. `if x := e { }` runs when an optional is `some`, with `x` bound to its value ([optionals](./errors#optionals)).
 
 ## for
 
@@ -152,15 +152,17 @@ Patterns include:
 | Pattern | Matches |
 |---|---|
 | `0`, `"GET"`, `'a'` | A literal |
+| `Limit`, `codes.OpAdd` | A named constant of an integer, `bool`, `char` or `str` type |
 | `1..10`, `'a'..'z'` | An integer or `char` range |
-| `A \| B` | Either pattern |
+| `A \| B` | Either pattern, including shared bindings (`.Move(dx) \| .Jump(dx)`) |
+| `Pat if cond` | A pattern guarded by a boolean condition |
 | `_` | Anything |
 | `name` | Anything, binding it to `name` |
 | `.Circle(r)` | An enum variant, binding its fields ([enums](./structs-and-enums#enums)) |
 | `some(x)`, `none` | An optional |
 | `ok(v)`, `err(e)` | A result ([errors](./errors#handling-both-cases-with-match)) |
 
-A missing case does not compile:
+`match` can also test several values at once (`match a, b { ... }`) with comma-separated patterns on each arm. A missing case does not compile:
 
 ```mk
 // verdict: reject E0306

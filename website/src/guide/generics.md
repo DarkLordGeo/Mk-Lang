@@ -21,7 +21,7 @@ Max[T: Ord + Plain](xs: []T): ?T {
     return some(best)
 }
 
-struct Stack[T] {
+struct Stack[T: Plain] {
     items: List[T]
 }
 
@@ -74,9 +74,10 @@ Bound `T` by `Ord` and call `a.Less(b)` instead. A bound is an interface, severa
 | `Plain` | `T` is copied on use. Without it, `T` may need releasing, and the body must consume each `T` it is given |
 | `Send` | A `T` may move to another task |
 | `Share` | A `&T` may be shared between tasks |
+| `Freeze` | `T` has no interior mutability (rejects `Cell` and references like `&Mutex[...]`) |
 | `Fields[B]` | The body may visit `T`'s fields, each bounded by `B` ([compile-time code](./compile-time)) |
 
-That is why `Max` above says `T: Ord + Plain`: it copies elements into `best`, which only a plain type allows.
+That is why `Max` above says `T: Ord + Plain` (it copies elements into `best`) and `Stack` asks for `T: Plain` (an arena `List` frees its elements with its arena without consuming linear values; a stack of linear values uses `HeapList`).
 
 ## Const parameters
 

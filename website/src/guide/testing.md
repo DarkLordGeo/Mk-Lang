@@ -45,8 +45,9 @@ PASS src "a list on the heap"
 ```
 
 - `Assert(cond)` panics when `cond` is false, which fails the test.
+- `testing.ExpectPanic(want)` lets a test assert that code panics with a message containing `want`, and `testing.LiveHeap()` reports live heap blocks and bytes.
 - A test may take `(sys: &System)` to get memory and I/O. It may use `try`: an error fails it.
-- A test's heap reports leaks.
+- A test's heap reports leaks. Pass `--show-output` to `mk test` to print passing tests' output too.
 
 ## Contracts
 

@@ -1,6 +1,6 @@
 # Mk documentation
 
-[The README](../README.md) says what Mk is and how to build it. Start with the tour, then read the memory model. Use the rest as you need it.
+Read the searchable documentation website at **[zerodayokay.github.io/Mk-Lang](https://zerodayokay.github.io/Mk-Lang/)**, built directly from the Markdown files here. [The README](../README.md) says what Mk is and how to build it. Start with the tour, then read the memory model. Use the rest as you need it.
 
 ## Learn the language
 

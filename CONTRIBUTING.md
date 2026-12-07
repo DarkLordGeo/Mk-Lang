@@ -32,6 +32,7 @@ Mk is released under the MIT License (see [LICENSE](LICENSE)). By contributing, 
 | `Dogfoods/` | Larger programs written as an outside user would write them, each with its cases and the defects it found |
 | `editors/vscode` | The VS Code extension |
 | `editors/nvim` | Native Neovim syntax and filetype detection |
+| `website/` | The VitePress documentation website ([zerodayokay.github.io/Mk-Lang](https://zerodayokay.github.io/Mk-Lang/)) |
 | `doc/` | The documentation. Every `mk` block in it is a test |
 
 ## Building and testing
@@ -163,9 +164,10 @@ The machine lock:
 
 ### Continuous integration
 
-GitHub Actions runs three workflows ([.github/runners](.github/runners/README.md) says what runs where):
+GitHub Actions runs four workflows ([.github/runners](.github/runners/README.md) says what runs where):
 
 - On every push to `main` and every pull request, forks included, CI runs its fast 18-job tier on GitHub-hosted Linux and Windows runners (under GitHub's 20-job free concurrency cap): `go build ./...`, `go vet ./...`, `gofmt`, `go run ./cmd/mk corpus`, `-short` compiler unit/integration tests on both OSes, 12 `-short` `internal/driver` shards and `internal/lsp` on Linux, and a curated Windows-native `driver-win-smoke` suite (`MK_GATE=1`), driven by `tools/ci/test.sh`. It has a read-only token and no secrets. A pull request from outside the project waits for a maintainer to approve its run. Full non-short CI (including macOS and AArch64 Linux) can also be triggered manually via `workflow_dispatch` (`mode=full`).
+- On pushes to `main` and pull requests touching `website/`, `doc/`, `kits/*/README.md`, `CONTRIBUTING.md`, `CHANGELOG.md` or the VS Code TextMate grammar, `.github/workflows/docs.yml` runs `npm run check` in `website/` (typecheck, VitePress build and internal link/anchor check) and deploys pushes on `main` to GitHub Pages.
 - A nightly run on `main` runs full non-short 5-OS CI (`windows-2025`, `ubuntu-24.04`, `macos-15`, `macos-15-intel`, `ubuntu-24.04-arm`) on GitHub-hosted cloud runners, plus the PC-guarded self-hosted `tools/gate` quick tier (`./std` and `MK_SLOW=1` included).
 - A `v*` tag of a commit on `main` runs full non-short CI on Windows and Linux, builds and signs the binary bundles, and drafts a GitHub release ([Releases](#releases)).
 

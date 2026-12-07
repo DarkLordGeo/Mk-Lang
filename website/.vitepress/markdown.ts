@@ -19,7 +19,7 @@ export function mkGrammar(): LanguageRegistration {
   return { ...grammar, name: 'mk', aliases: ['Mk'] }
 }
 
-const VERDICT = /^\/\/ verdict: (ok|parse|reject)((?: E\d{4})*)\s*\n/
+const VERDICT = /^\/\/ verdict: (ok|parse|reject)((?: E\d{4})*)\s*\n(?:\/\/ arch: [^\n]*\n)?/
 
 export interface Verdict {
   kind: 'ok' | 'parse' | 'reject'

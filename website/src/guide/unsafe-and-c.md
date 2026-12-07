@@ -43,7 +43,7 @@ A module may hold `unsafe` blocks only when the package's manifest lists it in `
 // verdict: parse
 const Package = pkg.Package(
     name: "sum",
-    mk: "0.6",
+    mk: "0.9",
     bins: [pkg.Bin(name: "sum", root: "src", subsystem: "console")],
     unsafe_modules: ["src"],
 )
@@ -73,7 +73,8 @@ Version(): str {
 ```
 
 - `import c.sqlite3` turns the C headers named in the manifest (`pkg.CImport`) into Mk declarations. `mk cimport` prints what each import binds.
-- C sources listed in `c_sources` are compiled with the bundled clang and linked against [`std.libc`](/reference/std/libc), a C library written in Mk.
+- Built-in **system views** (`import c.windows`, `c.dxgi`, `c.d3d12`, `c.d3dcompiler`, `c.vulkan` and `c.posix`) ship inside `mk` with no local headers or SDK required (`mk sdk views` lists them), and `pkg.Link(kind: "lazy")` loads optional Windows DLLs on demand with `dl.Present` to check availability.
+- C sources listed in `c_sources` are compiled with the bundled clang and linked against [`std.libc`](/reference/std/libc), a C library written in Mk. Dynamic and static libraries may set `runtime: "none"` on `pkg.Bin` to omit the Mk task runtime.
 - [`std.db.sqlite`](/reference/std/sqlite) wraps SQLite this way behind a safe API, and the cookbook shows how to [call a function in a Windows DLL](/examples/cookbook#call-a-function-in-a-windows-dll) and [load a library at run time](/examples/cookbook#load-a-library-at-run-time).
 
 ## Systems programming

@@ -7,9 +7,10 @@ type Sidebar = DefaultTheme.SidebarMulti
 const STD_GROUPS: [string, string[]][] = [
   ['Core', ['core', 'mem', 'coll', 'math', 'big', 'hash']],
   ['Text and data', ['text', 'regex', 'encoding', 'json', 'csv', 'compress', 'url', 'time']],
-  ['Files, network and processes', ['fs', 'net', 'http', 'websocket', 'tls', 'x509', 'crypto', 'proc', 'term', 'cli', 'log', 'sqlite']],
+  ['Files, network and processes', ['fs', 'net', 'http', 'websocket', 'quic', 'tls', 'x509', 'crypto', 'proc', 'term', 'cli', 'log', 'sqlite']],
+  ['Graphics and windows', ['gpu', 'image', 'window']],
   ['Concurrency and runtime', ['sync', 'atomic', 'runtime', 'simd']],
-  ['Compile time', ['build', 'derive', 'dyn']],
+  ['Compile time', ['build', 'codegen', 'derive', 'dyn']],
   ['Testing', ['testing', 'sim']],
   ['Unsafe and low level', ['raw', 'libc', 'linux', 'mmio', 'vm', 'dl', 'free']],
 ]
@@ -30,7 +31,15 @@ export function sidebar(manifest: Manifest): Sidebar {
         return { text: page.title, link: page.link }
       }),
     })),
-    { text: 'Frameworks', items: [{ text: 'web kit', link: '/reference/kits/web' }] },
+    {
+      text: 'Kits',
+      items: [
+        { text: 'web kit', link: '/reference/kits/web' },
+        { text: 'ecmaregex kit', link: '/reference/kits/ecmaregex' },
+        { text: 'image kit', link: '/reference/kits/image' },
+        { text: 'sandbox kit', link: '/reference/kits/sandbox' },
+      ],
+    },
   ]
 
   return {
@@ -75,6 +84,7 @@ export function sidebar(manifest: Manifest): Sidebar {
       {
         text: 'Writing larger programs',
         items: [
+          { text: 'Writing Mk without having seen it', link: '/guide/agents' },
           { text: 'Code style', link: '/guide/style' },
           { text: 'Organising a codebase', link: '/guide/codebase' },
           { text: 'Why Mk looks like this', link: '/guide/rationale' },
