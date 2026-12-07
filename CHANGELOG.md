@@ -4,6 +4,7 @@ Every user-visible change to Mk, newest first. The format follows [Keep a Change
 
 ## Unreleased
 
+- Neovim highlights Mk package files before the language server attaches and preserves Makefile detection outside Mk packages. [Setup](doc/editors.md#neovim)
 - On Linux and macOS the VS Code extension skips files without execute permission when looking for `mk` in workspace folders and on `PATH`.
 
 ## 0.9.1 (2026-12-06)
