@@ -4,6 +4,8 @@ Every user-visible change to Mk, newest first. The format follows [Keep a Change
 
 ## Unreleased
 
+- On Linux and macOS the VS Code extension skips files without execute permission when looking for `mk` in workspace folders and on `PATH`.
+
 ## 0.9.1 (2026-12-06)
 
 - Fixed `--pgo-gen` support-pack LLVM symbol collisions (`@MkPanicHook`, `@__udivti3`, `@_fltused`) when compiling binaries with exported panic hooks alongside indirect-call value profiling (`ProfileVPTargets`, `Module.DeclareAs`, `funcTable`).
