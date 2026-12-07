@@ -4,8 +4,13 @@ Every user-visible change to Mk, newest first. The format follows [Keep a Change
 
 ## Unreleased
 
-- Neovim highlights Mk package files before the language server attaches and preserves Makefile detection outside Mk packages. [Setup](doc/editors.md#neovim)
-- On Linux and macOS the VS Code extension skips files without execute permission when looking for `mk` in workspace folders and on `PATH`.
+## 0.9.2 (2026-12-07)
+
+- Added the dedicated [Mk documentation website](https://zerodayokay.github.io/Mk-Lang/) (`website/`), built with VitePress from `doc/`, `kits/*/README.md`, `CONTRIBUTING.md`, `CHANGELOG.md` and hand-written guides covering all 47 standard library modules and 4 first-party kits, with automated GitHub Pages deployment (`.github/workflows/docs.yml`).
+- Added native Mk syntax highlighting and `pkg.mk`-aware filetype detection for Neovim (`editors/nvim`), keeping Makefile detection intact outside Mk packages. [Setup](doc/editors.md#neovim)
+- On Linux and macOS the VS Code extension skips files without execute permission when searching workspace folders and `PATH` for `mk`; added `Freeze` highlighting to the TextMate grammar and normalized Windows `PATHEXT` resolution.
+- Reduced compiler cache write allocations by encoding already canonical dependency read lists directly without rebuilding a `ReadSet`.
+- Removed duplicate UTF-8 validation in `std.url.ParseQuery` (`FormText`), letting `rt.StrFrom` validate valid query bytes once.
 
 ## 0.9.1 (2026-12-06)
 
